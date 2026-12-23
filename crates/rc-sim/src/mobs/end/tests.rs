@@ -62,13 +62,13 @@ fn turn_speed_landing() {
 fn shulker_boxes() {
     // Closed: unit block; open upward: box stretched by 1 above.
     let p = [0.5, 64.0, 0.5];
-    let closed = progress_box(1, physical_peek(0.0), p);
+    let closed = progress_box(1.0, 1, physical_peek(0.0), p);
     assert!((closed.max[1] - 65.0).abs() < 1e-6);
-    let open = progress_box(1, physical_peek(1.0), p);
+    let open = progress_box(1.0, 1, physical_peek(1.0), p);
     assert!((open.max[1] - 66.0).abs() < 1e-3, "{open:?}");
     assert_eq!(open.min[1], 64.0);
     // Attached to the ceiling (opens downward).
-    let down = progress_box(0, 1.0, p);
+    let down = progress_box(1.0, 0, 1.0, p);
     assert!((down.min[1] - 63.0).abs() < 1e-9);
     assert_eq!(snap([3.7, 10.6, -2.2]), [3.5, 11.0, -2.5]);
 }

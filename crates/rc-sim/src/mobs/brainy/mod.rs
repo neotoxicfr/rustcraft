@@ -1083,7 +1083,9 @@ pub fn bucket_empty_sound(k: Kind) -> Option<&'static str> {
 /// Dimensions of a pose (long jump: goat × 0.7; frog unchanged).
 pub fn pose_dims_for(m: &Mob, pose: i32) -> (f32, f32, f32) {
     let (w, h, e) = super::species::dims(m.kind, m.is_baby());
-    if m.kind == Kind::Goat && pose == POSE_LONG_JUMPING { (w * 0.7, h * 0.7, e * 0.7) } else { (w, h, e) }
+    let of_pose = if m.kind == Kind::Goat && pose == POSE_LONG_JUMPING { 0.7 } else { 1.0 };
+    let scale = m.scale as f32;
+    (w * of_pose * scale, h * of_pose * scale, e * of_pose * scale)
 }
 
 /// Pushed by currents: neither the frog, nor the axolotl, nor the tadpole.
@@ -1285,7 +1287,7 @@ impl Server {
                 let kind = self
                     .mob_ref(id)
                     .map(|o| o.kind)
-                    .or_else(|| self.mobs.killer.as_ref().filter(|k| k.2 == id).map(|k| k.1))?;
+                    .or_else(|| self.mobs.killer.as_ref().filter(|k| k.id == id).map(|k| k.kind))?;
                 let comps =
                     self.mobs.brainy.killer.as_ref().filter(|k| k.0 == id).map(|k| k.1.clone()).unwrap_or_default();
                 Some((kind.info().name.to_owned(), comps))

@@ -342,7 +342,10 @@ fn fangs_first_tick_on_next_server_tick() {
     }
     for (who, id) in [("free evoker", free), ("evoker in a minecart", carried)] {
         spell_next(&mut p, id, Spell::Fangs, 0);
-        let fid = until(&mut p, 300, who, |s| s.mobs.ill.fangs.iter().find(|f| f.owner == Some(id)).map(|f| f.id));
+        let fid = until(&mut p, 300, who, |s| {
+            let owner = s.mob_ref(id).map(|m| m.uuid);
+            s.mobs.ill.fangs.iter().find(|f| f.owner == owner).map(|f| f.id)
+        });
         let warm = |p: &Probe| p.s.mobs.ill.fangs.iter().find(|f| f.id == fid).map(|f| f.warmup);
         assert_eq!(warm(&p), Some(0), "{who}: fangs advanced on the tick of their birth");
         full_tick(&mut p);

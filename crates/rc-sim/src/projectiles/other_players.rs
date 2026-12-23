@@ -177,7 +177,7 @@ impl Server {
     /// of an arrow that hurt them (to its own client), and `killed_by_arrow`.
     fn credit_arrow_shooter(&mut self, p: &mut Proj, id: i32, report: &OtherPlayerHit) {
         let arrow = matches!(p.kind, PKind::Arrow | PKind::SpectralArrow);
-        if arrow && report.landed && !p.silent {
+        if arrow && report.landed && !p.kept.silent {
             let _ = self.send(rc_client::Event::GameEvent { kind: ARROW_HIT_PLAYER_EVENT, param: 0.0 });
         }
         if arrow && report.landed {

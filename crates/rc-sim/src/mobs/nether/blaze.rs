@@ -68,7 +68,7 @@ pub fn attack_tick(s: &mut Server, m: &mut Mob, step: &mut i32, time: &mut i32, 
             if *step > 1 {
                 let sqd = d.sqrt().sqrt() * 0.5;
                 // Event 1018 (shot sound) at the blaze's position.
-                s.level_event(1018, m.block_pos(), 0);
+                s.mob_level_event(m, 1018, m.block_pos(), 0);
                 let dir = [m.rng.triangle(xd, 2.297 * sqd), yd, m.rng.triangle(zd, 2.297 * sqd)];
                 let y = m.pos()[1] + f64::from(m.height()) * 0.5 + 0.5;
                 s.shoot_fireball(Some(m.uuid), [m.pos()[0], y, m.pos()[2]], dir, (m.yaw, m.pitch), false, 1);

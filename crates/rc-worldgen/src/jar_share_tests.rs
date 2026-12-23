@@ -41,8 +41,8 @@ fn shared_world_data_identical_to_loading() {
     let Some((jar, reports, v)) = inputs() else { return };
     // `add_reports` reads this sub-folder: a reports folder without it is not usable.
     let reports = reports.join("biome_parameters").is_dir().then_some(reports.as_path());
-    let a = WorldData::shared(&jar, reports, &v).unwrap();
-    let b = WorldData::shared(&jar, reports, &v).unwrap();
+    let a = WorldData::shared(&jar, reports, &v, &Arc::default()).unwrap();
+    let b = WorldData::shared(&jar, reports, &v, &Arc::default()).unwrap();
     // `RUSTCRAFT_OPT_WORLDDATA_SHARE=0`: old path, each call reloads.
     if rc_data::env_str!("RUSTCRAFT_OPT_WORLDDATA_SHARE") != Some("0") {
         assert!(Arc::ptr_eq(&a, &b), "data reloaded while a user holds it");
@@ -58,7 +58,7 @@ fn shared_world_data_identical_to_loading() {
     let w = Arc::downgrade(&a);
     drop((a, b));
     assert!(w.upgrade().is_none(), "data kept after the last user");
-    let c = WorldData::shared(&jar, reports, &v).unwrap();
+    let c = WorldData::shared(&jar, reports, &v, &Arc::default()).unwrap();
     assert!(c.pack.entries() == fresh.pack.entries());
 }
 

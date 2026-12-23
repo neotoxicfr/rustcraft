@@ -230,7 +230,7 @@ fn explosion_pushes_every_entity() {
     assert!(e.vel[0] > 0.0 && !e.sync_velocity, "eye of ender: pushed, never hurt: {:?}", e.vel);
     let c = p.s.proj.clouds.iter().find(|c| c.id == cloud_id).expect("cloud");
     assert!(c.vel[0] < 0.0 && c.vel[2] < 0.0, "cloud not pushed: {:?}", c.vel);
-    assert_eq!(crate::nbtio::motion(c.to_nbt().get("Motion")), Some(c.vel), "cloud motion not saved");
+    assert_eq!(crate::nbtio::motion(c.to_nbt(0).get("Motion")), Some(c.vel), "cloud motion not saved");
     // A burst (no damage) pushes a shulker bullet and does not mark it hurt.
     let bullet_id = p.s.proj_new_id();
     p.s.proj.list.push(Proj::new(PKind::ShulkerBullet, bullet_id, [111.5, -58.5, 110.5], st("minecraft:air")));

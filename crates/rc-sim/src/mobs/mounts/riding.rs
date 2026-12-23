@@ -39,12 +39,16 @@ impl PlayerRide {
     }
 }
 
-/// "Vehicle" attachment of a passenger (declared, ×0.5 for a baby).
-pub(crate) fn vehicle_attach(rider: Option<&Mob>) -> f64 {
+/// "Vehicle" attachment of a passenger (declared, ×0.5 for a baby, times its scale) on a vehicle
+/// `vehicle_width` wide: a spider sits lower on one no wider than itself.
+pub(crate) fn vehicle_attach(rider: Option<&Mob>, vehicle_width: f32) -> f64 {
     let Some(r) = rider else { return 0.6 };
+    if matches!(r.kind, Kind::Spider | Kind::CaveSpider) && vehicle_width <= r.width() {
+        return if r.kind == Kind::Spider { 0.3125 } else { 0.218_75 } * r.scale;
+    }
     // F13: piglins (babies: own attachment).
     if let Some(v) = super::super::piglins::vehicle_attach(r) {
-        return v;
+        return v * r.scale;
     }
     let off = match r.kind {
         Kind::Zombie
@@ -63,13 +67,13 @@ pub(crate) fn vehicle_attach(rider: Option<&Mob>) -> f64 {
         Kind::WitherSkeleton => -0.875,
         _ => 0.0,
     };
-    -off * if r.is_baby() { 0.5 } else { 1.0 }
+    -off * if r.is_baby() { 0.5 } else { 1.0 } * r.scale
 }
 
 /// Declared "passenger" attachment point (before rotation), current dimensions.
 fn declared_point(v: &Mob) -> [f64; 3] {
     let baby = v.is_baby();
-    match v.kind {
+    let point = match v.kind {
         Kind::Horse => [0.0, if baby { f64::from((1.6f32 - 0.125) * 0.7) } else { 1.443_75 }, 0.0],
         Kind::SkeletonHorse | Kind::ZombieHorse => {
             [0.0, if baby { f64::from((1.6f32 - 0.25) * 0.7) } else { 1.318_75 }, 0.0]
@@ -102,8 +106,9 @@ fn declared_point(v: &Mob) -> [f64; 3] {
             let s = if baby { 0.5 } else { 1.0 };
             [0.0, 0.818_75 * s, -0.0625 * s]
         }
-        _ => [0.0, f64::from(v.height()), 0.0],
-    }
+        _ => return [0.0, f64::from(v.height()), 0.0],
+    };
+    point.map(|c| c * v.scale)
 }
 
 /// Average of the declared "passenger" attachment points, without rotation (where sheared
@@ -179,7 +184,7 @@ impl Server {
             return y_rot(p, v.yaw);
         }
         if is_camel(v.kind) {
-            let scale = super::age_scale(v);
+            let scale = super::age_scale(v) * v.scale as f32;
             let count = v.mount.passengers.len();
             let front = rank == 0;
             let h = v.height();
@@ -197,10 +202,14 @@ impl Server {
         }
         let mut p = declared_point(v);
         if handles(v.kind) && !super::is_llama(v.kind) {
-            // Rearing: old value of the animation, age scale.
-            let a = f64::from(v.mount.stand_anim_o * super::age_scale(v));
+            // Rearing: old value of the animation, scale and age scale.
+            let a = f64::from(v.mount.stand_anim_o * (v.scale as f32 * super::age_scale(v)));
             p[1] += 0.15 * a;
             p[2] += -0.7 * a;
+        }
+        if v.kind.is_cube() {
+            // A cube's rider sits a little into it.
+            p[1] -= 0.015_625 * f64::from(v.cube.size) * f64::from(v.scale as f32 * super::age_scale(v));
         }
         y_rot(p, v.yaw)
     }
@@ -209,7 +218,7 @@ impl Server {
     pub(crate) fn seat_of(&self, v: &Mob, rank: usize, rider: Option<&Mob>) -> [f64; 3] {
         let animal = rider.is_some_and(|r| r.kind.is_animal());
         let p = self.passenger_point(v, rank, animal);
-        let a = vehicle_attach(rider);
+        let a = vehicle_attach(rider, v.width());
         [v.pos()[0] + p[0], v.pos()[1] + p[1] - a, v.pos()[2] + p[2]]
     }
 
@@ -300,6 +309,7 @@ impl Server {
 
     /// Mob that mounts another (forced or not); true if mounted.
     pub(crate) fn mob_start_riding(&mut self, rider: &mut Mob, v: &mut Mob, force: bool) -> bool {
+        super::super::end::shulker::asked_to_ride(rider);
         if rider.mount.vehicle == Some(v.id) {
             return false;
         }
@@ -578,12 +588,13 @@ impl Server {
         super::super::recent::happy_ghast::on_passenger_removed(self, v);
         rider.mount.vehicle = None;
         rider.mount.boarding_cooldown = 60;
+        super::super::end::shulker::got_off(rider);
         // At the vehicle, before the rider is set down (dead or alive, as in the game).
         self.game_event_at("minecraft:entity_dismount", v.pos(), Some(Ent::Mob(rider.id)));
         let poses = [(rider.width(), rider.height())];
         let t = if v.removed || rider.removed { rider.pos() } else { self.dismount_location(v, rider.width(), &poses) };
-        rider.set_pos(t);
-        rider.old = t;
+        rider.place(t);
+        rider.old = rider.pos();
         rider.needs_sync = true;
     }
 
@@ -640,6 +651,7 @@ impl Server {
             self.mobs.list.put(i, v);
         } else {
             m.mount.vehicle = None;
+            super::super::end::shulker::got_off(m);
         }
         false
     }
@@ -1279,9 +1291,11 @@ impl Server {
         if let Some(c) = self.pcart.vehicle.take().and_then(|id| self.cart_mut(id)) {
             c.passengers.retain(|p| *p != me);
         }
+        let mut gone = vec![self.uuid];
         while let Some(id) = leaving.pop() {
             let carried = if let Some(m) = self.mobs.get_mut(id) {
                 m.removed = true;
+                gone.push(m.uuid);
                 &m.mount.passengers
             } else if let Some(c) = self.cart_mut(id) {
                 c.removed = true;
@@ -1293,6 +1307,9 @@ impl Server {
                 Passenger::Mob(i) => Some(*i),
                 Passenger::Player(_) => None,
             }));
+        }
+        for uuid in gone {
+            self.wardens_remember(uuid);
         }
         let me = Some(self.uuid);
         let mine = |p: &crate::projectiles::Proj| p.kind == crate::projectiles::PKind::EnderPearl && p.owner == me;

@@ -212,7 +212,7 @@ impl Server {
 
     /// Fluid feeding a stalactite: walked up from `p` (same block, pointing down) to the first
     /// other block (the root), then the cell above it: mud gives water (unless water
-    /// evaporates in this dimension), otherwise its fluid if it is a source. Returns (cell,
+    /// evaporates there), otherwise its fluid if it is a source. Returns (cell,
     /// fluid: 0 none, 1 water, 2 lava, its state); `None` if `s` is not a stalactite or the
     /// root is not found within 10 blocks.
     fn drip_source(&self, s: u32, p: P) -> Option<(P, u8, u32)> {
@@ -275,7 +275,7 @@ impl Server {
     /// the root dries into clay (entities raised, "block changed" with the clay); otherwise a
     /// cauldron that takes the fluid below the tip gets a tick in 50 + the fall height. Event
     /// 1504 at the tip in both cases.
-    fn dripstone_transfer(&mut self, s: u32, p: P, r: f32) {
+    pub(crate) fn dripstone_transfer(&mut self, s: u32, p: P, r: f32) {
         if r > DRIP_WATER || self.view().block(self.get(above(p))) == self.view().block(s) {
             return;
         }

@@ -34,7 +34,7 @@ pub trait ClientWorld {
     /// Opening of the shulker box at `p` when it is not closed (0 before its first step, 1 open),
     /// `None` closed or without one.
     fn lid_progress(&self, p: [i32; 3]) -> Option<f32>;
-    /// Creakings are active (night range of the day timeline, overworld only): a creaking heart
+    /// Creakings are active (night range of the day timeline, where the type applies it): a creaking heart
     /// placed between its logs wakes up instead of going dormant.
     fn creaking_active(&self) -> bool;
     /// Signal of the only frame turned towards `face` whose box touches the cell `p`: 0 empty, else

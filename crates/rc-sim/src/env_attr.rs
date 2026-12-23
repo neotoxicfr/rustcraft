@@ -203,7 +203,7 @@ impl Server {
                 modify(op, &|op| {
                     let key = |k: &Value| Some((k["ticks"].as_u64()? as u32, rc_data::env_arg(name, op, &k["value"])?));
                     let keys: Vec<_> = track["keyframes"].as_array()?.iter().filter_map(key).collect();
-                    let ease = rc_data::read_ease(&track["ease"]);
+                    let ease = rc_data::read_ease(&track["ease"]).unwrap_or(rc_data::Ease::Linear);
                     (!keys.is_empty()).then(|| rc_env::sample_keys(keys, period, n.kind == Kind::Step, ease, ticks))
                 });
             }

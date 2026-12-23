@@ -64,9 +64,17 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
 - Game: name (208, label above, tooltip "Will be saved in: folder"), mode
   (Survival, Hardcore, Creative), difficulty (forced to Hard and inactive in hardcore), cheats
   (default: enabled in creative; disabled in hardcore).
-- World: type (Default, Superflat, Large Biomes, Amplified, Single Biome; tooltip for
-  Amplified), "Customize" (flat and single biome), seed (308, hint "leave empty…"),
+- World: type (Default, Superflat, Large Biomes, Amplified, Single Biome, and Debug Mode while Alt
+  is held; tooltip for Amplified), "Customize" (flat and single biome), seed (308, hint "leave empty…"),
   "Structures" and "Bonus Chest" (inactive in hardcore) as switches of 44.
+- The world types, the flat presets and the biomes are those of the chosen packs, read again at each
+  loading. Types offered: the tag `normal`, or `extended` while Alt is held; an empty `normal` gives
+  every type, an empty `extended` the ordinary list. Name of a type: `generator.<namespace>.<path>`.
+  After a loading the chosen type stays if it still exists (even when no list offers it any more),
+  otherwise the first of the ordinary list replaces it. Quirk of the game: the dimensions settled for
+  a flat or single biome world survive as they are, even under the name of that first type. The
+  packs are refused when a world type, or the dimensions already settled, name an element they
+  do not have.
 - More: game rules (same screen as the in-game version, game defaults), experiments (three
   feature packs), data packs.
 - Data packs: the screen of the resource packs (`resource-packs.md` § 4) on the temporary folder of
@@ -99,7 +107,8 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
   cheats, seed, structures, chest, rules and packs carried over;
   type deduced from the generator like the game: flat → "Superflat" (layers kept), debug → debug,
   any noise generator → "Default" reset (quirk: an amplified, large biomes or single biome world
-  is re-created as a normal world). Generation settings that cannot be read refuse the re-creation
+  is re-created as a normal world); when the packs no longer have that type, "Custom", which keeps
+  the dimensions and cannot be changed. Generation settings that cannot be read refuse the re-creation
   with the "cannot re-create" alert, like the game: file missing, no seed, no Overworld, or any
   dimension without its type, with an unknown generator (a mod's), a generator without its settings,
   or a noise generator whose biome source is missing, has no type or an unknown one (only `fixed`,
@@ -145,7 +154,8 @@ cannot yet open itself to the network (reason in the tooltip).
 - Lists of worlds, servers, layers, presets and biomes: neither Tab nor the arrows of the other
   components enter them, and the arrows stop at the first and last rows (the game drops the outline
   there, which greys out the buttons that need a row, and moves on to the next component).
-- Data packs at creation: the world types and biomes are not read again from the chosen packs.
+- World types of a data pack: an element written in place of its name (noise settings, dimension
+  type) is not looked into when the packs are loaded.
 - Loading of the data packs before they are kept or a world opened: unreadable files and emptied
   registries are refused like in the game, wrong values inside a readable file and references to
   missing elements are not (the entry is left out, or logged).

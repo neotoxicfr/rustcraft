@@ -15,6 +15,10 @@ const REFERENCE_CAPTURE_LEN: usize = 53_361_964;
 /// Recorded with the code before the table (the comparison chain of `run`, fed the capture then
 /// the tail through a loopback socket: compressed frames, heavy packets decoded on the pool):
 /// events, their kinds, replies. The capture alone gave 39 374 events and 118 replies.
+/// The digest of the events changed twice since, by the `Debug` text of a few of them alone: an item
+/// particle keeps its whole stack (0xa2fa_c6c2_70e4_833d), entering a world carries the types in
+/// force and the world's own name (0x8fdd_4e33_fd6e_0678 without the particles); with both written
+/// as before, the first value (0xc5a9_23ba_bdbf_396e) comes back.
 const FROZEN: Digests = Digests {
     // Recorded again since an item particle keeps its whole stack: only the `Debug` text of that field
     // changed (0xc5a9_23ba_bdbf_396e comes back with the item written as its number). Then since the

@@ -57,7 +57,7 @@ impl Server {
 
     /// Just after the player breaks it, loot included (not in creative): turtle eggs put back
     /// with one egg fewer; ice without Silk Touch above a block that blocks movement or a liquid
-    /// → water (it evaporates where the dimension says so, as in the Nether).
+    /// → water (nothing where water evaporates).
     pub(crate) fn player_destroyed(&mut self, p: P, s: u32, tool: Option<&Stack>) {
         // G6-F08: turtle eggs broken after their loot: one egg fewer put back.
         if self.view().block(s) == self.bs.t.id.turtle_egg {

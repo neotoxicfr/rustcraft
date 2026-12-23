@@ -1219,13 +1219,18 @@ fn create_with_packs(
 ) -> Result<(), CreateError> {
     std::fs::create_dir_all(dir).map_err(|e| CreateError::Folder(e.to_string()))?;
     let other = |e: rc_sim::Error| CreateError::Other(e.to_string());
-    rc_sim::newworld::create_world(dir, data, w).map_err(other)?;
-    rc_sim::storage::set_data_config(dir, &packs.enabled, &packs.disabled, &packs.features).map_err(other)?;
+    // First: the packs shape the terrain the spawn point is searched on.
     if let Some(folder) = &packs.folder {
         crate::create_world::copy_folder(folder, &dir.join("datapacks"))
             .map_err(|e| CreateError::Folder(format!("data packs: {e}")))?;
     }
-    Ok(())
+    let chosen = rc_sim::newworld::ChosenPacks {
+        enabled: packs.enabled.clone(),
+        disabled: packs.disabled.clone(),
+        features: packs.features.clone(),
+    };
+    rc_sim::newworld::create_world_with_packs(dir, data, w, chosen).map_err(other)?;
+    rc_sim::storage::set_data_config(dir, &packs.enabled, &packs.disabled, &packs.features).map_err(other)
 }
 
 /// Named thread of a background job. Tests can have it refused, as a system out of threads does

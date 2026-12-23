@@ -959,7 +959,7 @@ impl Server {
     }
 
     /// Reward item that does not fit in the inventory: placed in front of the player like a
-    /// dropped item (not thrown by hand), pickable at once.
+    /// dropped item (not thrown by hand), pickable at once, by this player only.
     fn drop_reward(&mut self, stack: Stack) {
         let n = self.life.drops.len();
         self.drop_from_player(stack, false);
@@ -967,7 +967,7 @@ impl Server {
             && let Some(d) = self.life.drops.last_mut()
         {
             d.pickup_delay = 0;
-            (d.thrower, d.thrown_by) = (None, None);
+            d.kept.update(|k| (k.thrown_by, k.reserved_for) = (None, Some(self.uuid)));
         }
     }
 

@@ -39,6 +39,8 @@ pub struct Crystal {
     pub show_bottom: bool,
     /// Permanent invulnerability (`Invulnerable`, respawn crystals).
     pub invulnerable: bool,
+    /// Ticks left of a temporary invulnerability (`invulnerable_time`).
+    pub invulnerable_time: i32,
     pub time: i32,
     pub removed: bool,
     /// Clients holding it.
@@ -64,6 +66,7 @@ impl Crystal {
             beam: None,
             show_bottom: true,
             invulnerable: false,
+            invulnerable_time: 0,
             time: 0,
             removed: false,
             observers: Observers::default(),
@@ -85,6 +88,7 @@ impl Crystal {
         };
         c.show_bottom = int(e, "ShowBottom").is_none_or(|v| v != 0);
         c.invulnerable = int(e, "Invulnerable").is_some_and(|v| v != 0);
+        c.invulnerable_time = int(e, "invulnerable_time").unwrap_or(0) as i32;
         c.on_ground = int(e, "OnGround").is_some_and(|v| v != 0);
         c.nbt = e.clone();
         c
@@ -99,6 +103,11 @@ impl Crystal {
         nbtio::set(&mut e, "Rotation", Nbt::List(vec![Nbt::Float(self.yaw), Nbt::Float(0.0)]));
         nbtio::set(&mut e, "UUID", nbtio::uuid_nbt(self.uuid));
         nbtio::set(&mut e, "Invulnerable", Nbt::Byte(i8::from(self.invulnerable)));
+        if self.invulnerable_time > 0 {
+            nbtio::set(&mut e, "invulnerable_time", Nbt::Int(self.invulnerable_time));
+        } else {
+            nbtio::remove(&mut e, "invulnerable_time");
+        }
         // As loaded until a push changes it: the compound read keeps its own field.
         if self.on_ground != int(&e, "OnGround").is_some_and(|v| v != 0) {
             nbtio::set(&mut e, "OnGround", Nbt::Byte(i8::from(self.on_ground)));
@@ -111,8 +120,13 @@ impl Crystal {
         e
     }
 
-    /// Everything `save` reads besides the compound kept from the load (which never changes
-    /// after it). Floats are kept by their bits so that -0.0 against 0.0 or a NaN payload count
+    /// The fields a crystal shares with every entity (tags, name…), kept in its compound.
+    fn kept(&self) -> crate::common_fields::Kept {
+        crate::common_fields::Kept::read(&self.nbt)
+    }
+
+    /// Everything `save` reads besides the compound kept from the load (a command that changes
+    /// it has every compound rebuilt). Floats are kept by their bits so that -0.0 against 0.0 or a NaN payload count
     /// as a change, exactly like the saved doubles.
     pub(crate) fn saved_fields(&self) -> SavedFields {
         SavedFields {
@@ -122,6 +136,7 @@ impl Crystal {
             vel: self.vel.map(f64::to_bits),
             yaw: self.yaw.to_bits(),
             invulnerable: self.invulnerable,
+            invulnerable_time: self.invulnerable_time,
             on_ground: self.on_ground,
             beam: self.beam,
             show_bottom: self.show_bottom,
@@ -155,6 +170,7 @@ pub(crate) struct SavedFields {
     vel: [u64; 3],
     yaw: u32,
     invulnerable: bool,
+    invulnerable_time: i32,
     on_ground: bool,
     beam: Option<[i32; 3]>,
     show_bottom: bool,
@@ -219,6 +235,7 @@ impl Server {
         if meet != crate::walk::Meet::Tick {
             return;
         }
+        c.invulnerable_time -= i32::from(c.invulnerable_time > 0);
         c.time += 1;
         let (id, pos) = (c.id, c.pos);
         self.crystal_block_effects(id, pos);
@@ -327,7 +344,7 @@ impl Server {
             c.stuck = k;
         }
         if hurt {
-            self.crystal_hurt(id, "minecraft:cactus", None, false);
+            self.crystal_hurt(id, "minecraft:cactus", None);
         }
     }
 
@@ -364,14 +381,103 @@ impl Server {
         id
     }
 
+    /// A command changed the kept compound of a crystal: the compounds commands read are rebuilt.
+    fn crystal_compounds_changed(&mut self) {
+        self.mobs.end.snapshot_fields.clear();
+        self.mobs.end.snapshots.clear();
+        self.end_snapshot();
+    }
+
+    /// Field `key` of crystal `id` replaced (its tags); false when there is no such crystal.
+    pub(crate) fn end_crystal_set(&mut self, id: i32, key: &str, value: Nbt) -> bool {
+        let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) else { return false };
+        nbtio::set(&mut c.nbt, key, value);
+        self.crystal_compounds_changed();
+        true
+    }
+
+    /// Crystal `id` moved (and turned). It has no regular position updates: those who hold it learn
+    /// it from the command that teleports it (`command`: its relative axes), at once.
+    pub(crate) fn end_crystal_moved(
+        &mut self,
+        id: i32,
+        pos: [f64; 3],
+        rot: Option<[f32; 2]>,
+        command: Option<[bool; 3]>,
+    ) -> bool {
+        let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) else { return false };
+        c.pos = pos;
+        c.yaw = rot.map_or(c.yaw, |r| r[0]);
+        let (rot, held) = ([c.yaw, rot.map_or(0.0, |r| r[1])], c.observers);
+        let told = command.map(|rel| crate::commands::loose_ents::kept_axes(c.vel, rel));
+        if let Some(vel) = told {
+            c.vel = [vel[0], 0.0, vel[2]];
+        }
+        self.crystal_compounds_changed();
+        if held.any()
+            && let Some(vel) = told
+        {
+            self.to_audience(Audience::of(held), || self.announce_still_move(id, pos, vel, rot, false));
+        }
+        true
+    }
+
+    /// `/data` on crystal `id`: read back from `n`, its UUID kept, and what changed sent.
+    pub(crate) fn end_crystal_modified(&mut self, id: i32, n: &Nbt) -> bool {
+        let Some(i) = self.mobs.end.crystals.iter().position(|c| c.id == id && !c.removed) else { return false };
+        self.load_portal_cooldown(id, n);
+        let was = &self.mobs.end.crystals[i];
+        let read = Crystal::load(id, n);
+        let mut track = was.track.clone();
+        track.needs_sync = true;
+        let c = Crystal {
+            uuid: was.uuid,
+            time: was.time,
+            piston: was.piston,
+            stuck: was.stuck,
+            observers: was.observers,
+            rank: was.rank,
+            track,
+            ..read
+        };
+        let (now, before) = (c.kept(), was.kept());
+        let mut values = now.data_changes(&before);
+        if now.shared_flags(0) != before.shared_flags(0) {
+            values.insert(0, (0, Meta::Byte(now.shared_flags(0))));
+        }
+        if c.beam != was.beam {
+            values.push((8, Meta::BlockPos(c.beam)));
+        }
+        if c.show_bottom != was.show_bottom {
+            values.push((9, Meta::Bool(c.show_bottom)));
+        }
+        // Its new place leaves with its velocity at the next tracking; a turn does not.
+        let (turned, held) = (c.yaw != was.yaw, c.observers);
+        let (pos, rot) = (c.pos, [c.yaw, 0.0]);
+        self.mobs.end.crystals[i] = c;
+        if held.any() {
+            self.to_audience(Audience::of(held), || {
+                if turned {
+                    self.announce_still_move(id, pos, [0.0; 3], rot, false);
+                }
+                if !values.is_empty() {
+                    let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
+                }
+            });
+        }
+        self.crystal_compounds_changed();
+        true
+    }
+
     /// Damage to a crystal; true if it lands.
-    pub(crate) fn crystal_hurt(&mut self, id: i32, ty: &str, by: Option<Ent>, creative: bool) -> bool {
+    pub(crate) fn crystal_hurt(&mut self, id: i32, ty: &str, by: Option<Ent>) -> bool {
         let Some(i) = self.mobs.end.crystals.iter().position(|c| c.id == id && !c.removed) else { return false };
         let c = &self.mobs.end.crystals[i];
-        // Invulnerable (except creative player or damage that bypasses),
-        // fire-immune.
+        // Invulnerable (except to damage that bypasses it and to whatever a creative player causes:
+        // a blow, a projectile, an explosion), fire-immune.
         let bypass = self.dmg_tag(ty, "minecraft:bypasses_invulnerability");
-        if c.invulnerable && !bypass && !creative {
+        let creative = by == Some(Ent::Player) && self.game_mode == 1;
+        if (c.invulnerable || c.invulnerable_time > 0) && !bypass && !creative {
             return false;
         }
         if self.dmg_tag(ty, "minecraft:is_fire") {
@@ -382,8 +488,11 @@ impl Server {
         {
             return false;
         }
-        let pos = c.pos;
+        let (pos, uuid) = (c.pos, c.uuid);
         self.mobs.end.crystals[i].removed = true;
+        // Commands and clicks no longer find it, before its tick as after.
+        self.end_snapshot();
+        self.entity_scores_removed(uuid);
         if !self.dmg_tag(ty, "minecraft:is_explosion") {
             let ety = if by.is_some() { "minecraft:player_explosion" } else { "minecraft:explosion" };
             self.game_event_src("minecraft:explode", pos, Some(crate::mobs::recent::vibration::Src::Other), None);
@@ -406,13 +515,12 @@ impl Server {
         }
         let pos = c.pos;
         self.mobs.attack_ticker = 0;
-        let creative = self.game_mode == 1;
         // Damage source of the weapon (its type, the mace's smash).
         let weapon = self.player_weapon();
         let smash = weapon.as_ref().is_some_and(|w| w.id == crate::mace::MACE)
             && crate::mace::can_smash(self.life.vit.fall, self.proj_player.fall_flying);
         let ty = self.weapon_damage_type(weapon.as_ref(), smash, "minecraft:player_attack");
-        if self.crystal_hurt(id, &ty, Some(Ent::Player), creative) {
+        if self.crystal_hurt(id, &ty, Some(Ent::Player)) {
             // Non-living target hit: the player forgets their last victim; the weapon's after-hit
             // effects still run (Wind Burst).
             self.set_last_hurt_mob(Some(Ent::Player), None);
@@ -477,7 +585,8 @@ impl Server {
             data: 0,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        let mut values = Vec::new();
+        let kept = c.kept();
+        let mut values = kept.announced_data(kept.shared_flags(0));
         if c.beam.is_some() {
             values.push((8, Meta::BlockPos(c.beam)));
         }

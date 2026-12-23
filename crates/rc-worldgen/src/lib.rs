@@ -34,6 +34,7 @@ pub mod material;
 pub mod math;
 pub mod noise;
 pub mod opt;
+mod pack_overlay;
 pub mod palette;
 pub mod placement;
 pub mod proto;
@@ -118,9 +119,12 @@ mod jar_share_tests;
 #[cfg(test)]
 mod name_lookup_tests;
 #[cfg(test)]
+mod pack_overlay_tests;
+#[cfg(test)]
 mod vine_rules_tests;
 
 pub use generator::{Generator, NoiseSettings};
+pub use pack_overlay::PackOverlay;
 pub use sampler::Ctx;
 pub use terrain::{BiomeCache, TerrainGenerator};
 pub use volume::Volume;

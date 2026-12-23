@@ -120,7 +120,8 @@ fn an_opening_box_follows_each_entity_s_own_rule() {
     let id = p.s.proj_new_id();
     let item = Stack { id: "minecraft:arrow".into(), count: 1, components: None };
     let mut arrow = Proj::new(PKind::Arrow, id, [36.5, -58.95, 0.5], item);
-    (arrow.no_gravity, arrow.in_ground, arrow.last_state) = (true, true, Some(p.s.air()));
+    arrow.kept.update(|k| k.no_gravity = true);
+    (arrow.in_ground, arrow.last_state) = (true, Some(p.s.air()));
     p.s.proj_add(arrow);
     let height = |p: &Probe, x: f64| {
         let at = |e: &rc_proto::nbt::Nbt| crate::nbtio::f64s::<3>(e.get("Pos")).filter(|q| (q[0] - x).abs() < 0.01);

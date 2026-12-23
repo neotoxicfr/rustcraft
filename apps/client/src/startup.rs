@@ -303,6 +303,7 @@ pub(crate) fn run() {
         palette: Arc::new(Vec::new()),
         env: environ::EnvState::default(),
         biome_names: Vec::new(),
+        world_types: Arc::default(),
         world: World {
             grid: ChunkGrid::new(16),
             min_y: 0,

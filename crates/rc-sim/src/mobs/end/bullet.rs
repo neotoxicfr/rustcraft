@@ -189,7 +189,7 @@ impl Server {
         }
         let live = target.is_some_and(|t| self.ent_alive(t) && !(t == Ent::Player && self.game_mode == 3));
         if !live {
-            if !p.no_gravity {
+            if !p.kept.no_gravity {
                 p.vel[1] -= PKind::ShulkerBullet.gravity();
             }
         } else {
@@ -266,7 +266,7 @@ impl Server {
         }
         // A part of the dragon is not living (no effect).
         if ok && self.target_kind(t) != Some(super::super::species::Kind::EnderDragon) {
-            self.give_ent_effect(t, Inst::new("minecraft:levitation", 200, 0), 1.0);
+            self.give_ent_effect(t, Inst::new("minecraft:levitation", 200, 0), 1.0, Some(self.effect_source(p)));
         }
     }
 
@@ -280,7 +280,7 @@ impl Server {
 
     /// Any damage breaks the bullet `p` (out of its slot): sound, 15 particles.
     pub(crate) fn bullet_break(&mut self, p: &mut Proj) {
-        if !p.silent {
+        if !p.kept.silent {
             self.world_sound("minecraft:entity.shulker_bullet.hurt", 5, p.pos, 1.0, 1.0);
         }
         self.particles("minecraft:crit", p.pos, [0.2, 0.2, 0.2], 0.0, 15);

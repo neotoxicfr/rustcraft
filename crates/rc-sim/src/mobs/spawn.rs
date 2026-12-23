@@ -105,6 +105,8 @@ pub struct Group {
     pub tropical_variant: Option<i32>,
     /// F10: two axolotl variants drawn for the group.
     pub axolotl: Option<[i32; 2]>,
+    /// Mob placed with a structure: its follow bonus and left hand, already drawn by the generation.
+    pub structure_draws: Option<(f64, bool)>,
 }
 
 const MOON: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
@@ -308,10 +310,10 @@ impl Server {
         let total = self.overworld_clock() as f32;
         let chunk = self.chunks.get(&(p[0] >> 4, p[2] >> 4)).and_then(|c| c.as_ref());
         let inhabited = chunk.map_or(0, |c| c.inhabited_time) as f32;
-        // Moon phase: overworld "moon" timeline; elsewhere full moon (default value).
+        // Moon phase: "moon" timeline of the type; without it full moon (default value).
         let moon = match chunk {
             None => 0.0,
-            Some(_) if self.dim.name == "minecraft:overworld" => MOON[self.day_index().rem_euclid(8) as usize],
+            Some(_) if self.dim_kind().moon => MOON[self.day_index().rem_euclid(8) as usize],
             Some(_) => MOON[0],
         };
         let mut scale = 0.75;
@@ -500,9 +502,14 @@ impl Server {
             group.size += 1;
         }
         // Tracking bonus, left-handed.
-        let bonus = self.mobs.rng.triangle(0.0, 0.114_850_000_000_000_01);
+        let (bonus, left_handed) = match group.structure_draws.take() {
+            Some(drawn) => drawn,
+            None => {
+                (self.mobs.rng.triangle(0.0, 0.114_850_000_000_000_01), self.mobs.rng.next_float() < 0.05)
+            }
+        };
         m.attrs.follow.set_perm_mod("minecraft:random_spawn_bonus", bonus, 1);
-        m.left_handed = self.mobs.rng.next_float() < 0.05;
+        m.left_handed = left_handed;
         let conversion = reason == Reason::Conversion;
         if conversion {
             // Group imposed by the conversion: never a baby, mount possible.
@@ -962,6 +969,8 @@ impl Server {
         let mut merged = self.mob_nbt(m);
         crate::commands::cmds_data::merge(&mut merged, &extra);
         let uuid = m.uuid;
+        self.join_team_of_entity(uuid, &merged);
+        crate::nbtio::remove(&mut merged, "Team");
         self.load_mob(m, &merged);
         self.load_portal_cooldown(m.id, &merged);
         m.uuid = uuid;
@@ -2062,9 +2071,9 @@ impl Server {
                 draw_new_delay = true;
                 break;
             };
-            let pos = match crate::nbtio::list(compound.get("Pos")) {
-                [Nbt::Double(x), Nbt::Double(y), Nbt::Double(z)] => [*x, *y, *z],
-                _ => {
+            let pos = match crate::nbtio::f64s::<3>(compound.get("Pos")) {
+                Some(at) => at,
+                None => {
                     let r = &mut self.mobs.rng;
                     let x = f64::from(p[0]) + (r.next_double() - r.next_double()) * f64::from(spawn_range) + 0.5;
                     let y = f64::from(p[1] + r.next_int_bound(3) - 1);
@@ -2116,6 +2125,7 @@ impl Server {
         if !species_only {
             let mut full = spawn.compound.clone();
             crate::nbtio::set(&mut full, "Pos", Nbt::List(pos.iter().map(|&v| Nbt::Double(v)).collect()));
+            self.join_teams_of_compound(&mut full);
             self.load_mob(&mut m, &full);
             m.set_pos(pos);
             m.old = pos;
@@ -2175,27 +2185,16 @@ impl Server {
     }
 
     /// Entities of the class of `type_name`, other than mobs and players, whose box touches
-    /// `area`: projectiles in flight count too (a spawner of arrows reaches its cap).
+    /// `area`: projectiles in flight, primed TNT and falling blocks count too (a spawner of arrows
+    /// reaches its cap).
     fn non_mob_entities_in(&self, type_name: &str, area: &rc_physics::Aabb) -> usize {
-        use crate::blocks::entities::EntKind;
         use crate::commands::ents::E;
-        let listed = self.all_ents().into_iter().filter(|&e| {
+        let counted = |e: E| {
             !matches!(e, E::Player | E::Mob(_))
                 && same_entity_class(&self.ent_type(e), type_name)
                 && self.e_bbox(e).intersects(area)
-        });
-        // Primed TNT and falling blocks live in the block simulation's own list.
-        let simulated = self.bs.entities.list.iter().filter(|e| {
-            let name = match e.kind {
-                EntKind::Tnt(_) => "minecraft:tnt",
-                EntKind::Falling(_) => "minecraft:falling_block",
-            };
-            !e.removed && name == type_name && Self::entity_box(e).intersects(area)
-        });
-        // Projectiles live in their own list; each type has its own class.
-        let projectiles =
-            self.proj.list.iter().filter(|p| !p.removed && p.kind.name() == type_name && p.bbox().intersects(area));
-        listed.count() + simulated.count() + projectiles.count()
+        };
+        self.all_ents().into_iter().filter(|&e| counted(e)).count()
     }
 
     /// A living player within `RequiredPlayerRange` of the spawner, read on its data in place.

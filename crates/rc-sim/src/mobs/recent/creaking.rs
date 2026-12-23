@@ -280,7 +280,7 @@ fn installed_player_effect(s: &mut Server, m: &mut Mob, active: bool) -> PlayerE
     }
     let disguised = s.slots[5].as_ref().is_some_and(|h| s.item_tag(&h.id, "minecraft:gaze_disguise_equipment"));
     let eye = m.eye_y();
-    let heights = [eye, m.pos()[1] + 0.5, (eye + m.pos()[1]) / 2.0];
+    let heights = [eye, m.pos()[1] + 0.5 * m.scale, (eye + m.pos()[1]) / 2.0];
     if (!active || !disguised) && s.player_looks_at(m, 0.5, &heights) {
         if active {
             return PlayerEffect::Freezes;

@@ -252,16 +252,16 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, sp: &ScatPiece, rng: &mut DecoRng,
             if p.zone.contains(w) && !(*witch && *cat) {
                 use crate::structure_entities as se;
                 let at = [f64::from(w[0]) + 0.5, f64::from(w[1]), f64::from(w[2]) + 0.5];
-                let mark = || vec![("rc_finalize_structure".into(), rc_proto::nbt::Nbt::Byte(1))];
                 if !*witch {
                     *witch = true;
-                    p.r.add_entity(w[0], w[2], se::with(se::mob("minecraft:witch", at, 0.0, true), mark()));
+                    let e = se::finalized(p.r, "minecraft:witch", at);
+                    p.r.add_entity(w[0], w[2], e);
                 }
                 if !*cat {
                     *cat = true;
-                    let mut extra = mark();
-                    extra.push(("variant".into(), rc_proto::nbt::Nbt::String("minecraft:all_black".into())));
-                    p.r.add_entity(w[0], w[2], se::with(se::mob("minecraft:cat", at, 0.0, true), extra));
+                    let black = ("variant".into(), rc_proto::nbt::Nbt::String("minecraft:all_black".into()));
+                    let e = se::with(se::finalized(p.r, "minecraft:cat", at), vec![black]);
+                    p.r.add_entity(w[0], w[2], e);
                 }
             }
         }

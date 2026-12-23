@@ -10,6 +10,7 @@
 use rc_physics::Aabb;
 
 use super::mob::Mob;
+use super::species::Kind;
 use crate::server::Server;
 
 /// Box of center `c` and sides `s`.
@@ -108,13 +109,21 @@ pub(crate) fn closest_free(allowed: &Aabb, preferred: [f64; 3], size: [f64; 3], 
 }
 
 impl Server {
-    /// Size of the mob compared with the last one seen: if the box has grown (not the first
-    /// reading, not a vex that passes through blocks, new size <= 4), the position is refit.
+    /// Size of the mob, its `scale` attribute read again, compared with the last one seen: if the
+    /// box has grown (not the first reading, not a cube, new size <= 4, and not a vex: the game
+    /// resizes it inside its own tick, the only moment it has no physics), the position is refit.
     /// Called at the start and at the end of the common tick.
+    ///
+    /// The first reading, at the start of its first tick in a world, leaves the attribute aside: a
+    /// mob that comes with a scale (summoned, read from the disk, through a portal) grows at the end
+    /// of that tick, moved out of the walls like any other.
     pub(crate) fn mob_refit(&mut self, m: &mut Mob) {
+        if m.body_fx.dims.is_some() || m.sized_when_read() {
+            m.refresh_scale();
+        }
         let (w, h) = m.dims_wh();
         let Some((ow, oh)) = m.body_fx.dims.replace((w, h)) else { return };
-        if (w <= ow && h <= oh) || w > 4.0 || h > 4.0 || super::illagers::no_physics(m) {
+        if (w <= ow && h <= oh) || w > 4.0 || h > 4.0 || m.kind.is_cube() || m.kind == Kind::Vex {
             return;
         }
         self.refit_after_growth(m, (ow, oh), (w, h));
