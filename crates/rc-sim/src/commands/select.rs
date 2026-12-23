@@ -67,11 +67,17 @@ pub struct Sel {
 }
 
 pub fn read_range(s: &str) -> Option<Range> {
+    read_bounds::<f64>(s)
+}
+
+/// Bounds of a range read with the precision of `T`: `f32` for a rotation.
+fn read_bounds<T: std::str::FromStr + Into<f64>>(s: &str) -> Option<Range> {
+    let read = |t: &str| t.parse::<T>().ok().map(Into::into);
     if let Some((a, b)) = s.split_once("..") {
-        let p = |t: &str| if t.is_empty() { Some(None) } else { t.parse::<f64>().ok().map(Some) };
+        let p = |t: &str| if t.is_empty() { Some(None) } else { read(t).map(Some) };
         Some(Range { min: p(a)?, max: p(b)? })
     } else {
-        let v = s.parse::<f64>().ok()?;
+        let v = read(s)?;
         Some(Range { min: Some(v), max: Some(v) })
     }
 }
@@ -166,9 +172,9 @@ pub fn parse(text: &str) -> Option<Sel> {
     let read_word = |i: &mut usize| -> String {
         skip_ws(i);
         if matches!(chars.get(*i), Some('"' | '\'')) {
-            let mut p = snbt::P { s: &chars, i: *i };
-            let v = p.quoted().unwrap_or_default();
-            *i = p.i;
+            let mut r = rc_commands::reader::Reader::new(&chars, *i);
+            let v = r.read_quoted().unwrap_or_default();
+            *i = r.cursor;
             return v;
         }
         let st = *i;
@@ -258,8 +264,8 @@ pub fn parse(text: &str) -> Option<Sel> {
                     "dx" => s.d[0] = v.parse().ok(),
                     "dy" => s.d[1] = v.parse().ok(),
                     "dz" => s.d[2] = v.parse().ok(),
-                    "x_rotation" => s.x_rot = read_range(&v),
-                    "y_rotation" => s.y_rot = read_range(&v),
+                    "x_rotation" => s.x_rot = read_bounds::<f32>(&v),
+                    "y_rotation" => s.y_rot = read_bounds::<f32>(&v),
                     "limit" => s.limit = v.parse().unwrap_or(1),
                     "sort" => {
                         s.sort = match v.as_str() {
@@ -396,7 +402,7 @@ fn simple_lower(c: char) -> char {
     }
 }
 
-fn wrap_degrees(v: f64) -> f64 {
+fn wrap_degrees(v: f32) -> f32 {
     let mut w = v % 360.0;
     if w >= 180.0 {
         w -= 360.0;
@@ -407,10 +413,12 @@ fn wrap_degrees(v: f64) -> f64 {
     w
 }
 
+/// `x_rotation` and `y_rotation`: bounds and rotation are folded and compared in single
+/// precision, so `x_rotation=0.1` finds an entity turned by 0.1.
 pub(super) fn rot_test(r: &Range, v: f32) -> bool {
-    let min = wrap_degrees(r.min.unwrap_or(0.0));
-    let max = wrap_degrees(r.max.unwrap_or(359.0));
-    let v = wrap_degrees(f64::from(v));
+    let min = wrap_degrees(r.min.unwrap_or(0.0) as f32);
+    let max = wrap_degrees(r.max.unwrap_or(359.0) as f32);
+    let v = wrap_degrees(v);
     if min > max { v >= min || v <= max } else { v >= min && v <= max }
 }
 
