@@ -312,6 +312,18 @@ fn shadows_silhouettes_and_screens_are_the_same_too() {
     same(&mut k, "screen", FORMAT, Part::Screen, &[Material::Cutout, Material::Worn]);
 }
 
+/// The wind that turns around a glowing breeze, drawn like the rest, is not in its silhouette.
+#[test]
+fn the_wind_of_a_breeze_does_not_glow() {
+    let Some(mut k) = kit() else { return };
+    let breeze = spawn(&k, "breeze", 7, |_| {});
+    k.r.glow.insert(breeze.uuid, 0xff_ffff);
+    k.draw(&breeze);
+    let winds = |list: &[(u8, u32, u32, Instance)]| list.iter().filter(|i| i.3.light & LIGHT_SCROLL != 0).count();
+    assert_eq!((winds(&k.r.instances.concat()), winds(&k.r.glow_list)), (1, 0));
+    assert!(!k.r.glow_list.is_empty(), "the body glows");
+}
+
 /// Front of the head of a hurt zombie facing south, by hand: 8 pixels wide, its bottom 1.501 blocks high, in the corner
 /// (8, 8) of an image of 64 by 64.
 #[test]

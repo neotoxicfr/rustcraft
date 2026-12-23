@@ -4400,7 +4400,8 @@ impl EntityRenderer {
             let from = from.min(list.len());
             // The pass takes the place of the rank, which the silhouettes have no use for.
             let pass = (GLOW_PASSES[k] as u8) << 4;
-            for &(src, first, count, inst) in &list[from..] {
+            // The wind of a breeze or of a wind charge has none.
+            for &(src, first, count, inst) in list[from..].iter().filter(|i| i.3.light & LIGHT_SCROLL == 0) {
                 self.glow_list.push((src & 15 | pass, first, count, Instance { color, ..inst }));
             }
         }
