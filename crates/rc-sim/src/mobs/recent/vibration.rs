@@ -637,9 +637,8 @@ impl Server {
     /// Seat of the player behind `info`, `None` when there is none in this world (`info` then
     /// names nobody).
     fn seat_behind(&self, info: &mut VibInfo) -> Option<Option<usize>> {
-        if self.lan.is_none() {
-            return None;
-        }
+        // A closed world has one player.
+        self.lan.as_ref()?;
         let player = info.player.or(info.src_uuid).or(info.owner_uuid)?;
         let seat = self.seat_of_profile_here(player);
         if seat.is_none() {

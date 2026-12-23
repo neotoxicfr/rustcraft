@@ -16,18 +16,23 @@ pub struct Peer {
     events: Sender<Event>,
     link: Arc<Link>,
     uuid: u128,
-    /// Events of the tick in progress, published together at its end ([`Self::hold`]).
-    held: RefCell<Vec<Event>>,
-    holding: Cell<bool>,
+    held: Box<Held>,
     /// Client packets: VarInt identifier then body. Closed when the client quits.
     pub packets: Receiver<Vec<u8>>,
+}
+
+/// Events of the tick in progress, published together at its end ([`Peer::hold`]).
+#[derive(Default)]
+struct Held {
+    events: RefCell<Vec<Event>>,
+    holding: Cell<bool>,
 }
 
 impl Peer {
     /// Publishes an event, or keeps it while the events are held; false if the client is gone.
     pub fn send(&self, e: Event) -> bool {
-        if self.holding.get() {
-            self.held.borrow_mut().push(e);
+        if self.held.holding.get() {
+            self.held.events.borrow_mut().push(e);
             return true;
         }
         self.publish(e)
@@ -35,17 +40,17 @@ impl Peer {
 
     /// The events are kept until [`Self::release`]: the client never draws a tick half done.
     pub fn hold(&self) {
-        self.holding.set(true);
+        self.held.holding.set(true);
     }
 
     pub fn holding(&self) -> bool {
-        self.holding.get()
+        self.held.holding.get()
     }
 
     /// Publishes the events kept, in their order; the next ones go out at once again.
     pub fn release(&self) {
-        self.holding.set(false);
-        for e in self.held.borrow_mut().drain(..) {
+        self.held.holding.set(false);
+        for e in self.held.events.borrow_mut().drain(..) {
             self.publish(e);
         }
     }
@@ -82,6 +87,6 @@ pub fn session(data: Arc<rc_data::VersionData>, uuid: u128) -> Result<(Session, 
     let (ptx, prx) = crossbeam_channel::unbounded();
     let names = crate::protolog::Names::new(&data);
     let link = Arc::new(Link::with_sink(Some(Sink::Memory(ptx)), ids, names, Cookies::default()));
-    let peer = Peer { events: etx, link: link.clone(), uuid, held: RefCell::default(), holding: Cell::new(false), packets: prx };
+    let peer = Peer { events: etx, link: link.clone(), uuid, held: Box::default(), packets: prx };
     Ok((Session { events: erx, data, link }, peer))
 }
