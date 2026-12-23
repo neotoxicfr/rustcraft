@@ -1340,51 +1340,11 @@ impl Server {
     /// `spectator_action`: as a spectator, the camera moves to the targeted entity if it is within
     /// the border, within entity reach + 3 and selectable.
     pub(crate) fn on_spectator_action(&mut self, target: Option<i32>) {
-        use crate::commands::ents::E;
         if !self.player_ready() || self.game_mode != 3 {
             return;
         }
-        let Some(e) = target.and_then(|id| self.e_of_net(id)) else { return };
-        if !self.click_in_reach(self.ent_id(e)) {
-            return;
-        }
-        let ty = self.ent_type(e);
-        let short = ty.trim_start_matches("minecraft:");
-        let pickable = match e {
-            // The player themselves (spectator); another player is never found by network
-            // identifier here (`e_of_net` reads the world's lists).
-            E::Player | E::OtherPlayer(_) => false,
-            E::Mob(_) => short != "ender_dragon",
-            E::Item(_) | E::Orb(_) => false,
-            // Armor stand: alive, selectable except as a marker.
-            E::Other(_) if short == "armor_stand" => {
-                self.ent_nbt(e).get("Marker").and_then(rc_proto::nbt::Nbt::as_i64).unwrap_or(0) == 0
-            }
-            // Attached to a block, crystal, interaction, falling block, TNT, shulker bullet,
-            // vehicles, and projectiles of the `redirectable_projectile` tag (fireball, wind
-            // charges); the other projectiles and arrows are not.
-            E::Other(_) => {
-                matches!(
-                    short,
-                    "item_frame"
-                        | "glow_item_frame"
-                        | "painting"
-                        | "leash_knot"
-                        | "end_crystal"
-                        | "falling_block"
-                        | "tnt"
-                        | "shulker_bullet"
-                        | "interaction"
-                        | "fireball"
-                        | "wind_charge"
-                        | "breeze_wind_charge"
-                        | "minecart"
-                ) || short.ends_with("_boat")
-                    || short.ends_with("_raft")
-                    || short.ends_with("_minecart")
-            }
-        };
-        if pickable {
+        let Some(id) = target.filter(|&id| self.click_in_reach(id)) else { return };
+        if let Some(e) = self.aimed_camera_target(id) {
             self.set_camera(Some(e));
         }
     }

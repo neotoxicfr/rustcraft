@@ -364,3 +364,78 @@ fn a_dead_player_leaves_the_locator_bar() {
     t.s.waypoints_tick();
     assert_eq!(about(&host_waypoints(&t), guest).len(), 1);
 }
+
+// ---- spectators -----------------------------------------------------------------------------
+
+/// Entities the host's camera was put on by a spectator's click on `id`.
+fn cameras_after_click(t: &mut T, id: i32) -> Vec<i32> {
+    drain(t);
+    t.s.on_spectator_action(Some(id));
+    drain(t).iter().filter_map(|e| if let Event::SetCamera(id) = e { Some(*id) } else { None }).collect()
+}
+
+/// A spectator clicking another player looks through its eyes and rides along with it, until it
+/// leaves; a click on another spectator does nothing. Before: another player was never found.
+#[test]
+fn a_spectator_looks_through_another_player() {
+    let (mut t, _g) = with_guests("m10-spectate-player", &[[2.5, NEAR[1], 0.5]]);
+    let id = t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().player_id;
+    (t.s.loaded, t.s.game_mode) = (true, 3);
+    t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap().game_mode = 3;
+    assert!(cameras_after_click(&mut t, id).is_empty(), "a spectator cannot be aimed at");
+    t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap().game_mode = 0;
+    assert_eq!(cameras_after_click(&mut t, id), [id]);
+    let at = [3.5, NEAR[1], 1.5];
+    let c = t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap();
+    (c.pos, c.yaw) = (at, 40.0);
+    t.s.spectator_camera_tick();
+    assert_eq!((t.s.pos, t.s.yaw), (at, 40.0), "along with the player");
+    t.s.lan_leave(0);
+    t.s.spectator_camera_tick();
+    assert_eq!(t.s.spectated_entity(), None, "the player left the game");
+}
+
+/// What a spectator's click can aim at among the entities the commands do not list, and the
+/// decorations left out before (mannequin, cushion): the projectiles only when they can be hit back.
+#[test]
+fn a_spectator_looks_through_what_can_be_aimed_at() {
+    let mut t = open("m10-spectate-entities");
+    (t.s.loaded, t.s.game_mode) = (true, 3);
+    let every_id = |t: &T| -> std::collections::BTreeSet<i32> {
+        let sim = t.s.bs.entities.list.iter().map(|e| e.id);
+        let flying = t.s.proj.list.iter().map(|p| p.id);
+        sim.chain(flying).chain(t.s.all_ents().into_iter().map(|e| t.s.ent_id(e))).collect()
+    };
+    let cases = [
+        ("tnt", true),
+        ("falling_block", true),
+        ("fireball", true),
+        ("wind_charge", true),
+        ("breeze_wind_charge", true),
+        ("shulker_bullet", true),
+        ("small_fireball", false),
+        ("snowball", false),
+        ("mannequin", true),
+        ("cushion", true),
+    ];
+    for (kind, aimable) in cases {
+        let before = every_id(&t);
+        let at = t.s.pos;
+        assert!(command(&mut t, &format!("summon minecraft:{kind} ~2 ~ ~ {{NoGravity:1b}}")).0, "summon {kind}");
+        let new: Vec<i32> = every_id(&t).difference(&before).copied().collect();
+        let [id] = new[..] else { panic!("{kind}: {new:?}") };
+        let cameras = cameras_after_click(&mut t, id);
+        assert_eq!(cameras, if aimable { vec![id] } else { vec![] }, "{kind}");
+        t.s.set_camera(None);
+        t.s.pos = at;
+        t.s.teleport = None;
+    }
+    // The camera comes back once the entity is gone.
+    let tnt = t.s.bs.entities.list.iter().find(|e| matches!(e.kind, crate::blocks::entities::EntKind::Tnt(_))).unwrap().id;
+    assert_eq!(cameras_after_click(&mut t, tnt), [tnt]);
+    t.s.spectator_camera_tick();
+    assert!(t.s.spectated_entity().is_some(), "the TNT still burns");
+    t.s.bs.entities.list.clear();
+    t.s.spectator_camera_tick();
+    assert_eq!(t.s.spectated_entity(), None);
+}
