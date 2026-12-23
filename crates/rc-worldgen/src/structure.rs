@@ -830,8 +830,8 @@ impl StructureGen {
     }
 
     /// Lowers the capacity of each start cache table (tests: 0 empties a table at each insertion).
-    #[cfg(test)]
-    pub(crate) fn set_start_table_capacity(&mut self, n: usize) {
+    #[doc(hidden)]
+    pub fn set_start_table_capacity(&mut self, n: usize) {
         self.starts.table_capacity = n;
     }
 
@@ -964,10 +964,12 @@ impl StructureGen {
         read(&v)
     }
 
-    /// Empties a table of the start cache that reached its capacity, before an insertion.
+    /// Empties a table of the start cache that reached its capacity, before an insertion. The lists
+    /// someone still holds stay: their pieces carry the state placement gave them, and a second
+    /// list of the same starts would begin without it.
     fn make_room_in(&self, table: &mut start_cache::Table) {
         if table.ready.len() > self.starts.table_capacity {
-            table.ready.clear();
+            table.ready.retain(|_, list| !list.is_empty() && Arc::strong_count(list) > 1);
             self.starts_clears.fetch_add(1, Ordering::Relaxed);
         }
     }

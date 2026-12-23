@@ -9,7 +9,7 @@ use super::cmds_basic::{Touched, Track};
 use super::cmds_s9b::Slot;
 use super::ents::E;
 use super::src::{Fail, Src};
-use super::text::{jf, lit};
+use super::text::{self, jf, lit};
 use super::{Parsed, R, Seg, args};
 use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
@@ -790,11 +790,11 @@ impl Server {
     /// `tick query|rate|freeze|unfreeze|step|sprint`.
     fn cmd_tick(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
         let w: Vec<&str> = seg.path.iter().map(String::as_str).collect();
-        let ms = |n: u64| format!("{:.1}", n as f32 / 1_000_000.0);
+        let ms = |n: u64| text::fixed(f64::from(n as f32 / 1_000_000.0), 1);
         match w.get(1).copied() {
             Some("query") => {
                 let t = &self.cmd.ticking;
-                let (rate, busy, target) = (format!("{:.1}", t.rate()), t.average_tick_nanos(), t.nanos_per_tick());
+                let (rate, busy, target) = (text::fixed(f64::from(t.rate()), 1), t.average_tick_nanos(), t.nanos_per_tick());
                 let (p50, p95, p99, n) = t.percentiles();
                 // The query keeps its status for the source (the same status is relayed by the
                 // commands that change it).
@@ -820,7 +820,7 @@ impl Server {
                 self.cmd.ticking.set_rate(r);
                 self.on_tick_rate_changed();
                 self.send_ticking_state();
-                self.ok_with(s, |_| tr!("commands.tick.rate.success", format!("{r:.1}")));
+                self.ok_with(s, |_| tr!("commands.tick.rate.success", text::fixed(f64::from(r), 1)));
                 Ok(r as i32)
             }
             Some(f @ ("freeze" | "unfreeze")) => {
@@ -1140,7 +1140,7 @@ impl Server {
                     }
                 };
                 let tps = f64::from(ticks) / secs;
-                self.ok_with(s, |_| tr!("commands.debug.stopped", java_2f(secs), ticks, java_2f(tps)));
+                self.ok_with(s, |_| tr!("commands.debug.stopped", text::f2(secs), ticks, text::f2(tps)));
                 Ok(if tps.is_nan() { 0 } else { tps as i32 })
             }
             Some("function") => self.cmd_debug_function(s, p, seg),
@@ -1206,17 +1206,6 @@ impl Server {
             Some("stop") => Err(Fail(tr!("commands.jfr.dump.failed", "Not currently profiling"))),
             _ => Err(Fail(tr!("command.unknown.command"))),
         }
-    }
-}
-
-/// Language-independent `%.2f` formatting: NaN and infinities written like Java.
-pub(crate) fn java_2f(v: f64) -> String {
-    if v.is_nan() {
-        "NaN".into()
-    } else if v.is_infinite() {
-        if v > 0.0 { "Infinity".into() } else { "-Infinity".into() }
-    } else {
-        format!("{v:.2}")
     }
 }
 

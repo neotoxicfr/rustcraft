@@ -170,6 +170,14 @@ pub struct Failure {
     pub reason: &'static str,
 }
 
+/// For the log: where the conversion stopped, and why.
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Failure { from, version, step, reason } = self;
+        write!(f, "data of version {from} not converted at {version}.{step}: {reason}")
+    }
+}
+
 impl Outcome {
     /// The data can be read as current data (it is, or it was converted).
     pub fn readable(self) -> bool {

@@ -259,7 +259,9 @@ pub(crate) fn fingerprint(traces: &[String]) -> u64 {
 /// Changed since by two error messages set like the game's, on 16 of the 3 573 traces and nothing
 /// else in them: the quote expected for the missing key of a compound (`chest{`), the context of an
 /// unknown component of an item predicate, now after its name (`*[dam`).
-pub(crate) const FORMER_CORPUS_FINGERPRINT: u64 = 10_791_417_087_410_104_184;
+/// Then by the error of data cut short, the furthest one like the game's, on 28 traces and nothing
+/// else in them (`[custom_name='`, `dust{color:[1.`).
+pub(crate) const FORMER_CORPUS_FINGERPRINT: u64 = 11_079_912_875_624_812_876;
 
 #[test]
 fn corpus_suggestions_match_the_former_path() {

@@ -59,12 +59,26 @@ impl Server {
         matches!((self.team_of_party(a), self.team_of_party(b)), (Some(x), Some(y)) if x == y)
     }
 
-    fn team_of_party(&self, p: Party) -> Option<&str> {
-        let team = match p {
+    fn scoreboard_team(&self, p: Party) -> Option<&Team> {
+        match p {
             Party::Player => self.cmd.scores.team_of(&self.name),
             Party::Mob(m) => self.team_of_mob(m),
-        };
-        team.map(|t| t.name.as_str())
+        }
+    }
+
+    fn team_of_party(&self, p: Party) -> Option<&str> {
+        self.scoreboard_team(p).map(|t| t.name.as_str())
+    }
+
+    /// The scoreboard lets `by` hurt `to`: always, except inside one team without friendly fire.
+    /// Being allies any other way (illagers together…) changes nothing.
+    pub(crate) fn teams_allow_damage(&self, by: Party, to: Party) -> bool {
+        self.cmd.scores.teams.is_empty() || self.team_allows_damage(self.scoreboard_team(by), to)
+    }
+
+    /// [`Self::teams_allow_damage`] for a source of team `team`.
+    pub(crate) fn team_allows_damage(&self, team: Option<&Team>, to: Party) -> bool {
+        team.is_none_or(|t| t.friendly_fire || self.team_of_party(to) != Some(t.name.as_str()))
     }
 
     /// Team of mob `m`: its own, otherwise, for a tamed animal, the one of its owner.

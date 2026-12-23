@@ -53,7 +53,7 @@ fn refused(r: component_value::Read) -> Result<(), String> {
 pub fn check(id: &str, v: &Value, d: Option<&Data>) -> Result<(), String> {
     let v = tag_of(v);
     if id == COUNT {
-        return refused(component_value::bounds(&v, false));
+        return refused(component_value::bounds(&v, false, d));
     }
     component_value::component(id, &v, d).map_or(Ok(()), refused)
 }
@@ -62,7 +62,7 @@ pub fn check(id: &str, v: &Value, d: Option<&Data>) -> Result<(), String> {
 pub fn check_predicate(id: &str, v: &Value, d: Option<&Data>) -> Result<(), String> {
     let v = tag_of(v);
     if id == COUNT {
-        return refused(component_value::bounds(&v, false));
+        return refused(component_value::bounds(&v, false, d));
     }
     refused(component_value::predicate(id.strip_prefix("minecraft:").unwrap_or(id), &v, d))
 }

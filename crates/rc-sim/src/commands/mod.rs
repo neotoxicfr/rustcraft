@@ -157,8 +157,8 @@ pub struct Cmds {
     pub data: rc_commands::Data,
     /// Jar tags only (before those of the world's packs, rebuilt at each reload).
     pub jar_tags: exec::TagSets,
-    /// Built-in packs (base and experimental functions), read from the jar at opening.
-    pub builtin_packs: Vec<crate::packs::Pack>,
+    /// Data packs known to the server and those chosen.
+    pub packs: crate::packs::Known,
     pub pack_rules: crate::packs::OpenRules,
     /// Player level (singleplayer: 4 if cheats, otherwise 0).
     pub op: u8,
@@ -591,7 +591,7 @@ impl Cmds {
             levels,
             data: d,
             jar_tags,
-            builtin_packs: Vec::new(),
+            packs: crate::packs::Known::default(),
             pack_rules: Default::default(),
             op,
             scores: scores::Board::read(world),

@@ -84,7 +84,7 @@ impl States {
             ),
             _ => return None,
         };
-        let b = *self.blocks.get(name)?;
+        let b = *self.blocks.get(name).or_else(|| self.blocks.get(crate::commands::args::id(name).as_str()))?;
         let info = &data.blocks[b as usize];
         let Some(Nbt::Compound(props)) = props else { return Some(info.default_state) };
         let default = &data.states[info.default_state as usize];

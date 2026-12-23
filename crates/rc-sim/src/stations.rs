@@ -12,7 +12,7 @@ use crate::enchanting::{self, Enchants, TableView};
 use crate::items::{Items, component, remove_component, same, set_component};
 use crate::menus::{Env, Kind, Menu, Role, SlotDef, Src, place_back};
 use crate::player::Stack;
-use crate::recipes::{Ingredient, Recipes, ingredient, json_to_nbt};
+use crate::recipes::{Ingredient, Recipes, ingredient, json_to_nbt, result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum St {
@@ -139,15 +139,11 @@ impl Data {
                     else {
                         continue;
                     };
-                    let o = &v["output"];
+                    let o = result(&v["output"]);
                     brewing.push(Brew {
                         input: (i, potions_of(&v["input"])),
                         reagent: (r, potions_of(&v["reagent"])),
-                        out: (
-                            o["id"].as_str().unwrap_or("").to_owned(),
-                            o["count"].as_i64().unwrap_or(1) as i32,
-                            crate::items::components_of_json(&o["components"]),
-                        ),
+                        out: (o.id, o.count, o.components),
                     });
                 }
                 "smithing_transform" | "smithing_trim" => {
@@ -155,11 +151,8 @@ impl Data {
                     let kind = if ty == "smithing_trim" {
                         SmithKind::Trim { pattern: v["pattern"].as_str().unwrap_or("").to_owned() }
                     } else {
-                        SmithKind::Transform {
-                            id: v["result"]["id"].as_str().unwrap_or("").to_owned(),
-                            count: v["result"]["count"].as_i64().unwrap_or(1) as i32,
-                            components: crate::items::components_of_json(&v["result"]["components"]),
-                        }
+                        let r = result(&v["result"]);
+                        SmithKind::Transform { id: r.id, count: r.count, components: r.components }
                     };
                     smithing.push(Smith {
                         id,

@@ -11,6 +11,7 @@ use rc_commands::suggest::{Builder, Suggestions, Tooltip, fast_suggestions};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::commands::{ArgType, Kind};
 
+use super::cmds_s9a::escape_if_required;
 use crate::server::Server;
 
 impl Server {
@@ -185,6 +186,14 @@ impl Server {
                 } else {
                     b.suggest_matching(["60s", "1d", "3d"]);
                 }
+            }
+            // Packs to enable: those the world's features allow; the others name a chosen pack.
+            ("datapack", "name") if path.iter().any(|p| p == "enable") => {
+                let ids: Vec<String> = self.packs_to_enable().iter().map(|p| escape_if_required(&p.id)).collect();
+                b.suggest_matching(ids);
+            }
+            ("datapack", "name" | "existing") => {
+                b.suggest_matching(self.cmd.packs.selected.iter().map(|id| escape_if_required(id)));
             }
             ("schedule", "function") if path.iter().any(|p| p == "clear") => {
                 // The game reads each waiting id as an identifier: a tag (`#ns:path`) is none, the

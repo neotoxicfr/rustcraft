@@ -88,6 +88,7 @@ impl Server {
         self.prog.expl_cause_next = Some("minecraft:wither_skull"); // W8c
         self.carts.blast_direct = Some(false); // G5-F06: the skull does not burn
         self.deco.blast_wet = p.in_water; // direct source: the skull
+        self.proj.blast_by_next = Some(p.uuid);
         self.explode_core(None, by, None, p.pos, 1.0, false, ty);
         self.prog.expl_cause_next = None;
         self.mobs.wither.dangerous_blast = false;

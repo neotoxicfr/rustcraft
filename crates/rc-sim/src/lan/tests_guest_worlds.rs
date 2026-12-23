@@ -758,7 +758,7 @@ fn a_guest_enters_the_game_in_the_world_of_its_file() {
     std::fs::create_dir_all(path.parent().expect("players folder")).expect("players folder");
     std::fs::write(&path, crate::nbtio::gzip(&crate::nbtio::encode_root(&saved))).expect("player file");
     let uuid = guest_ctx(&p.s).uuid;
-    let back = p.s.new_player_ctx("Guest", uuid, 2, 0, None);
+    let back = p.s.new_player_ctx("Guest", uuid, 2, 0, None).expect("player entered");
     assert_eq!(back.client_world, NETHER, "entered in another world than its file's");
     assert_eq!(back.pos, [0.5, 100.0, 0.5]);
     p.s.lan_close();

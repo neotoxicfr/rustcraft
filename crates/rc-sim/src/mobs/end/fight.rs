@@ -1025,6 +1025,7 @@ impl Server {
                             Some(crate::mobs::recent::vibration::Src::Other),
                             None,
                         );
+                        self.proj.blast_by_next = Some(self.mobs.end.crystals[i].uuid);
                         self.explode_with(
                             None,
                             None,

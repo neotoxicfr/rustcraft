@@ -80,6 +80,7 @@ pub mod datapack;
 pub mod packs;
 mod world_presets; // world types, flat presets and biomes offered by the creation screen, data packs included
 mod pack_types; // dimension types, biomes and timelines in force, data packs included
+mod pack_check;
 pub mod drops;
 mod block_loot;
 mod display; // G5-F05: display and interaction entities
@@ -166,6 +167,7 @@ mod tests_kept_entity_chunks; // kept compounds: dirty chunk on change, refiled 
 mod ench_fx; // G5-F04: enchantment effects (protection, armor effectiveness, after-hit effects)
 mod mace; // G5-F04: smash attack
 mod player_spear; // the player's spear: stab, charge of a held use
+mod spear_objects; // what a spear does to everything that is neither a mob nor a player
 #[cfg(test)]
 mod tests_g5f04;
 #[cfg(test)]
@@ -419,6 +421,8 @@ mod tests_ecarts_m41; // what the narrator says of the messages
 #[cfg(test)]
 mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisions
 #[cfg(test)]
+mod tests_ecarts_m19; // `/data`, text data, selector rotations, `/spectate`, `/datapack`, refused reloads
+#[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
 mod tests_ecarts_m16; // spawners read all their data, riders and vehicles of every family, spawn yaw
@@ -430,6 +434,8 @@ mod tests_ecarts_m05; // portals taken with everything a vehicle carries, leads 
 mod tests_ecarts_m21; // clone, place, locate poi, structure and test blocks, border precision
 #[cfg(test)]
 mod tests_ecarts_m39; // name and type of the world told on login and on a change of world
+#[cfg(test)]
+mod tests_ecarts_m43; // team damage, a player's own boat, summoned yaw, spears on what is no creature
 #[cfg(test)]
 mod tests_ecarts_m34; // a tamed animal is in the team of its owner
 #[cfg(test)]
@@ -456,6 +462,8 @@ mod living_entity_rules_tests; // equipment reaction, conversion team, enemy tes
 mod execute_across_worlds_tests; // `execute` steps find and read each entity in its own world
 #[cfg(test)]
 mod tests_ecarts_m07; // item data: predicates on absent components, canonical values, every component sent and read
+#[cfg(test)]
+mod tests_ecarts_am1; // old data left unconverted: player, level.dat, optimisation, points of interest; generator's type
 pub mod world_upgrade; // files of an old world moved to today's places ("upgrade and play")
 #[cfg_attr(not(test), expect(dead_code, reason = "called once worlds of 1.17.1 and older are converted"))]
 mod upgrade_data; // blocks a converted old chunk marked for a shape update
@@ -470,9 +478,22 @@ pub enum Error {
     Format(String),
     #[error("{0}")]
     Refused(String),
+    /// A player's file whose conversion failed: the player is turned away, the file stays as it is.
+    #[error("player file {path}: {failure}")]
+    PlayerNotConverted { path: PathBuf, failure: Box<rc_datafix::Failure> },
 }
 
 impl Error {
+    /// What a player turned away by this error is told.
+    pub(crate) fn told(&self) -> rc_text::Component {
+        match self {
+            Error::PlayerNotConverted { .. } => {
+                rc_text::Component::translate("multiplayer.disconnect.configuration_error", Vec::new())
+            }
+            e => rc_text::Component::text(e.to_string()),
+        }
+    }
+
     pub(crate) fn io(path: &Path, source: std::io::Error) -> Self {
         Error::Io { path: path.to_owned(), source }
     }

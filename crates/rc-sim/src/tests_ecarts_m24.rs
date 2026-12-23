@@ -92,6 +92,11 @@ const LZ4_TWO_BLOCKS: &str = "4c5a34426c6f636b201d0000004000000094a561046f68656c
 const LZ4_EMPTY: &str = "4c5a34426c6f636b16000000000000000000000000";
 const TEXT: &str = "hello hello hello hello hello hello hello hello, stone stone stone stone stone";
 
+/// The stream of two blocks, for other test files.
+pub(crate) fn lz4_two_blocks() -> Vec<u8> {
+    bytes(LZ4_TWO_BLOCKS)
+}
+
 /// The four shapes of a stream: a block kept as it is, a compressed one with its repeats, several
 /// blocks, nothing.
 #[test]
@@ -220,9 +225,9 @@ fn an_optimisation_brings_level_dat_up_to_date() {
         ("CustomThing", Nbt::Int(3)),
     ]);
     std::fs::write(world.join("level.dat"), &old).expect("level.dat");
-    let (name, dims) = storage::refresh_level(&world, None, Default::default()).expect("brought up to date");
+    let (name, p) = storage::refresh_level(&world, None, Default::default()).expect("brought up to date");
     assert_eq!(name, "Mine");
-    assert_eq!(dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]);
+    assert_eq!(p.dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]);
     let d = data_of(&world);
     assert_eq!(d.get("DataVersion"), Some(&Nbt::Int(DATA_VERSION)));
     assert_eq!(d.get("Version").and_then(|v| v.get("Id")), Some(&Nbt::Int(DATA_VERSION)));
@@ -266,9 +271,8 @@ fn every_dimension_of_the_world_is_optimised() {
     for dimension in ["minecraft:the_nether", "t:void"] {
         raw_region(&dimension_folder(&world, dimension, "region").join("r.0.0.mca"), &[(0, 2, &good, None)]);
     }
-    let (_, dims) = storage::refresh_level(&world, None, Default::default()).expect("brought up to date");
-    assert_eq!(dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end", "t:void"]);
-    let p = Optimize::new(dims);
+    let (_, p) = storage::refresh_level(&world, None, Default::default()).expect("brought up to date");
+    assert_eq!(p.dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end", "t:void"]);
     storage::optimize(&world, true, &p);
     assert_eq!(p.converted.load(Ordering::Relaxed), 2);
     assert_eq!([0, 1, 2, 3].map(|k| p.dim_progress(k)), [0.0, 0.5, 0.0, 0.5]);
@@ -323,10 +327,10 @@ fn a_damaged_player_file_is_kept_aside() {
     let older = compound(&[("DataVersion", Nbt::Int(DATA_VERSION)), ("XpLevel", Nbt::Int(12))]);
     std::fs::write(dir.join(format!("{name}.dat_old")), nbtio::gzip(&nbtio::encode_root(&older))).expect("older copy");
     // Without a file, nothing to keep.
-    assert_eq!(crate::player::PlayerData::read(&world, uuid).xp_level, 12);
+    assert_eq!(crate::player::PlayerData::read(&world, uuid).expect("player read").xp_level, 12);
     assert_eq!(std::fs::read_dir(&dir).expect("folder").count(), 1);
     std::fs::write(dir.join(format!("{name}.dat")), [7, 7, 7]).expect("damaged file");
-    assert_eq!(crate::player::PlayerData::read(&world, uuid).xp_level, 12, "the older copy is used");
+    assert_eq!(crate::player::PlayerData::read(&world, uuid).expect("player read").xp_level, 12, "the older copy is used");
     let mut names: Vec<String> =
         std::fs::read_dir(&dir).expect("folder").map(|e| e.expect("entry").file_name().to_string_lossy().into_owned()).collect();
     names.sort();

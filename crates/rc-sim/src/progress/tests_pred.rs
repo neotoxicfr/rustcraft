@@ -181,7 +181,7 @@ fn player_flags_swimming_and_fall_flying() {
 fn player_swimming_is_per_player() {
     let (mut p, dir) = open("swim2");
     p.run("fill 9 -60 9 13 -58 13 minecraft:water\n");
-    let mut b = p.s.new_player_ctx("B", 0xB, 8, 0, Some(0));
+    let mut b = p.s.new_player_ctx("B", 0xB, 8, 0, Some(0)).expect("player entered");
     // A (host): sprint, eyes and feet in water.
     p.s.pos = [11.5, -60.0, 11.5];
     p.s.life.vit.sprinting = true;

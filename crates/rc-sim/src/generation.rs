@@ -269,6 +269,15 @@ pub fn spec_from_nbt(g: &Nbt) -> Option<GenSpec> {
     }
 }
 
+/// The type [`spec_from_nbt`] read these settings from.
+fn generator_type(spec: &GenSpec) -> &'static str {
+    match spec {
+        GenSpec::Noise { .. } => "minecraft:noise",
+        GenSpec::Flat(_) => "minecraft:flat",
+        GenSpec::Debug => "minecraft:debug",
+    }
+}
+
 /// `reports/` folder of the official data generator prepared with the version data
 /// (biome parameter lists).
 pub fn reports_dir(data: &VersionData) -> PathBuf {
@@ -665,6 +674,9 @@ fn chunk_from_runs((x, z): (i32, i32), runs: &[(u32, u32)], min_y: i32, height: 
     DecoChunk::with_blocks(x, z, min_y, height, blocks)
 }
 
+/// The start list of a chunk, held.
+type HeldStarts = Arc<Vec<rc_worldgen::structure::Start>>;
+
 pub(crate) struct Worker {
     data: Arc<VersionData>,
     states: States,
@@ -735,6 +747,11 @@ pub(crate) struct Worker {
     incremental_eviction: bool,
     /// Positions put into the table or made full since the last eviction.
     changed_since_eviction: Vec<(i32, i32)>,
+    /// Start lists with a spider corridor whose spawner this thread placed, by starting chunk: held,
+    /// so that the start cache keeps them when it empties. A list computed again would place the
+    /// spawner a second time in the corridor's next chunk whenever its starting chunk is with the
+    /// server, not saved yet.
+    placed_corridors: HashMap<(i32, i32), HeldStarts>,
     /// Tests: pause between the relights and the new chunks of each batch, so that the server
     /// takes them in two polls.
     #[cfg(test)]
@@ -846,7 +863,7 @@ impl Worker {
         Ok(Worker {
             states,
             light,
-            dim: Dimension::new(&s.world, &s.dimension, s.height),
+            dim: Dimension::new(&s.world, &s.dimension, s.height).with_generator(Some(generator_type(&s.spec))),
             height: s.height,
             data: s.data.clone(),
             dg,
@@ -878,6 +895,7 @@ impl Worker {
             without_copies: rc_data::opt_switch!("RUSTCRAFT_OPT_GENERATION_WITHOUT_COPIES"),
             incremental_eviction: rc_data::opt_switch!("RUSTCRAFT_OPT_INCREMENTAL_EVICTION"),
             changed_since_eviction: Vec::new(),
+            placed_corridors: HashMap::new(),
             #[cfg(test)]
             pause_between_light_and_chunks: std::time::Duration::ZERO,
             #[cfg(test)]
@@ -916,7 +934,16 @@ impl Worker {
         let before = std::mem::replace(&mut self.setup.packs, packs);
         match build_generator(&self.setup, &mut SetupClock::start()) {
             Ok((world_data, built)) => {
+                let placed: Vec<_> =
+                    self.placed_corridors.keys().map(|&q| (q, self.dg.starts_nbt(q.0, q.1))).collect();
                 (self.world_data, self.dg, self.structures) = (world_data, built.dg, built.structures);
+                // The spawners placed stay so for the lists of the new generator.
+                self.placed_corridors.clear();
+                for (q, starts) in placed {
+                    let live = self.dg.structure_starts(q.0, q.1);
+                    self.dg.restore_structures(q.0, q.1, &Nbt::Compound(vec![("starts".into(), starts)]));
+                    self.placed_corridors.insert(q, live);
+                }
                 // They hold the structure starts of the old generator.
                 for slot in self.map.values_mut() {
                     slot.terrain_references = None;
@@ -1113,12 +1140,15 @@ impl Worker {
         let todo: Vec<(i32, i32)> =
             decorate.iter().copied().filter(|&p| self.stage(p) == Some(Stage::Terrain)).collect();
         clock.lap(Phase::Bookkeeping);
+        let live = self.hold_starts_over(&todo);
         self.read_back_far_corridors(&todo);
         self.decorate(&todo, &mut clock);
         self.record_far_corridors(&todo);
         // Before any full chunk of the batch: whoever receives a full chunk has received what the
         // batch placed for the starts of the chunks returned before it.
         self.send_pieces_placed_far_from_their_start(&todo);
+        self.placed_corridors
+            .extend(live.into_iter().filter(|(_, l)| rc_worldgen::structure_nbt::spider_spawner_placed(l)));
         clock.lap(Phase::Decoration);
         self.mark(&todo, crate::prep::Status::Features);
         clock.lap(Phase::Bookkeeping);
@@ -1347,6 +1377,20 @@ impl Worker {
         }
     }
 
+    /// The start lists whose structures cross the chunks of `list`, by starting chunk. Held from
+    /// the reading back of their recorded state to the recording of the new one: the start cache,
+    /// emptied meanwhile by another task, keeps them, and all of it is done on the same pieces.
+    fn hold_starts_over(&self, list: &[(i32, i32)]) -> HashMap<(i32, i32), HeldStarts> {
+        let mut out = HashMap::new();
+        for p in list {
+            let Some(structures) = self.map.get(p).and_then(|s| s.c.structures.as_ref()) else { continue };
+            for q in rc_worldgen::structure_nbt::referenced_start_chunks(structures) {
+                out.entry(q).or_insert_with(|| self.dg.structure_starts(q.0, q.1));
+            }
+        }
+        out
+    }
+
     /// Starting chunks, outside the decoration region of a chunk of `list`, of a spider corridor
     /// that crosses that chunk and whose spawner is placed, or not yet (`placed`).
     fn far_corridor_starts(&self, list: &[(i32, i32)], placed: bool) -> Vec<(i32, i32)> {
@@ -1386,7 +1430,7 @@ impl Worker {
         }
         for (q, root) in self.dim.load_raw("region", &on_disk) {
             let Some(mut root) = root else { continue };
-            if crate::chunk::upgrade(&mut root, &self.dim.name).is_ok()
+            if crate::chunk::upgrade(&mut root, &self.dim.name, self.dim.generator.as_deref()).is_ok()
                 && let Some(s) = root.get("structures")
             {
                 self.dg.restore_structures(q.0, q.1, s);
@@ -1637,8 +1681,8 @@ impl Worker {
         {
             let loaded = self.dim.read_raw("region", &terrain);
             let conv = self.conv();
-            let dimension = self.dim.name.as_str();
-            let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, raw)| read_for_generation(&conv, dimension, p, raw)).collect();
+            let dim = &self.dim;
+            let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, raw)| read_for_generation(&conv, dim, p, raw)).collect();
             drop(conv);
             for DiskRead { pos: p, usable, saved_starts, converted, too_old, failed } in read {
                 if let Some(why) = failed {
@@ -2276,8 +2320,8 @@ struct DiskRead {
     failed: Option<String>,
 }
 
-/// Reads disk chunk `pos` of `dimension`, converted first when older.
-fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), raw: crate::world::RawRead) -> DiskRead {
+/// Reads disk chunk `pos` of `dim`, converted first when older.
+fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: crate::world::RawRead) -> DiskRead {
     let mut read = DiskRead { pos, usable: None, saved_starts: None, converted: false, too_old: None, failed: None };
     let mut root = match raw {
         Ok(Some(root)) => root,
@@ -2288,7 +2332,7 @@ fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), raw: c
             return read;
         }
     };
-    match crate::chunk::upgrade(&mut root, dimension) {
+    match crate::chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
         Ok(converted) => {
             read.converted = converted;
             read.saved_starts = saved_starts_proto(&root);
@@ -2352,6 +2396,10 @@ mod far_pieces_tests; // a stronghold corridor placed after its starting chunk l
 #[cfg(test)]
 #[path = "generation_far_corridors_tests.rs"]
 mod far_corridors_tests; // a spider corridor crossed by a restart, far from its starting chunk
+
+#[cfg(test)]
+#[path = "generation_emptied_starts_tests.rs"]
+mod emptied_starts_tests; // the same corridor while the start cache empties
 
 #[cfg(test)]
 mod saved_starts_tests {

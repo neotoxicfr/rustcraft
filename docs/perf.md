@@ -16486,7 +16486,10 @@ the official game (structure placed as air, starts rejected), so there is no old
   (`read_back_far_corridors`: proto-chunk held, else the disk), and records a spawner placed that far
   in a starting chunk that is not full (`record_far_corridors`: proto-chunk, or a chunk with its
   structure starts alone when nothing was generated there yet). The rewrite only happens for a
-  piece past its generation state, so a start computed again after a cache clear never overwrites a recorded state. Not done
+  piece past its generation state, so a start computed again after a cache clear never overwrites a recorded state.
+  A cache clear keeps the start lists still held, and the generation thread holds those of its batch
+  and every one whose spider corridor has its spawner (without it, a start full on the server lost
+  the flag at the next clear and its corridor placed a second spawner). Not done
   at a proto-chunk write: that moment depends on evictions (tried: the saved regions then differ
   between the map variants of `all_regions`).
   Remaining gaps: a starting chunk already handed to the server as a full chunk takes its far pieces
@@ -16498,7 +16501,7 @@ the official game (structure placed as air, starts rejected), so there is no old
   proto-chunk far from the piece takes them when it becomes full. Ocean ruins and
   igloos keep their generation `TPY` / `BB` where the game writes the last placed height (its
   reader computes both again at placement).
-  Cost of the far corridors: two scans per batch of the starts referenced by the chunks decorated
+  Cost of the far corridors: three scans per batch of the starts referenced by the chunks decorated
   (already cached), a disk read only when an unmarked spider corridor crosses one of them from
   farther than its region: to be measured on the quiet bench. `EXPECTED_REGIONS` 27678a26… to
   e2cf569e…, 1283 (same under the six variants): one starting proto-chunk takes its `hps`; without

@@ -1639,7 +1639,7 @@ impl Server {
         });
         // The victim's hurt went past its invulnerability window (even fully parried).
         if let Some((original, taken, blocked)) = parts {
-            self.s9_player_hurt_player(&swing.ty, original, taken, blocked);
+            self.s9_player_hurt_player(id, &swing.ty, original, taken, blocked);
         }
         let Some((old_h, new_h)) = landed else {
             self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
@@ -1865,7 +1865,7 @@ impl Server {
         let hit = self.pvp_hit(&ty, weapon.as_ref(), total, knockback);
         let (parts, received) = self.as_player(who, |sv| sv.pvp_receive_stab(&hit, fx));
         if let Some((original, taken, blocked)) = parts {
-            self.s9_player_hurt_player(&ty, original, taken, blocked);
+            self.s9_player_hurt_player(id, &ty, original, taken, blocked);
         }
         let Some(r) = received else { return false };
         if fx.deals_knockback {
@@ -2066,7 +2066,7 @@ impl Server {
             let hit = self.pvp_hit(ty, weapon, dmg, 0.4);
             let (parts, landed) = self.as_player(o.who, |sv| sv.pvp_receive(&hit));
             if let Some((original, taken, blocked)) = parts {
-                self.s9_player_hurt_player(ty, original, taken, blocked);
+                self.s9_player_hurt_player(o.id, ty, original, taken, blocked);
             }
             if landed.is_some() {
                 let pos = self.as_player(o.who, |sv| sv.pos);

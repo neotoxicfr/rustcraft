@@ -55,6 +55,8 @@ rc-assets = { path = "crates/rc-assets" }
 rc-testdata = { path = "crates/rc-testdata" }
 rc-physics = { path = "crates/rc-physics" }
 png = "0.18.1"
+# The game's own shader compiler, judge of the shaders of packs (`rc-pack-shaders`); already in the tree through wgpu.
+libloading = "0.8.9"
 zip = { version = "9.0.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rc-data = { path = "crates/rc-data" }
 rc-world = { path = "crates/rc-world" }

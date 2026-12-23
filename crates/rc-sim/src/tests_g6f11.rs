@@ -107,7 +107,7 @@ fn add_guest(p: &mut Probe, who: &str, pos: [f64; 3]) -> crossbeam_channel::Rece
         p.s.lan_publish(0).expect("opening");
     }
     let uuid = rc_client::offline_uuid(who);
-    let mut ctx = p.s.new_player_ctx(who, uuid, 2, 0, Some(0));
+    let mut ctx = p.s.new_player_ctx(who, uuid, 2, 0, Some(0)).expect("player entered");
     ctx.loaded = true;
     ctx.pos = pos;
     let (out, rx) = crossbeam_channel::unbounded();

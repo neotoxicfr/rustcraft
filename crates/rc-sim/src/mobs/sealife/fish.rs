@@ -5,6 +5,7 @@
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
+use super::super::allies::Party;
 use super::super::goals::Who;
 use super::super::jrand::JRand;
 use super::super::mob::{Ent, Mob, MoveOp};
@@ -316,7 +317,8 @@ pub fn puff_touch(s: &mut Server, m: &mut Mob) {
     for id in ids {
         let Some(i) = s.mob_index(id) else { continue };
         let Some(mut o) = s.mobs.list.take(i) else { continue };
-        if o.alive() && s.mob_hurt_by(&mut o, m, "minecraft:mob_attack", dmg) {
+        let allowed = s.teams_allow_damage(Party::Mob(m), Party::Mob(&o));
+        if o.alive() && allowed && s.mob_hurt_by(&mut o, m, "minecraft:mob_attack", dmg) {
             s.give_mob_effect(&mut o, "minecraft:poison", 60 * m.sea.puff, 0);
             s.mob_sound(m, "minecraft:entity.puffer_fish.sting", 1.0, 1.0);
         }
@@ -356,7 +358,9 @@ impl Server {
             let Some(m) = self.mobs.list.take(i) else { continue };
             let puff = m.sea.puff;
             let kb = Some((m.pos()[0] - self.pos[0], m.pos()[2] - self.pos[2]));
-            if self.player_hurt_by_mob(&m, "minecraft:mob_attack", (1 + puff) as f32, kb) {
+            if self.teams_allow_damage(Party::Mob(&m), Party::Player)
+                && self.player_hurt_by_mob(&m, "minecraft:mob_attack", (1 + puff) as f32, kb)
+            {
                 // The event is the sting's sound on the client: a silent fish sends none.
                 if !m.x.silent {
                     let _ = self.send(rc_client::Event::GameEvent { kind: 9, param: 0.0 });

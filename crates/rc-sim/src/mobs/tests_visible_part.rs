@@ -364,9 +364,10 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
 /// in single precision; with the former double sizes ba951c19508429c9 again (measured).
 /// Then ECART-M12: the player's velocity on the server is simulated at each tick; with the former
 /// damping and sending alone put back 305921969fff2620 again (measured).
-/// Then ECART-M16: a summoned mob faces exactly south and draws nothing for it; with the former draw
-/// put back 0d0a6243ffd04d9d again (measured).
-const FROZEN_TWENTY_TNT: &str = "f3cdd6872ba8f8c5";
+/// Then the size and the drag of TNT in single precision; without it 0d0a6243ffd04d9d again
+/// (measured). Then ECART-M16: a summoned mob faces exactly south and draws nothing for it; with the
+/// former draw put back 279131374566113f again (measured).
+const FROZEN_TWENTY_TNT: &str = "a3f17e9813ad70df";
 
 #[test]
 fn twenty_tnt_push_and_hurt_like_the_former_paths() {
@@ -407,7 +408,8 @@ fn tnt_heap(p: &mut Probe, record: &mut SceneRecord) {
 
 /// Digest of the heap, recorded on the code before the visible-part paths (1e0a7de4, Windows).
 // ECART-M12: the player's velocity on the server is simulated at each tick; the rest is unchanged.
-const FROZEN_TNT_HEAP: &str = "bccd27e25061d584";
+// Then the size and the drag of TNT in single precision; without it bccd27e25061d584 again (measured).
+const FROZEN_TNT_HEAP: &str = "2333128255267a32";
 
 #[test]
 fn tnt_heap_leaves_the_world_of_the_former_paths() {

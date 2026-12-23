@@ -215,9 +215,17 @@ impl Server {
 
     /// State of a new player (file `players/data/<uuid>.dat` if it exists). Like the game, it
     /// enters the world of its file (a world of this save), otherwise the spawn's, at the
-    /// position of its file, otherwise at the spawn point.
-    pub(crate) fn new_player_ctx(&mut self, name: &str, uuid: u128, view: i32, op: u8, mode: Option<i32>) -> PlayerCtx {
-        let pdata = PlayerData::read(&self.world, uuid);
+    /// position of its file, otherwise at the spawn point. An error: the player is not to enter
+    /// ([`PlayerData::read`]).
+    pub(crate) fn new_player_ctx(
+        &mut self,
+        name: &str,
+        uuid: u128,
+        view: i32,
+        op: u8,
+        mode: Option<i32>,
+    ) -> Result<PlayerCtx, crate::Error> {
+        let pdata = PlayerData::read(&self.world, uuid)?;
         let spawn = self.level.spawn_pos;
         let client_world = self.login_world(pdata.dimension.as_deref());
         let pos =
@@ -241,7 +249,7 @@ impl Server {
         self.next_entity += 1;
         let id = self.next_entity;
         let tree = self.prog.tree.clone();
-        PlayerCtx {
+        Ok(PlayerCtx {
             player_id: id,
             uuid,
             name: name.to_owned(),
@@ -323,7 +331,7 @@ impl Server {
             client_world, // the world its `login` announces
             world_part_ticked: false,
             pdata,
-        }
+        })
     }
 
     /// The world a player enters the game in: its file's dimension if this save has it,
