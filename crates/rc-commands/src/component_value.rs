@@ -490,8 +490,8 @@ fn read_number(shape: &Shape, n: Num) -> Read {
         })
     };
     Read::ok(match *shape {
-        // Java's narrowing: the low byte tells, 0.5 and 256 are false.
-        Shape::Bool => Nbt::Byte(i8::from(n.as_i32() as i8 != 0)),
+        // Any number but zero is true, 0.5 and 256 too.
+        Shape::Bool => Nbt::Byte(i8::from(n.as_f64() != 0.0)),
         Shape::Int(min, max, say) => {
             let i = n.as_i32();
             if !(min..=max).contains(&i) {

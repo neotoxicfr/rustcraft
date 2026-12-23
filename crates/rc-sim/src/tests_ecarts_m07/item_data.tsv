@@ -49,6 +49,9 @@ component	tooltip_display	{hide_tooltip:true,hidden_components:["damage","minecr
 component	repair_cost	7	ok	7	07
 component	enchantment_glint_override	true	ok	1b	01
 component	enchantment_glint_override	0	ok	0b	00
+component	enchantment_glint_override	256	ok	1b	01
+component	enchantment_glint_override	0.5d	ok	1b	01
+component	enchantment_glint_override	0.0f	ok	0b	00
 component	intangible_projectile	{}	ok	{}	0a00
 component	intangible_projectile	{a:1}	ok	{}	0a00
 component	food	{nutrition:4,saturation:2.5}	ok	{nutrition:4,saturation:2.5f}	044020000000
@@ -277,6 +280,7 @@ component	sheep/color	"gray"	ok	"gray"	07
 component	shulker/color	"light_gray"	ok	"light_gray"	08
 component	provides_pottery_pattern	"angler"	ok	"minecraft:angler"	00
 component	sign_text_front	{messages:["a","b","c","d"]}	ok	{color:"black",has_glowing_text:0b,messages:["a","b","c","d"]}	08000161080001620800016308000164000f00
+component	sign_text_front	{messages:["a","b","c","d"],has_glowing_text:256}	ok	{color:"black",has_glowing_text:1b,messages:["a","b","c","d"]}	08000161080001620800016308000164000f01
 component	sign_text_front	{messages:["a","b","c",{text:"d",color:"red"}],filtered_messages:["e","f","g","h"],color:"red",has_glowing_text:true}	ok	{color:"red",filtered_messages:["e","f","g","h"],has_glowing_text:1b,messages:["a","b","c",{color:"red",text:"d"}]}	0800016108000162080001630a080005636f6c6f720003726564080004746578740001640001080001650800016608000167080001680e01
 component	sign_text_back	{messages:["","","",""],filtered_messages:["","","",""]}	ok	{color:"black",has_glowing_text:0b,messages:["","","",""]}	080000080000080000080000000f00
 component	sign_text_back	{messages:["a","","",""],filtered_messages:["x"]}	ok	{color:"black",has_glowing_text:0b,messages:["a","","",""]}	08000161080000080000080000000f00
@@ -565,6 +569,7 @@ predicate	container	{items:{size:{min:3,max:1}}}	error	Swapped bounds in range: 
 predicate	bundle_contents	{items:{size:{max:3}}}	ok	{items:{size:{max:3}}}	-
 predicate	firework_explosion	{}	ok	{}	-
 predicate	firework_explosion	{shape:"star",has_twinkle:true,has_trail:0b}	ok	{has_trail:0b,has_twinkle:1b,shape:"star"}	-
+predicate	firework_explosion	{has_twinkle:256}	ok	{has_twinkle:1b}	-
 predicate	firework_explosion	{shape:"x"}	error	Unknown element name:x	{}
 predicate	fireworks	{explosions:{contains:[{shape:"star"}]},flight_duration:{min:1}}	ok	{explosions:{contains:[{shape:"star"}]},flight_duration:{min:1}}	-
 predicate	fireworks	{flight_duration:"x"}	error	Failed to parse either. First: Not a map: "x"; Second: Not a number	{}
