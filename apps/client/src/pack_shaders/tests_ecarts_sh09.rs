@@ -13,7 +13,7 @@ use rc_testdata::{VERSION, need};
 use super::draws::{Draws, Layer, Sampling, Texture, Vertices};
 use super::pipelines::{DRAWN, Family, FamilyPipelines, PackPipeline, PackShaders, family, left_out, whole};
 use super::tests::{installed, over, witness_pack, write};
-use super::tests_ecarts_sh13::cards;
+use super::tests_ecarts_sh13::{cards, cards_within};
 use super::uniforms::{Block, FrameValues, Transforms};
 use super::vertices::{Layout, Order, Vertex};
 use super::*;
@@ -388,7 +388,8 @@ fn nothing_is_made_for_what_the_packs_do_not_touch() {
     for (_, device, _) in cards() {
         let made = |shaders: &_, drawn: &[Family]| {
             let made = PackShaders::new(&device, shaders, FORMAT, drawn);
-            made.map(|packs| {
+            assert_eq!(made.1, BTreeSet::new());
+            made.0.map(|packs| {
                 assert!(!packs.draw_the_world());
                 packs.families.into_keys().collect::<Vec<_>>()
             })
@@ -409,7 +410,9 @@ fn every_pipeline_of_the_game_is_made() {
     assert!(left_out(&shaders.replaced, &all).is_empty());
     for (backend, device, _) in cards() {
         let started = Instant::now();
-        let packs = PackShaders::new(&device, &shaders, FORMAT, &all).expect("families");
+        let (packs, left_out) = PackShaders::new(&device, &shaders, FORMAT, &all);
+        let packs = packs.expect("families");
+        assert_eq!(left_out, BTreeSet::new(), "{backend:?}");
         assert!(packs.draw_the_world());
         let made: usize = packs.families.values().map(BTreeMap::len).sum();
         eprintln!("{backend:?}: {made} pipelines in {} ms", started.elapsed().as_millis());
@@ -431,6 +434,7 @@ struct Canvas<'a> {
     queue: &'a wgpu::Queue,
     up: Uploader,
     packs: PackShaders,
+    left_out: BTreeSet<String>,
 }
 
 /// Pipelines to draw with.
@@ -449,8 +453,8 @@ impl<'a> Canvas<'a> {
         shaders: &PackShaderSources,
         drawn: &[Family],
     ) -> Canvas<'a> {
-        let packs = PackShaders::new(device, shaders, FORMAT, drawn).expect("families");
-        Canvas { device, queue, up: Uploader::new(device, true), packs }
+        let (packs, left_out) = PackShaders::new(device, shaders, FORMAT, drawn);
+        Canvas { device, queue, up: Uploader::new(device, true), packs: packs.expect("families"), left_out }
     }
 
     fn texture(&self, side: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {
@@ -795,9 +799,17 @@ void main() { o = vec4(texelFetch(Sampler0, ivec2(0), 0)); }
     let spoiled = BTreeSet::from(["minecraft:core/position_tex_color".to_owned()]);
     assert_eq!(left_out(&shaders.replaced, &all_families()), spoiled);
     assert_eq!(left_out(&shaders.replaced, &[Family::Lines]), BTreeSet::new());
+    assert_textured_faces_are_the_game_s(&shaders, &spoiled);
+}
+
+/// Draws a textured face with the program of the game and a plain one with that of the pack, which shows the numbers of
+/// the vertices; `spoiled`: the programs that the card is said not to draw with.
+#[track_caller]
+fn assert_textured_faces_are_the_game_s(shaders: &PackShaderSources, spoiled: &BTreeSet<String>) {
     let here = (Family::Interface, Layer::Front);
     for (backend, device, queue) in cards() {
-        let mut canvas = Canvas::new(&device, &queue, &shaders, &[Family::Interface]);
+        let mut canvas = Canvas::new(&device, &queue, shaders, &[Family::Interface]);
+        assert_eq!(canvas.left_out, *spoiled, "{backend:?}");
         let view = canvas.image(&[GREEN]);
         let found = canvas.show(&[here], |pencils, draws| {
             let [left, right] = [0.0, 8.0].map(|x| face([x, 0.0, x + 8.0, 16.0], 0.0, WHITE));
@@ -806,7 +818,46 @@ void main() { o = vec4(texelFetch(Sampler0, ivec2(0), 0)); }
             draws.push(here, textured, &texture, None, Vertices::Own(&left));
             draws.push(here, pencils.get(Family::Interface, "gui"), &[], None, Vertices::Own(&right));
         });
-        // The pack shows the numbers of the vertices, 0 and 2.
+        // The numbers 0 and 2.
         assert_image(&format!("{backend:?}"), &found, |x, _| if x < 8 { GREEN } else { [1, 0, 0, 255] });
     }
+}
+
+/// So is one that can be translated and that only the card refuses: nothing said it before its pipeline was made, and the
+/// player has to be told all the same.
+#[test]
+fn a_program_that_the_card_refuses_is_left_to_the_game_and_told() {
+    let Some(install) = installed() else { return };
+    let [vertex, fragment, _] = NUMBERS;
+    let last = wgpu::Limits::default().max_uniform_buffer_binding_size / 16;
+    let too_large = format!(
+        "#version 330
+#extension GL_ARB_separate_shader_objects : require
+layout(std140) uniform DynamicTransforms {{ vec4 all[{}]; }};
+layout(location = 0) out vec4 o;
+void main() {{ o = all[{last}]; }}
+",
+        last + 1
+    );
+    let files = [("gui.vsh", vertex), ("gui.fsh", fragment), ("position_tex_color.fsh", too_large.as_str())];
+    let shaders = accepted_pack(&install, &pack("refused", &files));
+    assert_eq!(left_out(&shaders.replaced, &all_families()), BTreeSet::new());
+    let refused = BTreeSet::from(["minecraft:core/position_tex_color".to_owned()]);
+    assert_textured_faces_are_the_game_s(&shaders, &refused);
+
+    // A card that cannot even draw with the game's own: the family is ours, and nothing of the pack is drawn with.
+    let limits = wgpu::Limits { max_uniform_buffer_binding_size: 128, ..Default::default() };
+    let all = BTreeSet::from(["gui", "position_tex_color"].map(|name| format!("minecraft:core/{name}")));
+    for (backend, device, _) in cards_within(limits) {
+        let (packs, left_out) = PackShaders::new(&device, &shaders, FORMAT, &[Family::Interface]);
+        assert!(packs.is_none(), "{backend:?}");
+        assert_eq!(left_out, all, "{backend:?}");
+    }
+
+    // What the warning reads once the renderer is made, even if something else holds the shaders.
+    let mut packs = crate::reload::Packs::default();
+    packs.set_shaders(Some(shaders.clone()));
+    packs.leave_out(refused.clone());
+    let told = packs.shaders_to_tell(true, false).expect("to tell");
+    assert_eq!(told.left_out, refused);
 }

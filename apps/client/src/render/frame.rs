@@ -2,6 +2,7 @@
 //! improved transparency, glowing outlines, screen effects, hand and interface, menu blur), submission
 //! and presentation.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -576,10 +577,13 @@ impl Renderer {
         }
     }
 
-    /// Puts the shaders of the packs on the card, if they replace something that is drawn their way.
-    pub fn load_pack_shaders(&mut self, shaders: Option<&PackShaderSources>) {
-        let made = shaders.and_then(|s| PackShaders::new(&self.device, s, self.config.format, pipelines::DRAWN));
-        self.pack_shaders = made;
+    /// Puts the shaders of the packs on the card, if they replace something that is drawn their way. Gives the programs
+    /// of the packs that it does not draw with.
+    pub fn load_pack_shaders(&mut self, shaders: Option<&PackShaderSources>) -> BTreeSet<String> {
+        let made = shaders.map(|s| PackShaders::new(&self.device, s, self.config.format, pipelines::DRAWN));
+        let (packs, left_out) = made.unwrap_or_default();
+        self.pack_shaders = packs;
+        left_out
     }
 
     /// Draws this part of `family` with the shaders of the packs; `false`, and nothing done, if our own draw it. Leaves

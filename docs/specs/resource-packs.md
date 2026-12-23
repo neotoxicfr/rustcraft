@@ -377,7 +377,10 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none
 
 - **Failure**: a pipeline that cannot be translated, that the card refuses, or that reads under a name another kind of image
   than the one the game gives (the game draws something undefined) takes its two programs from the game, and so do all the
-  pipelines of the family with the same two. If those fail too, the family is drawn our way.
+  pipelines of the family with the same two. If those fail too, the family is drawn our way. The programs of the pack left
+  out so are listed for the warning (§ 6.1): those that cannot be translated while the resources load, those that only the
+  card refuses when the pipelines are made, before the notification. The packs screen, which judges a pack without a
+  card, does not know of the latter.
 - **Vertices** (`vertices.rs`): the elements of the pipeline, in its order. Colour: 4 unsigned bytes; normal: 3 signed bytes,
   limited to ±1, times 127, cut towards zero, the fourth byte is 0; light and overlay: 2 signed shorts each. A quad gives the
   triangles 0 1 2 and 2 3 0; a line is written twice at each end, 0 1 2 and 3 2 1; a fan starts each triangle with its

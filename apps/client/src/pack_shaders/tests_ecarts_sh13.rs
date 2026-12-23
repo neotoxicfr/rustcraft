@@ -16,6 +16,11 @@ use crate::options::Options;
 
 /// The card of this machine through each system it has (software ones do not count).
 pub(super) fn cards() -> Vec<(wgpu::Backend, wgpu::Device, wgpu::Queue)> {
+    cards_within(wgpu::Limits::default())
+}
+
+/// The same, as if it could do no more than `limits`.
+pub(super) fn cards_within(limits: wgpu::Limits) -> Vec<(wgpu::Backend, wgpu::Device, wgpu::Queue)> {
     crate::render::upload::tests::gpu_serial();
     let one = |backends| {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -28,7 +33,11 @@ pub(super) fn cards() -> Vec<(wgpu::Backend, wgpu::Device, wgpu::Queue)> {
         }
         // Those the client asks for, that the shaders of packs use.
         let features = wgpu::Features::POLYGON_MODE_LINE | wgpu::Features::FLOAT32_BLENDABLE;
-        let desc = wgpu::DeviceDescriptor { required_features: adapter.features() & features, ..Default::default() };
+        let desc = wgpu::DeviceDescriptor {
+            required_features: adapter.features() & features,
+            required_limits: limits.clone(),
+            ..Default::default()
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&desc)).expect("device");
         Some((adapter.get_info().backend, device, queue))
     };

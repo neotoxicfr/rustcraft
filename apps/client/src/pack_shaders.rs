@@ -25,12 +25,13 @@ use rc_pack_shaders::{Judge, Replaced, Verdict};
 pub(crate) mod warning;
 
 /// Shaders and effects that the packs of the loaded stack replace, none of them refused.
+#[derive(Clone)]
 pub(crate) struct PackShaderSources {
     pub replaced: Replaced,
     /// Why the game's verdict is not known: the packs are kept, but these shaders cannot be used.
     pub unjudged: Option<Unjudged>,
     /// Effects and programs the game draws from these files and we do not ([`post_chain::left_out`],
-    /// [`pipelines::left_out`]).
+    /// [`pipelines::left_out`]), then those the card refuses ([`crate::reload::Packs::leave_out`]).
     pub left_out: BTreeSet<String>,
 }
 

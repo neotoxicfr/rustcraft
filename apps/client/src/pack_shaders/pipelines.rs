@@ -126,21 +126,28 @@ pub(crate) struct PackShaders {
 pub(crate) type FamilyPipelines = BTreeMap<String, Arc<PackPipeline>>;
 
 impl PackShaders {
-    /// `None`: the packs replace nothing of `drawn`, or nothing can be drawn with them. `frame`: format of the image of
-    /// the frame.
+    /// `None`: the packs replace nothing of `drawn`, or nothing can be drawn with them. Then the programs of the packs
+    /// that this card does not draw with, for the player to be told: those the game's own stand in for, and all those of
+    /// a family left to ours. `frame`: format of the image of the frame.
     pub fn new(
         device: &wgpu::Device,
         shaders: &PackShaderSources,
         frame: wgpu::TextureFormat,
         drawn: &[Family],
-    ) -> Option<PackShaders> {
+    ) -> (Option<PackShaders>, BTreeSet<String>) {
+        let nothing = (None, BTreeSet::new());
         if shaders.unjudged.is_some() || drawn.is_empty() {
-            return None;
+            return nothing;
         }
         let t = Instant::now();
-        let table = table()?;
+        let Some(table) = table() else { return nothing };
         let replaced = replaced(&table, &shaders.replaced, drawn);
-        let compiler = (!replaced.is_empty()).then(Compiler::open)??;
+        if replaced.is_empty() {
+            return nothing;
+        }
+        let Some(compiler) = Compiler::open() else {
+            return (None, of_packs(&shaders.replaced, replaced.values().flatten().flat_map(|p| programs(p))));
+        };
         let dx12 = device.adapter_info().backend == wgpu::Backend::Dx12;
         let make = |pipelines: &[&Pipeline], sources: &Sources| {
             let modules = translated(&compiler, pipelines, sources, dx12);
@@ -149,12 +156,19 @@ impl PackShaders {
             };
             pipelines.par_iter().zip(modules).map(one).collect()
         };
-        let mut families = BTreeMap::new();
+        let (mut families, mut fallen) = (BTreeMap::new(), BTreeSet::new());
         for (family, mut pipelines) in replaced {
+            let all = pipelines.clone();
             pipelines.retain(|pipeline| within_reach(device.features(), pipeline));
             match whole(&pipelines, &shaders.replaced.sources, || compiler.game(), make) {
-                Ok((made, _)) => _ = families.insert(family, made),
-                Err(why) => eprintln!("shaders of packs: {family:?} drawn our way: {why}"),
+                Ok((made, programs)) => {
+                    families.insert(family, made);
+                    fallen.extend(programs);
+                }
+                Err(why) => {
+                    eprintln!("shaders of packs: {family:?} drawn our way: {why}");
+                    fallen.extend(all.iter().flat_map(|pipeline| programs(pipeline)));
+                }
             }
         }
         let count: usize = families.values().map(BTreeMap::len).sum();
@@ -162,7 +176,8 @@ impl PackShaders {
         eprintln!("shaders of packs: {count} pipelines for {:?} in {ms:.0} ms", families.keys().collect::<Vec<_>>());
         let blocks = families.values().flat_map(BTreeMap::values).flat_map(|pipeline| pipeline.blocks());
         let draws = Draws::new(device, blocks);
-        (!families.is_empty()).then_some(PackShaders { families, draws })
+        let packs = (!families.is_empty()).then_some(PackShaders { families, draws });
+        (packs, of_packs(&shaders.replaced, fallen))
     }
 
     /// Something of the world is drawn with them, whose programs do with the fog what they want.
@@ -195,7 +210,8 @@ fn replaced<'a>(table: &'a ShaderTable, packs: &Replaced, drawn: &[Family]) -> B
 }
 
 /// Programs of the packs for the families in `drawn` that cannot be translated: the game's own are drawn instead.
-/// Compiles them all: not for the thread that draws, which finds them compiled afterwards.
+/// Compiles them all: not for the thread that draws, which finds them compiled afterwards. What only a card can tell is in
+/// the answer of [`PackShaders::new`].
 pub(super) fn left_out(packs: &Replaced, drawn: &[Family]) -> BTreeSet<String> {
     let Some(table) = (!drawn.is_empty()).then(table).flatten() else { return BTreeSet::new() };
     let families = replaced(&table, packs, drawn);
@@ -205,7 +221,12 @@ pub(super) fn left_out(packs: &Replaced, drawn: &[Family]) -> BTreeSet<String> {
         let whole = whole(pipelines, &packs.sources, || compiler.game(), make);
         whole.map_or_else(|_| pipelines.iter().flat_map(|p| programs(p)).collect(), |(_, fallen)| fallen)
     });
-    fallen.filter(|id| packs.programs.iter().any(|p| p.id == *id)).map(str::to_owned).collect()
+    of_packs(packs, fallen)
+}
+
+/// Those of `programs` that the packs replace.
+fn of_packs<'a>(packs: &Replaced, programs: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
+    programs.into_iter().filter(|id| packs.programs.iter().any(|p| p.id == *id)).map(str::to_owned).collect()
 }
 
 fn programs(pipeline: &Pipeline) -> [&str; 2] {
