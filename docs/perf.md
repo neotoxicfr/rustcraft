@@ -17794,7 +17794,9 @@ A cost, not a gain; nothing below has been timed yet.
   chunks per second along the border of a 26.2 world, along one long enough to go over 4,096, and far
   from it.
 - Recorded structures (`crates/rc-worldgen/src/structure_read.rs`): the same search now runs in every
-  dimension, and the saved chunks that hold a structure start are parsed, their pieces read. In
+  dimension, and the saved chunks that hold a structure start or where the seed may place one are
+  parsed, the form of their sections checked (a damaged chunk is made again with the structures of the
+  seed), and their pieces read. In the Nether the seed may place one in about a quarter of the chunks. In
   exchange, those starts are not drawn again. Each reference walk looks 289 positions up in a table
   once a chunk on the disk is known. To be measured: a flight over the border of a large Nether.
 - Block changes in the terrain of an older version are sent to the generation thread from 8 chunks of

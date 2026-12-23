@@ -666,6 +666,12 @@ of a village the explored part lacks, and goes on with the pieces of the one it 
 version, or a data pack added since, places nothing. The chunks that hold a start are walked for the
 references (`generation-decoration.md` § 9.1) also where the seed has no candidate.
 
+A chunk that is made again because it is damaged (stream, NBT, conversion or one section unreadable,
+whatever its status) or has no status recorded nothing: all its structures come from the seed, with
+nothing placed yet, for the chunks around it too. One whose status is `empty` or unknown keeps the
+starts it recorded, and those of the seed are added for the sets it has none of. One of a newer version
+that cannot be read stays on the disk, with its starts.
+
 Reading (`rc-worldgen/src/structure_read.rs`), the reverse of the saving:
 - a start is dropped if its structure is unknown, if it is marked invalid or if no piece is left; a
   piece that cannot be read is dropped alone, and the state of the others is written back at their own

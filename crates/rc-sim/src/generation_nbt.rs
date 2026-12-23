@@ -64,12 +64,6 @@ fn inhabited_time(dc: &DecoChunk) -> i64 {
     dc.keep.iter().find(|(k, _)| k == "InhabitedTime").and_then(|(_, v)| v.as_i64()).unwrap_or(0)
 }
 
-/// The saved chunk has blocks to read: status `terrain` or higher, or an old one converted.
-pub(crate) fn holds_terrain(root: &Nbt) -> bool {
-    let rank = root.get("Status").and_then(Nbt::as_str).and_then(status_rank);
-    rank.is_some_and(|rank| rank >= RANK_TERRAIN || root.get("below_zero_retrogen").is_some())
-}
-
 /// Proto-chunk at the "structure starts" status: its `structures`, nothing else generated.
 pub(crate) fn structure_starts_proto((cx, cz): (i32, i32), min_section: i32, time: i64, structures: Nbt) -> Nbt {
     Nbt::Compound(vec![

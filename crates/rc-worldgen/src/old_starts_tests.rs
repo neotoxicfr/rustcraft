@@ -55,6 +55,12 @@ fn drawn(dg: &DimGen, keep: impl Fn(&Start) -> bool) -> Vec<((i32, i32), Start)>
         .collect()
 }
 
+/// The starts of the seed east of the chunk `from`, one per chunk.
+fn above_elsewhere(dg: &DimGen, from: (i32, i32)) -> impl Iterator<Item = ((i32, i32), Start)> + '_ {
+    let east = (64..192).flat_map(move |x| (-64..64).map(move |z| (from.0 + x + 64, z)));
+    east.filter_map(|p| Some((p, dg.structure_starts(p.0, p.1).first()?.clone())))
+}
+
 /// An old chunk holds the starts it recorded and no other: a village cut by the edge of the
 /// explored world has no other half in the new part, and the one that was recorded keeps its own
 /// pieces. Before, every start was drawn again, then the recorded ones when they were the same.
@@ -67,30 +73,40 @@ fn old_chunks_hold_the_starts_they_recorded() {
     let above = drawn(&dg, |s| !inside(s.bbox));
     let below = drawn(&dg, |s| inside(s.ref_box(&sg.defs)));
     assert!(above.len() == 4 && below.len() == 4, "starts near the origin: {} and {}", above.len(), below.len());
-    let held = |p: (i32, i32), structures: Option<&Nbt>, band: bool| {
-        dg.limit_starts(p, structures, band);
+    let held = |p: (i32, i32), structures: Option<&Nbt>, drawn: DrawnStarts| {
+        dg.limit_starts(p, structures, drawn);
         dg.structure_starts(p.0, p.1).iter().map(|s| s.structure).collect::<Vec<_>>()
     };
     let clears = sg.starts_clears();
-    assert!(held(above[0].0, None, false).is_empty(), "nothing recorded");
+    assert!(held(above[0].0, None, DrawnStarts::Nothing).is_empty(), "nothing recorded");
     assert!(sg.starts_clears() > clears, "references walked before are stale");
     // Recorded in the second chunk: what the third one holds, that the seed does not place there.
     let (other, s) = &above[2];
     let clears = sg.starts_clears();
-    assert_eq!(held(above[1].0, Some(&recorded(&dg, &[s])), false), [s.structure]);
+    assert_eq!(held(above[1].0, Some(&recorded(&dg, &[s])), DrawnStarts::Nothing), [s.structure]);
     assert!(sg.starts_clears() > clears);
     let there = &dg.structure_starts(above[1].0.0, above[1].0.1)[0];
     assert_eq!((there.cx, there.cz), above[1].0);
     assert_eq!(forms(&dg, there), forms(&dg, s), "pieces of {other:?}");
     // The part below 0 is made by this version: what holds in it is drawn.
-    assert!(held(above[3].0, None, true).is_empty(), "a start that leaves the part below 0");
+    assert!(held(above[3].0, None, DrawnStarts::BelowZero).is_empty(), "a start that leaves the part below 0");
     let [a, b, c, d] = &below[..] else { unreachable!() };
-    assert_eq!(held(a.0, None, true), [a.1.structure], "a start inside the part below 0");
-    assert!(held(b.0, None, false).is_empty(), "the same without a part to make");
-    assert_eq!(held(c.0, Some(&recorded(&dg, &[&c.1])), true), [c.1.structure], "its set already has a start here");
+    assert_eq!(held(a.0, None, DrawnStarts::BelowZero), [a.1.structure], "a start inside the part below 0");
+    assert!(held(b.0, None, DrawnStarts::Nothing).is_empty(), "the same without a part to make");
+    assert_eq!(held(c.0, Some(&recorded(&dg, &[&c.1])), DrawnStarts::BelowZero), [c.1.structure], "its set already has a start here");
     // What was said first stays.
-    dg.limit_starts(d.0, None, true);
-    assert_eq!(held(d.0, None, false), [d.1.structure]);
+    dg.limit_starts(d.0, None, DrawnStarts::BelowZero);
+    assert_eq!(held(d.0, None, DrawnStarts::Nothing), [d.1.structure]);
+    // A chunk not begun, or of an unknown status: all is drawn but the sets it has a start of.
+    let mut others = above_elsewhere(&dg, above[3].0);
+    let (p, own) = others.next().expect("a start further away");
+    let of_another_set = below.iter().chain(&above).map(|(_, s)| s).find(|s| s.structure != own.structure);
+    let there = of_another_set.expect("two kinds of structures");
+    let both = held(p, Some(&recorded(&dg, &[there])), DrawnStarts::All);
+    assert_eq!(both, [there.structure, own.structure], "the recorded start, then that of the seed");
+    let (p, own) = others.next().expect("a start further away");
+    let one = held(p, Some(&recorded(&dg, &[&own])), DrawnStarts::All);
+    assert_eq!(one, [own.structure], "its set already has a start here");
 }
 
 /// The part below 0 only takes the starts whose reach holds in it, the 12 blocks a structure that
@@ -111,7 +127,7 @@ fn the_part_below_0_counts_the_reach_of_a_start() {
         _ => panic!("no starts"),
     };
     assert_eq!((named(&dg.structures_nbt(p.0, p.1)), named(&dg.structures_nbt_retro(p.0, p.1))), (1, 0));
-    dg.limit_starts(p, None, true);
+    dg.limit_starts(p, None, DrawnStarts::BelowZero);
     assert!(dg.structure_starts(p.0, p.1).is_empty());
 }
 
@@ -194,7 +210,7 @@ fn a_recorded_start_is_referenced_where_the_seed_places_none() {
     };
     assert!(!references(ReferencePaths::NEW));
     let clears = sg.starts_clears();
-    dg.limit_starts(p, Some(&recorded(&dg, &[&village])), false);
+    dg.limit_starts(p, Some(&recorded(&dg, &[&village])), DrawnStarts::Nothing);
     assert!(sg.starts_clears() > clears, "references walked before are stale");
     for paths in [ReferencePaths::UNFILTERED, ReferencePaths::PER_CHUNK, ReferencePaths::NEW] {
         assert!(references(paths), "{paths:?}");
@@ -233,7 +249,7 @@ fn an_unreadable_piece_leaves_the_others_in_their_place() {
         read[0].pieces.iter().enumerate().all(|(i, piece)| piece_nbt(piece) == before[read[0].recorded_place(i)]);
     assert!(same, "every piece knows its place");
 
-    dg.limit_starts(p, Some(&structures), false);
+    dg.limit_starts(p, Some(&structures), DrawnStarts::Nothing);
     let live = dg.structure_starts(p.0, p.1);
     let Piece::Coded { data, .. } = &live[0].pieces[place - 2] else { panic!("corridor") };
     let CodedPiece::MsCorridor { spider_placed, .. } = &**data else { panic!("corridor") };

@@ -26,6 +26,7 @@ use rc_world::LightLayer;
 type Relit = ((i32, i32), Vec<LightLayer>, Vec<LightLayer>);
 use rc_worldgen::chunkgen::{DimGen, FlatSpec, GenSpec, OldSurroundings, SourceSpec, TerrainReferences, WorldData};
 use rc_worldgen::decor_region::{DecoChunk, OldStep};
+use rc_worldgen::structure::DrawnStarts;
 use rc_worldgen::terrain::BiomeCache;
 
 use crate::chunk::{Chunk, Height};
@@ -766,8 +767,7 @@ pub(crate) struct Worker {
     /// spawner a second time in the corridor's next chunk whenever its starting chunk is with the
     /// server, not saved yet.
     placed_corridors: HashMap<(i32, i32), HeldStarts>,
-    /// Chunks of an older version near those made here; `None` where the new terrain never meets
-    /// any (only the Overworld keeps its old terrain).
+    /// Chunks of an older version near those made here; `None` only while they are looked for.
     old_chunks: Option<OldChunks>,
     /// Tests: pause between the relights and the new chunks of each batch, so that the server
     /// takes them in two polls.
@@ -961,7 +961,7 @@ impl Worker {
                 self.old_chunks = Some(OldChunks::new(&self.dg.blocks));
                 for (q, starts) in placed {
                     // The chunk keeps its starts, the spawners placed with them.
-                    self.dg.limit_starts(q, Some(&Nbt::Compound(vec![("starts".into(), starts)])), false);
+                    self.dg.limit_starts(q, Some(&Nbt::Compound(vec![("starts".into(), starts)])), DrawnStarts::Nothing);
                     self.placed_corridors.insert(q, self.dg.structure_starts(q.0, q.1));
                 }
                 // They hold the structure starts of the old generator.
@@ -2380,10 +2380,11 @@ fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: c
     match crate::chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
         Ok(converted) => {
             read.converted = converted;
-            read.saved_starts = saved_starts_proto(&root);
             read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
-            if read.usable.is_none() && crate::generation_nbt::holds_terrain(&root) {
+            if read.usable.is_none() && !crate::chunk::sections_are_readable(&mut root, dim.height) {
                 read.failed = Some("damaged section".into());
+            } else {
+                read.saved_starts = saved_starts_proto(&root);
             }
         }
         Err(crate::chunk::Skip::Corrupt(why)) => read.failed = Some(why),
@@ -2394,10 +2395,13 @@ fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: c
     }
     // Not usable: made again, unless a newer version wrote it and there is more to it than an
     // unfinished generation.
-    let newer = || crate::nbtio::int(&root, "DataVersion").is_some_and(|v| v > i64::from(crate::chunk::DATA_VERSION));
-    let kept = read.usable.is_none() && newer() && !crate::generation_nbt::before_terrain(&root);
+    let kept = read.usable.is_none() && of_a_newer_version(&root) && !crate::generation_nbt::before_terrain(&root);
     read.too_old = kept.then_some(false);
     read
+}
+
+fn of_a_newer_version(root: &Nbt) -> bool {
+    crate::nbtio::int(root, "DataVersion").is_some_and(|v| v > i64::from(crate::chunk::DATA_VERSION))
 }
 
 /// Structure starts recorded for a "structure_starts" proto-chunk (neither terrain nor converted

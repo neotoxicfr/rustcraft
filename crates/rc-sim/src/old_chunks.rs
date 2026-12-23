@@ -6,7 +6,7 @@
 //!
 //! A position is looked at once: a chunk of this version never becomes an old one. A world without
 //! old chunks costs one search in the bytes of each saved chunk near the ones being made, the
-//! reading of those that hold structure starts, and its chunks are made by the ordinary generator.
+//! reading of those that hold structure starts or where the seed may place one, and its chunks are made by the ordinary generator.
 
 use std::sync::Arc;
 
@@ -17,11 +17,11 @@ use rc_proto::nbt::Nbt;
 use rc_worldgen::blend::{AROUND, EdgeBlocks, NewSides, OldChunk, OldTerrain, REACH_CHUNKS};
 use rc_worldgen::chunkgen::{OldNeighbour, OldSurroundings};
 use rc_worldgen::decor_region::DecoChunk;
+use rc_worldgen::structure::DrawnStarts;
 use rc_worldgen::terrain::BiomeCache;
 
 use super::{Out, Slot, Stage, Worker};
-use crate::generation_nbt::{RANK_FULL, RANK_TERRAIN};
-use crate::world::Seen;
+use crate::generation_nbt::{RANK_FULL, RANK_TERRAIN, status_rank};
 
 /// Old chunks that count for a new one: its surface reads the biomes of its neighbours, which the
 /// old chunks in reach of them bend.
@@ -211,7 +211,8 @@ impl Worker {
         let held = |p: &(i32, i32)| {
             let s: &Slot = self.map.get(p)?;
             let found = describe(&s.c, s.stage == Stage::Full, without_band.contains(p))?;
-            self.dg.limit_starts(*p, s.c.structures.as_ref(), s.c.retro.is_some());
+            let drawn = if s.c.retro.is_some() { DrawnStarts::BelowZero } else { DrawnStarts::Nothing };
+            self.dg.limit_starts(*p, s.c.structures.as_ref(), drawn);
             Some((*p, Some(found)))
         };
         let mut read: Vec<_> = list.iter().filter_map(held).collect();
@@ -222,10 +223,21 @@ impl Worker {
         let conv = self.conv();
         let convert = |p: (i32, i32), mut root: Nbt| {
             crate::chunk::upgrade(&mut root, &self.dim.name, self.dim.generator.as_deref()).ok()?;
-            let band = root.get("below_zero_retrogen").is_some();
-            if band || root.get("Status").and_then(Nbt::as_str) != Some("minecraft:empty") {
-                self.dg.limit_starts(p, root.get("structures"), band);
+            let newer = super::of_a_newer_version(&root);
+            // Damaged: made again as if it had never been saved, its structures drawn again too.
+            if !newer && !crate::chunk::sections_are_readable(&mut root, self.height) {
+                return None;
             }
+            let rank = status_rank(root.get("Status")?.as_str()?);
+            let band = root.get("below_zero_retrogen").is_some();
+            let drawn = if band {
+                DrawnStarts::BelowZero
+            } else if rank == Some(0) || rank.is_none() && !newer {
+                DrawnStarts::All
+            } else {
+                DrawnStarts::Nothing
+            };
+            self.dg.limit_starts(p, root.get("structures"), drawn);
             if !band && root.get("blending_data").is_none() {
                 return None;
             }
@@ -235,13 +247,10 @@ impl Worker {
             found.chunk = Some(Box::new(c));
             Some(found)
         };
-        read.par_extend(self.dim.read_maybe_old(&on_disk).into_par_iter().filter_map(|(p, raw)| match raw {
-            Ok(Seen::Chunk(root)) => Some((p, convert(p, root))),
-            Ok(Seen::WithoutStarts) => {
-                self.dg.limit_starts(p, None, false);
-                Some((p, None))
-            }
-            Ok(Seen::Nothing) => Some((p, None)),
+        // Without any start, a chunk only matters where the seed may place one.
+        let wanted = |p| self.dg.may_start_a_structure(p);
+        read.par_extend(self.dim.read_maybe_old(&on_disk, wanted).into_par_iter().filter_map(|(p, raw)| match raw {
+            Ok(root) => Some((p, root.and_then(|root| convert(p, root)))),
             Err(why) => (!why.may_pass()).then_some((p, None)),
         }));
         read

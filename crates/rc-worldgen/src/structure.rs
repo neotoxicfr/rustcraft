@@ -282,9 +282,20 @@ type Starts = Arc<Vec<Start>>;
 pub struct OldStarts {
     /// Those it recorded ([`crate::structure_read`]).
     pub recorded: Vec<Start>,
-    /// The part of the chunk below 0 is made by this version: the starts it draws that hold in it
-    /// are added, except those of a set the chunk already has a start of.
-    pub band: bool,
+    pub drawn: DrawnStarts,
+}
+
+/// What this version still draws in a chunk found on the disk, except where the set already has a
+/// recorded start there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DrawnStarts {
+    /// The structure step of the chunk is done.
+    #[default]
+    Nothing,
+    /// The part of the chunk below 0 is made by this version: the starts that hold in it.
+    BelowZero,
+    /// The generation of the chunk has not begun, or its status is unknown.
+    All,
 }
 
 /// Structure generator of a dimension.
@@ -1079,7 +1090,7 @@ impl StructureGen {
     /// Starts of a chunk found on the disk; `draw`: those of the seed.
     fn starts_of_old_chunk(&self, old: OldStarts, draw: impl FnOnce() -> Vec<Start>) -> Vec<Start> {
         let mut starts = old.recorded;
-        if old.band {
+        if old.drawn != DrawnStarts::Nothing {
             let (lo, hi) = crate::decor_region::RETRO_BAND;
             let set_already_there = |structure: usize| {
                 let same_set = |set: &&StructureSet| set.structures.iter().any(|&(s, _)| s == structure);
@@ -1089,7 +1100,8 @@ impl StructureGen {
             let mut drawn = draw();
             drawn.retain(|s| {
                 let area = s.ref_box(&self.defs);
-                area.min[1] >= lo && area.max[1] < hi && !set_already_there(s.structure)
+                let holds = old.drawn == DrawnStarts::All || (area.min[1] >= lo && area.max[1] < hi);
+                holds && !set_already_there(s.structure)
             });
             starts.extend(drawn);
         }

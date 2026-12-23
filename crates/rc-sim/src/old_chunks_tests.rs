@@ -332,6 +332,81 @@ fn recorded_structures_go_on_past_the_explored_part() {
     }
 }
 
+/// A chunk with a damaged section is made again as if it had never been saved: what it recorded of
+/// its structures is lost with it, and the fortress that starts there comes back whole, down to the
+/// spawner that was already placed; so is one that had recorded nothing. Before, the new terrain took
+/// the recorded pieces, without their spawner, or no fortress at all. Read alone or among the chunks
+/// made again, finished or not.
+#[test]
+fn a_damaged_chunk_loses_its_recorded_structures() {
+    let world = World::new(86);
+    let nether = "minecraft:the_nether";
+    let worker = |name: &str| {
+        let world = world.copy(name);
+        let (w, rx) = worker_of(nether, &world.data, &world.template, &world.biomes, &world.dir);
+        (world, w, rx)
+    };
+    let spawners = |w: &Worker, at| {
+        let b = &w.dg.blocks;
+        let spawner = b.block_id("minecraft:spawner").expect("block");
+        w.chunk(at).expect("chunk held").blocks.iter().filter(|&&s| b.is(s, spawner)).count()
+    };
+    let (_plain, mut natural, _rx) = worker("natural");
+    // Two fortresses of the seed and a chunk where each puts a spawner: right next to the chunk it
+    // starts in, then out of what is made for that chunk.
+    let mut find = |distance: std::ops::RangeInclusive<i32>| {
+        (0..16_384).map(|k| (k % 128 - 64, k / 128 - 64)).find_map(|p: (i32, i32)| {
+            if !natural.dg.may_start_a_structure(p) {
+                return None;
+            }
+            let record = natural.dg.structures_nbt(p.0, p.1);
+            let pieces = nbtio::list(record.get("starts")?.get("minecraft:fortress")?.get("Children")).to_vec();
+            pieces.iter().filter(|n| n.get("Mob").is_some()).find_map(|throne| {
+                let Some(Nbt::IntArray(bb)) = throne.get("BB") else { panic!("piece without a box") };
+                let at = ((bb[0] + bb[3]) >> 5, (bb[2] + bb[5]) >> 5);
+                if !distance.contains(&(at.0 - p.0).abs().max((at.1 - p.1).abs())) {
+                    return None;
+                }
+                natural.process(&[at]);
+                (spawners(&natural, at) == 1).then(|| (p, at, natural.dg.structures_nbt(p.0, p.1)))
+            })
+        })
+    };
+    let cases = [find(1..=2).expect("a spawner next to its start"), find(5..=8).expect("a spawner far from its start")];
+    let packed = compound(&[
+        ("palette", Nbt::List(vec![text("minecraft:stone"), text("minecraft:dirt")])),
+        ("data", Nbt::LongArray(vec![0; 3])),
+    ]);
+    let damage = || ("sections", Nbt::List(vec![compound(&[("Y", Nbt::Byte(1)), ("block_states", packed.clone())])]));
+    for (i, (p, at, mut record)) in cases.into_iter().enumerate() {
+        // A structure of a pack that is gone: only a chunk that was read keeps it.
+        let Some(Nbt::Compound(starts)) = nbtio::get_mut(&mut record, "starts") else { panic!("no starts") };
+        starts.push(("other:castle".into(), compound(&[("id", text("other:castle"))])));
+        let recorded = || ("structures", record.clone());
+        let status = |s: &str| ("Status", text(s));
+        let runs = [
+            ("sound", vec![recorded()], 0),
+            ("sound-bare", vec![], 0),
+            ("damaged", vec![recorded(), damage()], 1),
+            ("damaged-bare", vec![damage()], 1),
+            ("damaged-unfinished", vec![recorded(), damage(), status("minecraft:biomes")], 1),
+            ("unknown-status-bare", vec![status("other:polished")], 1),
+        ];
+        for (name, fields, expected) in runs {
+            let (world, mut w, _rx) = worker(&format!("{name}{i}"));
+            write_plateau(&w, &world.dir, p, (10, 40), &fields);
+            w.process(&[at]);
+            assert_eq!(spawners(&w, at), expected, "{name}: spawners in {at:?} of the fortress of {p:?}");
+            if name.starts_with("damaged")
+                && let Some(c) = w.chunk(p)
+            {
+                let starts = c.structures.as_ref().and_then(|s| s.get("starts")).expect("starts of the new chunk");
+                assert!(starts.get("minecraft:fortress").is_some() && starts.get("other:castle").is_none(), "{name}");
+            }
+        }
+    }
+}
+
 /// Sets of chunks by squares, across region borders.
 #[test]
 fn chunk_sets_hold_squares() {
@@ -356,17 +431,14 @@ fn old_chunks_are_told_from_their_bytes() {
     assert!(of(&[("DataVersion", Nbt::Int(4996))]) && !of(&[("DataVersion", Nbt::Int(4997))]));
     assert!(of(&[current.clone(), old_terrain(0, 16)]));
     assert!(of(&[("below_zero_retrogen", compound(&[])), current.clone()]));
-    // Of this version: read for the structure starts it holds, unless it has none or is not begun.
-    let glance = |status: &str, starts: &[(&str, Nbt)]| {
+    // Of this version: read for the structure starts it holds.
+    let holds_starts = |starts: &[(&str, Nbt)]| {
         let structures = compound(&[("starts", compound(starts))]);
-        let fields = compound(&[("Status", text(status)), current.clone(), ("structures", structures)]);
-        crate::chunk::glance(&nbtio::encode_root(&fields))
+        let fields = compound(&[("Status", text("minecraft:full")), current.clone(), ("structures", structures)]);
+        crate::chunk::holds_starts(&nbtio::encode_root(&fields))
     };
     let start =
         |id: &str, pieces: &[(&str, Nbt)]| [("minecraft:igloo", compound(&[&[("id", text(id))], pieces].concat()))];
-    use crate::chunk::Glance;
     let igloo = start("minecraft:igloo", &[("Children", Nbt::List(vec![compound(&[("id", text("iglu"))])]))]);
-    assert!(glance("minecraft:full", &igloo) == Glance::Read);
-    assert!(glance("minecraft:full", &start("INVALID", &[])) == Glance::WithoutStarts);
-    assert!(glance("minecraft:empty", &[]) == Glance::NotBegun);
+    assert!(holds_starts(&igloo) && !holds_starts(&start("INVALID", &[])));
 }

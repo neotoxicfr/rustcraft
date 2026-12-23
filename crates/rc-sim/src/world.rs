@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
 
-use crate::chunk::{self, Chunk, Glance, Height, Skip};
+use crate::chunk::{self, Chunk, Height, Skip};
 use crate::region::{
     ReadPlan, RegionFile, SharedRegion, SharedRegions, Unreadable, if_there, local_index, region_name,
 };
@@ -100,16 +100,6 @@ pub(crate) struct Saved {
 
 /// Raw compound of a chunk of one region folder: `None` when nothing is saved there.
 pub(crate) type RawRead = Result<Option<Nbt>, Unreadable>;
-
-/// What [`Dimension::read_maybe_old`] finds at the place of a chunk.
-pub(crate) enum Seen {
-    /// Nothing, or a chunk not begun.
-    Nothing,
-    /// A chunk of this version, without any structure start.
-    WithoutStarts,
-    /// A chunk an older version may have made, or that holds structure starts.
-    Chunk(Nbt),
-}
 
 #[derive(Clone)]
 pub struct Dimension {
@@ -415,24 +405,24 @@ impl Dimension {
         self.load_raw_split_with(sub, chunks, usize::MAX, plan)
     }
 
-    /// The raw compounds of the chunks of `chunks` that an older version may have made or that hold
-    /// structure starts; the bytes of the others are searched but not parsed.
-    pub(crate) fn read_maybe_old(&self, chunks: &[(i32, i32)]) -> Vec<((i32, i32), Result<Seen, Unreadable>)> {
+    /// The raw compounds of the chunks of `chunks` that an older version may have made, that hold
+    /// structure starts or that `wanted` asks for; the bytes of the others are searched but not
+    /// parsed: they read as absent.
+    pub(crate) fn read_maybe_old(
+        &self,
+        chunks: &[(i32, i32)],
+        wanted: impl Fn((i32, i32)) -> bool + Sync,
+    ) -> Vec<((i32, i32), RawRead)> {
         let plan = LoadPlan { off_pool: false, ..LoadPlan::from_switches() };
         let tasks = tasks_by_region(chunks, MAYBE_OLD_PER_TASK);
         let files = self.open_regions(&self.region_dir(), &tasks, plan);
         self.read_tasks(tasks, plan, none_open(&files), |r, (x, z)| {
-            let Some(f) = file_of(&files, r).map_err(Unreadable::clone)? else { return Ok(Seen::Nothing) };
-            let mut seen = Seen::Nothing;
-            let read = f.read_then(local_index(x, z), x, z, plan.read, |bytes| match chunk::glance(bytes) {
-                Glance::Read => Some(crate::nbtio::parse_root(bytes)),
-                Glance::WithoutStarts => {
-                    seen = Seen::WithoutStarts;
-                    None
-                }
-                Glance::NotBegun => None,
+            let Some(f) = file_of(&files, r).map_err(Unreadable::clone)? else { return Ok(None) };
+            let read = f.read_then(local_index(x, z), x, z, plan.read, |bytes| {
+                let parsed = chunk::may_be_old(bytes) || chunk::holds_starts(bytes) || wanted((x, z));
+                parsed.then(|| crate::nbtio::parse_root(bytes))
             });
-            Ok(self.raw_chunk("region", (x, z), read.map(Option::flatten))?.map_or(seen, Seen::Chunk))
+            self.raw_chunk("region", (x, z), read.map(Option::flatten))
         })
     }
 

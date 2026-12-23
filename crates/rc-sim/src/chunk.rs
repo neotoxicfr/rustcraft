@@ -953,25 +953,9 @@ pub(crate) fn may_be_old(bytes: &[u8]) -> bool {
         || find(bytes, b"below_zero_retrogen").is_some()
 }
 
-/// What the bytes (NBT) of a chunk say of it, without parsing them.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Glance {
-    /// To be read: [`may_be_old`], or it holds a structure start.
-    Read,
-    /// Made by this version, without any structure start.
-    WithoutStarts,
-    /// Not begun: its structure starts are still to be drawn.
-    NotBegun,
-}
-
-pub(crate) fn glance(bytes: &[u8]) -> Glance {
-    if may_be_old(bytes) || find(bytes, b"\x09\x00\x08Children").is_some() {
-        Glance::Read
-    } else if find(bytes, b"\x08\x00\x06Status\x00\x0fminecraft:empty").is_some() {
-        Glance::NotBegun
-    } else {
-        Glance::WithoutStarts
-    }
+/// Do these bytes (NBT) of a chunk hold a structure start? Decided without parsing them.
+pub(crate) fn holds_starts(bytes: &[u8]) -> bool {
+    find(bytes, b"\x09\x00\x08Children").is_some()
 }
 
 /// Position of `word` in `bytes`, reading about one byte in `word.len()`.
@@ -1127,6 +1111,16 @@ pub(crate) fn saved_biome_cell(
     )
     .ok()?;
     Some(biomes.get(cell))
+}
+
+/// Whether the sections of the chunk `root`, at the current data version, can all be read. One that
+/// cannot costs the whole chunk, what it recorded of its structures included: the game goes on as if
+/// it had never been saved.
+pub(crate) fn sections_are_readable(root: &mut Nbt, h: Height) -> bool {
+    match crate::nbtio::get_mut(root, "sections") {
+        Some(Nbt::List(sections)) => sections.iter_mut().all(|s| section_read_would_succeed(s, h)),
+        _ => true,
+    }
 }
 
 /// Whether the full read accepts this section compound (the checks of `read_section`, in the
