@@ -1329,6 +1329,10 @@ mod sky_order_tests;
 #[path = "hand_pass_test.rs"]
 mod hand_pass_tests;
 
+#[cfg(all(test, windows))]
+#[path = "tests_ecarts_sh12_frame.rs"]
+mod tests_ecarts_sh12_frame;
+
 #[cfg(test)]
 mod tests {
     use super::*;
