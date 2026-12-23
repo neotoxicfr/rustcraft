@@ -37,6 +37,9 @@ pub trait ClientWorld {
     /// Creakings are active (night range of the day timeline, overworld only): a creaking heart
     /// placed between its logs wakes up instead of going dormant.
     fn creaking_active(&self) -> bool;
+    /// Signal of the only frame turned towards `face` whose box touches the cell `p`: 0 empty, else
+    /// 1 to 8 by the rotation of its item; `None` without a frame or with several.
+    fn frame_signal(&self, p: [i32; 3], face: u8) -> Option<i32>;
 }
 
 /// Night range of the day timeline at the overworld's time of day `day_time`, during which
@@ -225,6 +228,10 @@ impl<W: ClientWorld + ?Sized> BlockReader for ClientReader<'_, W> {
 
     fn jukebox_signal(&self, _p: P) -> i32 {
         0
+    }
+
+    fn frame_signal(&self, p: P, d: Dir) -> Option<i32> {
+        self.world.frame_signal(p, d as u8)
     }
 
     fn test_block_signal(&self, _s: u32, _p: P) -> i32 {

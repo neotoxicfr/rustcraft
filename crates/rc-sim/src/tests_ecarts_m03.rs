@@ -343,6 +343,34 @@ fn a_comparator_is_relit_when_its_mode_changes() {
     assert!(kept.contains("mode=subtract") && kept.contains("powered=true"), "{kept}");
 }
 
+/// A comparator switched by hand sees the frame behind a full block like the server does: lit by
+/// one that holds an item, dark in front of an empty one, whose 0 hides what the block receives.
+#[test]
+fn a_comparator_sees_the_frame_behind_a_block() {
+    let mut p = world("comparator-frame");
+    let (block, frame) = ([3, Y, 2], [3, Y, 1]);
+    set(&mut p, block, "stone");
+    // North face of the block, away from the comparator that faces north.
+    hold(&mut p, 0, "item_frame");
+    assert!(p.s.use_hand_on_block(0, block, Dir::North, [0.5, 0.5, 0.0]));
+    let hung = p.s.entities.values().flatten().next().expect("a frame").0;
+    for (item, lit) in [("", false), ("stick", true)] {
+        hold(&mut p, 0, item);
+        assert!(!lit || p.s.deco_interact(hung, 0, [0.0; 3], false), "{item}: put in the frame");
+        let signal = p.s.frame_signal_at(frame, Dir::North);
+        assert_eq!(signal, Some(i32::from(lit)), "{item}: the frame");
+        let s = named(&p, "comparator[facing=north,mode=subtract]");
+        let s = p.s.view().set_named(s, "powered", if lit { "false" } else { "true" });
+        p.s.set_block(AT, s, crate::blocks::flag::CLIENTS | crate::blocks::flag::KNOWN_SHAPE);
+        hold(&mut p, 0, "");
+        let up = [0.5, 0.1, 0.5];
+        let seen = new_state(&p, &foresee(&p, 0, Dir::Up, up)).expect("a state");
+        assert!(seen.contains(&format!("powered={lit}")) && seen.contains("mode=compare"), "{item}: {seen}");
+        assert!(p.s.use_hand_on_block(0, AT, Dir::Up, up), "{item}");
+        assert_eq!(state_string(&p.s, p.s.get(AT)), seen, "{item}: the server's own state");
+    }
+}
+
 /// A change of shape: its name, the blocks set first, the cell changed, its new block, the cells
 /// around whose shape follows.
 type ShapeCase<'a> = (&'a str, &'a [(P, &'a str)], P, &'a str, &'a [P]);
@@ -470,7 +498,7 @@ fn foresee_item(p: &Probe, face: Dir, at: [f32; 3]) -> Option<ItemOnBlockPredict
             held: &held,
             transformer: transformer.as_ref(),
             painting: None,
-            shield_ready: false,
+            shield_ready: p.s.slots[slot_of(1)].as_ref().is_some_and(|o| p.s.stack_has(o, "minecraft:blocks_attacks")),
             sneaking: p.s.sneaking,
             gliding: false,
             may_spawn: true,
@@ -569,10 +597,48 @@ fn the_client_foresees_what_an_item_does_to_a_block() {
     }
 }
 
-/// A shield in the other hand keeps the tool for the parry unless the player sneaks; a painting or
-/// a frame does not hang over another; the water bottle turns dirt to mud, not from below.
+/// A shield in the other hand keeps the axe, the hoe and the shovel for the parry, unless the
+/// player sneaks: the block, the client's answer and the server's agree. What is no tool, like a
+/// honeycomb, does not care.
 #[test]
-fn a_shield_and_what_already_hangs_are_seen() {
+fn a_shield_in_the_other_hand_keeps_the_tool_for_the_parry() {
+    let mut p = world("items-shield");
+    let north = [0.5, 0.5, 0.0];
+    let cases = [
+        ("iron_axe", "oak_log", "stripped_oak_log", false),
+        ("iron_hoe", "dirt", "farmland", false),
+        ("iron_shovel", "grass_block", "dirt_path", false),
+        ("honeycomb", "copper_block", "waxed_copper_block", true),
+    ];
+    for (item, block, becomes, standing) in cases {
+        for (other, sneaking, acts) in [("shield", false, standing), ("shield", true, true), ("stick", false, true)] {
+            let what = format!("{item} on {block}, {other} in the other hand, sneaking: {sneaking}");
+            set(&mut p, AT, "air");
+            set(&mut p, AT, block);
+            hold(&mut p, 0, item);
+            hold(&mut p, 1, other);
+            p.s.sneaking = sneaking;
+            let becomes = p.s.default_state(&format!("minecraft:{}", if acts { becomes } else { block }));
+            let seen = foresee_item(&p, Dir::North, north).expect(&what);
+            assert_eq!(seen.answer, if acts { ItemAnswer::Swing } else { ItemAnswer::Pass }, "{what}");
+            let given = seen.effects.iter().find_map(|e| match e {
+                ItemEffect::SetBlock(at, s) if *at == AT => Some(*s),
+                _ => None,
+            });
+            assert_eq!(given, acts.then_some(becomes), "{what}");
+            assert!(acts || seen.effects.is_empty(), "{what}: {:?}", seen.effects);
+            p.s.mobs.interaction_swing = InteractSwing::Predicted;
+            assert_eq!(p.s.use_hand_on_block(0, AT, Dir::North, north), acts, "{what}: the server's own answer");
+            let after = p.s.get(AT);
+            assert_eq!(state_string(&p.s, after), state_string(&p.s, becomes), "{what}: the server's own state");
+        }
+    }
+}
+
+/// A painting or a frame does not hang over another; the water bottle turns dirt to mud, not from
+/// below.
+#[test]
+fn what_already_hangs_is_seen() {
     let mut p = world("items-more");
     set(&mut p, AT, "stone");
     hold(&mut p, 0, "painting");

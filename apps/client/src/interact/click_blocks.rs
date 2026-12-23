@@ -5,14 +5,17 @@
 //! stack used or turned into another, food, sounds and particles the server sends to the others
 //! only. The server's answer then confirms or undoes the blocks and the stacks.
 
+use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::read_varint;
+use rc_proto_v777::entity::Meta;
 use rc_proto_v777::item::ItemStack;
 use rc_sim::click_prediction::{BlockAnswer, BlockUse, BlockUseEffect, HeldFacts};
 use rc_sim::item_on_block_prediction::{ItemAnswer, ItemEffect, ItemOnBlock, Surroundings};
 use serde_json::Value;
 
 use super::{BlockClickAt, ClientWorld, UseRes};
+use crate::entities::{Entity, dragon_parts};
 use crate::item_use::{ItemView, UseIds};
 use crate::particles::{Kind as PKind, Options as POptions};
 use crate::stack::ComponentIds;
@@ -118,14 +121,41 @@ impl HeldFacts for HeldStack<'_> {
     }
 }
 
+/// Signal a comparator reads from the only frame turned towards `face` that touches the cell `p`,
+/// among entities given with their box; `None` without one or with several.
+pub(crate) fn frame_signal<'a>(
+    entities: impl Iterator<Item = (&'a Entity, Aabb)>,
+    p: [i32; 3],
+    face: u8,
+) -> Option<i32> {
+    let cell = Aabb { min: p.map(f64::from), max: p.map(|v| f64::from(v) + 1.0) };
+    let mut frames = entities.filter(|(e, b)| {
+        matches!(e.kind.as_str(), "item_frame" | "glow_item_frame")
+            && e.attach_dir() == i32::from(face)
+            && b.intersects(&cell)
+    });
+    let (frame, _) = frames.next()?;
+    if frames.next().is_some() {
+        return None;
+    }
+    let full = matches!(frame.meta.get(&9), Some(Meta::Item(Some(s))) if s.count > 0);
+    Some(if full { frame.meta_int(10).unwrap_or(0) % 8 + 1 } else { 0 })
+}
+
+/// A part of the ender dragon `e` touches `b`: they count as entities of their own.
+pub(crate) fn dragon_part_in(e: &Entity, b: &Aabb) -> bool {
+    e.kind == "ender_dragon" && dragon_parts::boxes(e).iter().any(|part| part.intersects(b))
+}
+
 impl Surroundings for ClientWorld<'_> {
     fn entity_in(&self, min: [f64; 3], max: [f64; 3]) -> bool {
-        let touches = |b: &rc_physics::Aabb| (0..3).all(|i| b.min[i] < max[i] && b.max[i] > min[i]);
+        let area = Aabb { min, max };
+        let touches = |b: &Aabb| b.intersects(&area);
         let app = self.0;
         let me = app.env.game_mode != 3 && touches(&app.player.bounding_box());
         me || app.entities.map.iter().any(|(&id, e)| {
             id != app.entities.local
-                && touches(&app.entity_box(e))
+                && (touches(&app.entity_box(e)) || dragon_part_in(e, &area))
                 && crate::pick_targets::not_spectator(e, &app.players)
         })
     }

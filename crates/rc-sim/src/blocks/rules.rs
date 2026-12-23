@@ -55,6 +55,9 @@ pub(crate) trait BlockReader {
     fn be_int(&self, p: P, key: &str) -> i32;
     /// Weak signal of a jukebox at `p`: 15 during playback.
     fn jukebox_signal(&self, p: P) -> i32;
+    /// Signal of the only frame turned towards `d` that touches the cell `p`, `None` without one or
+    /// with several.
+    fn frame_signal(&self, p: P, d: Dir) -> Option<i32>;
     /// Signal of the test block `s` at `p`: 15 for a powered start block.
     fn test_block_signal(&self, s: u32, p: P) -> i32;
     /// Number of openers of the chest half at `p` (the trapped chest's signal), 0 without one.
@@ -178,6 +181,10 @@ impl BlockReader for Server {
 
     fn jukebox_signal(&self, p: P) -> i32 {
         Server::jukebox_signal(self, p)
+    }
+
+    fn frame_signal(&self, p: P, d: Dir) -> Option<i32> {
+        self.frame_signal_at(p, d)
     }
 
     fn test_block_signal(&self, s: u32, p: P) -> i32 {

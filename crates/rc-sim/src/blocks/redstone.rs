@@ -113,8 +113,8 @@ fn analog_of_state(v: &View<'_>, s: u32) -> Option<i32> {
 }
 
 /// Comparator `s` at `p`, its mode just switched, lit or not by the signals the client sees:
-/// containers, frames and sensors behind it give it none, the server alone knows them. In
-/// subtraction an output of 0 leaves it as it was, like the game's client.
+/// containers and sensors behind it give it none, the server alone knows them. In subtraction an
+/// output of 0 leaves it as it was, like the game's client.
 pub(crate) fn client_comparator_state<R: BlockReader + ?Sized>(r: &R, p: P, s: u32) -> u32 {
     let v = r.view();
     let d = v.facing(s);
@@ -128,7 +128,7 @@ pub(crate) fn client_comparator_state<R: BlockReader + ?Sized>(r: &R, p: P, s: u
         input = signal;
     } else if input < 15
         && r.conducts(behind)
-        && let Some(signal) = analog(rel(behind, d))
+        && let Some(signal) = r.frame_signal(rel(behind, d), d).max(analog(rel(behind, d)))
     {
         input = signal;
     }

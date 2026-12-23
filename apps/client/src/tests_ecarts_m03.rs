@@ -4,8 +4,8 @@
 
 use rc_proto_v777::item::ItemStack;
 
-use crate::entities::Entities;
-use crate::interact::click_blocks::{HeldStack, lodestone_bytes, transformers};
+use crate::entities::{Entities, Entity};
+use crate::interact::click_blocks::{HeldStack, dragon_part_in, frame_signal, lodestone_bytes, transformers};
 use crate::interact::{hand_dips, swing_ticks};
 use crate::inventory::PlayerInventory;
 use crate::item_use::UseIds;
@@ -173,4 +173,45 @@ fn a_compass_remembers_its_lodestone() {
     let packed = i64::from_be_bytes(r.take(8).expect("position").try_into().expect("8 bytes"));
     assert_eq!([packed >> 38, packed << 52 >> 52, packed << 26 >> 38], [-3, 70, 12]);
     assert_eq!(r.u8().ok(), Some(1));
+}
+
+/// A comparator reads the frame of the cell that is turned towards it: nothing without one or
+/// with two, 0 for an empty one, 1 to 8 by the rotation of its item.
+#[test]
+fn a_frame_gives_its_rotation_to_a_comparator() {
+    use rc_proto_v777::entity::Meta;
+    const AT: [i32; 3] = [4, 70, -3];
+    let frame = |at: [i32; 3], face: i32, item: Option<ItemStack>, rotation: i32| {
+        let mut e = crate::debug_render::tests::test_entity("item_frame");
+        e.pos = at.map(|v| f64::from(v) + 0.5);
+        e.meta.insert(8, Meta::Direction(face));
+        e.meta.insert(9, Meta::Item(item));
+        e.meta.insert(10, Meta::Int(rotation));
+        e
+    };
+    let read = |frames: &[Entity]| {
+        frame_signal(frames.iter().map(|e| (e, e.bounding_box(&[], &|_| None, false).1)), AT, 2)
+    };
+    let apple = || Some(stack(1, 1));
+    assert_eq!(read(&[]), None);
+    assert_eq!(read(&[frame(AT, 2, None, 5)]), Some(0));
+    assert_eq!([0, 3, 7].map(|r| read(&[frame(AT, 2, apple(), r)])), [Some(1), Some(4), Some(8)]);
+    assert_eq!(read(&[frame(AT, 3, apple(), 3)]), None, "turned away");
+    assert_eq!(read(&[frame([4, 70, -4], 2, apple(), 3)]), None, "another cell");
+    assert_eq!(read(&[frame(AT, 2, apple(), 3), frame(AT, 2, apple(), 3)]), None, "two of them");
+}
+
+/// The wings and the tail of a dragon, far out of its own box, keep a crystal or an armor stand
+/// from being put down; other entities have no such parts.
+#[test]
+fn the_parts_of_a_dragon_are_in_the_way() {
+    let mut e = crate::debug_render::tests::test_entity("ender_dragon");
+    e.pos = [100.0, 70.0, 100.0];
+    e.pos_o = e.pos;
+    e.history = vec![[70.0, 0.0, 0.0]; 64];
+    let cell = |x: f64, z: f64| rc_physics::Aabb { min: [x, 70.0, z], max: [x + 1.0, 72.0, z + 1.0] };
+    assert!(dragon_part_in(&e, &cell(99.5, 93.0)), "its head, seven blocks ahead");
+    assert!(!dragon_part_in(&e, &cell(110.0, 100.0)), "beside it");
+    e.kind = "zombie".into();
+    assert!(!dragon_part_in(&e, &cell(99.5, 93.0)));
 }
