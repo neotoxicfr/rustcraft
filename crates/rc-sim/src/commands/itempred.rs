@@ -127,8 +127,12 @@ impl Rd<'_> {
         snbt::parse_at(self.c, &mut self.i).ok()
     }
 
-    fn value(&mut self) -> Value {
-        self.nbt().map(|n| nbt_to_json(&n)).unwrap_or(Value::Null)
+    /// Value of the partial predicate `id` in the form the game reads it: ints for the bounds and
+    /// booleans for the flags, whatever the type written (`damage:0b` is 0, not a boolean).
+    fn partial(&mut self, id: &str) -> Value {
+        let v = self.nbt().unwrap_or(Nbt::Compound(Vec::new()));
+        let short = id.strip_prefix("minecraft:").unwrap_or(id);
+        nbt_to_json(&rc_commands::component_value::predicate(short, &v, None).value.unwrap_or(v))
     }
 
     fn count(&mut self) -> Test {
@@ -152,7 +156,8 @@ impl Rd<'_> {
             } else if id == CUSTOM_DATA {
                 Test::Data(self.nbt().and_then(raw_compound))
             } else {
-                Test::Pred(id, self.value())
+                let v = self.partial(&id);
+                Test::Pred(id, v)
             }
         } else if id == COUNT {
             Test::Always

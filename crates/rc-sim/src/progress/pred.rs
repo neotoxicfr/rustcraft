@@ -267,45 +267,44 @@ impl crate::randsrc::Rand for LocalRand {
 // ---------------------------------------------------------------------------------------------
 // Bounds.
 
-fn num(v: &Value) -> Option<f64> {
-    v.as_f64()
+/// A number, or the byte 0 or 1 of a value written in a command (`{min:1b}`), which its JSON holds
+/// as a boolean.
+pub(crate) fn num(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b))))
 }
 
-/// Integer bounds: a lone number or `{min, max}` (absent: everything).
+/// Integer bounds: a lone number or `{min, max}` (absent: everything), reals cut to ints.
 pub fn ints(v: Option<&Value>, x: i64) -> bool {
     match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|m| m as i64 == x),
+        None => true,
         Some(Value::Object(o)) => {
-            o.get("min").and_then(num).is_none_or(|m| x as f64 >= m)
-                && o.get("max").and_then(num).is_none_or(|m| x as f64 <= m)
+            o.get("min").and_then(num).is_none_or(|m| x >= m as i64)
+                && o.get("max").and_then(num).is_none_or(|m| x <= m as i64)
         }
-        _ => true,
+        Some(v) => num(v).is_none_or(|m| m as i64 == x),
     }
 }
 
 /// Real bounds.
 pub fn doubles(v: Option<&Value>, x: f64) -> bool {
     match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|m| m == x),
+        None => true,
         Some(Value::Object(o)) => {
             o.get("min").and_then(num).is_none_or(|m| x >= m) && o.get("max").and_then(num).is_none_or(|m| x <= m)
         }
-        _ => true,
+        Some(v) => num(v).is_none_or(|m| m == x),
     }
 }
 
 /// Real bounds compared to a square.
 pub fn doubles_sqr(v: Option<&Value>, x2: f64) -> bool {
     match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|m| m * m == x2),
+        None => true,
         Some(Value::Object(o)) => {
             o.get("min").and_then(num).is_none_or(|m| x2 >= m * m)
                 && o.get("max").and_then(num).is_none_or(|m| x2 <= m * m)
         }
-        _ => true,
+        Some(v) => num(v).is_none_or(|m| m * m == x2),
     }
 }
 
@@ -322,8 +321,10 @@ pub fn in_set(v: &Value, id: &str, tag: &dyn Fn(&str, &str) -> bool) -> bool {
     }
 }
 
+/// Flag `k`; a number written in a command counts by its low byte, like the game's.
 fn opt_bool(v: &Value, k: &str) -> Option<bool> {
-    v.get(k).and_then(Value::as_bool)
+    let v = v.get(k)?;
+    v.as_bool().or_else(|| v.as_f64().map(|n| n as i64 as i8 != 0))
 }
 
 /// Components an entity can carry besides those of its species (named `species/part`).

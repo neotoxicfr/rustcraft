@@ -911,6 +911,8 @@ impl Loot<'_> {
     pub(crate) fn int_checked(&self, v: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> Arith<i32> {
         match v {
             Value::Number(n) => Ok(n.as_i64().map_or_else(|| n.as_f64().unwrap_or(0.0) as i32, |i| i as i32)),
+            // The byte 0 or 1 of a provider written in a command.
+            Value::Bool(b) => Ok(i32::from(*b)),
             Value::String(id) => match self.pack.enter("context_int_provider", id) {
                 Some(p) => self.int_checked(&p, ctx, rng),
                 None => Ok(0),
@@ -929,7 +931,7 @@ impl Loot<'_> {
                 let one = |s: &Self, rng: &mut dyn Rand| s.int_checked(&v["input"], ctx, rng);
                 let nonzero = |b: i32| if b == 0 { Err(BY_ZERO.to_owned()) } else { Ok(b) };
                 match ty {
-                    "constant" => Ok(v["value"].as_i64().map_or(0, |x| x as i32)),
+                    "constant" => Ok(crate::progress::pred::num(&v["value"]).map_or(0, |x| x as i64 as i32)),
                     "uniform" => {
                         let a = self.int_checked(&v["min"], ctx, rng)?;
                         let b = self.int_checked(&v["max"], ctx, rng)?;
@@ -1042,6 +1044,7 @@ impl Loot<'_> {
     pub(crate) fn float_checked(&self, v: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> Arith<f32> {
         match v {
             Value::Number(n) => Ok(n.as_f64().unwrap_or(0.0) as f32),
+            Value::Bool(b) => Ok(f32::from(u8::from(*b))),
             Value::String(id) => match self.pack.enter("context_float_provider", id) {
                 Some(p) => self.float_checked(&p, ctx, rng),
                 None => Ok(0.0),
@@ -1059,7 +1062,7 @@ impl Loot<'_> {
                 };
                 let one = |s: &Self, rng: &mut dyn Rand| s.float_checked(&v["input"], ctx, rng);
                 Ok(match ty {
-                    "constant" => v["value"].as_f64().unwrap_or(0.0) as f32,
+                    "constant" => crate::progress::pred::num(&v["value"]).unwrap_or(0.0) as f32,
                     "uniform" => {
                         let a = self.float_checked(&v["min"], ctx, rng)?;
                         let b = self.float_checked(&v["max"], ctx, rng)?;
@@ -1833,14 +1836,7 @@ pub(crate) fn pot_faces(be: &Nbt) -> impl Iterator<Item = Stack> + '_ {
 
 /// F03: integer bounds of a predicate (exact number or `{min, max}`).
 fn int_bounds(v: &Value, x: i32) -> bool {
-    match v {
-        Value::Null => true,
-        Value::Number(n) => n.as_i64() == Some(i64::from(x)),
-        _ => {
-            let x = i64::from(x);
-            v["min"].as_i64().is_none_or(|m| x >= m) && v["max"].as_i64().is_none_or(|m| x <= m)
-        }
-    }
+    crate::progress::pred::ints(Some(v), i64::from(x))
 }
 
 // ---------- W8c: components of a block entity (collecting the components / applying the components) ----------
