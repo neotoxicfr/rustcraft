@@ -336,8 +336,13 @@ fn dispenser_places_minecarts() {
     let given = |p: &Probe, text: &str| p.s.item_input(text, 1).expect("item");
     for (text, kept) in [
         ("minecraft:chest_minecart[entity_data={id:\"minecraft:chest_minecart\",Invulnerable:1b}]", true),
+        // An id written without its namespace names the same type.
+        ("minecraft:chest_minecart[entity_data={id:\"chest_minecart\",Invulnerable:1b}]", true),
         ("minecraft:chest_minecart[entity_data={id:\"minecraft:minecart\",Invulnerable:1b}]", false),
-        ("minecraft:command_block_minecart[entity_data={id:\"minecraft:command_block_minecart\",Invulnerable:1b}]", false),
+        (
+            "minecraft:command_block_minecart[entity_data={id:\"minecraft:command_block_minecart\",Invulnerable:1b}]",
+            false,
+        ),
     ] {
         p.s.carts.list.clear();
         let item = given(&p, text);
@@ -379,6 +384,30 @@ fn dispenser_places_an_armor_stand() {
     assert_eq!(e.get("Rotation"), Some(&Nbt::List(vec![Nbt::Float(270.0), Nbt::Float(0.0)])), "facing east");
     assert!(e.get("CustomName").is_some(), "name of the item");
     assert!(heard(&p, "minecraft:entity_place").is_empty());
+}
+
+/// Entity data that names its type without the namespace counts like the full name: for the armor
+/// stand and the mob of an egg a dispenser places, and in what the client is told of the item.
+/// Before: a stand without its data, no mob, an item the client got without the component.
+#[test]
+fn entity_data_may_leave_out_the_namespace() {
+    let mut p = dispenser_world("m04-short-id");
+    let item = p.s.item_input("minecraft:armor_stand[entity_data={id:\"armor_stand\",ShowArms:1b}]", 1).expect("item");
+    shoot(&mut p, item);
+    let stand = p.s.deco_nbt(stand_in_front(&p)).expect("armor stand");
+    assert_eq!(stand.get("ShowArms").and_then(Nbt::as_i64), Some(1), "data of the stand");
+    assert_eq!(stand.get("id").and_then(Nbt::as_str), Some("minecraft:armor_stand"));
+    let egg = |p: &Probe, id: &str| {
+        let text = format!("minecraft:pig_spawn_egg[entity_data={{id:\"{id}\",Invulnerable:1b}}]");
+        p.s.item_input(&text, 1).expect("egg")
+    };
+    let short = egg(&p, "cow");
+    let shot = shoot(&mut p, short.clone());
+    assert_eq!((shot.events, shot.left), (DONE.to_vec(), None));
+    assert!(p.s.mobs.list.iter().any(|m| m.kind == Kind::Cow && m.invulnerable), "no cow with its data");
+    let full = egg(&p, "minecraft:cow");
+    assert!(p.s.net(Some(&short)).is_some());
+    assert_eq!(p.s.net(Some(&short)), p.s.net(Some(&full)), "told to the client");
 }
 
 /// A chest goes on the tamed donkey in front, not on a wild one. Before: thrown.
@@ -535,14 +564,30 @@ fn dispenser_shears_every_shearable_mob() {
         (Kind::Mooshroom, nothing(), "mushroom", 4, "mooshroom.shear"),
         (Kind::SnowGolem, nothing(), "carved_pumpkin", 4, "snow_golem.shear"),
         (Kind::Bogged, nothing(), "mushroom", 4, "bogged.shear"),
-        (Kind::CopperGolem, Box::new(move |m| m.equipment[7] = block("minecraft:poppy")), "poppy", 4, "copper_golem.shear"),
-        (Kind::SulfurCube, Box::new(move |m| m.equipment[BODY] = block("minecraft:tnt")), "tnt", 0, "sulfur_cube.eject"),
+        (
+            Kind::CopperGolem,
+            Box::new(move |m| m.equipment[7] = block("minecraft:poppy")),
+            "poppy",
+            4,
+            "copper_golem.shear",
+        ),
+        (
+            Kind::SulfurCube,
+            Box::new(move |m| m.equipment[BODY] = block("minecraft:tnt")),
+            "tnt",
+            0,
+            "sulfur_cube.eject",
+        ),
     ];
     for (kind, setup, loot, category, sound) in cases {
         let id = mob(&mut p, kind, IN_FRONT, |m| setup(m));
         let shot = shoot(&mut p, stack("minecraft:shears", 1));
         assert_eq!((shot.events, wear(&shot.left)), (DONE.to_vec(), 1), "{kind:?}");
-        assert!(!shot.thrown.is_empty() && shot.thrown.iter().all(|(i, _)| i.ends_with(loot)), "{kind:?}: {:?}", shot.thrown);
+        assert!(
+            !shot.thrown.is_empty() && shot.thrown.iter().all(|(i, _)| i.ends_with(loot)),
+            "{kind:?}: {:?}",
+            shot.thrown
+        );
         assert_eq!(heard(&p, "minecraft:shear"), [center(FRONT)], "{kind:?}");
         if category != 0 {
             let name = format!("minecraft:entity.{sound}");
@@ -613,7 +658,8 @@ fn shearing_a_sulfur_cube_by_hand_is_heard_and_counts() {
         "trigger": "minecraft:player_sheared_equipment",
         "conditions": { "item": { "items": "minecraft:tnt" } }
     });
-    let raw = [("test:sheared".to_owned(), serde_json::json!({ "criteria": { "c": criterion } }))].into_iter().collect();
+    let raw =
+        [("test:sheared".to_owned(), serde_json::json!({ "criteria": { "c": criterion } }))].into_iter().collect();
     p.s.prog.reload(std::sync::Arc::new(crate::progress::Tree::build(raw)));
     let cube = mob(&mut p, Kind::SulfurCube, [0.5, G, 2.5], |m| m.equipment[BODY] = Some(stack("minecraft:tnt", 1)));
     p.s.slots[36] = Some(stack("minecraft:shears", 1));
@@ -666,4 +712,110 @@ fn mounted_player_pushes_a_cube_softly() {
     let pushed = seen(&p, cube).vel;
     let expected = 0.3 * 2.0 * f64::from(0.16f32);
     assert!((pushed[0] - expected).abs() < 1.0e-6, "minecart: pushed at {pushed:?}, expected {expected}");
+}
+
+/// On foot, the push follows the movement received from the client: a teleport is not a run-up.
+/// Before: the change of position, a teleport pushing as hard as can be.
+#[test]
+fn a_teleported_player_does_not_push_a_cube() {
+    let mut p = world("m04-push-foot");
+    p.s.pos = [50.5, G, 50.5];
+    p.s.proj_player.known_move = [0.0; 3];
+    p.s.cubes_player_touch();
+    p.s.pos = [5.5, G, 5.5];
+    let cube = mob(&mut p, Kind::SulfurCube, [6.6, G, 5.5], |m| m.equipment[BODY] = Some(stack("minecraft:stone", 1)));
+    p.s.cubes_player_touch();
+    assert_eq!(seen(&p, cube).vel, [0.0; 3], "pushed by a teleport");
+    p.s.proj_player.known_move = [0.2, 0.0, 0.0];
+    p.s.cubes_player_touch();
+    let expected = 0.2 * 2.0 * f64::from(0.3f32);
+    let pushed = seen(&p, cube).vel;
+    assert!((pushed[0] - expected).abs() < 1.0e-6, "pushed at {pushed:?}, expected {expected}");
+}
+
+/// The block a full cube takes in place of another counts at once: TNT for magma can be lit in the
+/// same tick. Before: at the cube's next tick.
+#[test]
+fn a_cube_that_changes_its_block_can_be_lit_at_once() {
+    let mut p = dispenser_world("m04-cube-swap");
+    let cube = mob(&mut p, Kind::SulfurCube, IN_FRONT, |_| {});
+    shoot(&mut p, stack("minecraft:magma_block", 1));
+    ticks(&mut p, 1);
+    shoot(&mut p, stack("minecraft:tnt", 1));
+    let shot = shoot(&mut p, stack("minecraft:flint_and_steel", 1));
+    assert_eq!((shot.events, wear(&shot.left)), (DONE.to_vec(), 1));
+    assert!(seen(&p, cube).is_primed(), "cube not lit");
+}
+
+/// The shears are the tool of the loot tables they draw. Before: no tool but for the mooshroom.
+#[test]
+fn shearing_loot_sees_the_shears() {
+    let mut p = dispenser_world("m04-shears-tool");
+    let table = r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}],
+        "condition":{"type":"minecraft:match_tool","predicate":{"items":"minecraft:shears"}}}]}"#;
+    for (kind, name) in [(Kind::Sheep, "sheep"), (Kind::SnowGolem, "snow_golem"), (Kind::Bogged, "bogged")] {
+        p.s.life.pack.insert_test_file(&format!("loot_table/shearing/{name}"), table);
+        mob(&mut p, kind, IN_FRONT, |_| {});
+        let shot = shoot(&mut p, stack("minecraft:shears", 1));
+        assert_eq!(shot.thrown, [("minecraft:diamond".to_owned(), 1)], "{name}");
+        clear(&mut p);
+    }
+}
+
+/// The other wearers of the dispenser rule: a villager's helmet, a happy ghast's harness, a
+/// nautilus' saddle and armor, a mannequin. Before: thrown.
+#[test]
+fn dispenser_dresses_the_other_wearers() {
+    let mut p = dispenser_world("m04-wearers");
+    let cases = [
+        (Kind::Villager, "minecraft:iron_helmet", 5),
+        (Kind::HappyGhast, "minecraft:white_harness", BODY),
+        (Kind::Nautilus, "minecraft:saddle", SADDLE),
+        (Kind::Nautilus, "minecraft:iron_nautilus_armor", BODY),
+    ];
+    for (kind, item, slot) in cases {
+        let id = mob(&mut p, kind, IN_FRONT, |m| m.mount.set_flag(FLAG_TAME, true));
+        let shot = shoot(&mut p, stack(item, 1));
+        assert_eq!((shot.events, shot.thrown.len()), (DONE.to_vec(), 0), "{kind:?}, {item}");
+        assert_eq!(seen(&p, id).equipment[slot].as_ref().map(|s| s.id.as_str()), Some(item), "{kind:?}");
+        clear(&mut p);
+    }
+    run(&mut p, "summon minecraft:mannequin 6.5 -60 5.5");
+    let id = stand_in_front(&p);
+    let shot = shoot(&mut p, stack("minecraft:iron_helmet", 1));
+    assert_eq!((shot.events, shot.thrown.len()), (DONE.to_vec(), 0), "mannequin");
+    let e = p.s.deco_nbt(id).expect("mannequin");
+    let head = e.get("equipment").and_then(|worn| worn.get("head")).and_then(Stack::from_nbt);
+    assert_eq!(head.map(|s| s.id).as_deref(), Some("minecraft:iron_helmet"));
+}
+
+/// What a dispenser puts on an armor stand is shown to the players around it.
+#[test]
+fn a_stand_dressed_by_a_dispenser_is_shown() {
+    let mut p = dispenser_world("m04-stand-shown");
+    p.s.view = 8;
+    p.s.sent.insert((0, 0));
+    run(&mut p, "summon minecraft:armor_stand 6.5 -60 5.5");
+    ticks(&mut p, 2);
+    let stand = stand_in_front(&p);
+    put(&mut p, DISPENSER, &[(0, stack("minecraft:iron_chestplate", 1))]);
+    let _ = p.take_events();
+    let state = p.s.get(DISPENSER);
+    p.s.dispense_from(state, DISPENSER);
+    ticks(&mut p, 1);
+    assert_eq!(shown(&p, stand), [(4, true)], "chestplate");
+}
+
+/// A hopper still sealed by its loot table draws its loot when it moves items. Before: it moved
+/// nothing.
+#[test]
+fn sealed_hopper_draws_its_loot() {
+    let mut p = world("m04-sealed-hopper");
+    let (chest, above) = ([5, Y, 5], [5, Y + 1, 5]);
+    set(&mut p, chest, "minecraft:chest");
+    set(&mut p, above, "minecraft:hopper[facing=down]{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:1L}");
+    assert!(hopper(&mut p, above), "nothing moved");
+    let be = p.s.be_get(above).expect("block entity");
+    assert!(be.get("LootTable").is_none(), "still sealed");
+    assert!(p.s.slots(chest).iter().any(Option::is_some), "nothing in the chest");
 }
