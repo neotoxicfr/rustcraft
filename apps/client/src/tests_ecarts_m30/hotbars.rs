@@ -15,6 +15,7 @@ fn received(world: &TooltipWorld) -> Received {
     rec.registry("minecraft:enchantment", &enchantments);
     rec.registry("minecraft:trim_material", &entries(&["iron", "gold"]));
     rec.registry("minecraft:trim_pattern", &entries(&["sentry", "dune", "coast"]));
+    rec.registry("minecraft:jukebox_song", &entries(&["13", "cat"]));
     rec
 }
 
@@ -64,10 +65,19 @@ fn shown_components_give_the_network_bytes() {
     let attribute = world.data.registry_id("minecraft:attribute", "minecraft:attack_damage").expect("attribute") as u8;
     let speed = world.data.registry_id("minecraft:mob_effect", "minecraft:speed").expect("effect") as u8;
     let arrow = world.data.registry_id("minecraft:item", "minecraft:arrow").expect("item") as i32;
+    let component = |n: &str| world.ids.of(&format!("minecraft:{n}")).expect("component") as u8;
+    let predicate = |n: &str| {
+        world.data.registry_id("minecraft:data_component_predicate_type", &format!("minecraft:{n}")).expect("kind") as u8
+    };
     let arrow = |count: u8| {
         let mut w = Vec::new();
         write_varint(&mut w, arrow);
         [w, vec![count, 0, 0]].concat()
+    };
+    let block = |name: &str| {
+        let mut w = Vec::new();
+        write_varint(&mut w, world.data.registry_id("minecraft:block", name).expect("block") as i32);
+        w
     };
     let id = 0x0123_4567_89ab_cdef_0011_2233_4455_6677_u128;
     let cases: Vec<(&str, &str, Vec<u8>)> = vec![
@@ -155,6 +165,47 @@ fn shown_components_give_the_network_bytes() {
             r#"[{"slot":2,"item":{"id":"arrow","count":9}},{"slot":0,"item":{"id":"arrow"}}]"#,
             [vec![3, 1], arrow(1), vec![0, 1], arrow(9)].concat(),
         ),
+        // A predicate alone, then a list: blocks, state, block data, components.
+        ("can_break", r##"{"blocks":"#logs"}"##, [vec![1, 1, 0], string("minecraft:logs"), vec![0, 0, 0, 0]].concat()),
+        (
+            "can_place_on",
+            r#"[{"blocks":["stone","minecraft:dirt"],"state":{"age":{"min":"2"},"lit":"true"},
+                 "nbt":"{a:1}","components":{"damage":3},"predicates":{"custom_name":{},"damage":{}}},{}]"#,
+            [
+                vec![2, 1, 3],
+                block("minecraft:stone"),
+                block("minecraft:dirt"),
+                vec![1, 2],
+                string("age"),
+                vec![0, 1],
+                string("2"),
+                vec![0],
+                string("lit"),
+                vec![1],
+                string("true"),
+                vec![1, 10, 0, 1, component("damage"), 3, 2],
+                vec![0, component("custom_name"), 10, 0, 1, predicate("damage"), 10, 0],
+                vec![0; 5],
+            ]
+            .concat(),
+        ),
+        ("jukebox_playable", r#""cat""#, vec![2]),
+        ("sulfur_cube_content", r#"{"id":"arrow","count":2}"#, arrow(2)),
+        ("tropical_fish/pattern", r#""stripey""#, vec![0x81, 2]),
+        ("tropical_fish/base_color", r#""orange""#, vec![1]),
+        ("tropical_fish/pattern_color", r#""gray""#, vec![7]),
+        (
+            "sign_text_front",
+            r#"{"messages":["a","b","c",""],"color":"red","has_glowing_text":true}"#,
+            [text("a"), text("b"), text("c"), text(""), vec![0, 14, 1]].concat(),
+        ),
+        (
+            "sign_text_back",
+            r#"{"messages":["a","","",""],"filtered_messages":["","","",""]}"#,
+            [text("a"), text("").repeat(3), vec![1], text("").repeat(4), vec![15, 0]].concat(),
+        ),
+        ("writable_book_content", r#"{"pages":["P"]}"#, [vec![1], string("P"), vec![0]].concat()),
+        ("waxed", "{}", vec![]),
     ];
     for indexed in [false, true] {
         let names = Names::of(&world.data, &rec, indexed);
@@ -229,5 +280,39 @@ fn an_item_of_the_chat_has_its_whole_tooltip() {
             .collect();
     for want in ["Diamond Sword", "Sharpness V", "Forged", "Durability: 1551 / 1561"] {
         assert!(lines.iter().any(|l| l == want), "{want:?} missing from {lines:?}");
+    }
+}
+
+/// Lines of the components that only the maps and the servers give: what an adventure item may break
+/// and be placed on (every predicate, those with a state too), the song, the sulfur cube, the fish and
+/// the sign; before, the tooltip of a text left them all out.
+#[test]
+fn the_lines_of_every_component_are_in_the_tooltip_of_a_text() {
+    let world = TooltipWorld::new();
+    let rec = received(&world);
+    let names = Names::of(&world.data, &rec, true);
+    let lines = |components: &str| -> Vec<String> {
+        let s = shown_stack("minecraft:stick", 1, Some(&nbt(components)), &names).expect("known item");
+        crate::screens::tooltip_lines(&s, &world.items(), &world.enchantments, &world.english, false)
+            .iter()
+            .map(|l| l.iter().map(|c| c.c).collect())
+            .collect()
+    };
+    let shown = lines(
+        r#"{"can_break":[{"blocks":"stone","state":{"lit":"true"},"nbt":"{a:1}"},{"blocks":["dirt","stone"]}]}"#,
+    );
+    let at = shown.iter().position(|l| l == "item.canBreak").expect("header");
+    assert_eq!(&shown[at + 1..], ["block.minecraft.stone", "block.minecraft.dirt"]);
+    for (components, want) in [
+        (r#"{"can_place_on":{"state":{"lit":"true"}}}"#, "item.canUse.unknown"),
+        (r#"{"sulfur_cube_content":{"id":"stone"}}"#, "entity.minecraft.sulfur_cube.content"),
+        (
+            r#"{"tropical_fish/pattern":"stripey","tropical_fish/base_color":"orange","tropical_fish/pattern_color":"gray"}"#,
+            "entity.minecraft.tropical_fish.predefined.0",
+        ),
+        (r#"{"sign_text_front":{"messages":["Hello","","",""]}}"#, "  Hello"),
+    ] {
+        let shown = lines(components);
+        assert!(shown.iter().any(|l| l == want), "{want:?} missing from {shown:?}");
     }
 }

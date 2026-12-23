@@ -8,8 +8,10 @@
 //! by the official game (the stack would become empty there, like any invalid stack).
 //!
 //! The items of the texts and of the server dialogs come in the same form ([`shown_stack`]).
-//! Known: `can_break`, `can_place_on`, `jukebox_playable`, `equippable`, `tool` and the other
-//! components that rarely differ from those of the item are not read from it.
+//! Every component with lines of its own in a tooltip is read from it. Known: the others
+//! (`tool`, `equippable`, `food`, most animal variants…) are not, which only shows in the number of
+//! components of the advanced tooltips; nor is a song, instrument, trim, painting or banner pattern
+//! written whole in the stack instead of named.
 
 use std::path::PathBuf;
 
@@ -34,6 +36,8 @@ pub struct Names<'a> {
     pub attributes: &'a Registry,
     pub entities: &'a Registry,
     pub block_entities: &'a Registry,
+    pub blocks: &'a Registry,
+    pub component_predicates: &'a Registry,
     /// Dynamic registries received from the server (a few dozen names each).
     pub paintings: &'a [String],
     pub instruments: &'a [String],
@@ -41,6 +45,7 @@ pub struct Names<'a> {
     pub banner_patterns: &'a [String],
     pub trim_materials: &'a [String],
     pub trim_patterns: &'a [String],
+    pub songs: &'a [String],
     /// Ids in the built-in registries above found through their name index
     /// (`RUSTCRAFT_OPT_INDEXED_NAME_LOOKUPS`), otherwise by a walk over the names.
     pub indexed: bool,
@@ -58,12 +63,15 @@ impl<'a> Names<'a> {
             attributes: or_empty(data.registry("minecraft:attribute")),
             entities: or_empty(data.registry("minecraft:entity_type")),
             block_entities: or_empty(data.registry("minecraft:block_entity_type")),
+            blocks: or_empty(data.registry("minecraft:block")),
+            component_predicates: or_empty(data.registry("minecraft:data_component_predicate_type")),
             paintings: received.names("minecraft:painting_variant"),
             instruments: received.names("minecraft:instrument"),
             enchantments: received.names("minecraft:enchantment"),
             banner_patterns: received.names("minecraft:banner_pattern"),
             trim_materials: received.names("minecraft:trim_material"),
             trim_patterns: received.names("minecraft:trim_pattern"),
+            songs: received.names("minecraft:jukebox_song"),
             indexed,
         }
     }
@@ -92,6 +100,21 @@ const DYES: [&str; 16] = [
     "green",
     "red",
     "black",
+];
+/// Tropical fish patterns, in the order of their network ids: small bodies, then large ones.
+const FISH_PATTERNS: [&str; 12] = [
+    "kob",
+    "sunstreak",
+    "snooper",
+    "dasher",
+    "brinely",
+    "spotty",
+    "flopper",
+    "stripey",
+    "glitter",
+    "blockfish",
+    "betty",
+    "clayfish",
 ];
 const RARITIES: [&str; 4] = ["common", "uncommon", "rare", "epic"];
 /// Slots of an attribute modifier, in the order of their network ids.
@@ -415,6 +438,97 @@ fn write_nested(w: &mut Vec<u8>, v: &Nbt, n: &Names<'_>, how: Reading) -> Option
     Some(())
 }
 
+/// Blocks of a predicate: a tag, a block, or a list of blocks.
+fn write_blocks(w: &mut Vec<u8>, v: &Nbt, n: &Names<'_>) -> Option<()> {
+    if let Some(tag) = v.as_str().and_then(|s| s.strip_prefix('#')) {
+        write_varint(w, 0);
+        rc_proto::write_str(w, &full_id(tag));
+        return Some(());
+    }
+    let list = if v.as_str().is_some() { vec![v.clone()] } else { elements(Some(v))? };
+    write_varint(w, list.len() as i32 + 1);
+    for block in &list {
+        write_varint(w, registry_id_of(n.blocks, str_of(block)?, n.indexed)?);
+    }
+    Some(())
+}
+
+/// One entry of `can_break` and `can_place_on`: blocks, block state, block data, components.
+fn write_block_predicate(w: &mut Vec<u8>, v: &Nbt, n: &Names<'_>, how: Reading) -> Option<()> {
+    let how = Reading { depth: how.depth + 1, ..how };
+    if how.depth > MAX_NESTING || !matches!(v, Nbt::Compound(_)) {
+        return None;
+    }
+    let map = |key: &str| match v.get(key) {
+        Some(Nbt::Compound(m)) => Some(&m[..]),
+        None => Some(&[][..]),
+        Some(_) => None,
+    };
+    let blocks = v.get("blocks");
+    w.push(u8::from(blocks.is_some()));
+    if let Some(blocks) = blocks {
+        write_blocks(w, blocks, n)?;
+    }
+    let state = map("state")?;
+    w.push(u8::from(v.get("state").is_some()));
+    if v.get("state").is_some() {
+        write_varint(w, state.len() as i32);
+        for (property, value) in state {
+            rc_proto::write_str(w, property);
+            // An exact value, or its bounds.
+            w.push(u8::from(value.as_str().is_some()));
+            match value.as_str() {
+                Some(exact) => rc_proto::write_str(w, exact),
+                None => {
+                    for bound in ["min", "max"] {
+                        write_option(w, value.get(bound).and_then(Nbt::as_str), rc_proto::write_str);
+                    }
+                }
+            }
+        }
+    }
+    let data = match v.get("nbt") {
+        // Written as text by the game. No tooltip shows it: left empty in a stack that is only shown.
+        Some(Nbt::String(_)) if !how.strict => Some(Nbt::Compound(Vec::new())),
+        Some(Nbt::Compound(m)) => Some(Nbt::Compound(m.clone())),
+        Some(_) => return None,
+        None => None,
+    };
+    write_option(w, data, |w, data| rc_proto::nbt::write(w, Some(&data)));
+    let exact = map("components")?;
+    write_varint(w, exact.len() as i32);
+    for (component, value) in exact {
+        write_varint(w, registry_id_of(n.components, component, n.indexed)?);
+        w.extend(to_network(component, value, n, how)?);
+    }
+    let partial = map("predicates")?;
+    write_varint(w, partial.len() as i32);
+    for (kind, value) in partial {
+        // A kind of predicate, otherwise the mere presence of a component.
+        let own = registry_id_of(n.component_predicates, kind, n.indexed);
+        w.push(u8::from(own.is_some()));
+        write_varint(w, own.or_else(|| registry_id_of(n.components, kind, n.indexed))?);
+        rc_proto::nbt::write(w, Some(value));
+    }
+    Some(())
+}
+
+/// Text of one side of a sign.
+fn write_sign_text(w: &mut Vec<u8>, v: &Nbt) -> Option<()> {
+    let four = |key: &str| elements(v.get(key)).filter(|lines| lines.len() == 4);
+    let lines = |w: &mut Vec<u8>, lines: Vec<Nbt>| {
+        for line in &lines {
+            rc_proto::nbt::write(w, Some(line));
+        }
+    };
+    lines(w, four("messages")?);
+    write_option(w, four("filtered_messages"), lines);
+    let color = v.get("color").map_or(Some("black"), Nbt::as_str)?;
+    write_varint(w, DYES.iter().position(|d| *d == color)? as i32);
+    w.push(u8::from(flag(v, "has_glowing_text", false)));
+    Some(())
+}
+
 /// Network value of a component (NBT → network); `None`: unreadable.
 fn to_network(ty: &str, v: &Nbt, n: &Names<'_>, how: Reading) -> Option<Vec<u8>> {
     let mut w = Vec::new();
@@ -424,14 +538,53 @@ fn to_network(ty: &str, v: &Nbt, n: &Names<'_>, how: Reading) -> Option<Vec<u8>>
         }
         "dyed_color" => w.extend_from_slice(&color(v)?.to_be_bytes()),
         "map_color" => w.extend_from_slice(&int(v)?.to_be_bytes()),
-        "potion_duration_scale" => w.extend_from_slice(&(number(v)? as f32).to_be_bytes()),
+        "potion_duration_scale" | "minimum_attack_charge" => w.extend_from_slice(&(number(v)? as f32).to_be_bytes()),
         "rarity" => write_varint(&mut w, RARITIES.iter().position(|x| Some(*x) == str_of(v))? as i32),
-        "base_color" | "dye" => write_varint(&mut w, DYES.iter().position(|x| Some(*x) == str_of(v))? as i32),
+        "base_color"
+        | "dye"
+        | "tropical_fish/base_color"
+        | "tropical_fish/pattern_color"
+        | "wolf/collar"
+        | "cat/collar"
+        | "sheep/color"
+        | "shulker/color"
+        | "cushion/color" => write_varint(&mut w, DYES.iter().position(|x| Some(*x) == str_of(v))? as i32),
+        // Six patterns a body: the body, and the pattern above it.
+        "tropical_fish/pattern" => {
+            let k = FISH_PATTERNS.iter().position(|x| Some(*x) == str_of(v))? as i32;
+            write_varint(&mut w, (k / 6) | ((k % 6) << 8));
+        }
         "enchantment_glint_override" => w.push(u8::from(int(v)? != 0)),
-        "creative_slot_lock" | "unbreakable" | "glider" => {}
+        "creative_slot_lock" | "unbreakable" | "glider" | "waxed" => {}
         // Without a network form of their own: their saved form.
-        "intangible_projectile" | "custom_data" | "map_decorations" | "container_loot" | "lock" => {
-            rc_proto::nbt::write(&mut w, Some(v));
+        "intangible_projectile"
+        | "custom_data"
+        | "map_decorations"
+        | "container_loot"
+        | "lock"
+        | "bucket_entity_data"
+        | "debug_stick_state"
+        | "recipes" => rc_proto::nbt::write(&mut w, Some(v)),
+        "can_break" | "can_place_on" => {
+            // One predicate, or a list that is not empty.
+            let list = if let Nbt::List(l) = v { &l[..] } else { std::slice::from_ref(v) };
+            if list.is_empty() {
+                return None;
+            }
+            write_varint(&mut w, list.len() as i32);
+            for predicate in list {
+                write_block_predicate(&mut w, predicate, n, how)?;
+            }
+        }
+        "jukebox_playable" => write_varint(&mut w, id_of(n.songs, str_of(v)?)? + 1),
+        "sulfur_cube_content" => write_nested(&mut w, v, n, how)?,
+        "sign_text_front" | "sign_text_back" => write_sign_text(&mut w, v)?,
+        "writable_book_content" => {
+            let pages = elements(v.get("pages"))?;
+            write_varint(&mut w, pages.len() as i32);
+            for p in &pages {
+                write_filterable(&mut w, p, |w, t| rc_proto::write_str(w, t.as_str().unwrap_or_default()));
+            }
         }
         "custom_name" | "item_name" => rc_proto::nbt::write(&mut w, Some(v)),
         "item_model" | "tooltip_style" | "note_block_sound" => rc_proto::write_str(&mut w, &full_id(str_of(v)?)),
@@ -926,12 +1079,15 @@ mod tests {
             attributes: none,
             entities: none,
             block_entities: none,
+            blocks: none,
+            component_predicates: none,
             paintings: &[],
             instruments: &[],
             enchantments: &[],
             banner_patterns: &[],
             trim_materials: &[],
             trim_patterns: &[],
+            songs: &[],
             indexed,
         }
     }
