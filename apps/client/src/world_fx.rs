@@ -82,8 +82,8 @@ impl WorldFx {
     }
 
     /// Column sent by the server, in place of `old` if the client still has it: its songs are over
-    /// in both cases. A respawn in the same dimension empties the grid but not the sounds, and the
-    /// server forgets no column of a dead player: it only sends them again.
+    /// in both cases. A respawn in the same world keeps the columns and the sounds, and the server
+    /// forgets no column of a dead player: it only sends them again.
     pub(crate) fn column_received(
         &mut self,
         col: &mut rc_world::Column,

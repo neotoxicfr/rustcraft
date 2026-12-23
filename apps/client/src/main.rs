@@ -172,6 +172,7 @@ mod bundle;
 mod inv_effects;
 mod item_special;
 mod tutorial;
+mod world_entry;
 mod world_fx;
 mod entity_events;
 mod totem_anim;

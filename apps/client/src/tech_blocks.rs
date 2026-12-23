@@ -1049,6 +1049,25 @@ fn pretty(n: &Nbt, o: &mut String, depth: u32, removed: &[&str]) {
 mod tests {
     use super::*;
 
+    /// Column sent again over the one still held (respawn in the same world): the same list, neither
+    /// doubled nor left with a block that is no longer sent.
+    #[test]
+    fn a_column_loaded_again_has_the_list_it_is_sent() {
+        let mut tech = TechBlocks { types: vec![Some(TechKind::Structure)], ..Default::default() };
+        let sent = |x: u8| rc_proto_v777::chunk::BlockEntity { x, z: 3, y: 64, kind: 0, data: None };
+        let held = |t: &TechBlocks| {
+            let mut all: Vec<_> = t.map.keys().copied().collect();
+            all.sort_unstable();
+            all
+        };
+        for _ in 0..2 {
+            tech.load_chunk(1, 0, &[sent(2), sent(5)]);
+            assert_eq!(held(&tech), [[18, 64, 3], [21, 64, 3]]);
+        }
+        tech.load_chunk(1, 0, &[sent(5)]);
+        assert_eq!(held(&tech), [[21, 64, 3]]);
+    }
+
     #[test]
     fn java_numbers() {
         assert_eq!(java_float(1.0), "1.0");
