@@ -351,7 +351,9 @@ pub struct Progress {
 }
 
 impl Progress {
-    pub(crate) fn new(tree: Arc<Tree>, world: &Path, uuid: u128) -> Progress {
+    /// Statistics and advancements of player `uuid`. An error: one of the files could not be brought
+    /// to this version, and stays as it is.
+    pub(crate) fn new(tree: Arc<Tree>, world: &Path, uuid: u128) -> Result<Progress, crate::Error> {
         let n = tree.list.len();
         let got = tree.list.iter().map(|a| vec![None; a.criteria.len()]).collect();
         // 26.3: `players/advancements/` (like `players/data/`).
@@ -375,7 +377,7 @@ impl Progress {
             inv_seen: Vec::new(),
             fall_start: None,
             keys: 0,
-            stats: crate::stats::Stats::read(world, uuid),
+            stats: crate::stats::Stats::read(world, uuid)?,
             attacker: None,
             attacker_player: None,
             attacker_weapon: None,
@@ -390,16 +392,17 @@ impl Progress {
             cmds: Default::default(),
             place: None,
         };
-        p.load();
-        p
+        p.load()?;
+        Ok(p)
     }
 
-    fn load(&mut self) {
-        let Ok(text) = std::fs::read(&self.path) else { return };
+    fn load(&mut self) -> Result<(), crate::Error> {
+        let Ok(text) = std::fs::read(&self.path) else { return Ok(()) };
+        let text = crate::saved_data::current_json(rc_datafix::FileKind::Advancements, &self.path, text)?;
         let read = if self.paths.fast_load { self.read_in_one_pass(&text) } else { self.read_searching_keys(&text) };
         let Some(started) = read else {
             eprintln!("singleplayer: advancements unreadable: {}", self.path.display());
-            return;
+            return Ok(());
         };
         for i in started {
             self.order.push(i);
@@ -407,6 +410,7 @@ impl Progress {
             self.changed.insert(i);
             self.roots.insert(self.tree.list[i].root);
         }
+        Ok(())
     }
 
     /// Criteria of the file's advancement `id` taken into `got`; `None` for an unknown advancement.
@@ -474,7 +478,10 @@ impl Progress {
         self.first = true;
         self.tab = None;
         self.tree = tree;
-        self.load();
+        // The file just written is of this version.
+        if let Err(e) = self.load() {
+            eprintln!("singleplayer: advancements not read again: {e}");
+        }
     }
 
     pub fn crit_done(&self, a: usize, c: usize) -> bool {

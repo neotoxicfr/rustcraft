@@ -105,10 +105,8 @@ impl Life {
         let pack = DataPack::from_jar(jar);
         let items = Items::new(data.clone(), &regs.tags);
         let recipes = Recipes::load(&pack, &items);
-        let seed = crate::nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat"))
-            .ok()
-            .and_then(|g| g.get("data")?.get("seed")?.as_i64())
-            .unwrap_or(0);
+        let settings = crate::saved_data::world_gen_settings(world).ok();
+        let seed = settings.and_then(|s| crate::nbtio::int(&s, "seed")).unwrap_or(0);
         let mut known = BTreeSet::new();
         let mut highlight = BTreeSet::new();
         if let Some(b) = player.get("recipeBook") {

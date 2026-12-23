@@ -20,16 +20,16 @@ use crate::storage;
 use crate::world::{Dimension, Load};
 
 /// A version the conversion does not cover, and one it does.
-const TOO_OLD: i32 = 3700;
-const OLD: i32 = 4950;
+pub(crate) const TOO_OLD: i32 = 3700;
+pub(crate) const OLD: i32 = 4950;
 
-fn scratch(tag: &str) -> PathBuf {
+pub(crate) fn scratch(tag: &str) -> PathBuf {
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-am1-{tag}-{}", std::process::id())));
     std::fs::create_dir_all(&dir).expect("folder");
     dir
 }
 
-fn with_version(mut root: Nbt, version: i32) -> Nbt {
+pub(crate) fn with_version(mut root: Nbt, version: i32) -> Nbt {
     nbtio::set(&mut root, "DataVersion", Nbt::Int(version));
     root
 }
@@ -41,16 +41,16 @@ fn converting_for(mut root: Nbt, generator: &str) -> Nbt {
 }
 
 /// `root`, whose conversion fails.
-fn failing(root: Nbt) -> Nbt {
+pub(crate) fn failing(root: Nbt) -> Nbt {
     converting_for(root, "no generator at all")
 }
 
-fn dat(root: &Nbt) -> Vec<u8> {
+pub(crate) fn dat(root: &Nbt) -> Vec<u8> {
     nbtio::gzip(&nbtio::encode_root(root))
 }
 
 /// The files of a folder and what they hold.
-fn files_of(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(crate) fn files_of(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let entries = std::fs::read_dir(dir).expect("folder").map(|e| e.expect("entry"));
     entries.map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).expect("file"))).collect()
 }
@@ -76,6 +76,54 @@ fn write_player(world: &Path, uuid: u128, root: &Nbt) -> PathBuf {
     dir
 }
 
+/// What the host is told instead of entering the world `dir`.
+pub(crate) fn host_turned_away(dir: &Path, data: &Arc<rc_data::VersionData>) -> rc_text::Component {
+    crate::tests::solo_slot();
+    let opts = crate::Options {
+        world: dir.to_owned(),
+        name: "Host".into(),
+        uuid: rc_client::offline_uuid("Host"),
+        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        sim_distance: 5,
+        packs: Default::default(),
+    };
+    let (session, handle) = crate::start(opts, data.clone()).expect("server thread");
+    let why = loop {
+        match session.events.recv_timeout(crate::tests::STALL_GUARD).expect("an answer") {
+            Event::Kicked(why) => break why,
+            Event::Joined { .. } | Event::Teleport(_) => panic!("{}: the host entered the world", dir.display()),
+            _ => {}
+        }
+    };
+    handle.wait();
+    *why
+}
+
+/// The guest `name` does not enter the open world: `told` why, and nothing else.
+pub(crate) fn guest_turned_away(p: &mut crate::blocks::probe::Probe, name: &str, told: &str) {
+    let (out, from) = crossbeam_channel::unbounded();
+    let (_to, inp) = crossbeam_channel::unbounded();
+    let info = rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() };
+    let uuid = rc_client::offline_uuid(name);
+    p.s.lan_join(crate::lan::conn::Joined { name: name.to_owned(), uuid, properties: Vec::new(), latency: 0, info, out, inp });
+    assert!(p.s.lan.as_ref().expect("open world").guests.is_empty(), "{name}: the guest entered the world");
+    let packets: Vec<Vec<u8>> = from.try_iter().collect();
+    let ids: Vec<i32> = packets
+        .iter()
+        .map(|b| rc_proto::varint::read_varint(&mut rc_proto::Reader::new(b)).expect("packet"))
+        .collect();
+    assert_eq!(ids, [p.s.peer.ids().disconnect], "{name}: told to leave, and nothing else");
+    assert!(packets[0].windows(told.len()).any(|w| w == told.as_bytes()), "{name}: not told why");
+}
+
+/// `why` is the translation `told`, or a text that holds it.
+pub(crate) fn assert_told(why: &rc_text::Component, told: &str, tag: &str) {
+    match &why.content {
+        Content::Translate { key, .. } => assert_eq!(key, told, "{tag}"),
+        other => assert!(format!("{other:?}").contains(told), "{tag}: {other:?}"),
+    }
+}
+
 /// The host's file is not converted: the world closes on the message, and the file stays as it was,
 /// its older copy unused. The old code read it as current data (an empty inventory at the worst) and
 /// wrote that over it at the first save.
@@ -90,28 +138,7 @@ fn a_host_whose_file_is_not_converted_does_not_enter() {
         let uuid = rc_client::offline_uuid("Host");
         let players = write_player(&dir, uuid, &file);
         let before = files_of(&players);
-        crate::tests::solo_slot();
-        let opts = crate::Options {
-            world: dir.clone(),
-            name: "Host".into(),
-            uuid,
-            info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
-            sim_distance: 5,
-            packs: Default::default(),
-        };
-        let (session, handle) = crate::start(opts, data.clone()).expect("server thread");
-        let why = loop {
-            match session.events.recv_timeout(crate::tests::STALL_GUARD).expect("an answer") {
-                Event::Kicked(why) => break why,
-                Event::Joined { .. } | Event::Teleport(_) => panic!("{tag}: the host entered the world"),
-                _ => {}
-            }
-        };
-        match &why.content {
-            Content::Translate { key, .. } => assert_eq!(key, told, "{tag}"),
-            other => assert!(format!("{other:?}").contains(told), "{tag}: {other:?}"),
-        }
-        handle.wait();
+        assert_told(&host_turned_away(&dir, &data), told, tag);
         assert_eq!(files_of(&players), before, "{tag}: the player's files changed");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -130,19 +157,7 @@ fn a_guest_whose_file_is_not_converted_does_not_enter() {
         let file_of = |end| std::fs::read(players.join(format!("{}.{end}", nbtio::uuid_text(uuid)))).expect("file");
         let read = || ["dat", "dat_old"].map(file_of);
         let before = read();
-        let (out, from) = crossbeam_channel::unbounded();
-        let (_to, inp) = crossbeam_channel::unbounded();
-        let info = rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() };
-        let name = tag.to_owned();
-        p.s.lan_join(crate::lan::conn::Joined { name, uuid, properties: Vec::new(), latency: 0, info, out, inp });
-        assert!(p.s.lan.as_ref().expect("open world").guests.is_empty(), "{tag}: the guest entered the world");
-        let packets: Vec<Vec<u8>> = from.try_iter().collect();
-        let ids: Vec<i32> = packets
-            .iter()
-            .map(|b| rc_proto::varint::read_varint(&mut rc_proto::Reader::new(b)).expect("packet"))
-            .collect();
-        assert_eq!(ids, [p.s.peer.ids().disconnect], "{tag}: told to leave, and nothing else");
-        assert!(packets[0].windows(told.len()).any(|w| w == told.as_bytes()), "{tag}: not told why");
+        guest_turned_away(&mut p, tag, told);
         p.s.save(true);
         assert_eq!(read(), before, "{tag}: the player's files changed");
     }
@@ -294,9 +309,10 @@ fn the_optimisation_tells_the_generator_of_each_dimension() {
     let level = Nbt::Compound(vec![("Data".into(), with_version(snbt("{LevelName: \"Mine\"}"), DATA_VERSION))]);
     std::fs::write(world.join("level.dat"), dat(&level)).expect("level.dat");
     let settings = snbt(
-        r#"{data: {dimensions: {
-            "minecraft:overworld": {generator: {type: "minecraft:flat"}},
-            "minecraft:the_nether": {generator: {type: "minecraft:noise"}}}}}"#,
+        r#"{data: {seed: 1L, dimensions: {
+            "minecraft:overworld": {type: "minecraft:overworld", generator: {type: "minecraft:flat", settings: {}}},
+            "minecraft:the_nether": {type: "minecraft:the_nether", generator: {type: "minecraft:noise",
+                settings: "minecraft:nether", biome_source: {type: "minecraft:multi_noise"}}}}}}"#,
     );
     std::fs::create_dir_all(world.join("data").join("minecraft")).expect("folder");
     std::fs::write(world.join("data").join("minecraft").join("world_gen_settings.dat"), dat(&settings))

@@ -142,6 +142,17 @@ pub(crate) fn check_dimensions(jar: &Jar, data: &VersionData, dimensions: &Nbt) 
     Ok(())
 }
 
+/// [`check_dimensions`] of the generation settings of a world about to open; the error is of the kind
+/// [`crate::saved_data::world_gen_settings`] says.
+pub(crate) fn check_settings(jar: &Jar, data: &VersionData, settings: &Nbt) -> Result<(), Error> {
+    let Some(dimensions) = settings.get("dimensions") else { return Ok(()) };
+    check_dimensions(jar, data, dimensions).map_err(|why| {
+        let stack = Stack { jar, data };
+        let kept = |d: &Nbt| stack.check_dimension(d).is_ok() || stack.read_in_part(d);
+        if dimensions.get(crate::dims::OVERWORLD).is_some_and(kept) { Error::Format(why) } else { Error::Refused(why) }
+    })
+}
+
 struct Stack<'a> {
     jar: &'a Jar,
     data: &'a VersionData,
@@ -174,6 +185,27 @@ impl Stack<'_> {
             Some("minecraft:debug") => Ok(()),
             other => Err(format!("unknown generator {other:?}")),
         }
+    }
+
+    /// Does the game keep something of this dimension, which it cannot read whole? Of the layers of a
+    /// flat world and the biomes of a checkerboard it keeps the entries it can read, and with them the
+    /// dimension. Not of the biomes of a `multi_noise` source: that one is read as a list or a preset,
+    /// and a list that is not whole, without a preset, leaves neither.
+    fn read_in_part(&self, dimension: &Nbt) -> bool {
+        let Some(generator) = dimension.get("generator") else { return false };
+        let kind = |of: &Nbt| of.get("type").and_then(Nbt::as_str).map(id_of);
+        let source = generator.get("biome_source");
+        let kept = match kind(generator).as_deref() {
+            Some("minecraft:flat") => {
+                matches!(generator.get("settings").and_then(|s| s.get("layers")), Some(Nbt::List(_)))
+            }
+            Some("minecraft:noise") if self.element(generator.get("settings"), "worldgen/noise_settings").is_ok() => {
+                source.and_then(kind).as_deref() == Some("minecraft:checkerboard")
+                    && matches!(source.and_then(|s| s.get("biomes")), Some(Nbt::List(_)))
+            }
+            _ => false,
+        };
+        kept && self.element(dimension.get("type"), "dimension_type").is_ok()
     }
 
     fn check_biome_source(&self, source: &Nbt) -> Result<(), String> {

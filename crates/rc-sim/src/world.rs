@@ -391,6 +391,13 @@ impl Dimension {
         self.read_raw(sub, chunks).into_iter().map(|(p, raw)| (p, raw.ok().flatten())).collect()
     }
 
+    /// The structure starts chunk `chunk` records on disk ([`chunk::stored_starts`]). `None`: no such
+    /// chunk, or not readable.
+    pub(crate) fn stored_starts(&self, chunk: (i32, i32)) -> Option<rc_proto::nbt::Nbt> {
+        let root = self.load_raw("region", &[chunk]).pop()?.1?;
+        chunk::stored_starts(root, &self.name, self.generator.as_deref())
+    }
+
     /// Like [`Dimension::load_raw`], with why a chunk could not be read. Lists are only read here by
     /// the generation thread: work of the background, left on the shared pool.
     pub(crate) fn read_raw(&self, sub: &str, chunks: &[(i32, i32)]) -> Vec<((i32, i32), RawRead)> {

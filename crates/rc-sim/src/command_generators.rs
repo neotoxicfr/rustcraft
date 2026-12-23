@@ -148,7 +148,7 @@ impl Server {
 
     /// `generate_structures` setting of the world, as read at opening.
     pub(crate) fn world_has_structures(&self) -> bool {
-        self.wgs.data().and_then(|d| d.get("generate_structures")?.as_i64()).is_some_and(|v| v != 0)
+        self.wgs.data().is_some_and(crate::saved_data::generates_structures)
     }
 
     /// Generator of the open dimension for the commands, built with the structures or not: the

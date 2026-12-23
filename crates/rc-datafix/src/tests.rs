@@ -10,7 +10,7 @@ use crate::kind::Kind;
 use crate::map::{Layouts, Schema, can_hold};
 use crate::walk;
 use crate::{CURRENT_VERSION, Context, FileKind, Outcome, convert, data_version, data_version_or};
-use crate::{requires_file_fixing, upgrade, upgrade_from, upgrade_to};
+use crate::{requires_file_fixing, upgrade, upgrade_from, upgrade_from_or_unchanged, upgrade_to};
 
 /// The game asks to move files first for any world before its last file move (4899).
 #[test]
@@ -77,6 +77,28 @@ fn only_data_the_chain_covers_is_converted() {
     let state = &old.get("sections").unwrap();
     // A block state is untyped inside: its identifier keeps the form it was written in.
     assert_eq!(snbt::show(state), r#"[{"Y":0b,"block_states":{"palette":[{"id":"stone"}]}}]"#);
+}
+
+/// A file older than the chain covers is converted all the same when no rule changes it before the
+/// first version covered: the newer rules then apply. Changed by one, it is left alone.
+#[test]
+fn files_unchanged_up_to_the_chain_are_converted() {
+    let context = Context::default();
+    let stats = |version: i32, kind: &str, item: &str| {
+        nbt(&format!(r#"{{stats: {{"minecraft:{kind}": {{"minecraft:{item}": 3}}}}, DataVersion: {version}}}"#))
+    };
+    let upgraded = |mut root: Nbt| {
+        let from = data_version(&root, FileKind::Stats);
+        (upgrade_from_or_unchanged(FileKind::Stats, &mut root, from, &context), root)
+    };
+    let current = || stats(CURRENT_VERSION, "used", "ocean_monument_map");
+    for from in [OLDEST_CONVERTIBLE, OLDEST_CONVERTIBLE - 1, 4786] {
+        assert_eq!(upgraded(stats(from, "used", "ocean_explorer_map")), (Outcome::Upgraded(from), current()));
+    }
+    // Renamed in 1.20.3.
+    let grass = stats(3000, "mined", "grass");
+    assert_eq!(upgraded(grass.clone()), (Outcome::TooOld(3000), grass));
+    assert_eq!(upgraded(current()), (Outcome::Current, current()));
 }
 
 /// A conversion can stop at an older version: the rules after it do not apply, the file says that

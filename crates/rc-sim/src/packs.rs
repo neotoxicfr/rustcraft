@@ -490,11 +490,53 @@ fn opening_choice(builtin: &[Pack], world: &Path, data: Option<&Nbt>, rules: Ope
     (avail, sel)
 }
 
-/// Can the game load `world` with its packs? `Err`: the log line naming what stops it.
-pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) -> Result<(), String> {
+/// Can the game load `world` with its packs? `Err`: the log line naming what stops it. Generation
+/// settings it cannot read stop it too, unless a pack gives the world its overworld. `Ok`: the backup
+/// to offer first ([`backup_question`]), judged on the settings as they were read here.
+pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) -> Result<Option<Unstable>, String> {
     let level = crate::storage::read_level(world, false).ok();
     let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
-    check(data, &avail, &sel.enabled, false)
+    let stack = checked_stack(data, &avail, &sel.enabled, false)?;
+    let read = crate::saved_data::world_gen_settings_under(world, |settings| {
+        let shipped = || crate::registries::client_jar(data).and_then(|jar| Jar::read(&jar).ok());
+        let jar = match stack {
+            None if names_the_games_own(settings) => None,
+            None => shipped(),
+            stack => stack,
+        };
+        jar.map_or(Ok(()), |jar| crate::world_presets::check_settings(&jar, data, settings))
+    });
+    let pack_overworld = || pack_dimension(&avail, &sel.enabled, crate::dims::OVERWORLD).is_some();
+    match read {
+        Err(why) if crate::saved_data::refuses_the_world(&why, pack_overworld) => {
+            Err(format!("world generation settings: {why}"))
+        }
+        read => Ok(backup_question(read.ok().as_ref(), &avail, &sel.enabled)),
+    }
+}
+
+/// Do these generation settings name elements of the game alone, seen without reading the jar? Only
+/// its three dimensions as its noise world types write them do: a single biome, the layers of a flat
+/// world or noise settings of another name are looked up.
+fn names_the_games_own(settings: &Nbt) -> bool {
+    let Some(Nbt::Compound(dimensions)) = settings.get("dimensions") else { return false };
+    dimensions.iter().all(|(name, dimension)| {
+        let generator = dimension.get("generator");
+        let source = generator.and_then(|g| g.get("biome_source"));
+        let id = |of: Option<&Nbt>, key: &str| of?.get(key)?.as_str().map(id_of);
+        let noise = || {
+            let settings = id(generator, "settings");
+            id(generator, "type").as_deref() == Some("minecraft:noise")
+                && id(source, "type").as_deref() == Some("minecraft:multi_noise")
+                && matches!(
+                    settings.as_deref(),
+                    Some("minecraft:overworld" | "minecraft:large_biomes" | "minecraft:amplified")
+                )
+        };
+        vanilla_like(name, dimension)
+            && source.is_none_or(|s| s.get("biomes").is_none())
+            && (name != crate::dims::OVERWORLD || noise())
+    })
 }
 
 /// Can the game load a world with the packs `enabled` of `avail`, in this order (`new_world`: the
@@ -1157,22 +1199,20 @@ const REGISTRY_DIRS: [&str; 34] = [
 /// Dimensions provided by the game.
 const BUILTIN_DIMS: [&str; 3] = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"];
 
-/// Does the game offer a backup before opening this world, and which one? Like it does:
+/// Does the game offer a backup before opening a world of these `settings` with the packs `enabled` of
+/// `avail`, and which one? Like it does:
 /// old customized world, otherwise unstable settings — a dimension that does not have the vanilla
 /// shape (type, generator, biome source; extra dimension), or a registry entry
 /// (world generation, variants, enchantments…) coming from a `datapacks` folder pack the opening
-/// chooses (only the game's packs are deemed stable; feature ones too).
-pub fn backup_question(world: &Path, rules: OpenRules) -> Option<Unstable> {
-    let wgs = crate::nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok();
-    let settings = wgs.as_ref().and_then(|r| r.get("data"));
+/// chooses (only the game's packs are deemed stable; feature ones too). Settings that cannot be read
+/// (`None`) give no dimension: the world is made of those of its packs.
+fn backup_question(settings: Option<&Nbt>, avail: &[Pack], enabled: &[String]) -> Option<Unstable> {
     if settings.is_some_and(|d| d.get("legacy_custom_options").is_some()) {
         return Some(Unstable::Customized);
     }
-    let level = crate::storage::read_level(world, false).ok();
-    let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
-    let dimensions = settings.and_then(|d| d.get("dimensions"));
-    (dimensions.is_some_and(|d| unstable_dimensions(d, &avail, &sel.enabled)) || unstable_data(&avail, &sel.enabled))
-        .then_some(Unstable::Experimental)
+    let none = Nbt::Compound(Vec::new());
+    let dimensions = settings.and_then(|d| d.get("dimensions")).unwrap_or(&none);
+    (unstable_dimensions(dimensions, avail, enabled) || unstable_data(avail, enabled)).then_some(Unstable::Experimental)
 }
 
 /// Do the `dimensions` of a world's settings make them experimental? Each one is judged unless a
@@ -1334,8 +1374,9 @@ mod tests {
         ]
     }
 
-    /// Test world: generation settings (`settings`) and `Data` of level.dat.
-    fn world(dir: &Path, settings: Nbt, data: Nbt) {
+    /// Test world: generation settings (`settings`, a seed added) and `Data` of level.dat.
+    fn world(dir: &Path, mut settings: Nbt, data: Nbt) {
+        crate::nbtio::set(&mut settings, "seed", Nbt::Long(1));
         let enc = |n: Nbt| crate::nbtio::gzip(&crate::nbtio::encode_root(&n));
         std::fs::create_dir_all(dir.join("data").join("minecraft")).expect("folder");
         std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), enc(c(vec![("data", settings)]))).expect("dat");
@@ -1353,7 +1394,12 @@ mod tests {
             c(vec![("DataPacks", c(vec![("Enabled", list(on)), ("Disabled", list(off))]))])
         };
         let enabled = |v: &[&str]| config(v, &[]);
-        let backup_question = |w: &Path| backup_question(w, OpenRules::default());
+        let backup_question = |w: &Path| {
+            let level = crate::storage::read_level(w, false).ok();
+            let level = level.as_ref().and_then(|l| l.get("Data"));
+            let (avail, sel) = opening_choice(&builtin_cards(), w, level, OpenRules::default());
+            backup_question(crate::saved_data::world_gen_settings(w).ok().as_ref(), &avail, &sel.enabled)
+        };
         let plain = root.join("vanilla");
         world(&plain, c(vec![("dimensions", c(vanilla_dims()))]), c(vec![]));
         assert_eq!(backup_question(&plain), None);

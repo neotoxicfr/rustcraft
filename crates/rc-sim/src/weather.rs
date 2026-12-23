@@ -36,8 +36,8 @@ fn path(world: &Path) -> PathBuf {
 
 impl Weather {
     pub fn read(world: &Path) -> Weather {
-        let d = crate::nbtio::read_dat(&path(world)).ok().and_then(|v| v.get("data").cloned());
-        let i = |k: &str| d.as_ref().and_then(|d| int(d, k)).unwrap_or(0);
+        let root = crate::saved_data::read(&path(world), rc_datafix::SavedData::Weather);
+        let i = |k: &str| root.as_ref().and_then(|r| int(r.get("data")?, k)).unwrap_or(0);
         let raining = i("raining") != 0;
         let thundering = i("thundering") != 0;
         let (rain_time, thunder_time, clear_time) =

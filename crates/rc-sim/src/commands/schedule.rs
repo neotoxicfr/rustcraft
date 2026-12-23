@@ -196,7 +196,7 @@ impl ScheduledFunctions {
     /// id already waiting for the same tick skipped), an event the game would refuse skipped.
     /// Absent, unreadable or without an event list: empty queue, written at the next save.
     pub(crate) fn read_saved(&mut self, world: &Path) {
-        let root = crate::nbtio::read_dat(&file_path(world)).ok();
+        let root = crate::saved_data::read(&file_path(world), rc_datafix::SavedData::ScheduledEvents);
         let Some(Nbt::List(events)) = root.as_ref().and_then(|r| r.get("data")?.get("events")) else {
             self.dirty = true;
             return;

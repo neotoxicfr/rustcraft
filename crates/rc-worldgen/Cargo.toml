@@ -10,6 +10,7 @@ description = "Terrain generation: randomness, noises, density functions, biomes
 [dependencies]
 hashbrown = { workspace = true }
 rc-data.workspace = true
+rc-datafix.workspace = true
 rc-proto.workspace = true
 flate2.workspace = true
 md-5.workspace = true
