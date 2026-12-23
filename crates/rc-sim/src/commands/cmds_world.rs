@@ -633,7 +633,7 @@ impl Server {
         let r = match w.get(1).copied() {
             Some("get") => {
                 let size = b.size;
-                self.ok_with(s, |_| tr!("commands.worldborder.get", format!("{size:.0}")));
+                self.ok_with(s, |_| tr!("commands.worldborder.get", text::fixed(size, 0)));
                 return Ok((size + 0.5).floor() as i32);
             }
             Some("center") => {
@@ -652,18 +652,19 @@ impl Server {
             Some("damage") => {
                 let v: f32 =
                     a(if w.get(2) == Some(&"amount") { "damagePerBlock" } else { "distance" }).parse().unwrap_or(0.0);
+                let kept = f64::from(v);
                 if w.get(2) == Some(&"amount") {
-                    if b.damage == v {
+                    if b.damage == kept {
                         return Err(Fail(tr!("commands.worldborder.damage.amount.failed")));
                     }
-                    b.damage = v;
-                    self.ok_with(s, |_| tr!("commands.worldborder.damage.amount.success", format!("{v:.2}")));
+                    b.damage = kept;
+                    self.ok_with(s, |_| tr!("commands.worldborder.damage.amount.success", f2(kept)));
                 } else {
-                    if b.buffer == v {
+                    if b.buffer == kept {
                         return Err(Fail(tr!("commands.worldborder.damage.buffer.failed")));
                     }
-                    b.buffer = v;
-                    self.ok_with(s, |_| tr!("commands.worldborder.damage.buffer.success", format!("{v:.2}")));
+                    b.buffer = kept;
+                    self.ok_with(s, |_| tr!("commands.worldborder.damage.buffer.success", f2(kept)));
                 }
                 v as i32
             }
@@ -714,7 +715,7 @@ impl Server {
                     b.lerp = None;
                     b.size = target;
                 }
-                let dist = format!("{target:.1}");
+                let dist = text::fixed(target, 1);
                 if t > 0 {
                     let _ = self.send(Event::Border(rc_proto_v777::border::BorderPacket::Lerp {
                         old_size: old,
@@ -738,7 +739,7 @@ impl Server {
 }
 
 fn secs(t: i32) -> String {
-    format!("{:.2}", f64::from(t) / 20.0)
+    f2(f64::from(t) / 20.0)
 }
 
 impl Server {
@@ -796,11 +797,11 @@ impl Server {
             return None;
         }
         let (x, z) = (self.pos[0], self.pos[2]);
-        let dist = (x - min_x).min(max_x - x).min(z - min_z).min(max_z - z) + f64::from(b.buffer);
+        let dist = (x - min_x).min(max_x - x).min(z - min_z).min(max_z - z) + b.buffer;
         if dist >= 0.0 || b.damage <= 0.0 {
             return None;
         }
-        Some(((-dist * f64::from(b.damage)).floor() as i32).max(1) as f32)
+        Some(((-dist * b.damage).floor() as i32).max(1) as f32)
     }
 }
 
