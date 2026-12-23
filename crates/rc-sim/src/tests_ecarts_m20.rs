@@ -1322,3 +1322,118 @@ fn the_body_and_the_saddle_count_for_a_map() {
     }
     p.s.lan_close();
 }
+
+/// An item that breaks is announced for the slot it is worn in, the eight of them. Before: one worn
+/// on the body or as a saddle passed for the item in the main hand.
+#[test]
+fn an_item_breaking_in_any_slot_is_announced_there() {
+    let (mut p, _dir) = new_world("m20-break-events");
+    p.s.game_mode = 0;
+    let id = p.s.player_id;
+    for held in [0, 4] {
+        p.s.held = held;
+        for (name, expected) in crate::mobs::mob::SLOT_NAMES.iter().zip([47, 48, 52, 51, 50, 49, 65, 68]) {
+            let slot = crate::player::equipment_slot_named(held, name).expect("slot of a player");
+            let worn = stack("wolf_armor", 1);
+            let last = p.s.life.items.max_damage(&worn) - 1;
+            p.s.slots[slot] = Some(with(worn, "damage", Nbt::Int(last)));
+            let _ = p.take_events();
+            p.s.hurt_item(slot, 1);
+            assert_eq!(p.s.slots[slot], None, "{name}: not broken");
+            let sent: Vec<i8> = p
+                .take_events()
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Entity(rc_client::EntityEvent::Event { id: who, event }) if *who == id => Some(*event),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sent, [expected], "{name}");
+        }
+    }
+}
+
+/// A bow and a crossbow find their arrow anywhere in the inventory, and take it there: hotbar, bag,
+/// then feet, legs, chest, head, off hand, body and saddle. Before: an arrow worn in one of the four
+/// armor slots, on the body or as a saddle was not found, and the weapon refused.
+#[test]
+fn a_weapon_finds_its_arrow_in_every_slot() {
+    use crate::player::{BODY_SLOT, SADDLE_SLOT};
+    let (mut p, _dir) = new_world("m20-ammo-slots");
+    p.s.game_mode = 0;
+    p.s.held = 0;
+    // The off hand comes first (a held projectile), then the inventory in its order.
+    let order = [45, 37, 44, 9, 35, 8, 7, 6, 5, BODY_SLOT, SADDLE_SLOT];
+    let fire = |p: &mut Probe, weapon: &str| {
+        p.s.slots[36] = Some(stack(weapon, 1));
+        assert!(p.s.proj_use_item(0), "{weapon}: not handled");
+        assert!(p.s.life.vit.using.is_some(), "{weapon}: refused");
+        // Drawn for long enough: the bow is released, the crossbow loads by itself.
+        p.s.life.vit.using = Some((0, crate::projectiles::weapons::USE_DURATION - 40));
+        if weapon == "bow" {
+            let _ = p.s.proj_release();
+        } else {
+            p.s.proj_use_tick();
+            p.s.stop_using();
+        }
+    };
+    for weapon in ["bow", "crossbow"] {
+        for slot in order {
+            p.s.slots.iter_mut().for_each(|s| *s = None);
+            p.s.slots[slot] = Some(stack("arrow", 1));
+            let before = p.s.proj.list.len();
+            fire(&mut p, weapon);
+            assert_eq!(p.s.slots[slot], None, "{weapon}: the arrow of slot {slot} was not taken");
+            if weapon == "bow" {
+                assert_eq!(p.s.proj.list.len(), before + 1, "slot {slot}: nothing shot");
+            } else {
+                let loaded = p.s.slots[36].as_ref().and_then(|s| crate::items::component(s, "minecraft:charged_projectiles"));
+                assert_eq!(crate::nbtio::list(loaded).len(), 1, "slot {slot}: not loaded");
+            }
+        }
+        // One arrow in every slot: they go in the game's order.
+        p.s.slots.iter_mut().for_each(|s| *s = None);
+        for slot in order {
+            p.s.slots[slot] = Some(stack("arrow", 1));
+        }
+        for (i, slot) in order.into_iter().enumerate() {
+            fire(&mut p, weapon);
+            let left: Vec<usize> = order.into_iter().filter(|&s| p.s.slots[s].is_some()).collect();
+            assert_eq!(left, order[i + 1..], "{weapon}: slot {slot} goes next");
+        }
+        p.s.slots[36] = Some(stack(weapon, 1));
+        let _ = p.s.proj_use_item(0);
+        assert!(p.s.life.vit.using.is_none(), "{weapon}: used without an arrow");
+    }
+}
+
+/// The enchantments of what a player wears on the body or as a saddle act: those tied to where it
+/// stands, and those of a guest when it is hit. Before: these two slots were left out.
+#[test]
+fn enchantments_act_on_the_body_and_the_saddle() {
+    use crate::player::{BODY_SLOT, SADDLE_SLOT};
+    use crate::tests_ecarts_m12_pack::{enchanted, world};
+    let effects = serde_json::json!({"minecraft:location_changed": [{"effect": {
+        "type": "minecraft:attribute", "id": "test:place", "attribute": "minecraft:armor",
+        "amount": 3.0, "operation": "add_value"
+    }}]});
+    let mut p = world("m20-worn-slots", &[("place", effects)], &[]);
+    let item = enchanted("minecraft:wolf_armor", "test:place", 1);
+    let acting = |p: &Probe| p.s.life.attrs.mods.iter().filter(|m| m.id.starts_with("test:place")).count();
+    for (name, slot) in [("body", BODY_SLOT), ("saddle", SADDLE_SLOT)] {
+        p.s.slots[slot] = Some(item.clone());
+        p.s.player_worn_tick();
+        assert_eq!(acting(&p), 1, "{name}: no effect");
+        p.s.slots[slot] = None;
+        p.s.player_worn_tick();
+        assert_eq!(acting(&p), 0, "{name}: effect kept");
+    }
+    let _keep = crate::mobs::tests_spawn_paths::add_guest(&mut p.s, "Guest", [3.5, -60.0, 0.5]);
+    let guest = p.s.as_player(Some(0), |s| {
+        s.slots[BODY_SLOT] = Some(item.clone());
+        s.slots[SADDLE_SLOT] = Some(item.clone());
+        s.player_id
+    });
+    assert_eq!(p.s.other_enchanted_gear(E::OtherPlayer(guest)), [(6, item.clone()), (7, item)]);
+    p.s.lan_close();
+}

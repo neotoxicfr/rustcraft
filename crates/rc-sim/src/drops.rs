@@ -2159,7 +2159,7 @@ impl Server {
         }
     }
 
-    /// Wear of an item of menu 0: Unbreaking, breaking.
+    /// Wear of the item in one of the player's slots, body and saddle included: Unbreaking, breaking.
     pub(crate) fn hurt_item(&mut self, slot: usize, n: i32) {
         if self.game_mode == 1 {
             return;
@@ -2185,16 +2185,9 @@ impl Server {
             crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(max));
             self.slots[slot] = (s.count > 0).then_some(s);
             self.use_stack_emptied(slot); // bow, brush, shield broken mid-use
-            // W8c: break event specific to the slot (47 main hand, 48 off hand, 49-52
-            // head, chest, legs, feet), like the equipment slot.
-            let event = match slot {
-                45 => 48,
-                5 => 49,
-                6 => 50,
-                7 => 51,
-                8 => 52,
-                _ => 47,
-            };
+            // W8c: break event of the equipment slot; any slot of the bag is the main hand's.
+            let k = (1..8).find(|&k| crate::player::equipment_slot(self.held, k) == slot).unwrap_or(0);
+            let event = crate::mobs::gear::BREAK_EVENTS[k];
             let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event }));
         } else {
             crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(dmg));

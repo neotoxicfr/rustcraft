@@ -10,7 +10,7 @@ use super::{PKind, Pickup, Proj};
 use crate::items::{component, remove_component, set_component};
 use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
-use crate::player::Stack;
+use crate::player::{BODY_SLOT, SADDLE_SLOT, Stack};
 use crate::server::Server;
 
 /// Degrees → radians factor in single float: `π / 180`.
@@ -285,8 +285,8 @@ impl Server {
                 return Some((Some(slot), s.clone()));
             }
         }
-        // Inventory: hotbar (0-8) then main storage (9-35), then off hand.
-        for slot in (36..45).chain(9..36).chain([45]) {
+        // The whole inventory: hotbar, bag, then feet, legs, chest, head, off hand, body and saddle.
+        for slot in (36..45).chain(9..36).chain([8, 7, 6, 5, 45, BODY_SLOT, SADDLE_SLOT]) {
             if let Some(s) = &self.slots[slot]
                 && is_arrow(s)
             {
