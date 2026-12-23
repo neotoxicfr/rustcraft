@@ -156,7 +156,7 @@ fn layer_matrix(layer: f32) -> mat4x4<f32> {
 }
 
 fn sample_proj(t: texture_2d<f32>, p: vec4<f32>) -> vec3<f32> {
-    // The top of the image is at the bottom of the screen: nothing turns it over in the game.
+    // The game shows the first row of the textures at the bottom of the screen.
     return textureSampleLevel(t, repeat, p.xy / p.w, 0.0).rgb;
 }
 
