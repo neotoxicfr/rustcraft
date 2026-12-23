@@ -173,15 +173,13 @@ impl Server {
         }
     }
 
-    /// Entering the game: teams and displayed objectives (creation, slots, scores), then the
-    /// custom bars showing this player, to the arriving player alone like the game: the players
-    /// already there hold them, and an official client given an objective it already knows drops
-    /// the connection.
+    /// Entering the game: teams and displayed objectives (creation, slots, scores), to the
+    /// arriving player alone like the game: the players already there hold them, and an official
+    /// client given an objective it already knows drops the connection.
     pub(crate) fn send_scoreboard(&self) {
         for ev in self.cmd.scores.join_packets() {
             self.send_personal(Event::Score(Box::new(ev)));
         }
-        self.send_bossbars();
     }
 
     fn objective_or_fail(&self, name: &str) -> Result<Objective, Fail> {

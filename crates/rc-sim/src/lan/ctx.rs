@@ -226,10 +226,13 @@ impl Server {
         mode: Option<i32>,
     ) -> Result<PlayerCtx, crate::Error> {
         let pdata = PlayerData::read(&self.world, uuid)?;
-        let spawn = self.level.spawn_pos;
         let client_world = self.login_world(pdata.dimension.as_deref());
-        let pos =
-            pdata.pos.unwrap_or_else(|| [f64::from(spawn[0]) + 0.5, f64::from(spawn[1]), f64::from(spawn[2]) + 0.5]);
+        // A first visit: somewhere around the spawn point, as saved.
+        let spawn = self.level.spawn_pos;
+        let pos = pdata.pos.unwrap_or_else(|| self.in_world(&client_world, |s| s.spawn_point_around(spawn).0));
+        // The game's new player takes a seed, in a scene of the comparison probe.
+        #[cfg(test)]
+        crate::compare_probe::next_seed();
         let [yaw, pitch] = pdata.rotation.unwrap_or([self.level.spawn_yaw, self.level.spawn_pitch]);
         let game_mode = mode.unwrap_or_else(|| pdata.game_mode.unwrap_or(self.level.game_type));
         let mut known = BTreeSet::new();

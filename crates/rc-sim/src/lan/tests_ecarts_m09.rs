@@ -343,7 +343,10 @@ fn a_guest_who_joins_is_told_the_orbs_and_items_on_the_ground() {
     // Moved since the last send.
     p.s.life.drops[0].pos[0] += 0.5;
     let _ = g.packets.try_iter().count();
-    p.s.as_player(Some(0), |s| s.lan_show_others());
+    p.s.as_player(Some(0), |s| {
+        s.reannounce_items_to_current_client();
+        s.reannounce_orbs();
+    });
     let told = guest_told(&p, &g);
     assert!(is_told_added(&told, orb), "the orb: {told:?}");
     let at = |id: i32| told.iter().find_map(|t| matches!(t, Told::Added(of, _) if *of == id).then(|| t.clone()));

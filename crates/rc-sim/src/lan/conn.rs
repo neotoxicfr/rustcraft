@@ -684,6 +684,12 @@ pub(crate) fn world_icon(world: &std::path::Path) -> Option<String> {
     Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png)))
 }
 
+/// The image itself of an icon as [`world_icon`] gives it.
+pub(crate) fn icon_bytes(icon: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(icon.strip_prefix("data:image/png;base64,")?).ok()
+}
+
 /// Status (server list): JSON response then ping echo.
 fn status(mut io: Io, sh: &Shared) -> std::io::Result<()> {
     let d = &sh.data;

@@ -1318,14 +1318,15 @@ impl Server {
         Some(st)
     }
 
-    /// Skin parts (data 16) and main arm (15) of the player's entity that its clients do not hold
-    /// yet: at entry, and for the new entity of a respawn.
+    /// Health (data 9), main arm (15) and skin parts (16) of the player's entity that its clients
+    /// do not hold yet: at entry, and for the new entity of a respawn.
     pub(crate) fn send_model_data(&self) {
         use rc_proto_v777::entity::Meta;
         let (skin_parts, main_hand) = self.model;
         let values: Vec<(u8, Meta)> = {
             let held = self.entity_data.borrow();
-            [(15, Meta::Variant(main_hand, 42)), (16, Meta::Byte(skin_parts as i8))]
+            let health = Meta::Float(self.life.vit.health);
+            [(9, health), (15, Meta::Variant(main_hand, 42)), (16, Meta::Byte(skin_parts as i8))]
                 .into_iter()
                 .filter(|(index, value)| !held.holds(*index, value))
                 .collect()

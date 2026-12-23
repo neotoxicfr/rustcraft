@@ -22,7 +22,6 @@ fn both_see_what_is_around(tag: &str) -> (T, G, Vec<(&'static str, i32)>) {
     host_ready(&mut t, feet([0, Y, 0]));
     guest_ready(&mut t, feet([2, Y, 2]));
     let _ = (drain(&t), guest_packets(&g));
-    run(&mut t, "gamerule respawn_radius 0");
     run(&mut t, "summon minecraft:cow 3.5 200 3.5 {NoAI:1b,PersistenceRequired:1b}");
     run(&mut t, "summon minecraft:minecart 5.5 200 0.5 {NoGravity:1b}");
     run(&mut t, "summon minecraft:end_crystal 1.5 200 6.5");

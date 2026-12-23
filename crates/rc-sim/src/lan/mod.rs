@@ -191,9 +191,18 @@ pub struct GuestNet {
     pub position_this_client_tick: bool,
 }
 
-/// Player-list actions on a player's arrival (like those of the host, `join`).
-const INFO_ADD: u8 =
-    action::ADD_PLAYER | action::UPDATE_GAME_MODE | action::UPDATE_LISTED | action::UPDATE_LATENCY | action::UPDATE_HAT;
+/// Players put in the player list of a client: all there is to say of them.
+pub(crate) fn new_in_player_list(entries: Vec<InfoEntry>) -> InfoUpdate {
+    let actions = action::ADD_PLAYER
+        | action::INITIALIZE_CHAT
+        | action::UPDATE_GAME_MODE
+        | action::UPDATE_LISTED
+        | action::UPDATE_LATENCY
+        | action::UPDATE_DISPLAY_NAME
+        | action::UPDATE_LIST_ORDER
+        | action::UPDATE_HAT;
+    InfoUpdate { actions, entries }
+}
 
 /// Interval of the connection keep-alive (and reply timeout) of the game.
 const KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(15);
@@ -532,7 +541,9 @@ impl Server {
         if let Some(audience) = l.audience.get() {
             return self.send_to_audience(l, audience, e);
         }
-        if !is_world(self, &e) {
+        // What a guest is told of the world while it comes into it is for itself alone.
+        let coming = l.active.is_some_and(|i| !l.guests[i].joined);
+        if coming || !is_world(self, &e) {
             return self.lan_send_current(l, e);
         }
         let mut packets = Vec::new();
@@ -1036,20 +1047,24 @@ impl Server {
         }
         let i = l.guests.len() - 1;
         eprintln!("lan: {} joined the game (entity {id})", j.name);
-        // Guest enters the game: like the host, then the other players and entities.
+        // Guest enters the game: like the host, then the items and orbs already there. The other
+        // players and the mobs: by their tracking (`lan_broadcast_players`, `update_mob_observers`),
+        // once the guest's chunks have reached it.
         self.as_guest(i, |sv| {
             sv.note_arrival();
-            sv.join_player();
-            sv.lan_show_others();
+            sv.join();
+            sv.reannounce_items_to_current_client();
+            sv.reannounce_orbs();
         });
         if let Some(g) = self.lan.as_mut().and_then(|l| l.guests.get_mut(i)) {
             g.joined = true;
         }
         self.lan_note_client_worlds();
-        // The others see them: player list, entity.
-        self.lan_announce_player(i);
-        // One more player in its world: that world's sleepers list refreshed.
-        self.as_guest(i, Server::update_sleeping_list);
+        self.as_guest(i, |sv| {
+            sv.load_root_vehicle(); // F04: remounts the saved vehicle, seen by the others
+            // One more player in its world: that world's sleepers list refreshed.
+            sv.update_sleeping_list();
+        });
     }
 
     /// The installed guest arrives: the game reads the chunks around it (7 × 7) before it is in the
@@ -1198,19 +1213,38 @@ impl Server {
         }
     }
 
-    /// Entry of a player (current context): singleplayer's `join`, player listed on their side.
-    fn join_player(&mut self) {
-        self.join();
+    /// Player `uuid` as the player lists show it.
+    pub(crate) fn player_list_entry(&self, uuid: u128, name: &str, game_mode: i32, skin: u8) -> InfoEntry {
+        InfoEntry {
+            uuid,
+            profile: Some((name.to_owned(), self.profile_properties(uuid))),
+            chat_session: Some(false),
+            chat_key: None,
+            game_mode: Some(game_mode),
+            listed: Some(true),
+            latency: Some(self.lan_latency(uuid)),
+            display_name: Some(None),
+            list_order: Some(0),
+            show_hat: Some(skin & crate::play::HAT != 0),
+        }
     }
 
-    /// On the current player's side (arriving guest): the other players (player list) and the
-    /// items already there.
-    fn lan_show_others(&mut self) {
-        let Some(l) = &self.lan else { return };
+    /// To an arriving guest: what the server list says of this world (name and icon).
+    pub(crate) fn lan_server_data(&self) {
+        let Some(l) = self.lan.as_ref().filter(|l| l.active.is_some()) else { return };
+        let motd = Box::new(rc_text::Component::text(&l.shared.motd));
+        let icon = l.shared.icon.as_deref().and_then(conn::icon_bytes);
+        self.send_personal(Event::Misc(rc_client::misc::Misc::ServerData { motd, icon }));
+    }
+
+    /// To an arriving guest: the players already there, in its player list.
+    pub(crate) fn lan_list_others(&self) {
+        let Some(l) = self.lan.as_ref().filter(|l| l.active.is_some()) else { return };
         let me = l.active;
         let mut players: Vec<(u128, String, i32, u8)> = Vec::new();
-        // The host: their state is in the guest's seat during the swap.
-        for (k, g) in l.guests.iter().enumerate() {
+        // The host first: their state is in the guest's seat during the swap.
+        for k in me.into_iter().chain((0..l.guests.len()).filter(|k| Some(*k) != me)) {
+            let g = &l.guests[k];
             if Some(k) != me && !g.joined {
                 continue;
             }
@@ -1219,50 +1253,9 @@ impl Server {
         }
         let entries = players
             .iter()
-            .map(|(u, n, m, skin)| InfoEntry {
-                uuid: *u,
-                profile: Some((n.clone(), self.profile_properties(*u))),
-                game_mode: Some(*m),
-                listed: Some(true),
-                latency: Some(self.lan_latency(*u)),
-                show_hat: Some(skin & crate::play::HAT != 0),
-                ..Default::default()
-            })
+            .map(|(uuid, name, game_mode, skin)| self.player_list_entry(*uuid, name, *game_mode, *skin))
             .collect();
-        // Player entities: added by their tracking (`lan_broadcast_players`); mobs by theirs
-        // (`update_mob_observers`), once the guest's chunks have reached it.
-        self.send_personal(Event::PlayerInfo(InfoUpdate { actions: INFO_ADD, entries }));
-        // Items and orbs (broadcast afterwards to everyone), as the other clients know them.
-        self.reannounce_items_to_current_client();
-        self.reannounce_orbs();
-    }
-
-    /// On the others' side (host included): player `i` listed and visible.
-    fn lan_announce_player(&mut self, i: usize) {
-        let Some(c) = self
-            .lan
-            .as_ref()
-            .and_then(|l| l.guests.get(i))
-            .and_then(|g| g.ctx.as_ref())
-            .map(|c| (c.uuid, c.name.clone(), c.game_mode, c.model.0))
-        else {
-            return;
-        };
-        let (uuid, name, mode, skin) = c;
-        let info = Event::PlayerInfo(InfoUpdate {
-            actions: INFO_ADD,
-            entries: vec![InfoEntry {
-                uuid,
-                profile: Some((name, self.profile_properties(uuid))),
-                game_mode: Some(mode),
-                listed: Some(true),
-                latency: Some(self.lan_latency(uuid)),
-                show_hat: Some(skin & crate::play::HAT != 0),
-                ..Default::default()
-            }],
-        });
-        // The entity follows at the first tracking that finds it in range (`lan_broadcast_players`).
-        self.send_others(i, info);
+        self.send_personal(Event::PlayerInfo(new_in_player_list(entries)));
     }
 
     /// Event to the current player only.

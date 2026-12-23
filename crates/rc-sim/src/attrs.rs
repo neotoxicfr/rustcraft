@@ -32,6 +32,11 @@ const fn a(name: &'static str, default: f64, min: f64, max: f64, synced: bool) -
     AttrDef { name, default, min, max, synced }
 }
 
+/// Attributes the first tick of a new player looks at: the game tells them then, unchanged ones
+/// included.
+const FIRST_TOLD: [&str; 3] =
+    ["minecraft:movement_speed", "minecraft:block_interaction_range", "minecraft:entity_interaction_range"];
+
 /// Attributes of game 26.3 (bounds and synchronisation from the registry).
 pub(crate) const ATTRS: &[AttrDef] = &[
     a("minecraft:air_drag_modifier", 1.0, 0.0, 2048.0, true),
@@ -780,7 +785,9 @@ impl Server {
                 Some((base, mods)) => (*base, mods.as_slice()),
                 None => (crate::effects::player_base_or(d.name, d.default), Default::default()),
             };
-            let changed = if base == told_base && self.player_mods_are(d.name, told_mods) {
+            // Those the first tick of a player looks at are told once, whatever their value.
+            let first = !self.life.attrs.sent.contains_key(&id) && FIRST_TOLD.contains(&d.name);
+            let changed = if !first && base == told_base && self.player_mods_are(d.name, told_mods) {
                 None
             } else {
                 Some(self.player_mods(d.name))

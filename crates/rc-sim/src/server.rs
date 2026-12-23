@@ -981,9 +981,12 @@ impl Server {
             self.muted = muted;
         }
         self.dims_read_player(); // S6: portal delay, credits seen
-        let _ = self.send(Event::EnabledFeatures(self.features.clone()));
-        self.send_registries_to_host_client();
-        let _ = self.send(Event::Tags(self.regs.tags.clone()));
+        // A guest was told those before it came into the world (configuration).
+        if self.installed_seat().is_none() {
+            let _ = self.send(Event::EnabledFeatures(self.features.clone()));
+            self.send_registries_to_host_client();
+            let _ = self.send(Event::Tags(self.regs.tags.clone()));
+        }
         let flat = self.spawn_info_flat();
         let height = self.current_height();
         let login = Login {
@@ -1024,9 +1027,11 @@ impl Server {
         let _ = self.send(Event::Difficulty { id: self.level.difficulty_id(), locked: self.level.difficulty_locked });
         let _ = self.send(Event::Abilities(self.abilities()));
         let _ = self.send(Event::HeldSlot(self.held));
+        self.send_recipe_sets(); // S2: furnace items
         // Current player's level: host (4 if the world allows commands), guest (`guest_level`).
         let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: crate::lan::op_event(self.cmd.op) }));
         self.send_commands(); // S5: command tree of the player's level
+        self.send_recipe_book(); // S2: recipe book
         self.send_scoreboard(); // S5: displayed teams and objectives
         // The players already there read who arrives; the newcomer, not among them yet, does not:
         // nobody reads the host's arrival.
@@ -1035,42 +1040,32 @@ impl Server {
             self.send_others(seat, Event::Chat { component: Box::new(joined), tag: ChatTag::System });
         }
         self.teleport_to(self.pos);
-        use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
-        let _ = self.send(Event::PlayerInfo(InfoUpdate {
-            actions: action::ADD_PLAYER
-                | action::UPDATE_GAME_MODE
-                | action::UPDATE_LISTED
-                | action::UPDATE_LATENCY
-                | action::UPDATE_HAT,
-            entries: vec![InfoEntry {
-                uuid: self.uuid,
-                profile: Some((self.name.clone(), self.profile_properties(self.uuid))),
-                game_mode: Some(self.game_mode),
-                listed: Some(true),
-                latency: Some(0),
-                show_hat: Some(self.model.0 & crate::play::HAT != 0),
-                ..Default::default()
-            }],
-        }));
-        // Skin parts and main arm other than default values (none, right).
-        self.send_model_data();
-        self.send_border();
-        self.send_time(true);
-        let _ = self
-            .send(Event::SpawnPosition { dimension: self.level.spawn_dimension.clone(), pos: self.level.effective_spawn_pos() });
-        let _ = self.send(Event::GameEvent { kind: 13, param: 0.0 });
-        self.send_ticking_state(); // current tick rate (`tick`)
-        self.send_ticking_step();
+        self.lan_server_data();
+        // The list of the players: those already there, then the newcomer, whom they all read too.
+        self.lan_list_others();
+        let entry = self.player_list_entry(self.uuid, &self.name, self.game_mode, self.model.0);
+        let newcomer = crate::lan::new_in_player_list(vec![entry]);
+        if let Some(seat) = self.installed_seat() {
+            self.send_others(seat, Event::PlayerInfo(newcomer.clone()));
+        }
+        let _ = self.send(Event::PlayerInfo(newcomer));
+        self.send_level_info();
         self.update_tracking();
-        self.send_recipe_sets(); // S2: furnace items
-        self.send_recipe_book(); // S2: recipe book
-        self.send_weather_state(); // S2: rain in progress
-        self.send_inventory();
-        self.send_health(); // S2: health, hunger, experience
-        self.send_attributes();
+        if self.installed_seat().is_some() {
+            self.waypoints_sync();
+        }
+        self.send_bossbars();
         self.send_all_effects(); // S7
+        self.post_effects_tick();
+        self.send_inventory();
+        // Health, skin parts and main arm other than those of a new entity.
+        self.send_model_data();
+        // The attributes and the first advancements: with its first tick, like the game.
         self.progress_join(); // S9: advancements (first packet), statistics to resend
-        self.load_root_vehicle(); // F04: remounts the saved vehicle
+        self.send_health(); // S2: health, hunger, experience
+        if self.installed_seat().is_none() {
+            self.load_root_vehicle(); // F04: remounts the saved vehicle (a guest: `lan_join`)
+        }
         self.joined_tick = self.tick;
         self.entity_born_tick = self.tick;
     }
@@ -1538,7 +1533,8 @@ impl Server {
 
     /// Chunk packet as the client decodes it (no encoding).
     pub(crate) fn chunk_packet(&self, c: &Chunk) -> ChunkPacket {
-        let heightmaps = c.heightmaps.iter().filter(|(k, _)| matches!(k, 1 | 4 | 5)).cloned().collect();
+        let of = |kind: i32| c.heightmaps.iter().find(|(k, _)| *k == kind).cloned();
+        let heightmaps = [1, 4, 5].into_iter().filter_map(of).collect();
         let be_types = self.data.registry("minecraft:block_entity_type");
         let block_entities = c
             .block_entities

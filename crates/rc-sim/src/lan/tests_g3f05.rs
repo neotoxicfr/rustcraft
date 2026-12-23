@@ -74,6 +74,7 @@ pub(super) fn open(tag: &str) -> T {
     s.sent.insert((0, 0));
     // The guests arrive two blocks from the host.
     s.level.spawn_pos = [0, FLOOR + 1, 2];
+    crate::nbtio::set(&mut s.rules, "minecraft:respawn_radius", rc_proto::nbt::Nbt::Int(0));
     crate::lan::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     let t = T { s, session, dir };
     drain(&t);

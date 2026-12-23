@@ -352,7 +352,7 @@ pub struct Effects {
     pub absorption: f32,
     /// Particles and invisibility to send back ("effects modified" indicator).
     pub dirty: bool,
-    sent_absorption: Option<f32>,
+    sent_absorption: f32,
     sent_flags: Option<i8>,
     /// Forced resend of the flags at the next tick (even unchanged: gliding refusal).
     pub resend_flags: bool,
@@ -420,7 +420,10 @@ impl Effects {
     /// client keeps its entity data through a dimension change, and a player entered or respawned
     /// starts from fresh `Effects`, at the defaults of its new entity.
     pub fn forget_sent(&mut self) {
-        self.sent_absorption = None;
+        // Nothing to tell again of the zero every client starts from.
+        if self.sent_absorption != 0.0 {
+            self.sent_absorption = f32::NAN;
+        }
         self.sent_flags = None;
         self.dirty = true;
     }
@@ -846,8 +849,8 @@ impl Server {
             self.refresh_effect_particle_data(&mut values);
         }
         let a = self.life.fx.absorption;
-        if self.life.fx.sent_absorption != Some(a) {
-            self.life.fx.sent_absorption = Some(a);
+        if self.life.fx.sent_absorption != a {
+            self.life.fx.sent_absorption = a;
             values.push((17, Meta::Float(a)));
         }
         if !values.is_empty() {

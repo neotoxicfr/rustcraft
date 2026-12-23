@@ -1070,6 +1070,20 @@ impl Server {
                     }
                 }))
             }
+            Event::Misc(rc_client::misc::Misc::ServerData { motd, icon }) => out.push(pk(ids.server_data, |w| {
+                text(w, motd);
+                icon.is_some().encode(w);
+                if let Some(i) = icon {
+                    write_varint(w, i.len() as i32);
+                    w.extend_from_slice(i);
+                }
+            })),
+            // Read by the client all in one go.
+            Event::Bundle(all) => {
+                out.push(pk(ids.bundle_delimiter, |_| {}));
+                all.iter().for_each(|e| self.encode_event(st, e, out));
+                out.push(pk(ids.bundle_delimiter, |_| {}));
+            }
             // G3-F08: screen effects imposed by `/posteffect` (list of identifiers).
             Event::Misc(rc_client::misc::Misc::PostEffects(list)) => out.push(pk(ids.post_effects, |w| {
                 write_varint(w, list.len() as i32);
