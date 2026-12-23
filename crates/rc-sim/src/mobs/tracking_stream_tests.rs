@@ -299,9 +299,12 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// Then ECART-M04: a mob shows the change of any slot at its next tick, not of its main hand alone
 /// at the end of the same one; with the former comparison put back a8af2fac…a50f, 337,238 comes
 /// back (measured).
+/// Then ECART-M12: the server simulates the player's velocity, sent at the tracking that follows a
+/// hurt; with the former damping and sending alone put back 28d57d48…eb81, 337,239 comes back
+/// (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("28d57d48c800134be86200ef6e00b34f6fdf0229a7e0ce6ddba63fee9aa2eb81", 337_239);
+    ("b5f36125b6094a66152ec95faa9a78906e8518ab8da942e853b96c176d292441", 337_243);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
@@ -493,7 +496,8 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // profile of the feeder; each set alone fitted in the padding. ECART-M04: -16, the
         // announced item of the wild family gone. ECART-M09: -272, the vibrations heard (few mobs
         // listen) boxed in `recent::Rec`, now that they also name their player.
-        ("Mob", size_of::<Mob>(), 6640),
+        // ECART-M12: +16, the identity of the player the death is credited to.
+        ("Mob", size_of::<Mob>(), 6656),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1640),

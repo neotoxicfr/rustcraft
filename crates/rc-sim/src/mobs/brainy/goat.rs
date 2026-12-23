@@ -530,6 +530,7 @@ pub fn ram_tick(s: &mut Server, m: &mut Mob, b: &mut Brain, dir: [f64; 3]) {
                             ty,
                             victim: crate::ench_fx::Side::Mob(o.as_mut()),
                             attacker: Some(crate::ench_fx::Side::Mob(m)),
+                            proj: None,
                             direct: true,
                         };
                         s.post_attack(&mut hit, w.as_ref());

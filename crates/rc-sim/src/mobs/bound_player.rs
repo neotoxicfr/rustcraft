@@ -258,13 +258,13 @@ impl Server {
         mob.map(|(e, at)| (e, None, at)).or_else(|| player.map(|(id, at)| (Ent::Player, Some(id), at)))
     }
 
-    /// The installed player dies: the players of its world it hurt no longer have it as their last
-    /// attacker (the credit of their death stays). In another world, they do not see it die.
+    /// The installed player dies: the players it hurt no longer have it as their last attacker,
+    /// whatever world they stand in (the credit of their death stays).
     pub(crate) fn forget_dead_attacker(&mut self) {
-        let (id, world) = (self.player_id, self.client_world.as_str());
+        let id = self.player_id;
         let Some(lan) = self.lan.as_deref_mut() else { return };
         for c in lan.guests.iter_mut().filter_map(|g| g.ctx.as_deref_mut()) {
-            if c.client_world == world && c.player_hurt_by_player.is_some_and(|(by, _)| by == id) {
+            if c.player_hurt_by_player.is_some_and(|(by, _)| by == id) {
                 c.player_attacker_died = true;
             }
         }

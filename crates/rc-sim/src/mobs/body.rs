@@ -101,7 +101,7 @@ fn push_contact_storage() -> PushContactStorage {
 
 /// Team filter of a push as seen from the pushing entity (`Server::push_team`): its team rank and
 /// collision rule, `None` when no team restricts collisions.
-type PushTeamFilter = Option<(Option<u32>, u8)>;
+pub(crate) type PushTeamFilter = Option<(Option<u32>, u8)>;
 
 /// `RUSTCRAFT_OPT_SUPPORTSHARE` (default on): the support search after a mob's movement filters the
 /// block boxes the movement collected instead of walking the same cells again.
@@ -535,10 +535,16 @@ impl Server {
     }
 
     fn speed_factor(&self, m: &Mob) -> f32 {
-        // Soul Speed active, movement efficiency 1: no slowdown.
-        if m.boots.soul_active {
-            return 1.0;
+        let factor = self.block_speed_factor(m);
+        if factor == 1.0 {
+            return factor;
         }
+        // Movement efficiency (Soul Speed: 1, no slowdown).
+        let efficiency = m.worn.unmodeled_attribute("minecraft:movement_efficiency", 0.0).clamp(0.0, 1.0) as f32;
+        factor + efficiency * (1.0 - factor)
+    }
+
+    fn block_speed_factor(&self, m: &Mob) -> f32 {
         let here = m.block_pos();
         let s = self.st(here);
         let f = self.phys.speed_factor.get(s as usize).copied().unwrap_or(1.0);
@@ -1567,7 +1573,7 @@ impl Server {
 
     /// Team filter of the push as seen from `who` (`team_rule`): `None` when no team has a rule
     /// other than "always" (the filter then lets everything through, nothing is looked up).
-    pub(super) fn push_team(&self, who: Option<u128>) -> PushTeamFilter {
+    pub(crate) fn push_team(&self, who: Option<u128>) -> PushTeamFilter {
         self.collision_rules_apply().then(|| self.team_rule(who))
     }
 
@@ -1595,14 +1601,14 @@ impl Server {
     }
 
     /// Can `who` be pushed by the filter entity `own` (`push_team`)?
-    fn push_team_allows(&self, own: PushTeamFilter, who: Option<u128>) -> bool {
+    pub(crate) fn push_team_allows(&self, own: PushTeamFilter, who: Option<u128>) -> bool {
         let Some((own_team, own_rule)) = own else { return true };
         let (their_team, their_rule) = self.team_rule(who);
         team_allows(own_rule, own_team, their_rule, their_team)
     }
 
     /// `push_team_allows` for mob `m`.
-    fn push_team_allows_mob(&self, own: PushTeamFilter, m: &Mob) -> bool {
+    pub(crate) fn push_team_allows_mob(&self, own: PushTeamFilter, m: &Mob) -> bool {
         let Some((own_team, own_rule)) = own else { return true };
         let (their_team, their_rule) = self.mob_team_rule(m);
         team_allows(own_rule, own_team, their_rule, their_team)
@@ -1614,7 +1620,7 @@ impl Server {
     }
 
     /// `push_team_allows` for the player named `name`.
-    fn push_team_allows_player(&self, own: PushTeamFilter, name: &str) -> bool {
+    pub(crate) fn push_team_allows_player(&self, own: PushTeamFilter, name: &str) -> bool {
         let Some((own_team, own_rule)) = own else { return true };
         let (their_team, their_rule) = self.player_team_rule(name);
         team_allows(own_rule, own_team, their_rule, their_team)
@@ -1662,7 +1668,7 @@ impl Server {
 
     /// Collects in `contacts` (empty on entry) the mobs and the player that `m` touches, then
     /// applies the crowding damage and the pushes, the other players of its world (local
-    /// network) and minecarts included.
+    /// network), the minecarts and the mannequins included.
     fn push_touched_entities<Contacts>(&mut self, m: &mut Mob, contacts: &mut Contacts)
     where
         Contacts: Extend<PushContact> + std::ops::Deref<Target = [PushContact]>,
@@ -1684,7 +1690,8 @@ impl Server {
         }
         let (others, others_riding) = self.other_players_pushed(m, &bb, team);
         riders += others_riding;
-        let touched = contacts.len() + others.len() + carts.len();
+        let mannequins = self.mannequins_pushed_in(&bb, team, None);
+        let touched = contacts.len() + others.len() + carts.len() + mannequins.len();
         if touched > 0 {
             self.cramming_hurt(m, touched as i32, riders);
             for &(entity, recorded_slot) in contacts.iter() {
@@ -1699,6 +1706,7 @@ impl Server {
             }
             self.push_against_other_players(m, &others);
             self.push_carts(m, &carts);
+            self.push_mannequins(m, &mannequins);
         }
         carts.clear();
         self.mobs.push_slots = carts;
@@ -1788,7 +1796,7 @@ impl Server {
     /// Minecarts touched, appended to `carts` (slots of the minecart list): always pushable, the
     /// one the mob rides included (only the minecart's own push skips its passenger); counted for
     /// the cramming like the game.
-    fn carts_touching(&self, bb: &rc_physics::Aabb, team: PushTeamFilter, carts: &mut Vec<usize>) {
+    pub(crate) fn carts_touching(&self, bb: &rc_physics::Aabb, team: PushTeamFilter, carts: &mut Vec<usize>) {
         for (i, c) in self.carts.list.iter().enumerate() {
             if let Some(c) = c
                 && !c.removed
@@ -1879,15 +1887,16 @@ impl Server {
         self.mobs.list.put(slot, other);
     }
 
-    /// `m` touches the player: the player's push on the server side has no visible effect (the
-    /// client pushes itself); the mob, on the other hand, is pushed.
+    /// `m` touches the player: each moves aside, the player in the velocity the server keeps for it
+    /// (its client pushes itself).
     fn push_against_player(&mut self, m: &mut Mob) {
-        if let Some((xa, za)) = Self::entity_push_amount(self.pos, m.pos())
-            && self.mob_pushable(m)
-        {
-            m.vel[0] += xa;
-            m.vel[2] += za;
-            m.needs_sync = true;
+        if let Some((xa, za)) = Self::entity_push_amount(self.pos, m.pos()) {
+            self.player_pushed_apart(-xa, -za);
+            if self.mob_pushable(m) {
+                m.vel[0] += xa;
+                m.vel[2] += za;
+                m.needs_sync = true;
+            }
         }
         if m.kind == Kind::SulfurCube && !m.cube.contacts.is_empty() {
             self.sulfur_contact_damage(m);
@@ -1955,6 +1964,29 @@ impl Server {
         }
     }
 
+    /// Mutual push of `m` and each mannequin of `mannequins` (registry entries).
+    fn push_mannequins(&mut self, m: &mut Mob, mannequins: &[usize]) {
+        for &i in mannequins {
+            let (at, id) = self.mannequin_place(i);
+            if m.kind == Kind::Warden {
+                // Touch cooldown and disturbance; a mannequin is never a target here (no anger).
+                super::recent::warden::on_push_at(self, m, None, Some(at));
+            }
+            if !super::illagers::no_physics(m)
+                && let Some((xa, za)) = self.mannequin_pushed_by(i, m.pos())
+                && m.mount.passengers.is_empty()
+                && self.mob_pushable(m)
+            {
+                m.vel[0] += xa;
+                m.vel[2] += za;
+                m.needs_sync = true;
+            }
+            if m.kind == Kind::SulfurCube && !m.cube.contacts.is_empty() {
+                self.sulfur_contact_mannequin(m, id);
+            }
+        }
+    }
+
     /// Mutual push of two mobs: `e` is the other, `src` the one who pushes.
     fn push_pair(e: &mut Mob, src: &mut Mob, e_pushable: bool, src_pushable: bool) {
         let Some((xa, za)) = Self::entity_push_amount(e.pos(), src.pos()) else { return };
@@ -1970,7 +2002,7 @@ impl Server {
         }
     }
 
-    /// The player pushes the mobs they touch (in the AI step on the server side).
+    /// The player pushes the mobs and the mannequins they touch (in the AI step on the server side).
     pub(crate) fn player_pushes_mobs(&mut self) {
         if self.game_mode == 3 || self.life.vit.dead {
             return;
@@ -1993,17 +2025,24 @@ impl Server {
         }
         for i in touched.drain(..) {
             let Some(mut o) = self.mobs.list.take(i) else { continue };
-            if let Some((xa, za)) = Self::entity_push_amount(o.pos(), ppos)
-                && self.mob_pushable(&o)
-                && o.sleeping_in().is_none()
+            if o.sleeping_in().is_none()
+                && let Some((xa, za)) = Self::entity_push_amount(o.pos(), ppos)
             {
-                o.vel[0] -= xa;
-                o.vel[2] -= za;
-                o.needs_sync = true;
+                self.player_pushed_apart(xa, za);
+                if self.mob_pushable(&o) {
+                    o.vel[0] -= xa;
+                    o.vel[2] -= za;
+                    o.needs_sync = true;
+                }
             }
             self.mobs.list.put(i, o);
         }
         self.mobs.push_slots = touched;
+        for i in self.mannequins_pushed_in(&pb, team, None) {
+            if let Some((xa, za)) = self.mannequin_pushed_by(i, ppos) {
+                self.player_pushed_apart(xa, za);
+            }
+        }
     }
 
     /// The installed player's pose ([`PoseRoom::last`]), the one its boxes and its eyes follow. On
