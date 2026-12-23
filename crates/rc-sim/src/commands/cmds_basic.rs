@@ -1670,6 +1670,7 @@ pub fn rule_default(key: &str) -> &'static str {
         "max_command_sequence_length" => "65536",
         "max_command_forks" => "65536",
         "max_block_modifications" => "32768",
+        "max_minecart_speed" => "8",
         "max_snow_accumulation_height" => "1",
         "players_nether_portal_creative_delay" => "0",
         "players_nether_portal_default_delay" => "80",

@@ -594,6 +594,7 @@ impl Server {
         {
             c.pos = pos;
             c.old_pos = pos;
+            c.improved.placed_elsewhere();
             if let Some([y, p]) = rot {
                 c.yaw = y;
                 c.pitch = p;

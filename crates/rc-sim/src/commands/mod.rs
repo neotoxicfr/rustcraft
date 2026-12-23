@@ -91,7 +91,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rc_client::{ChatTag, Event};
 use rc_commands::tree::{NodeId, Tree};
 use rc_proto::nbt::Nbt;
-use rc_proto::varint::read_varint;
+use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Reader, read_str};
 use rc_proto_v777::commands::{Commands, Kind};
 use rc_text::Component;
@@ -392,12 +392,39 @@ fn load_markers(jar: &crate::registries::Jar) -> Vec<Marker> {
     out
 }
 
+#[cfg(test)]
 pub(crate) fn load_levels(path: &std::path::Path) -> Vec<Level> {
-    load_levels_with(path, packet_kept_as_bytes())
+    load_levels_with(path, packet_kept_as_bytes(), true)
 }
 
-/// [`load_levels`] with the way the packets are kept chosen by the caller.
-pub(crate) fn load_levels_with(path: &std::path::Path, keep_bytes_only: bool) -> Vec<Level> {
+/// Takes the speed rule of the improved minecarts out of `/gamerule` in `tree`, read from `body`, and
+/// returns the packet that says so: only the list of rules changes, the nodes stay out of reach.
+fn without_cart_speed(tree: &mut Commands, body: &[u8]) -> Option<Vec<u8>> {
+    let list = |ids: &[u32]| {
+        let mut w = Vec::new();
+        write_varint(&mut w, ids.len() as i32);
+        ids.iter().for_each(|&i| write_varint(&mut w, i as i32));
+        w
+    };
+    let speed: Vec<u32> = (0u32..)
+        .zip(&tree.nodes)
+        .filter(|(_, n)| n.name.trim_start_matches("minecraft:") == "max_minecart_speed")
+        .map(|(i, _)| i)
+        .collect();
+    let rules = &mut tree.nodes.iter_mut().find(|n| n.children.iter().any(|c| speed.contains(c)))?.children;
+    let old = list(rules);
+    rules.retain(|c| !speed.contains(c));
+    let at = body.windows(old.len()).position(|w| w == old);
+    if at.is_none() {
+        eprintln!("singleplayer: the clients keep the speed rule of the improved minecarts in /gamerule");
+    }
+    let at = at?;
+    Some([&body[..at], &list(rules), &body[at + old.len()..]].concat())
+}
+
+/// Command tree of each level, read from the file at `path`: the way the packets are kept, and whether the
+/// world has the speed rule of the improved minecarts, chosen by the caller.
+pub(crate) fn load_levels_with(path: &std::path::Path, keep_bytes_only: bool, cart_speed: bool) -> Vec<Level> {
     let Ok(bytes) = std::fs::read(path) else {
         eprintln!("singleplayer: command tree missing ({}): redo the data preparation", path.display());
         return Vec::new();
@@ -410,7 +437,10 @@ pub(crate) fn load_levels_with(path: &std::path::Path, keep_bytes_only: bool) ->
         let Some(body) = bytes.get(i..i + n) else { break };
         i += n;
         match rc_proto_v777::commands::read_commands(&mut Reader::new(body)) {
-            Ok(c) => out.push(Level::new(c, body, keep_bytes_only)),
+            Ok(mut c) => {
+                let cut = if cart_speed { None } else { without_cart_speed(&mut c, body) };
+                out.push(Level::new(c, cut.as_deref().unwrap_or(body), keep_bytes_only));
+            }
             Err(e) => {
                 eprintln!("singleplayer: command tree unreadable: {e}");
                 return Vec::new();
@@ -517,6 +547,7 @@ impl Cmds {
         dim_dir: &std::path::Path,
         player: &str,
         allow_commands: bool,
+        cart_speed: bool,
     ) -> Cmds {
         let mut d = rc_commands::Data::from_shared_version(data);
         for (name, entries) in &regs.synced {
@@ -546,7 +577,7 @@ impl Cmds {
             .unwrap_or_default();
         let op = if allow_commands { 4 } else { 0 };
         d.op_level = i32::from(op);
-        let levels = load_levels(&rc_data::commands_path(&data.version));
+        let levels = load_levels_with(&rc_data::commands_path(&data.version), packet_kept_as_bytes(), cart_speed);
         exec::apply_pack_tags(jar, &mut d, &jar_tags);
         let paths = paths::CommandPaths::from_switches();
         let (functions, function_tags) = exec::load_functions(jar, &levels, &d, &paths);

@@ -64,6 +64,8 @@ mod tests_waypoints;
 #[cfg(test)]
 mod tests_ecarts_m23; // frames read with their chunk as a guest arrives
 #[cfg(test)]
+mod tests_ecarts_m26; // steps of the improved minecarts
+#[cfg(test)]
 mod tests_ecarts_m27; // vehicles pushed and boarded by a guest
 #[cfg(test)]
 mod tests_ecarts_m28; // a guest's tamed animals
@@ -400,10 +402,11 @@ fn world_key(c: &rc_text::Component) -> bool {
 }
 
 /// Body of the `commands` packet of permission level `op`, as the extractor wrote it: the bytes the
-/// level keeps (`RUSTCRAFT_OPT_CMDPACKETBYTES`), or else a copy read from the file.
+/// level keeps (`RUSTCRAFT_OPT_CMDPACKETBYTES`, or a world without the speed rule of the improved
+/// minecarts: the file has it), or else a copy read from the file.
 pub(crate) fn commands_body(sv: &Server, op: u8) -> Option<Arc<[u8]>> {
     let level = usize::from(op.min(4));
-    if crate::commands::packet_kept_as_bytes() {
+    if crate::commands::packet_kept_as_bytes() || !sv.minecart_improvements {
         return sv.cmd.levels.get(level).map(|l| Arc::clone(l.packet_bytes()));
     }
     if let Some(l) = &sv.lan {

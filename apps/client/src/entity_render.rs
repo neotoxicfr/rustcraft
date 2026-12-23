@@ -95,6 +95,8 @@ mod tests_block_entity_cracks;
 mod tests_ecarts_m33;
 pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick, widened_cull_box};
 pub(crate) use objects::{DisplaySub, ObjectsFrame, TerrainLook, TextDraw};
+#[cfg(test)]
+pub(crate) use objects::improved_minecart_pose;
 use transparency::EntityOit;
 
 /// Client tick specific to the families (free state `Entity::extra`).
@@ -4511,10 +4513,12 @@ impl EntityRenderer {
             }
             // Crouching avatar: model (and flames) lowered by 2/16 × scale; the shadow and the
             // light probes (`p`) keep the real position.
+            let on_way = self.objects.on_way.get(&e.id).copied();
+            let [x, y, z] = on_way.unwrap_or_default();
             let rel = [
-                (p[0] - f64::from(origin[0])) as f32,
-                (p[1] + crouch_offset(e)) as f32,
-                (p[2] - f64::from(origin[1])) as f32,
+                (p[0] + x - f64::from(origin[0])) as f32,
+                (p[1] + y + crouch_offset(e)) as f32,
+                (p[2] + z - f64::from(origin[1])) as f32,
             ];
             // Wide visibility box (collision box inflated by 0.5 in the game); large mobs separate.
             let (hw, hh) = if use_kind_table {
@@ -4563,7 +4567,16 @@ impl EntityRenderer {
             // (layers, armor and held items remain), the frame by its own render; the other
             // entities ignore the flag.
             if e.flags() & 0x20 == 0 {
+                let first = self.shadow_verts.len();
                 self.push_shadow(e, pt, origin, cam, world_q);
+                // On the way of an improved minecart, the shadow of everything but an avatar follows.
+                if on_way.is_some() && !matches!(e.kind.as_str(), "player" | "mannequin") {
+                    let [x, y, z] = [x, y, z].map(|v| v as f32);
+                    for tile in &mut self.shadow_verts[first..] {
+                        tile.pos = [tile.pos[0] + x, tile.pos[1] + y, tile.pos[2] + z];
+                        tile.center = [tile.center[0] + x, tile.center[1] + z];
+                    }
+                }
             }
             self.push_flame(e, use_kind_table.then_some(ki), rel, p, light);
             if let Some(&rgb) = self.glow.get(&e.uuid) {

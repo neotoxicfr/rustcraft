@@ -20,11 +20,11 @@ const RANGE: i32 = 8;
 pub struct CTrack {
     /// Clients holding it.
     pub(crate) observers: Observers,
-    base: [f64; 3],
-    last_yaw: i8,
-    last_pitch: i8,
-    last_vel: [f64; 3],
-    tick: i32,
+    pub(super) base: [f64; 3],
+    pub(super) last_yaw: i8,
+    pub(super) last_pitch: i8,
+    pub(super) last_vel: [f64; 3],
+    pub(super) tick: i32,
     teleport_delay: i32,
     was_on_ground: bool,
     /// Passengers at the last send (network identifiers).
@@ -33,7 +33,7 @@ pub struct CTrack {
     pub sync_velocity: bool,
 }
 
-fn unpack(b: i8) -> f32 {
+pub(super) fn unpack(b: i8) -> f32 {
     f32::from(b) * 360.0 / 256.0
 }
 
@@ -172,6 +172,9 @@ impl Server {
         self.cart_update_observers(c);
         if !c.track.observers.any() {
             c.discard_changes();
+            if c.track.tick % INTERVAL == 0 {
+                c.improved.steps.clear();
+            }
             c.track.tick += 1;
             c.track.sync_velocity = false;
             return;
@@ -193,6 +196,12 @@ impl Server {
             let pitch = pack_degrees(c.pitch);
             let rot = (i32::from(yaw) - i32::from(c.track.last_yaw)).abs() >= 1
                 || (i32::from(pitch) - i32::from(c.track.last_pitch)).abs() >= 1;
+            if self.cart_improved(c) {
+                self.improved_send_steps(c, yaw, pitch, rot);
+                c.needs_sync = false;
+                self.cart_end_sends(c);
+                return;
+            }
             c.track.teleport_delay += 1;
             let d = [c.pos[0] - c.track.base[0], c.pos[1] - c.track.base[1], c.pos[2] - c.track.base[2]];
             let changed = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= f64::from(7.629_394_5e-6f32);
@@ -267,6 +276,11 @@ impl Server {
             }
             c.needs_sync = false;
         }
+        self.cart_end_sends(c);
+    }
+
+    /// End of a tick of sends: the velocity asked for apart.
+    fn cart_end_sends(&self, c: &mut Cart) {
         c.track.tick += 1;
         if c.track.sync_velocity {
             c.track.sync_velocity = false;

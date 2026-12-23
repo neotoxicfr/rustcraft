@@ -316,6 +316,11 @@ fn by_distance(mut list: Vec<PickedTag<'_>>) -> Vec<PickedTag<'_>> {
     list
 }
 
+/// The name of an improved minecart, or of what rides it, goes along its way with it.
+fn drawn_on_way(ents: &entities::Entities, e: &entities::Entity, pt: f32) -> glam::Vec3 {
+    ents.way_offset(e, pt).map_or(glam::Vec3::ZERO, |o| glam::DVec3::from(o).as_vec3())
+}
+
 /// Tag of entity `id` if it shows this frame.
 fn pick_tag<'a>(id: i32, e: &'a entities::Entity, rules: &TagRules<'_>, f: &TagFrame<'_>) -> Option<PickedTag<'a>> {
     let picked = f.target == Some(id);
@@ -373,7 +378,7 @@ fn push_tags(
             (p[0] - f64::from(origin[0])) as f32,
             (p[1] + f64::from(d.tag) + 0.5 + entity_render::crouch_offset(e)) as f32,
             (p[2] - f64::from(origin[1])) as f32,
-        );
+        ) + drawn_on_way(rules.ents, e, f.pt);
         // "deadmau5" player (ears): the two lines raised by 10 px of the text.
         if profile == Some("deadmau5") {
             anchor.y += EARS_TAG_RAISE;

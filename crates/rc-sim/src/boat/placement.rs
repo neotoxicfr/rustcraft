@@ -56,6 +56,7 @@ impl Server {
         if let Some(yaw) = yaw {
             (c.yaw, c.yaw_o) = (yaw, yaw);
         }
+        self.improved_cart_placed(&mut c);
         self.cart_add(c);
     }
 

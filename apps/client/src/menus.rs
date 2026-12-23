@@ -190,6 +190,9 @@ const HOLD_TOGGLE: &[(&str, &str)] = &[("false", "options.key.hold"), ("true", "
 const HIGH_CONTRAST: &str = "highContrast";
 const HIGH_CONTRAST_LABEL: &str = "options.accessibility.high_contrast";
 
+/// The view of a rider turns with its minecart: inactive outside a world with the improved minecarts.
+const ROTATE_WITH_MINECART: Opt = Opt::Bool("rotateWithMinecart", "options.rotateWithMinecart");
+
 fn pairs(opts: &[Opt]) -> Vec<Row> {
     opts.chunks(2).map(|c| Row::Pair(c[0], c.get(1).copied())).collect()
 }
@@ -410,7 +413,7 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
                 Slider("panoramaScrollSpeed", "options.accessibility.panorama_speed"),
                 Bool("hideSplashTexts", "options.hideSplashTexts"),
                 Bool("narratorHotkey", "options.accessibility.narrator_hotkey"),
-                Off("options.rotateWithMinecart"),
+                ROTATE_WITH_MINECART,
                 Bool("highContrastBlockOutline", "options.accessibility.high_contrast_block_outline"),
             ]));
             r
@@ -890,6 +893,8 @@ pub struct Menus {
     pub roll: Option<crate::credits_roll::CreditsRoll>,
     /// The built-in high contrast pack is available (the "High Contrast" switch is active).
     pub high_contrast_pack: bool,
+    /// The world joined last has the improved minecarts experiment.
+    pub improved_minecarts: bool,
 }
 
 impl Menus {
@@ -1069,6 +1074,11 @@ impl Menus {
         build(s, gui, o, langs, world, search.as_deref().unwrap_or(""));
         if !self.high_contrast_pack {
             disable_high_contrast(s, gui);
+        }
+        if (self.outside || !self.improved_minecarts)
+            && let Some(w) = option_widget(s, &ROTATE_WITH_MINECART)
+        {
+            w.active = false;
         }
         if let Some(l) = &mut s.panel.list {
             l.inworld = !self.outside;
@@ -1710,10 +1720,15 @@ fn opt_widget(gui: &Gui, o: &Options, opt: &Opt, id: u32, x: i32, y: i32, w: i32
     wd
 }
 
+/// Widget of option `opt` on the screen, if it shows it.
+fn option_widget<'s>(s: &'s mut Screen, opt: &Opt) -> Option<&'s mut Widget> {
+    let i = s.opts.iter().position(|o| o == opt)?;
+    s.panel.get_mut(OPT_BASE + i as u32)
+}
+
 /// "High Contrast" switch without its pack: inactive, with the error tooltip instead of its own.
 fn disable_high_contrast(s: &mut Screen, gui: &Gui) {
-    let Some(i) = s.opts.iter().position(|o| *o == Opt::Bool(HIGH_CONTRAST, HIGH_CONTRAST_LABEL)) else { return };
-    if let Some(w) = s.panel.get_mut(OPT_BASE + i as u32) {
+    if let Some(w) = option_widget(s, &Opt::Bool(HIGH_CONTRAST, HIGH_CONTRAST_LABEL)) {
         w.active = false;
         w.set_tooltip(gui, &tr(&gui.lang, &format!("{HIGH_CONTRAST_LABEL}.error.tooltip"), &[]));
     }
@@ -2244,6 +2259,19 @@ mod tests {
         cycle(&mut o, &Opt::Bool(HIGH_CONTRAST, HIGH_CONTRAST_LABEL), 1, 3);
         assert!(o.b(HIGH_CONTRAST));
         assert_ne!(o.s("graphicsPreset"), "custom");
+    }
+
+    /// "Rotate with Minecart" switches its option (off by default) instead of being a dead button.
+    #[test]
+    fn rotate_with_minecart_is_a_switch() {
+        let mut o = Options::default();
+        let found = rows(Id::Accessibility, &o).into_iter().any(|r| match r {
+            Row::Pair(a, b) => [Some(a), b].contains(&Some(ROTATE_WITH_MINECART)),
+            _ => false,
+        });
+        assert!(found && !o.b("rotateWithMinecart"));
+        cycle(&mut o, &ROTATE_WITH_MINECART, 1, 3);
+        assert!(o.b("rotateWithMinecart"));
     }
 
     fn lang(code: &str) -> Language {

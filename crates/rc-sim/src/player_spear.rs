@@ -376,7 +376,7 @@ impl Server {
     /// Movement known to the server of a minecart or a boat: that of the player piloting the
     /// boat, otherwise its own.
     pub(crate) fn known_movement_of_cart(&self, c: &crate::minecart::Cart) -> [f64; 3] {
-        self.pilot_of_cart(c).unwrap_or_else(|| c.known_movement())
+        self.pilot_of_cart(c).unwrap_or_else(|| c.known_movement(self.minecart_improvements))
     }
 
     /// Movement received from the player piloting the boat `c` (`None`: nobody does).

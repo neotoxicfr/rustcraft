@@ -694,7 +694,7 @@ pub(crate) fn fluid_index(names: &[&str], name: &str) -> Option<u32> {
 }
 
 impl Server {
-    fn rule_int(&self, name: &str, default: i64) -> i64 {
+    pub(crate) fn rule_int(&self, name: &str, default: i64) -> i64 {
         self.rules.get(name).and_then(Nbt::as_i64).unwrap_or(default)
     }
 
