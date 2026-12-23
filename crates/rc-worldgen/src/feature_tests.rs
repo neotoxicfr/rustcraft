@@ -302,3 +302,289 @@ fn chest_reorientation_stops_at_the_second_opaque_neighbour() {
     assert_eq!(turned([stone, stone, 0, chest]), state(b, "chest[facing=south]"));
     assert_eq!(turned([stone, chest, stone, 0]), chest);
 }
+
+/// Loads the feature `fields` as a command writes it: numbers with their tag type.
+fn load_command(w: &WorldData, fields: &[(&str, Nbt)]) -> Result<Feature, Error> {
+    let value = Nbt::Compound(fields.iter().map(|(k, v)| ((*k).into(), v.clone())).collect());
+    let json = crate::json::from_command(&value).expect("value of a command");
+    crate::decor::check_feature(&w.decor, &w.blocks, &json)?;
+    let (mut reg, biome_index) = (Registry::default(), Default::default());
+    let (b, data) = (&w.blocks, &w.decor);
+    let mut c = ParseCtx { b, data, biome_index: &biome_index, providers: Default::default(), resolving: Vec::new() };
+    let id = reg.feature_ref(&json, &mut c)?;
+    Ok(reg.features[id.0 as usize].clone())
+}
+
+/// Written in a command, any number does for a boolean and a byte for an integer. In a file of a
+/// pack only `true` and `false` are booleans. Before: `1b` was turned into `true`, then the field
+/// was silently left at its default.
+#[test]
+fn numbers_of_a_command_are_booleans_and_integers() {
+    let Some(w) = world_data() else { return };
+    let text = |s: &str| Nbt::String(s.into());
+    let values = [
+        (Nbt::Int(1), true),
+        (Nbt::Byte(1), true),
+        (Nbt::Double(1.5), true),
+        (Nbt::Double(0.5), true),
+        (Nbt::Int(256), true),
+        (Nbt::Long(1 << 32), true),
+        (Nbt::Byte(0), false),
+        (Nbt::Double(0.0), false),
+    ];
+    for (value, expected) in values {
+        let read = load_command(w, &[("type", text("minecraft:end_podium")), ("active", value.clone())]);
+        assert!(matches!(read, Ok(Feature::EndPodium { active }) if active == expected), "{value:?}: {read:?}");
+    }
+    let growth = [
+        ("type", text("minecraft:multiface_growth")),
+        ("block", text("minecraft:glow_lichen")),
+        ("search_range", Nbt::Byte(1)),
+        ("can_place_on_floor", Nbt::Int(1)),
+        ("can_be_placed_on", text("minecraft:stone")),
+    ];
+    let Feature::Multiface(m) = load_command(w, &growth).expect("growth") else { panic!("not a growth") };
+    assert!(m.search_range == 1 && m.floor && !m.ceiling);
+    // Present, a value of another kind is an error, never the default.
+    let wrong = [("type", text("minecraft:end_podium")), ("active", text("yes"))];
+    assert!(load_command(w, &wrong).is_err());
+    assert!(load(w, r#"{"type": "minecraft:end_podium", "active": 1}"#).is_err(), "in a file");
+}
+
+/// The three providers with a noise, written in a command: the seed is a number of any type.
+/// Before: `dual_noise` refused every one of them for its seed.
+#[test]
+fn noise_providers_of_a_command_read_their_seed() {
+    let Some(w) = world_data() else { return };
+    let text = |s: &str| Nbt::String(s.into());
+    let compound = |f: &[(&str, Nbt)]| Nbt::Compound(f.iter().map(|(k, v)| ((*k).into(), v.clone())).collect());
+    let stone = || Nbt::List(vec![compound(&[("id", text("minecraft:stone"))])]);
+    let noise = || compound(&[("base_octave", Nbt::Int(0)), ("base_amplitude", Nbt::Double(1.0))]);
+    let kinds = [
+        ("minecraft:noise", vec![("states", stone())]),
+        (
+            "minecraft:noise_threshold",
+            vec![
+                ("threshold", Nbt::Double(0.0)),
+                ("high_chance", Nbt::Double(0.5)),
+                ("default_state", compound(&[("id", text("minecraft:stone"))])),
+                ("low_states", stone()),
+                ("high_states", stone()),
+            ],
+        ),
+        (
+            "minecraft:dual_noise",
+            vec![
+                ("states", stone()),
+                ("variety", Nbt::IntArray(vec![1, 3])),
+                ("slow_noise", noise()),
+                ("slow_scale", Nbt::Double(1.0)),
+            ],
+        ),
+    ];
+    for (kind, own) in kinds {
+        for seed in [Nbt::Int(2345), Nbt::Long(2345), Nbt::Long(1 << 40)] {
+            let mut fields =
+                vec![("type", text(kind)), ("seed", seed.clone()), ("noise", noise()), ("scale", Nbt::Double(0.05))];
+            fields.extend(own.iter().cloned());
+            let feature = [("type", text("minecraft:simple_block")), ("to_place", compound(&fields))];
+            let read = load_command(w, &feature);
+            assert!(read.is_ok(), "{kind} {seed:?}: {:?}", read.err());
+        }
+    }
+}
+
+/// The fluid of a spring: a source whatever its properties, a flowing one of the level its
+/// properties give, 1 and falling by default. Before: always a source.
+#[test]
+fn a_spring_places_the_fluid_state_written() {
+    let Some(w) = world_data() else { return };
+    let cases = [
+        (r#""minecraft:water", "properties": {"falling": "true"}"#, "water[level=0]"),
+        (r#""minecraft:flowing_water""#, "water[level=15]"),
+        (r#""minecraft:flowing_water", "properties": {"falling": "false"}"#, "water[level=7]"),
+        (r#""minecraft:flowing_water", "properties": {"falling": "false", "level": "8"}"#, "water[level=0]"),
+        (r#""flowing_lava", "properties": {"falling": "true", "level": "6"}"#, "lava[level=10]"),
+        (r#""flowing_lava", "properties": {"falling": "no", "level": "9"}"#, "lava[level=15]"),
+    ];
+    for (fluid, expected) in cases {
+        let json =
+            format!(r#"{{"type": "minecraft:spring_feature", "state": {{"id": {fluid}}}, "valid_blocks": "minecraft:stone"}}"#);
+        let Ok(Feature::Spring(s)) = load(w, &json) else { panic!("{json}") };
+        assert_eq!(s.state, state(&w.blocks, expected), "{fluid}");
+    }
+}
+
+/// What the game refuses when it reads a definition: a required field left out, a value out of its
+/// bounds, a block or a list that cannot do. Before: replaced by a default, or kept as it was.
+#[test]
+fn incomplete_or_out_of_bounds_definitions_are_refused() {
+    let Some(w) = world_data() else { return };
+    let stone = r#"{"id": "minecraft:stone"}"#;
+    let air = r#"{"type": "minecraft:matching_blocks", "blocks": "minecraft:air"}"#;
+    let ore = |rest: &str| format!(r#"{{"type": "minecraft:ore", "targets": []{rest}}}"#);
+    let column = |rest: &str| {
+        format!(r#"{{"type": "minecraft:block_column", "allowed_placement": {air}, "layers": []{rest}}}"#)
+    };
+    let choice = |weight: &str| {
+        let provider = format!(r#"{{"type": "minecraft:weighted", "entries": [{{"data": {stone}, "weight": {weight}}}]}}"#);
+        format!(r#"{{"type": "minecraft:simple_block", "to_place": {provider}}}"#)
+    };
+    let cases = [
+        (r#"{"type": "minecraft:end_gateway", "exact": false}"#.to_owned(), true),
+        (r#"{"type": "minecraft:end_gateway"}"#.to_owned(), false),
+        (column(r#", "direction": "up", "prioritize_tip": true"#), true),
+        (column(r#", "direction": "up""#), false),
+        (column(r#", "prioritize_tip": true"#), false),
+        (ore(r#", "size": 64, "discard_chance_on_air_exposure": 0.0"#), true),
+        (ore(r#", "size": 65, "discard_chance_on_air_exposure": 0.0"#), false),
+        (ore(r#", "size": 64, "discard_chance_on_air_exposure": 1.5"#), false),
+        (ore(r#", "size": 64"#), false),
+        (choice("1"), true),
+        (choice("0"), false),
+        (choice("-1"), false),
+        (r#"{"type": "minecraft:end_spike"}"#.to_owned(), false),
+        (r#"{"type": "minecraft:nope"}"#.to_owned(), false),
+    ];
+    for (json, accepted) in cases {
+        let read = crate::decor::check_feature(&w.decor, &w.blocks, &crate::json::parse(&json).expect("json"));
+        assert_eq!(read.is_ok(), accepted, "{json}: {read:?}");
+    }
+}
+
+/// The processors of an inline template feature, each with what it needs, and every list of the
+/// game. Before: a rule or a processor that did not read was left out.
+#[test]
+fn processors_are_read_whole() {
+    let Some(w) = world_data() else { return };
+    let read = |processors: &str| {
+        let templates = r#"[{"data": {"id": "minecraft:fossil/skull_1"}, "weight": 1}]"#;
+        let json = format!(r#"{{"type": "minecraft:template", "templates": {templates}, "processors": {processors}}}"#);
+        crate::decor::check_feature(&w.decor, &w.blocks, &crate::json::parse(&json).expect("json"))
+    };
+    let rule = |output: &str| {
+        let always = r#"{"predicate_type": "minecraft:always_true"}"#;
+        format!(
+            r#"[{{"processor_type": "minecraft:rule", "rules": [{{"input_predicate": {always},
+                "location_predicate": {always}{output}}}]}}]"#
+        )
+    };
+    let cases = [
+        ("[]".to_owned(), true),
+        (rule(r#", "output_state": {"id": "minecraft:stone"}"#), true),
+        (rule(""), false),
+        (r#"[{"processor_type": "minecraft:block_rot", "integrity": 0.5}]"#.to_owned(), true),
+        (r#"[{"processor_type": "minecraft:block_rot"}]"#.to_owned(), false),
+        (r#"[{"processor_type": "minecraft:protected_blocks", "value": "minecraft:stone"}]"#.to_owned(), true),
+        (r#"[{"processor_type": "minecraft:protected_blocks"}]"#.to_owned(), false),
+        (r#"[{"processor_type": "minecraft:nope"}]"#.to_owned(), false),
+        (r#""minecraft:nope""#.to_owned(), false),
+    ];
+    for (processors, accepted) in cases {
+        let read = read(&processors);
+        assert_eq!(read.is_ok(), accepted, "{processors}: {read:?}");
+    }
+    for id in w.decor.ids("processor_list") {
+        let list = String::from_utf8_lossy(w.decor.raw("processor_list", &id).expect("list"));
+        read(&list).unwrap_or_else(|e| panic!("{id}: {e}"));
+    }
+}
+
+/// The two optional parts of a rule fall back when they do not read: any position, block entity
+/// left alone. Before: a linear condition with a wrong field kept its kind with zeros, and a
+/// change named without its namespace was ignored.
+#[test]
+fn optional_parts_of_a_rule_fall_back_to_their_default() {
+    use crate::structure_place::{BeMod, PRule, PosPred, Proc, ProcLists};
+    let Some(w) = world_data() else { return };
+    let lists = ProcLists::new(&w.decor);
+    let rule = |rest: &str| -> Option<PRule> {
+        let always = r#"{"predicate_type": "always_true"}"#;
+        let json = format!(
+            r#"[{{"processor_type": "rule", "rules": [{{"input_predicate": {always}, "location_predicate": {always},
+                "output_state": {{"id": "minecraft:stone"}}, {rest}}}]}}]"#
+        );
+        match lists.get(&crate::json::parse(&json).expect("json"), &w.blocks).first() {
+            Some(Proc::Rules(rules)) => rules.first().cloned(),
+            _ => None,
+        }
+    };
+    let position = |kind: &str, fields: &str| {
+        rule(&format!(r#""position_predicate": {{"predicate_type": "{kind}", {fields}}}"#)).map(|r| r.pos)
+    };
+    let good = r#""min_dist": 0, "max_dist": 8, "max_chance": 0.5"#;
+    assert!(matches!(position("linear_pos", good), Some(PosPred::Linear(0.0, 0.5, 0, 8, 3))));
+    assert!(matches!(position("axis_aligned_linear_pos", good), Some(PosPred::Linear(0.0, 0.5, 0, 8, 1))));
+    for wrong in [r#""max_dist": "8""#, r#""max_dist": 8, "min_chance": "a""#, r#""max_dist": 8, "axis": "w""#] {
+        assert!(matches!(position("axis_aligned_linear_pos", wrong), Some(PosPred::Always)), "{wrong}");
+    }
+    assert!(matches!(position("nope", good), Some(PosPred::Always)));
+    // The game fails on an empty range, whatever the default.
+    assert!(position("linear_pos", r#""min_dist": 8, "max_dist": 8"#).is_none());
+
+    let change = |fields: &str| rule(&format!(r#""block_entity_modifier": {{{fields}}}"#)).expect("rule").modifier;
+    for prefix in ["", "minecraft:"] {
+        assert!(matches!(change(&format!(r#""type": "{prefix}clear""#)), BeMod::Clear));
+        let data = change(&format!(r#""type": "{prefix}append_static", "data": {{"a": 1}}"#));
+        assert!(matches!(data, BeMod::Static(Nbt::Compound(f)) if f.len() == 1));
+        let loot = change(&format!(r#""type": "{prefix}append_loot", "loot_table": "{prefix}chests/a""#));
+        assert!(matches!(loot, BeMod::Loot(t) if t == "minecraft:chests/a"));
+    }
+    for wrong in [r#""type": "append_static""#, r#""type": "append_static", "data": 1"#, r#""type": "append_loot""#] {
+        assert!(matches!(change(wrong), BeMod::Pass), "{wrong}");
+    }
+}
+
+/// Every feature of the game reads, and none is of a type left out.
+#[test]
+fn every_feature_of_the_game_is_known() {
+    let Some(w) = world_data() else { return };
+    let ids = w.decor.ids("feature");
+    assert!(ids.len() > 200, "{}", ids.len());
+    for id in ids {
+        crate::decor::check_feature(&w.decor, &w.blocks, &Json::Str(id.clone())).unwrap_or_else(|e| panic!("{id}: {e}"));
+    }
+}
+
+/// The exit portal of the End, closed then open over it. Before: a feature of an unknown type.
+#[test]
+fn end_podium_is_closed_then_open() {
+    let Some(w) = world_data() else { return };
+    let b = &w.blocks;
+    let mut c = chunks(|_| b.default_state(b.k.air));
+    let at = [8, 70, 8];
+    place(w, &mut c, |cx| {
+        assert!(crate::feature_end::end_podium(cx, at, false));
+        let name = |cx: &Ctx, d: [i32; 3]| cx.r.get_p([at[0] + d[0], at[1] + d[1], at[2] + d[2]]);
+        assert_eq!(name(cx, [1, 0, 1]), state(b, "air"));
+        for (d, block) in [([3, 0, 0], "bedrock"), ([0, 3, 0], "bedrock"), ([2, -1, 0], "bedrock"), ([3, -1, 1], "end_stone")] {
+            assert_eq!(name(cx, d), state(b, block), "{d:?}");
+        }
+        assert_eq!(name(cx, [0, 2, -1]), state(b, "wall_torch[facing=north]"));
+        assert_eq!(name(cx, [1, 2, 0]), state(b, "wall_torch[facing=east]"));
+        assert!(crate::feature_end::end_podium(cx, at, true));
+        assert_eq!(name(cx, [1, 0, 1]), state(b, "end_portal"));
+        assert_eq!(name(cx, [0, 0, 0]), state(b, "bedrock"), "the pillar stays");
+    });
+}
+
+/// The bonus chest lands on the surface of the chunk with its loot and four torches. Before:
+/// nothing was placed.
+#[test]
+fn bonus_chest_stands_on_the_surface_with_its_torches() {
+    let Some(w) = world_data() else { return };
+    let b = &w.blocks;
+    let mut c = chunks(|y| b.default_state(if y < 64 { b.k.stone } else { b.k.air }));
+    c.iter_mut().for_each(|c| c.prime_final_heightmaps(b));
+    let at = place(w, &mut c, |cx| {
+        assert!(crate::feature_basic::bonus_chest(cx, &mut DecoRng::xoroshiro(5), [3, 100, 3]));
+        let cells = (0..256).map(|i| [i & 15, 64, i >> 4]);
+        let at = cells.clone().find(|&p| b.is(cx.r.get_p(p), b.k.chest)).expect("chest");
+        for d in Dir::NESW {
+            assert_eq!(cx.r.get_p(crate::decor_region::add(at, d)), state(b, "torch"), "{d:?}");
+        }
+        at
+    });
+    let loot = c.iter().flat_map(|c| &c.be_data).find(|(p, _)| *p == at).expect("contents");
+    assert!(matches!(loot.1, crate::decor_region::BeData::Loot { table: "minecraft:chests/spawn_bonus_chest", .. }));
+}

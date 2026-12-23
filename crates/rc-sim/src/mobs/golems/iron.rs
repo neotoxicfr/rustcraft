@@ -2,8 +2,6 @@
 //! hard by throwing the target into the air, holds out a poppy, repairs with an iron ingot,
 //! cracks according to its HP; spawned by villagers (`summon_for_villager`).
 
-use rc_client::{EntityEvent, Event};
-
 use super::super::mob::{Ent, Mob};
 use super::super::mth::dist2;
 use super::super::species::Kind;
@@ -87,11 +85,7 @@ impl Server {
                 if r {
                     // `0.4 × max(0, 1 − knockback resistance)` (player attribute).
                     let scale = (1.0 - self.player_attribute("minecraft:knockback_resistance")).max(0.0);
-                    let v = self.mobs.player_vel;
-                    let nv = [v[0], v[1] + f64::from(0.4f32) * scale, v[2]];
-                    self.mobs.player_vel = nv;
-                    let velocity = super::super::track::lp_quantize(nv);
-                    let _ = self.send(Event::Entity(EntityEvent::Motion { id: self.player_id, velocity }));
+                    self.player_add_velocity([0.0, f64::from(0.4f32) * scale, 0.0]);
                     self.player_thorns(m, ty); // G5-F02d
                 }
                 r

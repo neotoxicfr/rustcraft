@@ -259,8 +259,11 @@ fn view_shakes_with_the_followed_entity() {
     let mut s = Scene::new();
     let e = s.spawn(1, "zombie", [0.0; 3], 0);
     assert_eq!(shake_through(e, 0.25), Shake::default());
-    (e.hurt_time, e.hurt_dir, e.death_time) = (7, 30.0, 3);
-    assert_eq!(shake_through(e, 0.25), Shake { hurt: Some((6.75, 0.0)), death: Some(3.25), stride: None });
+    (e.hurt_time, e.hurt_dir) = (7, 30.0);
+    // Two ticks after the death.
+    e.death_time = 3;
+    e.meta.insert(9, rc_proto_v777::entity::Meta::Float(0.0));
+    assert_eq!(shake_through(e, 0.25), Shake { hurt: Some((6.75, 0.0)), death: Some(2.25), stride: None });
     let e = s.spawn(2, "player", [0.0; 3], 0);
     (e.bob_o, e.bob) = (0.0, 0.1);
     (e.hurt_time, e.hurt_dir) = (7, 30.0);

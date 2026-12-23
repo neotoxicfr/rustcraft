@@ -46,6 +46,7 @@ pub struct Options {
     pub info: rc_proto_v777::play::ClientInformation,
     /// Client simulation distance (`simulationDistance` setting), at least 2.
     pub sim_distance: i32,
+    pub packs: crate::packs::OpenRules,
 }
 
 /// Integrated server thread, seen from the client.
@@ -243,6 +244,9 @@ pub struct Server {
     pub(crate) world: PathBuf,
     /// World generation settings, read once at opening (`dims.rs`).
     pub(crate) wgs: crate::dims::GenSettings,
+    /// World of every block state (`minecraft:debug` generator): no block of any of its
+    /// dimensions changes.
+    pub(crate) debug_world: bool,
     /// Portal tickets of the world the server works in (swapped with each world).
     pub(crate) portal_tickets: crate::dims::PortalTickets,
     lock: Option<SessionLock>,
@@ -537,7 +541,7 @@ impl Server {
         };
         // World data packs chosen according to level.dat and stacked on the jar; the
         // computed selection is rewritten into level.dat, like the game.
-        let (builtin_packs, packs) = crate::packs::open(&mut jar, &world, level.root.get("Data"));
+        let (builtin_packs, packs) = crate::packs::open(&mut jar, &world, level.root.get("Data"), opts.packs);
         if let Some(d) = nbtio::get_mut(&mut level.root, "Data") {
             crate::packs::write_config(d, &packs);
         }
@@ -605,6 +609,7 @@ impl Server {
             level.allow_commands,
         )); // S5
         cmd.builtin_packs = builtin_packs;
+        cmd.pack_rules = opts.packs;
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
@@ -636,6 +641,7 @@ impl Server {
             pcart: crate::minecart::PlayerCart::default(),
             maps: Box::default(), // S8
             peer,
+            debug_world: wgs.is_debug("minecraft:overworld"),
             wgs,
             portal_tickets: crate::commands::cmds_world::read_portal_tickets(&dim.dir),
             world,
@@ -904,7 +910,7 @@ impl Server {
                 hashed_seed: sha256_seed(self.seed()),
                 game_mode: self.game_mode,
                 previous_game_mode: self.pdata.previous_game_mode,
-                debug: false,
+                debug: self.debug_world,
                 flat,
                 last_death: self.last_death_pos(),
                 portal_cooldown: self.dims.player.cooldown, // S6
@@ -1546,6 +1552,7 @@ impl Server {
         // The previous tick's relight, if it went to the light thread: every light read, write
         // and broadcast of this tick comes after it.
         self.join_light(crate::light_async::Site::Tick);
+        self.run_enchantment_functions(); // of the blows received since the last tick
         // Chunks that arrived between the two ticks.
         self.wake_chunks();
         let blocks_at_tick_end = Self::blocks_sent_at_tick_end();
@@ -1605,6 +1612,9 @@ impl Server {
             self.teleport = self.teleport.map(|(n, p, _)| (n, p, self.tick));
             self.send_teleport();
         }
+        // The players' velocities their hurts asked for, with the entity tracking: before anything
+        // moves this tick, after the players' own tick of the last one.
+        self.send_requested_velocities();
         // Entity walk (`walk.rs`): every entity of the world in the order it joined the
         // world's list, every kind together, the player's world part at its rank (mining, demo,
         // menu broadcast, advancements sent); then the player's health, pushes and pickups.

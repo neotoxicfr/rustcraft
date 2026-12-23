@@ -9,6 +9,8 @@
 
 use super::mob::{Ent, Mob};
 use super::species::Kind;
+use rc_proto::nbt::Nbt;
+
 use crate::effects::{Inst, def};
 use crate::progress::pred::Who;
 use crate::randsrc::Rand;
@@ -102,10 +104,46 @@ pub fn apply_mob_modifiers(m: &mut Mob) {
             }
         }
     }
-    // Maximum health reduced: health follows.
+    // Maximum health reduced: health follows, and so does the absorption reserve.
     let max = m.max_health();
     if m.health > max {
         m.health = max;
+    }
+    if m.x.absorption > 0.0 {
+        set_absorption(m, m.x.absorption);
+    }
+}
+
+/// Maximum absorption of a mob: the attribute kept with it (base and modifiers of a command or of
+/// its save) and its absorption effect.
+fn max_absorption(m: &Mob) -> f32 {
+    const NAME: &str = "minecraft:max_absorption";
+    let kept = m.attrs.extra.iter().find(|a| a.get("id").and_then(Nbt::as_str) == Some(NAME));
+    let base = kept.and_then(|a| a.get("base")).and_then(super::mob::f64_of).unwrap_or(0.0);
+    let effects = m.x.effects.iter().filter_map(|e| Some((e, def(&e.id)?)));
+    let mut mods: Vec<(String, f64, i32)> = effects
+        .flat_map(|(e, d)| d.attrs.iter().map(move |a| (e, a)))
+        .filter(|(_, (attribute, ..))| *attribute == NAME)
+        .map(|(e, (_, id, per, op))| ((*id).to_owned(), per * f64::from(e.amp + 1), *op))
+        .collect();
+    for (id, amount, op) in kept.map(crate::effects::saved_modifiers).unwrap_or_default() {
+        // The effect's own modifier may have been saved with the attribute: counted once.
+        if !mods.iter().any(|(known, ..)| *known == id) {
+            mods.push((id, amount, op));
+        }
+    }
+    crate::effects::attribute_value(base, &mods).clamp(0.0, 2048.0) as f32
+}
+
+/// Writes the absorption reserve of a mob, brought between 0 and its maximum absorption.
+pub(crate) fn set_absorption(m: &mut Mob, amount: f32) {
+    m.x.absorption = amount.clamp(0.0, max_absorption(m));
+}
+
+/// Effect `id` given to a mob (new, renewed or without any change): absorption fills its reserve.
+pub(crate) fn effect_started(m: &mut Mob, id: &str, amp: i32) {
+    if id == "minecraft:absorption" {
+        set_absorption(m, m.x.absorption.max(crate::effects::absorption_amount(amp)));
     }
 }
 
@@ -144,8 +182,13 @@ impl Server {
         if super::end::refuses_effects(m.kind) {
             return false;
         }
-        let Some(now) = add(&mut m.x.effects, e) else { return false };
-        apply_mob_modifiers(m);
+        let (id, amp) = (e.id.clone(), e.amp);
+        let shown = add(&mut m.x.effects, e);
+        if shown.is_some() {
+            apply_mob_modifiers(m);
+        }
+        effect_started(m, &id, amp);
+        let Some(now) = shown else { return false };
         self.mob_effect_data(m);
         self.send_mob_effect_to_riders(m, &now);
         true
@@ -293,6 +336,8 @@ impl Server {
             "minecraft:instant_health" | "minecraft:instant_damage" => {
                 self.mob_instant(m, id == "minecraft:instant_damage", amp, 1.0);
             }
+            // Over as soon as its reserve is used up.
+            "minecraft:absorption" => return m.x.absorption > 0.0,
             _ => {}
         }
         true

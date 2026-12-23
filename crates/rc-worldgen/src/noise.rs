@@ -998,10 +998,13 @@ impl NormalNoise {
         let base_amplitude =
             j.get("base_amplitude").map_or(Some(1.0), Json::as_f64).ok_or_else(|| bad("base_amplitude"))?;
         let normalize = match j.get("normalize") {
-            None | Some(Json::Bool(true)) => Normalize::Enabled,
-            Some(Json::Bool(false)) => Normalize::Disabled,
+            None => Normalize::Enabled,
             Some(Json::Str(s)) if s == "legacy" => Normalize::Legacy,
-            Some(_) => return Err(bad("normalize")),
+            Some(v) => match v.as_bool() {
+                Some(true) => Normalize::Enabled,
+                Some(false) => Normalize::Disabled,
+                None => return Err(bad("normalize")),
+            },
         };
         let modifiers: Vec<f64> = match j.get("amplitude_modifiers") {
             None => Vec::new(),

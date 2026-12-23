@@ -377,7 +377,7 @@ fn effects_changed_sees_the_shooter_or_the_projectile() {
         } else if kind == PKind::ShulkerBullet {
             p.s.proj_hit(&mut pr, Hit::Entity(EntityHit { ent: Target::Living(Ent::Player), loc }));
         } else {
-            p.s.wither_skull_hit_entity(&pr, Ent::Player, None, (0.0, 1.0));
+            p.s.wither_skull_hit_entity(&mut pr, Ent::Player, None, (0.0, 1.0));
         }
     };
     shot(&mut p, PKind::Arrow, potion("poison"), Some(shooter));

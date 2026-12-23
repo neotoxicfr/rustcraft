@@ -393,11 +393,19 @@ mod tests_ecarts_m11; // hardcore death, waking of a sleeper, equip sounds of th
 #[cfg(test)]
 mod tests_ecarts_m13; // items used by creatures: start and end, food and drink, spears
 #[cfg(test)]
+mod tests_ecarts_m12; // combat: allies, critical hits, totems, absorption, credit of a death, pushes
+#[cfg(test)]
+mod tests_ecarts_m12_pack; // combat: the enchantments of a data pack
+#[cfg(test)]
 mod tests_ecarts_m08; // chunks becoming active: marked fluids, saved ticks, forced chunks; clone, schedule
 #[cfg(test)]
 mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisions
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
+#[cfg(test)]
+mod tests_ecarts_m05; // portals taken with everything a vehicle carries, leads of boats and across worlds
+#[cfg(test)]
+mod tests_ecarts_m21; // clone, place, locate poi, structure and test blocks, border precision
 #[cfg(test)]
 mod tests_ecarts_m34; // a tamed animal is in the team of its owner
 #[cfg(test)]

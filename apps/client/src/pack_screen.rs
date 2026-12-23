@@ -1,7 +1,8 @@
-//! "Resource Packs" screen of the options (`docs/specs/resource-packs.md` § 4,
-//! `option-menus.md` § 3.13): available and selected packs of the `resourcepacks` folder,
-//! order, search, confirmation of incompatible packs, watched folder, file drop;
-//! "Done" rewrites `options.txt` and reloads the resources if the list changed.
+//! Pack screen: available and selected packs of a folder, order, search, confirmation of
+//! incompatible packs, watched folder, file drop. Two uses of the same screen, like in the game:
+//! "Resource Packs" of the options (`docs/specs/resource-packs.md` § 4, `option-menus.md` § 3.13),
+//! whose "Done" rewrites `options.txt` and reloads the resources if the list changed, and the data
+//! packs of a new world (`create_world.rs`, `world-screens.md` § 2).
 
 use hashbrown::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ use crate::options::{Options, Val};
 use crate::pack_stack::{self, FolderWatch, PackEntry};
 use crate::server_list::Column;
 use crate::widgets::{self, Event, Kind, Panel, TextField, Widget, chars, tr};
+use crate::world_list::{In as Input, feed};
 
 const SEARCH: u32 = 1;
 const OPEN_FOLDER: u32 = 2;
@@ -83,7 +85,9 @@ pub(crate) struct PackScreen {
     /// Player's choice on opening (bottom to top), to know whether a reload is needed.
     initial: Vec<String>,
     known: HashMap<String, Shown>,
-    panel: Panel,
+    /// Key of the title.
+    title: &'static str,
+    pub panel: Panel,
     size: (i32, i32),
     scroll: [f32; 2],
     /// Scroll bar held by the mouse: its list, last ordinate of the mouse.
@@ -100,6 +104,13 @@ pub(crate) struct PackScreen {
     search_text: String,
     /// The last input was an accepted dropped file: the files of one drop arrive one event each.
     dropping: bool,
+    /// A dropped pack could not be copied (`copy_failure`).
+    copy_failed: bool,
+}
+
+/// Notification of packs that could not be copied, `place` naming where they were to go.
+pub(crate) fn copy_failure(place: String) -> (Component, Component) {
+    (Component::translate("pack.copyFailure", vec![]), Component::text(place))
 }
 
 /// Texts of an entry of width `max`: name cut with "...", description on two lines.
@@ -114,7 +125,7 @@ fn entry_text(
 
 /// Description on two lines at most, like the game: if some remains, the second loses the width
 /// of "..." at its end (measured on itself, not on the allowed width) and ends with "...".
-fn desc_lines(m: &dyn rc_text::Metrics, desc: &[StyledChar], max: f32) -> Vec<Vec<StyledChar>> {
+pub(crate) fn desc_lines(m: &dyn rc_text::Metrics, desc: &[StyledChar], max: f32) -> Vec<Vec<StyledChar>> {
     let mut lines = rc_text::wrap(m, desc, max);
     if lines.len() > 2 {
         lines.truncate(2);
@@ -268,12 +279,21 @@ impl PackScreen {
         matches!(self.confirm, Some(Confirm::Incompatible(..) | Confirm::Drop(..)))
     }
 
-    fn new(stack: &pack_stack::PackStack, watch: FolderWatch, inworld: bool) -> PackScreen {
+    /// Screen on the folder of `watch`, showing the packs as `stack` last read them; the caller
+    /// then reads the folder again (`reread`), like the game: a selected pack keeps the card of the
+    /// reading before.
+    pub(crate) fn new(
+        stack: &pack_stack::PackStack,
+        watch: FolderWatch,
+        title: &'static str,
+        inworld: bool,
+    ) -> PackScreen {
         let mut s = PackScreen {
             available: Vec::new(),
             selected: Vec::new(),
             initial: stack.selected.clone(),
             known: HashMap::new(),
+            title,
             panel: Panel::default(),
             size: (-1, -1),
             scroll: [0.0; 2],
@@ -286,9 +306,43 @@ impl PackScreen {
             inworld,
             search_text: String::new(),
             dropping: false,
+            copy_failed: false,
         };
         s.fill(stack, stack.selected.iter().rev().cloned().collect());
         s
+    }
+
+    /// The packs were read again into `stack`.
+    pub(crate) fn reread(&mut self, stack: &pack_stack::PackStack) {
+        self.fill(stack, self.selected.clone());
+        self.icons.clear();
+    }
+
+    /// The folder is to be read again (called every frame).
+    pub(crate) fn due(&mut self, now: Instant) -> bool {
+        self.watch.due(now)
+    }
+
+    /// The player's choice, from the lowest priority to the highest.
+    pub(crate) fn chosen(&self) -> Vec<String> {
+        self.selected.iter().rev().filter(|id| !id.starts_with("server/")).cloned().collect()
+    }
+
+    /// Packs available, then selected, in the order shown.
+    #[cfg(test)]
+    pub(crate) fn lists(&self) -> [&[String]; 2] {
+        [&self.available, &self.selected]
+    }
+
+    /// Title and gray line of a pack.
+    #[cfg(test)]
+    pub(crate) fn card(&self, id: &str, lang: &rc_text::Lang) -> Option<(String, String)> {
+        self.shown(id).map(|s| (plain(&s.entry.title, lang), plain(&s.desc, lang)))
+    }
+
+    /// Place to name once when a dropped pack could not be copied.
+    pub(crate) fn take_copy_failure(&mut self) -> Option<String> {
+        std::mem::take(&mut self.copy_failed).then(|| self.watch.dir().display().to_string())
     }
 
     /// Lists from the known packs: `selected` (display order) kept if it still exists. Read again, only
@@ -297,18 +351,16 @@ impl PackScreen {
     fn fill(&mut self, stack: &pack_stack::PackStack, selected: Vec<String>) {
         let mut shown = std::mem::take(&mut self.known);
         for p in &stack.known {
-            let builtin = !p.id.starts_with("file/");
-            let desc = if builtin {
-                gray(Component::translate(
+            let desc = gray(match p.source {
+                Some(source) => Component::translate(
                     "pack.nameAndSource",
                     vec![
                         rc_text::Arg::Component(p.description.clone()),
-                        rc_text::Arg::Component(Component::translate("pack.source.builtin", vec![])),
+                        rc_text::Arg::Component(Component::translate(source, vec![])),
                     ],
-                ))
-            } else {
-                gray(p.description.clone())
-            };
+                ),
+                None => p.description.clone(),
+            });
             self.known.insert(p.id.clone(), Shown { entry: p.clone(), fixed: false, desc });
         }
         // Active server packs: at the head, fixed (last arrived on top).
@@ -322,6 +374,8 @@ impl PackScreen {
                 compat: Compat::Compatible,
                 path: path.clone(),
                 required: true,
+                source: None,
+                bottom: false,
             };
             let meta = rc_assets::packs::read_root(path, "pack.mcmeta").and_then(|b| rc_assets::packs::parse_meta(&b));
             let d = meta
@@ -357,13 +411,21 @@ impl PackScreen {
         self.rows = [None, None];
     }
 
-    /// Dropped files accepted: copied into `dir`, the packs then read again at once, like the game.
-    fn accept_drop(&mut self, lang: &rc_text::Lang, dir: &Path, files: &[PathBuf], now: Instant) {
-        let (copied, notice) = drop_packs(lang, dir, files);
-        if copied {
+    /// Dropped files accepted: copied into the folder, the packs then read again at once, like the game.
+    pub(crate) fn accept_drop(&mut self, lang: &rc_text::Lang, files: &[PathBuf], now: Instant) {
+        let drop = drop_packs(lang, self.watch.dir(), files);
+        if drop.packs {
             self.watch.changed_here(now);
         }
-        self.confirm = notice.map(Confirm::Notice);
+        self.copy_failed |= drop.failed;
+        self.confirm = drop.notice.map(Confirm::Notice);
+    }
+
+    /// File dropped on the window: asked first (names listed).
+    pub(crate) fn drop_file(&mut self, gui: &Gui, path: &Path) {
+        if let Some(files) = dropped_files(&mut self.confirm, &mut self.dropping, path) {
+            self.confirm = Some(drop_confirm(gui, files));
+        }
     }
 
     fn shown(&self, id: &str) -> Option<&Shown> {
@@ -507,20 +569,22 @@ impl PackScreen {
         }
     }
 
-    /// Selection (toward the top of the selected ones) or removal (toward the top of the available ones).
-    fn toggle(&mut self, id: &str) {
+    /// Selection or removal: the pack joins the other list at its top, or at its end for a
+    /// `vanilla` pack.
+    pub(crate) fn toggle(&mut self, id: &str) {
+        let bottom = self.shown(id).is_some_and(|s| s.entry.bottom);
         if let Some(i) = self.selected.iter().position(|x| x == id) {
             if self.shown(id).is_some_and(|s| s.entry.required || s.fixed) {
                 return;
             }
             self.selected.remove(i);
-            self.available.insert(0, id.to_owned());
+            self.available.insert(if bottom { self.available.len() } else { 0 }, id.to_owned());
             self.choose(Side::Available, id);
         } else if let Some(i) = self.available.iter().position(|x| x == id) {
             self.available.remove(i);
             // Under the server's fixed packs.
-            let at = self.selected.iter().take_while(|x| self.known.get(*x).is_some_and(|s| s.fixed)).count();
-            self.selected.insert(at, id.to_owned());
+            let fixed = self.selected.iter().take_while(|x| self.known.get(*x).is_some_and(|s| s.fixed)).count();
+            self.selected.insert(if bottom { self.selected.len() } else { fixed }, id.to_owned());
             self.choose(Side::Selected, id);
         }
     }
@@ -654,14 +718,118 @@ impl PackScreen {
         slot
     }
 
-    fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>) {
+    /// Input of the screen; true once it is left: "Done" and Escape both keep the lists as shown.
+    pub(crate) fn input(&mut self, gui: &Gui, i: &Input<'_>) -> bool {
         self.layout(gui);
+        self.dropping = false;
+        if self.confirm.is_some() {
+            self.confirm_input(gui, i);
+            return false;
+        }
+        let mut ev = Vec::new();
+        match i {
+            Input::Motion(m) => {
+                self.drag_bar(m.1, &gui.lang);
+                self.panel.motion(*m, &mut ev);
+            }
+            Input::Press(m, 0, _) if self.hold_bar(*m, &gui.lang) => {}
+            Input::Press(m, 0, _) => {
+                if let Some(side) = self.list_at(*m) {
+                    let on_pack = self.press(gui, side, *m);
+                    self.panel.clicks += u32::from(on_pack);
+                } else {
+                    let list = list_focus(&self.panel);
+                    self.panel.press(*m, 0, false, &mut ev);
+                    // A click on nothing leaves the focus to the list.
+                    if self.panel.focus.is_none()
+                        && let Some(side) = list
+                    {
+                        self.focus_list(side);
+                    }
+                }
+            }
+            Input::Press(..) => {}
+            Input::Release => {
+                self.held_bar = None;
+                self.panel.release(&mut ev);
+            }
+            Input::Wheel(m, dy) => {
+                let side = if m.0 < (self.size.0 / 2) as f32 { 0 } else { 1 };
+                self.scroll[side] = (f64::from(self.scroll[side]) - dy * f64::from(ENTRY_H) / 2.0) as f32;
+            }
+            Input::Key(KeyCode::Escape, _) => return true,
+            Input::Key(k, mods) => {
+                let packs = [Side::Available, Side::Selected].map(|side| self.visible(side, &gui.lang));
+                match keyboard(&mut self.panel, &mut self.rows, &packs, *k, *mods, &mut ev) {
+                    Some(PackKey::Toggle(id)) if self.available.contains(&id) => self.ask_select(gui, &id),
+                    Some(PackKey::Toggle(id)) => self.toggle(&id),
+                    Some(PackKey::Move(id, dir)) => self.shift(&id, dir),
+                    None => {}
+                }
+                self.reveal(&gui.lang);
+            }
+            Input::Typed(t) => self.panel.typed(t, &mut ev),
+        }
+        for e in &ev {
+            match e {
+                Event::Press(OPEN_FOLDER) => {
+                    let _ = std::fs::create_dir_all(self.watch.dir());
+                    crate::links::open_dir(self.watch.dir());
+                }
+                Event::Edit(SEARCH) => {
+                    if let Some(Widget { kind: Kind::Field(f), .. }) = self.panel.get(SEARCH) {
+                        self.search_text = f.value();
+                    }
+                    self.scroll = [0.0; 2];
+                    // Lists filled again: nothing chosen any more, like in the game.
+                    self.rows = [None, None];
+                }
+                _ => {}
+            }
+        }
+        ev.contains(&Event::Press(DONE))
+    }
+
+    /// Input of the open confirmation, the only one to receive it; Escape is "No", or "Back".
+    fn confirm_input(&mut self, gui: &Gui, i: &Input<'_>) {
+        let Some(Confirm::Incompatible(_, c) | Confirm::Drop(_, c) | Confirm::Notice(c)) = &mut self.confirm else {
+            return;
+        };
+        c.layout(gui);
+        let (ev, escape) = feed(&mut c.panel, i);
+        self.panel.clicks += std::mem::take(&mut c.panel.clicks);
+        if matches!(self.confirm, Some(Confirm::Notice(_))) {
+            if crate::symlink_notice::handle(&ev, escape) {
+                self.confirm = None;
+            }
+            return;
+        }
+        let yes = ev.contains(&Event::Press(YES));
+        if !(yes || escape || ev.contains(&Event::Press(NO))) {
+            return;
+        }
+        match self.confirm.take() {
+            Some(Confirm::Incompatible(id, _)) if yes => {
+                self.toggle(&id);
+                self.reveal(&gui.lang);
+            }
+            Some(Confirm::Drop(files, _)) if yes => self.accept_drop(&gui.lang, &files, Instant::now()),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>) {
+        self.layout(gui);
+        // A question takes the place of the screen, like in the game.
+        if let Some(Confirm::Incompatible(_, c) | Confirm::Drop(_, c) | Confirm::Notice(c)) = &mut self.confirm {
+            return c.draw(gui, q, o, mouse, 0.0);
+        }
         gui.next_layer();
         widgets::menu_background(gui, o.i("menuBackgroundBlurriness"), self.inworld);
         gui.next_layer();
         let (w, h) = self.size;
         let (title, drop) =
-            (chars(&tr(&gui.lang, "resourcePack.title", &[])), chars(&tr(&gui.lang, "pack.dropInfo", &[])));
+            (chars(&tr(&gui.lang, self.title, &[])), chars(&tr(&gui.lang, "pack.dropInfo", &[])));
         widgets::centered(gui, q, &title, w / 2, 4, 0xffff_ffff);
         widgets::centered(gui, q, &drop, w / 2, 17, 0xffaa_aaaa);
         let hover = mouse.and_then(|m| self.hit(m, &gui.lang));
@@ -681,9 +849,6 @@ impl PackScreen {
         self.panel.draw(gui, q, mouse, 0.0);
         for (slot, rgba) in self.uploads.drain(..) {
             gui.write_sprite(q, &format!("dyn/pack_icon/{slot}"), (64, 64), &rgba);
-        }
-        if let Some(Confirm::Incompatible(_, c) | Confirm::Drop(_, c) | Confirm::Notice(c)) = &mut self.confirm {
-            c.draw(gui, q, o, mouse, 0.0);
         }
     }
 
@@ -823,15 +988,18 @@ impl App {
     /// "Resource Packs…" of the options.
     pub(crate) fn open_pack_screen(&mut self) {
         let watch = FolderWatch::new(pack_stack::pack_dir(), Instant::now());
+        let mut screen = PackScreen::new(&self.packs.stack, watch, "resourcePack.title", self.front.in_world);
         self.packs.stack.rescan();
         self.menus.high_contrast_pack = self.packs.stack.get(crate::pack_stack::HIGH_CONTRAST).is_some();
-        self.packs.screen = Some(Box::new(PackScreen::new(&self.packs.stack, watch, self.front.in_world)));
+        screen.reread(&self.packs.stack);
+        self.packs.screen = Some(Box::new(screen));
     }
 
     /// Packs screen closed, if it is open: choices saved, reload if the list changed (§ 4).
     pub(crate) fn close_pack_screen(&mut self) {
         let Some(s) = self.packs.screen.take() else { return };
-        let chosen: Vec<String> = s.selected.iter().rev().filter(|id| !id.starts_with("server/")).cloned().collect();
+        self.menus.returned(s.panel.keyboard);
+        let chosen = s.chosen();
         // High contrast: the option follows the presence of the pack.
         let hc = chosen.iter().any(|x| x == crate::pack_stack::HIGH_CONTRAST);
         if hc != s.initial.iter().any(|x| x == crate::pack_stack::HIGH_CONTRAST) {
@@ -849,11 +1017,9 @@ impl App {
     /// Packs screen frame: folder watching.
     pub(crate) fn pack_screen_tick(&mut self) {
         let Some(s) = &mut self.packs.screen else { return };
-        if s.watch.due(Instant::now()) {
-            let keep = s.selected.clone();
+        if s.due(Instant::now()) {
             self.packs.stack.rescan();
-            s.fill(&self.packs.stack, keep);
-            s.icons.clear();
+            s.reread(&self.packs.stack);
         }
     }
 
@@ -876,158 +1042,41 @@ impl App {
         let Some(r) = &self.renderer else { return true };
         let gui = &r.gui;
         let Some(s) = &mut self.packs.screen else { return true };
-        s.layout(gui);
-        if let In::Drop(path) = input {
-            if let Some(files) = dropped_files(&mut s.confirm, &mut s.dropping, path) {
-                s.confirm = Some(drop_confirm(gui, files));
-            }
-            return true;
-        }
-        if !matches!(input, In::PassOn) {
-            s.dropping = false;
-        }
-        let mut ev = Vec::new();
-        let mut done = false;
-        // Confirmation open: the only one to receive input.
-        if let Some(Confirm::Incompatible(_, c) | Confirm::Drop(_, c) | Confirm::Notice(c)) = &mut s.confirm {
-            match input {
-                In::Motion => {
-                    if let Some(m) = mouse {
-                        c.panel.motion(m, &mut ev);
-                    }
-                    return false;
+        let mut give = |i: Input<'_>| s.input(gui, &i);
+        let done = match input {
+            In::Motion => mouse.is_some_and(|m| give(Input::Motion(m))),
+            In::Press => mouse.is_some_and(|m| give(Input::Press(m, 0, false))),
+            In::Release => give(Input::Release),
+            In::Wheel(delta) => mouse.is_some_and(|m| give(Input::Wheel(m, crate::keys::wheel_offsets(delta).1))),
+            In::Key(event) => match crate::widgets::edit_key(event, self.mods) {
+                Some(k) => {
+                    give(Input::Key(k, self.mods))
+                        || crate::widgets::typed_text(event, self.mods).is_some_and(|t| give(Input::Typed(t)))
                 }
-                In::Press => {
-                    if let Some(m) = mouse {
-                        c.panel.press(m, 0, false, &mut ev);
-                    }
-                }
-                In::Release => c.panel.release(&mut ev),
-                In::Key(event) => {
-                    if let Some(k) = crate::widgets::edit_key(event, self.mods)
-                        && !c.panel.key(k, self.mods, &mut ev)
-                        && k == KeyCode::Escape
-                    {
-                        ev.push(Event::Press(NO));
-                    }
-                }
-                In::Swallow | In::Wheel(_) | In::Drop(_) | In::Text(_) => {}
-                // Redraw, size, focus, cursor…: to the rest of the application.
-                In::PassOn => return false,
+                None => false,
+            },
+            In::Text(t) => give(Input::Typed(t)),
+            In::Drop(path) => {
+                s.drop_file(gui, path);
+                false
             }
-            if let Some(Confirm::Notice(_)) = &s.confirm {
-                self.front.clicks += ev.iter().filter(|e| matches!(e, Event::Press(_))).count() as u32;
-                // Esc arrives here as "No".
-                if crate::symlink_notice::handle(&ev, ev.contains(&Event::Press(NO))) {
-                    s.confirm = None;
-                }
-                return true;
+            In::Swallow => {
+                s.dropping = false;
+                false
             }
-            for e in ev {
-                if let Event::Press(b @ (YES | NO)) = e {
-                    self.front.clicks += 1;
-                    match s.confirm.take() {
-                        Some(Confirm::Incompatible(id, _)) if b == YES => {
-                            s.toggle(&id);
-                            s.reveal(&gui.lang);
-                        }
-                        Some(Confirm::Drop(files, _)) if b == YES => {
-                            s.accept_drop(&gui.lang, &pack_stack::pack_dir(), &files, Instant::now());
-                            if let Some(Confirm::Notice(c)) = &mut s.confirm {
-                                c.layout(gui);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            return true;
-        }
-        match input {
-            In::Motion => {
-                if let Some(m) = mouse {
-                    s.drag_bar(m.1, &gui.lang);
-                    s.panel.motion(m, &mut ev);
-                }
-                return false;
-            }
-            In::Press => {
-                if let Some(m) = mouse
-                    && !s.hold_bar(m, &gui.lang)
-                {
-                    if let Some(side) = s.list_at(m) {
-                        self.front.clicks += u32::from(s.press(gui, side, m));
-                    } else {
-                        let list = list_focus(&s.panel);
-                        s.panel.press(m, 0, false, &mut ev);
-                        // A click on nothing leaves the focus to the list.
-                        if s.panel.focus.is_none()
-                            && let Some(side) = list
-                        {
-                            s.focus_list(side);
-                        }
-                    }
-                }
-            }
-            In::Release => {
-                s.held_bar = None;
-                s.panel.release(&mut ev);
-            }
-            In::Wheel(delta) => {
-                let dy = crate::keys::wheel_offsets(delta).1;
-                if let Some(m) = mouse {
-                    let side = if m.0 < (s.size.0 / 2) as f32 { 0 } else { 1 };
-                    s.scroll[side] = (f64::from(s.scroll[side]) - dy * f64::from(ENTRY_H) / 2.0) as f32;
-                }
-            }
-            In::Key(event) => {
-                let Some(k) = crate::widgets::edit_key(event, self.mods) else { return true };
-                if k == KeyCode::Escape {
-                    done = true;
-                } else {
-                    let packs = [Side::Available, Side::Selected].map(|side| s.visible(side, &gui.lang));
-                    match keyboard(&mut s.panel, &mut s.rows, &packs, k, self.mods, &mut ev) {
-                        Some(PackKey::Toggle(id)) if s.available.contains(&id) => s.ask_select(gui, &id),
-                        Some(PackKey::Toggle(id)) => s.toggle(&id),
-                        Some(PackKey::Move(id, dir)) => s.shift(&id, dir),
-                        None => {
-                            if let Some(t) = crate::widgets::typed_text(event, self.mods) {
-                                s.panel.typed(t, &mut ev);
-                            }
-                        }
-                    }
-                    s.reveal(&gui.lang);
-                }
-            }
-            In::Text(t) => s.panel.typed(t, &mut ev),
-            In::Swallow | In::Drop(_) => {}
             // Redraw, size, focus, cursor…: to the rest of the application.
             In::PassOn => return false,
-        }
-        for e in ev {
-            match e {
-                Event::Press(DONE) => done = true,
-                Event::Press(OPEN_FOLDER) => {
-                    let dir = pack_stack::pack_dir();
-                    let _ = std::fs::create_dir_all(&dir);
-                    crate::links::open_dir(&dir);
-                }
-                Event::Edit(SEARCH) => {
-                    if let Some(Widget { kind: Kind::Field(f), .. }) = s.panel.get(SEARCH) {
-                        s.search_text = f.value();
-                    }
-                    s.scroll = [0.0; 2];
-                    // Lists filled again: nothing chosen any more, like in the game.
-                    s.rows = [None, None];
-                }
-                _ => {}
-            }
-        }
+        };
         self.front.clicks += std::mem::take(&mut s.panel.clicks);
+        if let Some(place) = s.take_copy_failure() {
+            let (title, message) = copy_failure(place);
+            self.toasts.system(gui, &title, Some(&message), 5000.0);
+        }
         if done {
             self.close_pack_screen();
         }
-        true
+        // The rest of the application follows the mouse too.
+        !matches!(input, In::Motion)
     }
 
     /// Mouse-less demo: `RUSTCRAFT_PACKSCREEN=<s>` opens the screen after `s`
@@ -1097,11 +1146,20 @@ fn drop_confirm(gui: &Gui, files: Vec<PathBuf>) -> Confirm {
     Confirm::Drop(files, c)
 }
 
+/// What became of dropped files.
+struct Dropped {
+    /// Packs were found and copied, as far as they could be.
+    packs: bool,
+    /// One of them could not be copied whole.
+    failed: bool,
+    notice: Option<Column>,
+}
+
 /// Dropped files accepted ("Yes"): each entry examined as a pack (links checked).
 /// A refused link: warning, nothing copied. Otherwise the packs are copied into `dir` (under
-/// the name of their target for an allowed link) and the other entries reported — an allowed link
-/// also counts among them, like in the game. Returns (copy done, notice to show).
-fn drop_packs(lang: &rc_text::Lang, dir: &Path, files: &[PathBuf]) -> (bool, Option<Column>) {
+/// the name of their target for an allowed link), one that fails not stopping the others, and the
+/// other entries are reported: an allowed link also counts among them, like in the game.
+fn drop_packs(lang: &rc_text::Lang, dir: &Path, files: &[PathBuf]) -> Dropped {
     let allow = crate::servers::allowed_symlinks();
     let mut refused = Vec::new();
     let mut packs: Vec<PathBuf> = Vec::new();
@@ -1116,15 +1174,12 @@ fn drop_packs(lang: &rc_text::Lang, dir: &Path, files: &[PathBuf]) -> (bool, Opt
         for r in &refused {
             eprintln!("drop: symbolic link refused {} -> {}", r.link.display(), r.target.display());
         }
-        return (false, Some(crate::symlink_notice::column(lang, false)));
+        return Dropped { packs: false, failed: false, notice: Some(crate::symlink_notice::column(lang, false)) };
     }
+    let mut failed = false;
     for p in &packs {
         let Some(name) = p.file_name() else { continue };
-        let to = dir.join(name);
-        let r = if p.is_dir() { copy_dir(p, &to) } else { copy_file(p, &to) };
-        if let Err(e) = r {
-            eprintln!("dropped pack {}: {e}", p.display());
-        }
+        failed |= !copy_pack(p, &dir.join(name));
     }
     let left: Vec<String> = files
         .iter()
@@ -1132,8 +1187,9 @@ fn drop_packs(lang: &rc_text::Lang, dir: &Path, files: &[PathBuf]) -> (bool, Opt
         .filter_map(|f| f.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .collect();
+    let done = Dropped { packs: !packs.is_empty(), failed, notice: None };
     if left.is_empty() {
-        return (!packs.is_empty(), None);
+        return done;
     }
     let c = Column::new(
         Component::translate("pack.dropRejected.title", vec![]),
@@ -1142,39 +1198,19 @@ fn drop_packs(lang: &rc_text::Lang, dir: &Path, files: &[PathBuf]) -> (bool, Opt
         20,
         20,
     );
-    (!packs.is_empty(), Some(c))
+    Dropped { notice: Some(c), ..done }
 }
 
-/// Source and target are the same file or folder (a pack dropped from the packs folder itself); a
-/// target that does not exist is never the same.
-fn same_place(from: &std::path::Path, to: &std::path::Path) -> bool {
-    matches!((std::fs::canonicalize(from), std::fs::canonicalize(to)), (Ok(a), Ok(b)) if a == b)
-}
-
-/// Copy of one file, nothing done when it is already the target, like the game (copying a file onto
-/// itself would empty it on some systems).
-fn copy_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    if same_place(from, to) {
-        return Ok(());
-    }
-    std::fs::copy(from, to).map(|_| ())
-}
-
-fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    if same_place(from, to) {
-        return Ok(());
-    }
-    std::fs::create_dir_all(to)?;
-    for e in std::fs::read_dir(from)? {
-        let e = e?;
-        let p = e.path();
-        if p.is_dir() {
-            copy_dir(&p, &to.join(e.file_name()))?;
-        } else {
-            copy_file(&p, &to.join(e.file_name()))?;
-        }
-    }
-    Ok(())
+/// Dropped pack copied like the game: what is already there is never written over, and a file that
+/// fails does not stop the others. False if one failed.
+pub(crate) fn copy_pack(from: &Path, to: &Path) -> bool {
+    let mut whole = true;
+    let copied = crate::create_world::copy_tree(from, to, &mut |path, e| {
+        eprintln!("dropped pack {}: {e}", path.display());
+        whole = false;
+        Ok(())
+    });
+    copied.is_ok() && whole
 }
 
 /// Normalized input of the screen (window or demo).
@@ -1273,7 +1309,8 @@ mod tests {
     }
 
     /// A pack dropped from the packs folder itself: copying it onto itself must leave it whole (it
-    /// failed on Windows and emptied the file elsewhere); a new target is still written.
+    /// failed on Windows and emptied the file elsewhere); a new target is still written, an older
+    /// pack of the same name is not.
     #[test]
     fn pack_already_in_the_folder_is_left_alone() {
         let root =
@@ -1281,20 +1318,27 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let zip = root.join("p.zip");
         std::fs::write(&zip, b"zip bytes").unwrap();
-        copy_file(&zip, &zip).expect("same file: nothing to do");
+        assert!(copy_pack(&zip, &zip), "same file: nothing to do");
         assert_eq!(std::fs::read(&zip).unwrap(), b"zip bytes");
         let dir = root.join("folder");
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         std::fs::write(dir.join("pack.mcmeta"), b"{}").unwrap();
         std::fs::write(dir.join("assets").join("x.txt"), b"x").unwrap();
-        copy_dir(&dir, &dir).expect("same folder: nothing to do");
+        assert!(copy_pack(&dir, &dir), "same folder: nothing to do");
         assert_eq!(std::fs::read(dir.join("pack.mcmeta")).unwrap(), b"{}");
         assert_eq!(std::fs::read(dir.join("assets").join("x.txt")).unwrap(), b"x");
         let copy = root.join("copy");
-        copy_dir(&dir, &copy).unwrap();
+        assert!(copy_pack(&dir, &copy));
         assert_eq!(std::fs::read(copy.join("assets").join("x.txt")).unwrap(), b"x");
-        copy_file(&zip, &root.join("q.zip")).unwrap();
+        assert!(copy_pack(&zip, &root.join("q.zip")));
         assert_eq!(std::fs::read(root.join("q.zip")).unwrap(), b"zip bytes");
+        // Same name, other content: the game leaves the files there, adds the missing ones and
+        // reports the failure.
+        std::fs::write(copy.join("pack.mcmeta"), b"older").unwrap();
+        std::fs::remove_file(copy.join("assets").join("x.txt")).unwrap();
+        assert!(!copy_pack(&dir, &copy));
+        assert_eq!(std::fs::read(copy.join("pack.mcmeta")).unwrap(), b"older");
+        assert_eq!(std::fs::read(copy.join("assets").join("x.txt")).unwrap(), b"x");
     }
 
     /// Screen as opened (search focused): `a` and `b` available, `c` selected.

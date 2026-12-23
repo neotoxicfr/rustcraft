@@ -262,6 +262,9 @@ impl Server {
         sb.integrity = integrity;
         sb.seed = seed;
         self.structure_write(p, &sb);
+        // A template that covers its own structure block replaces it: the settings written
+        // before the placement are gone with it, whatever stands there now keeps its own data.
+        let mut placed = false;
         if sb.name.is_some() {
             let shown = sb.name_text();
             match update {
@@ -275,6 +278,7 @@ impl Server {
                     if !loadable {
                         self.system(tr!("structure_block.load_not_found", shown));
                     } else if self.structure_place_if_same_size(p, &mut sb) {
+                        placed = true;
                         self.system(tr!("structure_block.load_success", shown));
                     } else {
                         self.system(tr!("structure_block.load_prepare", shown));
@@ -292,7 +296,9 @@ impl Server {
         } else {
             self.system(tr!("structure_block.invalid_structure_name", name));
         }
-        self.structure_write(p, &sb);
+        if !placed {
+            self.structure_write(p, &sb);
+        }
         self.mark_block_changed(p);
         Ok(())
     }
@@ -465,16 +471,23 @@ impl Server {
     }
 
     /// Data loaded into a game master block entity (`setblock` or `data` with NBT): the missing
-    /// fields take the game's loading defaults (jigsaw joint from its front, test block in start
-    /// mode, structure block offsets and sizes clamped), as its next save writes them.
+    /// fields take the game's loading defaults (jigsaw joint from its front, test block in fail
+    /// mode, structure block offsets and sizes clamped), as its next save writes them. The state of
+    /// a structure block follows the mode read (data without one).
     pub(crate) fn tech_loaded(&mut self, p: P) {
         let s = self.get(p);
         if self.view().kind(s) == Kind::Structure {
-            if let Some(be) = self.be_get_mut(p) {
-                let sb = Sb::read(be);
-                sb.write(be);
-            }
+            let Some(mut sb) = self.be_get(p).map(Sb::read) else { return };
+            self.structure_write(p, &sb);
+            let mode = sb.mode;
+            self.structure_set_mode(p, &mut sb, mode);
             return;
+        }
+        if self.view().kind(s) == Kind::Test
+            && let Some(be) = self.be_get_mut(p)
+            && !be.get("mode").and_then(Nbt::as_str).is_some_and(|m| TEST_MODES.contains(&m))
+        {
+            set(be, "mode", Nbt::String("fail".to_owned()));
         }
         self.tech_defaults(p, s, false);
     }
@@ -509,7 +522,7 @@ impl Server {
                 return;
             }
             Kind::Test => vec![
-                ("mode", Nbt::String(if fresh { v.get(s, PropKey::Mode).unwrap_or("start") } else { "start" }.to_owned())),
+                ("mode", Nbt::String(v.get(s, PropKey::Mode).unwrap_or("start").to_owned())),
                 ("message", Nbt::String(String::new())),
                 ("powered", Nbt::Byte(0)),
             ],
@@ -593,7 +606,6 @@ impl Server {
                         1 => {
                             if let Some(t) = sb.name.clone().and_then(|n| self.template_get(&n)) {
                                 self.structure_place(p, &mut sb, &t);
-                                self.structure_write(p, &sb);
                             }
                         }
                         // Corner: the template is forgotten by the server.
@@ -775,10 +787,12 @@ impl Server {
         }
     }
 
-    /// Placement of the template by the structure block (author and size taken first).
+    /// Placement of the template by the structure block (author and size taken first, and
+    /// written before the placement, which may replace the block itself).
     fn structure_place(&mut self, p: P, sb: &mut Sb, t: &Tpl) {
         sb.author = t.author.clone();
         sb.size = t.t.size;
+        self.structure_write(p, sb);
         let origin = [p[0] + sb.pos[0], p[1] + sb.pos[1], p[2] + sb.pos[2]];
         let set = LivePlace {
             mirror: sb.mirror,
@@ -918,7 +932,7 @@ impl Server {
         template_file(&self.world, id)?;
         let (ns, path) = id.split_once(':')?;
         let key = format!("data/{ns}/structure/{path}.nbt");
-        let repo = crate::packs::with_world(&self.cmd.builtin_packs, &self.world);
+        let repo = crate::packs::with_world(&self.cmd.builtin_packs, &self.world, self.cmd.pack_rules.links());
         let jar = crate::registries::client_jar(&self.data).and_then(|j| rc_data::jar::index(&j).ok());
         crate::packs::stack_file(&repo, &enabled, &key, |name| jar.as_ref()?.get(name).map(rc_data::jar::Blob::bytes))
     }
@@ -954,7 +968,8 @@ impl Server {
     /// The area as the game's template file describes it: every block except the structure
     /// voids (air included, cells beyond the build height read as void air), in placement order
     /// (full blocks, others, block entities; each by y, x, z), palette in order of first use;
-    /// the entities (players excepted) if asked.
+    /// the entities (players excepted) if asked, an entity with its passengers inside it, each
+    /// of these also listed on its own with empty data (nothing to place).
     fn capture_area(&self, origin: P, size: [i32; 3], entities: bool, skip_air: bool, wb: &Blocks) -> Nbt {
         let far = [origin[0] + size[0] - 1, origin[1] + size[1] - 1, origin[2] + size[2] - 1];
         let lo = [origin[0].min(far[0]), origin[1].min(far[1]), origin[2].min(far[2])];
@@ -973,7 +988,7 @@ impl Server {
                         continue;
                     }
                     let rel = [x - lo[0], y - lo[1], z - lo[2]];
-                    let be = self.be_get(q).cloned().map(|mut n| {
+                    let be = self.live_block_data(q).map(|mut n| {
                         for k in ["x", "y", "z"] {
                             crate::nbtio::remove(&mut n, k);
                         }
@@ -1022,7 +1037,14 @@ impl Server {
                 }
                 let at = self.e_pos(e);
                 let rel = [at[0] - bmin[0], at[1] - bmin[1], at[2] - bmin[2]];
-                let nbt = self.ent_nbt(e);
+                let nbt = match e {
+                    _ if self.vehicle_of(e).is_some() => Nbt::Compound(Vec::new()),
+                    E::Mob(id) => self
+                        .mobs
+                        .mob_ref_any(id)
+                        .map_or_else(|| Nbt::Compound(Vec::new()), |m| self.save_with_passengers(m)),
+                    _ => self.ent_nbt(e),
+                };
                 let block = match (self.ent_type(e).as_str(), nbt.get("block_pos")) {
                     ("minecraft:painting", Some(Nbt::IntArray(v))) if v.len() == 3 => {
                         [v[0] - lo[0], v[1] - lo[1], v[2] - lo[2]]

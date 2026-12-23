@@ -535,7 +535,7 @@ impl Server {
 
     /// Placement (§ 1.8, course in 11 steps).
     pub(crate) fn set_block_limit(&mut self, p: P, state: u32, flags: u32, limit: i32) -> bool {
-        if !self.in_build_height(p[1]) {
+        if !self.in_build_height(p[1]) || self.debug_world {
             return false;
         }
         let Some(old) = self.write_raw(p, state) else { return false };

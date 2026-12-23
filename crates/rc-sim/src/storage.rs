@@ -116,7 +116,7 @@ fn edit_level(dir: &Path, f: impl FnOnce(&mut Nbt)) -> Result<(), Error> {
 
 /// "Edit World" → "Save": new `LevelName` (edge spaces removed).
 pub fn rename(dir: &Path, name: &str) -> Result<(), Error> {
-    edit_level(dir, |d| set(d, "LevelName", Nbt::String(name.trim().to_owned())))
+    edit_level(dir, |d| set(d, "LevelName", Nbt::String(rc_text::java_trim(name).to_owned())))
 }
 
 /// Data packs of a new world (`DataPacks`) and enabled features (`enabled_features`,
@@ -999,6 +999,7 @@ fn json_nbt(j: &rc_worldgen::json::Json) -> Nbt {
         Json::Null => Nbt::Compound(Vec::new()),
         Json::Bool(b) => Nbt::Byte(i8::from(*b)),
         Json::Num(s) => s.parse::<i32>().map(Nbt::Int).unwrap_or_else(|_| Nbt::Double(s.parse().unwrap_or(0.0))),
+        Json::Tag(n) => (**n).clone(),
         Json::Str(s) => Nbt::String(s.clone()),
         Json::Arr(a) => Nbt::List(a.iter().map(json_nbt).collect()),
         Json::Obj(m) => Nbt::Compound(m.iter().map(|(k, v)| (k.to_owned(), json_nbt(v))).collect()),

@@ -610,7 +610,7 @@ impl Server {
         let Some(pr) = self.entity_portal_process(p.id, crate::portal::PROJECTILE_COOLDOWN) else { return };
         let (w, h) = p.kind.size();
         let pearl = p.kind == PKind::EnderPearl;
-        let Some(t) = self.entity_destination(pr, p.pos, w, h, pearl) else { return };
+        let Some(t) = self.entity_destination(pr, p.pos, w, h, pearl, false) else { return };
         if pearl
             && p.owner == Some(self.uuid)
             && self.dim.name == crate::dims::END
@@ -1024,8 +1024,14 @@ impl Server {
         let hit;
         if let Some(e) = p.attached {
             if let Some(pos) = self.ent_pos(e) {
-                // The gliding player's client handles the push; the server follows its position.
+                // The gliding player's client handles the push; the server follows its position and
+                // pushes the velocity it keeps the same way: towards 1.5 times the look.
                 p.pos = pos;
+                if e == Ent::Player && self.proj_player.fall_flying {
+                    let look = rc_physics::view_vector(self.pitch, self.yaw);
+                    let v = self.mobs.player_vel;
+                    self.player_add_velocity(std::array::from_fn(|k| look[k] * 0.1 + (look[k] * 1.5 - v[k]) * 0.5));
+                }
                 p.vel = if e == Ent::Player { self.proj_player.known_move } else { [0.0; 3] };
             }
             hit = self.hit_on_move(p, false);

@@ -642,19 +642,6 @@ pub fn can_attack(s: &Server, m: &Mob, target: Ent) -> bool {
     !s.mob_ref(id).is_some_and(|o| matches!(o.kind, Kind::Villager | Kind::WanderingTrader) && o.is_baby())
 }
 
-/// Allies without the teams (kept for the mace's knockback): illagers among themselves; the
-/// evoker and its vexes (and those of its allies).
-pub fn allied(s: &Server, m: &Mob, o: &Mob) -> bool {
-    if is_illager(m.kind) && is_illager(o.kind) {
-        return true;
-    }
-    if m.kind == Kind::Evoker && o.kind == Kind::Vex {
-        let root = o.ill.owner_id.and_then(|id| s.mob_ref(id));
-        return root.is_some_and(|r| r.id == m.id || is_illager(r.kind));
-    }
-    false
-}
-
 /// A raid pillager's hits do not trigger the
 /// retaliation of the family's species.
 pub fn ignores_attacker(s: &Server, m: &Mob, by: Ent) -> bool {

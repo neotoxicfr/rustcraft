@@ -674,8 +674,8 @@ pub struct Mob {
     pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// Slowdown (cobweb, berries) set by the crossed blocks, applied to the next movement.
     pub stuck: [f64; 3],
-    /// Block-tied boots enchantments (G5-F02e).
-    pub boots: crate::contact::Boots,
+    /// Enchantments of the worn items tied to where the mob stands (Soul Speed, Frost Walker).
+    pub worn: crate::ench_fx::WornEffects,
     pub move_dist: f32,
     pub next_step: f32,
     /// Amethyst chime of the steps and last seen size (refit after growth).
@@ -710,6 +710,9 @@ pub struct Mob {
     /// Last victim of a melee hit or an arrow (alive at the time of the test).
     pub last_hurt_mob: Option<Ent>,
     pub last_hurt_by_player: i32,
+    /// The player its death is credited to while `last_hurt_by_player` runs (UUID: the one who hurt
+    /// it, or the owner of the tamed wolf that did); 0: nobody.
+    pub credited_player: u128,
     pub last_hit: Option<Hit>,
     /// Swing running on its arm (boxed: rare, and every mob pays for this field).
     pub arm: Option<Box<crate::arm_swing::ArmSwing>>,
@@ -991,7 +994,7 @@ impl Mob {
             support: None,
             piston_deltas: Default::default(),
             stuck: [0.0; 3],
-            boots: Default::default(),
+            worn: Default::default(),
             move_dist: 0.0,
             next_step: 1.0,
             body_fx: Default::default(),
@@ -1016,6 +1019,7 @@ impl Mob {
             last_hurt_by_mob: None,
             last_hurt_mob: None,
             last_hurt_by_player: 0,
+            credited_player: 0,
             last_hit: None,
             arm: None,
             use_ticks: -1,
@@ -1905,6 +1909,8 @@ impl Mob {
         self.death_loot = e.get("DeathLootTable").and_then(Nbt::as_str).map(crate::commands::args::id);
         self.death_loot_seed = e.get("DeathLootTableSeed").and_then(Nbt::as_i64).unwrap_or(0);
         self.no_ai = flag("NoAI");
+        self.credited_player = nbtio::uuid(e.get("last_hurt_by_player")).unwrap_or(0);
+        self.last_hurt_by_player = int(e, "last_hurt_by_player_memory_time").unwrap_or(0) as i32;
         self.invulnerable = flag("Invulnerable");
         self.temporary_invulnerability_ticks = int(e, "invulnerable_time").unwrap_or(0) as i32;
         self.custom_name = e.get("CustomName").cloned();
@@ -2030,6 +2036,14 @@ impl Mob {
         set(&mut e, "HurtTime", Nbt::Short(self.hurt_time as i16));
         set(&mut e, "DeathTime", Nbt::Short(self.death_time as i16));
         set(&mut e, "HurtByTimestamp", Nbt::Int(self.last_hurt_by_mob.map_or(0, |h| h.1)));
+        // The player its death is credited to, while it is remembered.
+        const CREDIT: [&str; 2] = ["last_hurt_by_player", "last_hurt_by_player_memory_time"];
+        if self.last_hurt_by_player > 0 && self.credited_player != 0 {
+            set(&mut e, CREDIT[0], nbtio::uuid_nbt(self.credited_player));
+            set(&mut e, CREDIT[1], Nbt::Int(self.last_hurt_by_player));
+        } else {
+            CREDIT.iter().for_each(|k| nbtio::remove(&mut e, k));
+        }
         set(&mut e, "PersistenceRequired", Nbt::Byte(i8::from(self.persistent)));
         set(&mut e, "CanPickUpLoot", Nbt::Byte(i8::from(self.can_pickup)));
         set(&mut e, "LeftHanded", Nbt::Byte(i8::from(self.left_handed)));

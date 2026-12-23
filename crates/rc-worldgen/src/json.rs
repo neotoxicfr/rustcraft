@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use rc_proto::nbt::Nbt;
 pub use smol_str::SmolStr;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +20,9 @@ pub enum Json {
     Bool(bool),
     /// Text of the number as written.
     Num(SmolStr),
+    /// Number written in a command (never in a file), with its tag type. The game reads it more
+    /// loosely than a file's: any number also stands for a boolean.
+    Tag(Box<Nbt>),
     Str(String),
     Arr(Vec<Json>),
     Obj(JsonObject),
@@ -42,6 +46,11 @@ impl Json {
     pub fn as_f32(&self) -> Option<f32> {
         match self {
             Json::Num(n) => n.parse().ok(),
+            Json::Tag(n) => match **n {
+                Nbt::Float(v) => Some(v),
+                Nbt::Double(v) => Some(v as f32),
+                _ => n.as_i64().map(|v| v as f32),
+            },
             _ => None,
         }
     }
@@ -49,6 +58,11 @@ impl Json {
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Json::Num(n) => n.parse().ok(),
+            Json::Tag(n) => match **n {
+                Nbt::Float(v) => Some(f64::from(v)),
+                Nbt::Double(v) => Some(v),
+                _ => n.as_i64().map(|v| v as f64),
+            },
             _ => None,
         }
     }
@@ -57,13 +71,33 @@ impl Json {
     pub fn as_i32(&self) -> Option<i32> {
         match self {
             Json::Num(n) => int_of_number(n),
+            Json::Tag(n) => match **n {
+                Nbt::Float(v) => Some(v as i32),
+                Nbt::Double(v) => Some(v as i32),
+                _ => n.as_i64().map(|v| v as i32),
+            },
             _ => None,
         }
     }
 
+    /// 64-bit integer: the whole numbers only for a file's.
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            Json::Num(n) => n.parse().ok(),
+            Json::Tag(n) => match **n {
+                Nbt::Float(v) => Some(v as i64),
+                Nbt::Double(v) => Some(v as i64),
+                _ => n.as_i64(),
+            },
+            _ => None,
+        }
+    }
+
+    /// Boolean: in a command, a number is one too, true unless it is 0 (`256` and `0.5` are true).
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Json::Bool(b) => Some(*b),
+            Json::Tag(_) => self.as_f64().map(|v| v != 0.0),
             _ => None,
         }
     }
@@ -205,6 +239,39 @@ impl<'a> IntoIterator for &'a JsonObject {
 /// Parses `text` with the reader chosen by `RUSTCRAFT_OPT_COMPACT_JSON`.
 pub fn parse(text: &str) -> Result<Json, String> {
     parse_mode(text, crate::opt::compact_json())
+}
+
+/// The value written in a command (SNBT), read like a file's except for its numbers ([`Json::Tag`]).
+/// Same nesting limit as a file, for the same reason.
+pub fn from_command(value: &Nbt) -> Result<Json, String> {
+    fn read(value: &Nbt, depth: usize) -> Result<Json, String> {
+        let number = |n: Nbt| Json::Tag(Box::new(n));
+        if depth > MAX_NESTING {
+            return Err("arrays and objects nested too deep".to_owned());
+        }
+        Ok(match value {
+            Nbt::String(s) => Json::Str(s.clone()),
+            Nbt::List(l) => Json::Arr(
+                l.iter()
+                    .map(|e| match e {
+                        // Element of a list of several types.
+                        Nbt::Compound(f) if f.len() == 1 && f[0].0.is_empty() => read(&f[0].1, depth + 1),
+                        _ => read(e, depth + 1),
+                    })
+                    .collect::<Result<_, _>>()?,
+            ),
+            Nbt::Compound(f) => {
+                let mut members =
+                    f.iter().map(|(k, v)| Ok((k.into(), read(v, depth + 1)?))).collect::<Result<Vec<_>, String>>()?;
+                Json::Obj(JsonObject::take_members(&mut members, 0))
+            }
+            Nbt::ByteArray(a) => Json::Arr(a.iter().map(|&v| number(Nbt::Byte(v as i8))).collect()),
+            Nbt::IntArray(a) => Json::Arr(a.iter().map(|&v| number(Nbt::Int(v))).collect()),
+            Nbt::LongArray(a) => Json::Arr(a.iter().map(|&v| number(Nbt::Long(v))).collect()),
+            _ => number(value.clone()),
+        })
+    }
+    read(value, 0)
 }
 
 /// [`parse`] with the chosen reader: compact (new) or allocating (old). Same tree and same errors.

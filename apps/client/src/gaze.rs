@@ -145,7 +145,8 @@ fn shake_through(e: &Entity, pt: f32) -> Shake {
     let player = e.kind == "player";
     Shake {
         hurt: (e.hurt_time > 0).then_some((e.hurt_time as f32 - pt, if player { e.hurt_dir } else { 0.0 })),
-        death: (e.death_time > 0).then_some(e.death_time as f32 + pt),
+        // The counter holds one more than the ticks spent dying.
+        death: e.dying().then_some((e.death_time - 1).max(0) as f32 + pt),
         stride: player.then_some((0.0, e.bob_o + (e.bob - e.bob_o) * pt)),
     }
 }

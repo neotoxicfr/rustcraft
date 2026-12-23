@@ -210,10 +210,11 @@ pub(crate) fn is_disabled(e: &Nbt, i: usize) -> bool {
     disabled_slots(e) & (1 << SLOTS[i].2) != 0 || (SLOTS[i].3 && !show_arms(e))
 }
 
-/// Slot targeted by the click from the relative height of the point touched.
-fn clicked_slot(e: &Nbt, at_y: f64) -> usize {
+/// Slot targeted by the click from the relative height of the point touched, brought back to a
+/// stand of ordinary size (`scale`: its scale attribute; a small stand is half as tall).
+fn clicked_slot(e: &Nbt, at_y: f64, scale: f32) -> usize {
     let sm = small(e);
-    let y = at_y / if sm { 0.5 } else { 1.0 };
+    let y = at_y / f64::from(scale * if sm { 0.5 } else { 1.0 });
     let has = |i| slot_item(e, i).is_some();
     if y >= 0.1 && y < 0.1 + if sm { 0.8 } else { 0.45 } && has(FEET) {
         FEET
@@ -324,7 +325,7 @@ impl Server {
         let item_slot = self.stand_slot_for(&e, held.as_ref());
         match held {
             None => {
-                let clicked = clicked_slot(&e, at[1]);
+                let clicked = clicked_slot(&e, at[1], self.living_scale(&e, "minecraft:armor_stand"));
                 let target = if is_disabled(&e, clicked) { item_slot } else { clicked };
                 slot_item(&e, target).is_some() && self.stand_swap(id, &e, target, slot)
             }
@@ -434,76 +435,6 @@ impl Server {
         let at = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         let ev = if eqp.is_some() { "minecraft:equip" } else { "minecraft:unequip" };
         self.game_event_at(ev, at, None);
-    }
-
-    /// Player hit on a stand (the player attack then the damage taken by an armor stand on the server side).
-    pub(super) fn stand_attacked(&mut self, id: i32) {
-        let Some(e) = self.deco_nbt(id).cloned() else { return };
-        let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        if !self.may_interact(pos.map(|v| v.floor() as i32)) {
-            return;
-        }
-        let weapon = self.player_weapon();
-        let speed = self.player_attribute("minecraft:attack_speed");
-        let delay = (1.0 / speed * 20.0) as f32;
-        let scale = ((self.mobs.attack_ticker as f32 + 0.5) / delay).clamp(0.0, 1.0);
-        let base = self.player_base_damage() * (0.2 + scale * scale * 0.8);
-        self.mobs.attack_ticker = 0;
-        if base <= 0.0 {
-            return;
-        }
-        let full = scale > 0.9;
-        let crit = full
-            && self.life.vit.fall > 0.0
-            && !self.on_ground
-            && !self.life.vit.sprinting
-            && !self.phys.climbable(self.st(pos.map(|v| v.floor() as i32)));
-        // G5-F04: damage source of the weapon (its type, the mace's smash), like on a mob; the
-        // damage itself does not matter to a stand.
-        let smash = weapon.as_ref().is_some_and(|w| w.id == crate::mace::MACE)
-            && crate::mace::can_smash(self.life.vit.fall, self.proj_player.fall_flying);
-        let ty = self.weapon_damage_type(weapon.as_ref(), smash, "minecraft:player_attack");
-        if !self.stand_hurt(id, &e, &ty, Some(Ent::Player)) {
-            self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
-            return;
-        }
-        if crit {
-            self.world_sound("minecraft:entity.player.attack.crit", 7, self.pos, 1.0, 1.0);
-            let _ = self.send(Event::Entity(EntityEvent::Animate { id, action: 1 }));
-        } else {
-            let s = if full { "minecraft:entity.player.attack.strong" } else { "minecraft:entity.player.attack.weak" };
-            self.world_sound(s, 7, self.pos, 1.0, 1.0);
-        }
-        // The stand is a living entity: the mace's smash (fall stopped, sound, knockback around
-        // it), the weapon's after-hit effects (Wind Burst; the stand's own equipment is not
-        // read), then the fall reset.
-        if smash {
-            let bbox = self.deco_box(&e).unwrap_or(Aabb { min: pos, max: pos });
-            let st = crate::mace::Struck {
-                ent: Ent::Mob(id),
-                uuid: nbtio::uuid(e.get("UUID")).unwrap_or(0),
-                pos,
-                bbox,
-                on_ground: flag(&e, "OnGround"),
-                on_pos: self.on_pos(pos, None, 1.0e-5),
-            };
-            self.player_smash(&st);
-        }
-        self.player_weapon_post_attack(crate::commands::ents::E::Other(id), pos, &ty, weapon.as_ref());
-        if smash && crate::mace::can_smash(self.life.vit.fall, self.proj_player.fall_flying) {
-            self.life.vit.fall = 0.0;
-        }
-        // Weapon wear (the stand is a living entity).
-        if let Some(w) = &weapon {
-            let per = self.weapon_wear(w);
-            if per > 0
-                && let Some(slot) = self.hit_wear_slot()
-            {
-                self.hurt_item(slot, per);
-            }
-        }
-        let invul = self.abilities().invulnerable;
-        self.life.vit.exhaust(0.1, invul);
     }
 
     /// The damage taken by an armor stand on the server side from a source of type `ty` whose

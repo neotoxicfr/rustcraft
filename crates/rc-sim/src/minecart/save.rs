@@ -14,7 +14,7 @@ use crate::player::Stack;
 use crate::server::Server;
 
 /// Keys read in the structure (never kept in the raw compound).
-const SIMULATED: [&str; 26] = [
+const SIMULATED: [&str; 27] = [
     "id",
     "Pos",
     "Motion",
@@ -41,6 +41,7 @@ const SIMULATED: [&str; 26] = [
     "explosion_power",
     "explosion_speed_factor",
     "Enabled",
+    "leash",
 ];
 
 /// Common entity fields kept as is, in the order the game writes them.
@@ -108,8 +109,8 @@ impl Server {
         }
         // The write of the vehicle's own fields: a boat's leash, a minecart's display and flags.
         if c.kind.is_boat() {
-            if let Some(v) = get("leash") {
-                f.push(("leash".into(), v));
+            if let Some(l) = c.leash.as_deref() {
+                f.push(("leash".into(), crate::mobs::leash::written(l)));
             }
         } else {
             if let Some(s) = c.display {
@@ -144,10 +145,7 @@ impl Server {
         }
         // Other fields kept (generator, command block, team…), in the order read.
         for (k, v) in kept {
-            let known = k == "Air"
-                || COMMON.contains(&k.as_str())
-                || BEFORE_UUID.contains(&k.as_str())
-                || (c.kind.is_boat() && k == "leash");
+            let known = k == "Air" || COMMON.contains(&k.as_str()) || BEFORE_UUID.contains(&k.as_str());
             if !known {
                 f.push((k.clone(), v.clone()));
             }
@@ -315,9 +313,11 @@ impl Cart {
         }
         self.silent = flag(e, "Silent");
         self.no_gravity = flag(e, "NoGravity");
-        // The reading of the minecart's own fields (a boat has none but its leash, kept as is, and
-        // its "first tick" flag is that of a new entity).
-        if !self.kind.is_boat() {
+        // The reading of the minecart's own fields (a boat has none but its lead, and its "first
+        // tick" flag is that of a new entity).
+        if self.kind.is_boat() {
+            self.leash = crate::mobs::leash::read(e);
+        } else {
             self.display = e.get("DisplayState").and_then(|d| s.states.state_of(&s.data, d));
             self.display_offset = int(e, "DisplayOffset").map_or_else(|| self.kind.default_offset(), |v| v as i32);
             self.flipped = flag(e, "FlippedRotation");

@@ -445,8 +445,8 @@ impl Server {
         }
     }
 
-    /// Same rule on the player's death: the mob of the killing hit, not remembered as its last
-    /// attacker until that hit is over, before the one remembered; never when a player is credited.
+    /// Same rule on the player's death: the mob of the killing hit (it may be out of the list),
+    /// before the one remembered; never when a player is credited.
     pub(crate) fn wither_rose_player(&mut self) {
         let by_player = self.recent_player_attacker().is_some();
         let by_wither = match self.prog.attacker.as_deref() {

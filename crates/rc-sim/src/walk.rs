@@ -405,6 +405,7 @@ impl Server {
                     let mut i = start;
                     loop {
                         self.fam_visit(f, i as usize);
+                        self.run_enchantment_functions();
                         i += 1;
                         let ahead = |s: &Server, i: u32| s.fam_rank(f, i as usize).is_some_and(|r| r < limit);
                         if i >= end || self.dim.name.as_ptr() != world || !ahead(self, i) {

@@ -15,7 +15,8 @@ use rc_proto_v777::entity::Meta;
 use rc_proto_v777::item::ItemStack;
 
 use crate::App;
-use crate::entities::{Entity, Kind};
+use crate::entities::{Entity, Kind, MountView};
+use crate::entity_render::camel_pose;
 
 /// Brings an angle back into [−180, 180).
 fn wrap(a: f32) -> f32 {
@@ -35,6 +36,79 @@ fn is_boat(kind: &str) -> bool {
 
 fn is_equine(kind: &str) -> bool {
     matches!(kind, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" | "camel_husk")
+}
+
+/// Kinds the game counts as animals: they sit further forward in a shared seat, and sideways in a
+/// full boat.
+fn is_animal(kind: &str) -> bool {
+    matches!(
+        kind,
+        "armadillo"
+            | "axolotl"
+            | "bee"
+            | "camel"
+            | "camel_husk"
+            | "cat"
+            | "chicken"
+            | "cow"
+            | "donkey"
+            | "fox"
+            | "frog"
+            | "goat"
+            | "happy_ghast"
+            | "hoglin"
+            | "horse"
+            | "llama"
+            | "mooshroom"
+            | "mule"
+            | "nautilus"
+            | "ocelot"
+            | "panda"
+            | "parrot"
+            | "pig"
+            | "polar_bear"
+            | "rabbit"
+            | "sheep"
+            | "skeleton_horse"
+            | "sniffer"
+            | "strider"
+            | "trader_llama"
+            | "turtle"
+            | "wolf"
+            | "zombie_horse"
+            | "zombie_nautilus"
+    )
+}
+
+/// Body yaw the vehicle `v` gives a living rider of kind `kind` once seated, `None` when it leaves
+/// it alone: horses, llamas, camels and chickens their own, boats theirs (animals sit sideways in a
+/// full one, to one side or the other depending on their id).
+fn seat_body(v: &Entity, rider: i32, kind: &str) -> Option<f32> {
+    let k = v.kind.as_str();
+    if is_equine(k) || matches!(k, "llama" | "trader_llama" | "chicken") {
+        return Some(v.body);
+    }
+    if !is_boat(k) || kind == "breeze" {
+        return None;
+    }
+    let places = if k.contains("chest") { 1 } else { 2 };
+    let sideways = is_animal(kind) && v.passengers.len() == places;
+    let turn = match (sideways, rider % 2) {
+        (false, _) => 0.0,
+        (true, 0) => 90.0,
+        (true, _) => 270.0,
+    };
+    Some(v.yaw + turn)
+}
+
+/// Gives the rider `p` the body yaw of its seat. In a boat a mob is held whole: yaw on the body,
+/// head within reach.
+fn turn_rider(p: &mut Entity, body: f32, in_boat: bool) {
+    p.body = body;
+    if in_boat && p.class == Kind::Mob {
+        p.yaw = body;
+        p.clamp_head_to_body(p.head_limit());
+    }
 }
 
 /// "Passenger" attachment point of the types that declare one (height; setback for a few).
@@ -165,18 +239,6 @@ fn default_attrs(kind: &str) -> rc_physics::mounts::Attrs {
         (a.safe_fall_distance, a.fall_damage_multiplier) = (6.0, 0.5);
     }
     a
-}
-
-/// Camel posture from the date of its last change (meta 20): (sitting, in
-/// transition, posture time).
-pub(crate) fn camel_pose(e: &Entity, game_time: i64) -> (bool, bool, i64) {
-    let t = match e.meta.get(&20) {
-        Some(Meta::Long(t)) => *t,
-        _ => 0,
-    };
-    let sitting = t < 0;
-    let time = game_time - t.abs();
-    (sitting, time < if sitting { 40 } else { 52 }, time)
 }
 
 /// Camel seat height (§ 3.4): `h` current height, `s` scale, `front` driver, `pt` fraction of a tick
@@ -344,6 +406,8 @@ thread_local! {
     static PILOT_CHECK_SABOTAGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[cfg(test)]
+mod tests_ecarts_m32;
 #[cfg(test)]
 mod vehicle_tests;
 
@@ -797,7 +861,7 @@ impl App {
     fn seat(&self, vid: i32, rank: usize, pid: i32) -> Option<[f64; 3]> {
         let v = self.entities.map.get(&vid)?;
         let rider = self.entities.map.get(&pid);
-        let animal = rider.is_some_and(|r| r.class == Kind::Mob && riding_offset(&r.kind) == 0.0 && r.kind != "player");
+        let animal = rider.is_some_and(|r| is_animal(&r.kind));
         let p = self.passenger_point(v, vid, rank, rider.map(|r| r.kind.as_str()), animal);
         // Rotation of −yaw around Y (tabulated sines).
         let r = -v.yaw * (std::f32::consts::PI / 180.0);
@@ -818,23 +882,31 @@ impl App {
     fn place_passengers(&mut self) {
         let mut queue = std::mem::take(&mut self.riding.seat_queue);
         self.entities.seat_roots(RidePaths::current().rider_list, &mut queue);
+        self.entities.my_seat_body = None;
         let mut done = 0;
         while done < queue.len() && done < 4096 {
             let vid = queue[done];
             done += 1;
             let Some(v) = self.entities.map.get(&vid) else { continue };
-            let (count, body, equine) = (v.passengers.len(), v.body, is_equine(&v.kind));
+            let (count, in_boat, mount) = (v.passengers.len(), is_boat(&v.kind), MountView::of(v));
             for rank in 0..count {
                 // Read again at every rank instead of copied: seating changes no passenger list.
                 let Some(&pid) = self.entities.map.get(&vid).and_then(|v| v.passengers.get(rank)) else { break };
                 let Some(seat) = self.seat(vid, rank, pid) else { continue };
+                let kind = self.entities.map.get(&pid).map_or("player", |p| p.kind.as_str());
+                let body = self.entities.map.get(&vid).and_then(|v| seat_body(v, pid, kind));
                 if pid == self.player_id {
                     self.player.pos = seat;
                     self.player.vel = [0.0; 3];
+                    self.entities.my_seat_body = body;
+                    if let Some(me) = &mut self.entities.me {
+                        me.mount = mount;
+                    }
                 } else if let Some(p) = self.entities.map.get_mut(&pid) {
                     p.pos = seat;
-                    if equine && p.class != Kind::Other {
-                        p.body = body;
+                    p.mount = mount;
+                    if let Some(body) = body.filter(|_| p.class != Kind::Other) {
+                        turn_rider(p, body, in_boat);
                     }
                     if !p.passengers.is_empty() {
                         queue.push(pid);
