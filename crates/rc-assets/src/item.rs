@@ -212,11 +212,13 @@ pub enum ComponentPred {
     Unsupported,
 }
 
-/// Time zone of a `local_time` property: the system's, or a fixed offset (seconds).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Time zone of a `local_time` property: the system's, a fixed offset (seconds), or a zone of the
+/// world's base (`Europe/Paris`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimeZone {
     System,
     Fixed(i32),
+    Named(String),
 }
 
 /// Last result of a `local_time` property and the instant of its next computation (ms of
@@ -760,6 +762,8 @@ struct Loader<'a> {
     grass: Option<Image>,
     /// [`chest_textures`].
     chests: Vec<String>,
+    /// The definition being read holds a value that the game refuses: it drops the whole definition.
+    failed: bool,
     /// The item atlas.
     atlas: crate::atlas::Atlas,
 }
@@ -1019,6 +1023,10 @@ impl Loader<'_> {
             }
             "minecraft:select" => {
                 let prop = select_prop(v);
+                if let SelectProp::LocalTime { pattern, .. } = &prop {
+                    let zone = v.get("time_zone").and_then(Value::as_str);
+                    self.failed |= !local_time::valid(pattern) || time_zone(zone).is_none();
+                }
                 let cases = v
                     .get("cases")
                     .and_then(Value::as_array)
@@ -1224,38 +1232,40 @@ fn component_pred(v: &Value) -> ComponentPred {
     }
 }
 
-/// Time zone of a `local_time` property: fixed-offset identifiers (`UTC`, `GMT`,
-/// `GMT+1`, `GMT-05:30`, `Etc/GMT+3`…); any other zone name takes the system's.
-fn time_zone(id: Option<&str>) -> TimeZone {
-    let Some(id) = id else { return TimeZone::System };
-    if matches!(id, "UTC" | "GMT" | "UCT" | "Etc/UTC" | "Etc/GMT" | "Etc/UCT" | "Zulu" | "Universal" | "Greenwich") {
-        return TimeZone::Fixed(0);
+/// Time zone of a `local_time` property: `GMT±h[[:]mm[[:]ss]]`, or a zone of the world's base;
+/// `None`: neither.
+fn time_zone(id: Option<&str>) -> Option<TimeZone> {
+    let Some(id) = id else { return Some(TimeZone::System) };
+    if zones::family(id) == zones::Family::Place && let Some(off) = fixed_zone(id) {
+        return Some(if off == 0 { TimeZone::Named("GMT".into()) } else { TimeZone::Fixed(off) });
     }
-    // `Etc/GMT±n` zones: inverted sign (POSIX convention).
-    if let Some(n) = id.strip_prefix("Etc/GMT").and_then(|n| n.parse::<i32>().ok()) {
-        return TimeZone::Fixed(-n * 3600);
-    }
-    // Free form `GMT` sign hours [`:`] [minutes].
-    let Some(rest) = id.strip_prefix("GMT") else { return TimeZone::System };
-    let (sign, digits) = match rest.as_bytes().first() {
-        Some(b'+') => (1, &rest[1..]),
-        Some(b'-') => (-1, &rest[1..]),
-        _ => return TimeZone::System,
+    zones::known(id).then(|| TimeZone::Named(id.into()))
+}
+
+/// Offset (seconds) of a zone `GMT±…` (capitals or not), `None` for any other name.
+fn fixed_zone(id: &str) -> Option<i32> {
+    let rest = &id[id.get(..3).filter(|g| g.eq_ignore_ascii_case("GMT"))?.len()..];
+    let (sign, digits) = match rest.strip_prefix('+') {
+        Some(digits) => (1, digits),
+        None => (-1, rest.strip_prefix('-')?),
     };
-    // Digits and a colon only (the forms below cut the text by bytes).
-    if !digits.bytes().all(|b| b.is_ascii_digit() || b == b':') {
-        return TimeZone::System;
-    }
-    let (h, m) = match digits.split_once(':') {
-        Some((h, m)) if (1..=2).contains(&h.len()) && m.len() == 2 => (h, m),
-        None if (1..=2).contains(&digits.len()) => (digits, "0"),
-        None if digits.len() == 4 => (&digits[..2], &digits[2..]),
-        _ => return TimeZone::System,
+    let two = |s: &str| (s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<i32>().ok())?;
+    // One digit less: the hour has only one.
+    let hour = |s: &str| if s.len() == 1 { two(&format!("0{s}")) } else { two(s) };
+    let (h, m, s) = if digits.contains(':') {
+        let mut parts = digits.splitn(3, ':');
+        let h = hour(parts.next()?)?;
+        (h, two(parts.next()?)?, parts.next().map_or(Some(0), two)?)
+    } else {
+        let at = digits.len() - digits.len().saturating_sub(1) / 2 * 2;
+        let rest = digits.get(at..)?;
+        let part = |i: usize| rest.get(i..i + 2).map_or(Some(0), two);
+        if digits.len() > 6 {
+            return None;
+        }
+        (hour(digits.get(..at)?)?, part(0)?, part(2)?)
     };
-    match (h.parse::<i32>(), m.parse::<i32>()) {
-        (Ok(h), Ok(m)) if h <= 23 && m <= 59 => TimeZone::Fixed(sign * (h * 3600 + m * 60)),
-        _ => TimeZone::System,
-    }
+    (h <= 23 && m <= 59 && s <= 59).then_some(sign * (h * 3600 + m * 60 + s))
 }
 
 fn select_prop(v: &Value) -> SelectProp {
@@ -1273,7 +1283,7 @@ fn select_prop(v: &Value) -> SelectProp {
             SelectProp::LocalTime {
                 pattern: s("pattern"),
                 locale: s("locale"),
-                zone: time_zone(v.get("time_zone").and_then(Value::as_str)),
+                zone: time_zone(v.get("time_zone").and_then(Value::as_str)).unwrap_or(TimeZone::System),
                 cache: TimeCache::default(),
             }
         }
@@ -1486,6 +1496,7 @@ impl ItemModels {
             frames: Vec::new(),
             grass: texture::load(assets, "minecraft:colormap/grass"),
             chests: chest_textures(assets),
+            failed: false,
             atlas: crate::atlas::Atlas::load(assets, "minecraft:items"),
         };
         let mut defs = HashMap::new();
@@ -1507,6 +1518,9 @@ impl ItemModels {
             };
             let Some(model) = json.get("model") else { continue };
             let node = l.node(model, &IDENTITY);
+            if std::mem::take(&mut l.failed) {
+                continue;
+            }
             let oversized = json.get("oversized_in_gui").and_then(Value::as_bool).unwrap_or(false);
             let on_swap = json.get("hand_animation_on_swap").and_then(Value::as_bool).unwrap_or(true);
             let scale = json.get("swap_animation_scale").and_then(Value::as_f64).unwrap_or(1.0) as f32;
@@ -2245,6 +2259,7 @@ fn number(p: &NumProp, s: &dyn StackView, env: &dyn EvalEnv, seed: i32, wobble: 
 }
 
 mod local_time;
+mod zones;
 
 // Resource cache (`cache.rs`): baked definitions and models.
 mod codec {
@@ -2364,12 +2379,14 @@ mod codec {
             match self {
                 TimeZone::System => tag(w, 0),
                 TimeZone::Fixed(s) => (tag(w, 1), s.enc(w)).1,
+                TimeZone::Named(id) => (tag(w, 2), id.enc(w)).1,
             }
         }
         fn dec(r: &mut R<'_>) -> Option<Self> {
             Some(match u8::dec(r)? {
                 0 => TimeZone::System,
                 1 => TimeZone::Fixed(Codec::dec(r)?),
+                2 => TimeZone::Named(Codec::dec(r)?),
                 _ => return None,
             })
         }
@@ -2688,14 +2705,14 @@ mod tests_g1f11;
 mod tests {
     use super::*;
 
-    /// A zone of a pack with non-ASCII text after `GMT+` takes the system's zone (it used to cut
-    /// a character in two and panic while the pack loaded).
+    /// A zone of a pack with non-ASCII text after `GMT+` is unknown (it used to cut a character in
+    /// two and panic while the pack loaded).
     #[test]
-    fn time_zone_with_non_digits_takes_the_system_zone() {
+    fn time_zone_with_non_digits_is_unknown() {
         for id in ["GMT+€a", "GMT-é1", "GMT+1€", "GMT+€:30", "GMT++5", "GMT+-130"] {
-            assert_eq!(time_zone(Some(id)), TimeZone::System, "{id}");
+            assert_eq!(time_zone(Some(id)), None, "{id}");
         }
-        assert_eq!(time_zone(Some("GMT+0130")), TimeZone::Fixed(5400));
+        assert_eq!(time_zone(Some("GMT+0130")), Some(TimeZone::Fixed(5400)));
     }
 
     /// The chest texture fixed by a definition is evaluated without a `Vec` of its own: same layer

@@ -50,14 +50,14 @@ impl StackView for T {
 }
 
 pub(super) struct V {
-    holder: bool,
-    last_death: Option<(String, [i32; 3])>,
-    keys: Vec<&'static str>,
-    view: bool,
-    now: Option<i64>,
-    offset: i64,
+    pub(super) holder: bool,
+    pub(super) last_death: Option<(String, [i32; 3])>,
+    pub(super) keys: Vec<&'static str>,
+    pub(super) view: bool,
+    pub(super) now: Option<i64>,
+    pub(super) offset: i64,
     /// Monotonic clock; `None`: follows the wall clock.
-    up: Option<i64>,
+    pub(super) up: Option<i64>,
 }
 
 impl Default for V {
