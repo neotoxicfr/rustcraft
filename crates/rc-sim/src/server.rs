@@ -633,8 +633,10 @@ impl Server {
             })
         });
         let dim = Dimension::new(&world, &dim_name, height).with_generator(wgs.generator_type(&dim_name));
-        let read = |f: &str| nbtio::read_dat(&world.join("data").join("minecraft").join(f)).ok();
-        let rules = read("game_rules.dat").and_then(|v| v.get("data").cloned()).unwrap_or(Nbt::Compound(Vec::new()));
+        let rules_path = world.join("data").join("minecraft").join("game_rules.dat");
+        let rules = crate::saved_data::read(&rules_path, rc_datafix::SavedData::GameRules)
+            .and_then(|v| v.get("data").cloned())
+            .unwrap_or(Nbt::Compound(Vec::new()));
         let clocks_loaded = crate::world_clocks::read(&world, regs.entries("minecraft:world_clock"));
         let spawn = level.spawn_pos;
         let pos =
@@ -672,7 +674,10 @@ impl Server {
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
-        let prog = Box::new(crate::progress::Progress::new(tree, &world, uuid)); // S9
+        let prog = match crate::progress::Progress::new(tree, &world, uuid) {
+            Ok(prog) => Box::new(prog), // S9
+            Err(e) => return fail(peer, e),
+        };
         step("commands and advancements");
         eprintln!("singleplayer: opened in {:.0} ms", opened.elapsed().as_secs_f64() * 1e3);
         // Before the literal: uses no random source (the order of test seeds does not move).

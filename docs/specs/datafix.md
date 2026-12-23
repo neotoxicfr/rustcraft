@@ -117,9 +117,22 @@ harm and is written like the game writes it.
   the chunks it rereads the same way; a converted proto-chunk is written back converted. The
   conversion is told the dimension and the type of its chunk generator (2832 asks for it).
 - Entity chunks and points of interest, as they are read.
+- Saved data (`data/minecraft/*.dat` of the world and of each dimension, command storage, maps):
+  one reader for all, `saved_data::read` in `rc-sim`.
+- A player's statistics and advancements, when the player enters. JSON: the fields keep their order,
+  and the version is taken out of the advancements first (every other field is one).
+- Structure templates, from the world's `generated` folder or from a data pack, generated ones
+  included.
+- Structure starts read without their chunk (`/locate`, exploration maps, mobs of a structure): the
+  two places they have had, alone. A reference `/locate` adds converts the whole chunk first, since
+  it writes it back.
 - "Optimize World": `level.dat` first (`anvil-world.md` § 8.5), then every chunk, entity chunk and
   points of interest chunk of an older version is converted and rewritten ("converted"); one too
   old is "skipped".
+
+The files other than chunks and players keep the version their content was last changed in, so an
+up-to-date world holds older ones. One older than the chain covers that no rule changes up to there
+is converted from there (`upgrade_from_or_unchanged`).
 
 ## Too old
 
@@ -134,7 +147,10 @@ Data older than the chain covers is never misread:
 - a points of interest chunk is read as absent (the loaded chunk's blocks give the points again,
   without their claims), and its file is never written over;
 - a player does not enter the world, host or guest, and is told the version of their file, which
-  is never written over.
+  is never written over; the same for their statistics and advancements;
+- saved data are read as absent, and no save writes over their file;
+- a structure template is read as it is (nothing is ever written over it);
+- structure starts are none.
 
 Each older version the chain gains lowers `OLDEST_CONVERTIBLE`, with its rules and map changes.
 
@@ -151,6 +167,11 @@ interest and a player waiting for entities (see "Known differences"). Where the 
 - A chunk is damaged: the host is told, a new one is generated in its place.
 - An entity chunk is not read, and its file is never written over.
 - A points of interest chunk is read as absent, as a too old one is, and never written over.
+- Saved data are as good as absent, and the next save takes their place.
+- Statistics or advancements turn the player away (`multiplayer.disconnect.invalid_player_data`),
+  and their files stay as they were.
+- A structure template gives nothing: the next source that holds it is asked (world, then packs).
+- Structure starts read alone: the chunk is as good as absent, `/locate` asks the generation.
 - "Optimize World" stops there: what was rewritten before that chunk stays so. A chunk whose data are
   damaged past their first bytes does the same (`anvil-world.md` § 8.5).
 

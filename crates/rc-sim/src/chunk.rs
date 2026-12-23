@@ -934,6 +934,41 @@ pub fn upgrade(root: &mut Nbt, dimension: &str, generator: Option<&str>) -> Resu
     Ok(converted)
 }
 
+/// What a chunk read from disk records of its structure starts (`structures.starts`), at the current
+/// data version. Like the game, a chunk of an older version has that part alone converted. `None`:
+/// the conversion fails, and the chunk is as good as absent. One older than the conversion covers
+/// records nothing we can read.
+pub(crate) fn stored_starts(root: Nbt, dimension: &str, generator: Option<&str>) -> Option<Nbt> {
+    let kind = rc_datafix::FileKind::Chunk;
+    let from = rc_datafix::data_version(&root, kind);
+    if from >= rc_datafix::CURRENT_VERSION {
+        return Some(root);
+    }
+    let holding = |path: &[&str], inner: &Nbt| {
+        path.iter().rev().fold(inner.clone(), |inner, name| Nbt::Compound(vec![((*name).to_owned(), inner)]))
+    };
+    let mut part = Nbt::Compound(vec![("DataVersion".into(), Nbt::Int(from))]);
+    if let Some(starts) = root.get("Level").and_then(|l| l.get("Structures")?.get("Starts")) {
+        crate::nbtio::set(&mut part, "Level", holding(&["Structures", "Starts"], starts));
+    }
+    if let Some(starts) = root.get("structures").and_then(|s| s.get("starts")) {
+        crate::nbtio::set(&mut part, "structures", holding(&["starts"], starts));
+    }
+    #[cfg(test)]
+    if let Some(wanted) = root.get(crate::nbtio::CONVERTS_FOR) {
+        crate::nbtio::set(&mut part, crate::nbtio::CONVERTS_FOR, wanted.clone());
+    }
+    let context = rc_datafix::Context { dimension: Some(dimension), generator };
+    match crate::nbtio::upgrade_or_unchanged(kind, &mut part, from, &context) {
+        rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) | rc_datafix::Outcome::Upgraded(_) => Some(part),
+        rc_datafix::Outcome::TooOld(_) => Some(Nbt::Compound(Vec::new())),
+        rc_datafix::Outcome::Failed(failure) => {
+            eprintln!("singleplayer: structure starts of a chunk not read: {failure}");
+            None
+        }
+    }
+}
+
 /// The sections of a chunk as the game takes them before it looks at their blocks: what is not a
 /// compound is skipped, a missing height is 0, a field of another type is a field left out. A light
 /// layer of another size is damage, in any section.

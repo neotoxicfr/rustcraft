@@ -107,7 +107,7 @@ impl Server {
         }
         #[cfg(test)]
         cache.reads.set(cache.reads.get() + 1);
-        let starts = match self.dim.load_raw("region", &[chunk]).pop().and_then(|(_, root)| root) {
+        let starts = match self.dim.stored_starts(chunk) {
             Some(root) => root.get("structures").and_then(|s| s.get("starts")).cloned(),
             None => {
                 let generator = self.generator.as_ref().and_then(|g| g.built_generator(&self.dim.name));

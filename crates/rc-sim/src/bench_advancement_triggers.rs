@@ -135,7 +135,8 @@ fn loading(pass: usize) {
     let len = all.len();
     all = (0..len).map(|i| all[(i * 7919) % len]).collect();
     let mut full =
-        ProgressPaths::forced(ProgressPaths::NEW, || crate::progress::Progress::new(tree.clone(), &world, 9));
+        ProgressPaths::forced(ProgressPaths::NEW, || crate::progress::Progress::new(tree.clone(), &world, 9))
+            .expect("no file yet");
     for &(a, c) in &all {
         full.grant(a, c);
     }
@@ -144,7 +145,8 @@ fn loading(pass: usize) {
     std::fs::write(&file, full.to_json(4000)).unwrap();
     for (case, paths) in case_paths() {
         let (us, allocs) = time(1, 5, || {
-            let mut read = ProgressPaths::forced(paths, || crate::progress::Progress::new(tree.clone(), &world, 9));
+            let mut read = ProgressPaths::forced(paths, || crate::progress::Progress::new(tree.clone(), &world, 9))
+                .expect("current files");
             assert_eq!(read.order.len(), tree.list.len());
             let _ = read.flush();
         });

@@ -256,7 +256,7 @@ impl Server {
         if self.dim.name == crate::dims::OVERWORLD && !path.exists() {
             path = raids_path(&self.world);
         }
-        if let Ok(root) = crate::nbtio::read_dat(&path)
+        if let Some(root) = crate::saved_data::read(&path, rc_datafix::SavedData::Raids)
             && let Some(d) = root.get("data")
         {
             let r = &mut self.mobs.ill.raids;

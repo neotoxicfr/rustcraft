@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rc_proto::nbt::Nbt;
 
-use crate::nbtio::{self, int};
+use crate::nbtio::int;
 
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
 const SILVER: u64 = 0x6A09_E667_F3BC_C909;
@@ -187,7 +187,7 @@ pub struct Sequences {
 impl Sequences {
     pub fn load(world_dir: &Path, world_seed: i64) -> Sequences {
         let path = world_dir.join("data").join("minecraft").join("random_sequences.dat");
-        let root = nbtio::read_dat(&path).ok();
+        let root = crate::saved_data::read(&path, rc_datafix::SavedData::RandomSequences);
         let d = root.as_ref().and_then(|r| r.get("data"));
         let mut seqs = BTreeMap::new();
         if let Some(Nbt::Compound(f)) = d.and_then(|d| d.get("sequences")) {

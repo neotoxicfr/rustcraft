@@ -43,9 +43,9 @@ impl State {
     /// counting from this instant (a session without any stopwatch command still counts).
     pub(crate) fn read(world: &std::path::Path) -> State {
         let mut state = State::default();
-        let Ok(root) = crate::nbtio::read_dat(&stopwatches_path(world)) else { return state };
+        let root = crate::saved_data::read(&stopwatches_path(world), rc_datafix::SavedData::Stopwatches);
         let now = millis();
-        if let Some(Nbt::Compound(f)) = root.get("data").and_then(|d| d.get("stopwatches")) {
+        if let Some(Nbt::Compound(f)) = root.as_ref().and_then(|r| r.get("data")?.get("stopwatches")) {
             for (k, v) in f {
                 state.stopwatches.insert(k.clone(), (now, v.as_i64().unwrap_or(0)));
             }

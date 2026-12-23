@@ -1,0 +1,349 @@
+//! The files kept beside the chunks and the players' data, written by an older version: saved data,
+//! statistics, advancements, structure templates, structure starts read apart from their chunk.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use rc_data::VersionData;
+use rc_datafix::FileKind;
+use rc_proto::nbt::Nbt;
+
+use crate::blocks::probe::Probe;
+use crate::chunk::DATA_VERSION;
+use crate::dims::OVERWORLD;
+use crate::nbtio;
+use crate::newworld::{NewWorld, Preset, create_world};
+use crate::old_world_tests::{read_raw, snbt, write_raw};
+use crate::saved_data::current_json;
+use crate::tests_ecarts_am1::{
+    OLD, TOO_OLD, assert_told, dat, failing, files_of, guest_turned_away, host_turned_away, scratch, with_version,
+};
+
+const THE_END: &str = "minecraft:the_end";
+
+/// A new flat world.
+fn flat_world(tag: &str) -> (PathBuf, Arc<VersionData>) {
+    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let dir = scratch(&format!("am2-{tag}"));
+    let mut w = NewWorld::new(tag);
+    (w.seed, w.preset) = (1, Preset::Flat);
+    create_world(&dir, &data, &w).expect("world creation");
+    (dir, data)
+}
+
+fn write(path: &Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    std::fs::write(path, bytes).expect("file");
+}
+
+fn minecraft_data(dir: &Path) -> PathBuf {
+    dir.join("data").join("minecraft")
+}
+
+/// Every saved data file with something in it: its path under the world, its `data`, and what the
+/// server made of it once the world is open.
+type SavedFile = (&'static str, PathBuf, &'static str, fn(&mut Probe) -> String);
+
+fn saved_files(world: &Path) -> Vec<SavedFile> {
+    let (data, overworld) = (minecraft_data(world), minecraft_data(&crate::world::dimension_dir(world, OVERWORLD)));
+    let end = minecraft_data(&crate::world::dimension_dir(world, THE_END));
+    vec![
+        ("sequences", data.join("random_sequences.dat"), r#"{salt: 0, sequences: {"a:b": {source: [L; 1L, 2L]}}}"#, |p| {
+            p.s.life.seqs.get("a:b").next_long().to_string()
+        }),
+        ("storage", world.join("data").join("test").join("command_storage.dat"), "{contents: {x: {a: 1}}}", |p| {
+            format!("{:?}", p.s.cmd.storage)
+        }),
+        ("bars", data.join("custom_boss_events.dat"), r#"{"a:b": {Name: "x", Max: 5}}"#, |p| {
+            p.s.cmd.bars.len().to_string()
+        }),
+        ("stopwatches", data.join("stopwatches.dat"), r#"{stopwatches: {"a:b": 5L}}"#, |p| {
+            p.s.cmd.s9.stopwatches.len().to_string()
+        }),
+        (
+            "tickets",
+            overworld.join("chunk_tickets.dat"),
+            r#"{tickets: [{chunk_pos: [I; 30, 40], type: "minecraft:forced", level: 31}]}"#,
+            |p| format!("{:?}", p.s.cmd.forced),
+        ),
+        ("border", overworld.join("world_border.dat"), "{size: 5000.0d}", |p| p.s.cmd.border.size.to_string()),
+        (
+            "schedule",
+            data.join("scheduled_events.dat"),
+            r#"{events: [{trigger_time: 90000L, id: "a:b", callback: {type: "minecraft:function", id: "a:b"}}]}"#,
+            |p| p.s.cmd.scheduled.len().to_string(),
+        ),
+        (
+            "scoreboard",
+            data.join("scoreboard.dat"),
+            r#"{Objectives: [{Name: "a", CriteriaName: "dummy", DisplayName: "a", RenderType: "integer"}]}"#,
+            |p| p.s.cmd.scores.objectives.len().to_string(),
+        ),
+        ("rules", data.join("game_rules.dat"), r#"{"minecraft:random_tick_speed": 7}"#, |p| {
+            format!("{:?}", p.s.rules.get("minecraft:random_tick_speed"))
+        }),
+        ("weather", data.join("weather.dat"), "{raining: 1b, rain_time: 5000}", |p| p.s.life.weather.raining.to_string()),
+        ("clocks", data.join("world_clocks.dat"), r#"{"minecraft:overworld": {total_ticks: 777L}}"#, |p| {
+            format!("{:?}", p.s.clocks)
+        }),
+        ("map", data.join("maps").join("3.dat"), "{xCenter: 64, zCenter: 64}", |p| p.s.map_get(3).is_some().to_string()),
+        ("map numbers", data.join("maps").join("last_id.dat"), "{map: 41}", |p| {
+            p.s.map_create(0.0, 0.0, 0, false, false).to_string()
+        }),
+        ("trader", data.join("wandering_trader.dat"), "{spawn_delay: 20000, spawn_chance: 40}", |p| {
+            p.s.mobs.npc.tick_delay = 1;
+            p.s.trader_spawner_tick();
+            format!("{} {}", p.s.mobs.npc.spawn_delay, p.s.mobs.npc.spawn_chance)
+        }),
+        ("raids", overworld.join("raids.dat"), "{next_id: 9, tick: 5, raids: []}", |p| {
+            p.s.raids_tick();
+            p.s.mobs.ill.raids.next_id.to_string()
+        }),
+        (
+            "dragon fight",
+            end.join("ender_dragon_fight.dat"),
+            "{dragon_killed: 1b, previously_killed: 1b, needs_state_scanning: 0b, gateways: [I; 1, 2]}",
+            |p| {
+                p.s.in_world(THE_END, |s| {
+                    s.fight_tick();
+                    s.mobs.end.fight.as_ref().map_or(0, |f| f.gateways.len()).to_string()
+                })
+            },
+        ),
+    ]
+}
+
+/// What a world makes of its saved data files, all written by `version` (`None`: no file), their
+/// conversion made to fail or not.
+fn read_saved_files(dir: &Path, data: &Arc<VersionData>, version: Option<(i32, bool)>) -> Vec<(&'static str, String)> {
+    let files = saved_files(dir);
+    for (name, path, content, _) in &files {
+        let _ = std::fs::remove_file(path);
+        let Some((version, fails)) = version else { continue };
+        let root = with_version(Nbt::Compound(vec![("data".into(), snbt(content))]), version);
+        write(path, &dat(&if fails { failing(root) } else { root }));
+        assert!(path.is_file(), "{name}");
+    }
+    let mut p = Probe::open(dir, data.clone());
+    let read = files.iter().map(|(name, _, _, read)| (*name, read(&mut p))).collect();
+    drop(p);
+    read
+}
+
+/// All the saved data files are converted as they are read: those of an older version give what the
+/// same ones of today do, and one whose conversion fails is as good as absent. A world the game
+/// brought to 26.2 keeps files of 26.1 (4786), which nothing changed since: read too. The old code
+/// read them all as current data, whatever their version.
+#[test]
+fn every_saved_data_file_is_converted() {
+    let (dir, data) = flat_world("saved-data");
+    let absent = read_saved_files(&dir, &data, None);
+    let current = read_saved_files(&dir, &data, Some((DATA_VERSION, false)));
+    for (none, some) in absent.iter().zip(&current) {
+        assert_ne!(none, some, "the file changes nothing");
+    }
+    for version in [OLD, 4786] {
+        assert_eq!(read_saved_files(&dir, &data, Some((version, false))), current, "version {version}");
+    }
+    assert_eq!(read_saved_files(&dir, &data, Some((OLD, true))), absent, "conversion failed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the conversion changes reaches the game: an objective that counts the uses of an item
+/// renamed since goes on counting them. The old code left it on the old name, which nothing uses.
+#[test]
+fn an_objective_follows_its_renamed_item() {
+    let world = scratch("am2-objective");
+    let board = snbt(
+        r#"{data: {Objectives: [{Name: "used", CriteriaName: "minecraft.used:minecraft.ocean_explorer_map",
+            DisplayName: "used", RenderType: "integer"}]}}"#,
+    );
+    write(&minecraft_data(&world).join("scoreboard.dat"), &dat(&with_version(board, OLD)));
+    let read = crate::commands::scores::Board::read(&world);
+    let criteria: Vec<&str> = read.objectives.iter().map(|o| o.criteria.as_str()).collect();
+    assert_eq!(criteria, ["minecraft.used:minecraft.ocean_monument_map"]);
+}
+
+/// A file older than the conversion covers is not read, and no save writes over it; the others are
+/// saved. The old code read its fields under today's names (a warning time in seconds taken for
+/// ticks) and wrote that over the file.
+#[test]
+fn a_file_too_old_to_convert_is_kept() {
+    let (dir, data) = flat_world("kept");
+    let folder = minecraft_data(&crate::world::dimension_dir(&dir, OVERWORLD));
+    let border = folder.join("world_border.dat");
+    let old = dat(&with_version(snbt("{data: {size: 5000.0d, warning_time: 30}}"), TOO_OLD));
+    write(&border, &old);
+    let rules = minecraft_data(&dir).join("game_rules.dat");
+    let run = |p: &mut Probe, command: &str| {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, command).0, "{command}");
+    };
+    let mut p = Probe::open(&dir, data.clone());
+    assert_eq!(p.s.cmd.border.warn_time, 300, "read under today's names");
+    run(&mut p, "worldborder set 300");
+    run(&mut p, "gamerule minecraft:random_tick_speed 9");
+    p.s.save(true);
+    drop(p);
+    assert_eq!(std::fs::read(&border).expect("border"), old, "written over");
+    let saved = nbtio::read_dat(&rules).expect("game rules");
+    assert_eq!(saved.get("data").and_then(|d| nbtio::int(d, "minecraft:random_tick_speed")), Some(9));
+    // Brought to this version (by the game): read and saved like any other.
+    write(&border, &dat(&with_version(snbt("{data: {size: 5000.0d, warning_time: 600}}"), DATA_VERSION)));
+    let mut p = Probe::open(&dir, data);
+    assert_eq!((p.s.cmd.border.size, p.s.cmd.border.warn_time), (5000.0, 600));
+    run(&mut p, "worldborder set 300");
+    p.s.save(true);
+    drop(p);
+    let saved = nbtio::read_dat(&border).expect("border");
+    assert_eq!(saved.get("data").and_then(|d| nbtio::f64s::<1>(Some(&Nbt::List(vec![d.get("size")?.clone()])))), Some([300.0]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn stats_file(world: &Path, name: &str) -> PathBuf {
+    let uuid = nbtio::uuid_text(rc_client::offline_uuid(name));
+    world.join("players").join("stats").join(format!("{uuid}.json"))
+}
+
+/// Statistics of an older version count under today's names. The old code kept the old ones, which
+/// it then sent to the client and saved.
+#[test]
+fn statistics_are_converted() {
+    let world = scratch("am2-stats");
+    let file = |version: i32| {
+        format!(r#"{{"stats":{{"minecraft:used":{{"minecraft:ocean_explorer_map":3}}}},"DataVersion":{version}}}"#)
+    };
+    for (version, name) in [(OLD, "ocean_monument_map"), (4786, "ocean_monument_map"), (DATA_VERSION, "ocean_explorer_map")] {
+        write(&stats_file(&world, "A"), file(version).as_bytes());
+        let stats = crate::stats::Stats::read(&world, rc_client::offline_uuid("A")).expect("statistics");
+        assert_eq!(stats.get("minecraft:used", &format!("minecraft:{name}")), 3, "version {version}");
+    }
+}
+
+/// Advancements of an older version keep their order (which was started first) and their content; a
+/// file of this version is not touched, one that is no JSON is left to its reader.
+#[test]
+fn advancements_keep_their_order() {
+    let path = Path::new("advancements.json");
+    let read = |text: &str| {
+        let text = current_json(FileKind::Advancements, path, text.as_bytes().to_vec()).expect("read");
+        String::from_utf8(text).expect("text")
+    };
+    let entries = r#""minecraft:story/root":{"criteria":{"crafting_table":"2026-01-02 03:04:05 +0400"},"done":true},
+        "minecraft:adventure/root":{"criteria":{"b":"2026-01-02 03:04:06 +0400"},"done":false}"#;
+    let order = |text: &str| ["story/root", "adventure/root"].map(|id| text.find(id).expect("advancement"));
+    let converted = read(&format!(r#"{{{entries},"DataVersion":{OLD}}}"#));
+    assert!(order(&converted).is_sorted(), "{converted}");
+    let value: serde_json::Value = serde_json::from_str(&converted).expect("JSON");
+    assert_eq!(value["DataVersion"], DATA_VERSION);
+    assert_eq!(value["minecraft:story/root"]["criteria"]["crafting_table"], "2026-01-02 03:04:05 +0400");
+    for text in [format!(r#"{{ {entries}, "DataVersion": {DATA_VERSION} }}"#), "{\"cut\":".into(), "[]".into()] {
+        assert_eq!(read(&text), text);
+    }
+}
+
+/// Statistics or advancements that are not converted: neither the host nor a guest enters the world,
+/// told what the game tells, and the files stay as they were. The old code let them in with the old
+/// data taken for current ones, written over at the first save.
+#[test]
+fn players_whose_progress_is_not_converted_do_not_enter() {
+    let marker = nbtio::CONVERTS_FOR;
+    let failing = format!(r#"{{"{marker}":"x","stats":{{}},"DataVersion":{OLD}}}"#);
+    // Short grass was renamed after this version.
+    let too_old = r#"{"stats":{"minecraft:mined":{"minecraft:grass":1}},"DataVersion":3000}"#.to_owned();
+    let refused = "multiplayer.disconnect.invalid_player_data";
+    let cases = [("stats", &failing, refused), ("stats", &too_old, "data version 3000"), ("advancements", &failing, refused)];
+    let file = |dir: &Path, folder: &str, name: &str| {
+        let uuid = nbtio::uuid_text(rc_client::offline_uuid(name));
+        dir.join("players").join(folder).join(format!("{uuid}.json"))
+    };
+    let (dir, data) = flat_world("progress-host");
+    for (folder, text, told) in cases {
+        let path = file(&dir, folder, "Host");
+        write(&path, text.as_bytes());
+        assert_told(&host_turned_away(&dir, &data), told, folder);
+        assert_eq!(&std::fs::read_to_string(&path).expect("file"), text, "{folder}: written over");
+        std::fs::remove_file(&path).expect("removed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let (mut p, dir) = crate::tests_g3f13::open("am2-progress-guest");
+    crate::lan::announce::LOCAL_ONLY.store(true, Ordering::Relaxed);
+    p.s.lan_publish(0).expect("opening");
+    for (rank, (folder, text, told)) in cases.into_iter().enumerate() {
+        let name = format!("Guest{rank}");
+        let path = file(&dir, folder, &name);
+        write(&path, text.as_bytes());
+        guest_turned_away(&mut p, &name, told);
+        p.s.save(true);
+        assert_eq!(&std::fs::read_to_string(&path).expect("file"), text, "{folder}: written over");
+    }
+    p.s.lan_close();
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// A structure template of an older version, from the world's folder or a data pack, is converted:
+/// a sign of before 26.3 keeps the right to run operator commands. One whose conversion fails gives
+/// nothing. The old code placed the block entities as they were written.
+#[test]
+fn templates_are_converted() {
+    let (dir, data) = flat_world("templates");
+    let sign = snbt(
+        r#"{size: [1, 1, 1], entities: [], palette: [{Name: "minecraft:oak_sign"}],
+            blocks: [{pos: [0, 0, 0], state: 0, nbt: {id: "minecraft:sign"}}]}"#,
+    );
+    let old = with_version(sign, OLD);
+    let world = |name: &str| dir.join("generated").join("t").join("structure").join(format!("{name}.nbt"));
+    write(&world("old"), &dat(&old));
+    write(&world("failing"), &dat(&failing(old.clone())));
+    let mut p = Probe::open(&dir, data);
+    let signs = |t: crate::tech_blocks::Tpl| {
+        let blocks = t.t.palettes[0].iter();
+        blocks.map(|b| b.nbt.as_ref().and_then(|n| nbtio::int(n, "allow_op_features"))).collect::<Vec<_>>()
+    };
+    assert_eq!(p.s.template_get("t:old").map(signs), Some(vec![Some(1)]));
+    assert!(p.s.template_get("t:failing").is_none(), "read all the same");
+    drop(p);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What `/locate` and the exploration maps read of a stored chunk is converted, that part alone; a
+/// reference added to it is written with the whole chunk at this version. A chunk that is not
+/// converted is not written over. The old code wrote the reference back into the old chunk as it was.
+#[test]
+fn structure_starts_are_read_converted() {
+    let (p, dir) = crate::tests_g3f13::open("am2-starts");
+    let (data, path) = (p.s.data.clone(), p.s.dim.region_path("region", (100, 100)));
+    drop(p);
+    let id = "minecraft:village_plains";
+    let chunk = |x: i32, version: i32| {
+        let root = snbt(&format!(
+            r#"{{xPos: {x}, zPos: 100, Status: "minecraft:full", sections: [],
+                structures: {{References: {{}}, starts: {{"{id}": {{id: "{id}", references: 0}}}}}}}}"#
+        ));
+        with_version(root, version)
+    };
+    write_raw(&path, (100, 100), &chunk(100, OLD));
+    write_raw(&path, (101, 100), &failing(chunk(101, OLD)));
+    // Before 1.18: under `Level`, its structures under other names.
+    let before = r#"{Level: {xPos: 102, zPos: 100, Status: "full", Structures: {Starts: {Village: {id: "Village"}}}}}"#;
+    write_raw(&path, (102, 100), &with_version(snbt(before), 2586));
+    let mut p = Probe::open(&dir, data);
+    let recorded = |p: &Probe, x: i32| {
+        let starts = p.s.dim.stored_starts((x, 100))?;
+        Some(starts.get("structures").and_then(|s| s.get("starts")?.get(id)).is_some())
+    };
+    assert_eq!([100, 101, 102, 103].map(|x| recorded(&p, x)), [Some(true), None, Some(false), None]);
+    let before = [101, 102].map(|x| read_raw(&path, (x, 100)));
+    let generator = p.s.locate_gen().expect("generator");
+    for x in 100..103 {
+        assert!(p.s.try_add_structure_reference(&generator, x, 100, id));
+    }
+    p.s.save(true);
+    drop(p);
+    let root = nbtio::parse_root(&read_raw(&path, (100, 100)).expect("chunk")).expect("compound");
+    let references = root.get("structures").and_then(|s| nbtio::int(s.get("starts")?.get(id)?, "references"));
+    assert_eq!((nbtio::int(&root, "DataVersion"), references), (Some(i64::from(DATA_VERSION)), Some(1)));
+    assert_eq!([101, 102].map(|x| read_raw(&path, (x, 100))), before, "written over");
+    let _ = std::fs::remove_dir_all(&dir);
+}
