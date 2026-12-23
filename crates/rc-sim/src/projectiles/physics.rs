@@ -610,7 +610,7 @@ impl Server {
     /// kept), the old one removed (it no longer touches anything). Ender pearl through a gateway:
     /// stopped dead; from the End to the surface, refused as long as its player has not seen the credits.
     pub(crate) fn proj_portal_tick(&mut self, p: &mut Proj) {
-        if p.removed || !self.dims.ents.contains_key(&p.id) || self.rides.involves(p.id) {
+        if p.removed || !self.dims.ents.contains_key(&p.id) || self.no_portal_for(p.id) {
             return;
         }
         let Some(pr) = self.entity_portal_process(p.id, crate::portal::PROJECTILE_COOLDOWN) else { return };
@@ -650,11 +650,15 @@ impl Server {
         copy.track = Default::default();
         let ep = self.dims.ents.remove(&p.id).unwrap_or_default();
         let dim = t.dim.clone();
+        let riders = self.riders_packed(p.id);
         self.in_world(&dim, |s| {
-            copy.id = s.proj_new_id();
-            s.dims.ents.insert(copy.id, ep);
+            let id = s.proj_new_id();
+            copy.id = id;
+            s.dims.ents.insert(id, ep);
             copy.rank = crate::walk::next_rank();
             s.proj.list.push(copy);
+            s.passengers_to_read(id, &riders);
+            s.rides_settle(Some(t.pos));
         });
         self.place_transition_ticket(&t);
     }

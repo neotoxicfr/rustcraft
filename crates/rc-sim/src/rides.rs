@@ -69,11 +69,6 @@ impl Rides {
         self.on.get(&id).copied()
     }
 
-    /// Entity `id`, neither a mob nor a minecart, rides or carries: it goes through no portal.
-    pub(crate) fn involves(&self, id: i32) -> bool {
-        self.carried(id) || !self.riders(id).is_empty()
-    }
-
     /// Riders of `id`, a vehicle that is neither a mob, a minecart nor a boat.
     pub(crate) fn riders(&self, id: i32) -> &[Passenger] {
         self.under.get(&id).map_or(&[], |c| &c.riders)
@@ -1254,15 +1249,30 @@ impl Server {
         }
     }
 
-    /// Entity `id`, neither a mob nor a player, leaves the world without a trace, with all it
-    /// carries.
-    pub(crate) fn take_away(&mut self, id: i32) {
+    /// Entity `id`, neither a mob, a minecart nor a boat, goes through no portal: what rides passes
+    /// with its vehicle alone, and what carries a player waits for it to get off.
+    pub(crate) fn no_portal_for(&self, id: i32) -> bool {
+        self.rides.carried(id) || self.passengers_carry_player(self.rides.riders(id), id)
+    }
+
+    /// What `id`, neither a mob, a minecart nor a boat and about to go to another world, carries: out
+    /// of this one, as compounds `Server::passengers_to_read` makes real again on it over there.
+    pub(crate) fn riders_packed(&mut self, id: i32) -> Vec<Nbt> {
+        let Some(c) = self.rides.under.get(&id) else { return Vec::new() };
+        let list = self.passengers_nbt(&c.riders, &c.kept);
+        self.take_riders_away(id);
+        self.rides.under.remove(&id);
+        list
+    }
+
+    /// The riders of `id` leave the world without a trace, with all they carry.
+    fn take_riders_away(&mut self, id: i32) {
         for p in self.riders_of(id).to_vec() {
             self.unlink(p.id());
             match p {
                 Passenger::Player(_) => {}
                 Passenger::Mob(id) => {
-                    self.take_away(id);
+                    self.take_riders_away(id);
                     if let Some(m) = self.mobs.get_mut(id) {
                         m.removed = true;
                     }
@@ -1270,6 +1280,12 @@ impl Server {
                 Passenger::Other(o) => self.take_away(o),
             }
         }
+    }
+
+    /// Entity `id`, neither a mob nor a player, leaves the world without a trace, with all it
+    /// carries.
+    pub(crate) fn take_away(&mut self, id: i32) {
+        self.take_riders_away(id);
         match self.place_of(id) {
             Some(Place::Still(c, k) | Place::Deco(c, k)) => {
                 let held_by = self.holders_of_chunk(c);

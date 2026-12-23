@@ -462,6 +462,92 @@ fn riders_take_the_fall_of_their_vehicle() {
     finish(p, dir);
 }
 
+// ---------- Portals ----------
+
+/// The server works in world `name`, muted.
+fn swap_world(p: &mut Probe, name: &str) {
+    p.s.muted = true;
+    p.s.enter_world(name);
+}
+
+/// Riders and vehicles of every kind go through a portal together, whatever carries them: a pig
+/// with a display that itself carries a chicken, an item with a display on it, primed TNT with a
+/// chicken. Before: whatever was neither a mob nor a minecart and carried something stayed there.
+#[test]
+fn riders_of_every_kind_go_through_a_portal_with_their_vehicle() {
+    let (mut p, dir) = open("m16-portal");
+    let chicken = "{id:\"minecraft:chicken\",NoAI:1b}";
+    let summons = [
+        format!("pig {{}} {{NoGravity:1b,NoAI:1b,Passengers:[{{id:\"minecraft:text_display\",text:\"a\",Passengers:[{chicken}]}}]}}"),
+        "item {} {NoGravity:1b,Item:{id:\"minecraft:stone\"},Passengers:[{id:\"minecraft:item_display\"}]}".to_owned(),
+        format!("tnt {{}} {{NoGravity:1b,fuse:200,Passengers:[{chicken}]}}"),
+    ];
+    for (i, text) in summons.iter().enumerate() {
+        let z = 3 * i;
+        cmd(&mut p, &format!("setblock 20 -60 {z} minecraft:end_portal"));
+        let at = format!("20.5 -59.8 {z}.5");
+        cmd(&mut p, &format!("summon minecraft:{}", text.replacen("{}", &at, 1)));
+    }
+    let left = |p: &Probe| {
+        let others: usize = ["text_display", "item_display", "item", "tnt"].iter().map(|ty| others(p, ty).len()).sum();
+        others + mobs(p, Kind::Pig).len() + mobs(p, Kind::Chicken).len()
+    };
+    assert_eq!(left(&p), 7, "setup: all there");
+    game_ticks(&mut p, 2);
+    assert_eq!(left(&p), 0, "nothing left behind");
+    let here = p.s.dim.name.clone();
+    swap_world(&mut p, crate::dims::END);
+    let (pig, text) = (mobs(&p, Kind::Pig)[0].id, only(&p, "text_display"));
+    assert_eq!(riders(&p, pig), [text], "display on the pig");
+    let ridden = |ty: &str| riders(&p, only(&p, ty));
+    assert_eq!(ridden("item"), [only(&p, "item_display")], "display on the item");
+    let mut carried = [ridden("text_display"), ridden("tnt")].concat();
+    let mut chickens: Vec<i32> = mobs(&p, Kind::Chicken).iter().map(|m| m.id).collect();
+    carried.sort_unstable();
+    chickens.sort_unstable();
+    assert_eq!((carried.len(), &carried), (2, &chickens), "a chicken on the display, one on the TNT");
+    assert!(chickens.iter().all(|&c| p.s.mob_ref(c).is_some_and(|m| m.mount.vehicle.is_some())), "seated");
+    swap_world(&mut p, &here);
+    finish(p, dir);
+}
+
+// ---------- Trial spawners and entities that are not mobs ----------
+
+/// A trial spawner goes on following the primed TNT and the falling blocks it placed: one at a time
+/// when its settings say so, the next one once the first is gone. Before: they had no UUID, so they
+/// were forgotten at once and it placed one after another.
+#[test]
+fn a_trial_spawner_follows_the_tnt_and_the_falling_blocks_it_places() {
+    for (tag, entity, life) in [
+        ("tnt", "{id:\"minecraft:tnt\",fuse:100s}", 100),
+        ("sand", "{id:\"minecraft:falling_block\",BlockState:{Name:\"minecraft:sand\"},NoGravity:1b,Time:480}", 120),
+    ] {
+        let (mut p, dir) = open(&format!("m16-trial-{tag}"));
+        cmd(&mut p, "gamerule spawn_mobs true");
+        cmd(&mut p, "gamerule tnt_explodes false");
+        let config = format!(
+            "normal_config:{{spawn_range:1,total_mobs:6f,simultaneous_mobs:1f,ticks_between_spawn:2,\
+             spawn_potentials:[{{weight:1,data:{{entity:{entity}}}}}]}}"
+        );
+        cmd(&mut p, &format!("setblock 6 -60 0 minecraft:trial_spawner[trial_spawner_state=active]{{{config}}}"));
+        let there = |p: &Probe| p.s.bs.entities.list.iter().filter(|e| !e.removed).map(|e| e.id).collect::<Vec<_>>();
+        let mut waited = 0;
+        while there(&p).is_empty() {
+            game_ticks(&mut p, 1);
+            waited += 1;
+            assert!(waited < 400, "{tag}: nothing placed");
+        }
+        let first = there(&p);
+        game_ticks(&mut p, life / 2);
+        assert_eq!(there(&p), first, "{tag}: the only one while it lasts");
+        game_ticks(&mut p, life);
+        let second = there(&p);
+        assert_eq!(second.len(), 1, "{tag}: the next one");
+        assert_ne!(second, first, "{tag}: another one");
+        finish(p, dir);
+    }
+}
+
 // ---------- Who is shown the clouds, primed TNT, falling blocks… ----------
 
 use crate::lan::tests_ecarts_m09::{Told, add_guest, guest_told, host_told, open as open_lan, step};

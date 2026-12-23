@@ -1587,7 +1587,7 @@ impl Server {
         while let Some(c) = self.mobs.end.crystals.get(i) {
             let (id, pos) = (c.id, c.pos);
             i += 1;
-            if c.removed || self.rides.involves(id) || !self.entity_ticks_at(pos) {
+            if c.removed || self.no_portal_for(id) || !self.entity_ticks_at(pos) {
                 continue;
             }
             let touched = self.portals_touched(&ent_box(pos, w, h));
@@ -1604,11 +1604,17 @@ impl Server {
             c.track = Default::default();
             if t.dim == self.dim.name {
                 self.mobs.end.crystals.insert(i, c);
+                self.seat_riders_of(id);
                 i += 1;
             } else {
                 let dim = t.dim.clone();
                 c.rank = crate::walk::next_rank();
-                self.in_world(&dim, move |s| s.mobs.end.crystals.push(c));
+                let riders = self.riders_packed(id);
+                self.in_world(&dim, move |s| {
+                    s.mobs.end.crystals.push(c);
+                    s.passengers_to_read(id, &riders);
+                    s.rides_settle(Some(t.pos));
+                });
                 self.place_transition_ticket(&t);
             }
         }
@@ -1935,7 +1941,7 @@ impl Server {
     pub(crate) fn drops_portal_tick(&mut self) {
         let mut i = 0;
         while i < self.life.drops.len() {
-            if !self.life.drops[i].ticked || self.rides.involves(self.life.drops[i].id) {
+            if !self.life.drops[i].ticked || self.no_portal_for(self.life.drops[i].id) {
                 i += 1;
                 continue;
             }
@@ -1962,11 +1968,17 @@ impl Server {
             if t.dim == self.dim.name {
                 self.reannounce_item(&d);
                 self.life.drops.insert(i, d);
+                self.seat_riders_of(id);
                 i += 1;
             } else {
                 let dim = t.dim.clone();
                 d.rank = crate::walk::next_rank();
-                self.in_world(&dim, move |s| s.life.drops.push(d));
+                let riders = self.riders_packed(id);
+                self.in_world(&dim, move |s| {
+                    s.life.drops.push(d);
+                    s.passengers_to_read(id, &riders);
+                    s.rides_settle(Some(t.pos));
+                });
                 self.place_transition_ticket(&t);
             }
         }
@@ -2063,7 +2075,7 @@ impl Server {
     /// tick (duplication of game 26.3).
     pub(crate) fn falling_portal(&mut self, e: &mut crate::blocks::entities::SimEntity) -> Option<bool> {
         self.sim_entity_portal_mark(e);
-        if !self.dims.ents.contains_key(&e.id) || self.rides.involves(e.id) {
+        if !self.dims.ents.contains_key(&e.id) || self.no_portal_for(e.id) {
             return None;
         }
         let pr = self.entity_portal_process(e.id, ENTITY_COOLDOWN)?;
@@ -2073,7 +2085,7 @@ impl Server {
     /// Primed TNT, at the start of the tick (before movement): true if it
     /// went to another dimension (the old one finishes its tick then disappears).
     pub(crate) fn tnt_portal(&mut self, e: &mut crate::blocks::entities::SimEntity) -> bool {
-        if !self.dims.ents.contains_key(&e.id) || self.rides.involves(e.id) {
+        if !self.dims.ents.contains_key(&e.id) || self.no_portal_for(e.id) {
             return false;
         }
         let Some(pr) = self.entity_portal_process(e.id, ENTITY_COOLDOWN) else { return false };
@@ -2127,6 +2139,7 @@ impl Server {
         e.went_through_portal = true;
         let cooldown = self.dims.ents.remove(&e.id).unwrap_or_default();
         let dim = t.dim.clone();
+        let riders = self.riders_packed(e.id);
         // Arrival in the player's dimension from a parked dimension: announced.
         let to_player = self.dims.home.as_deref() == Some(dim.as_str());
         self.in_world(&dim, |s| {
@@ -2138,7 +2151,10 @@ impl Server {
                 s.muted = muted;
             }
             copy.rank = crate::walk::next_rank();
+            let id = copy.id;
             s.bs.entities.list.push(copy);
+            s.passengers_to_read(id, &riders);
+            s.rides_settle(Some(t.pos));
         });
         self.place_transition_ticket(&t);
         Some(dupe)
