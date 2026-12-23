@@ -732,6 +732,53 @@ pub fn referenced_start_chunks(structures: &Nbt) -> Vec<(i32, i32)> {
     out
 }
 
+/// The `structures` compound `saved` of an old chunk with what `fresh` adds: a valid recorded start
+/// stays, the references to a structure are the ones of both.
+pub fn added_to_recorded(saved: Nbt, fresh: Nbt) -> Nbt {
+    let Nbt::Compound(mut saved) = saved else { return fresh };
+    let Nbt::Compound(fresh) = fresh else { return Nbt::Compound(saved) };
+    for (part, added) in fresh {
+        let Some((_, Nbt::Compound(held))) = saved.iter_mut().find(|(k, _)| *k == part) else {
+            saved.retain(|(k, _)| *k != part);
+            saved.push((part, added));
+            continue;
+        };
+        let Nbt::Compound(added) = added else { continue };
+        for (structure, value) in added {
+            match (held.iter_mut().find(|(k, _)| *k == structure).map(|(_, v)| v), value) {
+                (None, value) => held.push((structure, value)),
+                (Some(Nbt::LongArray(old)), Nbt::LongArray(new)) => {
+                    for chunk in new {
+                        if !old.contains(&chunk) {
+                            old.push(chunk);
+                        }
+                    }
+                }
+                (Some(old), new) if old.get("id").and_then(Nbt::as_str) == Some("INVALID") => *old = new,
+                (Some(_), _) => {}
+            }
+        }
+    }
+    Nbt::Compound(saved)
+}
+
+/// The valid starts recorded in a chunk's `structures` compound: structure and box (x and z) of all
+/// the pieces.
+pub fn recorded_starts(structures: &Nbt) -> Vec<(String, [i32; 4])> {
+    let Some(Nbt::Compound(starts)) = structures.get("starts") else { return Vec::new() };
+    let valid = starts.iter().filter(|(_, start)| start.get("id").and_then(Nbt::as_str) != Some("INVALID"));
+    let area = |start: &Nbt| {
+        let Some(Nbt::List(pieces)) = start.get("Children") else { return None };
+        let of_piece = |piece: &Nbt| match piece.get("BB") {
+            Some(Nbt::IntArray(b)) if b.len() == 6 => Some([b[0], b[2], b[3], b[5]]),
+            _ => None,
+        };
+        let join = |a: [i32; 4], b: [i32; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+        pieces.iter().filter_map(of_piece).reduce(join)
+    };
+    valid.filter_map(|(name, start)| Some((name.clone(), area(start)?))).collect()
+}
+
 /// Structures born in a chunk from its disk compound (`None`: nothing recorded).
 pub fn saved_starts(structures: &Nbt) -> Option<Vec<String>> {
     match structures.get("starts") {

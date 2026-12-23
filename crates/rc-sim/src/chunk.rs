@@ -934,6 +934,36 @@ pub fn upgrade(root: &mut Nbt, dimension: &str, generator: Option<&str>) -> Resu
     Ok(converted)
 }
 
+/// First version whose chunks say themselves that their terrain is an older one (`blending_data`):
+/// the conversion marks every chunk made before.
+const OLD_TERRAIN_MARKED: i32 = 4997;
+
+/// Can the chunk with these bytes (NBT) hold the terrain of an older version, or a part still to be
+/// made under it? Decided without parsing it.
+pub(crate) fn may_be_old(bytes: &[u8]) -> bool {
+    let version = find(bytes, b"\x03\x00\x0bDataVersion").and_then(|at| bytes.get(at + 14..at + 18)?.try_into().ok());
+    version.is_none_or(|v| i32::from_be_bytes(v) < OLD_TERRAIN_MARKED)
+        || find(bytes, b"blending_data").is_some()
+        || find(bytes, b"below_zero_retrogen").is_some()
+}
+
+/// Position of `word` in `bytes`, reading about one byte in `word.len()`.
+fn find(bytes: &[u8], word: &[u8]) -> Option<usize> {
+    let last = word.len() - 1;
+    let mut skip = [word.len(); 256];
+    for (i, &b) in word[..last].iter().enumerate() {
+        skip[usize::from(b)] = last - i;
+    }
+    let mut at = 0;
+    while let Some(&end) = bytes.get(at + last) {
+        if bytes[at..=at + last] == *word {
+            return Some(at);
+        }
+        at += skip[usize::from(end)];
+    }
+    None
+}
+
 /// The sections of a chunk as the game takes them before it looks at their blocks: what is not a
 /// compound is skipped, a missing height is 0, a field of another type is a field left out. A light
 /// layer of another size is damage, in any section.

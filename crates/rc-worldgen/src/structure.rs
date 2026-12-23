@@ -269,6 +269,17 @@ impl Start {
 type Rings = Arc<Vec<(i32, i32)>>;
 type Starts = Arc<Vec<Start>>;
 
+/// The starts a chunk made by an older version can hold: this version does not draw them again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OldStarts {
+    /// Recorded in the chunk: structure and box (x and z: placement moves some of them in height).
+    /// One of them is only reproduced when this version draws the same one.
+    pub recorded: Vec<(String, [i32; 4])>,
+    /// The part of the chunk below 0 is made by this version: the starts that hold in it are added,
+    /// except those of a set the chunk already has a start of.
+    pub band: bool,
+}
+
 /// Structure generator of a dimension.
 pub struct StructureGen {
     pub defs: Vec<StructureDef>,
@@ -285,6 +296,8 @@ pub struct StructureGen {
     /// Ring positions per set, old path (`RUSTCRAFT_OPT_RINGS_LAZY=0`).
     rings: Mutex<HashMap<usize, Rings>>,
     starts: start_cache::StartCache,
+    /// Chunks of an older version ([`Self::limit_starts`]).
+    old_starts: std::sync::RwLock<HashMap<(i32, i32), OldStarts>>,
     /// Stronghold biome searches launched (both paths): bench and proofs.
     ring_searches: AtomicUsize,
     /// Clears of the start cache (threshold of 200,000 chunks reached).
@@ -623,6 +636,7 @@ impl StructureGen {
             seed,
             rings: Mutex::new(HashMap::new()),
             starts: start_cache::StartCache::new(crate::opt::sharded_starts_cache()),
+            old_starts: Default::default(),
             large_feature_seed: LargeFeatureSeed::new(seed, 0),
             reducer_seed_drawn_once: crate::opt::reducer_seed_drawn_once(),
             starts_computed_once: crate::opt::starts_computed_once(),
@@ -947,7 +961,8 @@ impl StructureGen {
             return read_from_cache;
         }
         let compute = || {
-            let out = self.compute_starts(cx, cz, t, b, genstart_ctx());
+            let mut out = self.compute_starts(cx, cz, t, b, genstart_ctx());
+            self.keep_old_starts((cx, cz), &mut out);
             if empty_arc && out.is_empty() { empty_starts() } else { Arc::new(out) }
         };
         if or_insert && self.waits_for_a_start_being_computed() {
@@ -1024,6 +1039,47 @@ impl StructureGen {
     #[doc(hidden)]
     pub fn reset_start_cache(&mut self, sharded: bool) {
         self.starts = start_cache::StartCache::new(sharded);
+    }
+
+    /// Tells which starts the chunk `chunk`, made by an older version, can hold (what is said first
+    /// stays). The list computed before, if any, is forgotten.
+    pub fn limit_starts(&self, chunk: (i32, i32), limits: OldStarts) {
+        let Ok(mut old) = self.old_starts.write() else { return };
+        if old.contains_key(&chunk) {
+            return;
+        }
+        old.insert(chunk, limits);
+        drop(old);
+        if let Some(mut table) = self.lock_start_cache(chunk.0, chunk.1)
+            && table.ready.remove(&chunk).is_some()
+        {
+            self.starts_clears.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Removes the starts an old chunk cannot hold ([`OldStarts`]).
+    fn keep_old_starts(&self, chunk: (i32, i32), starts: &mut Vec<Start>) {
+        if starts.is_empty() {
+            return;
+        }
+        let Ok(old) = self.old_starts.read() else { return };
+        let Some(limits) = old.get(&chunk) else { return };
+        let id = |structure: usize| self.defs[structure].id.as_str();
+        let (lo, hi) = crate::decor_region::RETRO_BAND;
+        let set_already_there = |structure: usize| {
+            let same_set = |set: &&StructureSet| set.structures.iter().any(|&(s, _)| s == structure);
+            self.sets.iter().filter(same_set).flat_map(|set| &set.structures).any(|&(s, _)| {
+                limits.recorded.iter().any(|(name, _)| name == id(s))
+            })
+        };
+        starts.retain(|s| {
+            let area = [s.bbox.min[0], s.bbox.min[2], s.bbox.max[0], s.bbox.max[2]];
+            limits.recorded.iter().any(|(name, recorded)| name == id(s.structure) && *recorded == area)
+                || limits.band
+                    && s.bbox.min[1] >= lo
+                    && s.bbox.max[1] < hi
+                    && !set_already_there(s.structure)
+        });
     }
 
     /// `ctx`: biome context kept per start attempt.
@@ -1355,6 +1411,10 @@ pub use references::{
 #[cfg(test)]
 #[path = "structure_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "old_starts_tests.rs"]
+mod old_starts_tests;
 
 #[cfg(test)]
 #[path = "templ_tests.rs"]

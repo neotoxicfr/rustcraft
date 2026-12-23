@@ -645,7 +645,12 @@ impl Sink {
                     }
                 }
                 Out::Disabled(e) => return Err(Error::Refused(e)),
-                Out::Batch(_) | Out::ChangesApplied(_) | Out::Refused(..) | Out::FailedRead(..) => {}
+                Out::Batch(_)
+                | Out::ChangesApplied(_)
+                | Out::Refused(..)
+                | Out::FailedRead(..)
+                | Out::Populated(_)
+                | Out::OldHeights(_) => {}
             }
         }
         Ok(())

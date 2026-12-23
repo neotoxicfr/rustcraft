@@ -24,8 +24,8 @@ use rc_world::LightLayer;
 
 /// Redone light of a full chunk: (position, sky, blocks).
 type Relit = ((i32, i32), Vec<LightLayer>, Vec<LightLayer>);
-use rc_worldgen::chunkgen::{DimGen, FlatSpec, GenSpec, SourceSpec, TerrainReferences, WorldData};
-use rc_worldgen::decor_region::DecoChunk;
+use rc_worldgen::chunkgen::{DimGen, FlatSpec, GenSpec, OldSurroundings, SourceSpec, TerrainReferences, WorldData};
+use rc_worldgen::decor_region::{DecoChunk, OldStep};
 use rc_worldgen::terrain::BiomeCache;
 
 use crate::chunk::{Chunk, Height};
@@ -51,6 +51,11 @@ pub(crate) use mushroom_light::MushroomLightCounts;
 #[path = "generation_returned_chunks.rs"]
 mod returned_chunks;
 use returned_chunks::ReturnedChunks;
+
+#[path = "old_chunks.rs"]
+mod old_chunks;
+use old_chunks::OldChunks;
+pub(crate) use old_chunks::write_old_heights;
 
 #[path = "generation_requests.rs"]
 mod requests;
@@ -321,6 +326,11 @@ pub(crate) enum Out {
     /// Saved chunk that could not be read, and why, for the host. Sent at each reading: the server
     /// may never read it itself (made again, or farther than it loads).
     FailedRead((i32, i32), String),
+    /// The full chunk that follows was finished by an older version, only its part below 0 is new:
+    /// it had its first animals then.
+    Populated((i32, i32)),
+    /// Heights read on the edges of old chunks, for those the server holds (`write_old_heights`).
+    OldHeights(Vec<((i32, i32), [f32; 16])>),
     /// End of the numbered batch: all its outputs precede this message.
     Batch(u64),
 }
@@ -362,6 +372,8 @@ pub(crate) struct Gen {
     thread_generator: ThreadGenerator,
     /// Block changes for the thread's copies of the full chunks.
     pub(crate) block_changes: ChangesForGenerator,
+    /// Chunks received that get no first animals (`Out::Populated`).
+    populated: HashSet<(i32, i32)>,
 }
 
 /// What the thread needs to generate a dimension.
@@ -513,6 +525,7 @@ impl Gen {
             pending: HashSet::new(),
             requests,
             paths,
+            populated: HashSet::new(),
             requesting_awaited: false,
             given_up: HashSet::new(),
             thread: Some(thread),
@@ -752,6 +765,9 @@ pub(crate) struct Worker {
     /// spawner a second time in the corridor's next chunk whenever its starting chunk is with the
     /// server, not saved yet.
     placed_corridors: HashMap<(i32, i32), HeldStarts>,
+    /// Chunks of an older version near those made here; `None` where the new terrain never meets
+    /// any (only the Overworld keeps its old terrain).
+    old_chunks: Option<OldChunks>,
     /// Tests: pause between the relights and the new chunks of each batch, so that the server
     /// takes them in two polls.
     #[cfg(test)]
@@ -860,6 +876,7 @@ impl Worker {
         if timed {
             eprintln!("{}", setup.line(&s.dimension));
         }
+        let old_chunks = (s.dimension == "minecraft:overworld").then(|| OldChunks::new(&dg.blocks));
         Ok(Worker {
             states,
             light,
@@ -896,6 +913,7 @@ impl Worker {
             incremental_eviction: rc_data::opt_switch!("RUSTCRAFT_OPT_INCREMENTAL_EVICTION"),
             changed_since_eviction: Vec::new(),
             placed_corridors: HashMap::new(),
+            old_chunks,
             #[cfg(test)]
             pause_between_light_and_chunks: std::time::Duration::ZERO,
             #[cfg(test)]
@@ -939,6 +957,9 @@ impl Worker {
                 (self.world_data, self.dg, self.structures) = (world_data, built.dg, built.structures);
                 // The spawners placed stay so for the lists of the new generator.
                 self.placed_corridors.clear();
+                if let Some(old) = &mut self.old_chunks {
+                    old.forget();
+                }
                 for (q, starts) in placed {
                     let live = self.dg.structure_starts(q.0, q.1);
                     self.dg.restore_structures(q.0, q.1, &Nbt::Compound(vec![("starts".into(), starts)]));
@@ -1100,20 +1121,30 @@ impl Worker {
             decorate = self.to_decorate_around(&targets);
             terrain = around(&decorate);
         }
+        self.look_for_old_chunks(&terrain, &[]);
         clock.lap(Phase::Load);
         // (2) Terrain of the missing ones, in parallel.
         let missing: Vec<(i32, i32)> = terrain.into_iter().filter(|p| !self.map.contains_key(p)).collect();
         if !missing.is_empty() {
             self.dg.prepare_biomes(&mut self.biomes, &missing);
             clock.lap(Phase::Biomes);
-            let g = &self.dg;
-            let cache = &self.biomes;
             // Structure starts read from disk for these chunks: handed over, not copied.
             let saved: Vec<Option<Nbt>> = missing.iter().map(|p| self.saved_structures.remove(p)).collect();
+            let near = |p: &(i32, i32)| self.old_chunks.as_ref().filter(|old| old.near(*p));
+            let near_old: Vec<(i32, i32)> = missing.iter().copied().filter(|p| near(p).is_some()).collect();
+            let as_they_are = self.biomes_near_old(&near_old);
+            let g = &self.dg;
+            let cache = &self.biomes;
             let made: Vec<(DecoChunk, Option<TerrainReferences>)> = missing
                 .par_iter()
                 .zip(saved)
-                .map(|(&(x, z), saved)| g.terrain_with_structures(x, z, cache, saved))
+                .map(|(&(x, z), saved)| match near(&(x, z)) {
+                    None => g.terrain_with_structures(x, z, cache, saved),
+                    Some(old) => {
+                        let around = OldSurroundings { old: &|p| old.at(p), biomes: &as_they_are };
+                        g.terrain_near_old((x, z), around, saved)
+                    }
+                })
                 .collect();
             clock.lap(Phase::Terrain);
             self.changed_since_eviction.extend(&missing);
@@ -1493,7 +1524,9 @@ impl Worker {
     /// Sends the batch's new full chunks, marked full and returned in the table.
     fn send_new_chunks(&mut self, fulls: Vec<(Chunk, Vec<Nbt>)>) {
         for (c, mut ents) in fulls {
+            let mut populated = false;
             if let Some(s) = self.map.get_mut(&(c.x, c.z)) {
+                populated = s.c.retro.as_ref().is_some_and(|retro| retro.reached == OldStep::Finished);
                 s.stage = Stage::Full;
                 s.disk_full = false;
                 s.dirty = false;
@@ -1507,6 +1540,9 @@ impl Worker {
             }
             self.made.insert((c.x, c.z));
             self.changed_since_eviction.push((c.x, c.z));
+            if populated {
+                let _ = self.out.send(Out::Populated((c.x, c.z)));
+            }
             let _ = self.out.send(Out::Full(Box::new(c), ents));
         }
     }
@@ -1684,6 +1720,7 @@ impl Worker {
             let dim = &self.dim;
             let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, raw)| read_for_generation(&conv, dim, p, raw)).collect();
             drop(conv);
+            let mut incomplete = Vec::new();
             for DiskRead { pos: p, usable, saved_starts, converted, too_old, failed } in read {
                 if let Some(why) = failed {
                     let _ = self.out.send(Out::FailedRead(p, why));
@@ -1698,17 +1735,17 @@ impl Worker {
                 }
                 // The disk gave it this time.
                 self.too_old.remove(&p);
-                let Some((mut c, rank, bes)) = usable else {
+                let Some((c, rank, bes)) = usable else {
                     if let Some(s) = saved_starts {
                         self.saved_structures.insert(p, s);
                     }
                     continue;
                 };
                 // Old converted chunk (read under status `terrain`): band under y = 0
-                // regenerated, old blocks kept (rc-worldgen `retro_terrain`).
+                // regenerated below, old blocks kept (rc-worldgen `retro_terrain`).
                 let retro = rank < RANK_TERRAIN;
-                if retro && let Some(t) = self.dg.retro_terrain(&c) {
-                    c = t;
+                if retro {
+                    incomplete.push(p);
                 }
                 let stage = if rank >= RANK_FULL {
                     Stage::Full
@@ -1730,6 +1767,7 @@ impl Worker {
                 // The disk holds the server's last save, not the changes made since.
                 self.catch_up_server_changes(p);
             }
+            self.complete_old_chunks(&incomplete);
         }
     }
 
@@ -1985,7 +2023,12 @@ pub fn generate_now(
                 }
             }
             Out::Disabled(e) => return Err(e),
-            Out::Batch(_) | Out::ChangesApplied(_) | Out::Refused(..) | Out::FailedRead(..) => {}
+            Out::Batch(_)
+            | Out::ChangesApplied(_)
+            | Out::Refused(..)
+            | Out::FailedRead(..)
+            | Out::Populated(_)
+            | Out::OldHeights(_) => {}
         }
     }
     Ok((full, protos))
@@ -2127,6 +2170,16 @@ impl crate::server::Server {
                 Out::FailedRead(p, why) => {
                     self.dim.failed_reads.note_read(self.dim.region_path("region", p), p, why, true);
                 }
+                Out::Populated(p) => {
+                    g.populated.insert(p);
+                }
+                Out::OldHeights(list) => {
+                    for (p, heights) in list {
+                        if let Some(Some(c)) = self.chunks.get_mut(&p) {
+                            write_old_heights(c, &heights);
+                        }
+                    }
+                }
                 Out::Batch(s) => g.seen = g.seen.max(s),
             }
             next = g.rx.try_recv().ok();
@@ -2220,7 +2273,9 @@ impl crate::server::Server {
         for (p, ents) in arrived {
             self.import_chunk_ticks(p);
             // "Spawns" step of a new chunk: biome animals.
-            self.spawn_original_mobs(p);
+            if !self.generator.as_mut().is_some_and(|g| g.populated.remove(&p)) {
+                self.spawn_original_mobs(p);
+            }
             if ents.is_empty() {
                 continue;
             }

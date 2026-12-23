@@ -398,6 +398,19 @@ impl Dimension {
         self.load_raw_split_with(sub, chunks, usize::MAX, plan)
     }
 
+    /// The raw compounds of the chunks of `chunks` that an older version may have made: `None` also
+    /// for a chunk that this version made from nothing, whose bytes are searched but not parsed.
+    pub(crate) fn read_maybe_old(&self, chunks: &[(i32, i32)]) -> Vec<((i32, i32), RawRead)> {
+        let plan = LoadPlan { off_pool: false, ..LoadPlan::from_switches() };
+        let tasks = tasks_by_region(chunks, MAYBE_OLD_PER_TASK);
+        let files = self.open_regions(&self.region_dir(), &tasks, plan);
+        self.read_tasks(tasks, plan, none_open(&files), |r, (x, z)| {
+            let Some(f) = file_of(&files, r).map_err(Unreadable::clone)? else { return Ok(None) };
+            let parse = |bytes: &[u8]| chunk::may_be_old(bytes).then(|| crate::nbtio::parse_root(bytes));
+            self.raw_chunk("region", (x, z), f.read_then(local_index(x, z), x, z, plan.read, parse).map(Option::flatten))
+        })
+    }
+
     /// Like [`Dimension::read_raw`], regions split as in [`Dimension::load_split_with`].
     pub(crate) fn load_raw_split_with(
         &self,
@@ -459,19 +472,6 @@ impl Dimension {
         regions.into_par_iter().map(open).collect()
     }
 
-    /// All chunks present in the dimension (tests, measurements).
-    pub fn load_everything(&self, data: &VersionData, states: &States) -> Vec<((i32, i32), Load)> {
-        self.load_everything_with(data, states, LoadPlan::from_switches())
-    }
-
-    pub(crate) fn load_everything_with(
-        &self,
-        data: &VersionData,
-        states: &States,
-        plan: LoadPlan,
-    ) -> Vec<((i32, i32), Load)> {
-        let dir = self.region_dir();
-        if !plan.shared_handle {
     /// The chunks `chunks` read whatever their status, as if their generation was finished: for
     /// their blocks only.
     pub(crate) fn load_as_finished(
@@ -494,6 +494,19 @@ impl Dimension {
             .collect()
     }
 
+    /// All chunks present in the dimension (tests, measurements).
+    pub fn load_everything(&self, data: &VersionData, states: &States) -> Vec<((i32, i32), Load)> {
+        self.load_everything_with(data, states, LoadPlan::from_switches())
+    }
+
+    pub(crate) fn load_everything_with(
+        &self,
+        data: &VersionData,
+        states: &States,
+        plan: LoadPlan,
+    ) -> Vec<((i32, i32), Load)> {
+        let dir = self.region_dir();
+        if !plan.shared_handle {
             // Old path: one task per region file.
             return self
                 .regions()
@@ -531,6 +544,9 @@ impl Dimension {
             .collect()
     }
 }
+
+/// Chunks per pool task of [`Dimension::read_maybe_old`]: inflating one costs about 0.1 ms.
+const MAYBE_OLD_PER_TASK: usize = 8;
 
 /// The open file of region `r`, if there is one, or why it does not open.
 fn file_of(files: &OpenRegions, r: (i32, i32)) -> Result<Option<&SharedRegion>, &Unreadable> {

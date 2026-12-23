@@ -8,7 +8,7 @@ use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
 use rc_world::{Container, LightLayer, SECTION_BIOMES, SECTION_BLOCKS, Section};
 use rc_worldgen::decor_blocks::{BlockId, Blocks};
-use rc_worldgen::decor_region::{BeData, DecoChunk, FLUID_TICK_NAMES, Hm};
+use rc_worldgen::decor_region::{BeData, DecoChunk, FLUID_TICK_NAMES, Hm, OldStep};
 
 use crate::blocks::ticks::{fluid_index, saved_ticks};
 use crate::chunk::{self, Chunk, DATA_VERSION, HEIGHTMAPS, Height};
@@ -48,6 +48,22 @@ pub(crate) fn before_terrain(root: &Nbt) -> bool {
     root.get("Status").and_then(Nbt::as_str).and_then(status_rank).is_some_and(|rank| rank < RANK_TERRAIN)
 }
 
+/// How far the old version had taken a converted chunk (`target_status` of its
+/// `below_zero_retrogen`).
+fn old_step(retrogen: &Nbt) -> OldStep {
+    match retrogen.get("target_status").and_then(Nbt::as_str).and_then(status_rank) {
+        Some(rank) if rank < RANK_TERRAIN => OldStep::NoTerrain,
+        Some(RANK_TERRAIN) => OldStep::Terrain,
+        Some(rank) if rank < RANK_SPAWN => OldStep::Decorated,
+        _ => OldStep::Finished,
+    }
+}
+
+/// Time players have spent around the chunk before it was read back (0 for a new one).
+fn inhabited_time(dc: &DecoChunk) -> i64 {
+    dc.keep.iter().find(|(k, _)| k == "InhabitedTime").and_then(|(_, v)| v.as_i64()).unwrap_or(0)
+}
+
 /// The saved chunk has blocks to read: status `terrain` or higher, or an old one converted.
 pub(crate) fn holds_terrain(root: &Nbt) -> bool {
     let rank = root.get("Status").and_then(Nbt::as_str).and_then(status_rank);
@@ -71,6 +87,7 @@ pub(crate) fn structure_starts_proto((cx, cz): (i32, i32), min_section: i32, tim
 
 pub const RANK_TERRAIN: u8 = 7;
 pub const RANK_FEATURES: u8 = 8;
+const RANK_SPAWN: u8 = 11;
 pub const RANK_FULL: u8 = 12;
 
 fn bits_for(n: usize) -> u8 {
@@ -296,7 +313,7 @@ impl<'a> Conv<'a> {
             ("yPos".into(), Nbt::Int(self.height.min_section())),
             ("zPos".into(), Nbt::Int(dc.cz)),
             ("LastUpdate".into(), Nbt::Long(time)),
-            ("InhabitedTime".into(), Nbt::Long(0)),
+            ("InhabitedTime".into(), Nbt::Long(inhabited_time(dc))),
             ("Status".into(), Nbt::String(status.into())),
             ("structures".into(), structures),
             ("fluid_ticks".into(), fluid_ticks(dc)),
@@ -344,7 +361,7 @@ impl<'a> Conv<'a> {
         root.push(("Heightmaps".into(), self.heightmaps_nbt(dc, &all)));
         root.push(("entities".into(), Nbt::List(dc.entities.clone())));
         // Converted old chunk: blending and regeneration kept up to the full chunk.
-        root.extend(dc.keep.iter().cloned());
+        root.extend(dc.keep.iter().filter(|(k, _)| k != "InhabitedTime").cloned());
         Nbt::Compound(root)
     }
 
@@ -405,7 +422,8 @@ impl<'a> Conv<'a> {
         root.push(("Heightmaps".into(), self.heightmaps_nbt(dc, &finals)));
         root.push(("isLightOn".into(), Nbt::Byte(1)));
         // The full chunk keeps its old-terrain blending, plus the regeneration (finished).
-        root.extend(dc.keep.iter().filter(|(k, _)| k != "below_zero_retrogen").cloned());
+        let written = ["below_zero_retrogen", "InhabitedTime"];
+        root.extend(dc.keep.iter().filter(|(k, _)| !written.contains(&k.as_str())).cloned());
         let heightmaps = finals
             .iter()
             .map(|&h| (HEIGHTMAPS[h as usize].1, self.pack_heightmap(&dc.heights[h as usize]).into_boxed_slice()))
@@ -419,7 +437,7 @@ impl<'a> Conv<'a> {
             light_on: true,
             heightmaps,
             block_entities,
-            inhabited_time: 0,
+            inhabited_time: inhabited_time(dc),
             root: Nbt::Compound(root),
             disk_sections,
             lossy: false,
@@ -474,6 +492,7 @@ impl<'a> Conv<'a> {
         // Old chunk converted by the game (`below_zero_retrogen`): read at any status, its blocks
         // are kept and the band under y = 0 regenerated (never regenerated entirely over it).
         let retro = root.get("below_zero_retrogen").map(|r| rc_worldgen::decor_region::Retro {
+            reached: old_step(r),
             missing_bedrock: match r.get("missing_bedrock") {
                 Some(Nbt::LongArray(l)) => l.iter().map(|&v| v as u64).collect(),
                 Some(Nbt::List(l)) => l.iter().filter_map(|v| v.as_i64()).map(|v| v as u64).collect(),
@@ -566,7 +585,7 @@ impl<'a> Conv<'a> {
         dc.block_ticks.extend(blocks.iter().map(|t| (t.pos, t.kind as BlockId, 0)));
         dc.entities = list(root.get("entities")).to_vec();
         dc.retro = retro;
-        for k in ["blending_data", "below_zero_retrogen"] {
+        for k in ["blending_data", "below_zero_retrogen", "InhabitedTime", crate::upgrade_data::FIELD] {
             if let Some(v) = root.get(k) {
                 dc.keep.push((k.to_owned(), v.clone()));
             }

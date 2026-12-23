@@ -182,6 +182,13 @@ impl Worker {
         }
     }
 
+    /// The same on the blocks of chunk `p` just read from disk and not put in the table.
+    pub(super) fn server_changes_not_on_disk(&self, p: (i32, i32), blocks: &mut [u32]) {
+        for change in self.server_changes.not_on_disk.get(&p).into_iter().flatten() {
+            set_block(blocks, change.index, change.state);
+        }
+    }
+
     /// Forgets the changes a save wrote, except for the chunks set aside: their copy, taken before
     /// the save, may lack them, and they come back from it, not from disk.
     pub(super) fn forget_saved_server_changes(&mut self) {
