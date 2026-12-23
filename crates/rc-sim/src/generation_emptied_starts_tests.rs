@@ -29,14 +29,15 @@ fn spawners(w: &super::Worker, c: &TwoChunkCorridor) -> usize {
 /// The start cache emptied at each insertion (another task's work, here made constant), the two
 /// chunks of the corridor decorated one after the other: one spawner, whatever the starting chunk
 /// is, nothing yet or a full chunk already handed to the server (which alone knows of the spawner).
-/// Fails on the code before with a full starting chunk: two spawners.
+/// The same when a reload of the data packs builds the generator again between the two. Fails on the
+/// code before with a full starting chunk: two spawners.
 #[test]
 fn a_far_corridor_keeps_one_spawner_while_the_start_cache_empties() {
     let Some((s, dir)) = world("emptied-starts") else { return };
     drop(s);
     let c = corridor_with_a_spawner_from_either_end(&dir);
     let mut counts = Vec::new();
-    for start_full in [false, true] {
+    for (start_full, reloaded) in [(false, false), (true, false), (true, true)] {
         let (mut w, _rx) = worker_on(&dir);
         let dg = Arc::get_mut(&mut w.dg).expect("a generator of its own");
         let starts = Arc::get_mut(dg.structures.as_mut().expect("structures")).expect("starts of its own");
@@ -46,11 +47,15 @@ fn a_far_corridor_keeps_one_spawner_while_the_start_cache_empties() {
         if start_full {
             w.process(&[c.start]);
         }
-        for p in c.beyond {
+        for (k, p) in c.beyond.into_iter().enumerate() {
+            if reloaded && k == 1 {
+                let packs = w.setup.packs.clone();
+                w.rebuild_under(packs, &super::ThreadGenerator::default());
+            }
             w.process(&[p]);
         }
-        assert!(w.dg.structures.as_ref().is_some_and(|sg| sg.starts_clears() > 0), "never emptied");
-        counts.push((start_full, spawners(&w, &c)));
+        assert!(reloaded || w.dg.structures.as_ref().is_some_and(|sg| sg.starts_clears() > 0), "never emptied");
+        counts.push((start_full, reloaded, spawners(&w, &c)));
     }
-    assert_eq!(counts, [(false, 1), (true, 1)], "corridor {:?} of {:?}", c.bbox, c.start);
+    assert_eq!(counts, [(false, false, 1), (true, false, 1), (true, true, 1)], "corridor {:?} of {:?}", c.bbox, c.start);
 }

@@ -925,7 +925,16 @@ impl Worker {
         let before = std::mem::replace(&mut self.setup.packs, packs);
         match build_generator(&self.setup, &mut SetupClock::start()) {
             Ok((world_data, built)) => {
+                let placed: Vec<_> =
+                    self.placed_corridors.keys().map(|&q| (q, self.dg.starts_nbt(q.0, q.1))).collect();
                 (self.world_data, self.dg, self.structures) = (world_data, built.dg, built.structures);
+                // The spawners placed stay so for the lists of the new generator.
+                self.placed_corridors.clear();
+                for (q, starts) in placed {
+                    let live = self.dg.structure_starts(q.0, q.1);
+                    self.dg.restore_structures(q.0, q.1, &Nbt::Compound(vec![("starts".into(), starts)]));
+                    self.placed_corridors.insert(q, live);
+                }
                 // They hold the structure starts of the old generator.
                 for slot in self.map.values_mut() {
                     slot.terrain_references = None;
