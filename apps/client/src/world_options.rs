@@ -6,6 +6,7 @@
 //! components, handles their events and draws their texts. The world state seen by these
 //! screens ([`Ctx`]) is provided by the application.
 
+use rc_sim::lan::rights::{HostState, Lan, WorldOptions};
 use rc_text::StyledChar;
 
 use crate::gui::Gui;
@@ -14,7 +15,7 @@ use crate::options::{Options, Val};
 use crate::widgets::{Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
 
 /// Game state read by the screens (updated by the application at each tick).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Ctx {
     /// Difficulty (0 peaceful … 3 hard) and lock (`change_difficulty`).
     pub difficulty: i32,
@@ -28,6 +29,21 @@ pub struct Ctx {
     pub solo: bool,
     /// Client launched in demo mode.
     pub demo: bool,
+    /// Rights, modes and local network of that world's server.
+    pub host: HostState,
+}
+
+/// Values edited by the world options screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Settings {
+    difficulty: i32,
+    locked: bool,
+    default_mode: i32,
+    mode: i32,
+    commands: bool,
+    lan: bool,
+    guest: bool,
+    force: bool,
 }
 
 /// Known player (server player list).
@@ -61,22 +77,20 @@ pub struct World {
     cursor: crate::widgets::Cursor,
     /// Code of conduct demonstration done.
     coc_test: bool,
-    // Editing of the world options.
-    wanted_difficulty: i32,
-    wanted_locked: bool,
-    wanted_mode: i32,
-    wanted_default_mode: i32,
-    wanted_commands: bool,
-    wanted_lan: bool,
+    // Editing of the world options: the values wanted, and those the changes are counted from
+    // (read at opening; the guests' commands and the forced mode come back to them when a
+    // constraint that forced them is lifted).
+    wanted: Settings,
+    initial: Settings,
+    /// Difficulty, default mode and personal mode the buttons show: a change made by someone
+    /// else while the screen is open shows there without becoming the wanted value.
+    shown_difficulty: i32,
+    shown_default_mode: i32,
+    shown_mode: i32,
+    /// "Game Rules" and "Apply Changes" follow the values at given moments only.
+    rules_active: bool,
+    apply_active: bool,
     port: String,
-    wanted_guest: bool,
-    wanted_force: bool,
-    /// Values held by the integrated server at opening (guests' commands, forced mode):
-    /// restored when a constraint that forced them is lifted.
-    init_guest: bool,
-    init_force: bool,
-    /// World open to the local network: port, guests' commands, forced mode.
-    pub published: Option<(u16, bool, bool)>,
     /// Retained port (entered and valid, otherwise suggested free port, shown as the field's hint);
     /// port of the already open world (0 otherwise: any entered port is then tested).
     port_num: u16,
@@ -201,63 +215,103 @@ fn fold_case(s: &str) -> Vec<char> {
 }
 
 impl World {
-    /// World options opened: wanted values = current values.
+    /// World options opened: wanted values = current values, then the constraints between the
+    /// buttons.
     pub fn start_world_options(&mut self) {
-        self.wanted_difficulty = self.ctx.difficulty;
-        self.wanted_locked = self.ctx.locked || self.ctx.hardcore;
-        self.wanted_mode = self.ctx.game_mode;
-        self.wanted_default_mode = self.ctx.game_mode;
-        self.wanted_commands = self.ctx.op_level >= 2;
-        self.wanted_lan = self.published.is_some();
-        self.port = self.published.map(|p| p.0.to_string()).unwrap_or_default();
-        self.init_guest = self.published.is_some_and(|p| p.1);
-        self.init_force = self.published.is_none_or(|p| p.2);
-        self.wanted_guest = self.init_guest;
-        self.wanted_force = self.init_force;
-        self.init_port = self.published.map_or(0, |p| p.0);
+        let host = self.ctx.host;
+        self.initial = Settings {
+            difficulty: self.ctx.difficulty,
+            locked: self.ctx.locked || self.ctx.hardcore,
+            default_mode: host.default_mode,
+            mode: host.personal_mode,
+            commands: host.allow_commands,
+            lan: host.port.is_some(),
+            guest: host.guest_commands,
+            force: host.force_mode,
+        };
+        self.wanted = self.initial;
+        self.shown_difficulty = self.wanted.difficulty;
+        self.shown_default_mode = self.wanted.default_mode;
+        self.shown_mode = self.wanted.mode;
+        self.rules_active = self.rules_allowed();
+        self.apply_active = false;
+        self.port = host.port.map(|p| p.to_string()).unwrap_or_default();
+        self.init_port = host.port.unwrap_or(0);
         self.port_num = if self.init_port != 0 { self.init_port } else { available_port() };
         self.port_err = None;
         self.update_guest();
     }
 
+    /// Game state changed from `before` while the world options are on screen. Losing the rights
+    /// on someone else's server closes them (true).
+    pub fn world_options_follow(&mut self, before: &Ctx) -> bool {
+        let ctx = self.ctx;
+        if (ctx.difficulty, ctx.locked) != (before.difficulty, before.locked) {
+            self.shown_difficulty = ctx.difficulty;
+        }
+        if ctx.solo && ctx.game_mode != before.game_mode {
+            self.initial.mode = ctx.game_mode;
+            self.shown_mode = ctx.game_mode;
+        }
+        if ctx.solo && ctx.host.default_mode != before.host.default_mode {
+            self.initial.default_mode = ctx.host.default_mode;
+            self.shown_default_mode = ctx.host.default_mode;
+        }
+        let gamemaster = ctx.op_level >= 2;
+        if gamemaster == (before.op_level >= 2) {
+            return false;
+        }
+        self.modes_follow_commands(gamemaster);
+        self.rules_active = self.rules_allowed();
+        !gamemaster && !ctx.solo
+    }
+
     /// Guests' commands depending on the local network and the commands wanted: forced to "No"
     /// (greyed button) if either is off, otherwise the server's value; then forced mode.
     fn update_guest(&mut self) {
-        self.wanted_guest = self.wanted_lan && self.wanted_commands && self.init_guest;
+        self.wanted.guest = self.wanted.lan && self.wanted.commands && self.initial.guest;
         self.update_force();
     }
 
     /// Forced mode: "Yes" in hardcore or outside the local network, "No" if the guests have
     /// commands, otherwise the server's value.
     fn update_force(&mut self) {
-        self.wanted_force = if self.ctx.hardcore || !self.wanted_lan {
+        self.wanted.force = if self.ctx.hardcore || !self.wanted.lan {
             true
-        } else if self.wanted_guest {
+        } else if self.wanted.guest {
             false
         } else {
-            self.init_force
+            self.initial.force
         };
     }
 
-    /// Commands off: default and personal modes brought back to the initial default mode.
     fn commands_changed(&mut self) {
-        if !self.wanted_commands {
-            self.wanted_default_mode = self.ctx.game_mode;
-            self.wanted_mode = self.wanted_default_mode;
-        }
         self.update_guest();
+        self.modes_follow_commands(self.wanted.commands);
+    }
+
+    /// Commands lost: default and personal modes brought back to the initial default mode. The
+    /// earlier choices do not come back with the commands.
+    fn modes_follow_commands(&mut self, commands: bool) {
+        if !commands {
+            self.wanted.default_mode = self.initial.default_mode;
+            self.shown_default_mode = self.wanted.default_mode;
+            self.wanted.mode = self.wanted.default_mode;
+        }
+        self.shown_mode = self.wanted.mode;
+        self.shown_difficulty = self.wanted.difficulty;
     }
 
     /// Local network toggled: port field reset to the open port (or emptied), error cleared.
     fn lan_toggled(&mut self) {
         self.update_guest();
-        let desired = if self.wanted_lan && self.init_port != 0 { self.init_port.to_string() } else { String::new() };
+        let desired = if self.wanted.lan && self.init_port != 0 { self.init_port.to_string() } else { String::new() };
         if self.port != desired {
             self.port = desired;
             let p = self.port.clone();
             self.port_err = self.parse_port(&p);
         }
-        if !self.wanted_lan {
+        if !self.wanted.lan {
             self.port_err = None;
         }
     }
@@ -283,16 +337,9 @@ impl World {
         }
     }
 
+    /// The local network is to open, close or change port.
     fn lan_changed(&self) -> bool {
-        match self.published {
-            None => self.wanted_lan,
-            Some((port, guest, force)) => {
-                !self.wanted_lan
-                    || self.port_num != port
-                    || self.wanted_guest != guest
-                    || self.wanted_force != force
-            }
-        }
+        self.wanted.lan != self.initial.lan || (self.wanted.lan && self.port_num != self.init_port)
     }
 
     /// Game rules opened: values to ask the server again.
@@ -337,23 +384,17 @@ impl World {
     }
 
     fn rules_allowed(&self) -> bool {
-        let commands = if self.ctx.solo { self.wanted_commands } else { self.ctx.op_level >= 2 };
+        let commands = if self.ctx.solo { self.wanted.commands } else { self.ctx.op_level >= 2 };
         !self.ctx.hardcore && commands
     }
 
     fn has_changes(&self) -> bool {
-        let lock_initial = self.ctx.locked || self.ctx.hardcore;
         // Local network wanted: an invalid or taken port blocks "Apply".
-        if self.ctx.solo && self.wanted_lan && self.port_err.is_some() {
+        if self.ctx.solo && self.wanted.lan && self.port_err.is_some() {
             return false;
         }
-        self.wanted_difficulty != self.ctx.difficulty
-            || self.wanted_locked != lock_initial
-            || (self.ctx.solo
-                && (self.wanted_mode != self.ctx.game_mode
-                    || self.wanted_default_mode != self.ctx.game_mode
-                    || self.wanted_commands != (self.ctx.op_level >= 2)
-                    || self.lan_changed()))
+        let (w, i) = (&self.wanted, &self.initial);
+        (w.difficulty, w.locked) != (i.difficulty, i.locked) || (self.ctx.solo && (w != i || self.lan_changed()))
     }
 
     /// Current value of a rule (modified, otherwise received).
@@ -683,7 +724,7 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
         *col = 1 - *col;
     };
     if ctx.solo {
-        let active = !ctx.hardcore && w.wanted_commands;
+        let active = !ctx.hardcore && w.wanted.commands;
         let mut d = Widget::new(
             W_DEFAULT_MODE,
             Kind::Cycle,
@@ -691,7 +732,7 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
             y,
             308,
             20,
-            chars(&gm("options.worldOptions.game_mode", w.wanted_default_mode)),
+            chars(&gm("options.worldOptions.game_mode", w.shown_default_mode)),
         );
         d.active = active;
         mode_tip(&mut d, "options.worldOptions.game_mode.tooltip");
@@ -704,7 +745,7 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
             y,
             308,
             20,
-            chars(&gm("options.worldOptions.personal_game_mode", w.wanted_mode)),
+            chars(&gm("options.worldOptions.personal_game_mode", w.shown_mode)),
         );
         p.active = active;
         mode_tip(&mut p, "options.worldOptions.personal_game_mode.tooltip");
@@ -717,14 +758,13 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
             0,
             150,
             20,
-            chars(&gv(gui, "selectWorld.allowCommands", &on_off(gui, w.wanted_commands))),
+            chars(&gv(gui, "selectWorld.allowCommands", &on_off(gui, w.wanted.commands))),
         );
-        // In hardcore, a host who already has the commands can still turn them off.
-        let hardcore = ctx.hardcore && ctx.op_level < 4;
-        c.active = !ctx.demo && !hardcore;
+        // A hardcore world opened with commands (its owner has the highest level) keeps the choice.
+        c.active = !ctx.demo && (!ctx.hardcore || ctx.op_level >= 4);
         let tip = if ctx.demo {
             "options.worldOptions.allow_commands.disabled.demo.tooltip"
-        } else if hardcore {
+        } else if !c.active {
             "options.worldOptions.allow_commands.disabled.tooltip"
         } else {
             "options.worldOptions.allow_commands.tooltip"
@@ -735,7 +775,7 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
     // Difficulty (150 − 20) and lock.
     let allowed = w.difficulty_allowed();
     let blocked = ctx.locked || ctx.hardcore;
-    let dname = t(gui, &format!("options.difficulty.{}", DIFFICULTIES[w.wanted_difficulty.clamp(0, 3) as usize]));
+    let dname = t(gui, &format!("options.difficulty.{}", DIFFICULTIES[w.shown_difficulty.clamp(0, 3) as usize]));
     let mut diff = Widget::new(W_DIFF, Kind::Cycle, 0, 0, 130, 20, chars(&gv(gui, "options.difficulty", &dname)));
     diff.active = allowed && !blocked;
     let tip = if !allowed {
@@ -752,13 +792,13 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
     }
     let (dx, dy) = if col == 0 { (x0, y) } else { (x1, y) };
     place(&mut v, diff, &mut y, &mut col);
-    let lock_sprite = if w.wanted_locked { "widget/locked_button" } else { "widget/unlocked_button" };
+    let lock_sprite = if w.wanted.locked { "widget/locked_button" } else { "widget/unlocked_button" };
     let mut lock =
         Widget::new(W_LOCK, Kind::Sprite(lock_sprite), dx + 130, dy, 20, 20, chars(&t(gui, "difficulty.lock.title")));
     lock.active = allowed && !blocked;
     v.push(lock);
     let mut rules = Widget::button(W_RULES, 0, 0, 150, &t(gui, "editGamerule.inGame.button"));
-    rules.active = w.rules_allowed();
+    rules.active = w.rules_active;
     if ctx.hardcore {
         rules.set_tooltip(gui, &t(gui, "editGamerule.inGame.disabled.hardcore.tooltip"));
     } else if !rules.active {
@@ -783,7 +823,7 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
             chars(&t(gui, "options.worldOptions.multiplayer.title")),
         ));
         y += 17 + 4;
-        let lan_tip = if w.wanted_lan {
+        let lan_tip = if w.wanted.lan {
             "menu.multiplayerOptions.network.lan.tooltip"
         } else {
             "menu.multiplayerOptions.network.off.tooltip"
@@ -795,20 +835,18 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
             y,
             150,
             20,
-            chars(&gv(gui, "menu.multiplayerOptions.lan", &on_off(gui, w.wanted_lan))),
+            chars(&gv(gui, "menu.multiplayerOptions.lan", &on_off(gui, w.wanted.lan))),
         )
         .with_tooltip(gui, &t(gui, lan_tip));
         v.push(lan);
-        let hint = if w.wanted_lan { w.port_num.to_string() } else { t(gui, "lanServer.port") };
+        let hint = if w.wanted.lan { w.port_num.to_string() } else { t(gui, "lanServer.port") };
         let mut f = TextField::new(chars(&hint));
-        f.text = w.port.chars().collect();
-        f.cursor = f.text.len();
-        f.anchor = f.cursor;
-        f.editable = w.wanted_lan;
+        f.replace(w.port.chars().collect(), usize::MAX);
+        f.editable = w.wanted.lan;
         f.text_color = port_color(w.port_err);
         let mut pf = Widget::new(W_PORT, Kind::Field(Box::new(f)), x1, y, 150, 20, Vec::new());
         pf.set_tooltip(gui, &port_tip(gui, w.port_err));
-        pf.active = w.wanted_lan;
+        pf.active = w.wanted.lan;
         v.push(pf);
         y += 24;
         let mut g = Widget::new(
@@ -818,12 +856,12 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
             y,
             150,
             20,
-            chars(&gv(gui, "options.worldOptions.guest.command_access", &on_off(gui, w.wanted_guest))),
+            chars(&gv(gui, "options.worldOptions.guest.command_access", &on_off(gui, w.wanted.guest))),
         );
-        g.active = w.wanted_lan && w.wanted_commands;
-        let gt = if !w.wanted_lan {
+        g.active = w.wanted.lan && w.wanted.commands;
+        let gt = if !w.wanted.lan {
             "options.worldOptions.guest.command_access.disabled.scope.tooltip"
-        } else if !w.wanted_commands {
+        } else if !w.wanted.commands {
             "options.worldOptions.guest.command_access.disabled.commands.tooltip"
         } else {
             "options.worldOptions.guest.command_access.tooltip"
@@ -837,16 +875,16 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
             y,
             150,
             20,
-            chars(&gv(gui, "options.worldOptions.guest.force_game_mode", &on_off(gui, w.wanted_force))),
+            chars(&gv(gui, "options.worldOptions.guest.force_game_mode", &on_off(gui, w.wanted.force))),
         );
-        fg.active = w.wanted_lan && !w.wanted_guest && !ctx.hardcore;
+        fg.active = w.wanted.lan && !w.wanted.guest && !ctx.hardcore;
         let ft = if ctx.hardcore {
             "options.worldOptions.guest.force_game_mode.off.hardcore.tooltip"
-        } else if !w.wanted_lan {
+        } else if !w.wanted.lan {
             "options.worldOptions.guest.force_game_mode.off.scope.tooltip"
-        } else if w.wanted_guest {
+        } else if w.wanted.guest {
             "options.worldOptions.guest.force_game_mode.off.commands.tooltip"
-        } else if w.wanted_force {
+        } else if w.wanted.force {
             "options.worldOptions.guest.force_game_mode.on.tooltip"
         } else {
             "options.worldOptions.guest.force_game_mode.off.tooltip"
@@ -856,7 +894,7 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
     }
     let fx = (sw - 308) / 2;
     let mut apply = Widget::button(W_APPLY, fx, sh - 26, 150, &t(gui, "menu.multiplayerOptions.applyChanges"));
-    apply.active = w.has_changes();
+    apply.active = w.apply_active;
     v.push(apply);
     v.push(Widget::button(CANCEL, fx + 158, sh - 26, 150, &t(gui, "gui.cancel")));
     // Scrolling area (list background and separators) without entries.
@@ -868,9 +906,7 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
 fn build_rules(gui: &Gui, w: &World, search: &str, sw: i32, sh: i32) -> (Vec<Widget>, Option<List>) {
     let mut v = Vec::new();
     let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "gui.game_rule.search"))));
-    field.text = search.chars().collect();
-    field.cursor = field.text.len();
-    field.anchor = field.cursor;
+    field.replace(search.chars().collect(), usize::MAX);
     v.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), sw / 2 - 100, 17, 200, 15, Vec::new()));
     let fx = (sw - 308) / 2;
     let mut done = Widget::button(DONE, fx, sh - 26, 150, &t(gui, "gui.done"));
@@ -928,9 +964,7 @@ fn build_rules(gui: &Gui, w: &World, search: &str, sw: i32, sh: i32) -> (Vec<Wid
                 }
                 Def::Int(..) => {
                     let mut f = TextField::new(Vec::new());
-                    f.text = value.chars().collect();
-                    f.cursor = f.text.len();
-                    f.anchor = f.cursor;
+                    f.replace(value.chars().collect(), usize::MAX);
                     if r.parse(&value).is_none() {
                         f.text_color = 0xffff_0000;
                     }
@@ -1066,7 +1100,7 @@ fn build_confirm(c: Confirm, gui: &Gui, w: &World, sw: i32, sh: i32) -> Vec<Widg
     match c {
         Confirm::LockDifficulty => {
             let dname =
-                t(gui, &format!("options.difficulty.{}", DIFFICULTIES[w.wanted_difficulty.clamp(0, 3) as usize]));
+                t(gui, &format!("options.difficulty.{}", DIFFICULTIES[w.wanted.difficulty.clamp(0, 3) as usize]));
             let question = [tr(&gui.lang, "difficulty.lock.question", &[dname])];
             return popup(gui, (sw, sh), "difficulty.lock.title", &[&question], ["gui.yes", "gui.no"]);
         }
@@ -1139,9 +1173,7 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
         v.push(Widget::button(S_TAB + k as u32, *x, 45, bw, &text));
     }
     let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "gui.socialInteractions.search_hint"))));
-    field.text = search.chars().collect();
-    field.cursor = field.text.len();
-    field.anchor = field.cursor;
+    field.replace(search.chars().collect(), usize::MAX);
     field.max_len = 16;
     v.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), margin_x + 28, 74, 200, 15, Vec::new()));
     if w.social_page == 2 {
@@ -1233,38 +1265,49 @@ pub(crate) fn handle(
         (_, Event::Press(DONE)) if id != Id::GameRules => Step::Pop(1),
         (Id::WorldOptions, Event::Press(CANCEL)) => Step::Pop(1),
         (Id::WorldOptions, Event::Cycle(W_DIFF, dir)) => {
-            w.wanted_difficulty = (w.wanted_difficulty + dir).rem_euclid(4);
+            w.shown_difficulty = (w.shown_difficulty + dir).rem_euclid(4);
+            w.wanted.difficulty = w.shown_difficulty;
+            w.apply_active = w.has_changes();
             Step::Rebuild
         }
         (Id::WorldOptions, Event::Press(W_LOCK)) => {
-            w.wanted_locked = !w.wanted_locked;
+            w.wanted.locked = !w.wanted.locked;
+            w.apply_active = w.has_changes();
             Step::Rebuild
         }
         (Id::WorldOptions, Event::Cycle(W_DEFAULT_MODE, dir)) => {
-            w.wanted_default_mode = (w.wanted_default_mode + dir).rem_euclid(4);
+            w.shown_default_mode = (w.shown_default_mode + dir).rem_euclid(4);
+            w.wanted.default_mode = w.shown_default_mode;
+            w.apply_active = w.has_changes();
             Step::Rebuild
         }
         (Id::WorldOptions, Event::Cycle(W_MODE, dir)) => {
-            w.wanted_mode = (w.wanted_mode + dir).rem_euclid(4);
+            w.shown_mode = (w.shown_mode + dir).rem_euclid(4);
+            w.wanted.mode = w.shown_mode;
+            w.apply_active = w.has_changes();
             Step::Rebuild
         }
         (Id::WorldOptions, Event::Cycle(W_COMMANDS, _)) => {
-            w.wanted_commands = !w.wanted_commands;
+            w.wanted.commands = !w.wanted.commands;
             w.commands_changed();
+            w.apply_active = w.has_changes();
             Step::Rebuild
         }
         (Id::WorldOptions, Event::Cycle(W_LAN, _)) => {
-            w.wanted_lan = !w.wanted_lan;
+            w.wanted.lan = !w.wanted.lan;
             w.lan_toggled();
+            w.apply_active = w.has_changes();
             Step::Rebuild
         }
         (Id::WorldOptions, Event::Cycle(W_GUEST, _)) => {
-            w.wanted_guest = !w.wanted_guest;
+            w.wanted.guest = !w.wanted.guest;
             w.update_force();
+            w.apply_active = w.has_changes();
             Step::Rebuild
         }
         (Id::WorldOptions, Event::Cycle(W_FORCE, _)) => {
-            w.wanted_force = !w.wanted_force;
+            w.wanted.force = !w.wanted.force;
+            w.apply_active = w.has_changes();
             Step::Rebuild
         }
         (Id::WorldOptions, Event::Edit(W_PORT)) => {
@@ -1280,8 +1323,9 @@ pub(crate) fn handle(
                 }
                 wd.set_tooltip(gui, &port_tip(gui, w.port_err));
             }
+            w.apply_active = w.has_changes();
             if let Some(a) = panel.get_mut(W_APPLY) {
-                a.active = w.has_changes();
+                a.active = w.apply_active;
             }
             Step::None
         }
@@ -1292,7 +1336,7 @@ pub(crate) fn handle(
         }
         (Id::WorldOptions, Event::Press(W_RESTRICT)) => Step::Open(Id::Restrictions),
         (Id::WorldOptions, Event::Press(W_APPLY)) => {
-            if w.wanted_locked != (w.ctx.locked || w.ctx.hardcore) {
+            if w.wanted.locked != w.initial.locked {
                 Step::Open(Id::Confirm(Confirm::LockDifficulty))
             } else {
                 apply_world_options(w, out);
@@ -1390,21 +1434,29 @@ pub(crate) fn handle(
     }
 }
 
-/// Packets of the world options (difficulty, lock; personal mode in singleplayer).
+/// Changes of the world options: difficulty and lock by packets, the others handed to the
+/// integrated server of the singleplayer world (only those that changed).
 fn apply_world_options(w: &World, out: &mut Vec<Action>) {
-    if w.wanted_difficulty != w.ctx.difficulty {
-        out.push(Action::ChangeDifficulty(w.wanted_difficulty));
+    let (wanted, initial) = (&w.wanted, &w.initial);
+    if wanted.difficulty != initial.difficulty {
+        out.push(Action::ChangeDifficulty(wanted.difficulty));
     }
-    if w.wanted_locked && !(w.ctx.locked || w.ctx.hardcore) {
+    if wanted.locked != initial.locked {
         out.push(Action::LockDifficulty);
     }
-    if w.ctx.solo && w.wanted_mode != w.ctx.game_mode {
-        out.push(Action::ChangeGameMode(w.wanted_mode));
+    if !w.ctx.solo {
+        return;
     }
-    if w.ctx.solo && w.lan_changed() {
-        let port = w.port_num;
-        let force = w.wanted_force.then_some(w.wanted_default_mode);
-        out.push(Action::Publish { open: w.wanted_lan, port, guest: w.wanted_guest, force });
+    let changes = WorldOptions {
+        allow_commands: (wanted.commands != initial.commands).then_some(wanted.commands),
+        force_mode: (wanted.force != initial.force).then_some(wanted.force),
+        default_mode: (wanted.default_mode != initial.default_mode).then_some(wanted.default_mode),
+        personal_mode: (wanted.mode != initial.mode).then_some(wanted.mode),
+        guest_commands: (wanted.guest != initial.guest).then_some(wanted.guest),
+        lan: w.lan_changed().then_some(if wanted.lan { Lan::Open(w.port_num) } else { Lan::Closed }),
+    };
+    if changes != WorldOptions::default() {
+        out.push(Action::ChangeWorld(changes));
     }
 }
 
@@ -1629,10 +1681,8 @@ impl crate::App {
             game_mode: self.env.game_mode,
             solo: crate::world_list::solo_open(),
             demo: rc_sim::demo::launch_demo(),
+            host: self.solo.as_ref().map(rc_sim::Handle::host_state).unwrap_or_default(),
         };
-        if !ctx.solo {
-            self.menus.world.published = None;
-        }
         self.menus.set_world(ctx);
         let top = self.menus.top();
         self.menus.world.local = self.local_uuid;
@@ -1655,6 +1705,11 @@ impl crate::App {
             && self.session.link.names.phase() == rc_data::Phase::Configuration
         {
             self.menus.close_all();
+            if crate::dialog::leaves_with_the_world(self.exact.dialog.as_ref()) {
+                self.leave_screen();
+            } else {
+                self.leave_under_dialog();
+            }
             self.front.open_reconfig();
             self.grab(false);
         }
@@ -1679,7 +1734,6 @@ impl crate::App {
             self.options.set("onboardAccessibility", Val::B(false));
             self.save_options();
         }
-        self.apply_cursor();
     }
 
     /// Players online given to the social interactions; true if they changed.
@@ -1715,8 +1769,8 @@ impl crate::App {
         Some(rc_text::styled_chars(&rc_text::flatten(&c, lang)))
     }
 
-    /// Cursor shape requested by the interface (`allowCursorChanges`).
-    fn apply_cursor(&mut self) {
+    /// Cursor shape requested by the interface (`allowCursorChanges`), after each frame.
+    pub(crate) fn apply_cursor(&mut self) {
         use crate::widgets::Cursor;
         use winit::window::CursorIcon;
         let want = crate::widgets::take_cursor();
@@ -1749,9 +1803,6 @@ impl crate::App {
             Action::LockDifficulty => {
                 let _ = link.send_lock_difficulty(true);
             }
-            Action::ChangeGameMode(m) => {
-                let _ = link.send_change_game_mode(m);
-            }
             Action::RequestGameRules => {
                 // Action 2 of `client_command`: game rule values.
                 let _ = link.send_client_command(2);
@@ -1761,7 +1812,6 @@ impl crate::App {
             }
             Action::PauseExtra => {
                 if let Some(i) = self.menus.world.pause_dialog {
-                    self.menus.close_all();
                     self.show_dialog(rc_client::extra::DialogRef::Registry(i), false);
                 }
             }
@@ -1776,15 +1826,20 @@ impl crate::App {
                 let c = rc_text::Component::translate(key, vec![rc_text::Arg::Text(name)]);
                 self.chat.add_client(c);
             }
-            Action::Publish { open, port, guest, force } => {
+            Action::ChangeWorld(changes) => {
                 // The integrated server writes the opening message into the chat.
                 if let Some(h) = &self.solo {
-                    h.publish(rc_sim::lan::Publish { open, port, guest_commands: guest, force_mode: force });
-                    self.menus.world.published = open.then_some((port, guest, force.is_some()));
+                    h.change_world_options(changes);
                 }
             }
             _ => {}
         }
+    }
+
+    /// Whether the singleplayer world is open to the local network, by the options screen or a
+    /// command.
+    pub(crate) fn open_to_lan(&self) -> bool {
+        self.solo.as_ref().is_some_and(|h| h.host_state().port.is_some())
     }
 
     /// "Credits": scroll of the game's credits (`texts/credits.json`).
@@ -2022,54 +2077,158 @@ mod tests {
         let mut w = World { ctx: Ctx { difficulty: 2, op_level: 4, ..Default::default() }, ..Default::default() };
         w.start_world_options();
         assert!(!w.has_changes());
-        w.wanted_locked = true;
+        w.wanted.locked = true;
         assert!(w.has_changes());
     }
 
-    fn solo(op: i32, published: Option<(u16, bool, bool)>) -> World {
+    /// Singleplayer world in creative, with commands or not, open to the local network or not:
+    /// port, guests' commands, forced mode.
+    fn solo(commands: bool, published: Option<(u16, bool, bool)>) -> World {
+        let host = HostState {
+            allow_commands: commands,
+            default_mode: 1,
+            personal_mode: 1,
+            guest_commands: published.is_some_and(|p| p.1),
+            force_mode: published.is_none_or(|p| p.2),
+            port: published.map(|p| p.0),
+        };
+        let op_level = if commands { 4 } else { 0 };
         let mut w = World {
-            ctx: Ctx { difficulty: 2, op_level: op, game_mode: 1, solo: true, ..Default::default() },
-            published,
+            ctx: Ctx { difficulty: 2, op_level, game_mode: 1, solo: true, host, ..Default::default() },
             ..Default::default()
         };
         w.start_world_options();
         w
     }
 
+    /// Only what changed goes to the server, everything at once; the difficulty and its lock leave
+    /// by packets, first.
+    #[test]
+    fn world_options_send_every_change_and_only_the_changes() {
+        let applied = |w: &World| {
+            let mut out = Vec::new();
+            apply_world_options(w, &mut out);
+            out
+        };
+        let mut w = solo(false, None);
+        assert_eq!(applied(&w), Vec::new());
+        // "Allow Commands" alone.
+        w.wanted.commands = true;
+        w.commands_changed();
+        assert!(w.has_changes());
+        let commands = WorldOptions { allow_commands: Some(true), ..Default::default() };
+        assert_eq!(applied(&w), vec![Action::ChangeWorld(commands.clone())]);
+        // Then the modes: the default one of the world, and the player's own.
+        w.wanted.default_mode = 2;
+        w.wanted.mode = 3;
+        let modes = WorldOptions { default_mode: Some(2), personal_mode: Some(3), ..commands };
+        assert_eq!(applied(&w), vec![Action::ChangeWorld(modes.clone())]);
+        // Everything.
+        w.wanted.difficulty = 3;
+        w.wanted.locked = true;
+        w.wanted.lan = true;
+        w.lan_toggled();
+        w.wanted.guest = true;
+        w.update_force();
+        let port = w.port_num;
+        let all = WorldOptions { guest_commands: Some(true), force_mode: Some(false), lan: Some(Lan::Open(port)), ..modes };
+        assert_eq!(applied(&w), vec![Action::ChangeDifficulty(3), Action::LockDifficulty, Action::ChangeWorld(all)]);
+        // Another port of an open world; its closing.
+        let mut w = solo(true, Some((25600, false, true)));
+        w.port_num = 25601;
+        let moved = WorldOptions { lan: Some(Lan::Open(25601)), ..Default::default() };
+        assert_eq!(applied(&w), vec![Action::ChangeWorld(moved)]);
+        w.wanted.lan = false;
+        w.lan_toggled();
+        let closed = WorldOptions { lan: Some(Lan::Closed), ..Default::default() };
+        assert_eq!(applied(&w), vec![Action::ChangeWorld(closed)]);
+    }
+
+    /// The default mode shown is the world's, not the player's.
+    #[test]
+    fn world_options_open_on_the_worlds_default_mode() {
+        let mut w = solo(true, None);
+        w.ctx.host.default_mode = 0;
+        w.start_world_options();
+        assert_eq!((w.shown_default_mode, w.shown_mode), (0, 1));
+        assert!(!w.has_changes());
+        // Without commands both go back to it.
+        w.wanted.commands = false;
+        w.commands_changed();
+        assert_eq!((w.shown_default_mode, w.shown_mode), (0, 0));
+    }
+
+    /// "Game Rules" follows the rights received, not the "Allow Commands" button; a change of the
+    /// player's mode shows without being wanted; someone else's server closes the screen with
+    /// the rights.
+    #[test]
+    fn world_options_follow_the_server_while_open() {
+        let mut w = solo(true, None);
+        assert!(w.rules_active);
+        w.wanted.commands = false;
+        w.commands_changed();
+        assert!(w.rules_active, "the button alone does not grey the rules");
+        let before = w.ctx;
+        w.ctx.op_level = 0;
+        assert!(!w.world_options_follow(&before));
+        assert!(!w.rules_active, "the rights received grey them, on the value wanted");
+        let before = w.ctx;
+        w.ctx.op_level = 4;
+        w.world_options_follow(&before);
+        assert!(!w.rules_active, "still on the value wanted, not on the rights received");
+
+        let mut w = solo(true, None);
+        let before = w.ctx;
+        w.ctx.game_mode = 2;
+        w.world_options_follow(&before);
+        assert_eq!((w.shown_mode, w.initial.mode, w.wanted.mode), (2, 2, 1));
+
+        let mut remote = World { ctx: Ctx { op_level: 2, ..Default::default() }, ..Default::default() };
+        remote.start_world_options();
+        let before = remote.ctx;
+        remote.ctx.op_level = 0;
+        assert!(remote.world_options_follow(&before));
+    }
+
     #[test]
     fn guest_commands_and_forced_mode_follow_lan_and_commands() {
         // World open, commands and operator guests, mode not forced.
-        let mut w = solo(4, Some((25600, true, false)));
-        assert!(w.wanted_guest && !w.wanted_force);
+        let mut w = solo(true, Some((25600, true, false)));
+        assert!(w.wanted.guest && !w.wanted.force);
         // Commands off: guests forced to no, forced mode taken back from the server, modes brought back.
-        w.wanted_default_mode = 3;
-        w.wanted_mode = 2;
-        w.wanted_commands = false;
+        w.wanted.default_mode = 3;
+        w.wanted.mode = 2;
+        w.wanted.commands = false;
         w.commands_changed();
-        assert!(!w.wanted_guest);
-        assert!(!w.wanted_force);
-        assert_eq!((w.wanted_default_mode, w.wanted_mode), (1, 1));
+        assert!(!w.wanted.guest);
+        assert!(!w.wanted.force);
+        assert_eq!((w.wanted.default_mode, w.wanted.mode), (1, 1));
         // Commands restored: server value; operator guests => forced mode off.
-        w.wanted_commands = true;
+        w.wanted.commands = true;
         w.commands_changed();
-        assert!(w.wanted_guest && !w.wanted_force);
+        assert!(w.wanted.guest && !w.wanted.force);
         // Local network off: guests no, forced mode yes.
-        w.wanted_lan = false;
+        w.wanted.lan = false;
         w.lan_toggled();
-        assert!(!w.wanted_guest && w.wanted_force);
+        assert!(!w.wanted.guest && w.wanted.force);
         // World closed at opening: guests no, forced mode yes; hardcore: always forced.
-        let w = solo(0, None);
-        assert!(!w.wanted_guest && w.wanted_force);
-        let mut h = solo(4, Some((25600, false, false)));
+        let w = solo(false, None);
+        assert!(!w.wanted.guest && w.wanted.force);
+        let mut h = solo(true, Some((25600, false, false)));
         h.ctx.hardcore = true;
         h.update_force();
-        assert!(h.wanted_force);
+        assert!(h.wanted.force);
+        // Access granted, then the network closed: "No" again, a change the screen will send.
+        let mut closed = solo(true, None);
+        closed.ctx.host.guest_commands = true;
+        closed.start_world_options();
+        assert!(!closed.wanted.guest && closed.has_changes() && !closed.apply_active);
     }
 
     #[test]
     fn lan_port_outside_bounds_blocks_apply() {
-        let mut w = solo(4, None);
-        w.wanted_lan = true;
+        let mut w = solo(true, None);
+        w.wanted.lan = true;
         w.lan_toggled();
         assert!(w.has_changes());
         assert_eq!(w.parse_port("80"), Some("lanServer.port.invalid"));
@@ -2086,7 +2245,7 @@ mod tests {
         assert_eq!(w.parse_port(""), None);
         assert!(w.port_num >= 1);
         // The port of the already open world is not tested (it is taken by us).
-        let mut o = solo(4, Some((taken, false, true)));
+        let mut o = solo(true, Some((taken, false, true)));
         assert_eq!(o.parse_port(&taken.to_string()), None);
         assert_eq!(o.port_num, taken);
         drop(l);

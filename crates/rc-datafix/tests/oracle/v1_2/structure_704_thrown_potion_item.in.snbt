@@ -1,0 +1,10 @@
+{
+    DataVersion: 704,
+    entities: [
+        {nbt: {id: "ThrownPotion", Potion: {id: "stone"}}},
+        {nbt: {id: "ThrownPotion", inTile: {}, Potion: {}}},
+        {nbt: {id: "ThrownPotion", Potion: {id: "minecraft:spawn_egg", Count: 1b, Damage: 0s, tag: {EntityTag: {id: "ThrownPotion", inTile: 1b}}}}},
+        {nbt: {id: "Zombie", HandItems: [{id: "minecraft:spawn_egg", Count: 1b, Damage: 0s, tag: {EntityTag: {id: "ThrownPotion", Potion: {id: "stone", Count: 1b}}}}, {}], Passengers: [{id: "ThrownPotion", Potion: {id: "stone"}}]}}
+    ],
+    blocks: [{nbt: {id: "minecraft:chest", Items: [{id: "minecraft:spawn_egg", Count: 1b, Damage: 0s, tag: {EntityTag: {id: "ThrownPotion", Potion: {id: "stone", Count: 1b, Damage: 1s}}}}]}}]
+}

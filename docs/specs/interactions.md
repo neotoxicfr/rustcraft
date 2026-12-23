@@ -353,7 +353,9 @@ the server sends the swing back to everyone including the player; "none" = nobod
   context). Failure if either is missing.
 - Local placement (remembered by the prediction), application of the stack's `block_state` component,
   "placed" sound played locally (`sounds.md` § 5.3), quantity −1 (except infinite materials) → "predicted"
-  success. The stack's block-entity data is only applied server side.
+  success. The components a block entity takes from its item (banner patterns, head profile, pot
+  sherds, contents, sign text) are applied locally too; the stack's own block-entity data only
+  server side.
 - The server always answers with `block_update` of the clicked position **and** of its neighbor on the
   face side, then the ack: a wrong prediction is corrected at the latest at the ack (§ 0.1).
 - Server checks useful to the client: hit point within 1.0000001 of the block's center on
@@ -402,12 +404,16 @@ closest wins, the block on a tie. Fluid modes:
 | boat, raft (with or without chest) | all | pass | nobody must enclose the eyes (otherwise pass); 1.375 × 0.5625 box at the hit point, player's yaw, without collision otherwise failure: blocks, vehicles, and any pushable living creature including the local player (except bats, armor stands, mounts already ridden, spectators, player on a ladder); the server creates the entity and consumes the item; the client swings the hand |
 | empty bucket | sources only | pass | water or lava source, waterlogged block, bubble column (water bucket, water sound), powder snow picked up (block emptied, fill sound played by the client); otherwise failure |
 | water, lava bucket | none | pass | placed in the liquid container hit (water: waterloggable, seagrass, kelp), otherwise in front of the face hit; container already waterlogged or refusing (seagrass): success without effect, the bucket empties, nothing changes; air block, replaceable or non-"solid" (in the historical sense) replaced, second attempt in front of the face if the block does not accept (or player sneaking); water evaporated in the Nether (extinguish sound, smoke) |
+| mob bucket | none | pass | water bucket of an aquatic mob, with the bucket's own sound (neutral category, played by the client); a sulfur cube's holds no fluid and always succeeds on the face hit; the server creates the mob |
 | empty bottle | sources only | pass | water → water bottle, sound played by the client |
 | lily pad, frogspawn | sources only | placement attempted above the ray's arrival block (fails in practice) | ordinary block-item placement above the block hit (the client predicts block, placement sound, stack decremented, and refuses if the player or an entity blocking construction occupies the cell), without adventure mode check nor "used" statistic; on a block aimed at with the crosshair (`use_item_on`) the item does NOTHING (pass) |
-| spawn egg | sources only | pass | client: success as soon as a block is hit; server: only if the block hit is a liquid block, mob placed in this block without vertical offset |
+| spawn egg | sources only | pass | client: success as soon as a block is hit (failure for a mob that peaceful difficulty forbids); server: only if the block hit is a liquid block, mob placed in this block without vertical offset |
 
 - The "except the author" sounds (filling, emptying) are not sent back to the acting player: their
   client plays them itself, with the predicted blocks (§ 0.1).
+- The held stack changes on the client at once: bucket filled or emptied, bottle filled (one unit
+  used, the result in the emptied hand or in the inventory; with infinite materials the hand stays
+  and a filled result is only added when the inventory has none).
 - A failure stops the hand's attempt (no swing) but lets the next hand try.
 - Quirk: the game caches, per fluid state, the first shape computed; depending on what was
   asked first, a source can therefore stay 1 high even without water above. Not
@@ -600,8 +606,12 @@ middle), right-click repeat, continuous mining.
 1. **Predicted placement** (settled in L15-POSE-CLIENT): vanilla executes each block's placement
    rule on the client side. The client reads the server's own rules (`rc_sim::placement_prediction`,
    rule traits of `crates/rc-sim/src/blocks/rules.rs`) on its world: every block item is placed at
-   the click with its second block (door, bed, tall plant), its sound and the stack used; the
-   neighbours' shape updates still come from the server.
+   the click with its second block (door, bed, tall plant), its sound and the stack used. The same
+   rules tell what the clicked block answers (`rc_sim::click_prediction`), what an item does to it
+   (`rc_sim::item_on_block_prediction`) and the shapes its neighbours take
+   (`rc_sim::neighbour_shapes`): any local change of a block reshapes the blocks around, whereas a
+   state received from the server, or given back by the ack, changes alone. A neighbour that would
+   break is left to the server, as on the game's client.
 2. **"Different" item during mining**: the comparison includes the components; a tool
    whose `damage` component changes during mining (rare case: damage from another source)
    restarts the mining from zero. Reproduced as read.
@@ -614,5 +624,5 @@ middle), right-click repeat, continuous mining.
    other half, beehive…): not collected block by block.
 6. **Hardness and "requires a tool"** per block: not yet extracted (`rc-data`); needed by
    § 1.2.
-7. `use_cooldown` cooldown set locally after an instant use: assumed, call seen but
-   client path not followed to the end.
+7. `use_remainder` of a stack that a data pack gives one to, on an instant use: applied by the
+   server only (the game's client foresees it).

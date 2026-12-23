@@ -370,7 +370,7 @@ impl Effects {
     }
 
     /// Each modifier of the effects on an attribute, in their order: identifier, amount, operation.
-    pub(crate) fn for_each_modifier(&self, attr: &str, mut visit: impl FnMut(&str, f64, i32)) {
+    pub(crate) fn visit_bonuses(&self, attr: &str, mut visit: impl FnMut(&str, f64, i32)) {
         for e in &self.list {
             let Some(d) = def(&e.id) else { continue };
             for (a, id, amount, op) in d.attrs {

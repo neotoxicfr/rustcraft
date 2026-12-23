@@ -1,0 +1,4 @@
+{
+    "minecraft:recipes/misc/composter": {done: true},
+    "minecraft:recipes/decorations/composter": {done: false}
+}

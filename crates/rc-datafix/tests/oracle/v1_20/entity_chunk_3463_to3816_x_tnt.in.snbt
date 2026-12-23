@@ -1,0 +1,8 @@
+{DataVersion: 3463, Position: [I; 0, 0], Entities: [
+
+ {id: "minecraft:tnt", CustomName: 5, Fuse: "x", block_state: 5},
+ {id: "minecraft:tnt", CustomName: "a", Fuse: {a: 1}, fuse: 3, HandItems: [{id: "scute"}, 5], ArmorItems: [{id: "scute", tag: {EntityTag: {id: "othermod:x"}, display: {Name: 5}}}],
+   Passengers: [{id: "tnt", Fuse: 1, Passengers: [{id: "minecraft:arrow", CustomName: 5}]}]},
+ {id: "minecraft:tnt_minecart", Fuse: 40s},
+ {id: "minecraft:item", Item: {id: "tnt", tag: {EntityTag: {id: "tnt", Fuse: 9}}}}
+]}

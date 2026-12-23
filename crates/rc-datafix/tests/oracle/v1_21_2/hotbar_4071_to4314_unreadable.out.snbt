@@ -1,0 +1,11 @@
+{
+    0: [
+        {
+            count: 1,
+            components: {"minecraft:custom_model_data": {floats: [174.0f]}},
+            id: "minecraft:stone"
+        }
+    ],
+    1: 5,
+    DataVersion: 4071
+}

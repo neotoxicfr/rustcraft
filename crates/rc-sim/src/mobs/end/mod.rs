@@ -560,23 +560,14 @@ impl Server {
         self.fight_save_jobs(jobs);
     }
 
-    /// Item used on a block (End crystal); true if handled.
-    pub(crate) fn end_use_item_on(&mut self, slot: usize, item: &str, clicked: [i32; 3]) -> bool {
-        if item != "minecraft:end_crystal" {
+    /// The End crystals of slot `slot` used on a block; true if one was placed.
+    pub(crate) fn crystal_use_on(&mut self, slot: usize, clicked: [i32; 3]) -> bool {
+        if !self.crystal_item_use(clicked) {
             return false;
         }
-        if self.crystal_item_use(clicked) {
-            self.award_stat("minecraft:used", item, 1);
-            if self.game_mode != 1 {
-                if let Some(s) = &mut self.slots[slot] {
-                    s.count -= 1;
-                    if s.count <= 0 {
-                        self.slots[slot] = None;
-                    }
-                }
-                self.broadcast_menus();
-            }
-        }
+        self.consume_held(slot);
+        self.award_stat("minecraft:used", "minecraft:end_crystal", 1);
+        self.broadcast_menus();
         true
     }
 }

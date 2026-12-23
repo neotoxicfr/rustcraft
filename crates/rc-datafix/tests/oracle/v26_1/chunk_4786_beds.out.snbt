@@ -1,0 +1,57 @@
+{
+    Status: "minecraft:full",
+    block_entities: [
+        {x: 4, id: "minecraft:Bed"},
+        {x: 5, id: "mymod:bed"},
+        {x: 6, Items: [{count: 1, id: "swamp_explorer_map"}], id: "mymod:thing"},
+        {x: 7},
+        {x: 8, id: 5},
+        9,
+        {
+            components: {"minecraft:block_entity_data": {id: "minecraft:bed"}},
+            x: 12,
+            id: "mymod:thing"
+        },
+        {
+            components: {
+                "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}],
+                "minecraft:map_color": 1
+            },
+            x: 10,
+            id: "minecraft:potent_sulfur"
+        },
+        {
+            x: 11,
+            components: {"minecraft:container": [{item: {components: {}, id: "minecraft:red_bed"}, slot: 0}]},
+            Items: [
+                {count: 1, Slot: 0b, components: {}, id: "minecraft:red_bed"},
+                {count: 1, Slot: 1b, components: {"minecraft:damage": 1}, id: "minecraft:red_bed"},
+                {
+                    count: 1,
+                    Slot: 2b,
+                    components: {block_entity_data: {id: "minecraft:bed"}},
+                    id: "minecraft:red_bed"
+                },
+                {
+                    count: 1,
+                    Slot: 3b,
+                    components: {
+                        "minecraft:container": [{item: {count: 1, components: {}, id: "minecraft:red_bed"}, slot: 0}],
+                        "minecraft:block_entity_data": {id: "minecraft:shulker_box"}
+                    },
+                    id: "minecraft:shulker_box"
+                },
+                {
+                    count: 1,
+                    Slot: 4b,
+                    components: {"minecraft:block_entity_data": {x: 1}},
+                    id: "minecraft:stone"
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 4786,
+    blending_data: {max_section: 20, min_section: -4},
+    sections: [{Y: 0b, block_states: {palette: [{properties: {part: "head"}, id: "minecraft:red_bed"}]}}]
+}

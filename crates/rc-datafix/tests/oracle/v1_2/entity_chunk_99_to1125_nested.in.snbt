@@ -1,0 +1,39 @@
+{
+    DataVersion: 99,
+    Position: [I; 0, 0],
+    Entities: [
+        {
+            id: "Item",
+            Item: {
+                id: "stone",
+                Count: 1b,
+                tag: {
+                    EntityTag: {
+                        id: "Zombie",
+                        Equipment: [{id: 350s, Count: 1b}],
+                        Riding: {id: "Item", Item: {id: 350s, Count: 1b}}
+                    },
+                    CanDestroy: ["stone", 1b],
+                    CanPlaceOn: ["dirt"],
+                    Items: [{id: 350s, Count: 1b}],
+                    ChargedProjectiles: [{id: 350s, Count: 1b}],
+                    pages: ["a"],
+                    filtered_pages: {0: "a"},
+                    display: {Name: "x", Lore: ["a"]}
+                }
+            }
+        },
+        {
+            id: "EntityHorse",
+            Type: 1,
+            Items: [{id: 350s, Count: 1b}],
+            SaddleItem: {id: 350s, Count: 1b}
+        },
+        {
+            id: "Zombie",
+            CustomName: "x",
+            Equipment: [{id: 350s, Count: 1b}, {id: 350s, Count: 1b}, {}, {}, {id: 350s, Count: 1b}],
+            Riding: {id: "MinecartHopper", Items: [{id: 350s, Count: 1b}]}
+        }
+    ]
+}

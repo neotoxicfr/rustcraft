@@ -1,0 +1,204 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            components: {"minecraft:consumable": {animation: "trident"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            id: "minecraft:beacon"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            id: "minecraft:enchanting_table"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:brewing_stand"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:chest"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:trapped_chest"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:dispenser"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:dropper"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:furnace",
+            RecipesUsed: {"minecraft:iron_ingot": 4, "minecraft:quartz_slab_from_quartz_block_stonecutting": 3}
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:smoker",
+            RecipesUsed: {"minecraft:quartz_slab_from_quartz_block_stonecutting": 3}
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:blast_furnace",
+            RecipesUsed: {"minecraft:quartz_slab_from_stonecutting": 3, "minecraft:stick": "x"}
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:hopper"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:shulker_box"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:barrel"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:crafter"
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            id: "minecraft:command_block",
+            LastOutput: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""}
+        },
+        {id: "minecraft:jukebox", RecordItem: {count: 1, id: "minecraft:iron_chain"}},
+        {
+            SpawnData: {entity: {id: "minecraft:villager", VillagerDataFinalized: 1b}},
+            id: "minecraft:mob_spawner",
+            SpawnPotentials: [{data: {entity: {id: "minecraft:villager", VillagerDataFinalized: 1b}}, weight: 1}]
+        },
+        {
+            SpawnData: {id: "minecraft:villager"},
+            id: "minecraft:mob_spawner",
+            SpawnPotentials: [{data: {entity: {id: "minecraft:villager"}}, weight: 1}, {weight: 1}]
+        },
+        {
+            normal_config: {spawn_potentials: [{data: {entity: {id: "minecraft:villager"}}, weight: 1}]},
+            spawn_potentials: [{data: {entity: {id: "minecraft:villager", VillagerDataFinalized: 1b}}, weight: 1}],
+            spawn_data: {entity: {id: "minecraft:villager", VillagerDataFinalized: 1b}},
+            id: "minecraft:trial_spawner"
+        },
+        {blockState: {properties: {axis: "x"}, id: "minecraft:iron_chain"}, id: "minecraft:piston"},
+        {
+            back_text: {
+                messages: [[{hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""}, "x"]]
+            },
+            allow_op_features: 1b,
+            id: "minecraft:sign",
+            front_text: {
+                filtered_messages: [
+                    {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+                    "",
+                    "",
+                    ""
+                ],
+                messages: [
+                    {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+                    "b",
+                    "",
+                    ""
+                ]
+            }
+        },
+        {
+            back_text: {
+                filtered_messages: [{hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""}],
+                messages: [{hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""}]
+            },
+            allow_op_features: 1b,
+            id: "minecraft:hanging_sign",
+            front_text: {messages: [{text: "", hover_event: {action: "show_item", id: "chain"}}, 5]}
+        },
+        {
+            custom_name: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            id: "minecraft:skull"
+        },
+        {Book: {count: 1, id: "minecraft:iron_chain"}, id: "minecraft:lectern"},
+        {final_state: "minecraft:iron_chain[axis=x]", id: "minecraft:jigsaw"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:campfire"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:chiseled_bookshelf"},
+        {
+            id: "minecraft:beehive",
+            bees: [
+                {
+                    ticks_in_hive: 1,
+                    entity_data: {equipment: {body: {id: "minecraft:iron_chain"}}, id: "minecraft:bee"}
+                }
+            ]
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:step"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {listener: {event: {game_event: "minecraft:step"}}, id: "minecraft:sculk_shrieker"},
+        {listener: {event: {game_event: "step"}}, id: "minecraft:calibrated_sculk_sensor"},
+        {
+            item: {count: 1, id: "minecraft:iron_chain"},
+            sherds: {
+                back: {id: "minecraft:iron_chain"},
+                front: {id: "minecraft:brick"},
+                right: {id: "minecraft:brick"},
+                left: {id: "minecraft:brick"}
+            },
+            id: "minecraft:decorated_pot"
+        },
+        {item: {count: 1, id: "minecraft:iron_chain"}, id: "minecraft:brushable_block"},
+        {
+            server_data: {items_to_eject: [{count: 1, id: "minecraft:iron_chain"}]},
+            id: "minecraft:vault",
+            config: {key_item: {id: "minecraft:iron_chain"}},
+            shared_data: {display_item: {id: "minecraft:iron_chain"}}
+        },
+        {
+            data: {
+                error_message: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""}
+            },
+            id: "minecraft:test_instance_block",
+            errors: [
+                {
+                    pos: [I; 0, 0, 0],
+                    text: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""}
+                }
+            ]
+        },
+        {Items: ["minecraft:chain"], id: "minecraft:shelf"},
+        {Items: ["minecraft:chain"], id: "mymod:thing"},
+        {Items: ["minecraft:chain"]},
+        5
+    ],
+    yPos: -4,
+    entities: [
+        {
+            equipment: {head: {id: "minecraft:iron_chain"}},
+            id: "minecraft:villager",
+            VillagerDataFinalized: 1b
+        }
+    ],
+    structures: {starts: {"minecraft:village_plains": {id: "INVALID"}}, References: {}},
+    DataVersion: 4314,
+    xPos: 0,
+    blending_data: {max_section: 20, min_section: -4},
+    sections: []
+}

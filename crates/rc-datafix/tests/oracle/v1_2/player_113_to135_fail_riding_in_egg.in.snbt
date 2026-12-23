@@ -1,0 +1,10 @@
+{
+    DataVersion: 113,
+    Inventory: [
+        {
+            id: "minecraft:spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "Zombie", Riding: {id: "Chicken"}}}
+        }
+    ]
+}

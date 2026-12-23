@@ -1,0 +1,21 @@
+{
+    DataVersion: 1343,
+    recipeBook: {recipes: [
+        "minecraft:speckled_melon", "minecraft:black_stained_hardened_clay", "minecraft:blue_stained_hardened_clay", "minecraft:brown_stained_hardened_clay",
+        "minecraft:cyan_stained_hardened_clay", "minecraft:gray_stained_hardened_clay", "minecraft:green_stained_hardened_clay", "minecraft:light_blue_stained_hardened_clay",
+        "minecraft:light_gray_stained_hardened_clay", "minecraft:lime_stained_hardened_clay", "minecraft:magenta_stained_hardened_clay", "minecraft:orange_stained_hardened_clay",
+        "minecraft:pink_stained_hardened_clay", "minecraft:purple_stained_hardened_clay", "minecraft:red_stained_hardened_clay", "minecraft:white_stained_hardened_clay",
+        "minecraft:yellow_stained_hardened_clay", "minecraft:acacia_wooden_slab", "minecraft:birch_wooden_slab", "minecraft:dark_oak_wooden_slab",
+        "minecraft:jungle_wooden_slab", "minecraft:oak_wooden_slab", "minecraft:spruce_wooden_slab", "minecraft:brick_block",
+        "minecraft:chiseled_stonebrick", "minecraft:end_bricks", "minecraft:lit_pumpkin", "minecraft:magma",
+        "minecraft:melon_block", "minecraft:mossy_stonebrick", "minecraft:nether_brick", "minecraft:pillar_quartz_block",
+        "minecraft:red_nether_brick", "minecraft:snow", "minecraft:smooth_red_sandstone", "minecraft:smooth_sandstone",
+        "minecraft:stonebrick", "minecraft:stone_stairs", "minecraft:string_to_wool", "minecraft:fence",
+        "minecraft:purple_shulker_box", "minecraft:slime", "minecraft:snow_layer", "minecraft:bone_meal_from_block",
+        "minecraft:bone_meal_from_bone", "minecraft:gold_ingot_from_block", "minecraft:iron_ingot_from_block", "minecraft:fence_gate",
+        "minecraft:noteblock", "minecraft:trapdoor", "minecraft:wooden_button", "minecraft:wooden_door",
+        "minecraft:wooden_pressure_plate", "minecraft:boat", "minecraft:golden_rail", "minecraft:bone_meal",
+        "minecraft:stripped_oak_bark", "mymod:boat", "minecraft:oak_bark", "minecraft:spruce_bark",
+        "minecraft:birch_bark", "minecraft:jungle_bark", "minecraft:acacia_bark", "minecraft:dark_oak_bark"
+    ], toBeDisplayed: []}
+}

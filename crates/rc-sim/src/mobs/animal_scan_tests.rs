@@ -381,13 +381,13 @@ fn nautilus_birth_counts_one_breeding() {
     let s = &mut p.s;
     let partner = add(s, Kind::Nautilus, [1.5, LAND_Y, 0.5], |o| o.in_love = 600);
     let mut m = s.new_mob(Kind::Nautilus, [0.5, LAND_Y, 0.5], 0.0);
-    (m.in_love, m.love_cause) = (600, true);
+    (m.in_love, m.love_cause) = (600, Some(Box::new(s.uuid)));
     let before = s.prog.stats.get("minecraft:custom", "minecraft:animals_bred");
     let mobs_before = s.mobs.list.len();
     s.nautilus_breed(&mut m, partner);
     assert_eq!(s.prog.stats.get("minecraft:custom", "minecraft:animals_bred") - before, 1, "breedings counted");
     assert_eq!(s.mobs.list.len(), mobs_before + 1, "no baby");
-    assert_eq!((m.in_love, m.love_cause, m.age), (0, false, 6000));
+    assert_eq!((m.in_love, m.age), (0, 6000));
     finish(p, dir);
 }
 

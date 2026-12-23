@@ -1,0 +1,8 @@
+{
+    DataVersion: 2099,
+    recipeBook: {
+        recipes: ["minecraft:sugar", "sugar", "minecraft:stick", "stick", "Sugar"],
+        toBeDisplayed: ["minecraft:sugar"]
+    },
+    Inventory: [{id: "minecraft:sugar", Count: 1b}]
+}

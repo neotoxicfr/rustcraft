@@ -2,17 +2,33 @@
 //! dropping and swapping hands; game modes.
 
 use rc_client::{EntityEvent, Event};
-use rc_data::PropKey;
+use rc_physics::FallRule;
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::play::{SoundPacket, SoundRef};
 
 use crate::blocks::rules::*;
+use crate::mobs::recent::shrieker::Tracker;
 use crate::nbtio::{float, int, list, set};
 use crate::player::Stack;
 use crate::server::Server;
 
 /// Ticks a dead player stays in the world (its death animation) before it is removed.
 const REMOVED_AFTER_DEATH_TICKS: i32 = 20;
+
+/// What a player's movement counts as, the first that applies ([`Server::travel_kind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TravelKind {
+    Swim,
+    /// Eyes in water, not swimming.
+    UnderWater,
+    /// Touching water, eyes out of it.
+    InWater,
+    /// Feet in a climbable block, on the ground or not.
+    Climb,
+    Ground,
+    Glide,
+    Air,
+}
 
 /// Survival state of the player.
 #[derive(Debug, Clone)]
@@ -40,12 +56,18 @@ pub struct Vitals {
     pub sent_frozen: Option<i32>,
     pub fire: i32,
     pub fall: f64,
+    /// In water when its fluids were last read (own tick, then each movement out of water).
+    pub in_water: bool,
     /// Impulse context (wind charge jump): impact point whose height bounds the next fall, and
     /// grace ticks before a landing can forget it.
     pub impulse_impact: Option<[f64; 3]>,
     pub impulse_grace: i32,
+    /// Cap of the piston pushes of the tick.
+    pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// G5-F04: a smash on a target on the ground: block particles on the next landing.
     pub extra_fall_particles: bool,
+    /// Its warnings by sculk shriekers (`warden_spawn_tracker`), kept at a respawn.
+    pub warden_tracker: Tracker,
     /// Invulnerability window (§ 2.3 step 7) and last hit.
     pub cooldown: i32,
     pub last_hurt: f32,
@@ -89,7 +111,7 @@ pub struct Vitals {
 
 /// A consumption of `seconds` with `left` ticks left makes its sound this tick: every 4 ticks,
 /// once more than 21.875 % of its duration has passed.
-fn consume_sound_due(seconds: f32, left: i32) -> bool {
+pub(crate) fn consume_sound_due(seconds: f32, left: i32) -> bool {
     let total = (seconds * 20.0) as i32;
     let wait = (total as f32 * 0.218_75) as i32;
     total - left > wait && left % 4 == 0
@@ -211,7 +233,10 @@ impl Vitals {
                 _ => None,
             },
             impulse_grace: int(p, "current_impulse_context_reset_grace_time").unwrap_or(0) as i32,
+            piston_deltas: Default::default(),
             extra_fall_particles: int(p, "spawn_extra_particles_on_fall").is_some_and(|v| v != 0),
+            warden_tracker: Tracker::load(p.get("warden_spawn_tracker")),
+            in_water: false,
             cooldown: 0,
             last_hurt: 0.0,
             dead: health <= 0.0,
@@ -234,9 +259,13 @@ impl Vitals {
             last_damage: None,
             experience_taken: false,
             sprinting: false,
-            sleeping: None,
+            // A player saved asleep: taken as the player enters the game (`free_bed_of_saved_sleeper`).
+            sleeping: match p.get("sleeping_pos") {
+                Some(Nbt::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
+                _ => None,
+            },
             pose_room: Default::default(),
-            sleep_timer: 0,
+            sleep_timer: int(p, "SleepTimer").unwrap_or(0) as i32,
             age: 0,
             on_fire_sent: false,
             crit: Default::default(),
@@ -269,7 +298,13 @@ impl Vitals {
             Some(p) => set(root, "current_explosion_impact_pos", Nbt::List(p.map(Nbt::Double).to_vec())),
             None => crate::nbtio::remove(root, "current_explosion_impact_pos"),
         }
+        set(root, "warden_spawn_tracker", self.warden_tracker.save());
         set(root, "DeathTime", Nbt::Short(self.death_time as i16));
+        set(root, "SleepTimer", Nbt::Short(self.sleep_timer as i16));
+        match self.sleeping {
+            Some(bed) => set(root, "sleeping_pos", Nbt::IntArray(bed.to_vec())),
+            None => crate::nbtio::remove(root, "sleeping_pos"),
+        }
         let ender: Vec<Nbt> =
             self.ender.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|s| s.to_nbt(Some(i as i8)))).collect();
         set(root, "EnderItems", Nbt::List(ender));
@@ -656,6 +691,9 @@ impl Server {
         if d == 0.0 {
             return false;
         }
+        // Any hit not refused above wakes a sleeper, even one the shield or the invulnerability
+        // window then absorbs: the rest of the hit finds the player standing beside the bed.
+        self.stop_sleep_in_bed(true, true);
         // A negative amount (instant damage of level 31: 6 << 30 wraps around) is brought back to
         // zero, like the game: a hit of nothing, never a gift to the absorption reserve.
         d = d.max(0.0);
@@ -804,7 +842,7 @@ impl Server {
                 rc_text::Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new())
             });
         let uuid = crate::nbtio::uuid_text(m.uuid);
-        let mut c = self.cmd.scores.decorate(&uuid, base.clone());
+        let mut c = self.team_of_mob(m).map_or_else(|| base.clone(), |t| t.decorate(base.clone()));
         c.style.hover =
             Some(std::sync::Arc::new(rc_text::HoverEvent::Entity { id: ty, uuid: m.uuid, name: Some(base) }));
         c.style.insertion = Some(std::sync::Arc::from(uuid));
@@ -817,7 +855,7 @@ impl Server {
             let s = self.get(p);
             return Some(climb_location(self.data.block_of(s).map_or("", |b| b.name.as_str())));
         }
-        (self.fluid_at(crate::mobs::mth::block_of(self.pos)).kind == 1).then_some("water")
+        (self.player_fluids().0 > 0.0).then_some("water")
     }
 
     /// End of a combat or of a series of hits: list emptied.
@@ -1081,6 +1119,7 @@ impl Server {
         if self.rule("minecraft:forgive_dead_players", true) {
             self.forgive_dead_player();
         }
+        self.forget_dead_attacker();
         if self.game_mode != 3 && !self.rule("minecraft:keep_inventory", false) {
             // Vanishing curse: deleted; the rest scattered.
             for i in 0..crate::player::MENU_SLOTS {
@@ -1164,30 +1203,6 @@ impl Server {
         self.state_at(b).and_then(|s| self.data.block_of(s)).map(|b| b.name.clone()).unwrap_or_default()
     }
 
-    /// "Fall onto" rule of the block `st` (player and mobs): effective distance, damage
-    /// factor and damage type; `None` without damage (powder snow). `no_bounce`: the entity
-    /// cancels the bounce (sneaking player), the slime becomes an ordinary block again.
-    pub(crate) fn fall_rule(&self, st: u32, dist: f64, no_bounce: bool) -> Option<(f64, f64, &'static str)> {
-        let v = self.view();
-        let name = self.data.block_of(st).map_or("", |b| b.name.as_str());
-        Some(match name {
-            "minecraft:powder_snow" => return None,
-            "minecraft:pointed_dripstone"
-                if v.get(st, PropKey::VerticalDirection) == Some("up") && v.get(st, PropKey::Thickness) == Some("tip") =>
-            {
-                (dist + 2.5, 2.0, "minecraft:stalagmite")
-            }
-            // Factor as a 32-bit float like the game (0.2 is not exactly 0.2 there).
-            "minecraft:hay_block" | "minecraft:honey_block" => (dist, f64::from(0.2f32), "minecraft:fall"),
-            "minecraft:slime_block" if !no_bounce => (dist, 0.0, "minecraft:fall"),
-            // Reduction of the distance (not of the damage): beds, shelf fungus.
-            n if n.ends_with("_bed") || n == "minecraft:shelf_mushroom" => {
-                (dist * f64::from(1.0f32 - 0.5), 1.0, "minecraft:fall")
-            }
-            _ => (dist, 1.0, "minecraft:fall"),
-        })
-    }
-
     /// Landing dust of a living entity at `at` on the effect block `on`: power = integer part of
     /// the fall beyond the safe distance; 150 × min(0.2 + p/15, 2.5) block shards, speed 0.15,
     /// brought back to the block edge when the entity is not above it.
@@ -1219,11 +1234,47 @@ impl Server {
         (!t.fall.is_empty()).then(|| (t.fall.clone(), t.volume * 0.5, t.pitch * 0.75))
     }
 
-    /// Fall sound of the block under the player (players category), after the fall sound.
-    fn player_block_fall_sound(&self) {
-        if let Some((s, v, p)) = self.block_fall_sound_at(self.pos) {
-            self.play_sound(&s, 7, self.pos, v, p);
+    /// The installed player takes a fall of `dist` blocks (factor `mult`, damage type `ty`): its own
+    /// landing, or that of what it rides. True when it was hurt. The fall sounds go to the others:
+    /// the player's own client works out its fall and plays them itself.
+    pub(crate) fn player_takes_fall(&mut self, mut dist: f64, mult: f64, ty: &str) -> bool {
+        // Player who can fly: no statistic and no damage, impulse context kept.
+        if self.abilities().may_fly {
+            return false;
         }
+        // `fall_one_cm` statistic: any fall "onto" the block of at least 2 m (distance after the
+        // block's rule, before the impulse bound).
+        if dist >= 2.0 {
+            self.award_custom("fall_one_cm", (dist * 100.0).round() as i32);
+        }
+        // Wind charge jump: fall bounded to the height of the impact point; landed above it, the
+        // context is forgotten, otherwise once the grace has elapsed.
+        if let Some(imp) = self.life.vit.impulse_impact {
+            dist = dist.min(imp[1] - self.pos[1]);
+            if dist <= 0.0 {
+                self.life.vit.impulse_reset();
+            } else {
+                self.life.vit.impulse_try_reset();
+            }
+        }
+        let power = dist + 1.0e-6 - self.safe_fall_distance(); // S7: improved jump
+        let dmg = (power * mult * self.player_attribute("minecraft:fall_damage_multiplier")).floor();
+        if dmg <= 0.0 {
+            return false;
+        }
+        self.life.vit.impulse_reset();
+        self.player_fall_damage_sound(dmg);
+        if let Some((s, v, p)) = self.block_fall_sound_at(self.pos) {
+            self.play_sound_for_others(&s, 7, self.pos, v, p);
+        }
+        self.hurt(ty, dmg as f32);
+        true
+    }
+
+    /// Sound of a fall that takes `damage` from the player (the big one beyond 4), for the others.
+    pub(crate) fn player_fall_damage_sound(&self, damage: f64) {
+        let sound = if damage > 4.0 { "minecraft:entity.player.big_fall" } else { "minecraft:entity.player.small_fall" };
+        self.play_sound_for_others(sound, 7, self.pos, 1.0, 1.0);
     }
 
     /// Player tick (hunger, regeneration, air, fire, void, death, item use).
@@ -1255,6 +1306,7 @@ impl Server {
             if self.life.vit.death_time == REMOVED_AFTER_DEATH_TICKS {
                 let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: 60 }));
                 self.player_removed_effects();
+                self.player_remove_vehicle(); // while its client still knows the vehicle
                 self.player_leaves_the_world();
                 self.update_sleeping_list(); // no longer one of the world's players
             }
@@ -1263,6 +1315,7 @@ impl Server {
             self.inside_forget_player();
             return;
         }
+        self.own_tick_cancels_fall();
         let peaceful = self.level.difficulty_id() == 0;
         let regen = self.rule("minecraft:natural_health_regeneration", true);
         let max = self.max_health(); // S7: health boost
@@ -1334,7 +1387,6 @@ impl Server {
         self.player_boots_tick(); // G5-F02e: Frost Walker, Soul Speed
         if self.game_mode != 3 {
             self.environment_damage();
-            self.player_step_on(); // block stepped on: magma, redstone ore
         } else {
             self.inside_forget_player(); // spectator: no crossed block
             // The fire counter runs down and the shared flags go out in the environment pass,
@@ -1355,18 +1407,37 @@ impl Server {
         self.criteria_tick(); // health/food/air/armor/xp/level criteria
     }
 
+    /// The player's own tick forgets its fall where it is: riding anything (whatever it fell from
+    /// before getting on), in creative flight, touching water, or climbing out of any liquid. The
+    /// movements received since then count from zero: the last small descent down a ladder is
+    /// still a landing.
+    fn own_tick_cancels_fall(&mut self) {
+        if self.life.vit.fall == 0.0 {
+            return;
+        }
+        let cancelled = self.player_riding_any() || self.flying || {
+            let (water, lava, _) = self.player_fluids();
+            water > 0.0 || (lava <= 0.0 && self.player_on_climbable())
+        };
+        if cancelled {
+            self.life.vit.fall = 0.0;
+        }
+    }
+
     /// Air, suffocation, fire, lava, void.
     fn environment_damage(&mut self) {
         let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
         let eye_block = self.block_name_at(eye);
-        let feet_block = self.block_name_at(self.pos);
-        // In a wall: suffocating block touching the eyes' box (same rule as
-        // for the mobs).
-        let in_wall = self.game_mode != 3 && self.in_wall(eye, 0.6);
+        // In a wall: suffocating block touching the eyes' box, 0.8 times as wide as the player is
+        // now (same rule as for the mobs); never asleep.
+        let in_wall = self.life.vit.sleeping.is_none() && self.in_wall(eye, self.player_dims().0 as f32);
         // Same rule as the turtle helmet and mining: fluid height compared to the eye.
         let eye_water = self.eye_in_water();
         let invul = self.abilities().invulnerable;
-        let in_lava = feet_block == "minecraft:lava";
+        // Lava touching the player's box, not only at its feet.
+        let (water, lava, _) = self.player_fluids();
+        let in_lava = lava > 0.0;
+        self.life.vit.in_water = water > 0.0;
         // Game order: entity fire, lava that cushions the fall, void; then suffocation and
         // drowning; finally the crossed-block pass (water puts out there, lava and fire ignite
         // there) and freezing.
@@ -1413,6 +1484,8 @@ impl Server {
             self.life.vit.air = (self.life.vit.air + 4).min(300);
         }
         self.send_air();
+        // Block stepped on (magma, redstone ore), before the crossed blocks.
+        self.player_step_on();
         // Crossed blocks (fire, cactus, campfire, powder snow, water, lava, rain).
         let inside = self.inside_blocks(&mut crate::inside_blocks::Who::Player);
         self.player_freezing(inside.in_powder_snow);
@@ -1478,11 +1551,6 @@ impl Server {
         self.life.vit.sent_score = Some(sc);
     }
 
-    fn water_logged_at(&self, p: [f64; 3]) -> bool {
-        let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
-        self.state_at(b).is_some_and(|s| self.view().get_bool(s, PropKey::Waterlogged))
-    }
-
     /// After an accepted movement: fall distance, landing damage, jumps and
     /// movement exhaustion (the movement statistics check).
     pub(crate) fn after_move(&mut self, before: [f64; 3], was_on_ground: bool) {
@@ -1490,95 +1558,123 @@ impl Server {
             return;
         }
         let d = [self.pos[0] - before[0], self.pos[1] - before[1], self.pos[2] - before[2]];
-        if d == [0.0; 3] {
-            self.impulse_after_move(0.0, false);
+        // A packet that moves nothing still lands a falling player (ground reached where it was).
+        if d == [0.0; 3] && !(self.on_ground && self.life.vit.fall > 0.0) {
+            self.impulse_after_move(0.0);
             return;
         }
         // A fast fall through water or a fall-cancelling block (ladder, vines, cobweb…) within
         // this move restarts the fall from zero, before the landing.
-        if self.life.vit.fall != 0.0 && self.move_resets_fall(before, d) {
+        if self.life.vit.fall != 0.0 && self.player_move_resets_fall(before, d) {
             self.life.vit.fall = 0.0;
         }
-        self.after_move_inner(was_on_ground, d);
-        let mut climbing = false;
+        self.movement_exhaustion(was_on_ground, d);
+        self.fall_after_move(d[1]);
+        // Going up ends the fall, once the landing is worked out.
+        if d[1] > 0.0 {
+            self.life.vit.fall = 0.0;
+        }
         // W8a: last climbing block, reread by the death messages (fall location);
         // forgotten on the ground (after the fall damage), noted in the air in a climbable, like the
         // server's check after each movement.
         if self.on_ground {
             self.life.combat.climbable = None;
-        } else if self.game_mode != 3 {
-            let feet = crate::mobs::mth::block_of(self.pos);
-            let s = self.get(feet);
-            let v = self.view();
-            let climb = self.tag_id(crate::tag_bits::TagId::Climbable, v.block(s));
-            let trap_ladder = v.get(s, PropKey::Open) == Some("true")
-                && self.data.block_of(s).is_some_and(|b| b.name.ends_with("trapdoor"))
-                && {
-                    let below = self.get([feet[0], feet[1] - 1, feet[2]]);
-                    self.data.block_of(below).is_some_and(|b| b.name == "minecraft:ladder")
-                        && v.get(below, PropKey::Facing) == v.get(s, PropKey::Facing)
-                };
-            climbing = climb || trap_ladder;
-            if climbing {
-                self.life.combat.climbable = Some(feet);
-            }
+        } else if self.player_on_climbable() {
+            self.life.combat.climbable = Some(crate::mobs::mth::block_of(self.pos));
         }
-        self.impulse_after_move(d[1], climbing);
+        self.impulse_after_move(d[1]);
+    }
+
+    /// [`Server::move_resets_fall`] for the player: the End's portals forget its fall too, and a
+    /// Nether portal when the rules make it act at once.
+    pub(crate) fn player_move_resets_fall(&self, before: [f64; 3], d: [f64; 3]) -> bool {
+        self.move_resets_fall(before, d, |s| {
+            self.phys.is_end_portal(s)
+                || (self.state_name(s) == "minecraft:nether_portal"
+                    && self.mob_rule_int("minecraft:players_nether_portal_default_delay", 80) == 0)
+        })
     }
 
     /// After a movement: the impulse context is forgotten (once the grace has elapsed) on the
     /// ground, when settled in a liquid, when climbing, as a spectator, when gliding or during a
     /// spin attack.
-    fn impulse_after_move(&mut self, dy: f64, climbing: bool) {
+    fn impulse_after_move(&mut self, dy: f64) {
         // Without a context, nothing to forget: no test (the case for almost all movements).
         if self.life.vit.impulse_impact.is_none() && self.life.vit.impulse_grace == 0 {
             return;
         }
-        // Liquid tested last (the only test that reads the world).
+        // The tests that read the world last.
         if self.on_ground
-            || climbing
             || self.game_mode == 3
             || self.proj_player.fall_flying
             || self.proj_player.spin > 0
-            || (dy < f64::from(1.0e-5f32) && matches!(self.fluid_at(crate::mobs::mth::block_of(self.pos)).kind, 1 | 2))
+            || self.player_on_climbable()
+            || (dy < f64::from(1.0e-5f32) && {
+                let (water, lava, _) = self.player_fluids();
+                water > 0.0 || lava > 0.0
+            })
         {
             self.life.vit.impulse_try_reset();
         }
     }
 
-    fn after_move_inner(&mut self, was_on_ground: bool, d: [f64; 3]) {
+    /// What the player's last movement counts as (exhaustion, distance statistics).
+    pub(crate) fn travel_kind(&self) -> TravelKind {
+        let (water, _, eyes) = self.player_fluids();
+        if self.mobs.sea.player_swimming {
+            TravelKind::Swim
+        } else if eyes {
+            TravelKind::UnderWater
+        } else if water > 0.0 {
+            TravelKind::InWater
+        } else if self.player_on_climbable() {
+            TravelKind::Climb
+        } else if self.on_ground {
+            TravelKind::Ground
+        } else if self.proj_player.fall_flying {
+            TravelKind::Glide
+        } else {
+            TravelKind::Air
+        }
+    }
+
+    /// Exhaustion of the movement `d`: a jump, then the distance travelled, whole when swimming or
+    /// with the eyes in water, horizontal elsewhere in water and when sprinting on the ground;
+    /// nothing in a climbable block.
+    fn movement_exhaustion(&mut self, was_on_ground: bool, d: [f64; 3]) {
         let invul = self.abilities().invulnerable;
-        let feet = self.block_name_at(self.pos);
-        let in_water = feet == "minecraft:water" || self.water_logged_at(self.pos);
-        // Jump.
         if was_on_ground && !self.on_ground && d[1] > 0.0 {
             let n = if self.life.vit.sprinting { 0.2 } else { 0.05 };
             self.life.vit.exhaust(n, invul);
         }
-        // Distance travelled.
-        let horiz = (d[0] * d[0] + d[2] * d[2]).sqrt();
-        if in_water {
-            let cm = (((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32) * 100.0).round();
-            self.life.vit.exhaust(0.01 * cm * 0.01, invul);
-        } else if self.on_ground && self.life.vit.sprinting {
-            let cm = ((horiz as f32) * 100.0).round();
-            self.life.vit.exhaust(0.1 * cm * 0.01, invul);
+        let flat = d[0] * d[0] + d[2] * d[2];
+        let (rate, len2) = match self.travel_kind() {
+            TravelKind::Swim | TravelKind::UnderWater => (0.01, d[0] * d[0] + d[1] * d[1] + d[2] * d[2]),
+            TravelKind::InWater => (0.01, flat),
+            TravelKind::Ground if self.life.vit.sprinting => (0.1, flat),
+            _ => return,
+        };
+        let cm = ((len2.sqrt() as f32) * 100.0).round();
+        self.life.vit.exhaust(rate * cm * 0.01, invul);
+    }
+
+    /// The fall after a movement of `dy`: its descent added (converted to 32-bit float like in the
+    /// game) unless the player touches water, which forgets the fall, or was in water until this
+    /// movement; then the landing.
+    pub(crate) fn fall_after_move(&mut self, dy: f64) {
+        if self.life.vit.fall == 0.0 && dy >= 0.0 {
+            return; // nothing fallen, nothing to add
         }
-        // Fall.
-        if in_water
-            || self.flying
-            || feet == "minecraft:ladder"
-            || feet == "minecraft:vine"
-            || feet == "minecraft:scaffolding"
-        {
+        if !self.life.vit.in_water && self.player_fluids().0 > 0.0 {
+            self.life.vit.in_water = true;
+        }
+        if self.life.vit.in_water {
             self.life.vit.fall = 0.0;
             return;
         }
-        // The descent of this movement counts before the landing (converted to 32-bit float
-        // like in the game).
         let before = self.life.vit.fall;
-        if d[1] < 0.0 {
-            self.life.vit.fall -= f64::from(d[1] as f32);
+        if dy < 0.0 {
+            self.life.vit.fall -= f64::from(dy as f32);
         }
         if self.on_ground {
             // Effect block: 0.2 below the feet, in the column of the main supporting block (fall
@@ -1602,7 +1698,7 @@ impl Server {
             if fall > 0.0 {
                 // Honey block: the player's own client plays the slide sound, the others hear it
                 // from here; event 54 (jump particles) goes out to everyone, player included.
-                let honey = self.data.block_of(effect_st).is_some_and(|b| b.name == "minecraft:honey_block");
+                let honey = self.phys.is_honey(effect_st);
                 if honey {
                     self.play_sound_for_others("minecraft:block.honey_block.slide", 7, self.pos, 1.0, 1.0);
                     let id = self.player_id;
@@ -1611,53 +1707,21 @@ impl Server {
                 let (w, h, _) = self.player_dims();
                 self.trample_farmland(effect, effect_st, fall, None, w as f32, h as f32);
                 self.turtle_egg_fall_on(effect, None); // G6-F08: before the damage
-                let rule = self.fall_rule(effect_st, fall, self.sneaking);
-                // Powder snow (no rule): no damage, the fall sound from 4 blocks (loud from 7);
-                // the player's own client plays it, the others hear it from here.
-                if rule.is_none() && fall >= 4.0 {
-                    let sound = if fall < 7.0 { "minecraft:entity.player.small_fall" } else { "minecraft:entity.player.big_fall" };
-                    self.play_sound_for_others(sound, 7, self.pos, 1.0, 1.0);
-                }
-                // Player who can fly: no statistic and no damage, impulse context kept.
-                let may_fly = self.game_mode == 1 || self.game_mode == 3;
-                // `fall_one_cm` statistic: any fall "onto" the block of at least 2 m
-                // (distance after the block's rule, before the impulse bound).
-                if let Some((f, ..)) = rule
-                    && f >= 2.0
-                    && !may_fly
-                {
-                    self.award_custom("fall_one_cm", (f * 100.0).round() as i32);
-                }
-                if let Some((mut fall, mult, ty)) = rule
-                    && !may_fly
-                {
-                    // Wind charge jump: fall bounded to the height of the impact point;
-                    // landed above it, the context is forgotten, otherwise once the grace has elapsed.
-                    if let Some(imp) = self.life.vit.impulse_impact {
-                        fall = fall.min(imp[1] - self.pos[1]);
-                        if fall <= 0.0 {
-                            self.life.vit.impulse_reset();
-                        } else {
-                            self.life.vit.impulse_try_reset();
-                        }
-                    }
-                    let power = fall + 1.0e-6 - self.safe_fall_distance(); // S7: improved jump
-                    let dmg = (power * mult * self.player_attribute("minecraft:fall_damage_multiplier")).floor();
-                    if dmg > 0.0 {
-                        self.life.vit.impulse_reset();
-                        let sound = if dmg > 4.0 {
-                            "minecraft:entity.player.big_fall"
-                        } else {
-                            "minecraft:entity.player.small_fall"
-                        };
-                        self.play_sound(sound, 7, self.pos, 1.0, 1.0);
-                        self.player_block_fall_sound();
-                        self.hurt(ty, dmg as f32);
+                match self.phys.fall_rule(effect_st, fall, self.sneaking) {
+                    FallRule::Damage(dist, mult, ty) => {
                         // Honey: block fall sound replayed after the damage.
-                        if honey {
-                            self.play_sound("minecraft:block.honey_block.fall", 7, self.pos, 0.5, 0.75);
+                        if self.player_takes_fall(dist, mult, ty) && honey {
+                            self.play_sound_for_others("minecraft:block.honey_block.fall", 7, self.pos, 0.5, 0.75);
                         }
                     }
+                    // Powder snow: no damage, the fall sound from 4 blocks (loud from 7); the
+                    // player's own client plays it, the others hear it from here.
+                    FallRule::Snow if fall >= 4.0 => {
+                        let sound =
+                            if fall < 7.0 { "minecraft:entity.player.small_fall" } else { "minecraft:entity.player.big_fall" };
+                        self.play_sound_for_others(sound, 7, self.pos, 1.0, 1.0);
+                    }
+                    FallRule::Snow | FallRule::Nothing => {}
                 }
                 // Landing: current state of the main supporting block, otherwise of the block at
                 // 0.2 (positions read before a trampling that raises the player, like the game).
@@ -1665,6 +1729,7 @@ impl Server {
                 let pos = self.pos;
                 let src = Some(crate::mobs::recent::vibration::Src::Living(crate::mobs::mob::Ent::Player));
                 self.game_event_src("minecraft:hit_ground", pos, src, Some(st));
+                self.player_bounces(fall, support, effect_st);
             }
             self.life.vit.fall = 0.0;
         }
@@ -1684,6 +1749,7 @@ impl Server {
         // ticks); done already if it was at 20 ticks.
         if !self.life.vit.removed_after_death() {
             self.player_removed_effects();
+            self.player_remove_vehicle(); // while its client still knows the vehicle
             self.player_leaves_the_world();
         }
         // The respawned player is new: it no longer rides anything.
@@ -1707,9 +1773,12 @@ impl Server {
         // W8a: new player, equipment to rediscover; the client restarts from fresh attributes.
         self.life.attrs = crate::attrs::EquipAttrs::default();
         self.life.combat = crate::vitals::Combat::default();
-        // The new player remembers no attacker (nobody is credited with a later death).
+        // The new player remembers no attacker (nobody is credited with a later death), nor any
+        // victim.
         self.mobs.player_hurt_by = None;
         self.mobs.player_hurt_by_player = None;
+        self.mobs.player_hit = None;
+        self.mobs.player_hit_player = None;
         // G3-F08: the new player inherits the screen effects of the old one, sent again.
         self.pdata.post_effects_dirty = true;
         let height = self.current_height();
@@ -1753,6 +1822,11 @@ impl Server {
         self.reannounce_items_to_current_client();
         self.reannounce_orbs();
         self.update_sleeping_list(); // back among the world's players
+        // Hardcore world: the respawned player only watches from now on. Not after the end credits,
+        // which leave through `respawn_after_credits`.
+        if self.level.hardcore {
+            self.set_game_mode(3);
+        }
     }
 
     /// What a new player entity does not carry over from the old one, after a death as after the
@@ -1760,6 +1834,7 @@ impl Server {
     /// not on fire, no stinger or arrow stuck), no fall, attack or impulse in progress, and every value
     /// kept (health, experience, score) goes out again.
     pub(crate) fn start_new_player_entity(&mut self) {
+        self.entity_born_tick = self.tick;
         let v = &mut self.life.vit;
         v.air = 300;
         v.sent_air = None;
@@ -1771,6 +1846,7 @@ impl Server {
         v.cooldown = 0;
         v.last_damage = None;
         v.experience_taken = false;
+        v.sleep_timer = 0;
         v.sent_health = None;
         v.sent_xp = None;
         v.on_fire_sent = false;
@@ -1784,6 +1860,8 @@ impl Server {
         // The new player looks through its own eyes. Nothing to send: the respawn packet already
         // puts the client's camera back on the player.
         self.prog.cmds.camera = None;
+        self.maps_forget_player();
+        self.forget_the_old_player();
     }
 
     /// An item on the ground announced again to every client that shows its world (it went
@@ -1935,6 +2013,7 @@ impl Server {
         }
         match action {
             3 | 4 => {
+                self.mobs.attack_ticker = 0;
                 let slot = 36 + self.held as usize;
                 let Some(mut s) = self.slots[slot].take() else { return };
                 let out = if action == 3 || s.count <= 1 {
@@ -1946,7 +2025,7 @@ impl Server {
                     one
                 };
                 self.s9_dropped(&out); // S9
-                self.drop_from_player_with(out, false);
+                self.drop_from_player(out, true);
                 // The use only stops if the stack held in the main hand is emptied by the
                 // throw, and without vibration (the item in use is then empty); dropping an item
                 // from a stack that keeps some lets the use continue.
@@ -1958,6 +2037,10 @@ impl Server {
             6 => {
                 let main = 36 + self.held as usize;
                 self.slots.swap(main, 45);
+                // Each hand reacts to what it receives: a shield sounds in the off hand.
+                let (off, held) = (self.slots[45].clone(), self.slots[main].clone());
+                self.on_equip_item(45, held.as_ref(), off.as_ref());
+                self.on_equip_item(main, off.as_ref(), held.as_ref());
                 self.stop_using();
             }
             _ => {}
@@ -1984,33 +2067,34 @@ impl Server {
         {
             // Throw from the hand: "dropped" and "items dropped" statistics.
             self.s9_dropped(&s);
-            self.drop_from_player_with(s, false);
+            self.drop_from_player(s, true);
         }
     }
 
-    /// `use_item`: start eating or drinking.
-    pub(crate) fn on_use_item(&mut self, hand: i32) {
+    /// `use_item`: start eating or drinking; true if the player did.
+    pub(crate) fn on_use_item(&mut self, hand: i32) -> bool {
         if self.game_mode == 3 || self.life.vit.dead {
-            return;
+            return false;
         }
         // F12: warped fungus on a stick (strider) or carrot on a stick (pig): boost.
         if self.stick_boost_use(hand) {
-            return;
+            return false;
         }
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
-        let Some(s) = self.slots[slot].as_ref() else { return };
+        let Some(s) = self.slots[slot].as_ref() else { return false };
         // The stack's own consumable and food: a patch can make any item edible, or change its duration.
-        let Some(seconds) = self.stack_consumable(s).map(|c| c.seconds) else { return };
+        let Some(seconds) = self.stack_consumable(s).map(|c| c.seconds) else { return false };
         if let Some((_, _, always)) = self.life.items.food(s)
             && !(always || self.life.vit.food < 20 || self.abilities().invulnerable)
         {
-            return;
+            return false;
         }
         let ticks = (seconds * 20.0) as i32;
         self.start_using(hand, ticks.max(0));
         if ticks <= 0 {
             self.finish_using();
         }
+        true
     }
 
     fn use_item_tick(&mut self) {

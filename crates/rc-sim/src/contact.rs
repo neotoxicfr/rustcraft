@@ -39,14 +39,16 @@ const NONE: u8 = 0;
 pub(crate) const PLATE: u8 = 1;
 pub(crate) const TRIPWIRE: u8 = 2;
 const BERRY: u8 = 3;
-const WEB: u8 = 4;
+pub(crate) const WEB: u8 = 4;
 const WITHER_ROSE: u8 = 5;
 /// Big dripleaf: any entity standing on it tilts it (projectiles hit it elsewhere).
 const DRIPLEAF: u8 = 6;
-/// Fire, lava and wooden button (pressed by arrows): projectile effects only (living entities
-/// are handled elsewhere).
-pub(crate) const FIRE: u8 = 9;
-pub(crate) const LAVA: u8 = 10;
+/// Open eyeblossom: poisons a bee (a mob's effect only).
+const EYEBLOSSOM: u8 = 7;
+/// Blocks the crossed-block pass (`inside_blocks`) acts with on a projectile that does not burn:
+/// fires, lava, cactus, honey, powder snow, filled cauldrons, bubble columns.
+pub(crate) const CROSSED: u8 = 9;
+/// Wooden button, pressed by arrows only.
 pub(crate) const BUTTON: u8 = 11;
 
 /// Contact family of a block (by name).
@@ -58,8 +60,9 @@ fn kind_of(name: &str) -> u8 {
         "cobweb" => WEB,
         "wither_rose" => WITHER_ROSE,
         "big_dripleaf" => DRIPLEAF,
-        "fire" | "soul_fire" => FIRE,
-        "lava" => LAVA,
+        "open_eyeblossom" => EYEBLOSSOM,
+        "fire" | "soul_fire" | "lava" | "cactus" | "honey_block" | "powder_snow" | "bubble_column"
+        | "water_cauldron" | "powder_snow_cauldron" | "lava_cauldron" => CROSSED,
         _ if n.ends_with("pressure_plate") => PLATE,
         _ => NONE,
     }
@@ -325,6 +328,16 @@ pub(crate) fn touches(c: &Aabb, a: [f64; 3], b: [f64; 3], half: f64, h: f64, str
     crate::mobs::nether::ghast::collided_along(&start, travel, std::slice::from_ref(c))
 }
 
+/// The block a mob is in (cobweb if `web`) sticks to it: its fall is forgotten, its next movement
+/// slowed by `by`. The wither is never stuck, nor the spiders in a web.
+pub(crate) fn mob_sticks(m: &mut Mob, by: [f64; 3], web: bool) {
+    if m.kind == Kind::Wither || (web && m.kind.base() == Kind::Spider) {
+        return;
+    }
+    m.fall_distance = 0.0;
+    m.stuck = by;
+}
+
 /// "Skip the empty" option for projectiles (`RUSTCRAFT_OPT_CONTACTPAL=0` disables it): no
 /// walk when the palettes of the crossed sections hold no block that acts on them.
 pub(crate) fn contact_pal() -> bool {
@@ -339,7 +352,8 @@ fn contact_pal_mobs() -> bool {
 }
 
 /// Families that act on a mob (cauldrons: in the crossed-block pass, `inside_blocks`).
-const MOB_KINDS: u32 = 1 << PLATE | 1 << TRIPWIRE | 1 << BERRY | 1 << WEB | 1 << WITHER_ROSE | 1 << DRIPLEAF;
+const MOB_KINDS: u32 =
+    1 << PLATE | 1 << TRIPWIRE | 1 << BERRY | 1 << WEB | 1 << WITHER_ROSE | 1 << DRIPLEAF | 1 << EYEBLOSSOM;
 
 /// Cells (bounds included) of the envelope of the box (half-width `half`, height `h`) moved
 /// from `from` to `to`: any walk of this path stays inside.
@@ -370,16 +384,23 @@ impl Server {
     }
 
     /// Can one of the sections covering cells `lo..=hi` contain a block of a family of `mask`
-    /// (bit `1 << family`)? Read from their palettes (single value or list of states), without
-    /// reading their blocks; section without palette (direct ids): maybe; absent chunk or
-    /// section: no (their cells read as void air).
+    /// (bit `1 << family`)?
     pub(crate) fn contact_maybe(&mut self, lo: P, hi: P, mask: u32) -> bool {
+        self.contact_families(lo, hi, mask) != 0
+    }
+
+    /// The families of `mask` (bit `1 << family`) the sections covering cells `lo..=hi` may hold.
+    /// Read from their palettes (single value or list of states), without
+    /// reading their blocks; section without palette (direct ids): maybe all; absent chunk or
+    /// section: none (their cells read as void air).
+    pub(crate) fn contact_families(&mut self, lo: P, hi: P, mask: u32) -> u32 {
         self.contact_table();
         let (table, states) = (&self.contact.table, &self.data.states);
-        let hit = |s: u32| {
+        let family = |s: u32| {
             let b = states.get(s as usize).map_or(u16::MAX, |i| i.block);
-            table.get(usize::from(b)).is_some_and(|&k| mask >> k & 1 == 1)
+            table.get(usize::from(b)).map_or(0, |&k| 1 << k & mask)
         };
+        let mut found = 0;
         let min_y = self.dim.height.min_y;
         let (sy0, sy1) = ((lo[1] - min_y).max(0) >> 4, (hi[1] - min_y) >> 4);
         for cx in lo[0] >> 4..=hi[0] >> 4 {
@@ -387,18 +408,20 @@ impl Server {
                 let Some(Some(c)) = self.chunks.get(&(cx, cz)) else { continue };
                 for sy in sy0..=sy1 {
                     let Some(sec) = usize::try_from(sy).ok().and_then(|i| c.sections.get(i)) else { continue };
-                    let maybe = match &sec.blocks {
-                        rc_world::Container::Single(v) => hit(*v),
-                        rc_world::Container::Packed { palette: Some(p), .. } => p.iter().any(|&v| hit(v)),
-                        rc_world::Container::Packed { palette: None, .. } => true,
+                    found |= match &sec.blocks {
+                        rc_world::Container::Single(v) => family(*v),
+                        rc_world::Container::Packed { palette: Some(p), .. } => {
+                            p.iter().fold(0, |all, &v| all | family(v))
+                        }
+                        rc_world::Container::Packed { palette: None, .. } => mask,
                     };
-                    if maybe {
-                        return true;
+                    if found == mask {
+                        return found;
                     }
                 }
             }
         }
-        false
+        found
     }
 
     /// Walk over the cells of the moved box (cells kept in `self.contact.cells`, to be put back
@@ -436,18 +459,6 @@ impl Server {
         self.contact.cells = cells;
     }
 
-    /// Lava at `p` touched by the box moved from `a` to `b`: fluid box (own height, whole block
-    /// under more lava), like the game.
-    pub(crate) fn lava_touched(&self, p: P, a: [f64; 3], b: [f64; 3], half: f64, h: f64, straight: bool) -> bool {
-        let f = self.fluid_at(p);
-        if f.kind != 2 {
-            return false;
-        }
-        let top = if self.fluid_at([p[0], p[1] + 1, p[2]]).kind == 2 { 1.0 } else { f64::from(f.own_height()) };
-        let [x, y, z] = p.map(f64::from);
-        let c = Aabb { min: [x, y, z], max: [x + 1.0, y + top, z + 1.0] };
-        touches(&c, a, b, half, h, straight)
-    }
 
     /// Blocks crossed by a mob during its tick (after the movement).
     pub(crate) fn mob_contacts(&mut self, m: &mut Mob) {
@@ -455,7 +466,15 @@ impl Server {
             return;
         }
         let (half, h) = (f64::from(m.width()) / 2.0, f64::from(m.height()));
-        let (from, to) = (m.old, m.pos());
+        let to = m.pos();
+        // Steered by a player: what that player's client told (its mount is already where it put
+        // it, nothing moves during its own tick).
+        let from = if Self::player_controls(m) {
+            let k = self.known_movement_of(m);
+            [to[0] - k[0], to[1] - k[1], to[2] - k[2]]
+        } else {
+            m.old
+        };
         if contact_pal_mobs() {
             let (lo, hi) = envelope(from, to, half, h);
             if !self.contact_maybe(lo, hi, MOB_KINDS) {
@@ -481,22 +500,21 @@ impl Server {
                 TRIPWIRE => self.tripwire_entity_inside(p, ignores, a, b, half, h, false),
                 BERRY if !matches!(m.kind, Kind::Fox | Kind::Bee) => {
                     entered.push(p);
-                    m.fall_distance = 0.0;
-                    m.stuck = [f64::from(0.8f32), 0.75, f64::from(0.8f32)];
+                    mob_sticks(m, [f64::from(0.8f32), 0.75, f64::from(0.8f32)], false);
                     if self.view().get_int(s, PropKey::Age) != 0 && berry_moved([from[0] - to[0], from[2] - to[2]]) {
                         self.mob_hurt(m, "minecraft:sweet_berry_bush", 1.0, None, None);
                     }
                 }
                 WEB => {
-                    m.fall_distance = 0.0;
                     let weaving = m.x.effects.iter().any(|e| e.id == "minecraft:weaving");
-                    m.stuck = if weaving { [0.5, 0.25, 0.5] } else { [0.25, f64::from(0.05f32), 0.25] };
+                    mob_sticks(m, if weaving { [0.5, 0.25, 0.5] } else { [0.25, f64::from(0.05f32), 0.25] }, true);
                 }
                 WITHER_ROSE if self.level.difficulty_id() != 0 && !m.is_invulnerable() => {
                     entered.push(p);
                     self.give_mob_effect(m, "minecraft:wither", 40, 0);
                 }
                 DRIPLEAF => self.dripleaf_entity_inside(p, m.on_ground, to[1]),
+                EYEBLOSSOM if m.kind == Kind::Bee => self.eyeblossom_poisons_bee(m, p),
                 _ => {}
             }
         }
@@ -505,10 +523,33 @@ impl Server {
         self.contact.entered = entered;
     }
 
+    /// A bee in the open eyeblossom at `p`: poisoned as if fed the flower, unless it already is
+    /// or the difficulty is peaceful.
+    fn eyeblossom_poisons_bee(&mut self, m: &mut Mob, p: P) {
+        if self.level.difficulty_id() != 0
+            && !m.x.effects.iter().any(|e| e.id == "minecraft:poison")
+            && crate::mobs::wild::bee::attracts_bees(self, p)
+            && let Some((effect, ticks)) = crate::mobs::wild::bee::flower_effect_for_bees("minecraft:open_eyeblossom")
+        {
+            self.give_mob_effect(m, effect, ticks, 0);
+        }
+    }
+
+    /// A falling block destroys the frogspawn it goes through, without loot: the cells its pass
+    /// ([`Server::contact_triggers`]) has just walked.
+    pub(crate) fn falling_block_crushes_frogspawn(&mut self) {
+        for k in 0..self.contact.cells.len() {
+            let p = self.contact.cells[k].0;
+            if self.view().block(self.get(p)) == self.bs.t.id.frogspawn {
+                self.destroy_block(p, false, 512);
+            }
+        }
+    }
+
     /// Blocks crossed by an armor stand or a mannequin during its tick (after its movement): plates
     /// and tripwire (its compound is already at its new place, so they count it there), berry
-    /// bushes (stuck, hurt while it moves horizontally), cobwebs (stuck). The wither rose's effect
-    /// is not given: the effects of a living decoration are not simulated.
+    /// bushes (stuck, hurt while it moves horizontally), cobwebs (stuck), big dripleaf (it tilts).
+    /// The wither rose's effect is not given: the effects of a living decoration are not simulated.
     pub(crate) fn deco_contacts(&mut self, d: &crate::inside_blocks::DecoMove) {
         let i = d.index;
         let (half, h) = (d.size[0] / 2.0, d.size[1]);
@@ -545,6 +586,7 @@ impl Server {
                     let k = if self.deco_weaving_at(i) { [0.5, 0.25, 0.5] } else { [0.25, f64::from(0.05f32), 0.25] };
                     self.deco_stick(i, k);
                 }
+                DRIPLEAF => self.dripleaf_entity_inside(p, d.on_ground, to[1]),
                 _ => {}
             }
         }
@@ -552,47 +594,61 @@ impl Server {
         self.contact.entered = entered;
     }
 
-    /// Blocks crossed by the player during the tick (its known movement; plates and tripwire
-    /// stay with the received movement, `player_touch_blocks`).
-    pub(crate) fn player_contacts(&mut self) {
+    /// Blocks its box crossed along the player's movements of the tick (`moves`): plates, tripwire,
+    /// big dripleaf, berry bushes, cobwebs, wither roses, each acting once per cell.
+    pub(crate) fn player_contacts(&mut self, moves: &[crate::inside_blocks::Move]) {
         if self.game_mode == 3 || self.life.vit.dead {
             return;
         }
         let (w, h, _) = self.player_dims();
-        let k = self.proj_player.known_move;
-        let to = self.pos;
-        let from = [to[0] - k[0], to[1] - k[1], to[2] - k[2]];
         let half = w / 2.0;
-        let cells = self.contact_cells(from, to, half, h, false);
         let mut entered = std::mem::take(&mut self.contact.entered);
         entered.clear();
-        for &(p, _, _) in &cells {
-            if self.life.vit.dead {
-                break;
-            }
-            let s = self.get(p);
-            let kind = self.contact_kind(s);
-            if kind == NONE || entered.contains(&p) {
-                continue;
-            }
-            match kind {
-                BERRY => {
-                    entered.push(p);
-                    self.life.vit.fall = 0.0;
-                    if self.view().get_int(s, PropKey::Age) != 0 && berry_moved([k[0], k[2]]) {
-                        self.hurt("minecraft:sweet_berry_bush", 1.0);
+        for mv in moves {
+            let cells = self.contact_cells(mv.from, mv.to, half, h, false);
+            for &(p, a, b) in &cells {
+                if self.life.vit.dead {
+                    break;
+                }
+                let s = self.get(p);
+                let kind = self.contact_kind(s);
+                if kind == NONE || entered.contains(&p) {
+                    continue;
+                }
+                match kind {
+                    PLATE => self.plate_entity_inside(p, Src::Living(Ent::Player)),
+                    TRIPWIRE => self.tripwire_entity_inside(p, false, a, b, half, h, false),
+                    DRIPLEAF => self.dripleaf_entity_inside(p, self.on_ground, self.pos[1]),
+                    BERRY => {
+                        entered.push(p);
+                        self.player_sticks();
+                        let k = self.player_known_movement();
+                        if self.view().get_int(s, PropKey::Age) != 0 && berry_moved([k[0], k[2]]) {
+                            self.hurt("minecraft:sweet_berry_bush", 1.0);
+                        }
                     }
+                    WEB => self.player_sticks(),
+                    // Even in creative.
+                    WITHER_ROSE if self.level.difficulty_id() != 0 => {
+                        entered.push(p);
+                        self.add_effect(crate::effects::Inst::new("minecraft:wither", 40, 0));
+                    }
+                    _ => {}
                 }
-                WEB => self.life.vit.fall = 0.0,
-                WITHER_ROSE if self.level.difficulty_id() != 0 && !self.abilities().invulnerable => {
-                    entered.push(p);
-                    self.give_player_effect("minecraft:wither", 40, 0);
-                }
-                _ => {}
             }
+            self.contact.cells = cells;
         }
-        self.contact.cells = cells;
         self.contact.entered = entered;
+    }
+
+    /// The player is stuck in a block (cobweb, berry bush, powder snow): its fall is forgotten,
+    /// except in creative flight, and so is the wind charge jump once its grace has elapsed. Its
+    /// client slows it down by itself.
+    pub(crate) fn player_sticks(&mut self) {
+        if !self.flying {
+            self.life.vit.fall = 0.0;
+        }
+        self.life.vit.impulse_try_reset();
     }
 
     /// Burning entity in a water or powder snow cauldron: one level less (the snow becomes
@@ -690,7 +746,7 @@ impl Server {
         let ground = self.on_ground;
         // Tick effects (periodic, every 5 ticks).
         if soul > 0 && !spectator && !self.life.vit.dead {
-            let k = self.proj_player.known_move;
+            let k = self.player_known_movement();
             let moving = (k[0] * 20.0).powi(2) + (k[2] * 20.0).powi(2) >= MIN_SPEED * MIN_SPEED;
             let due = !flying && ground && moving && on_soul && self.life.vit.age.is_multiple_of(5);
             if due {

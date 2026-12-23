@@ -180,6 +180,8 @@ pub struct Cmds {
     pub server_regs: BTreeMap<String, Vec<String>>,
     /// Most recent suggestions request (processed at the next tick).
     pub pending_suggest: Option<(i32, String)>,
+    /// The request being answered failed in the game's code: no answer leaves.
+    pub suggestions_failed: bool,
     /// Scheduled functions (`schedule`).
     pub scheduled: schedule::ScheduledFunctions,
     /// Optimised command paths, read from their switches when the world opens.
@@ -558,6 +560,7 @@ impl Cmds {
             post_reload: true,
             server_regs,
             pending_suggest: None,
+            suggestions_failed: false,
             scheduled: schedule::ScheduledFunctions::new(paths.schedule_queue),
             paths,
             parse_cache: parse_cache::ParseCache::default(),
@@ -1043,8 +1046,8 @@ impl Server {
         if src.silent {
             return;
         }
-        if src.entity == Some(ents::E::Player) {
-            self.system(msg);
+        if let Some(player @ (ents::E::Player | ents::E::OtherPlayer(_))) = src.entity {
+            let _ = self.on_player(player, |sv| sv.system(msg));
             return;
         }
         if cmds_ents::trace_message(&msg) {
@@ -1137,11 +1140,12 @@ impl Server {
         }
     }
 
-    /// Forced chunks of the active world, written to its own folder when they changed (each
-    /// parked world writes its own from `save_parked`).
+    /// Forced chunks and portal tickets of the active world, written to its own folder when they
+    /// changed (each parked world writes its own from `save_parked`).
     pub(crate) fn forced_save_jobs(&mut self, jobs: &mut Vec<crate::save::Job>) {
-        if std::mem::take(&mut self.cmd.forced_dirty) {
-            jobs.push(cmds_world::forced_job(&self.dim.dir, &self.cmd.forced));
+        let portal = self.portal_tickets.take_unsaved();
+        if std::mem::take(&mut self.cmd.forced_dirty) || portal {
+            jobs.push(cmds_world::tickets_job(&self.dim.dir, &self.cmd.forced, &self.portal_tickets));
         }
     }
 

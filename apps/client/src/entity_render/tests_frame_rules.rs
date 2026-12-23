@@ -238,8 +238,8 @@ fn the_entity_list_keeps_its_storage_between_frames() {
 }
 
 /// 64 × 64 image (BGRA) of the world pass of the last prepared frame, over white, seen by the
-/// kit's eye turned towards its entity. The lightmap is black: what is drawn is dark.
-fn world_pass(k: &mut Kit) -> Vec<u8> {
+/// kit's eye turned towards its entity. `lightmap`: its 64 × 64 texels (RGBA), black if shorter.
+pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
     use wgpu::util::DeviceExt;
     const SIZE: wgpu::Extent3d = wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 };
     let (device, queue) = k.gpu.clone();
@@ -272,7 +272,12 @@ fn world_pass(k: &mut Kit) -> Vec<u8> {
     };
     let uniform = buffer(&camera, wgpu::BufferUsages::UNIFORM);
     let storage = buffer(&[0.0; 64], wgpu::BufferUsages::STORAGE);
-    let black = target(wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::TEXTURE_BINDING);
+    let texels = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    let black = target(wgpu::TextureFormat::Rgba8Unorm, texels);
+    if lightmap.len() == 64 * 64 * 4 {
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(64) };
+        queue.write_texture(black.as_image_copy(), lightmap, layout, SIZE);
+    }
     let seen_as = |dimension| {
         black.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() })
     };
@@ -343,9 +348,9 @@ fn a_beam_is_drawn_without_any_model() {
     k.draw(&crystal);
     assert!(k.r.mats.is_empty() && !k.r.free_verts[FREE_BEAM].is_empty(), "the beam alone");
     let marked = |image: &[u8]| image.as_chunks::<4>().0.iter().filter(|p| p[..3] != [255; 3]).count();
-    let beam = marked(&world_pass(&mut k));
+    let beam = marked(&world_pass(&mut k, &[]));
     assert!(beam > 20, "beam not drawn: {beam} pixels");
     // Nothing left in the next frame: nothing drawn, not even what was there before.
     k.draw(&Kit::entity("marker", 7, |_| {}));
-    assert_eq!(marked(&world_pass(&mut k)), 0);
+    assert_eq!(marked(&world_pass(&mut k, &[])), 0);
 }

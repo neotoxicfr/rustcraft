@@ -5,6 +5,7 @@
 use rc_client::{EntityEvent, Event};
 use serde_json::Value;
 
+use crate::mobs::brains::InteractSwing;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -20,6 +21,8 @@ pub struct DmgSrc {
     pub disable_secs: f32,
     /// Position of the living direct attacker (pushback of the defender on partial block).
     pub attacker_pos: Option<[f64; 3]>,
+    /// The knockback follows a projectile's flight, not the place the hit comes from.
+    pub along_flight: bool,
 }
 
 /// Use duration of an item that blocks (shield): one game hour.
@@ -172,6 +175,12 @@ impl Server {
     /// `use_remainder` when the use took some of it (none in creative; it takes the emptied
     /// slot, otherwise it is stored or thrown), then its `use_cooldown`.
     pub(crate) fn apply_after_use_effects(&mut self, slot: usize, before: &Stack) {
+        self.give_use_remainder(slot, before);
+        self.apply_use_cooldown(before);
+    }
+
+    /// The first half of [`Self::apply_after_use_effects`]: what the used item leaves behind.
+    pub(crate) fn give_use_remainder(&mut self, slot: usize, before: &Stack) {
         let now = self.slots[slot].as_ref().map_or(0, |s| s.count);
         if self.game_mode != 1
             && now < before.count
@@ -183,7 +192,6 @@ impl Server {
                 self.store_or_drop(rest);
             }
         }
-        self.apply_use_cooldown(before);
     }
 
     /// An extra stack a use made: stored in the inventory, what does not fit thrown from the
@@ -191,7 +199,7 @@ impl Server {
     pub(crate) fn store_or_drop(&mut self, s: Stack) {
         let held = self.held as usize;
         if let Some(rest) = self.pickup_into_inventory(s, false, held) {
-            self.drop_from_player_with(rest, false);
+            self.drop_from_player(rest, true);
         }
     }
 
@@ -447,7 +455,7 @@ impl Server {
                 .and_then(|w| w["disable_blocking_for_seconds"].as_f64())
                 .unwrap_or(0.0) as f32
         };
-        DmgSrc { pos: Some(m.pos()), direct_living, piercing_arrow: false, disable_secs, attacker_pos: Some(m.pos()) }
+        DmgSrc { pos: Some(m.pos()), direct_living, disable_secs, attacker_pos: Some(m.pos()), ..DmgSrc::default() }
     }
 
     /// Does the player parry a new ram hit (the application of the block by an item replayed by the
@@ -473,6 +481,7 @@ impl Server {
         // Bundle: prolonged use that empties it stack by stack.
         if crate::menus::bundle::contents(&self.life.items, &s).is_some() {
             self.start_using(hand, BUNDLE_USE_TICKS);
+            self.mobs.interaction_swing = InteractSwing::Predicted;
             return true;
         }
         if self.comp_json(&s, "minecraft:consumable").is_some() {
@@ -510,6 +519,7 @@ impl Server {
             if let Some((p, face)) = self.pov_hit(false)
                 && self.fish_bucket_use(slot, p, face)
             {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
                 self.broadcast_menus();
             }
             return true;
@@ -551,7 +561,7 @@ impl Server {
             }
             let held = self.held as usize;
             if let Some(left) = crate::menus::inventory_add(&mut self.slots, &self.life.items, held, one, creative) {
-                self.drop_from_player_with(left, false);
+                self.drop_from_player(left, true);
             }
         }
         self.broadcast_menus();
@@ -713,6 +723,7 @@ impl Server {
             return;
         }
         self.award_recipes(&ids);
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.award_stat("minecraft:used", &s.id, 1);
     }
 
@@ -785,7 +796,7 @@ impl Server {
         let Some(out) = bag.remove_one(&self.life.items, -1) else { return };
         bag.store(&self.life.items, &mut bag_stack);
         self.slots[slot] = Some(bag_stack);
-        self.drop_from_player_with(out, false); // thrown from the hand (`drop(…, true)`)
+        self.drop_from_player(out, true); // thrown from the hand
         let p = self.pos.map(f64::floor);
         let at = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
         let pitch = 0.8 + self.life.rng.next_float() * 0.4;
@@ -816,6 +827,7 @@ impl Server {
         if (locked && !creative) || worn.as_ref().is_some_and(|w| crate::items::same(w, s)) {
             return true;
         }
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.award_stat("minecraft:used", &s.id, 1);
         if s.count <= 1 {
             // Empty hand without a worn piece in survival (the held stack leaves in full).
@@ -834,7 +846,7 @@ impl Server {
             if let Some(w) = worn {
                 let held = self.held as usize;
                 if let Some(rest) = crate::menus::inventory_add(&mut self.slots, &self.life.items, held, w, creative) {
-                    self.drop_from_player_with(rest, false);
+                    self.drop_from_player(rest, true);
                 }
             }
         }
@@ -945,11 +957,14 @@ impl Server {
         None
     }
 
-    /// A cell of the aim: block outline and shape of the source fluid, the closest wins
+    /// A cell of the aim: block outline (the raised lid of a shulker box included) and shape of the source fluid, the closest wins
     /// (the block on a tie).
     fn pov_cell(&self, cell: [i32; 3], from: [f64; 3], to: [f64; 3], sources: bool) -> Option<[i32; 3]> {
         let s = self.get(cell);
-        let outline = self.data.state(s).map_or(&[][..], |i| self.data.shape(i.outline));
+        let outline = match rc_physics::lid::raised_at(&self.bs.lids, s, cell) {
+            Some(lid) => std::slice::from_ref(&lid.shape),
+            None => self.data.state(s).map_or(&[][..], |i| self.data.shape(i.outline)),
+        };
         let block = clip_boxes(outline, cell, from, to);
         let fluid = if sources {
             let f = self.fluid_of(s);
@@ -1010,8 +1025,7 @@ impl Server {
                 Value::String(t) => t.clone(),
                 o => o["sound_id"].as_str().unwrap_or("minecraft:item.shears.snip").to_owned(),
             };
-            let cat = Self::mob_sound_source(m);
-            self.world_sound(&sound, cat, m.pos(), 1.0, 1.0);
+            self.mob_sound(m, &sound, 1.0, 1.0);
             return true;
         }
         false

@@ -1,0 +1,14 @@
+{DataVersion: 3459, data: {DisplaySlots: {slot_0: "a", slot_1: "b"},
+    Objectives: [
+        {Name: "a", DisplayName: '{"text":"a"}', CriteriaName: "minecraft.mined:minecraft.grass", RenderType: "integer"},
+        {Name: "b", DisplayName: '{"text":"b"}', CriteriaName: "minecraft.crafted:minecraft.scute"},
+        {Name: "c", CriteriaName: "minecraft.used:minecraft.scute"},
+        {Name: "d", CriteriaName: "minecraft.broken:minecraft.scute"},
+        {Name: "e", CriteriaName: "minecraft.picked_up:minecraft.scute"},
+        {Name: "f", CriteriaName: "minecraft.dropped:minecraft.scute"},
+        {Name: "g", CriteriaName: "minecraft.killed:minecraft.potion"},
+        {Name: "h", CriteriaName: "minecraft.killed_by:minecraft.boat"},
+        {Name: "i", CriteriaName: "minecraft.custom:minecraft.jump"},
+        {Name: "j", CriteriaName: "dummy"}],
+    Teams: [{Name: "t", MemberNamePrefix: '{"text":"a"}', MemberNameSuffix: '{"text":"b"}', DisplayName: '{"text":"c"}', Players: ["x"]}],
+    PlayerScores: [{Name: "x", Objective: "a", Score: 1, display: '{"text":"a"}'}]}}

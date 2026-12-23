@@ -800,6 +800,18 @@ pub(crate) fn layer_bytes(g: &Gui) -> Vec<u8> {
     out
 }
 
+/// Corners of the quads of colour `argb` placed in the layers: flat shapes, then glyphs.
+pub(crate) fn corners_of_colour(g: &Gui, argb: u32) -> [Vec<[f32; 2]>; 2] {
+    let colour = super::argb(argb);
+    let corners = |v: &Vec<Vertex>| v.iter().filter(|v| v.color == colour).map(|v| v.pos).collect::<Vec<_>>();
+    let mut out = [Vec::new(), Vec::new()];
+    for (_, shapes, text) in &g.layers {
+        out[0].extend(corners(shapes));
+        out[1].extend(corners(text));
+    }
+    out
+}
+
 /// Cached text and font table (alone and together, two formats): vertices placed equal to
 /// the old path to the bit, frame by frame (8 frames, fonts replaced at the 5th: new
 /// keys), and the cache really is used (lines copied).

@@ -1,0 +1,67 @@
+{
+    Level: {
+        Entities: [
+            {
+                Passengers: [
+                    {
+                        Riding: {Type: 3, Passengers: [{id: "Pig"}], id: "EntityHorse"},
+                        Passengers: [{Type: 2, id: "EntityHorse"}],
+                        id: "minecraft:donkey",
+                        n: 1
+                    }
+                ],
+                id: "minecraft:zombie_horse"
+            },
+            {Passengers: [{Type: 2, id: "EntityHorse"}], id: "minecraft:donkey", n: 2},
+            {
+                Riding: {id: "Minecart"},
+                Profession: 1,
+                id: "minecraft:zombie_villager",
+                Passengers: [
+                    {
+                        Riding: {Riding: {id: "Minecart"}, ZombieType: 2, id: "Zombie"},
+                        Profession: 0,
+                        id: "minecraft:zombie_villager"
+                    }
+                ]
+            },
+            {
+                Block: 12,
+                id: "minecraft:falling_block",
+                Passengers: [
+                    {
+                        Riding: {
+                            Block: 12b,
+                            id: "FallingSand",
+                            TileEntityData: {
+                                Items: [
+                                    {
+                                        id: "spawn_egg",
+                                        tag: {EntityTag: {Riding: {id: "Ghast"}, id: "Bat"}}
+                                    }
+                                ],
+                                id: "Chest"
+                            }
+                        },
+                        id: "minecraft:zombie"
+                    }
+                ],
+                TileEntityData: {
+                    Items: [
+                        {
+                            id: "minecraft:spawn_egg",
+                            tag: {
+                                EntityTag: {
+                                    Passengers: [{Riding: {id: "Ghast"}, id: "minecraft:bat"}],
+                                    id: "minecraft:ghast"
+                                }
+                            }
+                        }
+                    ],
+                    id: "minecraft:chest"
+                }
+            }
+        ]
+    },
+    DataVersion: 113
+}

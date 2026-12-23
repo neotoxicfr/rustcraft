@@ -1,0 +1,15 @@
+{
+    blocks: [
+        {nbt: {final_state: "{grass_path", id: "minecraft:jigsaw"}},
+        {nbt: {final_state: "minecraft:dirt_path[", id: "minecraft:jigsaw"}},
+        {nbt: {final_state: "[a{grass_path", id: "minecraft:jigsaw"}}
+    ],
+    palette: [
+        {Properties: {level: ""}, Name: "minecraft:water_cauldron"},
+        {extra: 1, Name: "minecraft:cauldron"},
+        {Name: "minecraft:dirt_path"},
+        {Name: "minecraft:cauldron"},
+        {Properties: {level: "2"}, id: "minecraft:a", Name: "minecraft:water_cauldron"}
+    ],
+    DataVersion: 2678
+}

@@ -1297,7 +1297,7 @@ impl Server {
     pub(crate) fn break_door_tick(&mut self, m: &mut Mob, d: [i32; 3], time: &mut i32, last: &mut i32, min_diff: i32) {
         if m.rng.next_int_bound(20) == 0 {
             let _ = self.send(Event::LevelEvent { kind: 1019, pos: d, data: 0, global: false });
-            if m.swing_time <= 0 {
+            if m.arm.is_none() {
                 self.mob_swing(m);
             }
         }

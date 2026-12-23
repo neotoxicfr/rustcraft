@@ -1,0 +1,36 @@
+{
+    DataVersion: 1519,
+    size: [2, 1, 1],
+    entities: [
+        {
+            pos: [0.5d, 0.0d, 0.5d],
+            blockPos: [0, 0, 0],
+            nbt: {
+                id: "minecraft:villager",
+                Profession: 4,
+                Career: 1,
+                Passengers: [
+                    {
+                        id: "minecraft:ocelot",
+                        CatType: 1,
+                        OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"
+                    }
+                ]
+            }
+        }
+    ],
+    blocks: [
+        {
+            state: 0,
+            pos: [0, 0, 0],
+            nbt: {
+                id: "minecraft:chest",
+                Items: [{Slot: 0b, id: "minecraft:rose_red", Count: 1b}],
+                LootTable: "minecraft:chests/village_blacksmith",
+                LootTableSeed: 5L
+            }
+        },
+        {state: 1, pos: [1, 0, 0], nbt: {id: "minecraft:chest"}}
+    ],
+    palette: [{Name: "minecraft:stone_slab", Properties: {type: "top"}}, {Name: "minecraft:trapped_chest"}]
+}

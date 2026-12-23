@@ -1,0 +1,7 @@
+{
+    PostProcessing: [[], [], [], [], [], [], [], []],
+    DataVersion: 2558,
+    CarvingMasks: {},
+    fluid_ticks: [],
+    block_ticks: []
+}

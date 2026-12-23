@@ -1,0 +1,124 @@
+{
+    DataVersion: 4290,
+    block_entities: [
+        {
+            id: "minecraft:banner",
+            CustomName: {
+                text: "root",
+                extra: [
+                    {text: "a", hoverEvent: {action: "show_text", value: {text: "b", bold: "TRUE"}}},
+                    {
+                        text: "a",
+                        hoverEvent: {action: "show_text", value: "d", contents: "e", other: 1b}
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {action: "show_text", contents: {text: "kept", italic: "true"}}
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {action: "show_item", value: "{id:\"minecraft:stone\",Count:1b}"}
+                    },
+                    {text: "a", hoverEvent: {action: "show_item", contents: "stone", value: "old"}},
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_entity",
+                            value: "x",
+                            type: "pig",
+                            name: {text: "n", bold: "true"}
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {action: "show_entity", type: "pig", name: {text: "n", bold: "true"}}
+                    },
+                    {text: "a", hoverEvent: {action: "other", value: 1}},
+                    {text: "a", hoverEvent: {value: "no action"}},
+                    {text: "a", hoverEvent: {action: 5, value: 2}},
+                    {text: "a", hoverEvent: "x"},
+                    {text: "a", hoverEvent: {action: "show_text", value: 5}},
+                    {text: "a", hoverEvent: {action: "show_text", value: 5, contents: "c"}},
+                    {text: "a", hoverEvent: {action: "show_text", value: "v", contents: 5}},
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            value: {
+                                z: 1b,
+                                a: 2s,
+                                B: 3,
+                                "é": 4L,
+                                "": -5L,
+                                f: 0.5f,
+                                g: 10000000000.0f,
+                                h: 0.1d,
+                                i: 10000000000.0d,
+                                j: 100.0d,
+                                k: 1e-05d,
+                                l: 16777216.0f,
+                                m: -0.0d,
+                                n: [1, "x", [], {}],
+                                o: [I; 1, 2],
+                                p: [B; 1],
+                                q: [L; 3],
+                                r: []
+                            }
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {value: "<&>'/ \"\\\n\r\t\u0008\u000c\u0001\u001f\u007f  é😀"}
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {
+                                text: "outer",
+                                hoverEvent: {action: "show_text", value: {text: "inner", bold: "true"}}
+                            }
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            contents: {
+                                text: "outer",
+                                hoverEvent: {action: "show_text", value: {text: "inner", bold: "true"}}
+                            }
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_item",
+                            value: "v",
+                            contents: {
+                                id: "stone",
+                                count: 1,
+                                components: {"minecraft:custom_name": {text: "n", bold: "true"}}
+                            }
+                        }
+                    },
+                    {
+                        text: "flags",
+                        bold: "true",
+                        italic: "True",
+                        underlined: "yes",
+                        strikethrough: "",
+                        obfuscated: 1b,
+                        insertion: "true"
+                    },
+                    {text: "numbers", bold: 1b, italic: 5, underlined: []},
+                    {
+                        translate: "x",
+                        with: [{text: "f", bold: "true"}],
+                        separator: {text: "s", bold: "true"}
+                    },
+                    ["list", {text: "l", bold: "false"}]
+                ]
+            }
+        }
+    ]
+}

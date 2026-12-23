@@ -38,7 +38,6 @@ pub enum Action {
     /// World options (`world_options.rs`): difficulty, lock, personal mode (singleplayer).
     ChangeDifficulty(i32),
     LockDifficulty,
-    ChangeGameMode(i32),
     /// Game rules: request for the values, then sending of the modified rules.
     RequestGameRules,
     SetGameRules(Vec<(String, String)>),
@@ -50,8 +49,8 @@ pub enum Action {
     OpenUrl(String),
     /// Player hidden (true) or shown again in the chat: name (chat message).
     HidePlayer(bool, String),
-    /// Opening to the local network (singleplayer): open, port, guests' commands, forced mode.
-    Publish { open: bool, port: u16, guest: bool, force: Option<i32> },
+    /// World options changed (singleplayer): rights, modes, local network.
+    ChangeWorld(rc_sim::lan::rights::WorldOptions),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -872,6 +871,8 @@ const OUTDATED: (i32, i32) = (i32::MAX, i32::MAX);
 #[derive(Default)]
 pub struct Menus {
     stack: Vec<Screen>,
+    /// Screens a server dialog took the place of: back when it closes.
+    aside: Vec<Screen>,
     /// Clicks to sound (`ui.button.click`).
     pub clicks: u32,
     pub languages: Vec<Language>,
@@ -901,11 +902,22 @@ impl Menus {
         }
     }
 
-    /// Game state seen by the world options; a change rebuilds the top screen.
+    /// Game state seen by the world options; a change rebuilds the top screen. The rights lost
+    /// close the game rules, and the world options of someone else's server.
     pub fn set_world(&mut self, ctx: crate::world_options::Ctx) {
         if self.world.ctx != ctx {
-            self.world.ctx = ctx;
-            self.rebuild();
+            let before = std::mem::replace(&mut self.world.ctx, ctx);
+            let mut closed = None;
+            if self.top() == Some(Id::GameRules) && before.op_level >= 2 && ctx.op_level < 2 {
+                closed = self.stack.pop();
+            }
+            if self.top() == Some(Id::WorldOptions) && self.world.world_options_follow(&before) {
+                closed = self.stack.pop();
+            }
+            match closed {
+                Some(s) => self.returned(s.panel.keyboard),
+                None => self.rebuild(),
+            }
         }
     }
 
@@ -963,6 +975,33 @@ impl Menus {
 
     pub fn close_all(&mut self) {
         self.stack.clear();
+        self.aside.clear();
+    }
+
+    /// A server dialog takes the place of the open screens. True if their last input was Tab or an
+    /// arrow.
+    pub fn set_aside(&mut self) -> bool {
+        let keyboard = self.stack.last().is_some_and(|s| s.panel.keyboard);
+        self.aside = std::mem::take(&mut self.stack);
+        keyboard
+    }
+
+    /// The dialog closed: the screens it took the place of are back.
+    pub fn bring_back(&mut self) {
+        let aside = std::mem::take(&mut self.aside);
+        if self.stack.is_empty() {
+            self.stack = aside;
+            // The window, the texts or the game may have changed since.
+            if let Some(top) = self.stack.last_mut()
+                && top.size.0 >= 0
+            {
+                top.size = OUTDATED;
+            }
+        }
+    }
+
+    pub fn is_aside(&self) -> bool {
+        !self.aside.is_empty()
     }
 
     /// Opens a screen over the game itself: no key pressed out of a screen counts as the last input,
@@ -1936,9 +1975,7 @@ fn build(
         Id::Language => {
             // Header of 36 (title, search 200 × 15), footer of 53 (§ 3.11).
             let mut field = TextField::new(chars(&format!("§7§o{}", t("gui.language.search"))));
-            field.text = search.chars().collect();
-            field.cursor = field.text.len();
-            field.anchor = field.cursor;
+            field.replace(search.chars().collect(), usize::MAX);
             widgets.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 17, 200, 15, Vec::new()));
             let mut l = List::new(0, 36, w, h - 36 - 53, 270, 18);
             let needle = search.to_lowercase();

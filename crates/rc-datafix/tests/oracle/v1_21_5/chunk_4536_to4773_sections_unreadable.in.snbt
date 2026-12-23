@@ -1,0 +1,1 @@
+{DataVersion: 4536, isLightOn: "x", sections: [{Y: 0b, SkyLight: [B; 1b], block_states: {palette: [{Name: "minecraft:chain"}]}}, 5], block_ticks: [{i: "minecraft:chain"}, {x: 1}]}

@@ -1,0 +1,106 @@
+{
+    DataVersion: 2852,
+    SelectedItem: {id: "minecraft:pottery_shard_archer", Count: 1b},
+    RootVehicle: {
+        Attach: [I; 1, 2, 3, 4],
+        Entity: {
+            id: "minecraft:horse",
+            SaddleItem: {id: "minecraft:pottery_shard_archer", Count: 1b},
+            Passengers: [{id: "minecraft:goat"}]
+        }
+    },
+    ender_pearls: [{id: "minecraft:goat"}],
+    ShoulderEntityLeft: {id: "minecraft:parrot", HandItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+    ShoulderEntityRight: {id: "minecraft:goat"},
+    recipeBook: {recipes: ["stick", "minecraft:pottery_shard_archer"], toBeDisplayed: ["stick"]},
+    EnderItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}],
+    Inventory: [
+        {
+            id: "minecraft:shulker_box",
+            Count: 1b,
+            Slot: 0b,
+            tag: {
+                BlockEntityTag: {
+                    Items: [
+                        {
+                            id: "minecraft:shulker_box",
+                            Count: 1b,
+                            Slot: 0b,
+                            tag: {
+                                BlockEntityTag: {Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}
+                            }
+                        }
+                    ]
+                },
+                display: {Name: "{\"text\":\"x\"}", Lore: ["{\"text\":\"x\"}"]}
+            }
+        },
+        {
+            id: "minecraft:goat_spawn_egg",
+            Count: 1b,
+            Slot: 1b,
+            tag: {EntityTag: {HandItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}}
+        },
+        {
+            id: "minecraft:oak_boat",
+            Count: 1b,
+            Slot: 2b,
+            tag: {EntityTag: {Passengers: [{id: "minecraft:goat"}]}}
+        },
+        {
+            id: "minecraft:diamond_pickaxe",
+            Count: 1b,
+            Slot: 3b,
+            tag: {CanDestroy: ["grass", "minecraft:stone"], CanPlaceOn: ["minecraft:grass"]}
+        },
+        {
+            id: "minecraft:bundle",
+            Count: 1b,
+            Slot: 4b,
+            tag: {Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}
+        },
+        {
+            id: "minecraft:crossbow",
+            Count: 1b,
+            Slot: 5b,
+            tag: {Charged: 1b, ChargedProjectiles: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}
+        },
+        {
+            id: "minecraft:written_book",
+            Count: 1b,
+            Slot: 6b,
+            tag: {
+                title: "t",
+                author: "a",
+                pages: ["{\"text\":\"x\"}"],
+                filtered_pages: {0: "{\"text\":\"x\"}"}
+            }
+        },
+        {
+            id: "minecraft:spawner",
+            Count: 1b,
+            Slot: 7b,
+            tag: {
+                BlockEntityTag: {
+                    SpawnData: {
+                        entity: {
+                            id: "minecraft:chest_minecart",
+                            Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]
+                        }
+                    }
+                }
+            }
+        },
+        {
+            id: "minecraft:trapped_chest",
+            Count: 1b,
+            Slot: 8b,
+            tag: {
+                BlockEntityTag: {
+                    id: "minecraft:trapped_chest",
+                    Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]
+                }
+            }
+        }
+    ]
+}

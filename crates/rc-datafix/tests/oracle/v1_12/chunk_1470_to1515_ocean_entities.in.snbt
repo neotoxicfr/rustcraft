@@ -1,0 +1,8 @@
+{
+    DataVersion: 1470,
+    Level: {Entities: [
+        {id: "minecraft:puffer_fish", HandItems: [{id: "minecraft:portal", Count: 1b}]}, {id: "minecraft:cod_mob"}, {id: "minecraft:salmon_mob"},
+        {id: "minecraft:tropical_fish"}, {id: "minecraft:turtle"}, {id: "minecraft:phantom"}, {id: "minecraft:dolphin"}, {id: "minecraft:drowned"},
+        {id: "minecraft:trident", inBlockState: {Name: "minecraft:sea_grass"}, Trident: {id: "minecraft:melon", Count: 1b}}
+    ]}
+}

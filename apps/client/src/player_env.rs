@@ -3,7 +3,7 @@
 //! attached rockets (thrust while gliding), neighbors that push it (`docs/specs/movement.md`).
 
 use rc_data::VersionData;
-use rc_physics::{Aabb, Nearby, Pusher};
+use rc_physics::{Nearby, Pusher};
 use rc_proto_v777::entity::Meta;
 use rc_proto_v777::item::ItemStack;
 
@@ -12,6 +12,7 @@ use crate::scoreboard::Scoreboard;
 
 /// Ids of the components read here (`minecraft:data_component_type` registry).
 struct GearIds {
+    equippable: Option<u16>,
     glider: Option<u16>,
     damage: Option<u16>,
     max_damage: Option<u16>,
@@ -24,6 +25,7 @@ fn gear_ids(data: &VersionData) -> &'static GearIds {
         let names = data.registry("minecraft:data_component_type").map(|r| r.entries.as_slice()).unwrap_or(&[]);
         let id = |n: &str| names.iter().position(|e| e == n).and_then(|i| u16::try_from(i).ok());
         GearIds {
+            equippable: id("minecraft:equippable"),
             glider: id("minecraft:glider"),
             damage: id("minecraft:damage"),
             max_damage: id("minecraft:max_damage"),
@@ -44,7 +46,7 @@ fn varint_of(s: &ItemStack, id: Option<u16>) -> Option<i32> {
 }
 
 /// (usable worn glider, leather boots on the feet), from the armor slots of the
-/// inventory menu (5 head, 6 chest, 7 legs, 8 feet). Glider: `glider` component, item made
+/// inventory menu (5 head, 6 chest, 7 legs, 8 feet). Glider: `glider` component, stack made
 /// for this slot, and the next wear point does not break it.
 pub(crate) fn gear(menu: &[Option<ItemStack>], data: &VersionData, names: &[String]) -> (bool, bool) {
     let ids = gear_ids(data);
@@ -53,7 +55,7 @@ pub(crate) fn gear(menu: &[Option<ItemStack>], data: &VersionData, names: &[Stri
     for (slot, equip) in [(5usize, 5u8), (6, 4), (7, 3), (8, 2)] {
         let Some(Some(s)) = menu.get(slot) else { continue };
         let Some(info) = usize::try_from(s.item).ok().and_then(|i| data.items.get(i)) else { continue };
-        if info.equip_slot != equip || !has(s, &info.components, ids.glider) {
+        if crate::stack::equip_code(s, Some(info), ids.equippable) != equip || !has(s, &info.components, ids.glider) {
             continue;
         }
         let max = varint_of(s, ids.max_damage).unwrap_or(info.max_damage as i32);
@@ -96,8 +98,6 @@ fn team_allows(own: i32, own_team: Option<&str>, their: i32, their_team: Option<
 struct PushKind {
     /// Remote player (skipped in spectator mode).
     player: bool,
-    /// Player or mannequin: standing width 0.6 whatever the table says.
-    avatar: bool,
     /// Pushes as a boat.
     boat: bool,
     /// Never pushes: bat, armor stand, parrot, vex (passes through).
@@ -107,33 +107,36 @@ struct PushKind {
 impl PushKind {
     fn from_facts(e: &crate::entities::Entity) -> PushKind {
         let f = &e.facts;
-        PushKind { player: f.player, avatar: f.avatar, boat: f.boat_or_raft, quiet: f.never_pushes }
+        PushKind { player: f.player, boat: f.boat_or_raft, quiet: f.never_pushes }
     }
 
     /// By the type name (old path, test reference).
     fn by_name(k: &str) -> PushKind {
         PushKind {
             player: k == "player",
-            avatar: k == "player" || k == "mannequin",
             boat: k.ends_with("boat") || k.ends_with("raft"),
             quiet: matches!(k, "bat" | "armor_stand" | "parrot" | "vex"),
         }
     }
 }
 
-/// Entities within 4 blocks of the local player at `me` (boxes, alive, way of pushing).
-/// `spectator`: remote player in spectator (it does not push).
+/// Entities within 4 blocks of the local player at `me`, times their scale (boxes, alive, way of
+/// pushing).
+/// `spectator`: remote player in spectator (it does not push). `hung`: size of a painting variant
+/// and whether an item frame holds a map, which their boxes depend on.
 pub(crate) fn nearby(
     ents: &Entities,
     me: [f64; 3],
-    scores: &Scoreboard,
-    players: &crate::players::PlayerList,
-    local_name: &str,
+    teams: (&Scoreboard, &crate::players::PlayerList, &str),
     spectator: &dyn Fn(u128) -> bool,
+    hung: Hung<'_>,
     out: &mut Vec<Nearby>,
 ) {
-    nearby_with(ents, me, (scores, players, local_name), spectator, out, kind_id_filters_on());
+    nearby_with(ents, me, teams, spectator, hung, out, kind_id_filters_on());
 }
+
+/// Size (width, height) of a painting variant; the item frame holds a map.
+pub(crate) type Hung<'a> = (&'a dyn Fn(i32) -> Option<(u8, u8)>, &'a dyn Fn(&crate::entities::Entity) -> bool);
 
 /// `nearby` with the kind test chosen (`by_facts`: facts of the type, otherwise type names).
 fn nearby_with(
@@ -141,6 +144,7 @@ fn nearby_with(
     me: [f64; 3],
     (scores, players, local_name): (&Scoreboard, &crate::players::PlayerList, &str),
     spectator: &dyn Fn(u128) -> bool,
+    (painting, framed_map): Hung<'_>,
     out: &mut Vec<Nearby>,
     by_facts: bool,
 ) {
@@ -149,27 +153,17 @@ fn nearby_with(
     let mine = teams.then(|| scores.team_named(local_name)).flatten();
     let their_rule = mine.map_or(0, |(_, t)| t.params.collision);
     for e in ents.map.values() {
-        if (0..3).any(|a| (e.pos[a] - me[a]).abs() > 4.0) {
+        let reach = 4.0 * f64::from(e.attribute_scale()).max(1.0);
+        if (0..3).any(|a| (e.pos[a] - me[a]).abs() > reach) {
             continue;
         }
-        let PushKind { player, avatar, boat, quiet } =
+        let PushKind { player, boat, quiet } =
             if by_facts { PushKind::from_facts(e) } else { PushKind::by_name(&e.kind) };
         if player && spectator(e.uuid) {
             continue;
         }
         let living = e.class != Kind::Other;
-        let d =
-            usize::try_from(e.kind_id).ok().and_then(|i| ents.dims.get(i)).copied().unwrap_or([0.6, 1.8, 1.62, 1.8]);
-        let h = f64::from(e.dims(&ents.dims)[0]);
-        let width = if avatar {
-            if e.pose() == 2 { 0.2 } else { 0.6 }
-        } else if living && e.pose() == 2 {
-            0.2
-        } else {
-            f64::from(d[0]) * f64::from(e.size_factor().unwrap_or_else(|| if e.baby() { 0.5 } else { 1.0 }))
-        };
-        let r = width / 2.0;
-        let bb = Aabb { min: [e.pos[0] - r, e.pos[1], e.pos[2] - r], max: [e.pos[0] + r, e.pos[1] + h, e.pos[2] + r] };
+        let bb = e.cached_box(&ents.dims, painting, framed_map);
         let mut pusher = if boat {
             Pusher::Boat
         } else if living && !quiet {
@@ -178,7 +172,7 @@ fn nearby_with(
             Pusher::None
         };
         if pusher != Pusher::None && teams {
-            let holder = crate::holder_name(e, players, true);
+            let holder = crate::team_holder(e, ents, players, scores);
             let own = holder.as_deref().and_then(|h| scores.team_named(h));
             let own_rule = own.map_or(0, |(_, t)| t.params.collision);
             if !team_allows(own_rule, own.map(|o| o.0), their_rule, mine.map(|m| m.0)) {
@@ -199,7 +193,11 @@ impl crate::App {
         let players = &self.players;
         let spectator = |u: u128| players.map.get(&u).is_some_and(|p| p.game_mode == 3);
         let mut list = std::mem::take(&mut self.player.nearby);
-        nearby(&self.entities, self.player.pos, &self.scores, players, &self.local_name, &spectator, &mut list);
+        let models = self.renderer.as_ref().and_then(|r| r.entities.as_ref());
+        let painting = |v: i32| models.and_then(|r| r.painting_size(v));
+        let framed_map = |e: &crate::entities::Entity| crate::debug_render::framed_map(e, &self.component_ids);
+        let teams = (&self.scores, players, self.local_name.as_str());
+        nearby(&self.entities, self.player.pos, teams, &spectator, (&painting, &framed_map), &mut list);
         self.player.nearby = list;
     }
 }
@@ -226,6 +224,34 @@ mod kind_tests {
         rc_testdata::version_data().expect("version data missing (extraction)")
     }
 
+    /// The glider follows the components of the stack: a stick the server made a glider worn on the
+    /// chest glides; elytra whose `equippable` was removed, or worn on the head, do not.
+    #[test]
+    fn a_glider_is_what_the_stack_says() {
+        let data = data();
+        let names = data.registry("minecraft:item").expect("items").entries.clone();
+        let id = |n: &str| data.registry("minecraft:data_component_type").and_then(|r| r.id(n)).expect(n) as u16;
+        let (glider, equippable) = (id("minecraft:glider"), id("minecraft:equippable"));
+        let item = |n: &str, added, removed| {
+            let item = names.iter().position(|i| i == n).expect(n) as i32;
+            Some(ItemStack { item, count: 1, added, removed })
+        };
+        let glides = |slot: usize, s: Option<ItemStack>| {
+            let mut menu = vec![None; 46];
+            menu[slot] = s;
+            gear(&menu, &data, &names).0
+        };
+        assert!(glides(6, item("minecraft:elytra", vec![], vec![])));
+        assert!(!glides(5, item("minecraft:elytra", vec![], vec![])));
+        assert!(!glides(6, item("minecraft:elytra", vec![], vec![equippable])));
+        // Slot 3 (chest), registry sound 1, no look, no overlay, everyone, five flags.
+        let chest = [3, 1, 0, 0, 0, 1, 1, 1, 0, 0].into();
+        let made = vec![(glider, Box::default()), (equippable, chest)];
+        assert!(glides(6, item("minecraft:stick", made.clone(), vec![])));
+        assert!(!glides(5, item("minecraft:stick", made, vec![])));
+        assert!(!glides(6, item("minecraft:stick", vec![(glider, Box::default())], vec![])));
+    }
+
     /// Push rule of every type of the 26.3 registry: facts and names agree.
     #[test]
     fn push_kind_of_every_registry_type_matches_the_names() {
@@ -238,7 +264,7 @@ mod kind_tests {
                 AddEntity { id: i as i32, uuid: 0, kind: i as i32, pos: [0.0; 3], velocity: [0.0; 3], pitch: 0.0, yaw: 0.0, head_yaw: 0.0, data: 0 };
             ents.apply(EntityEvent::Add(Box::new(add)));
         }
-        let key = |p: PushKind| (p.player, p.avatar, p.boat, p.quiet);
+        let key = |p: PushKind| (p.player, p.boat, p.quiet);
         let differ: Vec<&str> = ents
             .map
             .values()
@@ -284,8 +310,8 @@ mod kind_tests {
             let mut differ = 0;
             for t in 0..200 {
                 let me = [f64::from(t % 20) * 0.1 - 1.0, 64.0, 0.3];
-                nearby_with(ents, me, (&scores, &players, "Me"), &spectator, &mut a, false);
-                nearby_with(ents, me, (&scores, &players, "Me"), &spectator, &mut b, true);
+                nearby_with(ents, me, (&scores, &players, "Me"), &spectator, (&|_| None, &|_| false), &mut a, false);
+                nearby_with(ents, me, (&scores, &players, "Me"), &spectator, (&|_| None, &|_| false), &mut b, true);
                 differ += usize::from(a != b);
             }
             (differ, a.len())

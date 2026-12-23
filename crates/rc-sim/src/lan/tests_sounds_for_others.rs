@@ -67,6 +67,31 @@ fn powder_snow_fall_sound_reaches_the_other_players() {
     landing_sound_reaches_the_host_only("land-snow", "minecraft:powder_snow", "minecraft:entity.player.small_fall");
 }
 
+/// A mob's bucket emptied: its sound is played by the client of the player who empties it, the
+/// others get it from the server.
+#[test]
+fn mob_bucket_sounds_reach_the_other_players() {
+    let buckets = [
+        ("minecraft:cod_bucket", "minecraft:item.bucket.empty_fish"),
+        ("minecraft:axolotl_bucket", "minecraft:item.bucket.empty_axolotl"),
+        ("minecraft:sulfur_cube_bucket", "minecraft:item.bucket.empty_sulfur_cube"),
+    ];
+    let (mut t, g) = host_beside_acting_guest("mobbucket", &[]);
+    for (item, name) in buckets {
+        t.s.as_guest(0, |sv| {
+            sv.slots[36] = Some(Stack { id: item.into(), count: 1, components: None });
+            let poured = match item {
+                "minecraft:sulfur_cube_bucket" => sv.sulfur_bucket_use(36, [1, FLOOR, 3], 1),
+                _ => sv.fish_bucket_use(36, [1, FLOOR, 3], 1),
+            };
+            assert!(poured, "{item}");
+        });
+        let sound = sound_id(&t, name);
+        assert!(!guest_sound_ids(&t, &g).contains(&sound), "{name}: sent back to the guest");
+        assert_eq!(host_sound_ids(&t).iter().filter(|&&s| s == sound).count(), 1, "{name}: host near the guest");
+    }
+}
+
 /// An axe stripping a log: the acting player's own client plays the sound, the others get it
 /// from the server.
 #[test]

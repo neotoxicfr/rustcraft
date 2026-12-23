@@ -1,0 +1,17 @@
+{
+    palettes: [[{Properties: {facing: "north"}, Name: "minecraft:bee_hive"}], 5],
+    palette: 5,
+    DataVersion: 1948,
+    entities: [{nbt: {id: "zombie_pigman"}}, 5],
+    blocks: [
+        {
+            nbt: {
+                name: "minecraft:empty",
+                pool: "minecraft:empty",
+                id: "minecraft:jigsaw",
+                target: "minecraft:empty"
+            }
+        },
+        {nbt: {id: "mymod:box"}}
+    ]
+}

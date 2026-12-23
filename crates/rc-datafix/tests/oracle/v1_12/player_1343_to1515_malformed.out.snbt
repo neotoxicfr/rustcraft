@@ -1,0 +1,20 @@
+{
+    ShoulderEntityLeft: {HandItems: [{id: "minecraft:web", Count: 1b}]},
+    RootVehicle: {
+        Entity: {Passengers: [{id: "minecraft:snowman"}], id: "minecraft:nope"},
+        Attach: [I; 1, 2, 3, 4]
+    },
+    recipeBook: {recipes: ["minecraft:boat", 5], toBeDisplayed: ["minecraft:oak_boat", "minecraft:Boat"]},
+    EnderItems: [
+        {id: "minecraft:cobweb", Count: 1b, tag: "x"},
+        {id: "minecraft:cobweb", Count: 1b, tag: {BlockEntityTag: 5, EntityTag: "x", CanDestroy: 5}}
+    ],
+    DataVersion: 1343,
+    Inventory: [{id: "minecraft:web", Count: 1b}, 5],
+    ShoulderEntityRight: {
+        id: "minecraft:parrot",
+        Passengers: [{id: "minecraft:snowman"}, {id: "Snowman"}],
+        ArmorItems: [],
+        HandItems: "x"
+    }
+}

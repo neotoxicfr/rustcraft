@@ -301,7 +301,7 @@ fn fox_chorus_teleports() {
     // Through the fox finishing its meal (fruit held in the mouth): teleported, `eat` event.
     m.equipment[0] = Some(stack("minecraft:chorus_fruit", 1));
     let before = m.pos();
-    crate::mobs::wild::fox::eat_mouth_item(&mut p.s, &mut m);
+    p.s.mob_consume(&mut m, 0);
     assert_ne!(m.pos(), before, "meal without consumption effect");
     assert_eq!(logged(&p, "minecraft:teleport"), 2);
     assert_eq!(logged(&p, "minecraft:eat"), 1);

@@ -1,0 +1,10 @@
+{
+    data: {
+        "a:b": {
+            Max: 10,
+            Name: {hover_event: {count: 1, action: "show_item", id: "minecraft:iron_chain"}, text: "B"}
+        },
+        "a:c": {Max: 5}
+    },
+    DataVersion: 4314
+}

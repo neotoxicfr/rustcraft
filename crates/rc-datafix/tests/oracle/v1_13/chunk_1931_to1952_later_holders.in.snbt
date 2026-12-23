@@ -1,0 +1,287 @@
+{
+    DataVersion: 1931,
+    Level: {
+        Status: "full",
+        Entities: [
+            {
+                id: "minecraft:pillager",
+                Inventory: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:wandering_trader",
+                Inventory: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ],
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {
+                                id: "minecraft:white_banner",
+                                Count: 1b,
+                                tag: {
+                                    display: {
+                                        Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                                    }
+                                }
+                            },
+                            buyB: {
+                                id: "minecraft:white_banner",
+                                Count: 1b,
+                                tag: {
+                                    display: {
+                                        Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                                    }
+                                }
+                            },
+                            sell: {
+                                id: "minecraft:white_banner",
+                                Count: 1b,
+                                tag: {
+                                    display: {
+                                        Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            },
+            {
+                id: "minecraft:trader_llama",
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ],
+                SaddleItem: {
+                    id: "minecraft:white_banner",
+                    Count: 1b,
+                    tag: {
+                        display: {
+                            Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                        }
+                    }
+                },
+                DecorItem: {
+                    id: "minecraft:white_banner",
+                    Count: 1b,
+                    tag: {
+                        display: {
+                            Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                        }
+                    }
+                }
+            },
+            {
+                id: "minecraft:fox",
+                HandItems: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:panda",
+                Inventory: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:ravager",
+                ArmorItems: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:cat",
+                Passengers: [
+                    {
+                        id: "minecraft:item",
+                        Item: {
+                            id: "minecraft:white_banner",
+                            Count: 1b,
+                            tag: {
+                                display: {
+                                    Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        ],
+        TileEntities: [
+            {
+                id: "minecraft:barrel",
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:smoker",
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:blast_furnace",
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:lectern",
+                Book: {
+                    id: "minecraft:white_banner",
+                    Count: 1b,
+                    tag: {
+                        display: {
+                            Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                        }
+                    }
+                }
+            },
+            {
+                id: "minecraft:campfire",
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:bell",
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:jigsaw",
+                final_state: "minecraft:sign[rotation=1]",
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:bed",
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                id: "minecraft:beehive",
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            display: {
+                                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                            }
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+}

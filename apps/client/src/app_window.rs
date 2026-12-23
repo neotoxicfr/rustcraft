@@ -36,14 +36,29 @@ impl ApplicationHandler for App {
             return;
         }
         // Resource reload (`reload.rs`): the loading screen takes the input.
-        if self.reload_blocks_input(&event)
-            || self.links_window_event(&event)
-            || self.pack_prompt_window_event(&event)
-            || self.pack_screen_window_event(&event)
+        if self.reload_blocks_input(&event) {
+            return;
+        }
+        // F3 and F3 + … keys (`debug-f3.md` § 6): over every screen, those outside a world included.
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && self.debug_key_event(key)
         {
             return;
         }
+        if self.links_window_event(&event) || self.pack_prompt_window_event(&event) {
+            return;
+        }
+        // A server dialog takes the place of the packs, advancements, statistics and F3 options screens
+        // and of the loading screen: not drawn (`app_frame.rs`), they get no input either.
+        let dialog = self.exact.dialog.is_some();
+        if !dialog && self.pack_screen_window_event(&event) {
+            return;
+        }
         if !self.menus.is_open() && self.dialog_window_event(&event) {
+            return;
+        }
+        // Debug options screen (F3+F6): in place of any other, the title screen included.
+        if !dialog && self.debug_options_window_event(&event) {
             return;
         }
         if self.front_window_event(&event) {
@@ -79,24 +94,6 @@ impl ApplicationHandler for App {
                     self.screen_resized();
                 }
             }
-            // F3 and F3 + … keys (`debug-f3.md` § 6), before the screens.
-            WindowEvent::KeyboardInput { ref event, .. } if self.debug_key_event(event) => {}
-            // Debug options screen (F3+F6): the mouse goes back to it.
-            ref e @ (WindowEvent::MouseInput { .. }
-            | WindowEvent::MouseWheel { .. }
-            | WindowEvent::CursorMoved { .. })
-                if self.debug.options_open() =>
-            {
-                self.debug_options_mouse(e);
-            }
-            // Text validated by the IME: typing in the field of the debug options screen.
-            ref e @ WindowEvent::Ime(_) if self.debug.options_open() => {
-                if let (Some(t), Some(s)) = (ime::commit(e), &mut self.debug.options_screen) {
-                    let mut ev = Vec::new();
-                    s.panel.typed(t, &mut ev);
-                    self.debug_options_events(ev);
-                }
-            }
             // Recipe book: clicks and typing before the container screen.
             ref e @ (WindowEvent::MouseInput { .. } | WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_))
                 if self.screens.open
@@ -109,8 +106,8 @@ impl ApplicationHandler for App {
                     && self.death.is_none()
                     && self.chat.input.is_none()
                     && self.creative_event(e) => {}
-            // End screen, chat in bed (`win_screen.rs`, `bed.rs`).
-            ref e if self.win_key(e) || self.bed_key(e) || self.bed_mouse(e) => {}
+            // End screen (`win_screen.rs`).
+            ref e if self.win_key(e) => {}
             // Death screen: neither game keyboard nor Esc.
             WindowEvent::KeyboardInput { event, .. } if self.death.is_some() => self.death_key(&event),
             // Menus (pause, options): all the input goes to them.
@@ -173,6 +170,7 @@ impl ApplicationHandler for App {
                     self.menu_actions(actions);
                 }
                 if self.screens.open
+                    && !self.book_motion()
                     && let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse())
                 {
                     let rules = screens::ItemRules {
@@ -194,28 +192,27 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let PhysicalKey::Code(k) = event.physical_key else { return };
-                let (digit, drop, close) = self.screen_key_actions(k);
-                if close {
+                let keys = self.screen_key_actions(k);
+                if keys.close {
                     self.close_screen();
                     return;
                 }
-                let click = match (&self.renderer, self.gui_mouse()) {
-                    (Some(r), Some(m)) if digit.is_some() || drop.is_some() => {
-                        self.screens.key(&r.gui, &self.inventory, m, digit, drop)
+                // The second step sees the slots as the first one left them.
+                for keys in keys.steps() {
+                    let click = match (&self.renderer, self.gui_mouse()) {
+                        (Some(r), Some(m)) => self.screens.key(&r.gui, &self.inventory, m, &keys),
+                        _ => None,
+                    };
+                    if let Some(c) = click {
+                        self.screen_clicks(vec![c]);
                     }
-                    _ => None,
-                };
-                if let Some(c) = click {
-                    self.screen_clicks(vec![c]);
                 }
             }
             WindowEvent::MouseInput { state, button, .. } if self.screens.open && self.death.is_none() => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    MouseButton::Middle => 2,
-                    _ => return,
-                };
+                let Some(index) = keys::mouse_index(button) else { return };
+                let input = keys::Input::Mouse(index);
+                let swaps = self.binds.screen_swaps(input);
+                let b = screens::ScreenButton { index, picks: self.binds.is(keys::PICK, input), swaps: &swaps };
                 let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return };
                 let shift = self.mods.shift_key();
                 let clicks = if state == ElementState::Pressed {
@@ -292,6 +289,7 @@ impl ApplicationHandler for App {
                 present_watch::enter(present_watch::Stage::Frame);
                 self.profiler_frame_start();
                 self.frame();
+                self.apply_cursor();
                 // End of loading (equivalent of the game's end of loading): startup successful.
                 use std::sync::atomic::Ordering::Relaxed;
                 if FIRST_DRAWN.load(Relaxed) && !STARTED_CLEANLY.swap(true, Relaxed) {

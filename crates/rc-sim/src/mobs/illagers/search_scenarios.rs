@@ -25,7 +25,17 @@ pub(super) fn open(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     p.s.game_mode = 0;
     p.s.loaded = true;
     p.s.view = 8;
+    // The traces hold the world time and what the mobs do with it: that of the copy they were
+    // recorded on (noon), whatever the age of the copy at hand.
+    set_time(&mut p.s, 1_050_317, 102_000);
     Some((p, dir))
+}
+
+/// World time and Overworld clock.
+fn set_time(s: &mut Server, time: i64, clock: i64) {
+    s.time = time;
+    s.clocks.retain(|c| c.0 != "minecraft:overworld");
+    s.clocks.push(("minecraft:overworld".into(), clock));
 }
 
 fn step(p: &mut Probe) {
@@ -148,10 +158,8 @@ fn village_with_golems(p: &mut Probe) {
     spawn(p, Kind::Villager, [205.5, -59.0, 204.5]);
     spawn(p, Kind::IronGolem, [229.5, -59.0, 229.5]);
     spawn(p, Kind::IronGolem, [228.5, -59.0, 214.5]);
-    // Night (world time and Overworld clock).
-    p.s.time = 18_000;
-    p.s.clocks.retain(|c| c.0 != "minecraft:overworld");
-    p.s.clocks.push(("minecraft:overworld".into(), 18_000));
+    // Night.
+    set_time(&mut p.s, 18_000, 18_000);
     spawn(p, Kind::Zombie, [224.5, -59.0, 224.5]);
 }
 
@@ -244,8 +252,14 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 ];
 
 /// Fingerprints of the scenarios' traces recorded with the code before the search optimisations
-/// (commit 2e768c2f, this file added alone).
-const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0x51bd_1f9b_650f_d34d, 0x9234_c4d3_841b_8866];
+/// (commit 2e768c2f, this file added alone). The last two were recorded again at a6ad7b28, the
+/// commit of these optimisations, once `open` set the time of the world: the first recording held
+/// the time of a copy since lost. The raid then followed fdf74758, which counts the raider being
+/// hit in the raid bar like the game: 351 ticks of its trace differ, by `bar_progress` alone
+/// (0x36de_1fe0_5c80_79a7 before). Both then followed the player's eyes in single precision, like
+/// the game (27b32dce; 0x3953_bc8c_74ae_bcde and 0x8f79_2c43_813f_2abc before, which come back with
+/// the former sizes put back).
+const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xb7a5_0bea_19eb_b48d, 0x1872_2fe4_8abd_54f1];
 
 /// The village of an ongoing raid moves two sections east: with the new bell claimed before the
 /// raid's tick, the same raid goes on, its centre in the closest village section; claimed only

@@ -1,0 +1,383 @@
+{
+    Level: {
+        Status: "full",
+        zPos: 0,
+        TileTicks: [
+            {p: 0, x: 1, i: "minecraft:oak_sign", y: 2, z: 3, t: 1},
+            {p: 0, x: 4, i: "minecraft:smooth_stone_slab", y: 5, z: 6, t: 2}
+        ],
+        Sections: [
+            {
+                BlockStates: [L; 0, 12816, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:trapped_chest"},
+                    {
+                        Properties: {waterlogged: "false", type: "double"},
+                        Name: "minecraft:smooth_stone_slab"
+                    },
+                    {
+                        Properties: {waterlogged: "false", facing: "north"},
+                        Name: "minecraft:oak_wall_sign"
+                    }
+                ],
+                Y: 0b
+            }
+        ],
+        Structures: {
+            References: {Mineshaft: [L; 3]},
+            Starts: {
+                Village: {ChunkZ: 0, ChunkX: 0, id: "minecraft:village"},
+                Mineshaft: {ChunkX: 2, id: "Mineshaft"}
+            }
+        },
+        xPos: 0,
+        TileEntities: [
+            {
+                LootTable: "minecraft:chests/village/village_weaponsmith",
+                CustomName: "{\"text\":\"N\"}",
+                x: 0,
+                y: 0,
+                Items: [
+                    {Slot: 0b, id: "minecraft:red_dye", Count: 1b},
+                    {
+                        Slot: 26b,
+                        id: "minecraft:chest",
+                        Count: 1b,
+                        tag: {
+                            ChargedProjectiles: [{id: "minecraft:red_dye", Count: 1b}],
+                            pages: ["{\"text\":\"p\"}"],
+                            BlockEntityTag: {
+                                LootTable: "minecraft:chests/village/village_weaponsmith",
+                                CustomName: "{\"text\":\"in\"}",
+                                Items: [{id: "minecraft:red_dye", Count: 1b}],
+                                id: "minecraft:chest",
+                                LootTableSeed: 5L
+                            },
+                            filtered_pages: {0: "{\"text\":\"f\"}"},
+                            display: {
+                                Lore: ["{\"text\":\"one\"}", "{\"text\":\"two\"}"],
+                                Name: "{\"text\":\"n\"}"
+                            },
+                            EntityTag: {
+                                VillagerData: {profession: "minecraft:cleric", level: 1, type: "minecraft:plains"},
+                                id: "minecraft:villager",
+                                Inventory: [{id: "minecraft:red_dye", Count: 1b}]
+                            },
+                            Items: [{id: "minecraft:oak_sign", Count: 2b}],
+                            CanPlaceOn: ["minecraft:oak_wall_sign"],
+                            CanDestroy: ["minecraft:oak_sign", "minecraft:smooth_stone_slab"]
+                        }
+                    }
+                ],
+                z: 1,
+                id: "minecraft:chest",
+                LootTableSeed: 5L
+            },
+            {
+                LootTable: "minecraft:chests/village_blacksmith",
+                x: 1,
+                y: 0,
+                z: 1,
+                id: "minecraft:trapped_chest",
+                LootTableSeed: 5L
+            },
+            {
+                CustomName: "{\"text\":\"N\"}",
+                x: 2,
+                y: 0,
+                Items: [{Slot: 0b, id: "minecraft:red_dye", Count: 1b}],
+                z: 1,
+                id: "minecraft:furnace"
+            },
+            {
+                CustomName: "{\"text\":\"N\"}",
+                x: 3,
+                y: 0,
+                Items: [{Slot: 0b, id: "minecraft:red_dye", Count: 1b}],
+                z: 1,
+                id: "minecraft:trapped_chest"
+            },
+            {
+                CustomName: "{\"text\":\"N\"}",
+                x: 4,
+                y: 0,
+                Items: [{Slot: 0b, id: "minecraft:red_dye", Count: 1b}],
+                z: 1,
+                id: "minecraft:dispenser"
+            },
+            {
+                CustomName: "{\"text\":\"N\"}",
+                x: 5,
+                y: 0,
+                Items: [{Slot: 0b, id: "minecraft:red_dye", Count: 1b}],
+                z: 1,
+                id: "minecraft:dropper"
+            },
+            {
+                CustomName: "{\"text\":\"N\"}",
+                x: 6,
+                y: 0,
+                Items: [{Slot: 0b, id: "minecraft:red_dye", Count: 1b}],
+                z: 1,
+                id: "minecraft:brewing_stand"
+            },
+            {
+                CustomName: "{\"text\":\"N\"}",
+                x: 7,
+                y: 0,
+                Items: [{Slot: 0b, id: "minecraft:red_dye", Count: 1b}],
+                z: 1,
+                id: "minecraft:hopper"
+            },
+            {
+                CustomName: "{\"text\":\"N\"}",
+                x: 8,
+                y: 0,
+                Items: [{Slot: 0b, id: "minecraft:red_dye", Count: 1b}],
+                z: 1,
+                id: "minecraft:shulker_box"
+            },
+            {CustomName: "{\"text\":\"N\"}", x: 9, y: 0, z: 1, id: "minecraft:enchanting_table"},
+            {CustomName: "{\"text\":\"N\"}", x: 10, y: 0, z: 1, id: "minecraft:beacon"},
+            {
+                CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}",
+                x: 11,
+                y: 0,
+                z: 1,
+                id: "minecraft:banner"
+            },
+            {
+                CustomName: "{\"text\":\"N\"}",
+                x: 12,
+                y: 0,
+                z: 1,
+                id: "minecraft:command_block",
+                LastOutput: "{\"text\":\"o\"}"
+            },
+            {custom_name: "{\"text\":\"s\"}", x: 13, y: 0, z: 1, id: "minecraft:skull"},
+            {
+                Text4: "{\"text\":\"4\"}",
+                x: 14,
+                Text3: "\"\"",
+                y: 0,
+                Text2: "{\"text\":\"2\"}",
+                z: 1,
+                id: "minecraft:sign",
+                Text1: "{\"text\":\"1\"}",
+                FilteredText1: "{\"text\":\"f\"}"
+            },
+            {
+                x: 15,
+                y: 0,
+                z: 1,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:red_dye", Count: 1b}
+            },
+            {
+                x: 0,
+                y: 1,
+                SpawnData: {OwnerUUID: "0f5e0000-0000-0000-0000-000000000001", CatType: 1, id: "minecraft:cat"},
+                z: 1,
+                id: "minecraft:mob_spawner",
+                Delay: 20s,
+                SpawnPotentials: [
+                    {
+                        Entity: {Item: {id: "minecraft:red_dye", Count: 1b}, id: "minecraft:item"},
+                        Weight: 1
+                    },
+                    {
+                        Entity: {
+                            OwnerUUID: "0f5e0000-0000-0000-0000-000000000001",
+                            CatType: 1,
+                            id: "minecraft:cat"
+                        },
+                        Weight: 2
+                    }
+                ]
+            },
+            {
+                blockState: {Properties: {type: "top"}, Name: "minecraft:smooth_stone_slab"},
+                x: 1,
+                y: 1,
+                z: 1,
+                id: "minecraft:piston"
+            }
+        ],
+        Entities: [
+            {
+                body_armor_item: {id: "minecraft:red_dye", Count: 1b},
+                saddle: {id: "minecraft:oak_sign", Count: 2b},
+                CustomName: "{\"text\":\"V\"}",
+                ArmorItems: [{}, {}, {}, {id: "minecraft:oak_sign", Count: 2b}],
+                VillagerData: {profession: "minecraft:weaponsmith", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buyB: {id: "minecraft:oak_sign", Count: 2b},
+                            uses: 1,
+                            buy: {id: "minecraft:red_dye", Count: 1b},
+                            sell: {
+                                id: "minecraft:smooth_stone_slab",
+                                Count: 3b,
+                                tag: {display: {Lore: ["{\"text\":\"half\"}"]}}
+                            }
+                        }
+                    ]
+                },
+                Inventory: [{id: "minecraft:red_dye", Count: 1b}],
+                HandItems: [
+                    {
+                        id: "minecraft:smooth_stone_slab",
+                        Count: 3b,
+                        tag: {display: {Lore: ["{\"text\":\"half\"}"]}}
+                    },
+                    {}
+                ]
+            },
+            {
+                VillagerData: {profession: "minecraft:cartographer", level: 3, type: "minecraft:plains"},
+                id: "minecraft:zombie_villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buyB: {id: "minecraft:oak_sign", Count: 2b},
+                            uses: 1,
+                            buy: {id: "minecraft:red_dye", Count: 1b},
+                            sell: {
+                                id: "minecraft:smooth_stone_slab",
+                                Count: 3b,
+                                tag: {display: {Lore: ["{\"text\":\"half\"}"]}}
+                            }
+                        }
+                    ]
+                }
+            },
+            {
+                OwnerUUID: "",
+                CatType: 1,
+                id: "minecraft:cat",
+                Passengers: [
+                    {
+                        OwnerUUID: "0f5e0000-0000-0000-0000-000000000001",
+                        CatType: 2,
+                        id: "minecraft:cat",
+                        Passengers: [
+                            {Item: {id: "minecraft:red_dye", Count: 1b}, id: "minecraft:item"},
+                            {OwnerUUID: "", CatType: 3, id: "minecraft:cat"}
+                        ]
+                    }
+                ]
+            },
+            {DisplayState: {Name: "minecraft:oak_sign"}, id: "minecraft:minecart"},
+            {DisplayState: {Name: "minecraft:oak_wall_sign"}, id: "minecraft:furnace_minecart"},
+            {DisplayState: {Name: "minecraft:smooth_stone_slab"}, id: "minecraft:tnt_minecart"},
+            {
+                LootTable: "minecraft:chests/village_blacksmith",
+                DisplayState: {Name: "minecraft:oak_sign"},
+                Items: [{id: "minecraft:red_dye", Count: 1b}],
+                id: "minecraft:chest_minecart",
+                LootTableSeed: 5L
+            },
+            {
+                DisplayState: {Name: "minecraft:oak_sign"},
+                Items: [{id: "minecraft:oak_sign", Count: 2b}],
+                id: "minecraft:hopper_minecart"
+            },
+            {
+                DisplayState: {Name: "minecraft:oak_sign"},
+                id: "minecraft:command_block_minecart",
+                LastOutput: "{\"text\":\"o\"}"
+            },
+            {
+                DisplayState: {Name: "minecraft:oak_sign"},
+                SpawnData: {OwnerUUID: "0f5e0000-0000-0000-0000-000000000001", CatType: 1, id: "minecraft:cat"},
+                id: "minecraft:spawner_minecart",
+                Delay: 20s,
+                SpawnPotentials: [
+                    {
+                        Entity: {Item: {id: "minecraft:red_dye", Count: 1b}, id: "minecraft:item"},
+                        Weight: 1
+                    },
+                    {
+                        Entity: {
+                            OwnerUUID: "0f5e0000-0000-0000-0000-000000000001",
+                            CatType: 1,
+                            id: "minecraft:cat"
+                        },
+                        Weight: 2
+                    }
+                ]
+            },
+            {
+                Items: [{id: "minecraft:red_dye", Count: 1b}],
+                SaddleItem: {id: "minecraft:oak_sign", Count: 2b},
+                id: "minecraft:donkey"
+            },
+            {
+                Items: [{id: "minecraft:oak_sign", Count: 2b}],
+                SaddleItem: {id: "minecraft:red_dye", Count: 1b},
+                id: "minecraft:mule"
+            },
+            {
+                DecorItem: {
+                    id: "minecraft:smooth_stone_slab",
+                    Count: 3b,
+                    tag: {display: {Lore: ["{\"text\":\"half\"}"]}}
+                },
+                Items: [{id: "minecraft:red_dye", Count: 1b}],
+                SaddleItem: {id: "minecraft:oak_sign", Count: 2b},
+                id: "minecraft:llama"
+            },
+            {
+                ArmorItem: {id: "minecraft:red_dye", Count: 1b},
+                SaddleItem: {id: "minecraft:oak_sign", Count: 2b},
+                id: "minecraft:horse"
+            },
+            {SaddleItem: {id: "minecraft:red_dye", Count: 1b}, id: "minecraft:skeleton_horse"},
+            {SaddleItem: {id: "minecraft:oak_sign", Count: 2b}, id: "minecraft:zombie_horse"},
+            {
+                id: "minecraft:enderman",
+                carriedBlockState: {Properties: {type: "double"}, Name: "minecraft:smooth_stone_slab"}
+            },
+            {
+                BlockState: {Properties: {rotation: "3"}, Name: "minecraft:oak_sign"},
+                id: "minecraft:falling_block",
+                TileEntityData: {
+                    LootTable: "minecraft:chests/village/village_weaponsmith",
+                    Items: [{id: "minecraft:red_dye", Count: 1b}],
+                    id: "minecraft:chest",
+                    LootTableSeed: 5L
+                }
+            },
+            {
+                FireworksItem: {
+                    id: "minecraft:firework_rocket",
+                    Count: 1b,
+                    tag: {display: {Lore: ["{\"text\":\"r\"}"]}}
+                },
+                id: "minecraft:firework_rocket"
+            },
+            {Item: {id: "minecraft:red_dye", Count: 1b}, id: "minecraft:item"},
+            {Item: {id: "minecraft:oak_sign", Count: 2b}, Facing: 2b, id: "minecraft:item_frame"},
+            {
+                Potion: {
+                    id: "minecraft:splash_potion",
+                    Count: 1b,
+                    tag: {display: {Lore: ["{\"text\":\"p\"}"]}}
+                },
+                id: "minecraft:potion"
+            },
+            {Particle: "minecraft:block minecraft:sign", id: "minecraft:area_effect_cloud"},
+            {inBlockState: {Name: "minecraft:oak_sign"}, id: "minecraft:arrow"},
+            {inBlockState: {Name: "minecraft:smooth_stone_slab"}, id: "minecraft:spectral_arrow"},
+            {
+                inBlockState: {Name: "minecraft:oak_wall_sign"},
+                Trident: {id: "minecraft:trident", Count: 1b, tag: {display: {Lore: ["{\"text\":\"t\"}"]}}},
+                id: "minecraft:trident"
+            }
+        ]
+    },
+    DataVersion: 1519
+}

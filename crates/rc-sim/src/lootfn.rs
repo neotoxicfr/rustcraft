@@ -295,7 +295,7 @@ impl Loot<'_> {
                 let lines = f["lore"].as_array().map(Vec::as_slice).unwrap_or(&[]);
                 if lines.len() <= 256 {
                     let old = list_of(&s, "minecraft:lore");
-                    let new = list_op(f, old, lines.iter().map(text_nbt).collect(), 256);
+                    let new = list_op(f, old, lines.iter().map(|l| text_for(f, l, ctx)).collect(), 256);
                     set_component(&mut s, "minecraft:lore", Nbt::List(new));
                 }
                 s
@@ -489,7 +489,7 @@ impl Loot<'_> {
                         Some("item_name") => "minecraft:item_name",
                         _ => "minecraft:custom_name",
                     };
-                    set_component(&mut s, target, text_nbt(&f["name"]));
+                    set_component(&mut s, target, text_for(f, &f["name"], ctx));
                 }
                 s
             }
@@ -572,10 +572,33 @@ fn empty(s: &Stack) -> bool {
 }
 
 /// Text component of the data (JSON) in the game's stored form: a bare string for unstyled
-/// text, children folded as the game reads them; kept as written if it cannot be read.
+/// text, children folded as the game reads them; kept as written if it cannot be read, or if it
+/// has a score or an NBT path still to resolve (which reading it would lose).
 fn text_nbt(v: &Value) -> Nbt {
-    let n = crate::recipes::json_to_nbt(v);
+    stored_text(crate::recipes::json_to_nbt(v))
+}
+
+fn stored_text(n: Nbt) -> Nbt {
+    if unresolved(&n) {
+        return n;
+    }
     rc_text::from_nbt(&n).map_or(n, |c| crate::commands::text::to_nbt(&c))
+}
+
+/// A score or an NBT path in the text `n`, its children included.
+fn unresolved(n: &Nbt) -> bool {
+    match n {
+        Nbt::Compound(f) => f.iter().any(|(k, v)| matches!(k.as_str(), "score" | "nbt") || unresolved(v)),
+        Nbt::List(l) => l.iter().any(unresolved),
+        _ => false,
+    }
+}
+
+/// Text `v` of function `f`, its contents resolved for the entity `f` names, if it names one.
+fn text_for(f: &Value, v: &Value, ctx: &Ctx<'_>) -> Nbt {
+    let resolved = f["entity"].as_str().zip(ctx.world);
+    let resolved = resolved.and_then(|(e, world)| world.resolve_text(e, &crate::recipes::json_to_nbt(v)));
+    resolved.map_or_else(|| text_nbt(v), stored_text)
 }
 
 /// Filterable text (`raw`, optional `filtered`), or a lone component as its raw form.

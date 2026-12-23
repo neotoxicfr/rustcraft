@@ -1,0 +1,373 @@
+{
+    DataVersion: 1519,
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+    Level: {
+        xPos: 0,
+        zPos: 0,
+        Status: "postprocessed",
+        Entities: [
+            {
+                id: "minecraft:villager",
+                Profession: 3,
+                Career: 2,
+                Inventory: [{id: "minecraft:rose_red", Count: 1b}],
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "minecraft:rose_red", Count: 1b},
+                            buyB: {id: "sign", Count: 2b},
+                            sell: {
+                                id: "minecraft:stone_slab",
+                                Count: 3b,
+                                tag: {display: {Lore: ["half"]}}
+                            },
+                            uses: 1
+                        }
+                    ]
+                },
+                ArmorItems: [{}, {}, {}, {id: "sign", Count: 2b}],
+                HandItems: [{id: "minecraft:stone_slab", Count: 3b, tag: {display: {Lore: ["half"]}}}, {}],
+                body_armor_item: {id: "minecraft:rose_red", Count: 1b},
+                saddle: {id: "sign", Count: 2b},
+                CustomName: "{\"text\":\"V\"}"
+            },
+            {
+                id: "minecraft:zombie_villager",
+                Profession: 1,
+                Career: 2,
+                CareerLevel: 3,
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "minecraft:rose_red", Count: 1b},
+                            buyB: {id: "sign", Count: 2b},
+                            sell: {
+                                id: "minecraft:stone_slab",
+                                Count: 3b,
+                                tag: {display: {Lore: ["half"]}}
+                            },
+                            uses: 1
+                        }
+                    ]
+                }
+            },
+            {
+                id: "minecraft:ocelot",
+                CatType: 1,
+                Passengers: [
+                    {
+                        id: "minecraft:ocelot",
+                        CatType: 2,
+                        OwnerUUID: "0f5e0000-0000-0000-0000-000000000001",
+                        Passengers: [
+                            {id: "minecraft:item", Item: {id: "minecraft:rose_red", Count: 1b}},
+                            {id: "minecraft:ocelot", CatType: 3b}
+                        ]
+                    }
+                ]
+            },
+            {id: "minecraft:minecart", DisplayState: {Name: "minecraft:sign"}},
+            {id: "minecraft:furnace_minecart", DisplayState: {Name: "minecraft:wall_sign"}},
+            {id: "minecraft:tnt_minecart", DisplayState: {Name: "minecraft:stone_slab"}},
+            {
+                id: "minecraft:chest_minecart",
+                DisplayState: {Name: "minecraft:sign"},
+                Items: [{id: "minecraft:rose_red", Count: 1b}],
+                LootTable: "minecraft:chests/village_blacksmith",
+                LootTableSeed: 5L
+            },
+            {
+                id: "minecraft:hopper_minecart",
+                DisplayState: {Name: "minecraft:sign"},
+                Items: [{id: "sign", Count: 2b}]
+            },
+            {
+                id: "minecraft:command_block_minecart",
+                DisplayState: {Name: "minecraft:sign"},
+                LastOutput: "{\"text\":\"o\"}"
+            },
+            {
+                id: "minecraft:spawner_minecart",
+                DisplayState: {Name: "minecraft:sign"},
+                SpawnPotentials: [
+                    {
+                        Weight: 1,
+                        Entity: {id: "minecraft:item", Item: {id: "minecraft:rose_red", Count: 1b}}
+                    },
+                    {
+                        Weight: 2,
+                        Entity: {
+                            id: "minecraft:ocelot",
+                            CatType: 1,
+                            OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"
+                        }
+                    }
+                ],
+                SpawnData: {
+                    id: "minecraft:ocelot",
+                    CatType: 1,
+                    OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"
+                },
+                Delay: 20s
+            },
+            {
+                id: "minecraft:donkey",
+                Items: [{id: "minecraft:rose_red", Count: 1b}],
+                SaddleItem: {id: "sign", Count: 2b}
+            },
+            {
+                id: "minecraft:mule",
+                Items: [{id: "sign", Count: 2b}],
+                SaddleItem: {id: "minecraft:rose_red", Count: 1b}
+            },
+            {
+                id: "minecraft:llama",
+                Items: [{id: "minecraft:rose_red", Count: 1b}],
+                SaddleItem: {id: "sign", Count: 2b},
+                DecorItem: {id: "minecraft:stone_slab", Count: 3b, tag: {display: {Lore: ["half"]}}}
+            },
+            {
+                id: "minecraft:horse",
+                ArmorItem: {id: "minecraft:rose_red", Count: 1b},
+                SaddleItem: {id: "sign", Count: 2b}
+            },
+            {id: "minecraft:skeleton_horse", SaddleItem: {id: "minecraft:rose_red", Count: 1b}},
+            {id: "minecraft:zombie_horse", SaddleItem: {id: "sign", Count: 2b}},
+            {
+                id: "minecraft:enderman",
+                carriedBlockState: {Name: "minecraft:stone_slab", Properties: {type: "double"}}
+            },
+            {
+                id: "minecraft:falling_block",
+                BlockState: {Name: "minecraft:sign", Properties: {rotation: "3"}},
+                TileEntityData: {
+                    id: "minecraft:chest",
+                    Items: [{id: "minecraft:rose_red", Count: 1b}],
+                    LootTable: "minecraft:chests/village_blacksmith",
+                    LootTableSeed: 5L
+                }
+            },
+            {
+                id: "minecraft:firework_rocket",
+                FireworksItem: {id: "minecraft:firework_rocket", Count: 1b, tag: {display: {Lore: ["r"]}}}
+            },
+            {id: "minecraft:item", Item: {id: "minecraft:rose_red", Count: 1b}},
+            {id: "minecraft:item_frame", Item: {id: "sign", Count: 2b}, Facing: 2b},
+            {
+                id: "minecraft:potion",
+                Potion: {id: "minecraft:splash_potion", Count: 1b, tag: {display: {Lore: ["p"]}}}
+            },
+            {id: "minecraft:area_effect_cloud", Particle: "minecraft:block minecraft:sign"},
+            {id: "minecraft:arrow", inBlockState: {Name: "minecraft:sign"}},
+            {id: "minecraft:spectral_arrow", inBlockState: {Name: "minecraft:stone_slab"}},
+            {
+                id: "minecraft:trident",
+                inBlockState: {Name: "minecraft:wall_sign"},
+                Trident: {id: "minecraft:trident", Count: 1b, tag: {display: {Lore: ["t"]}}}
+            }
+        ],
+        TileEntities: [
+            {
+                id: "minecraft:chest",
+                CustomName: "{\"text\":\"N\"}",
+                Items: [
+                    {Slot: 0b, id: "minecraft:rose_red", Count: 1b},
+                    {
+                        id: "minecraft:chest",
+                        Count: 1b,
+                        Slot: 26b,
+                        tag: {
+                            EntityTag: {
+                                id: "minecraft:villager",
+                                Profession: 2,
+                                Inventory: [{id: "minecraft:rose_red", Count: 1b}]
+                            },
+                            BlockEntityTag: {
+                                id: "minecraft:hopper",
+                                Items: [{id: "minecraft:rose_red", Count: 1b}],
+                                CustomName: "{\"text\":\"in\"}",
+                                LootTable: "minecraft:chests/village_blacksmith",
+                                LootTableSeed: 5L
+                            },
+                            CanDestroy: ["minecraft:sign", "stone_slab"],
+                            CanPlaceOn: ["minecraft:wall_sign"],
+                            Items: [{id: "sign", Count: 2b}],
+                            ChargedProjectiles: [{id: "minecraft:rose_red", Count: 1b}],
+                            pages: ["{\"text\":\"p\"}"],
+                            filtered_pages: {0: "{\"text\":\"f\"}"},
+                            display: {Name: "{\"text\":\"n\"}", Lore: ["one", "two"]}
+                        }
+                    }
+                ],
+                LootTable: "minecraft:chests/village_blacksmith",
+                LootTableSeed: 5L,
+                x: 0,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:chest",
+                LootTable: "minecraft:chests/village_blacksmith",
+                LootTableSeed: 5L,
+                x: 1,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:furnace",
+                CustomName: "{\"text\":\"N\"}",
+                Items: [{Slot: 0b, id: "minecraft:rose_red", Count: 1b}],
+                x: 2,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:trapped_chest",
+                CustomName: "{\"text\":\"N\"}",
+                Items: [{Slot: 0b, id: "minecraft:rose_red", Count: 1b}],
+                x: 3,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:dispenser",
+                CustomName: "{\"text\":\"N\"}",
+                Items: [{Slot: 0b, id: "minecraft:rose_red", Count: 1b}],
+                x: 4,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:dropper",
+                CustomName: "{\"text\":\"N\"}",
+                Items: [{Slot: 0b, id: "minecraft:rose_red", Count: 1b}],
+                x: 5,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:brewing_stand",
+                CustomName: "{\"text\":\"N\"}",
+                Items: [{Slot: 0b, id: "minecraft:rose_red", Count: 1b}],
+                x: 6,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:hopper",
+                CustomName: "{\"text\":\"N\"}",
+                Items: [{Slot: 0b, id: "minecraft:rose_red", Count: 1b}],
+                x: 7,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:shulker_box",
+                CustomName: "{\"text\":\"N\"}",
+                Items: [{Slot: 0b, id: "minecraft:rose_red", Count: 1b}],
+                x: 8,
+                y: 0,
+                z: 1
+            },
+            {id: "minecraft:enchanting_table", CustomName: "{\"text\":\"N\"}", x: 9, y: 0, z: 1},
+            {id: "minecraft:beacon", CustomName: "{\"text\":\"N\"}", x: 10, y: 0, z: 1},
+            {
+                id: "minecraft:banner",
+                CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}",
+                x: 11,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:command_block",
+                CustomName: "{\"text\":\"N\"}",
+                LastOutput: "{\"text\":\"o\"}",
+                x: 12,
+                y: 0,
+                z: 1
+            },
+            {id: "minecraft:skull", custom_name: "{\"text\":\"s\"}", x: 13, y: 0, z: 1},
+            {
+                id: "minecraft:sign",
+                Text1: "{\"text\":\"1\"}",
+                Text2: "{\"text\":\"2\"}",
+                Text3: "\"\"",
+                Text4: "{\"text\":\"4\"}",
+                FilteredText1: "{\"text\":\"f\"}",
+                x: 14,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:rose_red", Count: 1b},
+                x: 15,
+                y: 0,
+                z: 1
+            },
+            {
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [
+                    {
+                        Weight: 1,
+                        Entity: {id: "minecraft:item", Item: {id: "minecraft:rose_red", Count: 1b}}
+                    },
+                    {
+                        Weight: 2,
+                        Entity: {
+                            id: "minecraft:ocelot",
+                            CatType: 1,
+                            OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"
+                        }
+                    }
+                ],
+                SpawnData: {
+                    id: "minecraft:ocelot",
+                    CatType: 1,
+                    OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"
+                },
+                Delay: 20s,
+                x: 0,
+                y: 1,
+                z: 1
+            },
+            {
+                id: "minecraft:piston",
+                blockState: {Name: "minecraft:stone_slab", Properties: {type: "top"}},
+                x: 1,
+                y: 1,
+                z: 1
+            }
+        ],
+        TileTicks: [
+            {i: "minecraft:sign", x: 1, y: 2, z: 3, t: 1, p: 0},
+            {i: "stone_slab", x: 4, y: 5, z: 6, t: 2, p: 0}
+        ],
+        Sections: [
+            {
+                Y: 0b,
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:trapped_chest"},
+                    {
+                        Name: "minecraft:stone_slab",
+                        Properties: {type: "double", waterlogged: "false"}
+                    },
+                    {
+                        Name: "minecraft:wall_sign",
+                        Properties: {facing: "north", waterlogged: "false"}
+                    }
+                ],
+                BlockStates: [L; 0, 12816, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            }
+        ],
+        Structures: {
+            Starts: {
+                New_Village: {id: "minecraft:new_village", ChunkX: 0, ChunkZ: 0},
+                Village: {id: "Village", ChunkX: 1},
+                Mineshaft: {id: "Mineshaft", ChunkX: 2}
+            },
+            References: {New_Village: [L; 1], Village: [L; 2], Mineshaft: [L; 3]}
+        }
+    }
+}

@@ -12,15 +12,19 @@ use rc_proto_v777::item::ItemStack;
 
 use crate::crack::CrackedBlock;
 use crate::gaze::Aim;
-use crate::item_use::{BlockTags, ItemView, UseIds, tool_speed};
+use crate::item_use::{BlockTags, ItemView, TestedBlock, UseIds, tool_speed};
 use crate::particles::{Kind as PKind, Options as POptions};
 use crate::pick::Hit;
 
+mod air_use;
+pub(crate) mod click_blocks;
 mod entity_use;
 mod fire_placement;
 mod fluid_use;
 pub(crate) mod instrument;
+mod placed_contents;
 mod redstone_wire_use;
+pub(crate) mod riptide;
 
 /// Brush use duration (ticks).
 const BRUSH_TICKS: i32 = 200;
@@ -74,6 +78,8 @@ struct Script {
 pub struct Interact {
     pub ids: UseIds,
     pub tags: BlockTags,
+    /// Last blocks the adventure predicates were tested on.
+    pub adventure: std::cell::RefCell<crate::item_use::AdventureMemory>,
     /// Presses not consumed: left, right, middle; buttons held.
     presses: [u32; 3],
     held: [bool; 3],
@@ -121,6 +127,8 @@ pub struct Interact {
     started_at: u64,
     /// Index of the full cube shape (aiming of the held light block or scaffolding).
     pub full_shape: Option<u16>,
+    /// Received `minecraft:block_transformer` registry (what axes, hoes and shovels make).
+    pub transformers: click_blocks::Transformers,
     /// Received `minecraft:instrument` registry (goat horns).
     pub instruments: Vec<(String, Option<instrument::Instrument>)>,
     /// The server's block placement rules, read on the client world to place a block item at the
@@ -314,58 +322,6 @@ enum UseRes {
     Pass,
 }
 
-/// Blocks that react to the main hand's right-click without depending on the item (menus,
-/// doors, levers…): the vanilla client runs their reaction and stops there; here the server
-/// runs it and sends back the state.
-fn reacts_to_hand(name: &str) -> bool {
-    let n = name.strip_prefix("minecraft:").unwrap_or(name);
-    const EXACT: [&str; 31] = [
-        "chest",
-        "trapped_chest",
-        "ender_chest",
-        "barrel",
-        "furnace",
-        "blast_furnace",
-        "smoker",
-        "crafting_table",
-        "crafter",
-        "enchanting_table",
-        "brewing_stand",
-        "beacon",
-        "hopper",
-        "dispenser",
-        "dropper",
-        "loom",
-        "cartography_table",
-        "grindstone",
-        "smithing_table",
-        "stonecutter",
-        "lectern",
-        "bell",
-        "note_block",
-        "repeater",
-        "comparator",
-        "daylight_detector",
-        "lever",
-        "respawn_anchor",
-        "jukebox",
-        "dragon_egg",
-        "chiseled_bookshelf",
-    ];
-    EXACT.contains(&n)
-        || (n.ends_with("anvil"))
-        || n.ends_with("shulker_box")
-        || n.ends_with("_button")
-        || (n.ends_with("_door") && n != "iron_door")
-        || (n.ends_with("_trapdoor") && n != "iron_trapdoor")
-        || n.ends_with("_fence_gate")
-        || n.ends_with("_bed")
-        || n.ends_with("_shelf")
-        || n.ends_with("command_block")
-        || n == "structure_block"
-        || n == "jigsaw"
-}
-
 /// (property, value) pairs of the `block_state` component of a stack, in received order; empty
 /// without the component (reading stopped at the first unreadable pair).
 fn item_block_states(data: &rc_data::VersionData, stack: &ItemStack) -> Vec<(String, String)> {
@@ -401,6 +357,26 @@ struct BlockClickAt {
 /// placed on that block, before any action of the item (a tool's included).
 fn item_may_act_on_block(on_cooldown: bool, adventure: bool, can_place_on: impl FnOnce() -> bool) -> bool {
     !on_cooldown && (!adventure || can_place_on())
+}
+
+/// Ticks of a swing of `duration`: one less per level of haste or conduit power (the stronger),
+/// otherwise two more per level of mining fatigue (amplifiers, 0 for the first level).
+pub(crate) fn swing_ticks(duration: i32, haste: Option<i32>, fatigue: Option<i32>) -> i32 {
+    match (haste, fatigue) {
+        (Some(amplifier), _) => duration - (1 + amplifier),
+        (None, Some(amplifier)) => duration + (1 + amplifier) * 2,
+        (None, None) => duration,
+    }
+}
+
+/// The hand dips after a use on a block that made the arm swing: something is left of the stack
+/// held `before`, and its count changed or the player has infinite materials. A stack turned into
+/// another item is gone: the new one comes up as any change of item does.
+pub(crate) fn hand_dips(before: Option<&ItemStack>, after: Option<&ItemStack>, infinite: bool) -> bool {
+    match (before, after) {
+        (Some(b), Some(a)) => b.item == a.item && (infinite || b.count != a.count),
+        _ => false,
+    }
 }
 
 /// Brushing: dust and sound on the 5th tick of each elapsed ten (`remaining` before the countdown).
@@ -469,43 +445,6 @@ fn game_master_refused(name: &str, may_use: bool) -> bool {
     !may_use && game_master(name)
 }
 
-/// Hand reactions that need the right to build: in adventure mode the click passes to the item.
-fn hand_reaction_needs_build_rights(name: &str) -> bool {
-    matches!(name.strip_prefix("minecraft:").unwrap_or(name), "repeater" | "comparator" | "daylight_detector")
-}
-
-/// The block reacts to the main hand's click by itself (`reacts_to_hand`), with the right to
-/// build where it needs it.
-fn reacts_to_hand_with(name: &str, may_build: bool) -> bool {
-    reacts_to_hand(name) && (may_build || !hand_reaction_needs_build_rights(name))
-}
-
-/// Reaction of a block to a use with the stack of either hand, before the item acts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AnyHandUse {
-    /// Redstone ore: its dust appears; the use is consumed unless a block item goes on to be
-    /// placed against it.
-    RedstoneOre { consumed: bool },
-    /// Glass bottle on a hive full of honey: filled, emptying the hive, with the fill sound.
-    HoneyBottle,
-}
-
-/// [`AnyHandUse`] of `block` used with `item` (empty: bare hand). The block's own data is read
-/// only for the block that needs it: `honey_level` of a hive, and `block_fits_beside` (the item
-/// is a block that can be placed against the clicked face) of a redstone ore.
-fn any_hand_use(
-    block: &str,
-    item: &str,
-    honey_level: impl FnOnce() -> i32,
-    block_fits_beside: impl FnOnce() -> bool,
-) -> Option<AnyHandUse> {
-    if is_redstone_ore(block) {
-        return Some(AnyHandUse::RedstoneOre { consumed: !block_fits_beside() });
-    }
-    let hive = matches!(block.strip_prefix("minecraft:").unwrap_or(block), "beehive" | "bee_nest");
-    (hive && item == "minecraft:glass_bottle" && honey_level() >= 5).then_some(AnyHandUse::HoneyBottle)
-}
-
 /// State of the block of `s` with the values of `changes` (property, value) and its other
 /// properties kept (the states of a block are contiguous).
 fn state_with_values(data: &rc_data::VersionData, s: u32, changes: &[(&str, &str)]) -> Option<u32> {
@@ -535,18 +474,6 @@ fn is_redstone_ore(block: &str) -> bool {
 /// switching target that way skips the attack (a quirk kept as is).
 fn first_hit_attacks_block(air: bool, carried_progress: f32) -> bool {
     !air && carried_progress == 0.0
-}
-
-/// A block item of name `item` fits against the clicked face when the block `beside` it can be
-/// replaced, by another block than its own (the game's general rule; slabs, snow layers and
-/// stackables merging are left to the server). An item that places no block never fits.
-fn block_item_fits_beside(data: &rc_data::VersionData, item: &str, beside: u32) -> bool {
-    let placed = rc_data::rules::placed_block(item);
-    if placed.is_empty() || data.block_named(placed).is_none() {
-        return false;
-    }
-    let replaceable = data.state(beside).is_some_and(|i| i.has(flags::REPLACEABLE));
-    replaceable && data.block_of(beside).is_none_or(|b| b.name != placed)
 }
 
 /// What the client shows by itself for a main-hand click on a block that reacts to it.
@@ -611,49 +538,6 @@ impl crate::App {
         }
     }
 
-    /// Blocks that react to a use with either hand's stack ([`any_hand_use`]): their local
-    /// effects; `None` lets the item act.
-    fn use_on_block_any_hand(
-        &mut self,
-        stack: Option<&ItemStack>,
-        pos: [i32; 3],
-        face: u8,
-        clicked: u32,
-    ) -> Option<UseRes> {
-        let item = stack.map_or("", |s| self.item_name(s.item));
-        let block = &self.data.block_of(clicked)?.name;
-        let honey_level = || {
-            let level = self.data.state_properties(clicked).find(|(k, _)| *k == "honey_level");
-            level.and_then(|(_, v)| v.parse().ok()).unwrap_or(0)
-        };
-        let fits = || stack.is_some_and(|s| self.block_fits_beside(s, pos, face));
-        match any_hand_use(block, item, honey_level, fits)? {
-            AnyHandUse::RedstoneOre { consumed } => {
-                self.spawn_redstone_ore_dust_at(pos);
-                consumed.then_some(UseRes::Success { swing: true })
-            }
-            AnyHandUse::HoneyBottle => {
-                // The game plays the fill sound for the acting player at their feet and empties the hive at once.
-                let feet = Some(self.player.pos);
-                if let Some(a) = self.audio.get() {
-                    a.play("minecraft:item.bottle.fill", rc_audio::Category::Block, feet, 1.0, 1.0, None);
-                }
-                if let Some(empty) = self.with_prop(clicked, "honey_level", "0") {
-                    self.act_set_block(pos, empty);
-                }
-                Some(UseRes::Success { swing: true })
-            }
-        }
-    }
-
-    /// `stack` is a block item that can go against `face` of the clicked block at `pos`
-    /// ([`block_item_fits_beside`]).
-    fn block_fits_beside(&self, stack: &ItemStack, pos: [i32; 3], face: u8) -> bool {
-        let [x, y, z] = FACES[usize::from(face.min(5))];
-        let beside = self.act_state([pos[0] + x, pos[1] + y, pos[2] + z]);
-        block_item_fits_beside(&self.data, self.item_name(stack.item), beside)
-    }
-
     /// Red dust of the redstone ore at `pos`, on its sides open to a block that is not a solid
     /// render block.
     fn spawn_redstone_ore_dust_at(&mut self, pos: [i32; 3]) {
@@ -686,18 +570,52 @@ impl crate::App {
         self.redstone_ore_touched(pos, state);
     }
 
-    fn act_state(&self, p: [i32; 3]) -> u32 {
+    pub(crate) fn act_state(&self, p: [i32; 3]) -> u32 {
         let view =
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         view.state(p[0], p[1], p[2])
+    }
+
+    /// Data of the block entity at `p` as this client knows them, with its id and position; `None`
+    /// for a block without one.
+    pub(crate) fn known_block_data(&self, p: [i32; 3]) -> Option<rc_proto::nbt::Nbt> {
+        use rc_proto::nbt::Nbt;
+        let id = rc_sim::block_entity_id(&self.data.block_of(self.act_state(p))?.name)?;
+        let mut fields = match self.tech.raw(p) {
+            Some(Nbt::Compound(fields)) => fields.clone(),
+            _ => Vec::new(),
+        };
+        fields.push(("id".into(), Nbt::String(id.into())));
+        fields.extend(["x", "y", "z"].into_iter().zip(p).map(|(k, v)| (k.into(), Nbt::Int(v))));
+        Some(Nbt::Compound(fields))
+    }
+
+    /// Adventure mode: `stack` carries a `can_place_on` that accepts the block at `pos`.
+    fn adventure_can_place_on(&self, stack: &ItemStack, pos: [i32; 3], state: u32) -> bool {
+        let block_data = |p: [i32; 3]| self.known_block_data(p);
+        let block = TestedBlock { state, pos, block_data: &block_data, memory: &self.act.adventure };
+        ItemView::new(stack, &self.data, &self.act.ids).can_place_on(&self.data, &self.act.tags, &block)
     }
 
     fn is_air(&self, state: u32) -> bool {
         self.data.state(state).is_none_or(|s| s.has(flags::AIR))
     }
 
-    /// Changes a block of the client world; remembered if a predicted action is in progress (§ 0.1).
+    /// Changes a block of the client world, as the game's client does by itself: the blocks
+    /// around take the shape that goes with it at once (fences, stairs, the other half of a door).
     fn act_set_block(&mut self, p: [i32; 3], state: u32) {
+        let old = self.act_state(p);
+        let rules = self.act.placement_rules.as_ref();
+        let around = rules.map_or(Vec::new(), |r| r.neighbour_shapes(&self.data, &ClientWorld(self), p, old, state));
+        self.act_set_block_alone(p, state);
+        for (beside, shape) in around {
+            self.act_set_block_alone(beside, shape);
+        }
+    }
+
+    /// Changes one block, its neighbours left as they are; remembered if a predicted action is in
+    /// progress (§ 0.1).
+    fn act_set_block_alone(&mut self, p: [i32; 3], state: u32) {
         let old = self.act_state(p);
         if self.act.predicting {
             let player = self.player.pos;
@@ -717,7 +635,7 @@ impl crate::App {
         for pos in done {
             let Some(p) = self.act.pending.remove(&pos) else { continue };
             if self.act_state(pos) != p.state {
-                self.act_set_block(pos, p.state);
+                self.act_set_block_alone(pos, p.state);
                 if self.act.teleport_seq < p.seq && self.collides_with(pos, p.state) {
                     self.player.pos = p.player;
                 }
@@ -763,14 +681,7 @@ impl crate::App {
             return;
         }
         let slot = self.held_menu_slot(hand);
-        if let Some(held) = self.inventory.menu.get_mut(slot)
-            && let Some(s) = held
-        {
-            s.count -= 1;
-            if s.count <= 0 {
-                *held = None;
-            }
-        }
+        self.inventory.take_one(slot);
     }
 
     /// Possible sending of `set_carried_item` before an action (`hud.md` § 6.2).
@@ -829,22 +740,37 @@ impl crate::App {
             3 => true,
             2 => {
                 let state = self.act_state(pos);
+                let block_data = |p: [i32; 3]| self.known_block_data(p);
+                let block = TestedBlock { state, pos, block_data: &block_data, memory: &self.act.adventure };
                 self.main_stack().is_none_or(|s| {
-                    !ItemView::new(s, &self.data, &self.act.ids).can_break(&self.data, &self.act.tags, state)
+                    !ItemView::new(s, &self.data, &self.act.ids).can_break(&self.data, &self.act.tags, &block)
                 })
             }
             _ => false,
         }
     }
 
+    /// The box of the aimed entity (or dragon part) `id` is within the entity interaction range of
+    /// the player's eyes, as the last tick left them.
+    fn within_entity_reach(&self, id: i32) -> bool {
+        let range = self.player.attribute("minecraft:entity_interaction_range").unwrap_or(3.0);
+        let part = self.entities.aimed_part_box(id);
+        let aimed = part.or_else(|| self.entities.map.get(&id).map(|e| self.entity_box(e)));
+        aimed.is_some_and(|b| crate::pick::box_within(self.player_eyes(), (b.min, b.max), range))
+    }
+
     /// Local swing of a hand (kind, duration) if no swing is in its first half.
     fn act_swing(&mut self, hand: usize, anim: [u8; 2]) {
+        let duration = self.own_swing_ticks(i32::from(anim[1]));
         if let Some(me) = &mut self.entities.me {
-            let busy = me.swing.is_some_and(|s| s.3 >= 0 && s.3 < s.2 / 2);
-            if !busy {
-                me.swing = Some((hand as i32, i32::from(anim[0]), i32::from(anim[1]), 0));
-            }
+            me.start_swing(hand as i32, i32::from(anim[0]), duration);
         }
+    }
+
+    /// Ticks the local player takes for a swing of `duration`, with its effects.
+    pub(crate) fn own_swing_ticks(&self, duration: i32) -> i32 {
+        let haste = self.effect_amp("minecraft:haste").max(self.effect_amp("minecraft:conduit_power"));
+        swing_ticks(duration, haste, self.effect_amp("minecraft:mining_fatigue"))
     }
 
     fn attack_anim(&self) -> [u8; 2] {
@@ -1269,6 +1195,9 @@ impl crate::App {
         if kind == "command_block_minecart" {
             return if self.op_use_minecart(id) { UseRes::Success { swing: true } } else { UseRes::Pass };
         }
+        if kind == "furnace_minecart" {
+            self.feed_furnace_minecart(hand, id);
+        }
         if kind.ends_with("minecart") {
             return minecart_use(&kind, sneak, occupied);
         }
@@ -1310,62 +1239,60 @@ impl crate::App {
     }
 
     fn use_item_on_local(&mut self, hand: usize, click: BlockClickAt) -> UseRes {
-        let BlockClickAt { pos, face, at, .. } = click;
-        let rel_y = at[1] - f64::from(pos[1]);
+        let pos = click.pos;
         if self.env.game_mode == 3 {
             return UseRes::Success { swing: false };
         }
         let stack = self.hand_stack(hand).cloned();
         let bypass = self.sneak_key() && (self.main_stack().is_some() || self.inventory.offhand().is_some());
         let clicked = self.act_state(pos);
-        // Blocks that answer a use with either hand's stack (redstone ore, full hive and bottle).
-        if !bypass && let Some(r) = self.use_on_block_any_hand(stack.as_ref(), pos, face, clicked) {
-            return r;
-        }
         // Operator blocks (creative, permission ≥ 2): screen opened locally (`op_screens.rs`).
         if !bypass && hand == 0 && self.op_use_block(pos, clicked) {
-            return UseRes::Success { swing: true };
-        }
-        let may_build = self.env.game_mode != 2;
-        let reacts = self.data.block_of(clicked).is_some_and(|b| reacts_to_hand_with(&b.name, may_build));
-        if !bypass && hand == 0 && reacts {
-            // Block reaction (chest, door, lever…): the server runs it; the sounds it
-            // excludes for the acting player (doors, trapdoors, fence gates, pressed button) and
-            // the dust of a lever switched on are made here.
-            self.predict_hand_feedback(pos, clicked);
             return UseRes::Success { swing: true };
         }
         // Redstone wire dot or cross: switched by the main hand whatever it holds (right to build
         // needed), predicted like the game's client does.
         if !bypass
             && hand == 0
-            && may_build
+            && self.env.game_mode != 2
             && let Some(switched) =
                 redstone_wire_use::switched_wire(&self.data, |p| self.act_state(p), pos, clicked)
         {
             self.act_set_block(pos, switched);
             return UseRes::Success { swing: true };
         }
-        // Blocks whose reaction depends on the item or the state (cake, candles, pot…).
-        if !bypass
-            && hand == 0
-            && let Some(r) = self.predict_block_use(stack.as_ref(), pos, clicked, rel_y)
-        {
+        // Any other block: what it answers, by the server's own rules (`click_blocks.rs`).
+        if !bypass && let Some(r) = self.click_block(hand, stack.as_ref(), click, clicked) {
             return r;
         }
         let Some(stack) = stack else { return UseRes::Pass };
         let adventure = self.env.game_mode == 2;
-        let can_place_on = || ItemView::new(&stack, &self.data, &self.act.ids).can_place_on(&self.data, &self.act.tags, clicked);
+        let can_place_on = || self.adventure_can_place_on(&stack, pos, clicked);
         if !item_may_act_on_block(self.on_cooldown(&stack), adventure, can_place_on) {
             return UseRes::Pass;
         }
+        let r = self.item_acts_on_block(hand, &stack, click, clicked);
+        if let UseRes::Success { .. } = r {
+            self.after_use(&stack);
+        }
+        r
+    }
+
+    /// Use on the clicked block of `stack`, held in `hand`, once the block has left it the click.
+    fn item_acts_on_block(&mut self, hand: usize, stack: &ItemStack, click: BlockClickAt, clicked: u32) -> UseRes {
+        let BlockClickAt { pos, face, .. } = click;
         // Lily pad, frogspawn: nothing on a block, placement goes through their ray (`use_item`).
         if matches!(fluid_use::RayItem::of(self.item_name(stack.item)), Some(fluid_use::RayItem::OnWater { .. })) {
             return UseRes::Pass;
         }
-        // Tools on a block (axe, hoe, shovel, wax, bone meal): predicted sound and swing.
-        if let Some(r) = self.predict_tool_use(&stack, pos, face, clicked) {
+        // Tools, wax, compass, entities put down… (`click_blocks.rs`).
+        if let Some(r) = self.click_with_item(hand, stack, click) {
             return r;
+        }
+        // Bone meal: the growth and its particles come from the server.
+        if self.item_name(stack.item) == "minecraft:bone_meal" {
+            let grows = crate::bone_meal_use::predicts_success(&ClientWorld(self), pos, usize::from(face.min(5)));
+            return if grows { UseRes::Success { swing: true } } else { UseRes::Pass };
         }
         // Brush: brushing started if the aim hits a block; consumed in all cases.
         if self.item_name(stack.item) == "minecraft:brush" {
@@ -1374,10 +1301,11 @@ impl crate::App {
             }
             return UseRes::Success { swing: false };
         }
-        if self.item_name(stack.item) == "minecraft:flint_and_steel" {
-            return self.predict_flint_and_steel(pos, face, clicked);
+        let igniter = self.item_name(stack.item);
+        if igniter == "minecraft:flint_and_steel" || igniter == "minecraft:fire_charge" {
+            return self.light_with(hand, igniter == "minecraft:fire_charge", pos, face, clicked);
         }
-        self.place_block_item(hand, &stack, click)
+        self.place_block_item(hand, stack, click)
     }
 
     /// Block item `stack` used on a block, placed here at once as the game's client does, with
@@ -1398,6 +1326,7 @@ impl crate::App {
             item_block_states(&self.data, stack).iter().fold(placed.state, |s, (k, v)| self.with_prop(s, k, v).unwrap_or(s));
         let second = self.placed_second_block(placed.pos, state);
         self.commit_block_item(hand, &item, placed.pos, state);
+        self.fill_placed(placed.pos, stack);
         if let Some((pos, second_state)) = second {
             self.act_set_block(pos, second_state);
         }
@@ -1444,11 +1373,12 @@ impl crate::App {
         }
     }
 
-    /// Flint and steel on a block, as the game's client runs it: an unlit campfire, candle or
-    /// candle cake out of water is lit; otherwise a fire goes against the clicked face where it
-    /// can hold, or where an empty Nether portal frame allows it. The item's sound plays here
-    /// (pitch 0.8 to 1.2; the server sends it to the others).
-    fn predict_flint_and_steel(&mut self, pos: [i32; 3], face: u8, clicked: u32) -> UseRes {
+    /// Flint and steel or fire charge on a block, as the game's client runs it: an unlit campfire,
+    /// candle or candle cake out of water is lit; otherwise a fire goes against the clicked face
+    /// where it can hold, or where an empty Nether portal frame allows it. The sound of flint and
+    /// steel plays here (pitch 0.8 to 1.2; the server sends it to the others); a fire charge is
+    /// used up, and its sound comes from the server.
+    fn light_with(&mut self, hand: usize, charge: bool, pos: [i32; 3], face: u8, clicked: u32) -> UseRes {
         let name = self.data.block_of(clicked).map_or("", |b| b.name.as_str());
         let lightable = (name.ends_with("campfire") || name.ends_with("candle") || name.ends_with("candle_cake"))
             && self.state_prop(clicked, "lit").as_deref() == Some("false")
@@ -1461,10 +1391,18 @@ impl crate::App {
             }
             pos
         } else if self.can_light_fire_at(beside) {
+            let rules = self.act.placement_rules.as_ref();
+            if let Some(fire) = rules.map(|r| r.fire_at(&self.data, &ClientWorld(self), beside)) {
+                self.act_set_block(beside, fire);
+            }
             beside
         } else {
             return UseRes::Fail;
         };
+        if charge {
+            self.use_one_held(hand);
+            return UseRes::Success { swing: true };
+        }
         if let Some(a) = self.audio.get() {
             let pitch = self.act.rand() as f32 * 0.4 + 0.8;
             a.play("minecraft:item.flintandsteel.use", rc_audio::Category::Block, Some(at.map(|v| f64::from(v) + 0.5)), 1.0, pitch, None);
@@ -1598,7 +1536,21 @@ impl crate::App {
         r
     }
 
+    /// Use in the air of the stack in `hand`; one over at once leaves its cooldown.
     fn use_item_local(&mut self, hand: usize) -> UseRes {
+        let before = self.hand_stack(hand).cloned();
+        let was_using = self.act.using.is_some();
+        let r = self.use_in_air(hand);
+        let held_on = !was_using && self.act.using.as_ref().is_some_and(|u| u.duration > 0);
+        if let (UseRes::Success { .. }, Some(before)) = (r, before)
+            && air_use::over_at_once(self.item_name(before.item), held_on)
+        {
+            self.after_use(&before);
+        }
+        r
+    }
+
+    fn use_in_air(&mut self, hand: usize) -> UseRes {
         let Some(stack) = self.hand_stack(hand).cloned() else { return UseRes::Pass };
         // Item on cooldown: the packet goes out, nothing happens here.
         if self.on_cooldown(&stack) {
@@ -1606,9 +1558,9 @@ impl crate::App {
         }
         let name = self.item_name(stack.item).to_owned();
         // Writable book: editor opened locally (`special-screens.md` § 4.2).
-        if name.strip_prefix("minecraft:").unwrap_or(&name) == "writable_book" {
+        if name == "minecraft:writable_book" {
             self.open_book_edit(hand as i32);
-            return UseRes::Success { swing: false };
+            return UseRes::Success { swing: true };
         }
         // Boats, buckets, bottle, lily pad: own ray, fluids included (`fluid_use.rs`).
         if let Some(r) = self.ray_item_use(hand, &name) {
@@ -1618,10 +1570,6 @@ impl crate::App {
             return r;
         }
         let view = ItemView::new(&stack, &self.data, &self.act.ids);
-        if view.blocks_attacks() || view.kinetic() {
-            self.start_using(hand, stack.item, 72000);
-            return UseRes::Success { swing: false };
-        }
         let ammo = || {
             self.world_sounds.instabuild
                 || self.inventory.menu.iter().flatten().any(|s| {
@@ -1654,6 +1602,9 @@ impl crate::App {
                 }
             }
             "minecraft:trident" => {
+                if !self.may_ready_trident(&stack) {
+                    return UseRes::Fail;
+                }
                 self.start_using(hand, stack.item, 72000);
                 UseRes::Success { swing: false }
             }
@@ -1672,22 +1623,20 @@ impl crate::App {
                 UseRes::Success { swing: false }
             }
             "minecraft:goat_horn" => self.play_instrument(hand, &stack),
-            "minecraft:snowball"
-            | "minecraft:egg"
-            | "minecraft:blue_egg"
-            | "minecraft:brown_egg"
-            | "minecraft:ender_pearl"
-            | "minecraft:ender_eye"
-            | "minecraft:splash_potion"
-            | "minecraft:lingering_potion"
-            | "minecraft:experience_bottle"
-            | "minecraft:wind_charge"
-            | "minecraft:fishing_rod" => UseRes::Success { swing: true },
-            _ if self.data.items.get(stack.item as usize).is_some_and(|i| (2..=5).contains(&i.equip_slot)) => {
-                // Swappable equipment (armor): the server does the swap.
-                UseRes::Success { swing: true }
+            _ => {
+                let (blocks, kinetic) = (view.blocks_attacks(), view.kinetic());
+                if let Some(worn) = self.wear_held(hand, &stack, &name) {
+                    return worn;
+                }
+                if blocks || kinetic {
+                    if !blocks {
+                        self.play_spear_raised(&name);
+                    }
+                    self.start_using(hand, stack.item, 72000);
+                    return UseRes::Success { swing: false };
+                }
+                self.use_at_once(hand, &stack, &name)
             }
-            _ => UseRes::Pass,
         }
     }
 
@@ -1732,7 +1681,7 @@ impl crate::App {
         UseRes::Success { swing: false }
     }
 
-    /// Brush aim: blocks by their collision shape (border included) along the
+    /// Brush aim: blocks by their collision shape (raised lids and border included) along the
     /// gaze over the block reach, then the targetable entities cut off before the block.
     fn brush_hit(&self) -> Hit {
         let view =
@@ -1742,8 +1691,13 @@ impl crate::App {
         let v = rc_physics::ray::view_vector(self.pitch, self.yaw);
         let eye = self.player_eyes();
         let to = [0, 1, 2].map(|a| eye[a] + v[a] * range);
+        let lids = self.block_entities.raised_lids();
         let shape = |x: i32, y: i32, z: i32| {
-            crate::pick::plain(data.state(view.state(x, y, z)).map_or(&[][..], |i| data.shape(i.collision)))
+            let state = view.state(x, y, z);
+            crate::pick::plain(match rc_physics::lid::raised_at(lids, state, [x, y, z]) {
+                Some(lid) => std::slice::from_ref(&lid.shape),
+                None => data.state(state).map_or(&[][..], |i| data.shape(i.collision)),
+            })
         };
         let interaction = |x: i32, y: i32, z: i32| rc_physics::ray::interaction_shape(data, view.state(x, y, z));
         let local = self.entities.local;
@@ -1830,8 +1784,11 @@ impl crate::App {
             if aimed.feet.is_some_and(|feet| !self.weather.border.block_within(feet.map(|v| v.floor() as i32))) {
                 return;
             }
+            // Aimed at beyond the interaction range (a spear reaches further): the click goes to the
+            // item in hand.
             if let Hit::Entity { id, .. } = hit
                 && let Some(rel) = aimed.offset()
+                && self.within_entity_reach(id)
                 && let UseRes::Success { swing } = self.interact_entity(hand, id, rel)
             {
                 if swing {
@@ -1840,14 +1797,14 @@ impl crate::App {
                 return;
             }
             if let Hit::Block { pos, face, at, inside } = hit {
-                let before = self.hand_stack(hand).map_or(0, |s| s.count);
+                let before = self.hand_stack(hand).cloned();
                 match self.use_item_on(hand, pos, face, at, inside) {
                     UseRes::Success { swing } => {
                         if swing {
                             self.act_swing(hand, anim);
                         }
-                        let after = self.hand_stack(hand).map(|s| s.count);
-                        if (after.is_some_and(|c| c != before) || self.world_sounds.instabuild)
+                        if swing
+                            && hand_dips(before.as_ref(), self.hand_stack(hand), self.world_sounds.instabuild)
                             && let Some(h) = &mut self.camera.hand
                         {
                             h.bounce(hand);
@@ -2034,21 +1991,32 @@ impl crate::App {
         if let Some(u) = self.act.using.take()
             && self.hand_stack(u.hand).is_some_and(|s| s.item == u.item)
         {
+            if self.item_name(u.item) == "minecraft:trident" {
+                self.release_trident(u.hand, u.duration - u.remaining);
+            }
             self.spyglass_stop(u.item);
         }
     }
 
-    /// Use duration of a stack started by the server (entity flags).
-    fn use_duration(&self, stack: &ItemStack) -> i32 {
-        let view = ItemView::new(stack, &self.data, &self.act.ids);
-        if let Some(c) = view.consumable() {
-            return (c.seconds * 20.0) as i32;
-        }
+    /// Use duration of a stack started by the server (entity flags), in anyone's hand.
+    pub(crate) fn use_duration(&self, stack: &ItemStack) -> i32 {
+        // Without end: until released.
+        const HELD: i32 = 72000;
         match self.item_name(stack.item) {
+            "minecraft:bow" | "minecraft:crossbow" | "minecraft:trident" => HELD,
             "minecraft:spyglass" => 1200,
             "minecraft:brush" => BRUSH_TICKS,
             "minecraft:goat_horn" => self.instrument_of(stack).map_or(0, |i| (i.seconds * 20.0).floor() as i32),
-            _ => 72000,
+            "minecraft:ender_eye" => 0,
+            name if name.ends_with("bundle") => 200,
+            _ => {
+                let view = ItemView::new(stack, &self.data, &self.act.ids);
+                match view.consumable() {
+                    Some(c) => (c.seconds * 20.0) as i32,
+                    None if view.blocks_attacks() || view.kinetic() => HELD,
+                    None => 0,
+                }
+            }
         }
     }
 
@@ -2086,11 +2054,9 @@ impl crate::App {
         let view = ItemView::new(&stack, &self.data, &self.act.ids);
         if let Some(c) = view.consumable().map(|c| c.into_owned())
             && let Some(u) = &self.act.using
+            && crate::entity_fx::emits_crumbs(u.duration, u.remaining)
         {
-            let elapsed = u.duration - u.remaining;
-            if elapsed > (u.duration as f32 * 0.21875) as i32 && u.remaining % 4 == 0 {
-                self.consume_effects(&stack, &c, 5);
-            }
+            self.consume_effects(&stack, &c, 5);
         }
         if self.item_name(item) == "minecraft:brush"
             && let Some(remaining) = self.act.using.as_ref().map(|u| u.remaining)
@@ -2122,23 +2088,12 @@ impl crate::App {
 
     /// Particles of the item (`count`) and consumable sound (§ 5.2), local player.
     fn consume_effects(&mut self, stack: &ItemStack, c: &rc_data::Consumable, count: u32) {
-        let (yr, pr) = (self.yaw.to_radians(), self.pitch.to_radians());
-        // Rotation around X then Y, like the game's vectors.
-        let rot = |v: [f64; 3]| {
-            let (s, k) = (f64::from(-pr).sin(), f64::from(-pr).cos());
-            let v = [v[0], v[1] * k + v[2] * s, v[2] * k - v[1] * s];
-            let (s, k) = (f64::from(-yr).sin(), f64::from(-yr).cos());
-            [v[0] * k + v[2] * s, v[1], v[2] * k - v[0] * s]
-        };
         if c.particles {
-            let o = POptions { item: stack.item, ..Default::default() };
+            let o = self.item_shards(stack);
             let eye = [self.player.pos[0], self.player.pos[1] + self.player.eye_height(), self.player.pos[2]];
             for _ in 0..count {
-                let d = rot([(self.act.rand() - 0.5) * 0.1, self.act.rand() * 0.1 + 0.1, 0.0]);
-                let y = -self.act.rand() * 0.6 - 0.3;
-                let p = rot([(self.act.rand() - 0.5) * 0.3, y, 0.6]);
-                let pos = [p[0] + eye[0], p[1] + eye[1], p[2] + eye[2]];
-                self.particles.spawn(PKind::Item, &o, pos, [d[0], d[1] + 0.05, d[2]]);
+                let (p, v) = crate::entity_fx::crumb(|| self.act.rand(), self.pitch, self.yaw);
+                self.particles.spawn(PKind::Item, &o, [p[0] + eye[0], p[1] + eye[1], p[2] + eye[2]], v);
             }
         }
         let drink = c.animation == 2;
@@ -2215,202 +2170,9 @@ impl crate::App {
     }
 }
 
-/// Items that a flower pot accepts: name of the filled pot (azaleas: "bush").
-fn potted_name(item: &str) -> String {
-    match item {
-        "azalea" => "minecraft:potted_azalea_bush".to_owned(),
-        "flowering_azalea" => "minecraft:potted_flowering_azalea_bush".to_owned(),
-        _ => format!("minecraft:potted_{item}"),
-    }
-}
-
 impl crate::App {
-    fn block_exists(&self, name: &str) -> bool {
-        self.data.blocks.iter().any(|b| b.name == name)
-    }
-
     fn state_prop(&self, s: u32, key: &str) -> Option<String> {
         self.data.state_properties(s).find(|(k, _)| *k == key).map(|(_, v)| v.to_owned())
-    }
-
-    /// Predicted reaction of blocks whose response depends on the item or the state, like the
-    /// game's client: arm swing (or action without a swing); `None` lets the item act.
-    fn predict_block_use(
-        &mut self,
-        stack: Option<&ItemStack>,
-        pos: [i32; 3],
-        clicked: u32,
-        rel_y: f64,
-    ) -> Option<UseRes> {
-        let name = self.data.block_of(clicked)?.name.clone();
-        let n = name.trim_start_matches("minecraft:");
-        let item = stack.map(|s| self.item_name(s.item).to_owned()).unwrap_or_default();
-        let it = item.trim_start_matches("minecraft:");
-        let lit = self.state_prop(clicked, "lit").as_deref() == Some("true");
-        let int = |k: &str| self.state_prop(clicked, k).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
-        let can_eat = self.hud.food_level() < 20 || self.env.game_mode == 1 || self.act.invulnerable;
-        let igniter = it == "flint_and_steel" || it == "fire_charge";
-        let swing = Some(UseRes::Success { swing: true });
-        let quiet = Some(UseRes::Success { swing: false });
-        match n {
-            "tnt" if igniter => swing,
-            "cake" => {
-                // Candle placed (whole cake) or slice eaten.
-                if (it.ends_with("candle") && int("bites") == 0) || can_eat {
-                    swing
-                } else if stack.is_none() {
-                    quiet
-                } else {
-                    None
-                }
-            }
-            _ if n.ends_with("candle_cake") => {
-                if igniter {
-                    None
-                } else if (rel_y > 0.5 && stack.is_none() && lit) || can_eat {
-                    swing
-                } else {
-                    None
-                }
-            }
-            _ if n.ends_with("candle") => {
-                (stack.is_none() && self.env.game_mode != 2 && lit).then_some(UseRes::Success { swing: true })
-            }
-            "flower_pot" => {
-                if !it.is_empty() && self.block_exists(&potted_name(it)) {
-                    swing
-                } else {
-                    quiet
-                }
-            }
-            _ if n.starts_with("potted_") => {
-                if !it.is_empty() && self.block_exists(&potted_name(it)) {
-                    quiet
-                } else {
-                    swing
-                }
-            }
-            // Compostable below level 8: success on both sides (even at level 7, without effect);
-            // at level 8, bare-handed harvest.
-            "composter" => {
-                let compostable = stack.is_some_and(|s| ItemView::new(s, &self.data, &self.act.ids).compostable());
-                (int("level") == 8 || compostable).then_some(UseRes::Success { swing: true })
-            }
-            "cauldron" | "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => {
-                let level = int("level");
-                let full = n == "lava_cauldron" || level == 3;
-                let view = stack.map(|s| ItemView::new(s, &self.data, &self.act.ids));
-                let water_potion = view.as_ref().and_then(ItemView::potion_id).is_some_and(|p| {
-                    self.data
-                        .registry("minecraft:potion")
-                        .and_then(|r| r.entries.get(usize::try_from(p).ok()?))
-                        .is_some_and(|e| e == "minecraft:water")
-                });
-                // Lava or powder snow bucket under water: consumed without an arm swing.
-                let under_water = || {
-                    let up = self.act_state([pos[0], pos[1] + 1, pos[2]]);
-                    self.data.state(up).is_some_and(|i| {
-                        self.data.fluids.get(usize::from(i.fluid)).is_some_and(|f| f.ends_with("water"))
-                    })
-                };
-                match it {
-                    "water_bucket" => swing,
-                    "lava_bucket" | "powder_snow_bucket" => {
-                        if under_water() {
-                            quiet
-                        } else {
-                            swing
-                        }
-                    }
-                    "bucket" => (n != "cauldron" && full).then_some(UseRes::Success { swing: true }),
-                    "glass_bottle" => (n == "water_cauldron").then_some(UseRes::Success { swing: true }),
-                    // Only a water bottle acts; any other potion goes to use (drinking).
-                    "potion" => ((n == "cauldron" || (n == "water_cauldron" && level < 3)) && water_potion)
-                        .then_some(UseRes::Success { swing: true }),
-                    _ if n == "water_cauldron"
-                        && view.as_ref().is_some_and(|v| {
-                            (v.dyed() && is_dye_washable(it))
-                                || (it.ends_with("_banner") && v.banner_has_layers())
-                                || (it.ends_with("_shulker_box") && it != "shulker_box")
-                        }) =>
-                    {
-                        swing
-                    }
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
-    /// Predicted tool on a block: axe (stripping, scraping, unwaxing), hoe
-    /// (tilling), shovel (path), honeycomb (wax), bone meal; sound and particles played
-    /// for the player (the server sends them to the others only), arm swing.
-    fn predict_tool_use(&mut self, stack: &ItemStack, pos: [i32; 3], face: u8, clicked: u32) -> Option<UseRes> {
-        let item = self.item_name(stack.item).to_owned();
-        let it = item.trim_start_matches("minecraft:");
-        let name = self.data.block_of(clicked)?.name.clone();
-        let n = name.trim_start_matches("minecraft:");
-        let above_air = self.is_air(self.act_state([pos[0], pos[1] + 1, pos[2]]));
-        let not_down = face != 0;
-        let (sound, fx) = if it.ends_with("_axe") || it.ends_with("_hoe") || it.ends_with("_shovel") {
-            // Shield in the off hand without sneaking: the intent is to parry.
-            let shield =
-                self.inventory.offhand().is_some_and(|o| ItemView::new(o, &self.data, &self.act.ids).blocks_attacks());
-            if shield && !self.sneak_key() {
-                return None;
-            }
-            if it.ends_with("_axe") {
-                if !n.starts_with("stripped_")
-                    && rc_data::ids::with_key(&["minecraft:stripped_", n], |k| self.block_exists(k))
-                {
-                    ("minecraft:item.axe.strip", 0)
-                } else if (n.starts_with("exposed_") || n.starts_with("weathered_") || n.starts_with("oxidized_"))
-                    && rc_data::ids::with_key(&["minecraft:waxed_", n], |k| self.block_exists(k))
-                {
-                    ("minecraft:item.axe.scrape", 3005)
-                } else if n.starts_with("waxed_") {
-                    ("minecraft:item.axe.wax_off", 3004)
-                } else {
-                    return None;
-                }
-            } else if it.ends_with("_hoe") {
-                let tills =
-                    (not_down && above_air && matches!(n, "grass_block" | "dirt_path" | "dirt" | "coarse_dirt"))
-                        || n == "rooted_dirt";
-                if !tills {
-                    return None;
-                }
-                ("minecraft:item.hoe.till", 0)
-            } else {
-                let path = not_down
-                    && above_air
-                    && matches!(n, "grass_block" | "dirt" | "podzol" | "coarse_dirt" | "mycelium" | "rooted_dirt");
-                if !path {
-                    return None;
-                }
-                ("minecraft:item.shovel.flatten", 0)
-            }
-        } else if it == "honeycomb" {
-            if n.starts_with("waxed_") || !rc_data::ids::with_key(&["minecraft:waxed_", n], |k| self.block_exists(k)) {
-                return None;
-            }
-            ("minecraft:item.honeycomb.wax_on", 3003)
-        } else if it == "bone_meal" {
-            let face = usize::from(face.min(5));
-            return crate::bone_meal_use::predicts_success(&ClientWorld(self), pos, face)
-                .then_some(UseRes::Success { swing: true });
-        } else {
-            return None;
-        };
-        if let Some(a) = self.audio.get() {
-            let c = pos.map(|v| f64::from(v) + 0.5);
-            a.play(sound, rc_audio::Category::Block, Some(c), 1.0, 1.0, None);
-        }
-        if fx != 0 {
-            self.fx_level_event(fx, pos, 0);
-        }
-        Some(UseRes::Success { swing: true })
     }
 }
 
@@ -2440,9 +2202,15 @@ impl rc_sim::placement_prediction::ClientWorld for ClientWorld<'_> {
     fn obstructed(&self, state: u32, p: [i32; 3]) -> bool {
         self.0.collides_with(p, state) || self.0.entity_blocks(p, state)
     }
+    fn lid_progress(&self, p: [i32; 3]) -> Option<f32> {
+        self.0.block_entities.lid_progress(p)
+    }
     fn creaking_active(&self) -> bool {
         let day_time = self.0.env.env.clocks.total_of("minecraft:overworld");
         self.0.dimension == "minecraft:overworld" && rc_sim::placement_prediction::creaking_active_at(day_time)
+    }
+    fn frame_signal(&self, p: [i32; 3], face: u8) -> Option<i32> {
+        click_blocks::frame_signal(self.0.entities.map.values().map(|e| (e, self.0.entity_box(e))), p, face)
     }
 }
 
@@ -2490,19 +2258,6 @@ impl crate::bone_meal_use::World for ClientWorld<'_> {
     fn in_height(&self, y: i32) -> bool {
         (self.0.world.min_y..self.0.world.min_y + self.0.world.height).contains(&y)
     }
-}
-
-/// Items whose dye washes off in a water cauldron (tag `cauldron_can_remove_dye`).
-fn is_dye_washable(it: &str) -> bool {
-    matches!(
-        it,
-        "leather_helmet"
-            | "leather_chestplate"
-            | "leather_leggings"
-            | "leather_boots"
-            | "leather_horse_armor"
-            | "wolf_armor"
-    )
 }
 
 #[cfg(test)]
@@ -2563,8 +2318,7 @@ mod game_master_tests {
     }
 
     /// Comparator clicked by hand: its click (volume 0.3) is the client's own, pitch 0.55 when it
-    /// switches to subtraction, 0.5 back to comparison. In adventure mode the comparator, the
-    /// repeater and the daylight detector let the item act; a lever still reacts.
+    /// switches to subtraction, 0.5 back to comparison.
     #[test]
     fn comparator_click_is_heard_by_its_own_player() {
         let Some(d) = rc_testdata::version_data() else { return };
@@ -2574,49 +2328,8 @@ mod game_master_tests {
             |pitch| Some(HandFeedback::Sound { name: "minecraft:block.comparator.click".into(), volume: 0.3, pitch });
         assert_eq!(hand_feedback(&d, [0, 64, 0], comparator("compare"), no_draw), click(0.55));
         assert_eq!(hand_feedback(&d, [0, 64, 0], comparator("subtract"), no_draw), click(0.5));
-        for block in ["minecraft:comparator", "minecraft:repeater", "minecraft:daylight_detector"] {
-            assert!(reacts_to_hand_with(block, true), "{block}");
-            assert!(!reacts_to_hand_with(block, false), "{block} in adventure mode");
-        }
-        assert!(reacts_to_hand_with("minecraft:lever", false));
     }
 
-    /// Either hand on a redstone ore: dust, and the use consumed unless a block goes against it;
-    /// a glass bottle on a hive (or nest) full of honey fills; anything else lets the item act.
-    #[test]
-    fn redstone_ore_and_full_hive_answer_either_hand() {
-        let no_honey = || -> i32 { panic!("honey level read outside a hive") };
-        let no_fit = || -> bool { panic!("placement read outside a redstone ore") };
-        let ore = |fits: bool| any_hand_use("minecraft:deepslate_redstone_ore", "minecraft:stone", no_honey, || fits);
-        assert_eq!(ore(false), Some(AnyHandUse::RedstoneOre { consumed: true }));
-        assert_eq!(ore(true), Some(AnyHandUse::RedstoneOre { consumed: false }));
-        let bare_hand = any_hand_use("minecraft:redstone_ore", "", no_honey, || false);
-        assert_eq!(bare_hand, Some(AnyHandUse::RedstoneOre { consumed: true }));
-        let bottle = "minecraft:glass_bottle";
-        assert_eq!(any_hand_use("minecraft:bee_nest", bottle, || 5, no_fit), Some(AnyHandUse::HoneyBottle));
-        assert_eq!(any_hand_use("minecraft:beehive", bottle, || 4, no_fit), None);
-        assert_eq!(any_hand_use("minecraft:beehive", "minecraft:shears", no_honey, no_fit), None);
-        // Any other block: neither the honey level nor the placement is read.
-        assert_eq!(any_hand_use("minecraft:chest", bottle, no_honey, no_fit), None);
-    }
-
-    /// Block item against the clicked face of a redstone ore, on real data: redstone places the
-    /// wire (fits beside air), stone does not replace stone, short grass does not replace
-    /// itself but stone replaces it, and an item that places no block never fits.
-    #[test]
-    fn block_item_fits_beside_follows_the_replacement_rule() {
-        let Some(d) = rc_testdata::version_data() else { return };
-        let state = |name: &str| crate::block_anim::tests::state_of(&d, name, &[]);
-        let (air, stone, grass) = (state("minecraft:air"), state("minecraft:stone"), state("minecraft:short_grass"));
-        assert!(block_item_fits_beside(&d, "minecraft:redstone", air), "redstone wire beside air");
-        assert!(!block_item_fits_beside(&d, "minecraft:stone", stone), "stone beside stone");
-        assert!(!block_item_fits_beside(&d, "minecraft:short_grass", grass), "short grass beside itself");
-        assert!(block_item_fits_beside(&d, "minecraft:stone", grass), "stone replaces short grass");
-        assert!(!block_item_fits_beside(&d, "minecraft:diamond", air), "not a block item");
-    }
-
-    /// Attack and step reactions of the game's client: only the redstone ore reacts, and a
-    /// survival mining start attacks the block on its first hit unless progress was carried over.
     #[test]
     fn redstone_ore_reacts_to_attack_and_steps() {
         assert!(is_redstone_ore("minecraft:redstone_ore"));

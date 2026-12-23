@@ -1,0 +1,15 @@
+{DataVersion: 3463, Position: [I; 0, 0], Entities: [
+
+ {id: "minecraft:zombie", ActiveEffects: [I; 1, 2], Attributes: [I; 1]},
+ {id: "minecraft:zombie", ActiveEffects: [B;], Attributes: [L;]},
+ {id: "minecraft:zombie", ActiveEffects: {Id: 1}, Attributes: {Name: "horse.jump_strength"}},
+ {id: "minecraft:area_effect_cloud", Effects: [B; 1b], effects: "x"},
+ {id: "minecraft:arrow", CustomPotionEffects: [L; 1L]},
+ {id: "minecraft:wolf", Health: 3, Attributes: [I; 20]},
+ {id: "minecraft:wolf", Health: 3, Attributes: {Name: "generic.max_health", Base: 20.0d}},
+ {id: "minecraft:donkey", Items: [I;]},
+ {id: "minecraft:donkey", Items: [I; 1]},
+ {id: "minecraft:donkey", Items: [{Slot: 4294967298L}, {Slot: -2147483648}, {Slot: 2.9f}, {Slot: -0.5d}, {Slot: [B; 1b]}, {}]},
+ {id: "minecraft:horse", ArmorItem: {id: "scute"}, ArmorItems: [B; 1b, 2b, 3b], ArmorDropChances: [I; 1, 2, 3, 4]},
+ {id: "minecraft:horse", ArmorItem: {id: "scute"}, ArmorItems: [I;], ArmorDropChances: [L; 1L]}
+]}

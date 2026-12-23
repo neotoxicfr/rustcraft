@@ -1,0 +1,69 @@
+{
+    DataVersion: 3337,
+    sections: [{Y: 0b, block_states: {palette: [{Name: "minecraft:suspicious_sand"}]}}],
+    block_entities: [
+        {
+            id: "minecraft:suspicious_sand",
+            loot_table: "minecraft:archaeology/desert_well",
+            loot_table_seed: 5L,
+            item: {id: "minecraft:pottery_shard_archer", Count: 1b}
+        },
+        {id: "suspicious_sand", LootTable: "a", LootTableSeed: 1L},
+        {id: "minecraft:suspicious_sand", loot_table: "b", LootTable: "a", item: 5},
+        {
+            id: "minecraft:brushable_block",
+            loot_table: "b",
+            item: {id: "minecraft:pottery_shard_archer", Count: 1b}
+        },
+        {id: "minecraft:calibrated_sculk_sensor", loot_table: "b"},
+        {
+            id: "minecraft:decorated_pot",
+            shards: [
+                "minecraft:pottery_shard_archer",
+                "pottery_shard_prize",
+                "minecraft:pottery_shard_arms_up",
+                "minecraft:pottery_shard_skull"
+            ],
+            item: {id: "minecraft:pottery_shard_archer", Count: 1b}
+        },
+        {
+            id: "minecraft:decorated_pot",
+            shards: [
+                "minecraft:brick",
+                "brick",
+                "minecraft:howl_pottery_shard",
+                "minecraft:pottery_shard_howl"
+            ],
+            sherds: ["x"]
+        },
+        {id: "minecraft:decorated_pot"},
+        {id: "minecraft:decorated_pot", shards: ["minecraft:pottery_shard_archer", 5]},
+        {id: "minecraft:decorated_pot", shards: 5},
+        {id: "minecraft:decorated_pot", shards: []},
+        {
+            id: "minecraft:chest",
+            Items: [
+                {
+                    id: "minecraft:decorated_pot",
+                    Count: 1b,
+                    Slot: 0b,
+                    tag: {
+                        BlockEntityTag: {shards: ["minecraft:pottery_shard_prize", "brick", "brick", "brick"]}
+                    }
+                },
+                {
+                    id: "minecraft:suspicious_sand",
+                    Count: 1b,
+                    Slot: 1b,
+                    tag: {BlockEntityTag: {loot_table: "a"}}
+                },
+                {
+                    id: "minecraft:suspicious_sand",
+                    Count: 1b,
+                    Slot: 2b,
+                    tag: {BlockEntityTag: {id: "suspicious_sand", loot_table: "a"}}
+                }
+            ]
+        }
+    ]
+}

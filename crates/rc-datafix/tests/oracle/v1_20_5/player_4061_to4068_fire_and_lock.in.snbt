@@ -1,0 +1,14 @@
+{
+DataVersion: 4061,
+Inventory: [
+  {Slot: 0b, id: "stick", count: 1, components: {"minecraft:fire_resistant": {}}},
+  {Slot: 1b, id: "stick", count: 1, components: {"minecraft:fire_resistant": 5, "minecraft:damage_resistant": {types: "#a:b"}}},
+  {Slot: 2b, id: "stick", count: 1, components: {"minecraft:damage_resistant": {types: "#a:b"}, fire_resistant: {}}},
+  {Slot: 3b, id: "stick", count: 1, components: {"minecraft:lock": "my \"key\" \\ 1"}},
+  {Slot: 4b, id: "stick", count: 1, components: {"minecraft:lock": ""}},
+  {Slot: 5b, id: "stick", count: 1, components: {"minecraft:lock": 5}},
+  {Slot: 6b, id: "stick", count: 1, components: {"minecraft:lock": {items: "a:b"}}},
+  {Slot: 7b, id: "stick", count: 1, components: {"minecraft:lock": "line\nbreak é {\"text\":1} 'q'"}},
+  {Slot: 8b, id: "stick", count: 1, components: {"minecraft:container": [{slot: 0, item: {id: "stick", count: 1, components: {"minecraft:lock": "inner", "minecraft:fire_resistant": {}}}}], "minecraft:lock": "outer"}}
+]
+}

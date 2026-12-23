@@ -1,0 +1,71 @@
+{
+    ShoulderEntityLeft: {
+        equipment: {mainhand: {count: 1, id: "minecraft:red_dye"}},
+        id: "minecraft:parrot",
+        HandItems: [{id: "minecraft:rose_red", Count: 1b}, {}]
+    },
+    RootVehicle: {
+        Entity: {
+            Passengers: [
+                {
+                    CatType: 1,
+                    Owner: [I; 257818624, 0, 0, 1],
+                    variant: "minecraft:black",
+                    id: "minecraft:cat"
+                }
+            ],
+            Items: [{count: 1, id: "minecraft:red_dye"}],
+            id: "minecraft:chest_minecart"
+        },
+        Attach: [I; 1, 2, 3, 4]
+    },
+    recipeBook: {recipes: ["minecraft:rose_red", "minecraft:sign"], toBeDisplayed: ["minecraft:stone_slab"]},
+    ender_pearls: [
+        {
+            Passengers: [
+                {
+                    CatType: 1,
+                    Owner: [I; 257818624, 0, 0, 1],
+                    variant: "minecraft:black",
+                    id: "minecraft:cat"
+                }
+            ],
+            id: "minecraft:ender_pearl"
+        }
+    ],
+    EnderItems: [{count: 2, Slot: 0b, id: "minecraft:oak_sign"}],
+    equipment: {},
+    DataVersion: 1519,
+    Dimension: "minecraft:overworld",
+    Inventory: [
+        {count: 1, Slot: 0b, id: "minecraft:red_dye"},
+        {
+            count: 1,
+            Slot: 26b,
+            components: {
+                "minecraft:entity_data": {
+                    Xp: 0,
+                    VillagerData: {profession: "minecraft:cleric", level: 1, type: "minecraft:plains"},
+                    id: "minecraft:villager",
+                    VillagerDataFinalized: 1b,
+                    Inventory: [{count: 1, id: "minecraft:red_dye"}]
+                },
+                "minecraft:lore": [{text: "one"}, {text: "two"}],
+                "minecraft:container_loot": {seed: 5L, loot_table: "minecraft:chests/village/village_weaponsmith"},
+                "minecraft:container": [{item: {count: 1, id: "minecraft:red_dye"}, slot: 0}],
+                "minecraft:can_place_on": [{blocks: "minecraft:oak_wall_sign"}],
+                "minecraft:custom_name": {text: "n"},
+                "minecraft:can_break": [{blocks: "minecraft:oak_sign"}, {blocks: "minecraft:smooth_stone_slab"}],
+                "minecraft:custom_data": {
+                    ChargedProjectiles: [{count: 1, id: "minecraft:red_dye"}],
+                    Items: [{count: 2, id: "minecraft:oak_sign"}],
+                    pages: ["{\"text\":\"p\"}"],
+                    filtered_pages: {0: "{\"text\":\"f\"}"}
+                },
+                "minecraft:block_entity_data": {CustomName: {text: "in"}, id: "minecraft:chest"}
+            },
+            id: "minecraft:chest"
+        }
+    ],
+    ShoulderEntityRight: {CatType: 1, Owner: [I; 257818624, 0, 0, 1], variant: "minecraft:black", id: "minecraft:cat"}
+}

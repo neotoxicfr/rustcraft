@@ -1,0 +1,70 @@
+{
+    Level: {
+        Status: "carved",
+        zPos: 0,
+        xPos: 0,
+        Entities: [
+            {id: "minecraft:wolf", CollarColor: 1b},
+            {id: "minecraft:wolf", CollarColor: 15b},
+            {id: "minecraft:wolf", CollarColor: -29b},
+            {id: "minecraft:wolf"},
+            {Facing: 3b, id: "minecraft:item_frame"},
+            {Facing: 4b, id: "minecraft:item_frame"},
+            {Facing: 2b, id: "minecraft:item_frame"},
+            {Facing: 5b, id: "minecraft:item_frame"},
+            {Facing: 2b, id: "minecraft:item_frame"},
+            {Facing: 4b, id: "minecraft:item_frame"},
+            {Facing: 3b, id: "minecraft:item_frame"},
+            {Motive: "minecraft:donkey_kong", id: "minecraft:painting"},
+            {Motive: "minecraft:kebab", id: "minecraft:painting"},
+            {Motive: "minecraft:burning_skull", id: "minecraft:painting"},
+            {Motive: "minecraft:skull_and_roses", id: "minecraft:painting"},
+            {Motive: "minecraft:burningskull", id: "minecraft:painting"},
+            {Motive: 5, id: "minecraft:painting"},
+            {id: "minecraft:painting"},
+            {Motive: "my art", id: "minecraft:painting"},
+            {Color: 16b, id: "minecraft:shulker"},
+            {Color: 0b, id: "minecraft:shulker"},
+            {Color: 16b, id: "minecraft:shulker"},
+            {id: "minecraft:shulker"},
+            {CustomName: "{\"text\":\"Bob \\\"B\\\" \\\\ é\\n\"}", id: "minecraft:zombie"},
+            {id: "minecraft:zombie"},
+            {CustomName: 5, id: "minecraft:zombie"},
+            {CustomName: "{\"text\":\"@\"}", id: "minecraft:command_block_minecart"},
+            {id: "minecraft:command_block_minecart"},
+            {CustomName: 5, id: "minecraft:command_block_minecart"},
+            {id: "minecraft:command_block_minecart"},
+            {
+                id: "minecraft:villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buyB: {id: "minecraft:pumpkin", Count: 1b},
+                            buy: {id: "minecraft:pumpkin", Count: 8b},
+                            sell: {id: "minecraft:pumpkin", Count: 1b}
+                        },
+                        {buy: {id: "minecraft:jack_o_lantern", Count: 1b}},
+                        {}
+                    ]
+                }
+            },
+            {
+                id: "minecraft:villager",
+                Offers: {Recipes: [{buy: {id: "minecraft:pumpkin", Count: 1b}, sell: 5}]}
+            },
+            {id: "minecraft:end_crystal"},
+            {id: "minecraft:snow_golem"},
+            {id: "minecraft:evoker"},
+            {id: "minecraft:evoker_fangs"},
+            {id: "minecraft:illusioner"},
+            {id: "minecraft:vindicator"},
+            {id: "minecraft:iron_golem"},
+            {id: "minecraft:experience_orb"},
+            {id: "minecraft:experience_bottle"},
+            {id: "minecraft:eye_of_ender"},
+            {id: "minecraft:firework_rocket"}
+        ],
+        hasLegacyStructureData: 1b
+    },
+    DataVersion: 1343
+}

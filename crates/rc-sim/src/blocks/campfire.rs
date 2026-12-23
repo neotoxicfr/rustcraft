@@ -16,6 +16,7 @@ use super::use_block::ItemOn;
 use super::{Kind, P};
 use crate::blocks::rules::*;
 use crate::containers::{read_items, write_items};
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::recipes::CookKind;
@@ -46,9 +47,11 @@ impl Server {
             && let Some(h) = &held
             && self.life.recipes.cooking(&self.life.items, CookKind::Campfire, h).is_some()
         {
-            if self.campfire_place_food(p, s, slot) {
+            let placed = self.campfire_place_food(p, s, slot);
+            if placed {
                 self.award_stat("minecraft:custom", "minecraft:interact_with_campfire", 1);
             }
+            self.mobs.interaction_swing = if placed { InteractSwing::ServerOnly } else { InteractSwing::None };
             return ItemOn::Done;
         }
         let douses = held.as_ref().is_some_and(|h| self.life.items.has_tag("minecraft:douses_campfires", &h.id));

@@ -1,0 +1,145 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 4314,
+    Entities: [
+        {
+            Particle: {block_state: {Name: "minecraft:chain"}, type: "minecraft:block"},
+            custom_particle: {type: "minecraft:block", block_state: {id: "minecraft:iron_chain"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            inBlockState: {id: "minecraft:iron_chain"},
+            weapon: {id: "minecraft:iron_chain"},
+            item: {id: "minecraft:iron_chain"},
+            id: "minecraft:arrow"
+        },
+        {
+            inBlockState: {id: "minecraft:iron_chain"},
+            weapon: {id: "minecraft:iron_chain"},
+            item: {id: "minecraft:iron_chain"},
+            id: "minecraft:spectral_arrow"
+        },
+        {
+            inBlockState: {id: "minecraft:iron_chain"},
+            weapon: {id: "minecraft:chain"},
+            item: {id: "minecraft:iron_chain"},
+            id: "minecraft:trident"
+        },
+        {DisplayState: {id: "minecraft:iron_chain"}, id: "minecraft:minecart"},
+        {DisplayState: {id: "minecraft:iron_chain"}, id: "minecraft:furnace_minecart"},
+        {DisplayState: {id: "minecraft:iron_chain"}, id: "minecraft:tnt_minecart"},
+        {
+            DisplayState: {id: "minecraft:iron_chain"},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:chest_minecart"
+        },
+        {
+            DisplayState: {id: "minecraft:iron_chain"},
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            id: "minecraft:hopper_minecart"
+        },
+        {
+            DisplayState: {id: "minecraft:iron_chain"},
+            id: "minecraft:command_block_minecart",
+            LastOutput: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""}
+        },
+        {
+            DisplayState: {id: "minecraft:iron_chain"},
+            SpawnData: {entity: {id: "minecraft:villager", VillagerDataFinalized: 1b}},
+            id: "minecraft:spawner_minecart",
+            SpawnPotentials: [{data: {entity: {id: "minecraft:villager", VillagerDataFinalized: 1b}}, weight: 1}]
+        },
+        {
+            Items: [{count: 1, id: "minecraft:iron_chain"}],
+            SaddleItem: {id: "minecraft:chain"},
+            id: "minecraft:donkey"
+        },
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:mule"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:llama"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:trader_llama"},
+        {id: "minecraft:enderman", carriedBlockState: {id: "minecraft:iron_chain"}},
+        {
+            BlockState: {id: "minecraft:iron_chain"},
+            id: "minecraft:falling_block",
+            TileEntityData: {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:chest"}
+        },
+        {FireworksItem: {id: "minecraft:iron_chain"}, id: "minecraft:firework_rocket"},
+        {Item: {id: "minecraft:iron_chain"}, id: "minecraft:item"},
+        {Item: {id: "minecraft:iron_chain"}, id: "minecraft:item_frame"},
+        {Item: {id: "minecraft:iron_chain"}, id: "minecraft:glow_item_frame"},
+        {Item: {id: "minecraft:iron_chain"}, id: "minecraft:splash_potion"},
+        {Item: {id: "minecraft:iron_chain"}, id: "minecraft:lingering_potion"},
+        {
+            id: "minecraft:villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {id: "minecraft:iron_chain"},
+                        uses: 1,
+                        buy: {id: "minecraft:iron_chain"},
+                        sell: {id: "minecraft:iron_chain"}
+                    }
+                ]
+            },
+            VillagerDataFinalized: 1b,
+            Inventory: [{count: 1, id: "minecraft:iron_chain"}]
+        },
+        {
+            id: "minecraft:zombie_villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {id: "minecraft:iron_chain"},
+                        buy: {id: "minecraft:iron_chain"},
+                        sell: {id: "minecraft:iron_chain"}
+                    }
+                ]
+            },
+            VillagerDataFinalized: 1b,
+            Inventory: ["minecraft:chain"]
+        },
+        {
+            id: "minecraft:wandering_trader",
+            Offers: {Recipes: [{buy: {id: "minecraft:iron_chain"}, sell: {id: "minecraft:iron_chain"}}]},
+            Inventory: [{count: 1, id: "minecraft:iron_chain"}]
+        },
+        {id: "minecraft:pillager", Inventory: [{count: 1, id: "minecraft:iron_chain"}]},
+        {id: "minecraft:piglin", Inventory: [{count: 1, id: "minecraft:iron_chain"}]},
+        {
+            listener: {event: {game_event: "minecraft:step"}},
+            id: "minecraft:allay",
+            Inventory: [{count: 1, id: "minecraft:iron_chain"}]
+        },
+        {listener: {event: {game_event: "minecraft:step"}}, id: "minecraft:warden"},
+        {item: {id: "minecraft:iron_chain"}, id: "minecraft:item_display"},
+        {block_state: {id: "minecraft:iron_chain"}, id: "minecraft:block_display"},
+        {
+            id: "minecraft:text_display",
+            text: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""}
+        },
+        {block_state: {id: "minecraft:iron_chain"}, id: "minecraft:tnt"},
+        {item: {id: "minecraft:iron_chain"}, id: "minecraft:ominous_item_spawner"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:oak_chest_boat"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:spruce_chest_boat"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:birch_chest_boat"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:jungle_chest_boat"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:acacia_chest_boat"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:cherry_chest_boat"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:dark_oak_chest_boat"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:mangrove_chest_boat"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:pale_oak_chest_boat"},
+        {Items: [{count: 1, id: "minecraft:iron_chain"}], id: "minecraft:bamboo_chest_raft"},
+        {
+            equipment: {saddle: {id: "minecraft:iron_chain"}, body: {id: "minecraft:iron_chain"}},
+            id: "minecraft:horse",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+            Passengers: [
+                {
+                    Passengers: [{id: "minecraft:villager", VillagerDataFinalized: 1b}],
+                    equipment: {mainhand: {count: 1, id: "minecraft:iron_chain"}},
+                    id: "minecraft:skeleton"
+                }
+            ]
+        }
+    ]
+}

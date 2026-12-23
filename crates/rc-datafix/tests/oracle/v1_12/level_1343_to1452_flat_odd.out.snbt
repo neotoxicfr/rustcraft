@@ -1,0 +1,5 @@
+{
+    generatorOptions: "0*minecraft:stone,0*minecraft:granite,2*minecraft:granite,3*minecraft:granite,minecraft:oak_planks,minecraft:air,minecraft:air,2*minecraft:air,minecraft:air,minecraft:air,minecraft:air,0*minecraft:stone,%%FILTER_ME%%,0*minecraft:stone,-2*minecraft:stone;",
+    generatorName: "flat",
+    DataVersion: 1343
+}

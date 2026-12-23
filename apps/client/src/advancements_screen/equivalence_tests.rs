@@ -56,7 +56,7 @@ fn root(id: &str, background: &str) -> Added {
 /// links the game's layout never makes (child left of its parent, in the same column, far away):
 /// every shape of link, node frames of the three kinds, hidden nodes earned or not, partial
 /// progress.
-fn frozen_tree() -> UpdateAdvancements {
+pub(crate) fn frozen_tree() -> UpdateAdvancements {
     frozen_tree_with_third_background(MISSING)
 }
 
@@ -299,8 +299,8 @@ fn link_rectangles_stay_in_the_tested_box() {
 /// path to the byte over 150 frames: scrolling in every direction, tab changes, hovering of
 /// nodes and tabs, a later packet (frame 50), another language (frame 80), other fonts (frame
 /// 110). The interface holds the item models of the game: the layers carry the icons of the
-/// nodes and of the tabs, those of the compasses and clocks changing with the frame. Without an
-/// installed game or a GPU: skipped (`RUSTCRAFT_OPT_REQUIRE=1`: failure).
+/// nodes and of the tabs. Nobody holds them: the needle of the compasses stays where it is while the
+/// player turns. Without an installed game or a GPU: skipped (`RUSTCRAFT_OPT_REQUIRE=1`: failure).
 #[test]
 fn kept_screen_state_draws_the_old_layers() {
     let Some(mut game) = GameItems::load() else { return };
@@ -317,7 +317,7 @@ fn kept_screen_state_draws_the_old_layers() {
     let g = &mut gui;
     let base = e.assets.read("assets/minecraft/lang/en_us.json").unwrap_or_default();
     let (mut differing_frames, mut previous) = (0, Vec::new());
-    // Renders of the compass icons met on the kept path (one per direction of the needle).
+    // Renders of the compass icons met on the kept path (one per direction of the needle and per tab).
     let mut compass_renders = hashbrown::HashSet::new();
     for frame in 0..150u32 {
         game.at_frame(frame);
@@ -370,7 +370,7 @@ fn kept_screen_state_draws_the_old_layers() {
         compass_renders.extend(compasses.filter_map(|n| n.cache.as_ref()).filter(|c| !c.layers.is_empty()).map(|c| c.key));
     }
     assert!(differing_frames > 100, "the scene barely moves: {differing_frames} frames differ from the previous one");
-    assert!(compass_renders.len() > 8, "icons that follow the player barely change: {} compass renders", compass_renders.len());
+    assert_eq!(compass_renders.len(), 1, "the needles of the icons follow the player");
     let (old, kept) = (&paths[0].screen, &paths[1].screen);
     for (name, screen) in [("old", old), ("kept", kept)] {
         let with_icon = |t: &Tab| t.nodes.iter().filter(|n| n.cache.as_ref().is_some_and(|c| !c.layers.is_empty())).count();

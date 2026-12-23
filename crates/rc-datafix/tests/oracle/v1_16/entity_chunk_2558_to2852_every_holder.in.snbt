@@ -1,0 +1,5 @@
+{
+    DataVersion: 2558,
+    Position: [I; 0, 0],
+    Entities: [{id: "minecraft:item_frame", Item: {id: "minecraft:grass_path", Count: 1b}}]
+}
