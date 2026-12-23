@@ -7,11 +7,41 @@ use rc_proto_v777::item::ItemStack;
 /// Ticks a trident is held at least before its release does something.
 const READY_TICKS: i32 = 10;
 
-impl crate::App {
+/// What decides whether a trident is drawn, then whether its release carries the player.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TridentUse {
+    /// Push of the release, 0 for a trident that flies off.
+    pub strength: f32,
+    /// The next point of damage breaks it.
+    pub about_to_break: bool,
+    /// The player is in water or under the rain.
+    pub wet: bool,
+}
+
+impl TridentUse {
     /// The trident may be drawn: not about to break, and in water or rain for riptide.
+    pub(crate) fn may_ready(self) -> bool {
+        !self.about_to_break && (self.strength <= 0.0 || self.wet)
+    }
+
+    /// Push given to the player by a release after `held` ticks; `None` when it stays where it is.
+    pub(crate) fn push(self, held: i32, riding: bool) -> Option<f32> {
+        (held >= READY_TICKS && !self.about_to_break && self.strength > 0.0 && self.wet && !riding)
+            .then_some(self.strength)
+    }
+}
+
+impl crate::App {
+    fn trident_use(&self, trident: &ItemStack) -> TridentUse {
+        TridentUse {
+            strength: self.spin_strength(trident),
+            about_to_break: self.held_facts(Some(trident)).about_to_break(),
+            wet: self.in_water_or_rain(),
+        }
+    }
+
     pub(super) fn may_ready_trident(&self, trident: &ItemStack) -> bool {
-        !self.held_facts(Some(trident)).about_to_break()
-            && (self.spin_strength(trident) <= 0.0 || self.in_water_or_rain())
+        self.trident_use(trident).may_ready()
     }
 
     fn spin_strength(&self, trident: &ItemStack) -> f32 {
@@ -23,12 +53,8 @@ impl crate::App {
     /// Release of the trident in `hand` after `held` ticks: riptide throws the player along its
     /// gaze, off the ground first. The sound and the pose come from the server.
     pub(super) fn release_trident(&mut self, hand: usize, held: i32) {
-        let Some(trident) = self.hand_stack(hand).cloned() else { return };
-        let strength = self.spin_strength(&trident);
-        let ready = held >= READY_TICKS && !self.held_facts(Some(&trident)).about_to_break();
-        if !ready || strength <= 0.0 || !self.in_water_or_rain() || !self.moves_freely() {
-            return;
-        }
+        let Some(trident) = self.hand_stack(hand) else { return };
+        let Some(strength) = self.trident_use(trident).push(held, !self.moves_freely()) else { return };
         (self.player.yaw, self.player.pitch) = (self.yaw, self.pitch);
         let shift = self.sneak_key();
         let colliders = crate::entity_motion::colliders(&self.entities, None, Some(self.player.pos[1]));

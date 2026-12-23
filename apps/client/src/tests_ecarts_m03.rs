@@ -6,6 +6,7 @@ use rc_proto_v777::item::ItemStack;
 
 use crate::entities::{Entities, Entity};
 use crate::interact::click_blocks::{HeldStack, dragon_part_in, frame_signal, lodestone_bytes, transformers};
+use crate::interact::riptide::TridentUse;
 use crate::interact::{hand_dips, swing_ticks};
 use crate::inventory::PlayerInventory;
 use crate::item_use::UseIds;
@@ -175,6 +176,29 @@ fn a_compass_remembers_its_lodestone() {
     assert_eq!(r.u8().ok(), Some(1));
 }
 
+/// A riptide trident is drawn in water or rain only, any other one anywhere; one about to break
+/// never is.
+#[test]
+fn a_riptide_trident_is_drawn_in_water_only() {
+    let may = |strength: f32, about_to_break: bool, wet: bool| TridentUse { strength, about_to_break, wet }.may_ready();
+    assert!(may(3.0, false, true));
+    assert!(!may(3.0, false, false), "riptide, dry");
+    assert!(may(0.0, false, false) && may(0.0, false, true), "a trident that flies off");
+    assert!(!may(3.0, true, true) && !may(0.0, true, true), "about to break");
+}
+
+/// The release of a riptide trident held ten ticks carries the player with its strength: not
+/// earlier, nor dry, nor riding, nor with a trident about to break, nor with one that flies off.
+#[test]
+fn the_release_of_a_riptide_trident_carries_the_player() {
+    let wet = TridentUse { strength: 2.25, about_to_break: false, wet: true };
+    assert_eq!([9, 10, 200].map(|held| wet.push(held, false)), [None, Some(2.25), Some(2.25)]);
+    assert_eq!(wet.push(10, true), None, "riding");
+    assert_eq!(TridentUse { wet: false, ..wet }.push(10, false), None, "dry");
+    assert_eq!(TridentUse { about_to_break: true, ..wet }.push(10, false), None, "about to break");
+    assert_eq!(TridentUse { strength: 0.0, ..wet }.push(10, false), None, "it flies off");
+}
+
 /// A comparator reads the frame of the cell that is turned towards it: nothing without one or
 /// with two, 0 for an empty one, 1 to 8 by the rotation of its item.
 #[test]
@@ -189,9 +213,8 @@ fn a_frame_gives_its_rotation_to_a_comparator() {
         e.meta.insert(10, Meta::Int(rotation));
         e
     };
-    let read = |frames: &[Entity]| {
-        frame_signal(frames.iter().map(|e| (e, e.bounding_box(&[], &|_| None, false).1)), AT, 2)
-    };
+    let read =
+        |frames: &[Entity]| frame_signal(frames.iter().map(|e| (e, e.bounding_box(&[], &|_| None, false).1)), AT, 2);
     let apple = || Some(stack(1, 1));
     assert_eq!(read(&[]), None);
     assert_eq!(read(&[frame(AT, 2, None, 5)]), Some(0));

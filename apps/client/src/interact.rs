@@ -24,7 +24,7 @@ mod fluid_use;
 pub(crate) mod instrument;
 mod placed_contents;
 mod redstone_wire_use;
-mod riptide;
+pub(crate) mod riptide;
 
 /// Brush use duration (ticks).
 const BRUSH_TICKS: i32 = 200;
