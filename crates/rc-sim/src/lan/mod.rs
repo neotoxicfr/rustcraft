@@ -1901,6 +1901,7 @@ impl Server {
         q.sort_by_key(|&(x, z)| (x - cx) * (x - cx) + (z - cz) * (z - cz));
         let rest = q.split_off(n.min(q.len()));
         self.ensure_loaded(&q);
+        self.wake_chunks();
         let mut chunks = Vec::new();
         let mut shown = Vec::new();
         for p in q {

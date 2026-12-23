@@ -224,7 +224,16 @@ impl GenSettings {
 
     /// Flat generator (`minecraft:flat`).
     pub fn is_flat(&self, name: &str) -> bool {
-        self.dimension(name).and_then(|d| d.get("generator")?.get("type")?.as_str()) == Some("minecraft:flat")
+        self.generator_type(name) == Some("minecraft:flat")
+    }
+
+    /// Debug generator (every block state on a grid).
+    pub fn is_debug(&self, name: &str) -> bool {
+        self.generator_type(name) == Some("minecraft:debug")
+    }
+
+    fn generator_type(&self, name: &str) -> Option<&str> {
+        self.dimension(name).and_then(|d| d.get("generator")?.get("type")?.as_str())
     }
 }
 
@@ -1078,6 +1087,7 @@ impl Server {
         // The host's world moved its entities through portals at the head of `dims_tick`.
         let portals_already_ticked = ticker == WorldTicker::HostArrived;
         self.poll_gen();
+        self.wake_chunks();
         let blocks_at_tick_end = Self::blocks_sent_at_tick_end();
         if !blocks_at_tick_end {
             self.relight_changed_blocks();
@@ -1217,6 +1227,9 @@ impl Server {
             self.dims.home_pos = self.pos;
             self.in_world(name, |s| {
                 s.poll_gen();
+                if s.wake_chunks() && !active {
+                    s.flush_block_changes();
+                }
                 if !active && sweep == 0 {
                     return;
                 }

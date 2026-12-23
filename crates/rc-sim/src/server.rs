@@ -1182,6 +1182,7 @@ impl Server {
     /// by distance to the player. The batch is acknowledged right away, like the client's network thread
     /// does on receiving `chunk_batch_finished`.
     pub(crate) fn send_chunks(&mut self) {
+        self.wake_chunks();
         // S9: LAN guest: batches capped by the rate they acknowledge.
         if let Some(i) = self.lan.as_ref().and_then(|l| l.active) {
             self.lan_send_chunks(i);
@@ -1263,6 +1264,8 @@ impl Server {
 
     /// Sends the loaded chunks of `list`; those being generated or read stay in the queue.
     fn send_loaded(&mut self, list: &[(i32, i32)]) {
+        // Those just read: their water flows before they leave.
+        self.wake_chunks();
         let loads = self.loads_chunks();
         for &p in list {
             // Being generated: stays in the queue until it arrives.
@@ -1425,6 +1428,8 @@ impl Server {
         // The previous tick's relight, if it went to the light thread: every light read, write
         // and broadcast of this tick comes after it.
         self.join_light(crate::light_async::Site::Tick);
+        // Chunks that arrived between the two ticks.
+        self.wake_chunks();
         let blocks_at_tick_end = Self::blocks_sent_at_tick_end();
         if !blocks_at_tick_end {
             // Light of what changed between two ticks (player actions, commands): the game's

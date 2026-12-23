@@ -681,7 +681,7 @@ fn pack_post(p: [i32; 3], ly: i32) -> i16 {
 }
 
 /// Inverse of [`pack_post`] (`y0`: bottom of the section).
-fn unpack_post(v: i16, cx: i32, cz: i32, y0: i32) -> [i32; 3] {
+pub(crate) fn unpack_post(v: i16, cx: i32, cz: i32, y0: i32) -> [i32; 3] {
     let v = i32::from(v);
     [cx * 16 + (v & 15), y0 + ((v >> 4) & 15), cz * 16 + ((v >> 8) & 15)]
 }

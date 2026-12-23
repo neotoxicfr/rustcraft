@@ -102,8 +102,13 @@ pub(crate) struct Sim {
     pub registered_tickers: HashSet<(u64, P)>,
     pub ticking_bes: bool,
     pub next_be: u64,
-    /// Chunks whose saved ticks have been resumed.
+    /// Chunks whose saved ticks have been read.
     pub imported: HashSet<(i32, i32)>,
+    /// Those with saved ticks or marked positions waiting for their neighbours (`wake.rs`), in a
+    /// fixed order.
+    pub asleep: std::collections::BTreeSet<(i32, i32)>,
+    /// A chunk arrived since `asleep` was last walked.
+    pub chunks_arrived: bool,
     pub entities: super::entities::Entities,
     /// Random-tick sections (chunk, section index): cache recomputed as needed.
     pub random_ticking_sections: HashMap<(i32, i32, usize), bool>,
@@ -195,6 +200,8 @@ impl Sim {
             ticking_bes: false,
             next_be: 1,
             imported: HashSet::new(),
+            asleep: Default::default(),
+            chunks_arrived: false,
             entities: Default::default(),
             random_ticking_sections: HashMap::new(),
             tick_scratch: Default::default(),
@@ -395,7 +402,7 @@ impl Server {
         self.chunk_in_block_simulation(c) && self.loaded_with_neighbours(c)
     }
 
-    fn loaded_with_neighbours(&self, (cx, cz): (i32, i32)) -> bool {
+    pub(super) fn loaded_with_neighbours(&self, (cx, cz): (i32, i32)) -> bool {
         (-1..=1).all(|dx| (-1..=1).all(|dz| matches!(self.chunks.get(&(cx + dx, cz + dz)), Some(Some(_)))))
     }
 
