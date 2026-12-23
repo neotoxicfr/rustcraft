@@ -93,7 +93,9 @@ impl Renderer {
             let hand =
                 CameraUniform { view_proj: (perspective(self.view.hud_fov) * view_m).to_cols_array_2d(), ..uniform };
             self.cameras.set(CAM_HAND, bytemuck::bytes_of(&hand));
-            // Totem: same projection, without the view rotation (pose in the view frame), without fog.
+        }
+        // Totem and 3D crosshair: same projection, without the view rotation (pose in the view frame), without fog.
+        if self.view.hand || self.debug_lines.shows_crosshair() {
             let totem = uniform.overlay(perspective(self.view.hud_fov).to_cols_array_2d(), [0.0; 4]);
             self.cameras.set(CAM_TOTEM, bytemuck::bytes_of(&totem));
         }
@@ -404,7 +406,7 @@ impl Renderer {
                 pass.set_bind_group(0, &self.bind, &[]);
                 self.weather.draw(&mut pass);
                 self.weather.wall.draw(&mut pass);
-                self.draw_over_the_world(&mut pass);
+                self.draw_over_the_world(&mut pass, depths_read.world);
                 // Panorama of the out-of-world screens: covers everything, under the interface.
                 if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
                     p.draw(&mut pass);
@@ -435,7 +437,7 @@ impl Renderer {
             let depth = wgpu::Operations { load, store: self.depth_paths.store(depths_read.world) };
             let mut pass = self.begin_frame_pass(&mut enc, &view, label, depth, role);
             pass.set_bind_group(0, &self.bind, &[]);
-            self.draw_over_the_world(&mut pass);
+            self.draw_over_the_world(&mut pass, depths_read.world);
             if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
                 p.draw(&mut pass);
             }
@@ -707,11 +709,11 @@ impl Renderer {
             pass.set_bind_group(0, &self.totem_bind, &[]);
             e.draw_totem(pass);
         }
-        // 3D crosshair (F3): hand camera (hand field, without sway or
-        // shake: it stays centred and only turns with the camera), above the hand,
+        // 3D crosshair (F3): camera of the totem, whether the hand is shown or not (hand field, without fog, sway or
+        // shake: it stays centred and only turns with the camera), hidden by the hand in front of it,
         // under the interface.
         if self.debug_lines.has(crate::debug_render::Layer::Crosshair) {
-            pass.set_bind_group(0, if self.view.hand { &self.hand_bind } else { &self.bind }, &[]);
+            pass.set_bind_group(0, &self.totem_bind, &[]);
             self.debug_lines.draw(pass, crate::debug_render::Layer::Crosshair);
         }
     }

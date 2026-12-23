@@ -11,6 +11,7 @@ use super::tests_ecarts_sh07::{FORMAT, Files, VALUES, effect, effects_of, fragme
 use super::uniforms::{FrameValues, time_for_effects};
 use crate::blur::tests::{TestFrame, difference, test_image};
 use crate::blur::{Blur, work_texture};
+use crate::debug_render::{DebugLines, Layer};
 use crate::entity_outline::{EntityOutline, TARGET_FORMAT};
 use crate::oit::{CopiesOfPacks, Oit};
 use crate::post_fx::Effect;
@@ -741,5 +742,137 @@ fn what_shows_through_walls_comes_after_the_weather() {
     let after_composition = &source[source.find("self.draw_oit(").expect("checked just above")..];
     assert_eq!((source.matches(last).count(), after_composition.matches(last).count()), (2, 1));
     assert!(!source.contains("draw_see_through("), "drawn elsewhere too");
-    ordered(include_str!("../render/oit_draw.rs"), &["fn draw_over_the_world(", ".draw_see_through(", "Layer::Front"]);
+    ordered(include_str!("../render/oit_draw.rs"), &["fn draw_over_the_world(", ".draw_see_through(", ".draw_front("]);
+}
+
+/// Camera at the origin looking towards negative z, without fog, for the debug lines.
+fn view_camera(rig: &Rig) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    // Layout of the camera in debug_lines.wgsl: projection first, fog distances in words 36 to 39.
+    let mut words = [0.0f32; 64];
+    let projection = crate::render::perspective(70.0, SIZE.0 as f32 / SIZE.1 as f32, NEAR, FAR);
+    words[..16].copy_from_slice(&projection.to_cols_array());
+    words[36..40].copy_from_slice(&[1e9, 2e9, 1e9, 2e9]);
+    let (contents, usage) = (bytemuck::cast_slice(&words), wgpu::BufferUsages::UNIFORM);
+    let desc = wgpu::util::BufferInitDescriptor { label: None, contents, usage };
+    let camera = rig.device.create_buffer_init(&desc);
+    let uniform = wgpu::BufferBindingType::Uniform;
+    let uniform = wgpu::BindingType::Buffer { ty: uniform, has_dynamic_offset: false, min_binding_size: None };
+    let map = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let filtering = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+    let visibility = wgpu::ShaderStages::VERTEX_FRAGMENT;
+    let entries = [(0, uniform), (7, map), (8, filtering)]
+        .map(|(binding, ty)| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None });
+    let desc = wgpu::BindGroupLayoutDescriptor { label: None, entries: &entries };
+    let layout = rig.device.create_bind_group_layout(&desc);
+    let lightmap = rig.device.create_texture(&image_of(FORMAT)).create_view(&Default::default());
+    let sampler = rig.device.create_sampler(&Default::default());
+    let entries = &[
+        wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() },
+        wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&lightmap) },
+        wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&sampler) },
+    ];
+    let group = rig.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &layout, entries });
+    (layout, group)
+}
+
+/// Debug lines filled by `fill` and drawn by `draw` over a grey frame with this depth: the image.
+fn debug_lines(
+    rig: &Rig,
+    depth: &wgpu::TextureView,
+    fill: impl Fn(&mut DebugLines),
+    draw: impl Fn(&DebugLines, &mut wgpu::RenderPass<'_>),
+) -> Vec<u8> {
+    let (layout, camera) = view_camera(rig);
+    let mut lines = DebugLines::new(&rig.device, &layout, FORMAT);
+    fill(&mut lines);
+    lines.upload_geometry(&rig.device, &rig.queue, &mut Uploader::new(&rig.device, false), SIZE);
+    let frame = TestFrame::new(&rig.device, SIZE, FORMAT);
+    frame.fill(&rig.queue, &GREY.repeat((SIZE.0 * SIZE.1) as usize));
+    let mut enc = rig.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = frame_pass(&mut enc, &frame.view, Some(depth));
+        pass.set_bind_group(0, &camera, &[]);
+        draw(&lines, &mut pass);
+    }
+    rig.queue.submit([enc.finish()]);
+    frame.read(&rig.device, &rig.queue)
+}
+
+const GREY: [u8; 4] = [90, 90, 90, 255];
+const BLACK: [u8; 4] = [0, 0, 0, 255];
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+const BLUE: [u8; 4] = [127, 127, 255, 255];
+
+/// The 3D crosshair is one block away in the depth that an effect reads, border and colours, and the hand hides it where
+/// it is nearer. It was drawn over everything and left no depth.
+#[test]
+fn the_3d_crosshair_is_in_the_depth_of_the_hand() {
+    let Some(rig) = Rig::new() else { return };
+    // Axes of 7 texels from the middle of the frame, x to the right and y upwards.
+    let crosshair = |rig: &Rig, hand: &wgpu::TextureView| {
+        let image = debug_lines(rig, hand, |l| l.add_crosshair(180.0, 0.0, 20), |l, pass| l.draw(pass, Layer::Crosshair));
+        (image, rig.depths(hand))
+    };
+    let at = |depths: &[f32], (x, y): (u32, u32)| depths[(y * SIZE.0 + x) as usize];
+    let one_block = |depth: f32| (depth - depth_at(1.0)).abs() < 1e-3;
+
+    let (image, depths) = crosshair(&rig, &rig.depth(&[]));
+    for (place, color) in [((36, 23), RED), ((36, 22), BLACK), ((31, 19), GREEN), ((30, 19), BLACK)] {
+        assert_eq!(texel(&image, SIZE, place), color, "{place:?}");
+        assert!(one_block(at(&depths, place)), "{place:?}: {} for {}", at(&depths, place), depth_at(1.0));
+    }
+    assert_eq!((texel(&image, SIZE, (5, 5)), at(&depths, (5, 5))), (GREY, 0.0));
+
+    let (near, far) = (depth_at(0.5), depth_at(2.0));
+    let (image, depths) = crosshair(&rig, &rig.depth(&[([0, 0, 36, 48], far), ([36, 0, 28, 48], near)]));
+    assert_eq!([(34, 23), (37, 23)].map(|place| texel(&image, SIZE, place)), [RED, GREY]);
+    assert!(one_block(at(&depths, (34, 23))) && at(&depths, (37, 23)) == near);
+}
+
+/// The axes of the 3D crosshair are those of the world, whatever the way the camera looks.
+#[test]
+fn the_3d_crosshair_turns_with_the_camera() {
+    let Some(rig) = Rig::new() else { return };
+    for (yaw, axis, color) in [(0.0, 0, RED), (180.0, 0, RED), (90.0, 2, BLUE), (270.0, 2, BLUE)] {
+        let side = crate::camera::axes(yaw, 0.0).0[axis];
+        assert!(side.abs() > 0.99, "{yaw}: {side}");
+        let fill = |l: &mut DebugLines| l.add_crosshair(yaw, 0.0, 20);
+        let image = debug_lines(&rig, &rig.depth(&[]), fill, |l, pass| l.draw(pass, Layer::Crosshair));
+        let seen = [36, 27].map(|x| texel(&image, SIZE, (x, 23)));
+        assert_eq!(seen, if side > 0.0 { [color, GREY] } else { [GREY, color] }, "{yaw}");
+    }
+}
+
+/// The traces always in front are in the depth of the world when an effect reads it, over what they hide; without one, that
+/// depth stays as it is.
+#[test]
+fn the_traces_always_in_front_are_in_the_depth_read() {
+    let Some(rig) = Rig::new() else { return };
+    let fill = |l: &mut DebugLines| l.line(Layer::Front, [-1.0, 0.0, -4.0], [1.0, 0.0, -4.0], 0xffff_0000, 2.0);
+    let wall = depth_at(0.5);
+    for depth_read in [true, false] {
+        let world = rig.depth(&[([0, 0, 64, 48], wall)]);
+        let image = debug_lines(&rig, &world, fill, |l, pass| l.draw_front(pass, depth_read));
+        assert_eq!(texel(&image, SIZE, (32, 23)), RED);
+        let depths = rig.depths(&world);
+        let (trace, beside) = (depths[(23 * SIZE.0 + 32) as usize], depths[(5 * SIZE.0 + 32) as usize]);
+        let expected = if depth_read { depth_at(4.0) } else { wall };
+        assert!((trace - expected).abs() < 1e-3 && beside == wall, "{depth_read}: {trace} for {expected}, {beside}");
+    }
+}
+
+/// The 3D crosshair has a camera without the fog or the sway of the world, whether the hand is shown or not. Read in the
+/// source, like the order of the frame. In lava or powder snow it took the colour of the fog, and it swayed in spectator mode.
+#[test]
+fn the_3d_crosshair_has_neither_fog_nor_sway() {
+    let source = include_str!("../render/frame.rs");
+    let set = "if self.view.hand || self.debug_lines.shows_crosshair() {";
+    ordered(source, &[set, "uniform.overlay(", "set(CAM_TOTEM,"]);
+    let drawn = &source[source.find("debug_lines.has(crate::debug_render::Layer::Crosshair)").expect("drawn")..];
+    ordered(drawn, &["set_bind_group(0, &self.totem_bind,", "Layer::Crosshair);"]);
 }

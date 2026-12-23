@@ -55,11 +55,12 @@ impl Renderer {
     }
 
     /// End of the world, after the weather and the border, or after the composition of the improved
-    /// transparency. Like the game: see-through texts, then "always in front" traces.
-    pub(super) fn draw_over_the_world(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// transparency. Like the game: see-through texts, then "always in front" traces, these over the depth of the world if
+    /// an effect of a pack reads it (`depth_read`; the hand then has its own pass).
+    pub(super) fn draw_over_the_world(&self, pass: &mut wgpu::RenderPass<'_>, depth_read: bool) {
         self.tags.draw_see_through(pass);
         self.text_displays.draw_see_through(pass);
-        self.debug_lines.draw(pass, crate::debug_render::Layer::Front);
+        self.debug_lines.draw_front(pass, depth_read);
     }
 
     /// Stages of the improved transparency then composition (after the solids pass).

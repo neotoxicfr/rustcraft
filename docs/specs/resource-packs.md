@@ -313,6 +313,8 @@ the first use of the effect, once per load of the resources.
 - Depth of `minecraft:main` (`use_depth_buffer`): 1 at the near plane (0.05), 0 at the far one and where nothing is drawn.
   As soon as an effect is applied, the game draws the hand and what goes over it (screen overlays, totem, 3D crosshair)
   into a depth of its own, then lays it over the world's wherever it holds something, nearer or not (`integrate_depth`).
+  The "always in front" traces of the debug overlays (cube of the current section, texts of the test blocks) go the same way
+  just before, at the end of the world.
   Ours: the same, but only if an effect of the frame reads the depth; without one, nothing changes in the images of the
   frame. The depth is copied into an image of floats laid out like the game's, and blends between texels like it where the
   card can.
@@ -407,8 +409,9 @@ of the twelve atlases, under every setting, are those of our tests, along with 3
   re-sent); skins are requested again from the disk cache, placed player heads come back on
   their next update.
 - An unreadable server pack meta is no reload failure (loading falls back to default values).
-- The "always in front" traces of the debug overlays (cube of the current section) are not in the depth that effects
-  read: the game draws them in a depth of their own and lays it over the world's as soon as an effect is applied.
+- "Always in front" traces of the debug overlays: written straight into the depth of the world that effects read, without the
+  `integrate_depth` of a pack that replaces it. When no effect of the frame is applied, the game empties the depth of the world
+  before drawing them, and an `entity_outline` of a pack that reads it then finds nothing but them; ours finds the world too.
 - An effect of a pack that asks to blend between the texels of a depth reads the nearest one on the rare cards that cannot
   blend floats of 32 bits.
 - Bench: `crates/rc-client/examples/pack_mock.rs` (fake server that pushes packs in

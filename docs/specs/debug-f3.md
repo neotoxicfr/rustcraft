@@ -859,7 +859,7 @@ verticals from the world's `y_min` to `y_max + 1`.
 - **Blue** major lines `0xFF3F3FFF`, thickness 4: the 4 vertical edges of the chunk, and
   the square outline at each y multiple of 16 starting from `y_min`.
 - Cube of the current **section** (16×16×16): blue outline `0xFF3F3FFF` thickness 1, **always
-  in the foreground** (no depth test).
+  in the foreground** (no depth test with the world; its own depth is what the effects of a pack read there, `resource-packs.md` § 6.1).
 
 ### 8.3 3D crosshair (`3d_crosshair`)
 
@@ -869,6 +869,9 @@ oriented along the **world** axes (rotated by the camera's pitch then yaw),
 scale `0.01 × GUI scale`, X and Z inverted. First the three axes in black thickness 4
 (outline), then on top with a slight depth bias: X red `0xFFFF0000`, Y green
 `0xFF00FF00`, Z light blue `0xFF7F7FFF`, thickness 2.
+Hand projection, without fog, sway or shake, whether the hand is shown or not. Both sets of lines test and write the depth,
+in that of the hand: a nearer hand hides them, and the effects of a pack read them one block away. The bias of the second
+is 1 (constant) and 1 (slope).
 
 ### 8.4 Visualisations of the F3+F6 screen
 
