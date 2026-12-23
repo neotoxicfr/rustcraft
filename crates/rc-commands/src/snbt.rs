@@ -99,9 +99,14 @@ pub fn parse_uuid(s: &str) -> Option<u128> {
     Some(out)
 }
 
+/// Values one inside the other a text may hold. The game sets no limit of its own; without one, a
+/// text of a few thousand brackets would overflow the stack and end the process. Above the 512
+/// levels `/data` accepts, whose refusal has the same message.
+const MAX_LEVELS: usize = 640;
+
 /// Full SNBT value (leading whitespace skipped). Refused, the reader stands at the failure.
 pub fn value(r: &mut Reader<'_>) -> Result<Value, CmdError> {
-    let mut g = Grammar { r, furthest: None };
+    let mut g = Grammar { r, furthest: None, levels: 0 };
     if let Some(v) = g.value() {
         return Ok(v);
     }
@@ -149,6 +154,8 @@ enum Arg {
 struct Grammar<'r, 'a> {
     r: &'r mut Reader<'a>,
     furthest: Option<(usize, &'static str, Arg)>,
+    /// Values being read, one inside the other.
+    levels: usize,
 }
 
 /// Integer read, not yet checked against its type (an array gives it its own).
@@ -197,7 +204,20 @@ impl<'a> Grammar<'_, 'a> {
         self.refuse(LITERAL_INCORRECT, Arg::Word(shown))
     }
 
+    /// Value one level down, refused past `MAX_LEVELS`.
     fn value(&mut self) -> Option<Value> {
+        if self.levels == MAX_LEVELS {
+            // Said rather than the other forms already refused at this place.
+            self.furthest = None;
+            return self.refuse("arguments.nbtpath.too_deep", Arg::None);
+        }
+        self.levels += 1;
+        let read = self.value_here();
+        self.levels -= 1;
+        read
+    }
+
+    fn value_here(&mut self) -> Option<Value> {
         let next = self.next_symbol();
         match next {
             Some('"' | '\'') => self.quoted().map(Value::Str),
@@ -623,6 +643,23 @@ mod tests {
         assert_eq!(ok("bool(0.5)"), Value::Bool(true));
         assert_eq!(ok("uuid(\"0-0-0-0-1\")"), Value::Array('I', vec![0, 0, 0, 1]));
         assert_eq!(ok("uuid('ffffffff-0-0-0-2')"), Value::Array('I', vec![-1, 0, 0, 2]));
+    }
+
+    /// A text nested without end is refused where it goes too deep, within a small stack; before, it
+    /// ended the process. The deepest one that is read fits too, its release included.
+    #[test]
+    fn endless_nesting_is_refused() {
+        let small = std::thread::Builder::new().stack_size(1 << 20);
+        let read_all = small.spawn(|| {
+            for (open, close) in [("[", "]"), ("{a:", "}")] {
+                let e = read(&open.repeat(100_000)).unwrap_err();
+                assert_eq!((e.key, e.cursor), ("arguments.nbtpath.too_deep", Some(MAX_LEVELS * open.len())), "{open}");
+                ok(&(open.repeat(MAX_LEVELS - 1) + "1" + &close.repeat(MAX_LEVELS - 1)));
+            }
+            // An operation whose arguments are not read is a word.
+            assert_eq!(read(&"bool(".repeat(100_000)).unwrap(), (Value::Str("bool".into()), 4));
+        });
+        read_all.expect("thread").join().expect("read");
     }
 
     /// A number keeps the type of its suffix; the `b` of a hexadecimal number is a digit.
