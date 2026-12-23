@@ -1666,14 +1666,15 @@ impl Server {
         // Game order: server functions, clocks, then world (weather, sleep, game
         // time and scheduled functions, blocks, entities).
         self.functions_tick(); // S5: `#minecraft:load` after (re)load, `#minecraft:tick` (if the game is running)
+        // The game time told is the one before this tick.
+        if self.tick.is_multiple_of(20) {
+            self.send_time(false);
+        }
         if runs {
             self.time += 1;
             if self.rule("minecraft:advance_time", true) {
                 self.advance_clocks(); // S5: pause and speed of the clocks (`time`)
             }
-        }
-        if self.tick.is_multiple_of(20) {
-            self.send_time(false);
         }
         // Like the game, before the worlds tick: the spawn as the border now adjusts it.
         self.update_effective_spawn();
