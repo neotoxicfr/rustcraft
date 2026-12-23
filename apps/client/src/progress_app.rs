@@ -7,7 +7,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::App;
 use crate::advancements::Advancements;
-use crate::advancements_screen::{self as adv_screen, AdvancementsScreen, Cursor};
+use crate::advancements_screen::{self as adv_screen, AdvancementsScreen};
 use crate::gui::Gui;
 use crate::hud::HotbarItems;
 use crate::stats::Stats;
@@ -24,6 +24,8 @@ pub(crate) struct DrawCtx<'a> {
     pub assets: &'a rc_assets::Assets,
     pub blur: i32,
     pub time: f64,
+    /// A server dialog is shown.
+    pub dialog: bool,
 }
 
 /// Input forwarded to the open screen (interface units).
@@ -59,8 +61,6 @@ pub(crate) struct Progression {
     pub adv: Advancements,
     pub stats: Stats,
     pub screen: Option<Screen>,
-    /// Cursor shape applied to the window.
-    cursor: Option<Cursor>,
 }
 
 impl Progression {
@@ -71,6 +71,12 @@ impl Progression {
         self.screen = None;
     }
 
+    /// The open screen, drawn and given the input; none under a server dialog, which takes its place
+    /// until it closes.
+    fn visible(&mut self, dialog: bool) -> Option<&mut Screen> {
+        self.screen.as_mut().filter(|_| !dialog)
+    }
+
     pub fn draw(
         &mut self,
         gui: &mut Gui,
@@ -79,6 +85,9 @@ impl Progression {
         ctx: &DrawCtx<'_>,
         mouse: Option<(f32, f32)>,
     ) {
+        if self.visible(ctx.dialog).is_none() {
+            return;
+        }
         match &mut self.screen {
             Some(Screen::Advancements(s)) => s.draw(gui, q, it, &mut self.adv, ctx.assets, ctx.blur, mouse, ctx.time),
             Some(Screen::Stats(s)) => s.draw(gui, q, it, &self.stats, ctx.blur, mouse, ctx.time),
@@ -190,7 +199,7 @@ impl App {
     }
 
     /// Leaving the screen: "screen closed" (advancements), back to the parent (pause menu) or to the game.
-    fn close_progress_screen(&mut self) {
+    pub(crate) fn close_progress_screen(&mut self) {
         let Some(s) = self.progress.screen.take() else { return };
         let parent = match &s {
             Screen::Advancements(a) => {
@@ -199,18 +208,27 @@ impl App {
             }
             Screen::Stats(s) => s.parent,
         };
-        self.set_progress_cursor(Cursor::Default);
         if !parent || !self.menus.is_open() {
             self.menus.close_all();
-            self.grab(true);
+            self.mouse_to_game();
         }
     }
 
-    /// Pending packets, click sounds, cursor.
+    /// A server dialog takes the place of the screen, which comes back when it closes.
+    pub(crate) fn progress_covered(&mut self) {
+        match &mut self.progress.screen {
+            Some(Screen::Advancements(s)) => s.cover(),
+            Some(Screen::Stats(s)) => s.release(),
+            None => return,
+        }
+        self.progress_flush();
+    }
+
+    /// Pending packets, click sounds.
     pub(crate) fn progress_flush(&mut self) {
-        let (out, clicks, cursor) = match &mut self.progress.screen {
-            Some(Screen::Advancements(s)) => (std::mem::take(&mut s.outgoing), std::mem::take(&mut s.clicks), s.cursor),
-            Some(Screen::Stats(s)) => (Vec::new(), std::mem::take(&mut s.clicks), Cursor::Default),
+        let (out, clicks) = match &mut self.progress.screen {
+            Some(Screen::Advancements(s)) => (std::mem::take(&mut s.outgoing), std::mem::take(&mut s.clicks)),
+            Some(Screen::Stats(s)) => (Vec::new(), std::mem::take(&mut s.clicks)),
             None => return,
         };
         for tab in out {
@@ -221,30 +239,15 @@ impl App {
                 a.play(crate::widgets::CLICK_SOUND, rc_audio::Category::Ui, None, 0.25, 1.0, None);
             }
         }
-        self.set_progress_cursor(cursor);
-    }
-
-    fn set_progress_cursor(&mut self, c: Cursor) {
-        if self.progress.cursor == Some(c) {
-            return;
-        }
-        self.progress.cursor = Some(c);
-        let Some(r) = &self.renderer else { return };
-        use winit::window::CursorIcon as I;
-        let icon = match c {
-            Cursor::Default => I::Default,
-            Cursor::Hand => I::Pointer,
-            Cursor::Move => I::Move,
-            Cursor::MoveH => I::EwResize,
-            Cursor::MoveV => I::NsResize,
-        };
-        r.window.set_cursor(icon);
     }
 
     /// Tick (20 Hz) of the open screen.
     pub(crate) fn progress_tick(&mut self) {
         let mouse = self.gui_mouse();
         let Some(r) = &self.renderer else { return };
+        if self.progress.visible(self.exact.dialog.is_some()).is_none() {
+            return;
+        }
         match &mut self.progress.screen {
             Some(Screen::Advancements(s)) => s.tick(&r.gui, &mut self.progress.adv, mouse),
             Some(Screen::Stats(_)) => {}
@@ -328,8 +331,10 @@ impl App {
             return false;
         }
         let mouse = self.gui_mouse();
-        if let Some(Screen::Stats(s)) = &mut self.progress.screen {
-            s.mods = self.mods;
+        match self.progress.visible(self.exact.dialog.is_some()) {
+            Some(Screen::Stats(s)) => s.mods = self.mods,
+            Some(Screen::Advancements(_)) => {}
+            None => return false,
         }
         let input = match event {
             WindowEvent::KeyboardInput { event: k, .. } => {
@@ -359,6 +364,10 @@ impl App {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/progress_app.rs"]
+mod tests_ecarts_m30;
 
 #[cfg(test)]
 mod tests {

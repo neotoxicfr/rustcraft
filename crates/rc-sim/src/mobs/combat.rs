@@ -978,8 +978,7 @@ impl Server {
         table: &str,
     ) -> Vec<Stack> {
         let table = table.to_owned();
-        let weapon = if by == Some(Ent::Player) { self.slots[36 + self.held as usize].clone() } else { None };
-        let looting = weapon.as_ref().map_or(0, |w| self.life.items.enchantment(w, "minecraft:looting"));
+
         let data = &self.data;
         let tags = &self.block_tags;
         let tag_fn = |tag: &str, name: &str| {
@@ -1029,7 +1028,6 @@ impl Server {
             killed_by_player: player_killed,
             on_fire: m.on_fire(),
             baby: m.is_baby(),
-            looting,
             damage_type: Some(ty.to_owned()),
             sheep: (m.kind == Kind::Sheep).then(|| (DYES[(m.wool & 15) as usize].to_owned(), m.sheared)),
             cube_size: m.kind.is_cube().then_some(m.cube.size),
@@ -1315,6 +1313,7 @@ impl Server {
         let full = self.life.vit.cooldown <= 10;
         // W8c: without a source set by the caller (projectile, explosion), the mob hits
         // itself: position, weapon that disables the shield.
+        let along_flight = self.prog.dmg_src.along_flight;
         if self.prog.dmg_src.pos.is_none() {
             self.prog.dmg_src = self.melee_src(&m, ty);
         }
@@ -1323,6 +1322,7 @@ impl Server {
         let before = (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player, self.mobs.player_attacker_died);
         self.player_blames(&m, ty);
         self.prog.hurt_parts = None;
+        let at = self.pos;
         // Direct attacker, named in the death message ("killed by a husk").
         self.mobs.hit_by = Some(m.kind);
         self.prog.attacker = Some(m); // S9: damage source
@@ -1338,7 +1338,7 @@ impl Server {
         }
         if full && !self.dmg_tag(ty, "minecraft:no_knockback") {
             // Without an origin, the game still pushes, in a randomly drawn direction.
-            let (xd, zd) = kb.unwrap_or((0.0, 0.0));
+            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
             self.player_knockback(0.4, xd, zd);
         }
         true
@@ -1361,14 +1361,26 @@ impl Server {
         }
     }
 
+    /// Knockback direction `kb` of a hit on the player, computed by the caller before the hit from
+    /// `at`, where the player then was: seen from where it stands now if the hit got it out of bed.
+    /// A projectile pushes along its flight, wherever the player is, but a rocket or a thrown potion
+    /// away from itself, like any other origin. No origin: (0, 0).
+    pub(crate) fn knockback_once_up(&self, kb: Option<(f64, f64)>, at: [f64; 3], along_flight: bool) -> (f64, f64) {
+        match kb {
+            Some((xd, zd)) if !along_flight && self.pos != at => (xd + at[0] - self.pos[0], zd + at[2] - self.pos[2]),
+            kb => kb.unwrap_or((0.0, 0.0)),
+        }
+    }
+
     /// Damage without a responsible mob on the player, with the game's default knockback: direction
     /// `kb` (`xd`, `zd`: origin minus player, or opposite of a projectile's velocity), drawn
     /// at random without an origin; nothing for `no_knockback` types.
     pub(crate) fn player_hurt_kb(&mut self, ty: &str, amount: f32, kb: Option<(f64, f64)>) -> bool {
         let full = self.life.vit.cooldown <= 10;
+        let (at, along_flight) = (self.pos, self.prog.dmg_src.along_flight);
         let ok = self.hurt(ty, amount);
         if ok && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            let (xd, zd) = kb.unwrap_or((0.0, 0.0));
+            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
             self.player_knockback(0.4, xd, zd);
         }
         ok
@@ -1599,7 +1611,7 @@ impl Server {
     /// sharpness, sprint knockback, sweep), damage and knockback applied on the victim's side;
     /// refused (hit without damage) if the `pvp` rule or the victim's team forbids it.
     fn player_attack_player(&mut self, id: i32, target: crate::lan::OtherPlayer) {
-        let (who, pos, b, dead, mode) = target;
+        let (who, pos, _, dead, mode) = target;
         if dead || mode == 3 {
             return;
         }
@@ -1637,6 +1649,8 @@ impl Server {
         if hit.knockback > 0.0 {
             self.player_gave_knockback();
         }
+        // The hit got a sleeper up: what follows happens where it now stands.
+        let (pos, b) = self.as_player(who, |sv| (sv.pos, sv.player_aabb()));
         self.player_swing_feedback(&swing, id, &b);
         self.set_last_hurt_player(id);
         // G5-F04: the mace's smash on the other player (on the ground or not), the after-hit
@@ -1702,10 +1716,11 @@ impl Server {
         }
         let full = self.life.vit.cooldown <= 10 || self.dmg_tag(ty, "minecraft:bypasses_cooldown");
         self.prog.attacker_player = Some((author.display.clone(), author.named_item.clone()));
+        let (at, along_flight) = (self.pos, self.prog.dmg_src.along_flight);
         let landed = self.hurt_by_player(ty, amount, author.id);
         self.prog.attacker_player = None;
         if landed && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            let (xd, zd) = kb.unwrap_or((0.0, 0.0));
+            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
             self.player_knockback(0.4, xd, zd);
         }
         landed
@@ -1718,9 +1733,9 @@ impl Server {
         self.prog.dmg_src = crate::item_use::DmgSrc {
             pos: Some(hit.pos),
             direct_living: true,
-            piercing_arrow: false,
             disable_secs: hit.disable_secs,
             attacker_pos: Some(hit.pos),
+            ..Default::default()
         };
         self.prog.attacker_player = Some((hit.display.clone(), hit.named_item.clone()));
         self.prog.attacker_weapon = hit.weapon.clone();
@@ -1837,7 +1852,7 @@ impl Server {
     /// of them happened, the enchantment spark, the weapon's after-hit effects of a hurt, its wear,
     /// the statistics, the damage particles and the exhaustion.
     pub(crate) fn player_stab_other_player(&mut self, id: i32, hand: i32, fx: crate::player_spear::StabEffects) -> bool {
-        let Some((who, pos, b, dead, mode)) = self.lan_player(id) else { return false };
+        let Some((who, pos, _, dead, mode)) = self.lan_player(id) else { return false };
         if dead || mode == 3 {
             return false;
         }
@@ -1867,6 +1882,8 @@ impl Server {
             let _ = self.send(Event::Entity(EntityEvent::Animate { id, action: 2 }));
         }
         self.set_last_hurt_player(id);
+        // Where the victim stands after the stab, which got it up if it slept.
+        let (pos, b) = self.as_player(who, |sv| (sv.pos, sv.player_aabb()));
         if r.hurt {
             self.player_weapon_post_attack(crate::commands::ents::E::OtherPlayer(id), pos, &ty, weapon.as_ref());
         }
@@ -1985,7 +2002,9 @@ impl Server {
         // Allies are spared. The living decorations only have their team: the player's looked up
         // once, theirs found by their UUID (never formatted).
         let own_team = self.cmd.scores.team_of(&me).map(|t| t.name.clone());
-        let ally = |s: &Self, uuid: u128| own_team.as_ref().is_some_and(|own| s.cmd.scores.uuid_in_team(uuid, own));
+        let ally = |team: Option<&crate::commands::scores::Team>| {
+            own_team.as_deref().is_some_and(|own| team.is_some_and(|t| t.name == own))
+        };
         let ids: Vec<i32> = self
             .mobs
             .list
@@ -2015,7 +2034,10 @@ impl Server {
         // Armor stands (markers left out) and mannequins: the stand takes the hit as a stand
         // (wobble or broken), the mannequin as a living entity.
         for d in self.deco_living() {
-            if d.marker || !d.bbox.intersects(&area) || super::mth::dist2(d.pos, self.pos) >= 9.0 || ally(self, d.uuid) {
+            if d.marker || !d.bbox.intersects(&area) || super::mth::dist2(d.pos, self.pos) >= 9.0 {
+                continue;
+            }
+            if ally(self.cmd.scores.team_of_uuid(d.uuid)) {
                 continue;
             }
             let Some(e) = self.deco_nbt(d.id).cloned() else { continue };
@@ -2048,7 +2070,8 @@ impl Server {
                 self.s9_player_hurt_player(ty, original, taken, blocked);
             }
             if landed.is_some() {
-                self.player_weapon_post_attack(crate::commands::ents::E::OtherPlayer(o.id), o.pos, ty, weapon);
+                let pos = self.as_player(o.who, |sv| sv.pos);
+                self.player_weapon_post_attack(crate::commands::ents::E::OtherPlayer(o.id), pos, ty, weapon);
             }
         }
         let (dx, dz) = (-f64::from(s), f64::from(c));

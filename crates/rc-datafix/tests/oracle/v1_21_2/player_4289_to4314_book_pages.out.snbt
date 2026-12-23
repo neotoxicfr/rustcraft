@@ -1,0 +1,53 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:written_book_content": {
+                    title: {raw: "t"},
+                    author: "a",
+                    pages: [
+                        {
+                            hover_event: {action: "show_text", value: {text: "h", bold: "true"}},
+                            text: "p",
+                            click_event: {action: "change_page", page: 2}
+                        },
+                        {
+                            raw: {
+                                hover_event: {action: "show_text", value: {text: "h", bold: "true"}},
+                                text: "p",
+                                click_event: {action: "change_page", page: 2}
+                            }
+                        },
+                        {
+                            filtered: [
+                                {
+                                    hover_event: {action: "show_text", value: {text: "h", bold: "true"}},
+                                    text: "p",
+                                    click_event: {action: "change_page", page: 2}
+                                }
+                            ],
+                            raw: {
+                                hover_event: {action: "show_text", value: {text: "h", bold: "true"}},
+                                text: "p",
+                                click_event: {action: "change_page", page: 2}
+                            }
+                        },
+                        [
+                            {
+                                hover_event: {action: "show_text", value: {text: "h", bold: "true"}},
+                                text: "p",
+                                click_event: {action: "change_page", page: 2}
+                            }
+                        ],
+                        {}
+                    ]
+                }
+            },
+            id: "minecraft:written_book"
+        }
+    ],
+    DataVersion: 4289
+}

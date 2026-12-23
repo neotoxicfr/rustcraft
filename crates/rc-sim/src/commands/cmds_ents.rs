@@ -696,9 +696,11 @@ impl Server {
             return self.player_hurt_by_author(a, ty, amount, Some(dir));
         }
         let full = self.life.vit.cooldown <= 10 || self.dmg_tag(ty, "minecraft:bypasses_cooldown");
+        let at = self.pos;
         let hurt = self.hurt(ty, amount);
         if hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            self.player_knockback(0.4, dir.0, dir.1);
+            let (xd, zd) = self.knockback_once_up(Some(dir), at, false);
+            self.player_knockback(0.4, xd, zd);
         }
         hurt
     }

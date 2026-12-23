@@ -697,7 +697,7 @@ impl Server {
     }
 
     /// `execute on passengers`: direct passengers, in order.
-    fn relation_passengers(&self, e: E) -> Vec<E> {
+    pub(crate) fn relation_passengers(&self, e: E) -> Vec<E> {
         // G5-F06: passengers of a minecart.
         if let E::Other(i) = e
             && let Some(c) = self.cart_ref(i)
@@ -839,8 +839,10 @@ impl Server {
             }
             ["dimension", _] => i32::from(args::id(&a("dimension")) == s.dim),
             ["loaded", _] => {
+                // A chunk where the entities live: one seen beyond the simulation distance does
+                // not count.
                 let pos = args::block_pos(self, s, &a("pos"));
-                i32::from(self.is_loaded(pos))
+                i32::from(self.is_loaded(pos) && self.entities_tick_in((pos[0] >> 4, pos[2] >> 4)))
             }
             ["biome", _, _] => {
                 let pos = self.loaded_pos(s, &a("pos"))?;

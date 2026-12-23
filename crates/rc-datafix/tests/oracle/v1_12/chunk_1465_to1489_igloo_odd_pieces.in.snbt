@@ -1,0 +1,8 @@
+{
+    DataVersion: 1465,
+    Level: {Structures: {Starts: {
+        A: {id: "A", Children: [I; 1, 2]}, B: {id: "B", Children: [B;]}, C: {id: "C", Children: [L; 3]}, D: {id: "D", Children: {}},
+        E: {Children: [{id: "Iglu"}]}, F: 5, G: [{Children: []}], H: {id: "H", Children: "x"}, I: {id: "I", Children: [{id: "iglu"}, [], {}]},
+        J: {id: "J", Children: [{id: "Iglu"}, 1b]}
+    }}}
+}

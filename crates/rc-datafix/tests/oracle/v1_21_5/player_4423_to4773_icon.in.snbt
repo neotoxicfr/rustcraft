@@ -1,0 +1,6 @@
+{
+  DataVersion: 4423, Pos: [0.5d, 64d, 0.5d], Health: 20f, respawn: {pos: [I; 1, 64, 2], angle: 45f},
+  Inventory: [{Slot: 0b, id: "minecraft:chain", count: 1}], EnderItems: [5],
+  equipment: {head: {id: "minecraft:chain", count: 1}}, recipeBook: {recipes: [], isGuiOpen: 1b},
+  locator_bar_icon: {color: 255, style: "minecraft:bowtie", Inventory: "x"}
+}

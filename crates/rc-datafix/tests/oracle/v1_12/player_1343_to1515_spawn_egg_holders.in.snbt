@@ -1,0 +1,13 @@
+{
+    DataVersion: 1343,
+    Inventory: [
+        {id: "minecraft:spawn_egg", Count: 1b},
+        {id: "minecraft:spawn_egg", Count: 1b, tag: {}},
+        {id: "minecraft:spawn_egg", Count: 1b, tag: {EntityTag: {id: "mymod:x", HandItems: [{id: "minecraft:web", Count: 1b}]}}},
+        {id: "minecraft:spawn_egg", Count: 1b, tag: {EntityTag: 5}},
+        {id: "minecraft:spawn_egg", Count: 1b, tag: {EntityTag: {CustomName: "x"}}},
+        {id: "minecraft:spawn_egg", Count: 1b, tag: {EntityTag: {id: "Creeper"}}},
+        {id: "minecraft:spawn_egg", Count: 1b, Damage: 50s, tag: {EntityTag: {id: "creeper", powered: 1b}, display: {Name: "Boom"}}},
+        {id: "minecraft:spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:zombie", CustomName: "Z", HandItems: [{id: "minecraft:web", Count: 1b}, {}], Passengers: [{id: "minecraft:evocation_illager"}]}}}
+    ]
+}

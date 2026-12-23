@@ -22,10 +22,10 @@ static WRITING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 const CLOSING_WAIT: Duration = Duration::from_secs(3);
 
 /// One capture being written, until dropped (a writer that panics counts as done too).
-struct Writing;
+pub(crate) struct Writing;
 
 impl Writing {
-    fn start() -> Writing {
+    pub(crate) fn start() -> Writing {
         *WRITING.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         Writing
     }
@@ -145,7 +145,12 @@ fn encode(file: std::fs::File, data: &[u8], row: usize, w: u32, h: u32, bgra: bo
 /// Game message for a successful capture: underlined name, click = open the file.
 fn success(path: &Path) -> Component {
     let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let mut link = Component::text(name);
+    Component::translate("screenshot.success", vec![Arg::Component(open_file_link(name, path))])
+}
+
+/// Underlined `shown`, whose click opens the file or the folder `path`.
+pub(crate) fn open_file_link(shown: String, path: &Path) -> Component {
+    let mut link = Component::text(shown);
     link.style.underlined = Some(true);
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     link.style.click = Some(std::sync::Arc::new(ClickEvent {
@@ -153,7 +158,7 @@ fn success(path: &Path) -> Component {
         value: abs.to_string_lossy().into_owned(),
         nbt: None,
     }));
-    Component::translate("screenshot.success", vec![Arg::Component(link)])
+    link
 }
 
 impl App {

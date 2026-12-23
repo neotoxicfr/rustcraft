@@ -1,0 +1,36 @@
+{
+    respawn: "none",
+    ShoulderEntityLeft: {},
+    RootVehicle: {Entity: {Passengers: [{id: "minecraft:villager"}]}},
+    recipeBook: {
+        recipes: ["minecraft:quartz_slab_from_stonecutting", 5],
+        toBeDisplayed: ["minecraft:quartz_slab_from_quartz_block_stonecutting"]
+    },
+    ender_pearls: {id: "minecraft:ender_pearl"},
+    EnderItems: [
+        {components: {"minecraft:use_remainder": {id: "minecraft:iron_chain"}}, id: 5},
+        {components: "x", id: "minecraft:iron_chain"},
+        {
+            components: {
+                "minecraft:bundle_contents": {id: "chain"},
+                "minecraft:entity_data": {Passengers: [{id: "minecraft:villager"}], id: "minecraft:unknown"},
+                "minecraft:container": [{item: {id: "chain"}}, 3],
+                "minecraft:consumable": "spear"
+            },
+            id: "minecraft:iron_chain"
+        },
+        {
+            components: {
+                "minecraft:block_entity_data": {components: {"minecraft:consumable": {animation: "spear"}}},
+                "minecraft:can_break": {predicates: [{blocks: "minecraft:chain"}]},
+                "minecraft:consumable": {animation: 5}
+            },
+            id: "minecraft:iron_chain"
+        },
+        {count: 1, id: "Bad Name"},
+        {}
+    ],
+    equipment: {mainhand: 5, offhand: {id: "minecraft:iron_chain"}},
+    DataVersion: 4314,
+    Inventory: [{count: 1, Slot: 0b, id: "chain"}, 5]
+}

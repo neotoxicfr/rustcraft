@@ -1,0 +1,8 @@
+{
+    DataVersion: 1343,
+    Level: {
+        xPos: 1, zPos: -1, UpgradeData: {Sides: 5b, mymod: 1b},
+        Sections: [{Y: 3b, SkyLight: [B; 1, 2], mymod: "x"}, {Y: "x"}, {Y: 3b, Palette: [{Name: "minecraft:stone"}]}, {Y: 15b}],
+        TileEntities: [{id: "minecraft:chest", x: 16, y: 300, z: -16}, {id: "minecraft:chest", x: 17, y: -5, z: -16}, {id: "mymod:a", x: 5, y: 1, z: 5}, {id: "minecraft:sign", x: 21, y: 1, z: -11}, {id: "minecraft:hopper", y: 2}]
+    }
+}

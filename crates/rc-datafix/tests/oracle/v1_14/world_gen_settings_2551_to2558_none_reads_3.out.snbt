@@ -1,0 +1,35 @@
+{
+    seed: 3.9f,
+    dimensions: {
+        "sky:void": {generator: {biome: "hell", type: "mymod:void"}, n: 2},
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: "minecraft:overworld",
+                seed: 3L,
+                biome_source: {seed: 3L, large_biomes: 0b, type: "minecraft:vanilla_layered"},
+                type: "minecraft:noise"
+            }
+        },
+        "minecraft:the_nether": {
+            type: "minecraft:the_nether",
+            generator: {
+                settings: "minecraft:nether",
+                seed: 3L,
+                biome_source: {seed: 3L, preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            }
+        },
+        "a:land": {generator: 5, n: 1},
+        "sky:b": {generator: {biome: "hell", type: "mymod:void"}, n: 0},
+        "minecraft:the_end": {
+            type: "minecraft:the_end",
+            generator: {
+                settings: "minecraft:end",
+                seed: 3L,
+                biome_source: {seed: 3L, type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            }
+        }
+    }
+}

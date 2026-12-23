@@ -1,0 +1,90 @@
+{
+    data: {
+        PlayerScores: [{Objective: "o0", Locked: 1b, Score: 3, display: "{\"text\":\"d\"}", Name: "A"}],
+        Objectives: [
+            {
+                DisplayName: "{\"text\":\"o0\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.mined:minecraft.smooth_stone_slab",
+                Name: "o0"
+            },
+            {
+                DisplayName: "{\"text\":\"o1\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.mined:minecraft.oak_wall_sign",
+                Name: "o1"
+            },
+            {
+                DisplayName: "{\"text\":\"o2\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.crafted:minecraft.red_dye",
+                Name: "o2"
+            },
+            {
+                DisplayName: "{\"text\":\"o3\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.used:minecraft.oak_sign",
+                Name: "o3"
+            },
+            {
+                DisplayName: "{\"text\":\"o4\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.broken:minecraft.green_dye",
+                Name: "o4"
+            },
+            {
+                DisplayName: "{\"text\":\"o5\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.picked_up:minecraft.yellow_dye",
+                Name: "o5"
+            },
+            {
+                DisplayName: "{\"text\":\"o6\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.dropped:minecraft.ravager_spawn_egg",
+                Name: "o6"
+            },
+            {
+                DisplayName: "{\"text\":\"o7\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.killed:minecraft.ravager",
+                Name: "o7"
+            },
+            {
+                DisplayName: "{\"text\":\"o8\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.killed_by:minecraft.ravager",
+                Name: "o8"
+            },
+            {
+                DisplayName: "{\"text\":\"o9\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.custom:minecraft.jump",
+                Name: "o9"
+            },
+            {
+                DisplayName: "{\"text\":\"o10\"}",
+                RenderType: "integer",
+                CriteriaName: "health",
+                Name: "o10"
+            },
+            {
+                DisplayName: "{\"text\":\"o11\"}",
+                RenderType: "integer",
+                CriteriaName: "sign",
+                Name: "o11"
+            }
+        ],
+        Teams: [
+            {
+                DisplayName: "{\"text\":\"T\"}",
+                MemberNameSuffix: "{\"text\":\">\"}",
+                MemberNamePrefix: "{\"text\":\"<\"}",
+                Name: "t",
+                Players: ["A"]
+            }
+        ],
+        DisplaySlots: {slot_0: "o0"}
+    },
+    DataVersion: 1519
+}

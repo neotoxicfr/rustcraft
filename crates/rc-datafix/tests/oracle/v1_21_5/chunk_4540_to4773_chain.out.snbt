@@ -1,0 +1,49 @@
+{
+    block_entities: [
+        {
+            x: 0,
+            y: 0,
+            z: 0,
+            Items: [
+                {count: 64, Slot: 0b, id: "minecraft:iron_chain"},
+                {count: 1, Slot: 1b, id: "minecraft:iron_chain"}
+            ],
+            id: "minecraft:chest"
+        },
+        {final_state: "minecraft:iron_chain[axis=x]{a:1}", id: "minecraft:jigsaw"},
+        {final_state: "minecraft:iron_chain{a:1}", id: "minecraft:jigsaw"},
+        {final_state: "minecraft:iron_chain", id: "minecraft:jigsaw"},
+        {final_state: "minecraft:iron_chain", id: "minecraft:jigsaw"},
+        {final_state: "stone[a=b]", id: "minecraft:jigsaw"},
+        {final_state: "minecraft:chain_command_block[facing=up]", id: "minecraft:jigsaw"},
+        {final_state: "[chain", id: "minecraft:jigsaw"},
+        {final_state: "minecraft:chain ", id: "minecraft:jigsaw"},
+        {final_state: 5, id: "minecraft:jigsaw"}
+    ],
+    DataVersion: 4540,
+    fluid_ticks: [{i: "minecraft:chain"}],
+    sections: [
+        {
+            biomes: {palette: ["minecraft:plains", "minecraft:chain"]},
+            Y: 0b,
+            block_states: {
+                data: [L; 1],
+                palette: [
+                    {Properties: {waterlogged: "true", axis: "x"}, Name: "minecraft:iron_chain"},
+                    {Name: "minecraft:iron_chain"},
+                    {Name: "minecraft:iron_chain"},
+                    {Name: "stone"},
+                    {Name: 5},
+                    {Properties: {axis: "x"}},
+                    {Name: "minecraft:chain_command_block"},
+                    {Name: "Chain"}
+                ]
+            }
+        }
+    ],
+    block_ticks: [
+        {p: 0, x: 1, i: "minecraft:iron_chain", y: 2, z: 3, t: 1},
+        {i: "minecraft:stone"},
+        {i: "#minecraft:chain"}
+    ]
+}

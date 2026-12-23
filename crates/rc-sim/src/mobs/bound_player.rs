@@ -105,6 +105,15 @@ impl Server {
         installed.into_iter().chain(others).collect()
     }
 
+    /// Seats of the players of the world the server works in, the installed one first (`None`: the
+    /// host), spectators and the dead not yet removed included: the game's player list of a world.
+    /// Read before the loop that installs them in turn (`as_player`), whoever is installed.
+    pub(crate) fn seats_of_players_here(&self) -> smallvec::SmallVec<[Option<usize>; 8]> {
+        let installed = self.player_stands_here() && !self.life.vit.removed_after_death();
+        let others = self.kept_players().filter(|(_, c)| !c.vit.removed_after_death() && self.stands_here(&c.client_world));
+        installed.then(|| self.installed_seat()).into_iter().chain(others.map(|(seat, _)| seat)).collect()
+    }
+
     /// Seats of the living players of this world, spectators aside, whose box touches `area`, the
     /// installed one first (`None`: the host): what the game's search of the players in a box
     /// finds.
@@ -152,6 +161,26 @@ impl Server {
         }
         let mut here = self.kept_players().filter(|(_, c)| !c.vit.dead && self.stands_here(&c.client_world));
         here.find(|(_, c)| c.player_id == id).map(|(seat, _)| seat)
+    }
+
+    /// Seat of the player of profile `uuid` in the world the server works in (the installed one
+    /// included), spectators and the dead not yet removed included.
+    pub(crate) fn seat_of_profile_here(&self, uuid: u128) -> Option<Option<usize>> {
+        if uuid == self.uuid {
+            return (self.player_stands_here() && !self.life.vit.removed_after_death()).then(|| self.installed_seat());
+        }
+        let mut here = self.kept_players().filter(|(_, c)| !c.vit.removed_after_death() && self.stands_here(&c.client_world));
+        here.find(|(_, c)| c.uuid == uuid).map(|(seat, _)| seat)
+    }
+
+    /// Runs `f` with the player of seat `seat`, who stands in the world the server works in,
+    /// installed, then puts back the player found.
+    pub(crate) fn with_player_here<R>(&mut self, seat: Option<usize>, f: impl FnOnce(&mut Server) -> R) -> R {
+        let before = self.installed_seat();
+        self.switch_installed_player(seat);
+        let r = f(self);
+        self.switch_installed_player(before);
+        r
     }
 
     /// Installs, for mob `m`, the player of seat `seat`: the lines of sight the mob already traced

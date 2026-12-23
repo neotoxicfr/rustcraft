@@ -1,0 +1,12 @@
+{
+    DataVersion: 4308,
+    data: {
+        tickets: [
+            {type: "minecraft:forced", level: 31, ticks_left: 0L, chunk_pos: -4294967295L},
+            {chunk_pos: "x"},
+            {type: "a"},
+            5,
+            {chunk_pos: 4294967298.0d}
+        ]
+    }
+}

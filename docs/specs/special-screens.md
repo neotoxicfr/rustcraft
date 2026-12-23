@@ -534,7 +534,9 @@ texture `textures/gui/book.png`, part 192 × 192 at `(L, 2)` with `L = (W − 19
   otherwise "dark" colour = dye colour × 0.4 per component (glowing black:
   `0xFFF0EBCC`, case of in-world rendering).
 - "In-game" screen (gradient, no pause). Title `sign.edit` (hanging: `hanging_sign.edit`)
-  centred at `(W/2, 40)`, white with shadow. "Done" button `(W/2 − 100, H/4 + 144)` 200 × 20.
+  centred at `(W/2, 40)`, white with shadow. "Done" button `(W/2 − 100, H/4 + 144)` 200 × 20,
+  highlighted under the mouse; Tab gives it the focus for good (nothing else can have it) and
+  the space bar then presses it instead of typing, Enter still changes line.
 - Drawing, origin `(W/2, Y)`:
   - standing or wall sign: Y = 90; background `textures/gui/signs/<wood>.png` (24 × 26) translated
     by (0, 27) and scaled 3.9, source part `(0, 0, 24, h)` at `(−12, −13)` with h = 12
@@ -545,7 +547,10 @@ texture `textures/gui/book.png`, part 192 × 192 at `(L, 2)` with `L = (W − 19
   - Line i at `(−width/2, 10i − 20)` (resp. `9i − 18`), no shadow, colour above.
   - Cursor (standard blinking) on the active line: at the end of the line, "append" cursor
     (underscore); in the middle, opaque vertical bar of the height of a line; selection
-    highlighted.
+    highlighted. In a right-to-left language, the underscore follows the line as shown, but the
+    bar and the selection are measured on the line as typed. All of it (text, cursors,
+    highlight, input method area) at the scale of the text, laid out in whole units around
+    the origin.
 - Input: Up → previous line (modulo 4), Down or Enter → next, cursor at the end of
   the line. Standard text editing (clipboard included) refusing any line whose font width
   would exceed the max width. Each modification **immediately** updates the text of the

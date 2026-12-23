@@ -4,6 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use crate::generation::command_generators::f3_generator_no_wait;
 use crate::server::Server;
 
 #[derive(Default)]
@@ -56,9 +57,13 @@ impl GenDebug {
 }
 
 impl Server {
-    /// Lines requested by the F3 screen, recomputed outside the lock.
+    /// Lines requested by the F3 screen, recomputed outside the lock. While the generator they are
+    /// read from is still being built, they stay requested: the next tick asks again.
     pub(crate) fn gen_debug_tick(&mut self) {
         let Some(at) = self.gen_debug.pending() else { return };
+        if f3_generator_no_wait() && self.command_generator_is_being_built() {
+            return;
+        }
         let lines = self.gen_debug_lines(at);
         self.gen_debug.store(at, lines);
     }

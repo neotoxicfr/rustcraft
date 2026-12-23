@@ -1,0 +1,12 @@
+{
+    DataVersion: 3086,
+    Entities: [
+        {Variant: 0, variant: "minecraft:temperate", id: "minecraft:frog"},
+        {Variant: 1b, variant: "minecraft:warm", id: "minecraft:frog"},
+        {Variant: 2L, variant: "minecraft:cold", id: "minecraft:frog"},
+        {Variant: 0.9d, variant: "minecraft:temperate", id: "minecraft:frog"},
+        {id: "minecraft:frog"},
+        {Variant: "warm", variant: "warm", id: "minecraft:frog"},
+        {Variant: 9, id: "minecraft:tadpole"}
+    ]
+}

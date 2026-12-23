@@ -1,0 +1,5 @@
+{
+    DataVersion: 1139,
+    "stat.jump": 5, "stat.playOneMinute": 200, "stat.swimOneCm": 7, "stat.mineBlock.minecraft.grass": 3, "stat.useItem.minecraft.spawn_egg": 1, "stat.craftItem.minecraft.planks": 4,
+    "stat.killEntity.PigZombie": 2, "stat.entityKilledBy.VillagerGolem": 1, "stat.pickup.minecraft.tallgrass": 6
+}

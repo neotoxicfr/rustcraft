@@ -1,0 +1,11 @@
+{
+    Inventory: [
+        {
+            Damage: 0s,
+            id: "minecraft:spawn_egg",
+            tag: {
+                EntityTag: {Items: [{id: 350s}, {id: 383s, Damage: 50s}], id: "minecraft:chest_minecart"}
+            }
+        }
+    ]
+}

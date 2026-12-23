@@ -1,0 +1,15 @@
+{
+    generatorOptions: {
+        biome: "minecraft:plains",
+        layers: [
+            {block: "minecraft:stone", height: -1},
+            {block: "minecraft:air", height: 3},
+            {block: "minecraft:air", height: 2},
+            {block: "minecraft:air", height: 1},
+            {block: "minecraft:air", height: 1}
+        ],
+        structures: {village: {}}
+    },
+    generatorName: "flat",
+    DataVersion: 1343
+}

@@ -7,7 +7,6 @@
 use hashbrown::HashSet;
 use std::sync::{Mutex, OnceLock};
 
-use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 use serde_json::Value;
@@ -502,7 +501,7 @@ impl Mob {
         self.cube.fuse >= 0
     }
 
-    fn can_explode(&self) -> bool {
+    pub(crate) fn can_explode(&self) -> bool {
         self.cube.explosion.is_some() && self.alive() && !self.is_primed()
     }
 }
@@ -925,7 +924,8 @@ impl Server {
 
     // ----- Contact with the player -----
 
-    /// The contact with a player of the cubes the player touches (box inflated by 1; 0.5; 1).
+    /// The contact with a player of the cubes the player touches (its box inflated by 1; 0.5; 1,
+    /// joined to its vehicle's when it rides one: the box it picks things up in).
     pub(crate) fn cubes_player_touch(&mut self) {
         let now = self.pos;
         let last = self.mobs.cubes.last_player.replace(now).unwrap_or(now);
@@ -933,11 +933,7 @@ impl Server {
         if self.game_mode == 3 || self.life.vit.dead || self.life.vit.health <= 0.0 {
             return;
         }
-        let pb = self.player_aabb();
-        let area = rc_physics::Aabb {
-            min: [pb.min[0] - 1.0, pb.min[1] - 0.5, pb.min[2] - 1.0],
-            max: [pb.max[0] + 1.0, pb.max[1] + 0.5, pb.max[2] + 1.0],
-        };
+        let area = self.player_pickup_area();
         let ids: Vec<i32> = self
             .mobs
             .list
@@ -980,23 +976,39 @@ impl Server {
         }
     }
 
-    /// Push of a full sulfur cube by the player.
+    /// Position and height of what carries the player, its lowest vehicle (`m`: a mob taken out
+    /// of the list, which may be it); `None` on foot.
+    fn vehicle_pushing_cube(&self, m: &Mob) -> Option<([f64; 3], f64)> {
+        if let Some(root) = self.player_root_vehicle() {
+            let mob = if root == m.id { Some(m) } else { self.mob_ref(root) };
+            return mob
+                .map(|v| (v.pos(), f64::from(v.height())))
+                .or_else(|| self.cart_ref(root).map(|c| (c.pos, c.bbox().max[1] - c.pos[1])));
+        }
+        let at = crate::nbtio::f64s::<3>(self.deco_nbt(self.deco.seat?)?.get("Pos"))?;
+        Some((at, crate::decoration::cushion::cushion_box(at).max[1] - at[1]))
+    }
+
+    /// Push of a full sulfur cube by the player: by its vehicle when it rides one, about half as
+    /// hard, at the speed of that vehicle unless the player steers it.
     fn sulfur_player_push(&mut self, m: &mut Mob) {
         if !m.has_body_item() {
             return;
         }
-        let c2p = [m.pos()[0] - self.pos[0], m.pos()[1] - self.pos[1], m.pos()[2] - self.pos[2]];
+        let vehicle = self.vehicle_pushing_cube(m);
+        let (at, ph) = vehicle.unwrap_or_else(|| (self.pos, self.player_aabb().max[1] - self.pos[1]));
+        let c2p = [m.pos()[0] - at[0], m.pos()[1] - at[1], m.pos()[2] - at[2]];
         let hd = (c2p[0] * c2p[0] + c2p[2] * c2p[2]).sqrt();
-        let ph = self.player_aabb().max[1] - self.pos[1];
-        let (feet, bottom) = (self.pos[1], m.pos()[1]);
+        let (feet, bottom) = (at[1], m.pos()[1]);
         let top = bottom + f64::from(m.height());
         if !(hd < f64::from(1.3f32) && feet <= top && feet + ph > bottom) {
             return;
         }
         let kb = (1.0 - m.knockback_resistance()).max(0.0);
         let dir = normalize([c2p[0], 0.0, c2p[2]]).map(|v| v * kb);
-        let sp = self.mobs.cubes.player_speed;
-        let speed = ((sp[0] * sp[0] + sp[1] * sp[1] + sp[2] * sp[2]).sqrt() * 2.0 * f64::from(0.3f32)).clamp(0.0, 0.5);
+        let (sp, scale) =
+            (self.player_known_speed(), if vehicle.is_some() { 0.16f32 } else { 0.3f32 });
+        let speed = ((sp[0] * sp[0] + sp[1] * sp[1] + sp[2] * sp[2]).sqrt() * 2.0 * f64::from(scale)).clamp(0.0, 0.5);
         let up = if m.on_ground { kb * f64::from(0.3f32) } else { 0.0 };
         let pv = [dir[0] * speed, up * speed, dir[2] * speed];
         m.needs_sync = true;
@@ -1090,7 +1102,7 @@ impl Server {
 
     /// Fuse (short and random if imminent), priming sound and event. The cube becomes invulnerable
     /// for good, by the flag every mob saves (`Invulnerable`): the fuse alone does not protect it.
-    fn sulfur_prime(&mut self, m: &mut Mob, imminent: bool) -> bool {
+    pub(crate) fn sulfur_prime(&mut self, m: &mut Mob, imminent: bool) -> bool {
         let Some((_, _, fuse)) = m.cube.explosion else { return false };
         if !m.alive() || !self.rule("minecraft:tnt_explodes", true) || m.is_primed() {
             return false;
@@ -1204,19 +1216,14 @@ impl Server {
             .collect()
     }
 
-    /// Change of the body item: goals, archetypes, send.
+    /// Change of the body item: goals, archetypes.
     pub(crate) fn sulfur_equipment_check(&mut self, m: &mut Mob) {
         let current = m.equipment[BODY].clone();
         if current == m.cube.last_body {
             return;
         }
-        let previous = std::mem::replace(&mut m.cube.last_body, current.clone());
+        let previous = std::mem::replace(&mut m.cube.last_body, current);
         self.sulfur_body_changed(m, previous.as_ref());
-        if m.track.paired() {
-            let net = self.net(current.as_ref());
-            let slots: rc_proto_v777::entity::Equipment = vec![(BODY as u8, net)];
-            let _ = self.send(Event::Entity(EntityEvent::Equipment { id: m.id, slots }));
-        }
     }
 
     fn sulfur_body_changed(&mut self, m: &mut Mob, previous: Option<&Stack>) {
@@ -1387,26 +1394,21 @@ impl Server {
             self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
             return Some(true);
         }
-        if item == "minecraft:shears" && m.has_body_item() {
-            let s = self.mob_set_item_slot(m, BODY, None).expect("body item");
-            self.sulfur_eject(m, s);
-            self.cube_sound(m, "minecraft:entity.sulfur_cube.eject", 1.0, 1.0);
-            m.cube.pickup_timer = 100;
+        if item == "minecraft:shears"
+            && let Some(removed) = m.equipment[BODY].clone()
+        {
+            self.mob_shear(m, 7, held.as_ref());
+            self.sheared_by_player(m);
             self.hurt_item(slot, 1);
+            self.trig_sheared_equipment(&removed, crate::progress::pred::Who::Mob(m));
             return Some(true);
         }
         if let Some(h) = held.as_ref()
             && self.item_tag(&h.id, "minecraft:sulfur_cube_swallowable")
         {
-            if let Some(cur) = m.equipment[BODY].clone() {
-                if cur.id == h.id {
-                    return Some(false);
-                }
-                self.sulfur_eject(m, cur);
+            if !self.sulfur_swallow(m, h) {
+                return Some(false);
             }
-            self.mob_set_item_slot(m, BODY, Some(Stack { count: 1, ..h.clone() }));
-            m.drop_chance[BODY] = 2.0;
-            self.cube_sound(m, "minecraft:entity.sulfur_cube.absorb", 1.0, 1.0);
             self.sulfur_consume(slot);
             // Heard twice: once from the cube, once from the player like any click on a mob.
             self.mob_game_event(m, "minecraft:entity_interact");
@@ -1419,6 +1421,38 @@ impl Server {
             return Some(true);
         }
         None
+    }
+
+    /// One `item` into the cube, given by hand or by a dispenser: a small cube takes nothing, a
+    /// full one only another item, and drops the one it had. True if it took it.
+    pub(crate) fn sulfur_swallow(&mut self, m: &mut Mob, item: &Stack) -> bool {
+        if m.is_baby() {
+            return false;
+        }
+        let full = m.equipment[BODY].clone();
+        if let Some(current) = &full {
+            if current.id == item.id {
+                return false;
+            }
+            self.sulfur_eject(m, current.clone());
+        }
+        self.mob_set_item_slot(m, BODY, Some(Stack { count: 1, ..item.clone() }));
+        m.drop_chance[BODY] = 2.0;
+        // One item for another counts at once; the first one waits for the cube's next tick.
+        if full.is_some() {
+            self.sulfur_equipment_check(m);
+        }
+        self.cube_sound(m, "minecraft:entity.sulfur_cube.absorb", 1.0, 1.0);
+        true
+    }
+
+    /// Shearing of a full cube: its item falls, and it picks nothing up for 5 seconds.
+    pub(super) fn sulfur_shear(&mut self, m: &mut Mob) {
+        if let Some(removed) = self.mob_set_item_slot(m, BODY, None) {
+            self.sulfur_eject(m, removed);
+        }
+        self.cube_sound(m, "minecraft:entity.sulfur_cube.eject", 1.0, 1.0);
+        m.cube.pickup_timer = 100;
     }
 
     fn sulfur_consume(&mut self, slot: usize) {
@@ -1474,8 +1508,10 @@ impl Server {
             m.cube.age_locked = int(&data, "age_locked").is_some_and(|v| v != 0);
         }
         m.cube.from_bucket = true;
+        // The player who empties it hears it from its own client.
+        let centre = at.map(|v| f64::from(v) + 0.5);
+        self.play_sound_for_others("minecraft:item.bucket.empty_sulfur_cube", 6, centre, 1.0, 1.0);
         self.add_mob(m);
-        self.world_sound("minecraft:item.bucket.empty_sulfur_cube", 6, pos, 1.0, 1.0);
         // The mob placed is heard, the item counts as used (a bucket with no fluid places no block).
         self.game_event_block("minecraft:entity_place", at, Some(Ent::Player), None);
         self.award_stat("minecraft:used", &bucket.id, 1);

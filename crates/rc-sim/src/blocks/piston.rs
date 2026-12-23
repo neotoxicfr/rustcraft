@@ -459,8 +459,8 @@ impl Server {
 
     /// Entities touched by the moving block at `p` going to `next`: pushed by the
     /// swept area (mobs, minecarts and boats, projectiles and fishing bobbers, items, orbs, primed
-    /// TNT, falling blocks, End crystals, armor stands and mannequins; what hangs on a block falls), then
-    /// dragged by honey. The player is pushed by their client, which replays the piston.
+    /// TNT, falling blocks, End crystals, armor stands and mannequins, players; what hangs on a block
+    /// falls), then dragged by honey.
     fn mover_push_entities(&mut self, p: P, m: &Moving, next: f32) {
         let sweep = self.phys.piston_sweep(p, m, next);
         let carry = self.phys.honey_carry(p, m, next);
@@ -475,8 +475,8 @@ impl Server {
         self.bs.noclip = prev;
     }
 
-    /// Mobs, minecarts and boats, projectiles, items, orbs, TNT, falling blocks, End crystals and
-    /// decorations whose box touches `area`, pushed or dragged.
+    /// Players, mobs, minecarts and boats, projectiles, items, orbs, TNT, falling blocks, End
+    /// crystals and decorations whose box touches `area`, pushed or dragged.
     fn push_targets(&mut self, area: Aabb, sw: Option<&Sweep>, carry: Option<&(Aabb, u8, f64)>, p: P) {
         let apply = |e: &mut dyn PistonTarget| {
             if let Some(sw) = sw {
@@ -486,6 +486,7 @@ impl Server {
                 carry_stuck(c, p, e);
             }
         };
+        self.push_players(&area, &apply);
         for i in 0..self.mobs.list.len() {
             if !self.mobs.list.get(i).is_some_and(|o| !o.removed && o.touches(&area)) {
                 continue;

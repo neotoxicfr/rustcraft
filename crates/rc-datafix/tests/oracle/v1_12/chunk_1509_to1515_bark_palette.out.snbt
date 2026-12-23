@@ -1,0 +1,24 @@
+{
+    Level: {
+        Sections: [
+            {
+                Palette: [
+                    {Name: "minecraft:oak_wood"},
+                    {Name: "minecraft:spruce_wood"},
+                    {Name: "minecraft:birch_wood"},
+                    {Name: "minecraft:jungle_wood"},
+                    {Name: "minecraft:acacia_wood"},
+                    {Name: "minecraft:dark_oak_wood"},
+                    {Name: "minecraft:stripped_oak_wood"},
+                    {Name: "minecraft:stripped_spruce_wood"},
+                    {Name: "minecraft:stripped_birch_wood"},
+                    {Name: "minecraft:stripped_jungle_wood"},
+                    {Name: "minecraft:stripped_acacia_wood"},
+                    {Name: "minecraft:stripped_dark_oak_wood"}
+                ],
+                Y: 0b
+            }
+        ]
+    },
+    DataVersion: 1509
+}

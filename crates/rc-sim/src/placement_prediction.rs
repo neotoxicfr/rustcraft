@@ -12,7 +12,7 @@ use rc_data::VersionData;
 use crate::blocks::Table;
 use crate::blocks::placement::{Placer, SecondBlock};
 use crate::blocks::rules::{BlockReader, PlacementRules};
-use crate::blocks::{Dir, P};
+use crate::blocks::{Dir, Kind, P};
 use crate::tag_bits::TagId;
 
 /// The client's world as the placement rules read it.
@@ -37,6 +37,9 @@ pub trait ClientWorld {
     /// Creakings are active (night range of the day timeline, overworld only): a creaking heart
     /// placed between its logs wakes up instead of going dormant.
     fn creaking_active(&self) -> bool;
+    /// Signal of the only frame turned towards `face` whose box touches the cell `p`: 0 empty, else
+    /// 1 to 8 by the rotation of its item; `None` without a frame or with several.
+    fn frame_signal(&self, p: [i32; 3], face: u8) -> Option<i32>;
 }
 
 /// Night range of the day timeline at the overworld's time of day `day_time`, during which
@@ -88,7 +91,6 @@ impl PlacementPredictor {
         PlacementPredictor { table: Table::shared(data) }
     }
 
-    #[cfg(test)]
     pub(crate) fn table(&self) -> &Arc<Table> {
         &self.table
     }
@@ -103,7 +105,7 @@ impl PlacementPredictor {
         player: &PlacingPlayer,
         click: &BlockClick,
     ) -> Option<PredictedPlacement> {
-        let reader = ClientReader { world, table: &self.table, data };
+        let reader = ClientReader { world, table: &self.table, data, changed: Default::default() };
         let block = self.table.block_id(rc_data::rules::placed_block(click.item));
         if block == u16::MAX {
             return None;
@@ -119,7 +121,9 @@ impl PlacementPredictor {
         let ctx = reader.placement_target(block, click.item, click.clicked, face, click.at, &placer).ok()?;
         let pos = ctx.pos;
         let state = reader.placement_state(block, &ctx)?;
-        if !reader.placement_holds(block, state, pos) || world.obstructed(state, pos) {
+        // Nobody is in the way of scaffolding: it lets through whoever stands there.
+        let obstructed = reader.view().kind(state) != Kind::Scaffolding && world.obstructed(state, pos);
+        if !reader.placement_holds(block, state, pos) || obstructed {
             return None;
         }
         Some(PredictedPlacement { pos, state })
@@ -134,7 +138,7 @@ impl PlacementPredictor {
         pos: [i32; 3],
         state: u32,
     ) -> Option<([i32; 3], u32)> {
-        let reader = ClientReader { world, table: &self.table, data };
+        let reader = ClientReader { world, table: &self.table, data, changed: Default::default() };
         reader.placed_second_block(pos, state).filter(|s| s.on_client).map(|SecondBlock { pos, state, .. }| (pos, state))
     }
 }
@@ -146,15 +150,20 @@ pub fn solid_bucket_sound(item: &str) -> Option<&'static str> {
 }
 
 /// The client world read by the server's rules.
-struct ClientReader<'a, W: ?Sized> {
-    world: &'a W,
-    table: &'a Table,
-    data: &'a VersionData,
+pub(crate) struct ClientReader<'a, W: ?Sized> {
+    pub(crate) world: &'a W,
+    pub(crate) table: &'a Table,
+    pub(crate) data: &'a VersionData,
+    /// Cells changed on top of `world` while the shapes around a change are worked out.
+    pub(crate) changed: std::cell::RefCell<Vec<(P, u32)>>,
 }
 
 impl<W: ClientWorld + ?Sized> BlockReader for ClientReader<'_, W> {
     /// Void air outside the world's height, like the game's level.
     fn get(&self, p: P) -> u32 {
+        if let Some(&(_, state)) = self.changed.borrow().iter().find(|(q, _)| *q == p) {
+            return state;
+        }
         if (self.min_y()..self.top_y()).contains(&p[1]) {
             self.world.block_state(p)
         } else {
@@ -219,6 +228,10 @@ impl<W: ClientWorld + ?Sized> BlockReader for ClientReader<'_, W> {
 
     fn jukebox_signal(&self, _p: P) -> i32 {
         0
+    }
+
+    fn frame_signal(&self, p: P, d: Dir) -> Option<i32> {
+        self.world.frame_signal(p, d as u8)
     }
 
     fn test_block_signal(&self, _s: u32, _p: P) -> i32 {

@@ -18,7 +18,7 @@ use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
 use crate::kept_text::Kept;
 use crate::menu::{self, Kind};
-use crate::screens::{Cached, SearchIndexKey, decorate, refresh};
+use crate::screens::{Cached, SearchIndexKey, decorate, refresh, refresh_fake};
 use crate::tooltips::shared_cache::{self, ExtendedTooltip, ItemTooltip};
 use crate::widgets::TextField;
 
@@ -163,8 +163,15 @@ fn search_categories(book: usize) -> &'static [&'static str] {
     ][book.min(3)]
 }
 
-/// Item to draw: stack, corner, scale across and down, count and bar drawn.
-type Drawn = (ItemStack, f32, f32, (f32, f32), bool);
+/// Who an item drawn belongs to, for its model: the needles of a compass follow the player.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Owner {
+    Player,
+    Nobody,
+}
+
+/// Item to draw: stack, corner, scale across and down, count and bar drawn, owner.
+type Drawn = (ItemStack, f32, f32, (f32, f32), bool, Owner);
 
 /// Tooltip lines of a button and the button's rectangle.
 type WidgetTip = (Vec<Vec<StyledChar>>, (i32, i32, i32, i32));
@@ -173,7 +180,7 @@ type WidgetTip = (Vec<Vec<StyledChar>>, (i32, i32, i32, i32));
 type HoverSprites = [&'static str; 2];
 
 /// Filter button by book (crafting, the three furnaces) and state (all, craftable only).
-const FILTER_SPRITES: [[HoverSprites; 2]; 2] = [
+const FILTER_BUTTON_IMAGES: [[HoverSprites; 2]; 2] = [
     [
         ["recipe_book/filter_disabled", "recipe_book/filter_disabled_highlighted"],
         ["recipe_book/filter_enabled", "recipe_book/filter_enabled_highlighted"],
@@ -852,6 +859,10 @@ pub struct RecipeBook {
     page: usize,
     pub search: TextField,
     pub focused: bool,
+    /// The press comes less than 250 ms after another one of the same button (set by the caller).
+    pub quick: bool,
+    /// Left button held: the search field with the focus follows the mouse, wherever the press was.
+    held: bool,
     pub ghost: Option<Ghost>,
     last_placed: Option<i32>,
     /// Last recipe placed by a click since the screen opened (Enter / Space).
@@ -1329,6 +1340,7 @@ impl RecipeBook {
         self.overlay = None;
         self.focused = false;
         self.button_focused = false;
+        self.held = false;
         self.skip_release = false;
         self.forget_craftable();
     }
@@ -1337,11 +1349,15 @@ impl RecipeBook {
         (gui.width as i32) < 379
     }
 
+    /// Corner of the book.
+    fn corner(gui: &Gui) -> (i32, i32) {
+        let d = if Self::narrow(gui) { 0 } else { 86 };
+        ((gui.width as i32 - 147) / 2 - d, (gui.height as i32 - 166) / 2)
+    }
+
     /// Geometry of the book on this frame for the page view `view`.
     fn layout(&self, gui: &Gui, view: &PageView) -> Layout {
-        let d = if Self::narrow(gui) { 0 } else { 86 };
-        let bx = (gui.width as i32 - 147) / 2 - d;
-        let by = (gui.height as i32 - 166) / 2;
+        let (bx, by) = Self::corner(gui);
         let listed = view.listed.len();
         let pages = listed.div_ceil(20).max(1);
         let first = self.page_of(pages) * 20;
@@ -1495,6 +1511,7 @@ impl RecipeBook {
         let (kind, slots, window, _) = crate::screens::current(inv);
         let narrow = Self::narrow(gui);
         let at = MouseAt::of(Some(m));
+        self.held = button == 0;
         if self.visible {
             if !spectator {
                 let view = self.page_view(kind, ctx, &gui.lang, it, ench);
@@ -1542,7 +1559,22 @@ impl RecipeBook {
 
     /// A mouse button, any of them, comes up: true if the slots must not see it.
     pub fn release(&mut self) -> bool {
+        self.held = false;
         std::mem::take(&mut self.skip_release)
+    }
+
+    /// Mouse moved: true if the search field took it (focus on it, left button held), which leaves
+    /// nothing to the slots.
+    pub fn motion(&mut self, gui: &Gui, m: (f32, f32)) -> bool {
+        self.motion_from(Self::corner(gui).0, MouseAt::of(Some(m)))
+    }
+
+    fn motion_from(&mut self, bx: i32, at: MouseAt) -> bool {
+        let taken = self.visible && self.focused && self.held;
+        if taken {
+            self.search.drag(at.x - (bx + 25), 81);
+        }
+        taken
     }
 
     /// Press in the visible book: variants menu, page arrows, recipe buttons, search field, filter,
@@ -1600,10 +1632,15 @@ impl RecipeBook {
             }
             return true;
         }
-        // The magnifier takes any button, the field only the left one.
-        let field = button == 0 && at.over(layout.bx + 25, layout.by + 13, 81, 14);
-        self.focused = field || at.over(layout.bx + 8, layout.by + 13, 17, 14);
+        // The magnifier takes any button and gives the focus without moving the cursor, over the first
+        // 8 pixels of the field too; the field itself only takes the left one.
+        if at.over(layout.bx + 8, layout.by + 13, 25, 14) {
+            self.focused = true;
+            return true;
+        }
+        self.focused = button == 0 && at.over(layout.bx + 25, layout.by + 13, 81, 14);
         if self.focused {
+            self.search.click(at.x - (layout.bx + 25), 81, shift, self.quick);
             return true;
         }
         if button != 0 {
@@ -1731,6 +1768,7 @@ impl RecipeBook {
             let lit = at.over(bx, by, 20, 18) || self.button_focused;
             let name = if lit { "recipe_book/button_highlighted" } else { "recipe_book/button" };
             gui.sprite(name, bx as f32, by as f32, 20.0, 18.0, WHITE);
+            crate::widgets::button_cursor(at.over(bx, by, 20, 18), true);
         }
         if !(self.visible && narrow) {
             self.place_ghost(gui, screen, at, &mut items, &mut hover);
@@ -1754,7 +1792,7 @@ impl RecipeBook {
         gui.next_layer();
         let (bx, by) = (layout.bx as f32, layout.by as f32);
         gui.sprite_region("bg/recipe_book", 256.0, 256.0, 1.0, 1.0, bx, by, 147.0, 166.0);
-        self.draw_search_field(gui, queue, &layout);
+        self.draw_search_field(gui, queue, &layout, at);
         self.draw_filter(gui, &layout, at, &mut hover);
         // A category tab holding a newly unlocked recipe (among those its filter shows) bounces
         // vertically for 15 ticks; checked when the book shows and when recipes change, before
@@ -1762,6 +1800,8 @@ impl RecipeBook {
         let now = self.clock as f32 + it.pt;
         self.start_tab_bounce(&view.tabs, kind, ctx, now);
         self.draw_tabs(gui, &view, &layout, ctx, now, &mut items);
+        let mut other_tabs = layout.tabs(&view).filter(|t| t.2 != self.tab);
+        crate::widgets::button_cursor(other_tabs.any(|(x, y, _)| at.over(x, y, 35, 27)), true);
         self.chosen_tab = layout.tabs(&view).find(|t| t.2 == self.tab).map(|(x, y, _)| (x, y));
         self.draw_recipe_buttons(gui, it, ench, ctx, &view, &layout, at, link, &mut items, &mut hover);
         if layout.pages > 1 {
@@ -1792,7 +1832,7 @@ impl RecipeBook {
             if at.over(x, y, 16, 16) {
                 hover.ghost_stack = Some(s.clone());
             }
-            items.push((s, x as f32, y as f32, (1.0, 1.0), *result));
+            items.push((s, x as f32, y as f32, (1.0, 1.0), *result, Owner::Nobody));
         }
     }
 
@@ -1807,8 +1847,9 @@ impl RecipeBook {
     }
 
     /// Search field (§ 11.1): the hint while it is empty and without focus.
-    fn draw_search_field(&mut self, gui: &mut Gui, queue: &wgpu::Queue, layout: &Layout) {
+    fn draw_search_field(&mut self, gui: &mut Gui, queue: &wgpu::Queue, layout: &Layout, at: MouseAt) {
         let (x, y) = (layout.bx + 25, layout.by + 13);
+        crate::widgets::text_cursor(at.over(x, y, 81, 14), true);
         if self.search.text.is_empty() && !self.focused {
             gui.sprite("widget/text_field", x as f32, y as f32, 81.0, 14.0, WHITE);
             let keep = self.opts.kept_texts;
@@ -1825,8 +1866,9 @@ impl RecipeBook {
         let filter = self.settings[self.book].1;
         let (x, y) = (layout.bx + 110, layout.by + 12);
         let hovered = at.over(x, y, 26, 16);
-        let sprites = FILTER_SPRITES[usize::from(self.book != 0)][usize::from(filter)];
+        let sprites = FILTER_BUTTON_IMAGES[usize::from(self.book != 0)][usize::from(filter)];
         gui.sprite(sprites[usize::from(hovered)], x as f32, y as f32, 26.0, 16.0, WHITE);
+        crate::widgets::button_cursor(hovered, true);
         if hovered {
             let key = if filter { ["craftable", "smeltable", "blastable", "smokable"][self.book] } else { "all" };
             let line = translated_line(gui, format!("gui.recipebook.toggleRecipes.{key}"));
@@ -1856,7 +1898,7 @@ impl RecipeBook {
             let xs: &[i32] = if icons.len() == 1 { &[9] } else { &[3, 14] };
             for (icon, dx) in icons.iter().zip(xs) {
                 if let Some(id) = self.icon_item(icon, ctx) {
-                    items.push((ctx.stack(id), (x + dx) as f32, scaled(y + 5), (1.0, squeeze), false));
+                    items.push((ctx.stack(id), (x + dx) as f32, scaled(y + 5), (1.0, squeeze), false, Owner::Nobody));
                 }
             }
         }
@@ -1911,10 +1953,10 @@ impl RecipeBook {
             };
             let scale = (squeeze, squeeze);
             if identical_display {
-                items.push((stack.clone(), scaled(x + 5, px), scaled(y + 5, py), scale, false));
-                items.push((stack.clone(), scaled(x + 3, px), scaled(y + 3, py), scale, false));
+                items.push((stack.clone(), scaled(x + 5, px), scaled(y + 5, py), scale, false, Owner::Player));
+                items.push((stack.clone(), scaled(x + 3, px), scaled(y + 3, py), scale, false, Owner::Nobody));
             } else {
-                items.push((stack.clone(), scaled(x + 4, px), scaled(y + 4, py), scale, false));
+                items.push((stack.clone(), scaled(x + 4, px), scaled(y + 4, py), scale, false, Owner::Nobody));
             }
             if self.overlay.is_none() && at.over(x, y, 25, 25) {
                 let tooltip = shared_cache::item_tooltip(&stack, it, ench, gui, crate::screens::advanced(), false);
@@ -1980,6 +2022,7 @@ impl RecipeBook {
             let r = (layout.bx + dx, layout.by + 137, 12, 17);
             let hovered = at.over(r.0, r.1, r.2, r.3);
             gui.sprite(sprites[usize::from(hovered)], r.0 as f32, r.1 as f32, 12.0, 17.0, WHITE);
+            crate::widgets::button_cursor(hovered, true);
             if hovered {
                 hover.widget = Some((vec![translated_line(gui, format!("gui.recipebook.{key}"))], r));
             }
@@ -2035,7 +2078,7 @@ impl RecipeBook {
                 }
                 let s = stacks[(self.time / 30) as usize % stacks.len()].clone();
                 let (cx, cy) = (x + 2 + 3 + 7 * column, y + 2 + 3 + 7 * row);
-                thumbnails.push((s, cx as f32 - 3.0, cy as f32 - 3.0, (0.375, 0.375), false));
+                thumbnails.push((s, cx as f32 - 3.0, cy as f32 - 3.0, (0.375, 0.375), false, Owner::Player));
             }
         }
         self.flush_items(gui, queue, it, thumbnails);
@@ -2117,12 +2160,16 @@ impl RecipeBook {
             self.cache.resize_with(base + items.len(), || None);
         }
         if let Some(models) = gui.items.as_ref().map(|a| &a.models) {
-            for (k, (s, ..)) in items.iter().enumerate() {
-                refresh(&mut self.cache[base + k], s, it, models, 2000 + k as i32);
+            for (k, (s, .., owner)) in items.iter().enumerate() {
+                let cache = &mut self.cache[base + k];
+                match owner {
+                    Owner::Player => refresh(cache, s, it, models, 2000 + k as i32),
+                    Owner::Nobody => refresh_fake(cache, s, it, models),
+                }
             }
         }
         gui.stratum(Blend::Premultiplied);
-        for (k, (_, x, y, sc, _)) in items.iter().enumerate() {
+        for (k, (_, x, y, sc, ..)) in items.iter().enumerate() {
             if let Some(c) = &self.cache[base + k]
                 && !c.layers.is_empty()
             {
@@ -2134,7 +2181,7 @@ impl RecipeBook {
             }
         }
         gui.stratum(Blend::Normal);
-        for (k, (_, x, y, _, deco)) in items.iter().enumerate() {
+        for (k, (_, x, y, _, deco, _)) in items.iter().enumerate() {
             if *deco && let Some(c) = &self.cache[base + k] {
                 decorate(gui, queue, c, *x, *y, (c.stack.count, false));
             }

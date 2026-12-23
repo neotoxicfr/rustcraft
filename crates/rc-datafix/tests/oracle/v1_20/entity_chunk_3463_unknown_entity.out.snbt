@@ -1,0 +1,5 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [{Item: {id: "minecraft:scute", Count: 1b}, id: "minecraft:item"}, {id: "minecraft:breeze"}]
+}

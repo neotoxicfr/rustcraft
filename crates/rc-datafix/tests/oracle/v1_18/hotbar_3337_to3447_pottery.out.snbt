@@ -1,0 +1,36 @@
+{
+    0: [
+        {id: "minecraft:archer_pottery_sherd", Count: 1b},
+        {id: "minecraft:prize_pottery_sherd", Count: 1b},
+        {id: "minecraft:arms_up_pottery_sherd", Count: 1b},
+        {id: "minecraft:skull_pottery_sherd", Count: 1b},
+        {id: "minecraft:pottery_shard_blade", Count: 1b},
+        {id: "minecraft:archer_pottery_sherd", Count: 1b},
+        {id: "minecraft:howl_pottery_sherd", Count: 1b},
+        {}
+    ],
+    1: [
+        {id: "minecraft:angler_pottery_sherd", Count: 1b},
+        {id: "minecraft:archer_pottery_sherd", Count: 1b},
+        {id: "minecraft:arms_up_pottery_sherd", Count: 1b},
+        {id: "minecraft:blade_pottery_sherd", Count: 1b},
+        {id: "minecraft:brewer_pottery_sherd", Count: 1b},
+        {id: "minecraft:burn_pottery_sherd", Count: 1b},
+        {id: "minecraft:danger_pottery_sherd", Count: 1b},
+        {id: "minecraft:explorer_pottery_sherd", Count: 1b},
+        {id: "minecraft:friend_pottery_sherd", Count: 1b},
+        {id: "minecraft:heart_pottery_sherd", Count: 1b},
+        {id: "minecraft:heartbreak_pottery_sherd", Count: 1b},
+        {id: "minecraft:howl_pottery_sherd", Count: 1b},
+        {id: "minecraft:miner_pottery_sherd", Count: 1b},
+        {id: "minecraft:mourner_pottery_sherd", Count: 1b},
+        {id: "minecraft:plenty_pottery_sherd", Count: 1b},
+        {id: "minecraft:prize_pottery_sherd", Count: 1b},
+        {id: "minecraft:sheaf_pottery_sherd", Count: 1b},
+        {id: "minecraft:shelter_pottery_sherd", Count: 1b},
+        {id: "minecraft:skull_pottery_sherd", Count: 1b},
+        {id: "minecraft:snort_pottery_sherd", Count: 1b},
+        {id: "minecraft:foo_pottery_shard", Count: 1b}
+    ],
+    DataVersion: 3337
+}

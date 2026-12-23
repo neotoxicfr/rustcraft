@@ -1,0 +1,118 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            components: {
+                "minecraft:lodestone_tracker": {tracked: 0b, target: {pos: [I; 1, 2, 3], dimension: "minecraft:overworld"}}
+            },
+            id: "minecraft:compass"
+        },
+        {
+            count: 1,
+            components: {"minecraft:lodestone_tracker": {tracked: 1b}},
+            id: "minecraft:stone"
+        },
+        {count: 1, components: {"minecraft:lodestone_tracker": 5}, id: "minecraft:compass"},
+        {
+            count: 1,
+            components: {
+                "minecraft:item_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}"
+            },
+            id: "minecraft:white_banner"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{translate:block.minecraft.ominous_banner}"},
+            id: "minecraft:white_banner"
+        },
+        {
+            count: 1,
+            components: {"minecraft:custom_name": "{\"translate\":\"block.minecraft.ominous_banner\"}x"},
+            id: "minecraft:white_banner"
+        },
+        {
+            count: 1,
+            components: {"minecraft:custom_name": "\"block.minecraft.ominous_banner\""},
+            id: "minecraft:white_banner"
+        },
+        {
+            count: 1,
+            components: {"minecraft:custom_name": "{\"translate\":\"filled_map.monument\"}"},
+            id: "minecraft:white_banner"
+        },
+        {count: 1, components: {"minecraft:custom_name": 5}, id: "minecraft:white_banner"},
+        {count: 1, id: "minecraft:white_banner"},
+        {
+            count: 1,
+            components: {"minecraft:custom_name": "{\"translate\":\"block.minecraft.ominous_banner\"}"},
+            id: "minecraft:red_banner"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.monument\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.buried_treasure\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.explorer_jungle\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.explorer_swamp\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.mansion\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.trial_chambers\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.village_desert\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.village_plains\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.village_savanna\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.village_snowy\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"filled_map.village_taiga\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:custom_name": "{\"translate\":\"filled_map.id\"}"},
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {"minecraft:block_entity_data": {profile: {name: "Steve"}, id: "minecraft:skull"}},
+            id: "minecraft:player_head"
+        },
+        {count: 1, id: "minecraft:white_banner"}
+    ],
+    DataVersion: 3819
+}

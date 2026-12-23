@@ -1,0 +1,4 @@
+{
+    data: {"minecraft:spectators_generate_chunks": 0b, "minecraft:keep_inventory": 1b},
+    DataVersion: 4786
+}

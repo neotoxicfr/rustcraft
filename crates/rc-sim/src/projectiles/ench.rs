@@ -169,8 +169,8 @@ impl Server {
     /// Effect condition (`requirements`).
     fn ench_condition(&self, c: &Value, ctx: &Ctx<'_>) -> bool {
         match c["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
-            "all_of" => c["terms"].as_array().is_none_or(|t| t.iter().all(|x| self.ench_condition(x, ctx))),
-            "any_of" => c["terms"].as_array().is_some_and(|t| t.iter().any(|x| self.ench_condition(x, ctx))),
+            "all_of" => self.life.pack.every_holder("predicate", &c["terms"], &mut |x| self.ench_condition(x, ctx)),
+            "any_of" => !self.life.pack.every_holder("predicate", &c["terms"], &mut |x| !self.ench_condition(x, ctx)),
             "inverted" => !self.ench_condition(&c["term"], ctx),
             "entity_properties" => {
                 let who = match c["entity"].as_str().unwrap_or("this") {
@@ -182,10 +182,7 @@ impl Server {
                 self.entity_matches(who, &c["predicate"])
             }
             "match_tool" => self.ench_item_matches(ctx.tool, &c["predicate"]),
-            "weather_check" => {
-                c["raining"].as_bool().is_none_or(|r| r == self.world_raining())
-                    && c["thundering"].as_bool().is_none_or(|t| t == self.world_thundering())
-            }
+            "weather_check" => self.p_weather(c),
             _ => false,
         }
     }

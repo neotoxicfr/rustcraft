@@ -1,0 +1,49 @@
+{
+    Level: {
+        Sections: [
+            {
+                Palette: [
+                    {
+                        Properties: {west: "side", east: "side", power: "0", south: "side", north: "side"},
+                        Name: "minecraft:redstone_wire"
+                    },
+                    {
+                        Properties: {west: "side", east: "side", south: "none", north: "none"},
+                        Name: "minecraft:redstone_wire"
+                    },
+                    {
+                        Properties: {west: "none", east: "none", south: "side", north: "up"},
+                        Name: "minecraft:redstone_wire"
+                    },
+                    {
+                        Properties: {west: "none", east: "side", south: "none", north: "side"},
+                        Name: "minecraft:redstone_wire"
+                    },
+                    {Properties: {east: "side"}, Name: "minecraft:redstone_wire"},
+                    {Properties: {west: "side"}, Name: "minecraft:redstone_wire"},
+                    {Properties: {power: "0"}, Name: "minecraft:redstone_wire"},
+                    {
+                        Properties: {west: "x", east: "side", north: "none"},
+                        Name: "minecraft:redstone_wire"
+                    },
+                    {Name: "minecraft:redstone_wire"},
+                    {Properties: 5, Name: "minecraft:redstone_wire"},
+                    {
+                        Properties: {east: "none", south: "none", north: "none", west: "none"},
+                        Name: "redstone_wire"
+                    }
+                ]
+            }
+        ],
+        Entities: [
+            {NoGravity: 0b, id: "minecraft:strider"},
+            {NoGravity: 0b, id: "minecraft:strider"},
+            {NoGravity: 0, id: "minecraft:strider"},
+            {NoGravity: 0b, id: "minecraft:strider"},
+            {NoGravity: "x", id: "minecraft:strider"},
+            {id: "minecraft:strider"},
+            {NoGravity: 1b, id: "minecraft:pig"}
+        ]
+    },
+    DataVersion: 2528
+}

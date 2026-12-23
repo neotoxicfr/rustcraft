@@ -1,0 +1,82 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3837,
+    Entities: [
+        {
+            attributes: [
+                {
+                    modifiers: [
+                        {
+                            operation: "add_multiplied_base",
+                            amount: 0.03d,
+                            id: "minecraft:random_spawn_bonus"
+                        },
+                        {
+                            amount: 1.0d,
+                            id: "minecraft:00000000-0000-0001-ffff-ffff00000002",
+                            operation: "invalid"
+                        }
+                    ],
+                    id: "minecraft:generic.follow_range",
+                    base: 35.0d
+                }
+            ],
+            id: "minecraft:zombie"
+        },
+        {
+            attributes: [
+                {
+                    modifiers: [
+                        {
+                            amount: 2,
+                            id: "minecraft:zombie_random_spawn_bonus",
+                            operation: "add_value",
+                            extra: 1b
+                        },
+                        {
+                            operation: "add_multiplied_total",
+                            amount: 1.5d,
+                            id: "minecraft:leader_zombie_bonus"
+                        },
+                        {id: "minecraft:reinforcement_callee_charge"},
+                        {id: "minecraft:reinforcement_caller_charge"}
+                    ],
+                    id: "generic.armor",
+                    base: 1
+                }
+            ],
+            id: "minecraft:husk"
+        },
+        {
+            attributes: [
+                {
+                    modifiers: [
+                        {amount: 5.0d, id: "minecraft:leader_zombie_bonus"},
+                        {operation: "add_multiplied_total", amount: 3.0d, id: "minecraft:attacking"},
+                        {id: "minecraft:unknown"}
+                    ],
+                    id: "generic.luck"
+                }
+            ],
+            id: "minecraft:drowned"
+        },
+        {
+            attributes: [
+                {modifiers: "x", id: "a"},
+                {base: 2.0d},
+                5,
+                "text",
+                {modifiers: [], id: "b"},
+                {modifiers: [2]}
+            ],
+            id: "minecraft:pig"
+        },
+        {
+            Passengers: [{attributes: [{id: "a"}], id: "minecraft:bat"}],
+            attributes: "x",
+            id: "minecraft:cow"
+        },
+        {attributes: [1, 2], id: "minecraft:sheep"},
+        {attributes: [{Modifiers: [{Name: "a"}], Name: "not read"}], id: "minecraft:goat"}
+    ]
+}

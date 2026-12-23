@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rc_proto::nbt::Nbt;
 
-use crate::nbtio::{self, int, set};
+use crate::nbtio::{self, int};
 
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
 const SILVER: u64 = 0x6A09_E667_F3BC_C909;
@@ -271,13 +271,13 @@ impl Sequences {
         &self.path
     }
 
-    /// File to write (`None` if nothing changed).
+    /// File to write (`None` if nothing changed): the sequences, their defaults and the data
+    /// version, whatever else the file held, like the game, which never reads it again.
     pub fn to_nbt(&mut self) -> Option<Nbt> {
         if !self.dirty {
             return None;
         }
         self.dirty = false;
-        let mut root = nbtio::read_dat(&self.path).unwrap_or(Nbt::Compound(Vec::new()));
         let seqs = self
             .seqs
             .iter()
@@ -292,9 +292,8 @@ impl Sequences {
             ("include_sequence_id".into(), Nbt::Byte(i8::from(self.include_id))),
             ("sequences".into(), Nbt::Compound(seqs)),
         ]);
-        set(&mut root, "data", data);
-        set(&mut root, "DataVersion", Nbt::Int(crate::chunk::DATA_VERSION));
-        Some(root)
+        let version = Nbt::Int(crate::chunk::DATA_VERSION);
+        Some(Nbt::Compound(vec![("data".into(), data), ("DataVersion".into(), version)]))
     }
 }
 

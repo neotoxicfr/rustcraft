@@ -1,0 +1,4 @@
+{
+    Sections: {0: {Valid: 1b, Records: [{pos: [I; 1, 2, 3], free_tickets: 1, type: "minecraft:home"}]}},
+    DataVersion: 4786
+}

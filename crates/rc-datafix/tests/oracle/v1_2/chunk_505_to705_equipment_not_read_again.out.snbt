@@ -1,0 +1,46 @@
+{
+    Level: {
+        Entities: [
+            {
+                CustomName: 5,
+                Passengers: [
+                    {SaddleItem: 5, id: "minecraft:mule"},
+                    {Elder: 256, id: "minecraft:elder_guardian"}
+                ],
+                ArmorItems: 5,
+                SaddleItem: {id: "minecraft:spawn_egg", tag: {EntityTag: {id: "minecraft:elder_guardian"}}},
+                Items: [
+                    {
+                        id: "minecraft:spawn_egg",
+                        tag: {EntityTag: {Passengers: [{id: "minecraft:stray"}], id: "minecraft:husk"}}
+                    }
+                ],
+                id: "minecraft:donkey",
+                HandItems: [{id: "minecraft:spawn_egg", tag: {EntityTag: {id: "ElderGuardian"}}}, {}]
+            },
+            {
+                Profession: 4,
+                id: "minecraft:zombie_villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {
+                                id: "minecraft:spawn_egg",
+                                tag: {EntityTag: {id: "minecraft:wither_skeleton"}}
+                            }
+                        }
+                    ]
+                },
+                ArmorItems: [{id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Stray"}}}]
+            },
+            {Passengers: [{id: "ElderGuardian"}], id: "minecraft:husk"},
+            {SkeletonType: 1.9d, id: "minecraft:wither_skeleton"},
+            {SkeletonType: 4294967298L, id: "minecraft:stray"},
+            {SkeletonType: "1", id: "minecraft:skeleton"},
+            {Elder: 0.5f, id: "minecraft:elder_guardian"},
+            {Elder: "1", id: "minecraft:guardian"},
+            {Type: 1, Elder: 1b, SkeletonType: 1, id: "minecraft:creeper"}
+        ]
+    },
+    DataVersion: 505
+}

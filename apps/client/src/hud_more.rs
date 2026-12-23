@@ -899,12 +899,15 @@ pub fn equipped_overlays<'a>(
     })
 }
 
-/// Player in a Nether portal: their box (0.6 × 1.8, shrunk by 1e−5) touches the shape
-/// of a portal block (central plate 4/16 thick along the axis).
-pub fn in_portal(data: &rc_data::VersionData, state_at: impl Fn(i32, i32, i32) -> u32, feet: [f64; 3]) -> bool {
+/// Player in a Nether portal: their box `player` (its pose and scale, shrunk by 1e−5) touches the
+/// shape of a portal block (central plate 4/16 thick along the axis).
+pub fn in_portal(
+    data: &rc_data::VersionData,
+    state_at: impl Fn(i32, i32, i32) -> u32,
+    player: &rc_physics::Aabb,
+) -> bool {
     let e = 1e-5;
-    let lo = [feet[0] - 0.3 + e, feet[1] + e, feet[2] - 0.3 + e];
-    let hi = [feet[0] + 0.3 - e, feet[1] + 1.8 - e, feet[2] + 0.3 - e];
+    let (lo, hi) = (player.min.map(|v| v + e), player.max.map(|v| v - e));
     for x in lo[0].floor() as i32..=hi[0].floor() as i32 {
         for y in lo[1].floor() as i32..=hi[1].floor() as i32 {
             for z in lo[2].floor() as i32..=hi[2].floor() as i32 {
@@ -1105,6 +1108,26 @@ mod tests {
         assert_eq!(attribute_value(n, &mk(1.0, -3.0)), 0.0625);
         assert_eq!(attribute_value(n, &mk(f64::NAN, 0.0)), 0.0625);
         assert_eq!(attribute_value(n, &mk(2.0, 0.0)), 2.0);
+    }
+
+    /// The portal effect takes the player's own box: one twice as large touches the plate from 0.5
+    /// away, a swimmer passes under a portal the standing player touches. Before: 0.6 × 1.8 for all.
+    #[test]
+    fn the_portal_effect_takes_the_box_of_the_pose_and_scale() {
+        let data = rc_testdata::version_data().expect("26.3 version data missing");
+        let block = |n: &str| data.blocks.iter().find(|b| b.name == n).map(|b| b.default_state).expect("block");
+        let (air, portal) = (block("minecraft:air"), block("minecraft:nether_portal"));
+        let state_at = |x: i32, y: i32, z: i32| if (x, y, z) == (0, 65, 0) { portal } else { air };
+        let mut player = rc_physics::Player::new([0.5, 64.5, -0.1], 0.0, 0.0);
+        let inside = |p: &rc_physics::Player| in_portal(&data, state_at, &p.bounding_box());
+        assert!(!inside(&player), "0.475 from the plate");
+        player.set_attribute("minecraft:scale", 2.0, Vec::new());
+        assert!(inside(&player), "0.6 on each side");
+        player.set_attribute("minecraft:scale", 1.0, Vec::new());
+        player.pos = [0.5, 64.3, 0.5];
+        assert!(inside(&player), "standing");
+        player.pose = rc_physics::Pose::Swimming;
+        assert!(!inside(&player), "swimming under it");
     }
 
     /// Eyes 2 cm above a bottom slab, looking level, frame narrowed to 7° (spyglass) with the

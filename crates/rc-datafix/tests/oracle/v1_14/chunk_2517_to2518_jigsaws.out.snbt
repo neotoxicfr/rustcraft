@@ -1,0 +1,45 @@
+{
+    Level: {
+        Sections: [
+            {
+                Palette: [
+                    {Properties: {orientation: "up_north"}, Name: "jigsaw"},
+                    {Properties: {orientation: "north_up"}, Name: "minecraft:jigsaw"},
+                    {Name: "minecraft:jigsaw"},
+                    {Properties: {orientation: "down_south"}, Name: "minecraft:jigsaw"},
+                    {Properties: {orientation: "north_up"}, Name: "minecraft:jigsaw"},
+                    {Properties: {orientation: "south_up"}, Name: "minecraft:jigsaw"},
+                    {Properties: {orientation: "west_up"}, Name: "minecraft:jigsaw"},
+                    {Properties: {orientation: "east_up"}, Name: "minecraft:jigsaw"},
+                    {Properties: {orientation: "x"}, Name: "minecraft:jigsaw"},
+                    {Properties: {orientation: "north_up"}, Name: "minecraft:jigsaw"},
+                    {Properties: 5, Name: "minecraft:jigsaw"},
+                    {Properties: {facing: "up"}, Name: "minecraft:observer"}
+                ]
+            }
+        ],
+        TileEntities: [
+            {
+                final_state: "minecraft:air",
+                name: "minecraft:bottom",
+                pool: "minecraft:village/plains/houses",
+                id: "minecraft:jigsaw",
+                target: "minecraft:bottom"
+            },
+            {
+                name: "minecraft:empty",
+                pool: "minecraft:empty",
+                id: "minecraft:jigsaw",
+                target: "minecraft:empty"
+            },
+            {
+                name: "bottom",
+                pool: "minecraft:empty",
+                final_state: "minecraft:jigsaw[facing=up]",
+                id: "minecraft:jigsaw",
+                target: "bottom"
+            }
+        ]
+    },
+    DataVersion: 2517
+}

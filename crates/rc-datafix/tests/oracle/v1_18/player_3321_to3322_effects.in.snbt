@@ -1,0 +1,113 @@
+{
+    DataVersion: 3321,
+    ActiveEffects: [
+        {
+            Id: 33b,
+            Duration: 300,
+            FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+        },
+        {Id: 1b, Duration: 20},
+        {Id: 33b, FactorCalculationData: {effect_changed_timestamp: 1200}},
+        {Id: 33b, Duration: 7, FactorCalculationData: {}},
+        {Id: 33b, Duration: 1, FactorCalculationData: {effect_changed_timestamp: -2147483648}},
+        {Id: 33b, Duration: 5, FactorCalculationData: 5},
+        {
+            Id: 1b,
+            HiddenEffect: {
+                Id: 33b,
+                Duration: 300,
+                FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+            }
+        }
+    ],
+    Effects: 5,
+    CustomPotionEffects: [],
+    Inventory: [
+        {
+            id: "minecraft:potion",
+            Count: 1b,
+            tag: {
+                CustomPotionEffects: [
+                    {
+                        Id: 33b,
+                        Duration: 300,
+                        FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                    }
+                ]
+            }
+        },
+        {
+            id: "splash_potion",
+            Count: 1b,
+            tag: {
+                CustomPotionEffects: [
+                    {
+                        Id: 33b,
+                        Duration: 300,
+                        FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                    }
+                ]
+            }
+        },
+        {
+            id: "minecraft:tipped_arrow",
+            Count: 1b,
+            tag: {
+                CustomPotionEffects: [
+                    {
+                        Id: 33b,
+                        Duration: 300,
+                        FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                    }
+                ]
+            }
+        },
+        {
+            id: "minecraft:lingering_potion",
+            Count: 1b,
+            tag: {
+                CustomPotionEffects: [
+                    {
+                        Id: 33b,
+                        Duration: 5L,
+                        HiddenEffect: {
+                            Id: 33b,
+                            Duration: 300,
+                            FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                        },
+                        FactorCalculationData: {effect_changed_timestamp: 3.9d}
+                    }
+                ],
+                ActiveEffects: [
+                    {
+                        Id: 33b,
+                        Duration: 300,
+                        FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                    }
+                ]
+            }
+        },
+        {id: "minecraft:potion", Count: 1b, tag: {CustomPotionEffects: "x"}},
+        {id: "minecraft:potion", Count: 1b, tag: {Potion: "minecraft:water"}},
+        {
+            id: "minecraft:suspicious_stew",
+            Count: 1b,
+            tag: {
+                CustomPotionEffects: [
+                    {
+                        Id: 33b,
+                        Duration: 300,
+                        FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                    }
+                ],
+                Effects: [
+                    {
+                        Id: 33b,
+                        Duration: 300,
+                        FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                    }
+                ]
+            }
+        }
+    ]
+}

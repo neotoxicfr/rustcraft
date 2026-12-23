@@ -1,0 +1,64 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {
+            CustomName: {
+                hover_event: {
+                    components: {
+                        "minecraft:entity_data": {
+                            equipment: {mainhand: {count: 1, id: "minecraft:stick"}},
+                            id: "minecraft:strider",
+                            fall_distance: 1.0d,
+                            Saddle: 1b,
+                            HandItems: ["stick"]
+                        }
+                    },
+                    action: "show_item",
+                    id: "minecraft:stone"
+                },
+                text: "x"
+            },
+            id: "minecraft:pig"
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {
+                saddle: {count: 1, id: "minecraft:saddle"},
+                mainhand: {
+                    count: 1,
+                    components: {
+                        "minecraft:entity_data": {
+                            drop_chances: {saddle: 2.0f},
+                            equipment: {
+                                saddle: {count: 1, id: "minecraft:saddle"},
+                                mainhand: {count: 1, id: "minecraft:stick"}
+                            },
+                            id: "minecraft:strider",
+                            fall_distance: 1.0d,
+                            saddle: {count: 1, id: "minecraft:saddle"},
+                            HandItems: [{count: 1, id: "minecraft:stick"}]
+                        }
+                    },
+                    id: "minecraft:stick"
+                }
+            },
+            id: "minecraft:pig",
+            saddle: {count: 1, id: "minecraft:saddle"},
+            HandItems: [
+                {
+                    count: 1,
+                    components: {
+                        "minecraft:entity_data": {
+                            drop_chances: {saddle: 2.0f},
+                            FallDistance: 1.0f,
+                            id: "minecraft:strider",
+                            saddle: {count: 1, id: "minecraft:saddle"},
+                            HandItems: [{count: 1, id: "minecraft:stick"}]
+                        }
+                    },
+                    id: "minecraft:stick"
+                }
+            ]
+        }
+    ]
+}

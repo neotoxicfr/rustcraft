@@ -3,7 +3,9 @@
 //!
 //! Sprites of the interface atlas are taken as they are; the others are read on first
 //! request (atlas sources) and copied into a reserved slot `dyn/text_obj/<i>`, heads
-//! into `dyn/text_head/<i>`; the least recently drawn gives up its place. Sprite not found:
+//! into `dyn/text_head/<i>`; the least recently drawn gives up its place. An animated sprite
+//! follows the clock of the block textures, its slot rewritten when its frame changes and only
+//! while it is drawn. Sprite not found:
 //! missing texture; unknown atlas: the missing glyph (advance of that glyph), like the game.
 
 use std::sync::Arc;
@@ -14,6 +16,7 @@ use rc_assets::texture::Image;
 use rc_text::ObjectFont;
 
 use super::Gui;
+use crate::sprite_anim::{self, SpriteAnim};
 
 /// Content of a head slot: skin identity, hat, skin generation.
 type HeadKey = (u128, bool, u32);
@@ -28,6 +31,8 @@ pub struct TextObjects {
     resolved: HashMap<String, Resolved>,
     /// Slots `dyn/text_obj/<i>`: object font copied, last frame drawn.
     obj_slots: Vec<(Option<String>, u64)>,
+    /// Animation of the sprite of each slot (`None`: still).
+    obj_anims: [Option<SpriteAnim>; TEXT_OBJECT_SLOTS],
     head_slots: Vec<(Option<HeadKey>, u64)>,
     /// Skins received for the requested heads: face, hat, generation.
     skins: HashMap<u128, (Vec<u8>, Vec<u8>, u32)>,
@@ -54,6 +59,7 @@ impl TextObjects {
             assets: None,
             resolved: HashMap::new(),
             obj_slots: Vec::new(),
+            obj_anims: [const { None }; TEXT_OBJECT_SLOTS],
             head_slots: Vec::new(),
             skins: HashMap::new(),
             asked: HashSet::new(),
@@ -93,6 +99,13 @@ impl TextObjects {
         }
     }
 
+    /// Pixels of slot `slot` after `ticks` advances of the animations, when they are not the ones
+    /// that it shows.
+    fn next_pixels(&mut self, slot: usize, ticks: u32) -> Option<Vec<u8>> {
+        let anim = self.obj_anims[slot].as_mut()?;
+        anim.seek(ticks).then(|| anim.current(TEXT_OBJECT_SIZE).map(|i| i.rgba))?
+    }
+
     /// More distinct objects in a frame than slots: reported once.
     fn saturated(&mut self) {
         if !self.warned {
@@ -100,6 +113,17 @@ impl TextObjects {
             eprintln!("text: more distinct objects in a frame than reserved slots");
         }
     }
+}
+
+/// Pixels of a sprite of an atlas after `ticks` advances of the animations, at the size of a slot,
+/// and its animation.
+fn atlas_pixels(assets: &rc_assets::Assets, atlas: &str, sprite: &str, ticks: u32) -> Option<(Vec<u8>, Option<SpriteAnim>)> {
+    let (frames, animation) = rc_assets::gui::atlas_frames(assets, atlas, sprite)?;
+    let size = |f: &Image| f.resized(TEXT_OBJECT_SIZE);
+    let Some(animation) = animation else { return Some((size(frames.first()?).rgba, None)) };
+    let mut anim = SpriteAnim::new(frames.iter().map(|f| vec![size(f)]).collect(), &animation)?;
+    anim.seek(ticks);
+    Some((anim.current(TEXT_OBJECT_SIZE)?.rgba, Some(anim)))
 }
 
 /// Skins kept without a text request (face + hat: 512 bytes each).
@@ -154,6 +178,10 @@ impl Gui {
             Resolved::Gui(s) => Some(s),
             Resolved::Slot(i) => {
                 self.objects.obj_slots[i].1 = frame;
+                if let Some(rgba) = self.objects.next_pixels(i, sprite_anim::ticks()) {
+                    let n = TEXT_OBJECT_SIZE;
+                    self.write_sprite(queue, &format!("dyn/text_obj/{i}"), (n, n), &rgba);
+                }
                 self.objects.obj_sprites.get(i).copied()
             }
             Resolved::Missing => self.atlas.sprites.get(MISSING_SPRITE).copied(),
@@ -169,13 +197,15 @@ impl Gui {
         }
         let o = &mut self.objects;
         let i = victim(&mut o.obj_slots, o.obj_sprites.len(), o.frame)?;
-        let Some(img) = o.assets.as_deref().and_then(|a| rc_assets::gui::atlas_sprite(a, atlas, sprite)) else {
+        let ticks = sprite_anim::ticks();
+        let Some((rgba, anim)) = o.assets.as_deref().and_then(|a| atlas_pixels(a, atlas, sprite, ticks)) else {
             return Some(Resolved::Missing);
         };
         let n = TEXT_OBJECT_SIZE;
-        if !self.write_sprite(queue, &format!("dyn/text_obj/{i}"), (n, n), &img.resized(n).rgba) {
+        if !self.write_sprite(queue, &format!("dyn/text_obj/{i}"), (n, n), &rgba) {
             return Some(Resolved::Missing);
         }
+        self.objects.obj_anims[i] = anim;
         self.objects.obj_slots[i] = (Some(font.to_owned()), self.objects.frame);
         Some(Resolved::Slot(i))
     }
@@ -235,6 +265,9 @@ impl Gui {
         Some(crate::tablist::compose(&face, &hat_layer, key.1, false))
     }
 }
+
+#[cfg(test)]
+mod tests_ecarts_m33;
 
 #[cfg(test)]
 mod tests {

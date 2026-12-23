@@ -1,0 +1,13 @@
+{DataVersion: 3463, Inventory: [
+    {id: "suspicious_stew", Count: 1b, tag: {Effects: [{EffectId: 23, EffectDuration: 7}, {EffectId: 0}, {EffectId: 1b, id: "x", Extra: 1b}, 5]}},
+    {id: "minecraft:suspicious_stew", Count: 1b, tag: {Effects: 5}},
+    {id: "minecraft:stone", Count: 1b, tag: {Effects: [{EffectId: 23}], CustomPotionEffects: [{Id: 1}]}},
+    {id: "minecraft:potion", Count: 1b, tag: {CustomPotionEffects: [{Id: 1, Duration: 5, HiddenEffect: {Id: 2}}]}},
+    {id: "splash_potion", Count: 1b, tag: {CustomPotionEffects: "x"}},
+    {id: "minecraft:diamond_sword", Count: 1b, tag: {Enchantments: [{id: "minecraft:sweeping", lvl: 3s}, {id: "sharpness", lvl: 5s}]}},
+    {id: "minecraft:enchanted_book", Count: 1b, tag: {StoredEnchantments: [{id: "sweeping", lvl: 2s}]}},
+    {id: "minecraft:stick", tag: {Enchantments: [{id: "sweeping", lvl: 2s}, {id: 5}, 5], StoredEnchantments: 5, AttributeModifiers: [{AttributeName: "horse.jump_strength"}, {AttributeName: 5}, 5]}},
+    {id: "minecraft:stick", Count: 1b, tag: {AttributeModifiers: [{AttributeName: "horse.jump_strength", Name: "horse.jump_strength", Amount: 1.0d, Operation: 0, UUID: [I; 1, 2, 3, 4]}]}},
+    {id: "minecraft:compass", tag: {LodestonePos: {X: 1, Y: 2, Z: 3}, LodestoneDimension: "minecraft:overworld", LodestoneTracked: 1b}},
+    {id: "minecraft:compass", tag: {LodestonePos: {X: 1}}},
+    {id: "minecraft:stick", tag: {LodestonePos: {X: 1, Y: 2, Z: 3}}}]}

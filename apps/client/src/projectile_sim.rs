@@ -130,6 +130,8 @@ fn take_body(e: &mut Entity, dims: &[[f32; 4]], fast_lava: bool) -> Box<Body> {
     b.on_ground = e.on_ground;
     b.no_gravity = e.meta_bool(5);
     b.fast_lava = fast_lava;
+    // The game limits a pearl's speed in a bubble column, no other projectile's.
+    b.uncapped_columns = e.kind != "ender_pearl";
     b
 }
 
@@ -478,15 +480,14 @@ fn tick_projectiles(
                 let movement = b.vel;
                 let to = add(b.pos, movement);
                 face_motion(e, movement);
-                // Touches something other than air (block, plant, fluid) or is in water: the
-                // spit disappears.
+                // No air left in its box, or in water: the spit disappears.
                 let bb = b.bounding_box();
                 let lo = bb.min.map(|v| v.floor() as i32);
                 let hi = bb.max.map(|v| v.floor() as i32);
-                let solid = (lo[0]..=hi[0]).any(|x| {
-                    (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| !phys.is_air(w.state(x, y, z).unwrap_or(0))))
+                let air = (lo[0]..=hi[0]).any(|x| {
+                    (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| phys.is_air(w.state(x, y, z).unwrap_or(0))))
                 });
-                if solid || b.was_in_water() {
+                if !air || b.was_in_water() {
                     gone.push(id);
                     put_body(e, b);
                     continue;

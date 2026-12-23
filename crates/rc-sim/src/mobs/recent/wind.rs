@@ -136,6 +136,8 @@ impl Server {
                 }));
             }
             self.proj_deflect_reverse(p, [1.0; 3]);
+            // A fireball or a skull leaves with half its thrust.
+            p.accel *= 0.5;
             p.last_deflected_by = Some(Ent::Mob(id));
         }
         true

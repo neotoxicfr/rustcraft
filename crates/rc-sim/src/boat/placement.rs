@@ -28,9 +28,9 @@ impl Server {
         }
         self.next_entity += 1;
         let mut c = Cart::new(kind, self.next_entity, hit.at);
-        self.apply_stack_to_vehicle(&mut c, item);
+        self.apply_stack_to_vehicle(&mut c, item, self.cmd.op > 0);
         (c.yaw, c.yaw_o) = (self.yaw, self.yaw);
-        if !self.vehicle_has_room(&c) {
+        if !self.room_free(Self::room_for_vehicle(&c), &c.bbox()) {
             return;
         }
         self.cart_add(c);
@@ -48,19 +48,23 @@ impl Server {
         self.award_stat("minecraft:used", &item.id, 1);
     }
 
-    /// A dispenser's boat or raft placed at `pos` facing `yaw`, with the stack's components (no
-    /// user: no operator).
-    pub(crate) fn place_boat_from_dispenser(&mut self, kind: CKind, pos: [f64; 3], yaw: f32, stack: &Stack) {
+    /// A dispenser's boat, raft or minecart placed at `pos` with the stack's components (no user:
+    /// no operator), then turned to `yaw` (`None`, a minecart: as its entity data left it).
+    pub(crate) fn place_vehicle_from_dispenser(&mut self, kind: CKind, pos: [f64; 3], yaw: Option<f32>, stack: &Stack) {
         self.next_entity += 1;
         let mut c = Cart::new(kind, self.next_entity, pos);
-        self.apply_stack_to_vehicle(&mut c, stack);
-        (c.yaw, c.yaw_o) = (yaw, yaw);
+        self.apply_stack_to_vehicle(&mut c, stack, false);
+        if let Some(yaw) = yaw {
+            (c.yaw, c.yaw_o) = (yaw, yaw);
+        }
         self.cart_add(c);
     }
 
     /// What a stack hands to the vehicle it places: its custom name and custom data, then its
     /// entity data read over the vehicle's own save (identifier, UUID and "first tick" flag kept).
-    pub(crate) fn apply_stack_to_vehicle(&self, c: &mut Cart, stack: &Stack) {
+    /// Entity data of another type is ignored, and a command block minecart's is read only from
+    /// the hands of an operator (`operator`).
+    pub(crate) fn apply_stack_to_vehicle(&self, c: &mut Cart, stack: &Stack, operator: bool) {
         if let Some(n) = crate::items::component(stack, "minecraft:custom_name").cloned() {
             crate::nbtio::set(&mut c.nbt, "CustomName", n);
         }
@@ -68,6 +72,10 @@ impl Server {
             crate::nbtio::set(&mut c.nbt, "data", d);
         }
         let Some(Nbt::Compound(fields)) = crate::items::component(stack, "minecraft:entity_data") else { return };
+        let of_this_type = fields.iter().any(|(k, v)| k == "id" && v.as_str().is_some_and(|id| crate::resource_id::id_eq(id, c.kind.name())));
+        if !of_this_type || (c.kind == CKind::Command && !operator) {
+            return;
+        }
         let mut full = self.cart_to_nbt(c);
         for (k, v) in fields {
             if k != "id" {
@@ -89,20 +97,6 @@ impl Server {
         self.mobs.list.iter().any(|m| !m.removed && inside(m.bbox()))
             || self.carts.list.iter().flatten().any(|c| !c.removed && inside(c.bbox()))
     }
-
-    /// Room for a new vehicle: no block nor solid entity, and none of the entities a vehicle
-    /// collides with (mobs one can push, the player, the other vehicles).
-    fn vehicle_has_room(&self, c: &Cart) -> bool {
-        let b = c.bbox();
-        if !self.room_free(Self::room_for_object(c.id, c.pos), &b) {
-            return false;
-        }
-        let touches = |o: Aabb| o.intersects(&b);
-        let mob = self.mobs.list.iter().any(|m| m.alive() && self.mob_pushable(m) && touches(m.bbox()));
-        let player = self.game_mode != 3 && !self.life.vit.dead && touches(self.player_aabb());
-        let vehicle = self.carts.list.iter().flatten().any(|o| !o.removed && touches(o.bbox()));
-        !(mob || player || vehicle)
-    }
 }
 
 #[cfg(test)]
@@ -122,7 +116,7 @@ mod tests {
         let place = |id: i32| {
             let mut c = Cart::new(kind, id, [0.5, -60.0, 0.5]);
             let own = c.uuid;
-            s.apply_stack_to_vehicle(&mut c, &stack);
+            s.apply_stack_to_vehicle(&mut c, &stack, false);
             (own, c)
         };
         let ((own_a, a), (own_b, b)) = (place(1_000_000), place(1_000_001));

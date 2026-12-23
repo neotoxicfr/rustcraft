@@ -1,0 +1,8 @@
+{
+    Level: {
+        yPos: 56b,
+        TileTicks: [{p: 0, x: 1, i: "minecraft:air", y: 896, z: 0, t: 0}],
+        Sections: [{biomes: {}, Y: -200}, {biomes: {palette: 3}, Y: -5b}],
+        fluid_ticks: []
+    }
+}

@@ -1,0 +1,12 @@
+{
+    ShoulderEntityLeft: {id: "minecraft:parrot", HandItems: [{Damage: 14s, id: "minecraft:bed"}, {}]},
+    Inventory: [
+        {
+            id: "minecraft:command_block",
+            tag: {BlockEntityTag: {id: "minecraft:command_block", LastOutput: "x"}}
+        },
+        {Damage: 14s, id: "minecraft:bed"},
+        {Damage: 14s, id: "minecraft:bed"}
+    ],
+    ShoulderEntityRight: {id: "minecraft:shulker"}
+}

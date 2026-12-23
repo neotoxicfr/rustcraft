@@ -26,6 +26,7 @@ pub struct PlayerCtx {
     pub slots: Vec<Option<Stack>>,
     pub loaded: bool,
     pub joined_tick: u64,
+    pub entity_born_tick: u64,
     pub mine_ticks: i64,
     pub demo: crate::demo::Demo,
     pub teleport: Option<(i32, [f64; 3], u64)>,
@@ -35,6 +36,8 @@ pub struct PlayerCtx {
     pub center: Option<(i32, i32)>,
     pub sent: HashSet<(i32, i32)>,
     pub queue: Vec<(i32, i32)>,
+    /// Chunks its tickets hold beyond those it is sent.
+    pub(crate) zone_loading: crate::zone_loading::ZoneLoading,
     pub ack: Option<i32>,
     pub mining: Option<crate::play::Mining>,
     /// Displayed skin parts and main arm (`client_information`).
@@ -140,6 +143,7 @@ impl Server {
         swap(&mut self.slots, &mut c.slots);
         swap(&mut self.loaded, &mut c.loaded);
         swap(&mut self.joined_tick, &mut c.joined_tick);
+        swap(&mut self.entity_born_tick, &mut c.entity_born_tick);
         swap(&mut self.mine_ticks, &mut c.mine_ticks);
         swap(&mut self.demo, &mut c.demo);
         swap(&mut self.teleport, &mut c.teleport);
@@ -149,6 +153,7 @@ impl Server {
         swap(&mut self.center, &mut c.center);
         swap(&mut self.sent, &mut c.sent);
         swap(&mut self.queue, &mut c.queue);
+        swap(&mut self.zone_loading, &mut c.zone_loading);
         swap(&mut self.ack, &mut c.ack);
         swap(&mut self.mining, &mut c.mining);
         swap(&mut self.model, &mut c.model);
@@ -254,6 +259,7 @@ impl Server {
             slots: pdata.slots.clone(),
             loaded: false,
             joined_tick: self.tick,
+            entity_born_tick: self.tick,
             mine_ticks: 0,
             demo: crate::demo::Demo::default(),
             teleport: None,
@@ -263,6 +269,7 @@ impl Server {
             center: None,
             sent: HashSet::new(),
             queue: Vec::new(),
+            zone_loading: Default::default(),
             ack: None,
             mining: None,
             model: (0x7f, 1),

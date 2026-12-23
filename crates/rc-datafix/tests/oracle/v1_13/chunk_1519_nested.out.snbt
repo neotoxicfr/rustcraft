@@ -1,0 +1,601 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            LootTable: "minecraft:chests/village/village_weaponsmith",
+            CustomName: {text: "N"},
+            x: 0,
+            y: 0,
+            Items: [
+                {count: 1, Slot: 0b, id: "minecraft:red_dye"},
+                {
+                    count: 1,
+                    Slot: 26b,
+                    components: {
+                        "minecraft:entity_data": {
+                            Xp: 0,
+                            VillagerData: {profession: "minecraft:cleric", level: 1, type: "minecraft:plains"},
+                            id: "minecraft:villager",
+                            VillagerDataFinalized: 1b,
+                            Inventory: [{count: 1, id: "minecraft:red_dye"}]
+                        },
+                        "minecraft:lore": [{text: "one"}, {text: "two"}],
+                        "minecraft:container_loot": {seed: 5L, loot_table: "minecraft:chests/village/village_weaponsmith"},
+                        "minecraft:container": [{item: {count: 1, id: "minecraft:red_dye"}, slot: 0}],
+                        "minecraft:can_place_on": [{blocks: "minecraft:oak_wall_sign"}],
+                        "minecraft:custom_name": {text: "n"},
+                        "minecraft:can_break": [{blocks: "minecraft:oak_sign"}, {blocks: "minecraft:smooth_stone_slab"}],
+                        "minecraft:custom_data": {
+                            ChargedProjectiles: [{count: 1, id: "minecraft:red_dye"}],
+                            Items: [{count: 2, id: "minecraft:oak_sign"}],
+                            pages: ["{\"text\":\"p\"}"],
+                            filtered_pages: {0: "{\"text\":\"f\"}"}
+                        },
+                        "minecraft:block_entity_data": {CustomName: {text: "in"}, id: "minecraft:chest"}
+                    },
+                    id: "minecraft:chest"
+                }
+            ],
+            z: 1,
+            id: "minecraft:chest",
+            LootTableSeed: 5L
+        },
+        {
+            LootTable: "minecraft:chests/village_blacksmith",
+            x: 1,
+            y: 0,
+            z: 1,
+            id: "minecraft:trapped_chest",
+            LootTableSeed: 5L
+        },
+        {
+            CustomName: {text: "N"},
+            x: 2,
+            y: 0,
+            Items: [{count: 1, Slot: 0b, id: "minecraft:red_dye"}],
+            z: 1,
+            id: "minecraft:furnace",
+            RecipesUsed: {}
+        },
+        {
+            CustomName: {text: "N"},
+            x: 3,
+            y: 0,
+            Items: [{count: 1, Slot: 0b, id: "minecraft:red_dye"}],
+            z: 1,
+            id: "minecraft:trapped_chest"
+        },
+        {
+            CustomName: {text: "N"},
+            x: 4,
+            y: 0,
+            Items: [{count: 1, Slot: 0b, id: "minecraft:red_dye"}],
+            z: 1,
+            id: "minecraft:dispenser"
+        },
+        {
+            CustomName: {text: "N"},
+            x: 5,
+            y: 0,
+            Items: [{count: 1, Slot: 0b, id: "minecraft:red_dye"}],
+            z: 1,
+            id: "minecraft:dropper"
+        },
+        {
+            CustomName: {text: "N"},
+            x: 6,
+            y: 0,
+            Items: [{count: 1, Slot: 0b, id: "minecraft:red_dye"}],
+            z: 1,
+            id: "minecraft:brewing_stand"
+        },
+        {
+            CustomName: {text: "N"},
+            x: 7,
+            y: 0,
+            Items: [{count: 1, Slot: 0b, id: "minecraft:red_dye"}],
+            z: 1,
+            id: "minecraft:hopper"
+        },
+        {
+            CustomName: {text: "N"},
+            x: 8,
+            y: 0,
+            Items: [{count: 1, Slot: 0b, id: "minecraft:red_dye"}],
+            z: 1,
+            id: "minecraft:shulker_box"
+        },
+        {CustomName: {text: "N"}, x: 9, y: 0, z: 1, id: "minecraft:enchanting_table"},
+        {CustomName: {text: "N"}, x: 10, y: 0, z: 1, id: "minecraft:beacon"},
+        {
+            x: 11,
+            y: 0,
+            components: {
+                "minecraft:rarity": "uncommon",
+                "minecraft:item_name": {translate: "block.minecraft.ominous_banner"}
+            },
+            z: 1,
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "N"},
+            x: 12,
+            y: 0,
+            z: 1,
+            id: "minecraft:command_block",
+            LastOutput: {text: "o"}
+        },
+        {custom_name: {text: "s"}, x: 13, y: 0, z: 1, id: "minecraft:skull"},
+        {
+            back_text: {
+                color: "black",
+                messages: [{text: ""}, {text: ""}, {text: ""}, {text: ""}],
+                has_glowing_text: 0b
+            },
+            allow_op_features: 1b,
+            is_waxed: 0b,
+            x: 14,
+            y: 0,
+            z: 1,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: [{text: "1"}, {text: "2"}, "", {text: "4"}],
+                has_glowing_text: 0b
+            }
+        },
+        {
+            x: 15,
+            y: 0,
+            z: 1,
+            id: "minecraft:jukebox",
+            RecordItem: {count: 1, id: "minecraft:red_dye"}
+        },
+        {
+            x: 0,
+            y: 1,
+            SpawnData: {
+                entity: {
+                    CatType: 1,
+                    Owner: [I; 257818624, 0, 0, 1],
+                    variant: "minecraft:black",
+                    id: "minecraft:cat"
+                }
+            },
+            z: 1,
+            id: "minecraft:mob_spawner",
+            Delay: 20s,
+            SpawnPotentials: [
+                {
+                    data: {entity: {Item: {count: 1, id: "minecraft:red_dye"}, id: "minecraft:item"}},
+                    weight: 1
+                },
+                {
+                    data: {
+                        entity: {
+                            CatType: 1,
+                            Owner: [I; 257818624, 0, 0, 1],
+                            variant: "minecraft:black",
+                            id: "minecraft:cat"
+                        }
+                    },
+                    weight: 2
+                }
+            ]
+        },
+        {
+            blockState: {properties: {type: "top"}, id: "minecraft:smooth_stone_slab"},
+            x: 1,
+            y: 1,
+            z: 1,
+            id: "minecraft:piston"
+        }
+    ],
+    structures: {
+        starts: {
+            "minecraft:village_plains": {ChunkZ: 0, ChunkX: 0, id: "minecraft:village_plains"},
+            "minecraft:mineshaft": {ChunkX: 2, id: "minecraft:mineshaft"}
+        },
+        References: {"minecraft:mineshaft": [L; 3]}
+    },
+    xPos: 0,
+    blending_data: {max_section: 20, min_section: -4},
+    sections: [
+        {
+            Y: 0b,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {
+                data: [L; 0, 12816, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                palette: [
+                    {id: "minecraft:air"},
+                    {id: "minecraft:trapped_chest"},
+                    {
+                        properties: {waterlogged: "false", type: "double"},
+                        id: "minecraft:smooth_stone_slab"
+                    },
+                    {
+                        properties: {waterlogged: "false", facing: "north"},
+                        id: "minecraft:oak_wall_sign"
+                    },
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"}
+                ]
+            }
+        },
+        {
+            Y: -4,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: -3,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: -2,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: -1,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 1,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 2,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 3,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 4,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 5,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 6,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 7,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 8,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 9,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 10,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 11,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 12,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 13,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 14,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 15,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 16,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 17,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 18,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 19,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        }
+    ],
+    ToBeTicked: [[], [], [], [], [], [], [], []],
+    entities: [
+        {
+            body_armor_item: {id: "minecraft:red_dye", Count: 1b},
+            saddle: {id: "minecraft:oak_sign", Count: 2b},
+            CustomName: {text: "V"},
+            ArmorItems: [{}, {}, {}, {id: "minecraft:oak_sign", Count: 2b}],
+            Xp: 0,
+            VillagerData: {profession: "minecraft:weaponsmith", level: 1, type: "minecraft:plains"},
+            equipment: {
+                head: {count: 2, id: "minecraft:oak_sign"},
+                mainhand: {
+                    count: 3,
+                    components: {"minecraft:lore": [{text: "half"}]},
+                    id: "minecraft:smooth_stone_slab"
+                },
+                saddle: {count: 2, id: "minecraft:oak_sign"},
+                body: {count: 1, id: "minecraft:red_dye"}
+            },
+            id: "minecraft:villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {count: 2, id: "minecraft:oak_sign"},
+                        uses: 1,
+                        buy: {count: 1, id: "minecraft:red_dye"},
+                        sell: {
+                            count: 3,
+                            components: {"minecraft:lore": [{text: "half"}]},
+                            id: "minecraft:smooth_stone_slab"
+                        }
+                    }
+                ]
+            },
+            VillagerDataFinalized: 1b,
+            Inventory: [{count: 1, id: "minecraft:red_dye"}],
+            HandItems: [
+                {
+                    id: "minecraft:smooth_stone_slab",
+                    Count: 3b,
+                    tag: {display: {Lore: ["{\"text\":\"half\"}"]}}
+                },
+                {}
+            ]
+        },
+        {
+            Xp: 50,
+            VillagerData: {profession: "minecraft:cartographer", level: 3, type: "minecraft:plains"},
+            id: "minecraft:zombie_villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {count: 2, id: "minecraft:oak_sign"},
+                        uses: 1,
+                        buy: {count: 1, id: "minecraft:red_dye"},
+                        sell: {
+                            count: 3,
+                            components: {"minecraft:lore": [{text: "half"}]},
+                            id: "minecraft:smooth_stone_slab"
+                        }
+                    }
+                ]
+            },
+            VillagerDataFinalized: 1b
+        },
+        {
+            variant: "minecraft:black",
+            OwnerUUID: "",
+            CatType: 1,
+            id: "minecraft:cat",
+            Passengers: [
+                {
+                    variant: "minecraft:red",
+                    CatType: 2,
+                    Owner: [I; 257818624, 0, 0, 1],
+                    id: "minecraft:cat",
+                    Passengers: [
+                        {Item: {count: 1, id: "minecraft:red_dye"}, id: "minecraft:item"},
+                        {
+                            OwnerUUID: "",
+                            CatType: 3,
+                            variant: "minecraft:siamese",
+                            id: "minecraft:cat"
+                        }
+                    ]
+                }
+            ]
+        },
+        {DisplayState: {id: "minecraft:oak_sign"}, id: "minecraft:minecart"},
+        {DisplayState: {id: "minecraft:oak_wall_sign"}, id: "minecraft:furnace_minecart"},
+        {DisplayState: {id: "minecraft:smooth_stone_slab"}, id: "minecraft:tnt_minecart"},
+        {
+            LootTable: "minecraft:chests/village_blacksmith",
+            DisplayState: {id: "minecraft:oak_sign"},
+            Items: [{count: 1, id: "minecraft:red_dye"}],
+            id: "minecraft:chest_minecart",
+            LootTableSeed: 5L
+        },
+        {
+            DisplayState: {id: "minecraft:oak_sign"},
+            Items: [{count: 2, id: "minecraft:oak_sign"}],
+            id: "minecraft:hopper_minecart"
+        },
+        {
+            DisplayState: {id: "minecraft:oak_sign"},
+            id: "minecraft:command_block_minecart",
+            LastOutput: {text: "o"}
+        },
+        {
+            DisplayState: {id: "minecraft:oak_sign"},
+            SpawnData: {
+                entity: {
+                    CatType: 1,
+                    Owner: [I; 257818624, 0, 0, 1],
+                    variant: "minecraft:black",
+                    id: "minecraft:cat"
+                }
+            },
+            id: "minecraft:spawner_minecart",
+            Delay: 20s,
+            SpawnPotentials: [
+                {
+                    data: {entity: {Item: {count: 1, id: "minecraft:red_dye"}, id: "minecraft:item"}},
+                    weight: 1
+                },
+                {
+                    data: {
+                        entity: {
+                            CatType: 1,
+                            Owner: [I; 257818624, 0, 0, 1],
+                            variant: "minecraft:black",
+                            id: "minecraft:cat"
+                        }
+                    },
+                    weight: 2
+                }
+            ]
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 2, id: "minecraft:oak_sign"}},
+            Items: [{count: 1, id: "minecraft:red_dye"}],
+            id: "minecraft:donkey",
+            saddle: {count: 2, id: "minecraft:oak_sign"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:red_dye"}},
+            Items: [{count: 2, id: "minecraft:oak_sign"}],
+            id: "minecraft:mule",
+            saddle: {count: 1, id: "minecraft:red_dye"}
+        },
+        {
+            drop_chances: {body: 2.0f, saddle: 2.0f},
+            equipment: {
+                saddle: {count: 2, id: "minecraft:oak_sign"},
+                body: {
+                    count: 3,
+                    components: {"minecraft:lore": [{text: "half"}]},
+                    id: "minecraft:smooth_stone_slab"
+                }
+            },
+            body_armor_item: {
+                count: 3,
+                components: {"minecraft:lore": [{text: "half"}]},
+                id: "minecraft:smooth_stone_slab"
+            },
+            Items: [{count: 1, id: "minecraft:red_dye"}],
+            id: "minecraft:llama",
+            saddle: {count: 2, id: "minecraft:oak_sign"}
+        },
+        {
+            drop_chances: {body: 2.0f, saddle: 2.0f},
+            equipment: {
+                saddle: {count: 2, id: "minecraft:oak_sign"},
+                body: {count: 1, id: "minecraft:red_dye"}
+            },
+            body_armor_item: {count: 1, id: "minecraft:red_dye"},
+            id: "minecraft:horse",
+            saddle: {count: 2, id: "minecraft:oak_sign"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:red_dye"}},
+            id: "minecraft:skeleton_horse",
+            saddle: {count: 1, id: "minecraft:red_dye"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 2, id: "minecraft:oak_sign"}},
+            id: "minecraft:zombie_horse",
+            saddle: {count: 2, id: "minecraft:oak_sign"}
+        },
+        {
+            id: "minecraft:enderman",
+            carriedBlockState: {properties: {type: "double"}, id: "minecraft:smooth_stone_slab"}
+        },
+        {
+            BlockState: {properties: {rotation: "3"}, id: "minecraft:oak_sign"},
+            id: "minecraft:falling_block",
+            TileEntityData: {
+                LootTable: "minecraft:chests/village/village_weaponsmith",
+                Items: [{count: 1, id: "minecraft:red_dye"}],
+                id: "minecraft:chest",
+                LootTableSeed: 5L
+            }
+        },
+        {
+            FireworksItem: {
+                count: 1,
+                components: {"minecraft:lore": [{text: "r"}]},
+                id: "minecraft:firework_rocket"
+            },
+            id: "minecraft:firework_rocket"
+        },
+        {Item: {count: 1, id: "minecraft:red_dye"}, id: "minecraft:item"},
+        {Item: {count: 2, id: "minecraft:oak_sign"}, Facing: 2b, id: "minecraft:item_frame"},
+        {
+            Item: {count: 1, components: {"minecraft:lore": [{text: "p"}]}, id: "minecraft:splash_potion"},
+            Potion: {id: "minecraft:splash_potion", Count: 1b, tag: {display: {Lore: ["p"]}}},
+            id: "minecraft:splash_potion"
+        },
+        {
+            Particle: "minecraft:block minecraft:sign",
+            custom_particle: {type: "minecraft:block", block_state: {id: "minecraft:sign"}},
+            potion_duration_scale: 0.25f,
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            inBlockState: {id: "minecraft:oak_sign"},
+            item: {count: 1, id: "minecraft:arrow"},
+            pickup: 1b,
+            id: "minecraft:arrow"
+        },
+        {
+            inBlockState: {id: "minecraft:smooth_stone_slab"},
+            item: {count: 1, id: "minecraft:spectral_arrow"},
+            pickup: 1b,
+            id: "minecraft:spectral_arrow"
+        },
+        {
+            inBlockState: {id: "minecraft:oak_wall_sign"},
+            item: {count: 1, components: {"minecraft:lore": [{text: "t"}]}, id: "minecraft:trident"},
+            Trident: {id: "minecraft:trident", Count: 1b, tag: {display: {Lore: ["{\"text\":\"t\"}"]}}},
+            pickup: 1b,
+            id: "minecraft:trident"
+        }
+    ],
+    block_ticks: [
+        {p: 0, x: 1, i: "minecraft:oak_sign", y: 2, z: 3, t: 1},
+        {p: 0, x: 4, i: "minecraft:smooth_stone_slab", y: 5, z: 6, t: 2}
+    ],
+    PostProcessing: [[], [], [], [], [], [], [], []],
+    DataVersion: 1519,
+    CarvingMasks: {},
+    LiquidsToBeTicked: [[], [], [], [], [], [], [], []]
+}

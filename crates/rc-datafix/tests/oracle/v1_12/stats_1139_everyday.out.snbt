@@ -1,0 +1,10 @@
+{
+    stats: {
+        "minecraft:crafted": {"minecraft:oak_planks": 4},
+        "minecraft:mined": {"minecraft:grass_block": 3},
+        "minecraft:killed": {"minecraft:zombified_piglin": 2},
+        "minecraft:killed_by": {VillagerGolem: 1},
+        "minecraft:custom": {"minecraft:jump": 5, "minecraft:play_time": 200, "minecraft:walk_on_water_one_cm": 7},
+        "minecraft:picked_up": {"minecraft:dead_bush": 6}
+    }
+}

@@ -1,0 +1,12 @@
+{DataVersion: 3817, xPos: 0, zPos: 0, block_entities: [
+    {id: "minecraft:skull", SkullOwner: {Name: "a b", Properties: {x: 5, y: [I; 1, 2], z: [{Signature: 5}, 7, {Value: 3, Signature: "s"}]}}},
+    {id: "minecraft:skull", SkullOwner: {Name: "0123456789abcdefg"}},
+    {id: "minecraft:skull", SkullOwner: {Name: "0123456789abcdef", Properties: {}}},
+    {id: "minecraft:skull", SkullOwner: {Name: "\u00e9", Properties: 5}},
+    {id: "minecraft:skull", SkullOwner: ""},
+    {id: "minecraft:banner", Patterns: [I; 1, 2]},
+    {id: "minecraft:banner", Patterns: [{Pattern: " b"}, {pattern: "b"}, {Color: 3000000000L}]},
+    {id: "minecraft:beehive", Bees: [I;]},
+    {id: "minecraft:beehive", Bees: [{entity_data: {id: "minecraft:arrow", Color: 1, item: {id: "minecraft:arrow", Count: 1b}}}, {EntityData: {id: "bee"}, entity_data: 5}, {EntityData: 7, entity_data: {id: "minecraft:arrow", Color: 1}}], bees: 6},
+    {id: "minecraft:beehive", bees: [{entity_data: {id: "minecraft:arrow", Color: 1}}]},
+    {id: "minecraft:trial_spawner", normal_config: 5, spawn_data: 3, total_mobs: [], spawn_range: {}}]}

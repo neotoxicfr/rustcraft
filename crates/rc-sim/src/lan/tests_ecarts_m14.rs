@@ -124,7 +124,6 @@ fn others_see_the_arm_of_a_use_on_a_block() {
     let at = [2, FLOOR + 1, 0];
     let below = [2, FLOOR, 0];
     let twice = vec![[0, 1, 6]; 2];
-    let once = vec![[0, 1, 6]];
     let nothing: Vec<[i32; 3]> = Vec::new();
     /// Block clicked, item in hand, swings shown to the guest, swings sent to the host.
     type Case<'a> = (Option<&'a str>, Option<&'a str>, &'a Vec<[i32; 3]>, usize);
@@ -142,8 +141,8 @@ fn others_see_the_arm_of_a_use_on_a_block() {
         (Some("minecraft:flower_pot"), Some("minecraft:poppy"), &twice, 0),
         (Some("minecraft:respawn_anchor[charges=1]"), None, &twice, 2),
         (None, Some("minecraft:pig_spawn_egg"), &twice, 0),
-        // Emptied by its use in the air: tried once.
-        (None, Some("minecraft:sulfur_cube_bucket"), &once, 0),
+        // Emptied by the use in the air that follows the click.
+        (None, Some("minecraft:sulfur_cube_bucket"), &nothing, 0),
     ];
     for (block, item, to_guest, to_self) in cases {
         let (x, y, z) = (at[0], at[1], at[2]);

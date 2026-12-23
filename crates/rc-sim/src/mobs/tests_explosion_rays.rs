@@ -281,8 +281,10 @@ const FROZEN: &[(&str, &str)] = &[
     ("items", "d4a59b02c01ac18f"),
     ("mobs", "efe03ced8e874517"),
     ("decorations", "eb3c7dd8ef42a80d"),
-    // ECART-M12: the player's velocity on the server is simulated at each tick.
-    ("player", "d4febdd7017e0865"),
+    // Player boxes in single precision; with the former double sizes c57c813a84dd981a again. Then
+    // ECART-M12: the player's velocity on the server is simulated at each tick; with the former
+    // damping and sending alone put back 7dc2629fbc8f8e6f again (measured).
+    ("player", "43cdee8cfb633846"),
     ("blocks", "8034538fd1394bb7"),
 ];
 

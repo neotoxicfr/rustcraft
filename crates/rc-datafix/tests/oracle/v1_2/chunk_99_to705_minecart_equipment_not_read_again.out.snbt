@@ -1,0 +1,12 @@
+{
+    Level: {
+        Entities: [
+            {
+                Items: [{id: "minecraft:spawn_egg", tag: {EntityTag: {id: "minecraft:husk"}}}],
+                id: "minecraft:chest_minecart",
+                HandItems: [{id: "minecraft:spawn_egg", tag: {EntityTag: {ZombieType: 6, id: "Zombie"}}}]
+            }
+        ]
+    },
+    DataVersion: 99
+}

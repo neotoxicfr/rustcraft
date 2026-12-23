@@ -28,7 +28,7 @@ impl Server {
                     for z in lo[2]..=hi[2] {
                         let p = [x, y, z];
                         if self.btag_id(p, crate::tag_bits::TagId::Leaves) {
-                            destroyed = self.mob_destroy_block(p, true, m.id) || destroyed;
+                            destroyed = self.mob_destroy_block(p, true, m) || destroyed;
                         }
                     }
                 }
@@ -83,7 +83,7 @@ impl Server {
                     let p = [x, y, z];
                     let st = self.st(p);
                     if st != 0 && is_crop(self.state_name(st)) {
-                        self.mob_destroy_block(p, true, m.id);
+                        self.mob_destroy_block(p, true, m);
                     }
                 }
             }
@@ -179,9 +179,10 @@ impl Server {
 impl Server {
     /// Destruction of a block by an entity by a mob: block loot (empty tool),
     /// particles and sound (event 2001), block removed.
-    pub(crate) fn mob_destroy_block(&mut self, p: [i32; 3], drop: bool, by: i32) -> bool {
+    pub(crate) fn mob_destroy_block(&mut self, p: [i32; 3], drop: bool, by: &Mob) -> bool {
         // The loot is handled by the common destruction (`destroy_block_by`).
-        self.destroy_block_by(p, drop, 512, Some(crate::mobs::recent::vibration::Src::Living(Ent::Mob(by))))
+        let src = crate::mobs::recent::vibration::Src::Living(Ent::Mob(by.id));
+        self.destroy_block_by(p, drop, 512, Some(src), crate::block_loot::Breaker::Entity(by.into()))
     }
 }
 

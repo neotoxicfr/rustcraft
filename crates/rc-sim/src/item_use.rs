@@ -21,6 +21,8 @@ pub struct DmgSrc {
     pub disable_secs: f32,
     /// Position of the living direct attacker (pushback of the defender on partial block).
     pub attacker_pos: Option<[f64; 3]>,
+    /// The knockback follows a projectile's flight, not the place the hit comes from.
+    pub along_flight: bool,
 }
 
 /// Use duration of an item that blocks (shield): one game hour.
@@ -454,7 +456,7 @@ impl Server {
                 .and_then(|w| w["disable_blocking_for_seconds"].as_f64())
                 .unwrap_or(0.0) as f32
         };
-        DmgSrc { pos: Some(m.pos()), direct_living, piercing_arrow: false, disable_secs, attacker_pos: Some(m.pos()) }
+        DmgSrc { pos: Some(m.pos()), direct_living, disable_secs, attacker_pos: Some(m.pos()), ..DmgSrc::default() }
     }
 
     /// Does the player parry a new ram hit (the application of the block by an item replayed by the

@@ -1,0 +1,50 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            components: {
+                "minecraft:can_break": {
+                    predicates: [
+                        {blocks: "minecraft:stone"},
+                        {blocks: "minecraft:dirt"},
+                        {blocks: "#logs"},
+                        {blocks: "minecraft:stone", state: {}},
+                        {blocks: "minecraft:stone", state: {"": "d", a: "b", e: "", f: "g=h"}},
+                        {nbt: "{a:1}", blocks: "minecraft:stone", state: {b: "c"}},
+                        {blocks: "minecraft:stone"},
+                        {blocks: "minecraft:stone"},
+                        {nbt: "", blocks: "stone}"},
+                        {blocks: "minecraft:"},
+                        {blocks: "minecraft:", state: {a: "b"}},
+                        {blocks: "Bad Name", state: {a: "b"}}
+                    ]
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:can_place_on": {show_in_tooltip: 0b, predicates: [{blocks: "minecraft:short_grass"}]},
+                "minecraft:can_break": {show_in_tooltip: 0b, predicates: []}
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:can_place_on": {predicates: [{blocks: "stone"}, 5, {a: 1}]},
+                "minecraft:can_break": {predicates: []}
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:can_place_on": {predicates: [{nbt: "{b:1}", blocks: "minecraft:stone", state: {a: "{b:1}"}}]}
+            },
+            id: "minecraft:stick"
+        }
+    ],
+    DataVersion: 3463
+}

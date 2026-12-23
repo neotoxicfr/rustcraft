@@ -1,0 +1,7 @@
+{
+    zPos: 0,
+    DataVersion: 1343,
+    xPos: 0,
+    TileEntities: [{CustomName: "Loot", id: "minecraft:chest"}],
+    Entities: [{id: "minecraft:snowman"}]
+}

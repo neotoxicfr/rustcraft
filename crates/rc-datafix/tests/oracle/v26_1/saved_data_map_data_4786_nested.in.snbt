@@ -1,0 +1,14 @@
+{
+    DataVersion: 4786,
+    data: {
+        dimension: "minecraft:overworld",
+        banners: [
+            {
+                name: {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}},
+                color: "red"
+            },
+            {color: "blue"}
+        ],
+        colors: [B; 1, 2]
+    }
+}

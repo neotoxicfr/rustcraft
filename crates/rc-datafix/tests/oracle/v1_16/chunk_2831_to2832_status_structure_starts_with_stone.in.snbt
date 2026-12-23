@@ -1,0 +1,8 @@
+{
+    DataVersion: 2831,
+    Level: {
+        Status: "structure_starts",
+        Sections: [{Y: 0b, Palette: [{Name: "minecraft:air"}, {Name: "minecraft:stone"}], BlockStates: [L;]}]
+    },
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

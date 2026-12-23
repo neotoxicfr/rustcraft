@@ -1,0 +1,3 @@
+{DataVersion: 3463, size: [1, 1, 1], palette: [{Name: "grass"}], palettes: [[{Name: "grass"}]],
+ blocks: [{pos: [0, 0, 0], state: 0, nbt: {id: "sign", Color: "red", front_text: {messages: ['a'], filtered_messages: ['{"text":""}']}}}, {nbt: {id: "othermod:x", Primary: 1}}],
+ entities: [{pos: [0.0d], nbt: {id: "trident", Trident: {id: "scute"}}}, {nbt: {id: "horse", ArmorItem: {id: "scute"}}}]}

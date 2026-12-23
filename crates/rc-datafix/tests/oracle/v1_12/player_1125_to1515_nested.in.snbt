@@ -1,0 +1,15 @@
+{
+    DataVersion: 1125, Dimension: 0, Pos: [0.5d, 64.0d, 0.5d], Health: 20.0f,
+    RootVehicle: {Attach: [I; 1, 2, 3, 4], Entity: {
+        id: "minecraft:donkey", CustomName: "Donk",
+        Items: [{id: "minecraft:wool", Damage: 14s, Count: 1b, Slot: 2b}], SaddleItem: {id: "minecraft:saddle", Count: 1b, Damage: 0s},
+        Passengers: [{id: "minecraft:commandblock_minecart", CustomName: "@", DisplayTile: 1, DisplayData: 3, LastOutput: "x", Passengers: [{id: "minecraft:xp_orb"}]}]
+    }},
+    ender_pearls: [{id: "minecraft:ender_pearl", inTile: "stone", inData: 1b}],
+    Inventory: [{id: "minecraft:chest", Count: 1b, Slot: 0b, tag: {BlockEntityTag: {Items: [{id: "minecraft:bed", Count: 1b, Slot: 0b, Damage: 4s}]}}}],
+    EnderItems: [{id: "minecraft:fireworks", Count: 1b, Slot: 0b, tag: {Items: [{id: "minecraft:web", Count: 1b}], ChargedProjectiles: [{id: "minecraft:web", Count: 1b}]}}],
+    ShoulderEntityLeft: {id: "minecraft:parrot", CustomName: "Polly", HandItems: [{id: "minecraft:web", Count: 1b}]},
+    ShoulderEntityRight: {id: "minecraft:parrot", ArmorItems: [{id: "minecraft:web", Count: 1b}], Passengers: [{id: "minecraft:snowman"}]},
+    SelectedItem: {id: "minecraft:wool", Damage: 14s, Count: 1b},
+    recipeBook: {isGuiOpen: 1b, recipes: ["minecraft:nether_brick", "minecraft:snow_layer", "minecraft:snow", "fence", "minecraft:oak_bark", "minecraft:stripped_oak_bark", "mymod:boat", "Bad Id"], toBeDisplayed: ["minecraft:boat"]}
+}

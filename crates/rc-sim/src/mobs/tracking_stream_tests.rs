@@ -288,9 +288,23 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// Then ECART-M14: a mob whose arm is still in the first half of a swing starts no other, like the
 /// game's: three swings fewer, the value below; with the swings of a busy arm shown again
 /// 2cdc5ac7…d6bc, 335,293 comes back (measured).
+/// Then ECART-M38: a particle now carries a whole stack, which the trace writes differently; the
+/// packets are the same: with its item written as a number again 834d2be1…91f7 comes back (measured).
+/// Then ECART-M11: player boxes in single precision, like the game's; with the former double sizes
+/// alone c04463ec…0aee, 335,290 comes back, the value of the code before (measured).
+/// Then ECART-M17: a llama's spit is a projectile like the others, its aim drawn from their random
+/// source and its packets sent by their tracking. With the spit's former seed alone put back every
+/// packet but those of the spits is the one of 25b2b3c1…5dac, 335,290 (compared one by one):
+/// a8af2fac…a50f, 337,238.
+/// Then ECART-M04: a mob shows the change of any slot at its next tick, not of its main hand alone
+/// at the end of the same one; with the former comparison put back a8af2fac…a50f, 337,238 comes
+/// back (measured).
+/// Then ECART-M12: the server simulates the player's velocity, sent at the tracking that follows a
+/// hurt; with the former damping and sending alone put back 28d57d48…eb81, 337,239 comes back
+/// (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("834d2be1ec51a8e36beb0ddae6078b77f6b0cb5bf02cf1ee7b8ad5ecbd9b91f7", 335_290);
+    ("b5f36125b6094a66152ec95faa9a78906e8518ab8da942e853b96c176d292441", 337_243);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
@@ -479,9 +493,11 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // of its own. AUDIT-107: -48, the announced item of the wild family boxed (`wild::Wild`),
         // which leaves room for the boxed profile of a fox's feeder. ECART-M13 and ECART-M14: +16,
         // the item in use (number, hand, vibrations) beside the boxed swing of the arm and the boxed
-        // profile of the feeder; each set alone fitted in the padding. ECART-M12: +16, the identity of
-        // the player the death is credited to.
-        ("Mob", size_of::<Mob>(), 6944),
+        // profile of the feeder; each set alone fitted in the padding. ECART-M04: -16, the
+        // announced item of the wild family gone. ECART-M09: -272, the vibrations heard (few mobs
+        // listen) boxed in `recent::Rec`, now that they also name their player.
+        // ECART-M12: +16, the identity of the player the death is credited to.
+        ("Mob", size_of::<Mob>(), 6656),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1640),
@@ -499,10 +515,10 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("aquatic::Aqua", size_of::<super::aquatic::Aqua>(), 36),
         ("sealife::Aqua", size_of::<super::sealife::Aqua>(), 176),
         ("brainy::Bm", size_of::<super::brainy::Bm>(), 168),
-        ("wild::Wild", size_of::<super::wild::Wild>(), 256),
+        ("wild::Wild", size_of::<super::wild::Wild>(), 240),
         ("nether::Neth", size_of::<super::nether::Neth>(), 32),
         ("piglins::Pig", size_of::<super::piglins::Pig>(), 192),
-        ("recent::Rec", size_of::<super::recent::Rec>(), 432),
+        ("recent::Rec", size_of::<super::recent::Rec>(), 168),
         ("end::EndMob", size_of::<super::end::EndMob>(), 32),
         ("wither::Wither", size_of::<super::wither::Wither>(), 112),
         // +32: who traded since the last tick, by profile (`Npc::last_traded`), not a flag.

@@ -1,0 +1,5 @@
+{
+  DataVersion: 4700, LevelName: "w", Difficulty: 2b, CustomBossEvents: {"a:b": {Max: 10, Name: {
+    text: "B", hover_event: {action: "show_item", id: "stone", components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}}
+  }}}
+}

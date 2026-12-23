@@ -1,0 +1,39 @@
+{
+    Level: {
+        Entities: [
+            {
+                ArmorItem: {id: "minecraft:totem"},
+                Items: [{id: "minecraft:totem_of_undying"}],
+                SaddleItem: {id: "minecraft:totem_of_undying"},
+                id: "minecraft:donkey"
+            },
+            {
+                ArmorItem: {id: "minecraft:totem_of_undying"},
+                Items: [{id: "minecraft:totem"}],
+                SaddleItem: {id: "minecraft:totem_of_undying"},
+                id: "minecraft:horse"
+            },
+            {
+                ArmorItem: {id: "minecraft:totem"},
+                Items: [{id: "minecraft:totem"}],
+                SaddleItem: {id: "minecraft:totem_of_undying"},
+                id: "minecraft:zombie_horse"
+            },
+            {
+                Profession: 1,
+                id: "minecraft:zombie_villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buyB: {id: "minecraft:totem_of_undying"},
+                            buy: {id: "minecraft:totem_of_undying"},
+                            sell: {id: "minecraft:totem_of_undying"}
+                        }
+                    ]
+                }
+            },
+            {id: "minecraft:zombie", Offers: {Recipes: [{buy: {id: "minecraft:totem"}}]}}
+        ]
+    },
+    DataVersion: 500
+}

@@ -63,7 +63,7 @@ impl Server {
                 && o.may_touch(&bbox)
                 && o.bbox().intersects(&bbox)
                 && self.mob_pushable(o)
-                && self.push_team_allows(team, Some(o.uuid))
+                && self.push_team_allows_mob(team, o)
             {
                 mobs.push(slot);
                 riders += i32::from(o.mount.vehicle.is_some());
@@ -160,9 +160,9 @@ impl Server {
 
     /// Whether a push moves the mannequin of compound `e`: alive, not on a climbable block, in a
     /// chunk whose entities tick (elsewhere the pushes would add up).
-    fn mannequin_pushable(&self, e: &Nbt) -> bool {
+    pub(super) fn mannequin_pushable(&self, e: &Nbt) -> bool {
         let pos = position(e);
-        mannequin::health(e) > 0.0 && !self.living_on_climbable(pos) && self.entities_tick_in(chunk_of(pos))
+        mannequin::health(e) > 0.0 && !self.climbs_at(crate::mobs::mth::block_of(pos)) && self.entities_tick_in(chunk_of(pos))
     }
 
     /// The mannequins (registry entries, `except` left out) whose box touches `bbox` and that take

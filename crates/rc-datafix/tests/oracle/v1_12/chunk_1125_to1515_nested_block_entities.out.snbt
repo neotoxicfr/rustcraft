@@ -1,0 +1,230 @@
+{
+    Level: {
+        Status: "carved",
+        zPos: 0,
+        Sections: [],
+        UpgradeData: {Indices: {}, Sides: 0b},
+        hasLegacyStructureData: 1b,
+        xPos: 0,
+        TileEntities: [
+            {
+                CustomName: "{\"text\":\"Loot\"}",
+                x: 0,
+                y: 1,
+                z: 0,
+                Items: [
+                    {Slot: 0b, id: "minecraft:carved_pumpkin", Count: 1b},
+                    {
+                        Slot: 1b,
+                        id: "minecraft:wither_spawn_egg",
+                        Count: 1b,
+                        tag: {EntityTag: {CustomName: "x", id: "minecraft:wither"}}
+                    },
+                    {
+                        Slot: 2b,
+                        id: "minecraft:evoker_spawn_egg",
+                        Count: 1b,
+                        tag: {
+                            EntityTag: {
+                                id: "minecraft:evoker",
+                                HandItems: [{id: "minecraft:cobweb", Count: 1b}]
+                            }
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            {
+                CustomName: "{\"text\":\"Trap\"}",
+                x: 1,
+                y: 1,
+                z: 0,
+                Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:trapped_chest"
+            },
+            {
+                x: 2,
+                y: 1,
+                z: 0,
+                Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:furnace"
+            },
+            {
+                CustomName: "{\"text\":\"{\\\"text\\\":\\\"D\\\"}\"}",
+                x: 3,
+                y: 1,
+                z: 0,
+                Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:dispenser"
+            },
+            {
+                x: 4,
+                y: 1,
+                z: 0,
+                Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:dropper"
+            },
+            {
+                x: 5,
+                y: 1,
+                z: 0,
+                Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:hopper"
+            },
+            {
+                CustomName: "{\"text\":\"B\"}",
+                x: 6,
+                y: 1,
+                z: 0,
+                Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:brewing_stand"
+            },
+            {
+                CustomName: "{\"text\":\"S\"}",
+                x: 7,
+                y: 1,
+                z: 0,
+                Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:shulker_box"
+            },
+            {CustomName: "{\"text\":\"E\"}", x: 8, y: 1, z: 0, id: "minecraft:enchanting_table"},
+            {CustomName: "{\"text\":\"Be\"}", x: 9, y: 1, Levels: 1, z: 0, id: "minecraft:beacon"},
+            {
+                CustomName: "{\"text\":\"Ba\"}",
+                x: 10,
+                y: 1,
+                z: 0,
+                id: "minecraft:banner",
+                Patterns: [{Pattern: "cs", Color: 15}, {Pattern: "bo"}, {Pattern: "mc", Color: 15}],
+                Base: 14
+            },
+            {x: 11, y: 1, z: 0, id: "minecraft:banner", Patterns: [{Color: -5}, 5], Base: 15},
+            {x: 12, y: 1, z: 0, id: "minecraft:banner", Patterns: "x"},
+            {
+                CustomName: "{\"text\":\"@\"}",
+                Command: "say a",
+                x: 13,
+                y: 1,
+                z: 0,
+                id: "minecraft:command_block",
+                LastOutput: "{\"text\":\"a\"}"
+            },
+            {x: 14, y: 1, z: 0, id: "minecraft:command_block"},
+            {x: 15, y: 1, z: 0, id: "minecraft:command_block"},
+            {
+                x: 0,
+                y: 2,
+                z: 0,
+                SpawnData: {id: "minecraft:snow_golem", HandItems: [{id: "minecraft:cobweb", Count: 1b}]},
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [{Entity: {id: "minecraft:experience_orb"}, Weight: 1}]
+            },
+            {
+                x: 1,
+                Text4: "null",
+                y: 2,
+                Text3: "b",
+                z: 0,
+                Text2: "",
+                id: "minecraft:sign",
+                Text1: "{\"text\":\"a\"}"
+            },
+            {custom_name: "x", Rot: 4b, x: 2, y: 2, z: 0, id: "minecraft:skull", SkullType: 3b},
+            {color: 5, x: 3, y: 2, z: 0, id: "minecraft:bed"},
+            {x: 4, y: 2, z: 0, id: "minecraft:structure_block"},
+            {x: 5, y: 2, z: 0, id: "minecraft:end_portal"},
+            {x: 6, y: 2, z: 0, id: "minecraft:end_gateway"},
+            {x: 7, y: 2, z: 0, id: "minecraft:ender_chest"},
+            {x: 8, y: 2, z: 0, id: "minecraft:comparator"},
+            {x: 9, y: 2, z: 0, id: "minecraft:daylight_detector"},
+            {
+                x: 0,
+                y: 3,
+                z: 0,
+                Record: 2256,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:music_disc_13", Count: 1b}
+            },
+            {
+                x: 1,
+                y: 3,
+                z: 0,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:music_disc_wait", Count: 1b}
+            },
+            {
+                x: 2,
+                y: 3,
+                z: 0,
+                Record: 0,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:music_disc_cat", Count: 1b}
+            },
+            {
+                x: 3,
+                y: 3,
+                z: 0,
+                Record: 1,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:stone", Count: 1b}
+            },
+            {
+                x: 4,
+                y: 3,
+                z: 0,
+                Record: 35,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:white_wool", Count: 1b}
+            },
+            {x: 5, y: 3, z: 0, Record: -5, id: "minecraft:jukebox"},
+            {
+                x: 6,
+                y: 3,
+                z: 0,
+                Record: 2267.9d,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:music_disc_wait", Count: 1b}
+            },
+            {x: 7, y: 3, z: 0, Record: 99999, id: "minecraft:jukebox"},
+            {x: 8, y: 3, z: 0, Record: 264, id: "minecraft:jukebox"},
+            {
+                blockState: {Name: "minecraft:birch_planks"},
+                x: 0,
+                y: 4,
+                facing: 1,
+                progress: 0.5f,
+                z: 0,
+                id: "minecraft:piston",
+                source: 0b,
+                extending: 1b
+            },
+            {blockState: {Name: "minecraft:air"}, x: 1, y: 4, z: 0, id: "minecraft:piston"},
+            {
+                blockState: {Properties: {nodrop: "false", facing: "south"}, Name: "%%FILTER_ME%%"},
+                x: 2,
+                y: 4,
+                z: 0,
+                id: "minecraft:piston"
+            },
+            {blockState: {Name: "minecraft:air"}, x: 3, y: 4, z: 0, id: "minecraft:piston"},
+            {blockState: {Name: "minecraft:air"}, x: 4, y: 4, z: 0, id: "minecraft:piston"},
+            {blockState: {Name: "minecraft:air"}, x: 5, y: 4, z: 0, id: "minecraft:piston"},
+            {
+                blockState: {Properties: {facing: "north", type: "single"}, Name: "minecraft:chest"},
+                x: 6,
+                y: 4,
+                z: 0,
+                id: "minecraft:piston"
+            },
+            {
+                CustomName: "M",
+                x: 0,
+                y: 5,
+                z: 0,
+                Items: [{Slot: 0b, id: "minecraft:web", Count: 1b}],
+                id: "mymod:machine"
+            }
+        ]
+    },
+    DataVersion: 1125
+}

@@ -18,6 +18,7 @@ use rc_proto_v777::entity::Meta;
 use super::{DKind, flag, set_dbl};
 use crate::commands::ents::E;
 use crate::ench_fx::Side;
+use crate::minecart::Cart;
 use crate::mobs::mob::{Ent, SLOT_NAMES};
 use crate::mobs::recent::vibration::Src;
 use crate::nbtio;
@@ -26,6 +27,15 @@ use crate::progress::pred::Who;
 use crate::server::Server;
 
 const TYPE: &str = "minecraft:mannequin";
+
+/// A living mannequin as what it touches meets it.
+pub(crate) struct MannequinBody {
+    /// Its registry index.
+    index: usize,
+    pub pos: [f64; 3],
+    pub bbox: Aabb,
+    uuid: u128,
+}
 
 /// Float field of a compound (`d` when absent or of another kind).
 fn float(e: &Nbt, k: &str, d: f32) -> f32 {
@@ -91,15 +101,54 @@ impl Server {
         self.deco_nbt(id).is_some_and(|e| float(e, "Health", 20.0) > 0.0)
     }
 
-    /// Damage `amount` of type `ty` dealt to mannequin `id` (author `by`, source position `src`,
-    /// knockback direction `dir` if given as is); true if the hit landed.
+    /// Mannequin `i` of the registry, unless it is dying.
+    fn mannequin_body(&self, i: usize) -> Option<MannequinBody> {
+        let e = self.live_nbt(i).filter(|e| health(e) > 0.0)?;
+        Some(MannequinBody {
+            index: i,
+            pos: nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(),
+            bbox: self.deco_box_of(DKind::Mannequin, e),
+            uuid: nbtio::uuid(e.get("UUID")).unwrap_or(0),
+        })
+    }
+
+    /// The mannequins touching `zone` that can be pushed, the immovable ones included (the armor
+    /// stands never are).
+    pub(crate) fn pushable_mannequins(&self, zone: Aabb) -> impl Iterator<Item = MannequinBody> + '_ {
+        let live = self.deco.live.iter().enumerate();
+        live.filter(|(_, l)| l.kind == DKind::Mannequin && !l.removed)
+            .filter_map(|(i, _)| self.mannequin_body(i))
+            .filter(move |m| {
+                m.bbox.intersects(&zone) && self.live_nbt(m.index).is_some_and(|e| self.mannequin_pushable(e))
+            })
+    }
+
+    /// Vehicle `c` pushes the mannequins its push box `area` touches, by the general rule between
+    /// two entities: each recoils, the vehicle too when it is empty. A boat leaves alone the one
+    /// whose feet are above its bottom. (The game would take one aboard while a seat is free:
+    /// decorations ride nothing here, the push stands in for it, `docs/gaps-client.md`.)
+    pub(crate) fn vehicle_pushes_mannequins(&mut self, c: &mut Cart, area: &Aabb) {
+        let touched: Vec<_> = self
+            .pushable_mannequins(*area)
+            .filter(|m| !c.kind.is_boat() || m.pos[1] <= c.pos[1])
+            .filter(|m| self.teams_allow_push(Some(c.uuid), Some(m.uuid)))
+            .collect();
+        for m in touched {
+            let Some((xa, za)) = Self::entity_push_amount(c.pos, m.pos) else { continue };
+            self.deco_push_at(m.index, [xa, 0.0, za]);
+            crate::boat::physics::boat_moves_aside(c, m.pos);
+        }
+    }
+
+    /// Damage `amount` of type `ty` dealt to mannequin `id` (author `by`, source position `src`:
+    /// it is pushed away from there); true if the hit landed.
     pub(crate) fn mannequin_hurt(&mut self, id: i32, ty: &str, amount: f32, by: Option<Ent>, src: Option<[f64; 3]>) -> bool {
         let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed && l.kind == DKind::Mannequin) else {
             return false;
         };
         let Some(e) = self.live_nbt(i).cloned() else { return false };
         let bypass = self.dmg_tag(ty, "minecraft:bypasses_invulnerability");
-        if (flag(&e, "Invulnerable") && !bypass && !(by == Some(Ent::Player) && self.game_mode == 1))
+        if (super::invulnerable(&e) && !bypass && !(by == Some(Ent::Player) && self.game_mode == 1))
             || float(&e, "Health", 20.0) <= 0.0
         {
             return false;

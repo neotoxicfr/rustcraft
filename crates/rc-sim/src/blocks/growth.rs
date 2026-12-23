@@ -8,6 +8,7 @@ use rc_data::PropKey;
 use serde_json::Value;
 
 use super::{Dir, P, above, flag, rel};
+use super::transform_rules::allows_face;
 use crate::blocks::rules::*;
 use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
@@ -19,7 +20,7 @@ const WAX_ON_SOUND: &str = "minecraft:item.honeycomb.wax_on";
 const WAX_ON_EVENT: i32 = 3003;
 
 /// Sound of a block transformer (`sound`: an identifier, or an inline sound with `sound_id`).
-fn transform_sound(v: &Value) -> Option<&str> {
+pub(crate) fn transform_sound(v: &Value) -> Option<&str> {
     match v {
         Value::String(s) => Some(s),
         o => o["sound_id"].as_str(),
@@ -27,7 +28,7 @@ fn transform_sound(v: &Value) -> Option<&str> {
 }
 
 /// World event of a transformer's particles (`particle`): scraping, wax on, wax off; 0 for none.
-fn transform_particle_event(particle: Option<&str>) -> i32 {
+pub(crate) fn transform_particle_event(particle: Option<&str>) -> i32 {
     match particle {
         Some("scrape") => 3005,
         Some("wax_on") => WAX_ON_EVENT,
@@ -121,39 +122,27 @@ impl Server {
             "minecraft:bone_meal" => self.bone_meal_use(slot, clicked, face),
             "minecraft:honeycomb" => self.wax_use(slot, clicked, &stack),
             "minecraft:potion" => self.water_bottle_on_mud(slot, clicked, face), // G6-F01
-            // G5-F10: item uses on a block, followed by the common trigger
-            // `item_used_on_block` (stack from before the use) when the use succeeds.
-            "minecraft:compass" | "minecraft:brush" | "minecraft:debug_stick" | "minecraft:shears" => {
-                let ok = match stack.id.as_str() {
-                    "minecraft:brush" => {
-                        self.mobs.interaction_swing = InteractSwing::None;
-                        self.brush_use_on(slot)
-                    }
-                    "minecraft:debug_stick" => self.debug_stick_use(slot, clicked, true),
-                    // Compass off lodestone, shears off plant head: common use
-                    // (transformer carried by the stack, if any).
-                    id => {
-                        let own = if id == "minecraft:compass" {
-                            self.compass_use_on(slot, clicked)
-                        } else {
-                            self.shears_trim_head(slot, clicked, &stack)
-                        };
-                        own || self
-                            .transformer_of(&stack)
-                            .is_some_and(|t| self.transform_use(slot, &stack, &t, clicked, face))
-                    }
+            // G5-F10: item uses on a block.
+            "minecraft:brush" => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                self.brush_use_on(slot)
+            }
+            "minecraft:debug_stick" => self.debug_stick_use(slot, clicked, true),
+            // Compass off lodestone, shears off plant head: common use (transformer carried by the
+            // stack, if any).
+            id @ ("minecraft:compass" | "minecraft:shears") => {
+                let own = if id == "minecraft:compass" {
+                    self.compass_use_on(slot, clicked)
+                } else {
+                    self.shears_trim_head(slot, clicked, &stack)
                 };
-                if ok {
-                    self.trig_location("minecraft:item_used_on_block", clicked, Some(&stack));
-                }
-                ok
+                own || self.transformer_of(&stack).is_some_and(|t| self.transform_use(slot, &stack, &t, clicked, face))
             }
             // Minecarts: placed on a rail (G5-F10), the item goes away except in creative.
             id if id.ends_with("minecart") => {
                 let placed = self.place_minecart(&stack, clicked).is_some();
                 if placed {
                     self.consume_held(slot);
-                    self.trig_location("minecraft:item_used_on_block", clicked, Some(&stack));
                 }
                 placed
             }
@@ -682,7 +671,7 @@ impl Server {
     // --- Block transformers (axe, hoe, shovel). ---
 
     /// Transformer carried by the item (component, otherwise the item's default one).
-    fn transformer_of(&self, s: &Stack) -> Option<Value> {
+    pub(crate) fn transformer_of(&self, s: &Stack) -> Option<Value> {
         let id = crate::items::component(s, "minecraft:block_transformer")
             .and_then(|v| v.as_str().map(str::to_owned))
             .or_else(|| {
@@ -716,17 +705,14 @@ impl Server {
         {
             return false;
         }
-        let Some(list) = t.as_array() else { return false };
-        for data in list {
-            let banned =
-                data["disallowed_faces"].as_array().is_some_and(|a| a.iter().any(|f| f.as_str() == Some(face.name())));
-            if banned {
-                continue;
-            }
-            let mut rng = self.mobs.rng;
-            let state = self.eval_state_provider(&data["block_state_provider"], p, &mut rng);
-            self.mobs.rng = rng;
-            let Some(ns) = state else { continue };
+        let mut rng = self.mobs.rng;
+        let found = t.as_array().and_then(|list| {
+            list.iter().filter(|data| allows_face(data, face)).find_map(|data| {
+                Some((data, self.eval_state_provider(&data["block_state_provider"], p, &mut rng)?))
+            })
+        });
+        self.mobs.rng = rng;
+        if let Some((data, ns)) = found {
             let ns = if data["update_from_neighbors"].as_bool().unwrap_or(true) {
                 self.update_from_neighbour_shapes(ns, p)
             } else {
@@ -778,14 +764,6 @@ impl Server {
             return true;
         }
         false
-    }
-
-    /// Neighbour of a double chest (left side: clockwise of the gaze, right: counter-clockwise).
-    fn connected_chest(&self, p: P, s: u32) -> P {
-        let v = self.view();
-        let facing = v.facing(s);
-        let d = if v.get(s, PropKey::Type) == Some("left") { facing.clockwise() } else { facing.counter_clockwise() };
-        rel(p, d)
     }
 
     /// Interaction loot table with a block (tool = held item), drawn in its sequence.

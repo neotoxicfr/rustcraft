@@ -1,0 +1,8 @@
+{
+    "adventure/fall_from_world_height": {done: false},
+    "minecraft:adventure/play_jukebox_in_meadows": 5,
+    "Adventure/caves_and_cliff": 1,
+    "minecraft:adventure/fall_from_world_height": {done: true},
+    "mymod:adventure/caves_and_cliff": 2,
+    "minecraft:adventure/adventuring_time": {criteria: 5}
+}

@@ -1,0 +1,10 @@
+{
+    stats: {
+        "minecraft:custom": {"minecraft:drop": 12, "minecraft:jump": -2, "minecraft:deaths": -727379968},
+        "minecraft:crafted": {"minecraft:ink_sac": 7, "minecraft:dye": 8},
+        "minecraft:dropped": {"mymod:a:b:c": 11, "minecraft:stone": 1},
+        "minecraft:mined": {"minecraft:stone": 6, "%%FILTER_ME%%": 4, "minecraft:": 5, "minecraft:furnace": 22},
+        "minecraft:used": {"minecraft:spawn_egg": 9},
+        "minecraft:killed": {"minecraft:zombie": 14, "minecraft:Zombie": 15}
+    }
+}

@@ -1,0 +1,36 @@
+{
+    entities: [
+        {item: {id: "minecraft:archer_pottery_sherd", Count: 1b}, id: "minecraft:item_display"},
+        {block_state: {Name: "minecraft:grass"}, id: "minecraft:block_display"},
+        {id: "minecraft:text_display", text: "{\"text\":\"x\"}"},
+        {id: "minecraft:interaction"},
+        {id: "minecraft:sniffer"},
+        {SaddleItem: {id: "minecraft:pottery_shard_archer", Count: 1b}, id: "minecraft:camel"},
+        {id: "minecraft:allay", Inventory: [{id: "minecraft:archer_pottery_sherd", Count: 1b}]},
+        {Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}], id: "minecraft:chest_boat"}
+    ],
+    block_entities: [
+        {
+            Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+            id: "minecraft:chiseled_bookshelf"
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:hanging_sign",
+            front_text: {
+                color: "black",
+                messages: ["{\"text\":\"x\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            }
+        },
+        {item: {id: "minecraft:archer_pottery_sherd", Count: 1b}, id: "minecraft:decorated_pot"},
+        {item: {id: "minecraft:archer_pottery_sherd", Count: 1b}, id: "minecraft:brushable_block"}
+    ],
+    DataVersion: 3328
+}
