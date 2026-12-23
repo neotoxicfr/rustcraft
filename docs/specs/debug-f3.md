@@ -804,7 +804,7 @@ Details:
 ## 8. Associated 3D rendering
 
 World primitives: lines (thickness in screen pixels, world fog), points (square of
-N pixels), solid faces (translucent, no fog, sorted from farthest to
+N pixels, no fog), solid faces (translucent, no fog, sorted from farthest to
 nearest) and floating text facing the camera (interface glyphs, `scale / 16` block per pixel,
 0.32 by default, centred, descending from its point, full light, no background). Depth-tested
 unless stated otherwise, drawn with the block outlines, **before** the translucent terrain

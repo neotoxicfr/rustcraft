@@ -899,11 +899,11 @@ impl Renderer {
     }
 
     /// Distance from `eye` (frame of the world camera), in blocks, of the farthest fog-piercing
-    /// draw the frame uploaded (`fog_cull`): 0 without one. The world border wall, the filled
-    /// debug faces and what the packs draw are not measured: infinite as soon as one is drawn.
+    /// draw the frame uploaded (`fog_cull`): 0 without one. The world border wall, the debug
+    /// faces and points and what the packs draw are not measured: infinite as soon as one is drawn.
     fn farthest_fog_piercing_draw(&self, eye: glam::Vec3) -> f64 {
         let of_packs = self.pack_shaders.as_ref().is_some_and(PackShaders::draw_the_world);
-        if of_packs || !self.weather.wall.order.is_empty() || self.debug_lines.draws_filled_faces() {
+        if of_packs || !self.weather.wall.order.is_empty() || self.debug_lines.draws_without_fog() {
             return f64::INFINITY;
         }
         let additive_entities = self.entities.as_ref().map_or(0.0, |entities| entities.farthest_additive_draw());

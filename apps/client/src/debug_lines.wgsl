@@ -1,7 +1,7 @@
 // Debug lines (docs/specs/debug-f3.md § 8).
 // Segments: one per instance, widened into a quadrilateral of constant thickness in pixels, own
 // color, world fog. Zero-length segment = point: square
-// of `width` pixels. Faces: one solid quadrilateral per instance, no fog.
+// of `width` pixels, no fog. Faces: one solid quadrilateral per instance, no fog.
 
 struct Camera {
     view_proj: mat4x4<f32>,
@@ -77,13 +77,13 @@ fn segment_vertex(k: u32, a: vec3<f32>, b: vec3<f32>, color: vec4<f32>, width: f
     o.color = color;
     let size = style.screen.xy;
     if all(a == b) {
-        // Point: square of `width` pixels, without layer offset.
+        // Point: square of `width` pixels, without layer offset nor fog.
         let c = cam.view_proj * vec4<f32>(a, 1.0);
         let sx = select(-1.0, 1.0, k % 2u == 1u);
         let sy = select(-1.0, 1.0, k >= 2u);
         let off = vec2<f32>(sx, sy) * width / size;
         o.pos = vec4<f32>(c.xy + off * c.w, c.z, c.w);
-        o.fogd = fog_dist(a);
+        o.fogd = vec2<f32>(-1e9);
         return o;
     }
     // What the game gives to the program of the lines: the whole way of the segment, no axis of it past one block, in

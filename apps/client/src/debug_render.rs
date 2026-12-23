@@ -934,10 +934,10 @@ impl DebugLines {
         !self.lists[CROSSHAIR].is_empty()
     }
 
-    /// The frame uploaded filled faces: their shader has no fog, so they show at any distance
+    /// The frame uploaded filled faces or points: they have no fog, so they show at any distance
     /// (`render::fog_cull`).
-    pub fn draws_filled_faces(&self) -> bool {
-        self.face_count > 0
+    pub fn draws_without_fog(&self) -> bool {
+        self.face_count > 0 || !self.ranges[POINTS].is_empty()
     }
 
     pub fn has(&self, layer: Layer) -> bool {
