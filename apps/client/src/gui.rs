@@ -1357,8 +1357,10 @@ impl Gui {
     /// End portal background (loading screen to or from the End): sixteen layers of the
     /// portal texture over the End sky, in screen coordinates, frozen (zero game time).
     pub fn end_portal(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
-        let uv = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
-        self.quad(false, Self::rect_quad(x0, y0, x1, y1), uv, [1.0; 4], [5, 0]);
+        // Fractions of the window, whose size in units is not whole at every scale.
+        let [w, h] = self.proj;
+        let p = Self::rect_quad(x0, y0, x1, y1);
+        self.quad(false, p, p.map(|[x, y]| [x / w, y / h]), [1.0; 4], [5, 0]);
     }
 
     fn sprite_uv(&self, s: &Sprite, u0: f32, v0: f32, u1: f32, v1: f32) -> [[f32; 2]; 4] {
