@@ -850,10 +850,11 @@ impl App {
         self.solo_language = Some(r.gui.lang.clone());
     }
 
-    /// Singleplayer simulation distance; the pause is decided per frame (`pause.rs`).
+    /// Singleplayer simulation and entity distances; the pause is decided per frame (`pause.rs`).
     pub(crate) fn solo_pause(&self) {
         if let Some(h) = &self.solo {
             h.set_simulation_distance(self.options.i("simulationDistance")); // W9
+            h.set_entity_distance(self.options.f("entityDistanceScaling"));
         }
     }
 

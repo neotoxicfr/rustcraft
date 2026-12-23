@@ -208,8 +208,6 @@ pub struct RecWorld {
     pub vib: vibration::Vibrations,
     /// Vibration blocks (shriekers, sculk sensors): position → ticker id.
     pub vib_blocks: hashbrown::HashMap<[i32; 3], u64>,
-    /// The player's warning tracking (`warden_spawn_tracker`).
-    pub warden_tracker: shrieker::Tracker,
     /// Player steps (vibrations): distance traveled and next step.
     pub player_move_dist: f32,
     pub player_next_step: f32,

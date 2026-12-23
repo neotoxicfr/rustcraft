@@ -974,7 +974,7 @@ impl Server {
         if self.life.drops.len() > before
             && let Some(d) = self.life.drops.last_mut()
         {
-            d.thrower = None;
+            (d.thrower, d.thrown_by) = (None, None);
             d.pickup_delay = pickup_delay;
             if let Some(a) = age {
                 d.age = a;

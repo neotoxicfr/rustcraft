@@ -608,16 +608,19 @@ impl Server {
         }
     }
 
-    /// Announces decoration `id` (`e`: its compound) and, for one whose tracking began (armor
-    /// stand, mannequin), codes its next relative move from the announced position. The game
-    /// announces at the tracking's last sent position, then sends the move to the current one in
-    /// the same tick, even frozen or outside the entity simulation range; announcing straight at
-    /// the current position leaves the clients in that same state.
-    pub(crate) fn deco_announce_tracked(&mut self, id: i32, e: &Nbt) {
-        self.deco_announce(id, e);
-        if let Some(pos) = tracked_position(e) {
-            self.deco_announced_at(id, pos);
-        }
+    /// Announces decoration `id` (`e`: its compound) to the players of `to`. One whose tracking
+    /// began (armor stand, mannequin) while other players hold it (`shared`) is announced like the
+    /// game's: at the last position sent, which its next relative move is coded from. Otherwise
+    /// straight at its current position, the next move to be coded from there
+    /// (`deco_announced_at`): the game announces at the last position sent, then sends the move to
+    /// the current one in the same tick, even frozen or outside the entity simulation range, which
+    /// leaves the client in that same state.
+    pub(crate) fn deco_announce_to(&self, to: crate::lan::Audience, id: i32, e: &Nbt, shared: bool) {
+        let known = tracked_position(e).filter(|_| shared).and_then(|pos| {
+            let l = self.deco.live.iter().find(|l| l.id == id && !l.removed)?;
+            Some(l.track.announce_state(pos, nbtio::motion(e.get("Motion")).unwrap_or_default()))
+        });
+        self.to_audience(to, || self.deco_announce_at(id, e, known));
     }
 
     /// The clients were just given tracked decoration `id` at `pos`.
@@ -687,6 +690,12 @@ impl Server {
     /// Appearance on the client of a decoration (or of any frozen entity): painting and frames
     /// announced at the corner of the hanging block with their 3D direction, like the game's server.
     pub(crate) fn deco_announce(&self, id: i32, e: &Nbt) {
+        self.deco_announce_at(id, e, None);
+    }
+
+    /// [`Server::deco_announce`] at the position and velocity the other clients know (`known`),
+    /// otherwise at its own.
+    fn deco_announce_at(&self, id: i32, e: &Nbt, known: Option<([f64; 3], [f64; 3])>) {
         if !client_visible(e) {
             return;
         }
@@ -696,7 +705,10 @@ impl Server {
         else {
             return;
         };
-        let mut pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
+        let (mut pos, velocity) = known.unwrap_or_else(|| {
+            let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
+            (pos, nbtio::motion(e.get("Motion")).unwrap_or_default())
+        });
         let [yaw, pitch] = nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default();
         let mut data = int(e, "Facing").unwrap_or(0) as i32;
         if let Some(k) = kind_of(e)
@@ -715,7 +727,7 @@ impl Server {
             uuid: nbtio::uuid(e.get("UUID")).unwrap_or(0),
             kind: kind as i32,
             pos,
-            velocity: nbtio::motion(e.get("Motion")).unwrap_or_default(),
+            velocity,
             pitch,
             yaw,
             head_yaw: yaw,

@@ -560,9 +560,7 @@ impl Server {
         trace(Fam::Player);
         self.tick_mining();
         self.demo_tick();
-        if self.lan.as_ref().is_none_or(|l| l.active.is_none()) {
-            self.mobs.rec.warden_tracker.tick(); // F14: the host's (a LAN guest has none)
-        }
+        self.life.vit.warden_tracker.tick(); // F14
         self.player_world_rest();
     }
 

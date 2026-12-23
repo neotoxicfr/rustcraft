@@ -1525,9 +1525,7 @@ impl Server {
             let Some(t) = self.entity_destination(process, pos, w, h, false) else { continue };
             i -= 1;
             let mut c = self.mobs.end.crystals.remove(i);
-            if std::mem::take(&mut c.seen) {
-                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
-            }
+            self.tell_gone(&[(id, std::mem::take(&mut c.observers))]);
             c.pos = t.pos;
             (c.vel, c.yaw, _) = transition_motion(&t, c.vel, c.yaw, 0.0);
             c.track = Default::default();
@@ -1583,9 +1581,7 @@ impl Server {
                 i += 1;
                 continue;
             };
-            if std::mem::take(&mut c.track.seen) {
-                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![c.id])));
-            }
+            self.tell_gone(&[(c.id, std::mem::take(&mut c.track.observers))]);
             let (vel, yaw, pitch) = transition_motion(&t, c.vel, c.yaw, c.pitch);
             c.pos = t.pos;
             c.old_pos = t.pos;

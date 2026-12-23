@@ -41,7 +41,8 @@ use rc_proto_v777::entity::{AddEntity, Delta, Meta, Move, PositionPath, Position
 use crate::mobs::jrand::JRand;
 use crate::mobs::mob::Ent;
 use crate::mobs::mth::pack_degrees;
-use crate::mobs::track::lp_quantize;
+use crate::lan::Audience;
+use crate::mobs::track::{Observers, lp_quantize};
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -274,7 +275,8 @@ pub enum Pickup {
 /// Network tracking of a projectile (reduced: position, rotation, velocity, data).
 #[derive(Debug, Clone, Default)]
 pub struct PTrack {
-    pub seen: bool,
+    /// Clients holding it.
+    pub(crate) observers: Observers,
     base: [f64; 3],
     last_yaw: i8,
     last_pitch: i8,
@@ -815,28 +817,43 @@ impl Server {
         }
     }
 
-    /// Addition to the world: the player is paired at once.
+    /// Addition to the world: the players who see it are paired at once.
     pub(crate) fn proj_add(&mut self, mut p: Proj) {
         p.sync_arrow_flags();
         // Rank in the entity walk: a projectile launched during a walk (mob, ominous spawner,
         // command block minecart) is past its start and makes its first tick on the next one.
         p.rank = crate::walk::next_rank();
-        if self.proj_visible(&p) {
-            self.proj_pair(&mut p);
-        }
+        self.proj_update_observers(&mut p);
         self.proj.list.push(p);
     }
 
-    fn proj_visible(&self, p: &Proj) -> bool {
-        let range = (f64::from(p.kind.range()) * 16.0).min(f64::from(self.view) * 16.0);
-        let dx = self.pos[0] - p.pos[0];
-        let dz = self.pos[2] - p.pos[2];
-        let c = ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4);
-        dx * dx + dz * dz <= range * range && self.sent.contains(&c) && !p.removed
+    /// Pairs or unpairs it with each player by that player's own range and chunks.
+    fn proj_update_observers(&self, p: &mut Proj) {
+        let at = (!p.removed).then(|| self.shown_from(p.pos, p.kind.range()));
+        p.track.observers = self.update_observers(p.track.observers, at, |to, pair, shared| {
+            self.to_audience(to, || {
+                if pair {
+                    self.proj_pair(p, shared);
+                } else {
+                    let _ = self.send(Event::Entity(EntityEvent::Remove(vec![p.id])));
+                }
+            });
+        });
     }
 
-    /// Pairing data (`AddEntity` + non-default data).
-    fn proj_pair(&self, p: &mut Proj) {
+    /// Pairing data (`AddEntity` + non-default data). The first player given it starts its shared
+    /// tracking state; a later one (`shared`) is given that state as it stands, and what the others
+    /// are still to be sent stays to be sent.
+    fn proj_pair(&self, p: &mut Proj, shared: bool) {
+        if !shared {
+            let t = &mut p.track;
+            t.base = p.pos;
+            t.last_yaw = pack_degrees(p.yaw);
+            t.last_pitch = pack_degrees(p.pitch);
+            t.last_vel = p.vel;
+            t.was_on_ground = p.on_ground;
+        }
+        let t = &p.track;
         let owner = self.proj_owner(p);
         let data = match (p.kind, owner) {
             (_, Some(o)) => self.ent_net_id(o),
@@ -846,10 +863,10 @@ impl Server {
             id: p.id,
             uuid: p.uuid,
             kind: self.entity_kind_id(p.kind.name()),
-            pos: p.pos,
-            velocity: lp_quantize(p.vel),
-            pitch: unpack(pack_degrees(p.pitch)),
-            yaw: unpack(pack_degrees(p.yaw)),
+            pos: t.base,
+            velocity: lp_quantize(t.last_vel),
+            pitch: unpack(t.last_pitch),
+            yaw: unpack(t.last_yaw),
             head_yaw: 0.0,
             data,
         };
@@ -875,36 +892,30 @@ impl Server {
                 values.push((*i, v.clone()));
             }
         }
-        for s in &mut p.meta {
-            s.2 = false;
+        if !shared {
+            for s in &mut p.meta {
+                s.2 = false;
+            }
         }
         if !values.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Data { id: p.id, values }));
         }
-        let t = &mut p.track;
-        t.seen = true;
-        t.base = p.pos;
-        t.last_yaw = pack_degrees(p.yaw);
-        t.last_pitch = pack_degrees(p.pitch);
-        t.last_vel = p.vel;
-        t.was_on_ground = p.on_ground;
     }
 
     /// End of tick.
     pub(crate) fn proj_send_changes(&self, p: &mut Proj) {
-        let visible = self.proj_visible(p);
-        if visible && !p.track.seen {
-            self.proj_pair(p);
-        } else if !visible && p.track.seen {
-            let _ = self.send(Event::Entity(EntityEvent::Remove(vec![p.id])));
-            p.track.seen = false;
-        }
-        if !p.track.seen {
+        self.proj_update_observers(p);
+        if !p.track.observers.any() {
             p.discard_changes();
             p.track.tick += 1;
             p.sync_velocity = false;
             return;
         }
+        self.to_audience(Audience::of(p.track.observers), || self.proj_send_to_observers(p));
+    }
+
+    /// What changed since the last send, to the players being sent to (those holding it).
+    fn proj_send_to_observers(&self, p: &mut Proj) {
         let dirty = p.meta.iter().any(|s| s.2);
         let interval = p.kind.interval();
         if p.needs_sync || p.track.tick % interval == 0 || dirty {
@@ -1218,8 +1229,8 @@ impl Server {
         let mut list = std::mem::take(&mut self.proj.list);
         let mut gone = Vec::new();
         for p in list.iter_mut() {
-            if p.removed && p.track.seen {
-                gone.push(p.id);
+            if p.removed {
+                gone.push((p.id, p.track.observers));
             }
         }
         if self.cmd.scores.has_entries() {
@@ -1231,9 +1242,7 @@ impl Server {
         let added = std::mem::take(&mut self.proj.list);
         list.extend(added);
         self.proj.list = list;
-        if !gone.is_empty() {
-            let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
-        }
+        self.tell_gone(&gone);
     }
 
     /// Player state tied to projectiles: cooldowns, stuck arrows, gliding, use.
@@ -1304,11 +1313,8 @@ impl Server {
         self.proj_player.moved_this_tick = false;
     }
 
-    /// Dimension change: projectiles of both worlds forgotten by the client.
+    /// Dimension change of the installed player: clouds announced again, own bobber gone.
     pub(crate) fn proj_forget_tracking(&mut self) {
-        for p in &mut self.proj.list {
-            p.track.seen = false;
-        }
         for c in &mut self.proj.clouds {
             c.seen = false;
         }

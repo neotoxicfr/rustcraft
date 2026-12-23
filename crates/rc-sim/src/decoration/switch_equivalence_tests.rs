@@ -259,8 +259,9 @@ fn tick_scene(p: &mut Probe, trace: &mut Vec<String>) {
 // The landing stands send their landing dust (any living entity's), counted on the fall from
 // before their last move: 50 shards each. ECART-M38: a particle now carries a whole stack, written
 // `item: None` in the trace instead of `item: -1`; written the old way the value stored before comes
-// back, 0xb797_6c76_64b9_c739 (measured).
-const TICK_FINGERPRINT: u64 = 0xec49_9180_22dd_3321;
+// back, 0xb797_6c76_64b9_c739 (measured). ECART-M09: particles more than 32 blocks from the player
+// no longer sent (particle lines left out, the fingerprint is the same with and without the distance).
+const TICK_FINGERPRINT: u64 = 0xc098_bfe4_4283_9927;
 
 /// The lookups by registry index and by remembered slot find the same compounds as the walks by
 /// identifier: same packets and same entity lists over 400 ticks, each lead alone and together.
@@ -325,8 +326,10 @@ fn living_blocks_scene(p: &mut Probe, trace: &mut Vec<String>) {
 // Landing dust on the fall from before the last move; the lava drag from the lava's height where
 // the stand arrived; the splash heard where it entered the water, no longer where it left from (that
 // position alone put back gives the former fingerprint). ECART-M38: the particles' item written as a
-// stack in the trace, like above (0x21ed_0b41_a15e_2594 written the old way, measured).
-const LIVING_BLOCKS_FINGERPRINT: u64 = 0xf662_0726_ef8b_5c04;
+// stack in the trace, like above (0x21ed_0b41_a15e_2594 written the old way, measured). ECART-M09:
+// particles more than 32 blocks from the player no longer sent (particle lines left out, the
+// fingerprint is the same with and without the distance).
+const LIVING_BLOCKS_FINGERPRINT: u64 = 0x20ef_f78f_ccd5_8edc;
 
 /// Skipping the crossed-block pass of a quiet decoration and the supporting-block search under
 /// a step that cannot act change nothing: same packets and entity lists over 200 ticks.
