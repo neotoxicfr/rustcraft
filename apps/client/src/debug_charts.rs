@@ -362,6 +362,9 @@ impl DebugScreen {
         if self.chart(Chart::Lightmap) {
             self.draw_lightmap(gui, l, h);
         }
+        if let Some(map) = &self.chunk_map {
+            crate::debug_render::server_chunks::draw_map(gui, l, h, map);
+        }
         if self.chart(Chart::Profiler) && self.logs.pie_ready {
             // Block placed above the bottom graphs (full height of a graph: 69).
             let offset = if self.chart(Chart::Fps) || self.chart(Chart::Network) { 69.0 } else { 10.0 };

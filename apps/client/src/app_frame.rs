@@ -942,6 +942,7 @@ impl App {
         let camera_origin = [shot.pos[0].floor() as i32, shot.pos[2].floor() as i32];
         let cracked = crate::crack::Cracked { blocks: &self.act.cracked_blocks, model_faces: &self.cracked_model_faces };
         r.cracks.set_blocks(&self.models, &self.data, cracked, camera_origin);
+        let (view_opt, view_srv) = (self.options.i("renderDistance"), self.env.server_view);
         // F3 traces (boxes, chunk borders, 3D crosshair): nothing if no entry is active.
         let scene = debug_render::Scene {
             debug: &self.debug,
@@ -957,6 +958,8 @@ impl App {
             grid: &self.world.grid,
             min_y: self.world.min_y,
             height: self.world.height,
+            view_distance: if view_srv > 0 { view_opt.min(view_srv) } else { view_opt },
+            server_chunks: self.solo.as_ref().map(|solo| (&*solo.debug_chunks, self.dimension.as_str())),
             phys: &self.phys,
             border: &self.weather.border,
             data: &self.data,

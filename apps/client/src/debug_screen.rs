@@ -339,6 +339,9 @@ pub struct DebugScreen {
     pub logs: crate::debug_charts::ChartLogs,
     /// Debug options screen open (F3+F6).
     pub options_screen: Option<crate::debug_options::OptionsScreen>,
+    /// Chunks of the integrated server around the player, for the frame's map
+    /// (`visualize_chunks_on_server`).
+    pub chunk_map: Option<std::sync::Arc<rc_sim::debug_chunks::ChunkView>>,
 }
 
 /// F3+L recording in progress (`profiling_zip.rs`): one row of samples per frame
@@ -418,6 +421,7 @@ impl DebugScreen {
             switcher: None,
             logs: Default::default(),
             options_screen: None,
+            chunk_map: None,
             menu_blur: 5,
         };
         let text = d.path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
@@ -984,6 +988,7 @@ impl crate::App {
         }
         // Integrated server: footer labels and bandwidth chart (§ 7).
         self.debug.logs.local = self.solo.is_some();
+        self.debug.chunk_map = self.debug_chunk_map(true);
         self.debug.collector.clear();
         let Some(r) = self.renderer.as_ref() else { return false };
         let o = &self.options;

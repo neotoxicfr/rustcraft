@@ -8,6 +8,9 @@
 //! writing it; all before the translucent terrain. Nothing is sent or drawn while the
 //! lists are empty (no active entry: no cost).
 
+mod octree;
+pub(crate) mod server_chunks;
+
 use hashbrown::HashMap;
 use std::time::{Duration, Instant};
 
@@ -79,6 +82,8 @@ struct Caches {
     supported: Option<(Instant, Vec<i32>)>,
     /// Sky light sections: edges and faces (500 ms).
     sections: Option<(Instant, SectionShapes)>,
+    /// Chunks held when the texts over the server's chunks were last refreshed (3 s).
+    chunks: Option<server_chunks::Snapshot>,
     /// Glyphs laid out per text (white), and generation of the sheet.
     glyphs: HashMap<String, Vec<Glyph>>,
     glyph_gen: u32,
@@ -822,7 +827,8 @@ impl DebugLines {
     }
 }
 
-/// Glyphs of a white text laid out once (cache), tinted with `c`, centred on `pos`.
+/// Glyphs of a white text laid out once (cache), tinted with `c`, centred on `pos`; those a `§` code
+/// colours keep that colour, at the opacity of `c`.
 fn text_glyphs<'a>(
     cache: &'a mut Caches,
     gui: &mut crate::gui::Gui,
@@ -839,7 +845,14 @@ fn text_glyphs<'a>(
     }
     let packed = u32::from_le_bytes(c);
     let k = scale / 16.0;
-    cache.glyphs[s].iter().map(move |&g| TextInst { anchor: pos, scale: k, glyph: Glyph { color: packed, ..g } })
+    let glyphs = cache.glyphs[s].iter();
+    glyphs.map(move |&g| TextInst { anchor: pos, scale: k, glyph: Glyph { color: tinted(g.color, packed), ..g } })
+}
+
+/// Colour of a glyph laid out in white or in the colour `own` of a `§` code, in a text of colour
+/// `tint` (red in the low byte, opacity in the high one).
+fn tinted(own: u32, tint: u32) -> u32 {
+    if own == u32::MAX { tint } else { own & 0x00ff_ffff | tint & 0xff00_0000 }
 }
 
 /// Vertex buffer of at least `bytes` bytes (grown to a power of two).
@@ -882,6 +895,10 @@ pub struct Scene<'a> {
     pub grid: &'a rc_world::ChunkGrid,
     pub min_y: i32,
     pub height: i32,
+    /// View distance in use, in chunks.
+    pub view_distance: i32,
+    /// Chunks held by the integrated server and dimension shown; `None`: another server.
+    pub server_chunks: Option<(&'a rc_sim::debug_chunks::DebugChunks, &'a str)>,
     pub phys: &'a rc_physics::Tables,
     pub border: &'a rc_physics::WorldBorder,
     pub data: &'a rc_data::VersionData,
@@ -935,8 +952,9 @@ pub fn fill(r: &mut crate::render::Renderer, s: &Scene<'_>, in_view: &FrameVisib
     let queue = r.queue_handle();
     // Paths and visibility of the sections: nodes of the last occlusion walk.
     let (occ_paths, occ_vis) = (s.debug.is_on("chunk_section_paths"), s.debug.is_on("chunk_section_visibility"));
+    let occ_tree = s.debug.is_on("chunk_section_octree");
     r.occ_debug = false;
-    let occ = (occ_paths || occ_vis).then(|| r.occlusion_debug());
+    let occ = (occ_paths || occ_vis || occ_tree).then(|| r.occlusion_debug());
     let (lines, gui, er) = (&mut r.debug_lines, &mut r.gui, r.entities.as_ref());
     lines.clear();
     if lines.cache.glyph_gen != gui.glyph_gen {
@@ -1025,6 +1043,14 @@ pub fn fill(r: &mut crate::render::Renderer, s: &Scene<'_>, in_view: &FrameVisib
     }
     if let Some(nodes) = &occ {
         section_graph(lines, s, &rel, in_view, nodes, occ_paths, occ_vis);
+        if occ_tree {
+            octree::draw(lines, gui, &queue, s, &rel, in_view, nodes);
+        }
+    }
+    if on("visualize_chunks_on_server") {
+        server_chunks::labels(lines, gui, &queue, s, &rel, now);
+    } else {
+        lines.cache.chunks = None;
     }
     if s.crosshair && on("3d_crosshair") {
         let c = rel.p(s.eye);

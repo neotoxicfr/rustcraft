@@ -324,7 +324,7 @@ fn loading_text_top(height: i32, map: bool) -> i32 {
 }
 
 /// Colour of a chunk map cell (opaque; black without status), like the game.
-fn status_color(s: Option<rc_sim::prep::Status>) -> u32 {
+pub(crate) fn status_color(s: Option<rc_sim::prep::Status>) -> u32 {
     use rc_sim::prep::Status;
     0xff00_0000
         | match s {
