@@ -1087,7 +1087,7 @@ impl Renderer {
     /// Vertices of the frame's overlays (current layers of the animated block textures).
     pub fn prepare_overlays(&mut self, mut f: crate::overlays::Frame<'_>) {
         if self.gui.records_game_faces() {
-            self.gui.game_overlays(&std::mem::take(&mut f.gui));
+            self.gui.game_overlays(&self.queue, crate::sprite_anim::ticks(), &std::mem::take(&mut f.gui));
         }
         let (frames, size, scale) = (&self.frames, (self.config.width, self.config.height), self.gui.scale);
         if let Some(o) = &mut self.overlays {

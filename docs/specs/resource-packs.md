@@ -481,8 +481,8 @@ panorama.
 - The face of a player shown in the interface is an image of 8 by 8 of ours, hat included. The game shows two parts of the whole skin
   (64 by 64), the head then the hat: only a program that reads the size of the image or its coordinates can tell.
 - The game reads the image of the portal to the Nether (background of a loading screen, what the camera shows inside a portal) from
-  the atlas of the blocks. Ours is an image of its own, that repeats: only a program that reads the size of the image or its
-  coordinates can tell.
+  the atlas of the blocks. Ours is an image of its own, that repeats, written again on the clock of the blocks as the `.mcmeta`
+  of the texture says (steps, durations, fades): only a program that reads the size of the image or its coordinates can tell.
 - Bench: `crates/rc-client/examples/pack_mock.rs` (fake server that pushes packs in
   configuration), demonstrations `RUSTCRAFT_RELOADTEST`, `RUSTCRAFT_PACKPROMPT`,
   `RUSTCRAFT_PACKSCREEN`.

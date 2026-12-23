@@ -372,7 +372,9 @@ pub(crate) fn load(
     // The same models drawn in the world (hand, ground, frames): layers and names only.
     entity_textures.special = special.geometry_only();
     let waypoint_styles = crate::waypoint_styles::WaypointStyles::load(&assets, &atlas);
-    let gui_assets = gui::GuiAssets { atlas, fonts, lang, vignette, items: Some(items), special, waypoint_styles };
+    let portal = gui::GuiAssets::portal(&assets);
+    let gui_assets =
+        gui::GuiAssets { atlas, fonts, lang, vignette, items: Some(items), special, waypoint_styles, portal };
     eprintln!(
         "interface: {} sprites, {} translations, in {:.0} ms",
         gui_assets.atlas.sprites.len(),

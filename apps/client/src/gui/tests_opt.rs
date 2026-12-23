@@ -77,15 +77,11 @@ pub(crate) fn gui_with_item_models(e: &Env, opts: GuiOpts, item_models: Option<r
         vignette: rc_assets::texture::load(a, "minecraft:misc/vignette"),
         items: item_models,
         special: Default::default(),
+        portal: GuiAssets::portal(a),
     };
     let mut g = Gui::new(&e.device, &e.queue, wgpu::TextureFormat::Rgba8Unorm, assets);
     g.set_opts(opts);
     g
-}
-
-/// Removes the sprite `name` from the atlas of `g` (a resource pack that does not bring it).
-pub(crate) fn forget_sprite(g: &mut Gui, name: &str) {
-    g.atlas.sprites.remove(name);
 }
 
 fn styled(s: &str) -> Vec<StyledChar> {

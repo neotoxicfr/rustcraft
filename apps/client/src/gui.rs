@@ -8,6 +8,8 @@ use rc_assets::gui::{GuiAtlas, Scaling, Sprite};
 use rc_text::StyledChar;
 use wgpu::util::DeviceExt;
 
+use crate::sprite_anim::SpriteAnim;
+
 pub mod aside;
 pub(crate) mod game_faces;
 #[cfg(test)]
@@ -36,6 +38,18 @@ pub struct GuiAssets {
     /// Textures and layers of the special models (heads, banners…) of the icons.
     pub special: crate::item_special::SpecialAssets,
     pub waypoint_styles: crate::waypoint_styles::WaypointStyles,
+    /// Animation of [`NETHER_PORTAL`].
+    pub portal: Option<SpriteAnim>,
+}
+
+/// The portal to the Nether over the whole screen: background of a loading, view from inside a portal. Drawn after
+/// [`Gui::animate_portal`].
+pub(crate) const NETHER_PORTAL: &str = "tex/block/nether_portal";
+
+impl GuiAssets {
+    pub fn portal(assets: &rc_assets::Assets) -> Option<SpriteAnim> {
+        SpriteAnim::load(assets, "assets/minecraft/textures/block/nether_portal.png")
+    }
 }
 
 /// Blend of a stratum (`hud.md`, header): translucent, inversion (crosshair), vignette.
@@ -757,6 +771,8 @@ pub struct Gui {
     veil_layer: Option<usize>,
     /// What the shaders of the packs draw of the frame; `None`: nothing.
     packs: Option<Box<game_faces::GameFaces>>,
+    /// Animation of [`NETHER_PORTAL`]; `false`: its sprite was never written.
+    portal: Option<(SpriteAnim, bool)>,
 }
 
 impl Gui {
@@ -931,6 +947,7 @@ impl Gui {
             ib: None,
             screen_sent: None,
             screen_rects,
+            portal: assets.portal.map(|portal| (portal, false)),
             pre,
             smooth,
             objects,
@@ -1185,6 +1202,19 @@ impl Gui {
         true
     }
 
+    /// [`NETHER_PORTAL`] shows what the portals of the world show after `ticks` advances of the textures: the steps of its
+    /// file, their durations and their fades.
+    pub fn animate_portal(&mut self, queue: &wgpu::Queue, ticks: u32) {
+        let Some((mut portal, written)) = self.portal.take() else { return };
+        if portal.seek(ticks) || !written {
+            let width = self.atlas.sprites.get(NETHER_PORTAL).map(|s| s.width);
+            if let Some(image) = width.and_then(|width| portal.current(width)) {
+                self.write_sprite(queue, NETHER_PORTAL, (image.width, image.height), &image.rgba);
+            }
+        }
+        self.portal = Some((portal, true));
+    }
+
     /// Number of vertices of the current layer (shapes, text), for `transform_since`.
     pub fn mark(&self) -> (usize, usize) {
         self.layers.last().map_or((0, 0), |l| (l.1.len(), l.2.len()))
@@ -1430,11 +1460,6 @@ impl Gui {
     pub fn sprite(&mut self, name: &str, x: f32, y: f32, w: f32, h: f32, color: u32) {
         let s = self.atlas.sprites.get(name).copied();
         self.sprite_of(s, x, y, w, h, color);
-    }
-
-    /// Whether the interface atlas holds the sprite `name` ([`Gui::sprite`] draws nothing without it).
-    pub fn has_sprite(&self, name: &str) -> bool {
-        self.atlas.sprites.contains_key(name)
     }
 
     /// Frequent sprite [`Pre`]: resolved at creation (`RUSTCRAFT_OPT_SPRITEIDS`, otherwise looked up by

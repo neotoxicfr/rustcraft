@@ -662,7 +662,7 @@ fn overlays_are_drawn_like_ours_in_their_place() {
             gui.begin(W, H);
             let scale = gui.scale;
             gui.overlays_here();
-            gui.game_overlays(&list);
+            gui.game_overlays(queue, 0, &list);
             let (found, _) = screen.draw();
             assert!(!screen.gui.recorded_faces().is_empty());
             let frame = crate::overlays::Frame { hud_fov: 70.0, block: None, water: None, fire: false, gui: list };
@@ -682,13 +682,117 @@ fn overlays_are_drawn_like_ours_in_their_place() {
                 if blurred {
                     gui.blur(3);
                 }
-                gui.game_overlays(&[GuiOverlay::Nausea(0.5), GuiOverlay::Portal(0.5)]);
+                gui.game_overlays(queue, 0, &[GuiOverlay::Nausea(0.5), GuiOverlay::Portal(0.5)]);
             })
         };
         assert_eq!(order(true, false), ["vignette", "gui_nausea_overlay", "gui_textured", "gui"]);
         assert_eq!(order(true, true), ["vignette", "gui_nausea_overlay", "gui_textured", "gui"]);
         assert_eq!(order(false, false), ["vignette", "gui"], "a screen alone");
         assert_eq!(order(false, true), ["vignette", "gui"], "a screen alone, blurred");
+    }
+}
+
+/// A pack whose portal to the Nether is `images` images of a colour each, one above the other, with this animation.
+fn portal_pack(test: &str, images: u8, animation: &str) -> std::path::PathBuf {
+    let pack = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-portal-pack-{test}")));
+    let file = "assets/minecraft/textures/block/nether_portal.png";
+    write(&pack, &[(&format!("{file}.mcmeta"), &format!("{{\"animation\":{animation}}}"))]);
+    let color = |i: u8| [250 - 6 * i, 5 * i, if i.is_multiple_of(2) { 30 } else { 220 }, 255 - 3 * i];
+    let texels: Vec<u8> = (0..images).flat_map(|i| [color(i); 256]).flatten().collect();
+    let out = std::fs::File::create(pack.join(file)).expect("image");
+    let mut encoder = png::Encoder::new(out, 16, 16 * u32::from(images));
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().expect("header").write_image_data(&texels).expect("texels");
+    pack
+}
+
+/// The veil seen from inside a portal to the Nether shows the image that the blocks show: the order, the durations and the
+/// fades of its file, all its images. The background of a loading through a portal too, with the packs' shaders or ours.
+/// Both showed one image after the other, a tick each, 32 at most.
+#[test]
+fn the_veil_of_the_portal_follows_its_file() {
+    let Some(install) = installed() else { return };
+    let Some(card) = cards().into_iter().next() else { return };
+    let (device, queue) = (&card.1, &card.2);
+    let shaders = accepted_pack(&install, &witness_pack(&install, "veil"));
+    let files = [
+        ("order", 2, r#"{"frametime":3,"frames":[1,0]}"#),
+        ("fade", 3, r#"{"frametime":2,"interpolate":true,"frames":[2,{"index":0,"time":5},1]}"#),
+        ("many", 40, r#"{"frametime":2}"#),
+    ];
+    for (name, images, animation) in files {
+        let pack = portal_pack(name, images, animation);
+        let mut screen = Screen::new(&card, over(&install, &pack), &shaders, DRAWN);
+        // What the world shows: the layers of the blocks and their clock.
+        let block = rc_assets::texture::load_animated(&screen.env.assets, "minecraft:block/nether_portal");
+        let block = block.expect("portal");
+        let steps = block.animation.expect("animated");
+        let animation = rc_assets::TextureAnimation { texture: 0, steps: steps.frames, interpolate: steps.interpolate };
+        let mut clock = rc_assets::AnimationClock::default();
+        let sheet = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = sheet.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let (assets, models) = (Arc::new(game(&install)), crate::crack::tests::test_models());
+        let mut ours = Overlays::new(device, queue, FORMAT, (&view, &view), assets, models, Default::default());
+        let mut seen = BTreeSet::new();
+        for ticks in 0..90 {
+            let (now, next, share) = clock.frame(&animation);
+            clock.tick(&animation);
+            if ticks > 12 && ticks < 60 {
+                continue;
+            }
+            let [now, next] = [now, next].map(|i| <[u8; 4]>::try_from(&block.frames[i as usize].rgba[..4]).unwrap());
+            let mix = |c: usize| {
+                let (a, b) = (f32::from(now[c]), f32::from(next[c]));
+                (a + (b - a) * share as f32 / 1000.0).round() as u8
+            };
+            let shown = std::array::from_fn::<u8, 4, _>(mix);
+            seen.insert(shown);
+            let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: None };
+            queue.write_texture(sheet.as_image_copy(), [shown; 256].as_flattened(), layout, sheet.size());
+
+            let gui = &mut screen.gui;
+            gui.scale_option = 2;
+            gui.begin(W, H);
+            gui.overlays_here();
+            gui.game_overlays(queue, ticks, &[GuiOverlay::Portal(0.8)]);
+            let scale = gui.scale;
+            let (found, _) = screen.draw();
+            let gui = vec![GuiOverlay::Portal(0.8)];
+            let frame = crate::overlays::Frame { hud_fov: 70.0, block: None, water: None, fire: false, gui };
+            ours.prepare(queue, &mut screen.up, &frame, (W, H), scale, |_| Some(0));
+            let expected = picture(device, queue, &mut screen.up, |pass| ours.draw_gui(pass));
+            assert_near(&format!("{name}, tick {ticks}"), &found, &expected, 2, |_, _| true);
+        }
+        assert!(seen.len() > 1);
+
+        // The clock of the textures stays at its start in the tests: the first step, whatever the time of the screen.
+        let first = &block.frames[animation.steps[0].0 as usize].rgba[..4];
+        let mut front = Front::new(Vec::new(), "x".into());
+        front.respawn_loading(LoadReason::NetherPortal);
+        let mut plain = our_gui(&screen.env);
+        for gui in [&mut screen.gui, &mut plain] {
+            gui.scale_option = 2;
+            gui.begin(W, H);
+            front.draw(gui, queue, &Options::default(), None, 0.07);
+        }
+        let theirs = screen.draw().0;
+        let ours = draw_ours(&screen.env, &mut plain, &mut screen.up);
+        for (what, image) in [("packs", theirs), ("ours", ours)] {
+            assert_eq!(texel(&image, 3, 3), first, "{name}: loading, {what}");
+        }
     }
 }
 
@@ -719,7 +823,7 @@ fn the_camera_shows_nothing_over_a_screen_alone() {
             front.draw(gui, &card.2, &options, None, 0.0);
         };
         alone(&mut theirs.gui);
-        theirs.gui.game_overlays(&[GuiOverlay::Nausea(0.5)]);
+        theirs.gui.game_overlays(&card.2, 0, &[GuiOverlay::Nausea(0.5)]);
         let (_, [overlays, _]) = theirs.draw();
         let faces = theirs.gui.recorded_faces();
         assert!(faces.iter().all(|face| face.0 != "gui_nausea_overlay"), "{what}: recorded");

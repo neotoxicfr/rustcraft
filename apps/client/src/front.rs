@@ -1365,13 +1365,11 @@ impl Front {
                 let (w, h) = (gui.width, gui.height);
                 match l.reason {
                     LoadReason::NetherPortal => {
-                        // Portal texture stretched over the whole screen, animated (one image per
-                        // tick); a pack's may have fewer images than the game's 32, or a single one.
-                        let images = portal_frames().iter().take_while(|n| gui.has_sprite(n)).count();
-                        let frame = ((time * 20.0) as usize) % images.max(1);
+                        // Portal texture stretched over the whole screen, animated like the blocks.
+                        gui.animate_portal(q, crate::sprite_anim::ticks());
                         // Written without blending: solid colours despite the texture's alpha.
                         gui.stratum(crate::gui::Blend::Opaque);
-                        gui.sprite(&portal_frames()[frame], 0.0, 0.0, w, h, 0xffff_ffff);
+                        gui.sprite(crate::gui::NETHER_PORTAL, 0.0, 0.0, w, h, 0xffff_ffff);
                         gui.stratum(crate::gui::Blend::Normal);
                     }
                     LoadReason::EndPortal => end_portal_background(gui),
@@ -1413,18 +1411,6 @@ enum Input<'a> {
 fn end_portal_background(gui: &mut Gui) {
     let (w, h) = (gui.width, gui.height);
     gui.end_portal(0.0, 0.0, w, h);
-}
-
-/// Sprite names of the 32 images of the portal loading background (image 0: the texture's own
-/// name), built once rather than on every frame.
-pub(crate) fn portal_frames() -> &'static [String; 32] {
-    static NAMES: std::sync::OnceLock<[String; 32]> = std::sync::OnceLock::new();
-    NAMES.get_or_init(|| {
-        std::array::from_fn(|frame| match frame {
-            0 => "tex/block/nether_portal".to_owned(),
-            _ => format!("tex/block/nether_portal#{frame}"),
-        })
-    })
 }
 
 /// Friends button of the title screen, first of the three icons under the buttons: same rule as
@@ -1911,16 +1897,6 @@ mod tests {
             f.disconnect_parent(&o, true, to_title);
             assert!(matches!(f.stack.as_slice(), [Screen::Title(_)]));
         }
-    }
-
-    /// Names of the portal background images: those built on every frame before.
-    #[test]
-    fn portal_frame_names() {
-        let names = portal_frames();
-        assert_eq!(names[0], "tex/block/nether_portal");
-        assert_eq!(names[1], "tex/block/nether_portal#1");
-        assert_eq!(names[31], "tex/block/nether_portal#31");
-        assert!(std::ptr::eq(names, portal_frames()), "built once");
     }
 
     /// Singleplayer: loading screen opened right away (the old code went through the

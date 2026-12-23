@@ -8,7 +8,7 @@ use glam::{Mat4, Vec3};
 use rc_assets::texture::Image;
 
 use super::aside::{Aside, Asides};
-use super::{Blend, Gui, Scaling, Sprite, Vertex, argb};
+use super::{Blend, Gui, NETHER_PORTAL, Scaling, Sprite, Vertex, argb};
 use crate::overlays::GuiOverlay;
 use crate::pack_shaders::atlas::Atlases;
 use crate::pack_shaders::draws::{Draws, Layer, Sampling, Texture, Vertices};
@@ -307,10 +307,13 @@ impl Gui {
     }
 
     /// What the camera shows over the world, at its place in the frame, not at all without one (a screen shown alone). To be
-    /// called once the frame is complete.
-    pub fn game_overlays(&mut self, overlays: &[GuiOverlay<'_>]) {
+    /// called once the frame is complete, `ticks` advances of the textures after their start.
+    pub fn game_overlays(&mut self, queue: &wgpu::Queue, ticks: u32, overlays: &[GuiOverlay<'_>]) {
         if overlays.is_empty() || self.overlay_layer.is_none() {
             return;
+        }
+        if overlays.iter().any(|overlay| matches!(overlay, GuiOverlay::Portal(_))) {
+            self.animate_portal(queue, ticks);
         }
         (self.clip, self.pose) = (None, 1.0);
         self.draw_before(self.overlay_layer, |gui| {
@@ -329,7 +332,7 @@ impl Gui {
                 self.game_texture(&id, whole, white(alpha));
             }
             GuiOverlay::Portal(alpha) => {
-                if let Some(s) = self.portal_image() {
+                if let Some(s) = self.atlas.sprites.get(NETHER_PORTAL).copied() {
                     self.game_part(&s, whole, [0.0, 0.0, 1.0, 1.0], white(alpha));
                 }
             }
@@ -346,14 +349,6 @@ impl Gui {
                 bands.into_iter().for_each(|r| self.game_fill(r, 0xff00_0000));
             }
         }
-    }
-
-    /// Image of the portal to the Nether that the blocks show now.
-    fn portal_image(&self) -> Option<Sprite> {
-        let names = crate::front::portal_frames();
-        let count = names.iter().take_while(|name| self.atlas.sprites.contains_key(name.as_str())).count();
-        let shown = crate::sprite_anim::gui_frame(count as u32, 1);
-        self.atlas.sprites.get(names[shown as usize].as_str()).copied()
     }
 
     /// Veil over the panorama, under everything else.
