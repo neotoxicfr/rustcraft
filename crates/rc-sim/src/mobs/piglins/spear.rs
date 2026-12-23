@@ -2,10 +2,8 @@
 //! course of use, piglin brain behaviors (approach, charge, retreat) and zombified piglin goal.
 //! Spec: `server-mobs.md` § 4.F13.
 //!
-//! Known differences: the charge reaches mobs, the Ender dragon's parts and players, not the
-//! entities that are not living (boats, minecarts, end crystals, hanging decorations) nor the
-//! armor stands and mannequins, nor the projectiles a hit reaches (fireballs, wind charges, shulker
-//! bullets), which the player's spear does touch.
+//! The charge reaches mobs, the Ender dragon's parts, players, and every other entity a projectile
+//! could hit (`spear_objects`).
 
 use rc_data::KineticParams;
 
@@ -17,6 +15,7 @@ use super::super::species::Kind;
 use super::brain::{PB, PK};
 use crate::player_spear::StabEffects;
 use crate::server::Server;
+use crate::spear_objects::SpearObject;
 
 /// Share of the speeds a spear asks for that is enough when a mob holds it.
 const MOB_SPEED_FACTOR: f64 = 0.2f32 as f64;
@@ -261,6 +260,11 @@ impl Server {
         }
         hits.clear();
         self.mobs.pig.spear_hits = hits;
+        let mut objects = Vec::new();
+        self.spear_objects(&seg, margin, self.root_of(m.id, m.mount.vehicle), &mut objects);
+        for o in objects {
+            affected |= self.spear_object_contact(m, o, &charge);
+        }
         // The other players of the world, each hit on its own side.
         for o in self.lan_peers() {
             if o.game_mode != 3 && self.reach_segment_hits(&seg, &o.bbox, margin) {
@@ -280,13 +284,26 @@ impl Server {
             Ent::Player => self.player_id,
             Ent::Mob(id) => id,
         };
+        let motion = self.spear_motion(e);
+        self.charge_effects(m, id, motion, charge).is_some_and(|fx| self.spear_stab(m, e, fx))
+    }
+
+    /// The same with an entity that is neither a mob nor a player.
+    fn spear_object_contact(&mut self, m: &mut Mob, o: SpearObject, charge: &Charge) -> bool {
+        let motion = self.spear_object_speed(o).map(|v| v * 20.0);
+        self.charge_effects(m, o.id, motion, charge).is_some_and(|fx| self.mob_stab_object(m, o, fx))
+    }
+
+    /// What the charge does to the entity `id` it touches, moving at `motion` (blocks per second);
+    /// `None`: nothing. The contact is remembered.
+    fn charge_effects(&self, m: &mut Mob, id: i32, motion: [f64; 3], charge: &Charge) -> Option<StabEffects> {
         let cooldown = i64::from(charge.kin.contact_cooldown);
         if m.pig.stabbed.iter().any(|&(o, t)| o == id && self.time - t < cooldown) {
-            return false;
+            return None;
         }
         m.pig.stabbed.retain(|&(o, _)| o != id);
         m.pig.stabbed.push((id, self.time));
-        let relative = (charge.own_speed - dot(charge.look, self.spear_motion(e))).max(0.0);
+        let relative = (charge.own_speed - dot(charge.look, motion)).max(0.0);
         let met = |c: Option<(i32, f32, f32)>| {
             c.is_some_and(|(ticks, speed, rel)| {
                 charge.used <= ticks
@@ -296,11 +313,11 @@ impl Server {
         };
         let [dismounts, deals_knockback, deals_damage] = charge.kin.conditions.map(met);
         if !(dismounts || deals_knockback || deals_damage) {
-            return false;
+            return None;
         }
         let bonus = (relative * f64::from(charge.kin.damage_multiplier)).floor() as i32;
         let damage = m.attrs.attack.base as f32 + bonus as f32;
-        self.spear_stab(m, e, StabEffects { damage, deals_damage, deals_knockback, dismounts })
+        Some(StabEffects { damage, deals_damage, deals_knockback, dismounts })
     }
 
     /// The stab of the weapon in use on `e`: damage, knockbacks, then the target taken off its

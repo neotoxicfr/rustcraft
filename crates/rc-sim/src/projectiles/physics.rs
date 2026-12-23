@@ -509,7 +509,7 @@ impl Server {
     }
 
     /// What the installed player rides, the cushion it sits on included.
-    fn player_seat_or_vehicle(&self) -> Option<i32> {
+    pub(crate) fn player_seat_or_vehicle(&self) -> Option<i32> {
         self.player_vehicle_id().or(self.deco.seat)
     }
 

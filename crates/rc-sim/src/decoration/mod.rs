@@ -227,6 +227,10 @@ struct Live {
     stuck: [f64; 3],
     /// In powder snow at its last crossed-block pass (its freezing does not thaw).
     in_powder_snow: bool,
+    /// Armor stand, mannequin: where its last tick started, and how far it had moved since the one
+    /// before (the speed a spear reads).
+    last_known: Option<[f64; 3]>,
+    known_speed: [f64; 3],
 }
 
 impl Live {
@@ -254,6 +258,8 @@ impl Live {
             was_in_water: false,
             stuck: [0.0; 3],
             in_powder_snow: false,
+            last_known: None,
+            known_speed: [0.0; 3],
         }
     }
 }
@@ -481,7 +487,7 @@ fn named(id: &str, e: &Nbt) -> Stack {
 }
 
 /// Invulnerable for good or for the ticks it has left: every ordinary hit is refused.
-fn invulnerable(e: &Nbt) -> bool {
+pub(crate) fn invulnerable(e: &Nbt) -> bool {
     flag(e, "Invulnerable") || int(e, "invulnerable_time").is_some_and(|left| left > 0)
 }
 
@@ -1731,6 +1737,21 @@ impl Server {
             }
         }
         true
+    }
+
+    /// What a player's attack does first to the attached entity `id`: nothing where the player may
+    /// not interact, otherwise a hit of 0, which is enough to bring it down. True: the attack ends
+    /// there; false: the hit was refused, the attack goes on.
+    pub(crate) fn attached_skips_player_attack(&mut self, id: i32) -> bool {
+        let Some(e) = self.deco_nbt(id).cloned() else { return true };
+        let Some(k) = kind_of(&e) else { return true };
+        !self.may_interact(self.attached_pos(k, &e))
+            || self.attached_hurt(id, k, &e, "minecraft:player_attack", Some(crate::mobs::mob::Ent::Player))
+    }
+
+    /// Speed known to the server of armor stand or mannequin `id`, per tick.
+    pub(crate) fn deco_known_speed(&self, id: i32) -> Option<[f64; 3]> {
+        self.deco.live.iter().find(|l| l.id == id && !l.removed).map(|l| l.known_speed)
     }
 
     /// Player right click on a decoration; true if the entity is one (handled).

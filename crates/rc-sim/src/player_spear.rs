@@ -5,17 +5,14 @@
 //! reach like the spears of mobs (`mobs::piglins::spear`).
 //!
 //! Targets: mobs, the parts of the Ender dragon (never the dragon's own box), the other players of
-//! the local network, the projectiles a hit sends back, and shulker bullets.
-//! Known differences: the other non-living entities (minecarts, boats, primed TNT, falling blocks,
-//! decorations, End crystals, interaction entities) are not reached; a dismount only takes a rider
-//! off a mob; the speed of a projectile target other than a shulker bullet is its velocity.
+//! the local network, and every other entity a projectile could hit (`spear_objects`).
+//! Known difference: a dismount only takes off a mob or a player, the only riders of this server.
 //! Also the reach of the plain clicks and hits, whatever the entity (`click_in_reach`,
 //! `hit_in_reach`).
 
 use rc_client::{EntityEvent, Event};
 use rc_data::KineticParams;
 
-use crate::commands::ents::E;
 use crate::ench_fx::Side;
 use crate::mobs::cubes::view_vector;
 use crate::mobs::end::dragon::{PART_SIZES, part_box};
@@ -23,8 +20,8 @@ use crate::mobs::mob::{Ent, Mob, Passenger};
 use crate::mobs::mth::{DEG, block_of, cos, dist2, sin};
 use crate::mobs::species::Kind;
 use crate::player::Stack;
-use crate::projectiles::PKind;
 use crate::server::Server;
+use crate::spear_objects::SpearObject;
 
 #[cfg(test)]
 #[path = "player_spear_tests.rs"]
@@ -70,7 +67,7 @@ mod charge_alloc_tests {
 pub(crate) const KINETIC_USE_TICKS: i32 = 72_000;
 
 /// Knockback every stab deals before the weapon's own.
-const STAB_BASE_KNOCKBACK: f32 = 0.4;
+pub(crate) const STAB_BASE_KNOCKBACK: f32 = 0.4;
 
 /// Sound category of the player's sounds.
 const PLAYERS: i32 = 7;
@@ -88,14 +85,18 @@ pub(crate) enum SpearTarget {
     DragonPart { dragon: i32, part: usize },
     /// Another player of the local network (entity id).
     OtherPlayer(i32),
-    /// A projectile a hit sends back along the player's gaze, or a shulker bullet (entity id).
-    Projectile(i32),
+    /// Neither a mob, a player nor a part of the dragon.
+    Object(SpearObject),
 }
 
 impl SpearTarget {
     /// Living targets count for the `spear_mobs` criterion.
     fn living(self) -> bool {
-        matches!(self, SpearTarget::Mob(_) | SpearTarget::OtherPlayer(_))
+        match self {
+            SpearTarget::Mob(_) | SpearTarget::OtherPlayer(_) => true,
+            SpearTarget::Object(o) => o.living(),
+            SpearTarget::DragonPart { .. } => false,
+        }
     }
 
     /// The charge remembers and stabs the dragon itself for any of its parts.
@@ -457,11 +458,6 @@ impl Server {
             .collect()
     }
 
-    /// A projectile the spear can hit: one a hit sends back, or a shulker bullet.
-    fn spear_can_hit_projectile(p: &crate::projectiles::Proj) -> bool {
-        !p.removed && (p.kind == PKind::ShulkerBullet || crate::mobs::fireballs::redirectable_by_hit(p))
-    }
-
     /// Can the current player hurt the other player of seat `who` (`pvp` rule, friendly fire)?
     fn may_harm_other_player(&mut self, who: Option<usize>) -> bool {
         let me = self.name.clone();
@@ -469,7 +465,7 @@ impl Server {
     }
 
     /// Targets along the reach of the held weapon, from the player's eye along its gaze: mobs,
-    /// then the other players, then the projectiles, then the dragon parts (listed last, like the
+    /// then the other players, then everything else, then the dragon parts (listed last, like the
     /// game's search).
     fn player_spear_targets(&mut self, weapon: Option<&Stack>) -> Vec<SpearTarget> {
         let use_search_area = crate::mobs::piglins::spear::use_spear_search_area();
@@ -512,8 +508,9 @@ impl Server {
                 out.push(SpearTarget::OtherPlayer(p.id));
             }
         }
-        let projectiles = self.proj.list.iter().filter(|p| Self::spear_can_hit_projectile(p));
-        out.extend(projectiles.filter(|p| hits(self, &p.bbox())).map(|p| SpearTarget::Projectile(p.id)));
+        let mut objects = Vec::new();
+        self.spear_objects(&seg, r.margin, self.root_of(self.player_id, self.player_seat_or_vehicle()), &mut objects);
+        out.extend(objects.into_iter().map(SpearTarget::Object));
         for o in self.mobs.list.iter().filter(|o| o.kind == Kind::EnderDragon) {
             out.extend(self.dragon_parts_hit(o, |bb| hits(self, bb)));
         }
@@ -531,9 +528,7 @@ impl Server {
                 Some((who, ..)) => self.as_player(who, |sv| sv.player_known_speed()),
                 None => [0.0; 3],
             },
-            SpearTarget::Projectile(id) => self.proj.list.iter().find(|p| p.id == id).map_or([0.0; 3], |p| {
-                p.bullet.as_deref().map_or(p.vel, |b| b.known_speed)
-            }),
+            SpearTarget::Object(o) => self.spear_object_speed(o),
         };
         per_tick.map(|c| c * 20.0)
     }
@@ -583,7 +578,7 @@ impl Server {
             SpearTarget::Mob(id) => self.player_stab_mob_by_id(id, None, hand, fx),
             SpearTarget::DragonPart { dragon, part } => self.player_stab_mob_by_id(dragon, Some(part), hand, fx),
             SpearTarget::OtherPlayer(id) => self.player_stab_other_player(id, hand, fx),
-            SpearTarget::Projectile(id) => self.player_stab_projectile(id, hand, fx),
+            SpearTarget::Object(o) => self.player_stab_object(o, hand, fx),
         }
     }
 
@@ -598,55 +593,6 @@ impl Server {
         self.mobs.end.part_attack = false;
         self.mobs.list.put(i, m);
         touched
-    }
-
-    /// Stab on projectile `id`. One a hit sends back is only sent back, by a stab that knocks
-    /// back; nothing else touches it. A shulker bullet is destroyed by a stab that deals damage
-    /// (its own hurt) and pushed by one that only knocks back; touched either way, it counts as a
-    /// hit on a non-living target: the last target forgotten, the exhaustion.
-    fn player_stab_projectile(&mut self, id: i32, hand: i32, fx: StabEffects) -> bool {
-        let Some(i) = self.proj.list.iter().position(|p| p.id == id && !p.removed) else { return false };
-        if self.proj.list[i].kind != PKind::ShulkerBullet {
-            return fx.deals_knockback && self.deflect_by_player_hit(i);
-        }
-        let ty = self.weapon_damage_type(self.slots[self.hand_slot(hand)].as_ref(), false, "minecraft:player_attack");
-        let bullet = (E::Other(id), self.proj.list[i].pos);
-        let magic = self.stab_damage(hand, fx.damage, &ty, Side::Other(bullet.0, bullet.1)).1;
-        let destroyed = fx.deals_damage && self.bullet_destroy(id);
-        if fx.deals_knockback {
-            let own = self.stab_weapon_knockback(&ty, Side::Other(bullet.0, bullet.1));
-            self.stab_push_entity(i, own);
-        }
-        if !destroyed && !fx.deals_knockback {
-            return false;
-        }
-        if magic > 0.0 {
-            let _ = self.send(Event::Entity(EntityEvent::Animate { id, action: 2 }));
-        }
-        self.set_last_hurt_mob(Some(Ent::Player), None);
-        let invulnerable = self.abilities().invulnerable;
-        self.life.vit.exhaust(0.1, invulnerable);
-        true
-    }
-
-    /// The two knockbacks of a stab on a non-living entity (projectile `i`), 0.4 then the weapon's `own`:
-    /// each pushes it along the player's yaw and 0.1 up (nothing left to push once destroyed), and
-    /// stops the player's sprint.
-    fn stab_push_entity(&mut self, i: usize, own: f32) {
-        let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));
-        for power in [STAB_BASE_KNOCKBACK, own] {
-            if power <= 0.0 {
-                continue;
-            }
-            let p = &mut self.proj.list[i];
-            if !p.removed {
-                // The game multiplies in single precision before widening.
-                let (xa, za) = (f64::from(-s * power), f64::from(c * power));
-                p.vel = [p.vel[0] + xa, p.vel[1] + 0.1, p.vel[2] + za];
-                p.needs_sync = true;
-            }
-            self.player_gave_knockback();
-        }
     }
 
     /// Stab of the weapon of `hand` on mob `m` (held out of the list), or on its dragon `part`:
@@ -689,18 +635,23 @@ impl Server {
             };
             self.post_attack(&mut hit, weapon.as_ref());
         }
-        self.stab_weapon_wear(slot, weapon.as_ref());
         // A dragon part is not a living entity: no damage statistic nor damage particles (the
         // weapon's use still counts, on the dragon).
         let dealt = if part.is_some() { 0.0 } else { health_before - m.health };
-        self.s9_player_hit(dealt, weapon.as_ref());
-        if dealt > 2.0 {
-            let at = [m.pos()[0], m.pos()[1] + f64::from(m.height()) * 0.5, m.pos()[2]];
-            self.particles("minecraft:damage_indicator", at, [0.1, 0.0, 0.1], 0.2, (dealt * 0.5) as i32);
-        }
+        self.stab_on_living(slot, weapon.as_ref(), dealt, [m.pos()[0], m.pos()[1] + f64::from(m.height()) * 0.5, m.pos()[2]]);
         let invulnerable = self.abilities().invulnerable;
         self.life.vit.exhaust(0.1, invulnerable);
         true
+    }
+
+    /// What a stab that touched a living target, `dealt` points of its health lost, adds: the wear of
+    /// the weapon in `slot`, the statistics, the damage particles at its `middle`.
+    pub(crate) fn stab_on_living(&mut self, slot: usize, weapon: Option<&Stack>, dealt: f32, middle: [f64; 3]) {
+        self.stab_weapon_wear(slot, weapon);
+        self.s9_player_hit(dealt, weapon);
+        if dealt > 2.0 {
+            self.particles("minecraft:damage_indicator", middle, [0.1, 0.0, 0.1], 0.2, (dealt * 0.5) as i32);
+        }
     }
 
     /// The two knockbacks of a stab on a mob, along the player's yaw: 0.4, then the weapon's own;
