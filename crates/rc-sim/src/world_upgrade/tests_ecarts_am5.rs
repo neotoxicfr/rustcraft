@@ -203,7 +203,7 @@ fn as_written(value: &Nbt) -> Nbt {
     }
 }
 
-/// What of the game's value ours has lost or changed; it may hold more.
+/// What of the game's value ours has lost, changed or doubled; it may hold more.
 fn lost(at: &str, game: &Nbt, ours: &Nbt, found: &mut Vec<String>) {
     match (game, ours) {
         (Nbt::Compound(g), Nbt::Compound(_)) => {
@@ -221,6 +221,10 @@ fn lost(at: &str, game: &Nbt, ours: &Nbt, found: &mut Vec<String>) {
         (Nbt::List(g), Nbt::List(o)) if g.iter().all(|e| identity(e).is_some()) => {
             for game in g {
                 let id = identity(game);
+                let count = |list: &[Nbt]| list.iter().filter(|e| identity(e) == id).count();
+                if count(o) > count(g) {
+                    found.push(format!("{at}{id:?}: {} times, {} in the game", count(o), count(g)));
+                }
                 match o.iter().find(|ours| identity(ours) == id) {
                     Some(ours) => lost(&format!("{at}{:?}", id.unwrap_or_default()), game, ours, found),
                     None => found.push(format!("{at}: lost {game:?}")),
@@ -274,6 +278,37 @@ fn older_worlds_are_played_and_saved_with_what_they_held() {
         assert!(found.is_empty(), "{}:\n{}", case.name, found.join("\n"));
         let _ = std::fs::remove_dir_all(world.ancestors().nth(2).unwrap());
     }
+}
+
+/// A chunk the game itself fails to convert (a block predicate it cannot read, on a stack of a
+/// chest) is damaged, not old: the reader says where the conversion stopped, and a new chunk takes
+/// its place, like the game.
+#[test]
+fn a_chunk_the_game_does_not_convert_is_made_again() {
+    use crate::old_world_tests::{read_raw, snbt, write_raw};
+    let (p, dir) = crate::tests_g3f13::open("am5-failing-chunk");
+    let (data, path) = (p.s.data.clone(), p.s.dim.region_path("region", (0, 0)));
+    drop(p);
+    let chunk = snbt(
+        r#"{DataVersion: 3463, xPos: 0, zPos: 0, Status: "minecraft:full", sections: [], block_entities: [
+            {id: "minecraft:chest", x: 0, y: 64, z: 0,
+                Items: [{Slot: 0b, id: "stick", Count: 1b, tag: {CanPlaceOn: ["stone}a{"]}}]}]}"#,
+    );
+    write_raw(&path, (0, 0), &chunk);
+    let mut p = crate::blocks::probe::Probe::open(&dir, data);
+    let read = crate::loader::Read::of(&p.s.dim, &[(0, 0)], &p.s.data, &p.s.states, usize::MAX);
+    match &read.chunks[..] {
+        [(_, crate::world::Load::Skipped(crate::chunk::Skip::Corrupt(why)))] => {
+            assert!(why.starts_with("data of version 3463 not converted"), "{why}");
+        }
+        _ => panic!("not read as damaged"),
+    }
+    p.s.load_now(&[(0, 0)]);
+    p.s.save(true);
+    let saved = nbtio::parse_root(&read_raw(&path, (0, 0)).expect("a chunk")).unwrap();
+    assert_eq!(saved.get("DataVersion"), Some(&Nbt::Int(CURRENT_VERSION)));
+    assert!(matches!(saved.get("sections"), Some(Nbt::List(sections)) if !sections.is_empty()), "no new terrain");
+    crate::tests_g3f13::finish(p, dir);
 }
 
 /// A world played since before 1.13 may still hold the lists of structures of that time, which the
