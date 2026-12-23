@@ -280,7 +280,7 @@ fn a_trader_llama_ignores_zombified_piglins() {
 // ---------- Caravan ----------
 
 fn hold_on_a_lead(m: &mut Mob) {
-    let leash = Leash { holder: Some(Holder::Player), anchor: Anchor::Uuid(1), angular: 0.0, home: None };
+    let leash = *Leash::new(Some(Holder::Player), Anchor::Uuid(1));
     m.leash = Some(Box::new(leash));
 }
 

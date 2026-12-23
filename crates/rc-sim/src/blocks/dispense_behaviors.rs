@@ -452,7 +452,7 @@ impl Server {
         }
         let cell = cell_box(front);
         // Each entity in the cell: its leads (its own and those it holds) first.
-        // Walk order: mobs, knot, player (the game follows the order of its entity list).
+        // Walk order: mobs, boats, knot, player (the game follows the order of its entity list).
         let ids: Vec<i32> =
             self.mobs.list.iter().filter(|m| !m.removed && m.bbox().intersects(&cell)).map(|m| m.id).collect();
         for id in ids {
@@ -473,6 +473,16 @@ impl Server {
             }
             if shorn {
                 self.game_event_block("minecraft:shear", front, None, None);
+                return true;
+            }
+        }
+        let boats = self.carts.list.iter().flatten().filter(|c| c.kind.is_boat() && !c.removed);
+        let boats: Vec<i32> = boats.filter(|c| c.bbox().intersects(&cell)).map(|c| c.id).collect();
+        for id in boats {
+            let Some((i, mut c)) = self.cart_take(id) else { continue };
+            let cut = self.boat_shear_off_all(&mut c, false);
+            self.cart_put(i, c);
+            if cut {
                 return true;
             }
         }

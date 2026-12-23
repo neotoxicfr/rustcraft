@@ -432,7 +432,7 @@ impl Server {
         }
         // Active effects: never sent at pairing (only a rider receives them).
         self.pair_mount(m); // F04: passengers, mount attributes
-        self.pair_leash(m); // G4-F07a: held lead
+        self.pair_leash(m.id, m.leash.as_deref()); // G4-F07a: held lead
         let base = m.pos();
         let t = &mut m.track;
         t.base = base;
@@ -478,7 +478,7 @@ impl Server {
         self.pair_mount(m); // F04: passengers, mount attributes
         m.track.attr_hash = attributes_sent;
         m.mount.sent_passengers = passengers_sent;
-        self.pair_leash(m); // G4-F07a: held lead
+        self.pair_leash(m.id, m.leash.as_deref()); // G4-F07a: held lead
     }
 
     /// The mob leaves every client that holds it (it changes world).

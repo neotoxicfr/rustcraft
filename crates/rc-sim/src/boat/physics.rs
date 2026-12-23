@@ -89,7 +89,8 @@ impl Server {
     }
 
     /// The base tick of an entity, for a boat: fluids (currents, splash, lava), fire (one damage a
-    /// second out of lava: a boat is not fire immune), half the fall in lava, below the world.
+    /// second out of lava: a boat is not fire immune), half the fall in lava, below the world, then
+    /// its lead.
     fn boat_base_tick(&mut self, c: &mut Cart) {
         self.cart_fluids(c);
         if c.fire > 0 {
@@ -106,6 +107,7 @@ impl Server {
         }
         Self::boat_sync_fire_flag(c);
         c.first_tick = false;
+        self.boat_leash_tick(c);
     }
 
     /// The shared "on fire" flag (data 0): burning or kept burning for show (`HasVisualFire`), next

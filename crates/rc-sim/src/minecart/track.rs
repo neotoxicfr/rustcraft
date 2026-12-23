@@ -124,6 +124,7 @@ impl Server {
         if !ids.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: c.id, passengers: ids.clone() }));
         }
+        self.pair_leash(c.id, c.leash.as_deref());
         let t = &mut c.track;
         t.sent_passengers = ids;
         t.seen = true;
