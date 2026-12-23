@@ -17,6 +17,7 @@ use rc_proto_v777::entity::Meta;
 
 use super::{DKind, flag, set_dbl};
 use crate::commands::ents::E;
+use crate::ench_fx::Side;
 use crate::mobs::mob::{Ent, SLOT_NAMES};
 use crate::mobs::recent::vibration::Src;
 use crate::nbtio;
@@ -172,8 +173,7 @@ impl Server {
     }
 
     /// Player hit on the living decoration `id` (an armor stand, `stand`, or a mannequin), the
-    /// game's player attack on a living entity: the attack's charge (sharpness only: it is neither
-    /// undead, nor arthropod, nor aquatic), the sprint knockback, the mace's bonus, the critical
+    /// game's player attack on a living entity: the attack's charge, the sprint knockback, the mace's bonus, the critical
     /// hit, the hurt; once it lands, the extra knockback, the sweep, the hit sounds and animations,
     /// the mace's smash, the after-hit effects of its gear and of the weapon, the weapon's wear, the
     /// statistics and damage particles, the exhaustion. Otherwise the no-damage sound. A stand where
@@ -184,7 +184,7 @@ impl Server {
         if stand && !self.may_interact(crate::mobs::mth::block_of(pos)) {
             return;
         }
-        let Some(mut swing) = self.player_swing_start(|sv, w| sv.sharpness_bonus(w)) else { return };
+        let Some(mut swing) = self.player_swing_start(Side::Other(E::Other(id), pos)) else { return };
         if swing.smash {
             let victim = Who::E(E::Other(id));
             let ctx = self.damage_ctx(&swing.ty, victim, pos, Some(Who::E(E::Player)), true);
@@ -200,7 +200,7 @@ impl Server {
             self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
             return;
         }
-        let knockback = self.player_swing_knockback(&swing);
+        let knockback = self.player_swing_knockback(&swing, Side::Other(E::Other(id), pos));
         if knockback > 0.0 {
             use crate::mobs::mth::{DEG, cos, sin};
             let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));

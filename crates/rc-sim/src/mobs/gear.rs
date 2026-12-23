@@ -80,8 +80,7 @@ impl Server {
         if !self.life.items.damageable(s) {
             return None;
         }
-        let armor = self.life.items.has_tag("minecraft:enchantable/armor", &s.id);
-        let n = self.unbreaking_kept(s, n, armor);
+        let n = self.ench_item_count(Some(s), "minecraft:item_damage", n);
         if n <= 0 {
             return None;
         }

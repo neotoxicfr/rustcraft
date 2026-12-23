@@ -546,10 +546,19 @@ impl Server {
         false
     }
 
-    /// Charge duration (1.25 s modified by quick charge).
-    fn charge_duration(&self, w: &Stack) -> i32 {
+    /// Charge duration of the crossbow `w` (1.25 s modified by its enchantments).
+    pub(crate) fn charge_duration(&self, w: &Stack) -> i32 {
         let d = self.ench_value(w, "minecraft:crossbow_charge_time", 1.25, &super::ench::Ctx::default());
-        (d * 20.0).floor() as i32
+        (d.max(0.0) * 20.0).floor() as i32
+    }
+
+    /// Loading sound `part` ("start", "mid", "end") of the crossbow `w`: that of its enchantments, which
+    /// may leave one out, otherwise `default`.
+    pub(crate) fn charging_sound(&self, w: &Stack, part: &str, default: &str) -> Option<String> {
+        match self.ench_highest(w, "minecraft:crossbow_charging_sounds") {
+            Some(v) => v[part].as_str().map(str::to_owned),
+            None => Some(default.to_owned()),
+        }
     }
 
     /// Use tick of the items in use (crossbow: sounds and loading).
@@ -569,22 +578,15 @@ impl Server {
             return;
         }
         let w = w.clone();
-        let sounds = self.ench_highest(&w, "minecraft:crossbow_charging_sounds");
-        let snd = |k: &str, d: &str| -> Option<String> {
-            match &sounds {
-                Some(v) => v[k].as_str().map(str::to_owned),
-                None => Some(d.to_owned()),
-            }
-        };
         if start {
             self.proj_player.xbow_sounds.0 = true;
-            if let Some(s) = snd("start", "minecraft:item.crossbow.loading_start") {
+            if let Some(s) = self.charging_sound(&w, "start", "minecraft:item.crossbow.loading_start") {
                 self.play_sound(&s, 7, self.pos, 0.5, 1.0);
             }
         }
         if middle {
             self.proj_player.xbow_sounds.1 = true;
-            if let Some(s) = snd("mid", "minecraft:item.crossbow.loading_middle") {
+            if let Some(s) = self.charging_sound(&w, "mid", "minecraft:item.crossbow.loading_middle") {
                 self.play_sound(&s, 7, self.pos, 0.5, 1.0);
             }
         }
@@ -597,7 +599,7 @@ impl Server {
                 if let Some(st) = &mut self.slots[slot] {
                     set_component(st, "minecraft:charged_projectiles", list);
                 }
-                if let Some(s) = snd("end", "minecraft:item.crossbow.loading_end") {
+                if let Some(s) = self.charging_sound(&w, "end", "minecraft:item.crossbow.loading_end") {
                     let pitch = 1.0 / (self.life.rng.next_float() * 0.5 + 1.0) + 0.2;
                     self.play_sound(&s, 7, self.pos, 1.0, pitch);
                 }

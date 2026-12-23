@@ -114,8 +114,7 @@ impl Server {
     /// is not a living one: no critical hit, no statistic nor weapon wear, a plain push instead of
     /// the knockback.
     fn player_attack_cart(&mut self, c: &mut Cart) {
-        // Sharpness: the only weapon bonus valid against any entity.
-        let Some(mut swing) = self.player_swing_start(|sv, w| sv.sharpness_bonus(w)) else { return };
+        let Some(mut swing) = self.player_swing_start(crate::ench_fx::Side::Cart(c)) else { return };
         // G5-F04: the mace's fall bonus counts against any entity (its smash effects and fall reset
         // only follow a hit on a living one).
         if swing.smash {
@@ -129,7 +128,7 @@ impl Server {
             self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
             return;
         }
-        let kb = self.player_swing_knockback(&swing);
+        let kb = self.player_swing_knockback(&swing, crate::ench_fx::Side::Cart(c));
         if kb > 0.0 {
             let r = self.yaw * crate::mobs::mth::DEG;
             let (s, co) = (crate::mobs::mth::sin(r), crate::mobs::mth::cos(r));

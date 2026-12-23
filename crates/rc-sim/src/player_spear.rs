@@ -15,6 +15,8 @@
 use rc_client::{EntityEvent, Event};
 use rc_data::KineticParams;
 
+use crate::commands::ents::E;
+use crate::ench_fx::Side;
 use crate::mobs::cubes::view_vector;
 use crate::mobs::end::dragon::{PART_SIZES, part_box};
 use crate::mobs::mob::{Ent, Mob, Passenger};
@@ -304,10 +306,13 @@ impl Server {
         self.distance_to_clicked(id).is_some_and(|d| (min..=max).contains(&d))
     }
 
-    /// Base damage and enchantment bonus of a stab with the weapon of `hand`: both reduced by the
+    /// Base damage and enchantment bonus against `target` of a stab of type `ty` with the weapon of
+    /// `hand` (the bonus is read on the main hand's weapon, whatever the hand): both reduced by the
     /// attack charge (the base by 0.2 + 0.8 × charge², the bonus by the charge) unless that hand is
     /// the one in use (the charge of a held spear hits at full strength).
-    pub(crate) fn stab_damage(&self, hand: i32, base: f32, bonus: f32) -> (f32, f32) {
+    pub(crate) fn stab_damage(&mut self, hand: i32, base: f32, ty: &str, target: Side<'_>) -> (f32, f32) {
+        let main = self.slots[36 + self.held as usize].clone();
+        let bonus = self.player_blow_value(target, ty, main.as_ref(), "minecraft:damage", base) - base;
         if self.life.vit.using.is_some_and(|(h, _)| h == hand) {
             return (base, bonus);
         }
@@ -315,12 +320,12 @@ impl Server {
         (base * (0.2 + charge * charge * 0.8), bonus * charge)
     }
 
-    /// The weapon's own knockback after the stab's 0.4: the attack knockback attribute plus the
-    /// main hand's Knockback level, halved.
-    pub(crate) fn stab_weapon_knockback(&self) -> f32 {
-        let enchantment =
-            self.slots[36 + self.held as usize].as_ref().map_or(0, |w| self.life.items.enchantment(w, "minecraft:knockback"));
-        (self.player_attribute("minecraft:attack_knockback") as f32 + enchantment as f32) / 2.0
+    /// The weapon's own knockback after the stab's 0.4: the attack knockback attribute after the
+    /// enchantments of the main hand, halved.
+    pub(crate) fn stab_weapon_knockback(&mut self, ty: &str, target: Side<'_>) -> f32 {
+        let main = self.slots[36 + self.held as usize].clone();
+        let own = self.player_attribute("minecraft:attack_knockback") as f32;
+        self.player_blow_value(target, ty, main.as_ref(), "minecraft:knockback", own) / 2.0
     }
 
     /// Wear of a stab that touched a living target (the weapon's `weapon` component).
@@ -601,16 +606,18 @@ impl Server {
         if self.proj.list[i].kind != PKind::ShulkerBullet {
             return fx.deals_knockback && self.deflect_by_player_hit(i);
         }
+        let ty = self.weapon_damage_type(self.slots[self.hand_slot(hand)].as_ref(), false, "minecraft:player_attack");
+        let bullet = (E::Other(id), self.proj.list[i].pos);
+        let magic = self.stab_damage(hand, fx.damage, &ty, Side::Other(bullet.0, bullet.1)).1;
         let destroyed = fx.deals_damage && self.bullet_destroy(id);
         if fx.deals_knockback {
-            self.stab_push_entity(i);
+            let own = self.stab_weapon_knockback(&ty, Side::Other(bullet.0, bullet.1));
+            self.stab_push_entity(i, own);
         }
         if !destroyed && !fx.deals_knockback {
             return false;
         }
-        // A bullet is neither undead, nor arthropod, nor aquatic: the sharpness bonus alone.
-        let bonus = self.slots[36 + self.held as usize].as_ref().map_or(0.0, |w| self.sharpness_bonus(w));
-        if self.stab_damage(hand, fx.damage, bonus).1 > 0.0 {
+        if magic > 0.0 {
             let _ = self.send(Event::Entity(EntityEvent::Animate { id, action: 2 }));
         }
         self.set_last_hurt_mob(Some(Ent::Player), None);
@@ -619,12 +626,12 @@ impl Server {
         true
     }
 
-    /// The two knockbacks of a stab on a non-living entity (projectile `i`): each pushes it along
-    /// the player's yaw and 0.1 up (nothing left to push once destroyed), and stops the player's
-    /// sprint.
-    fn stab_push_entity(&mut self, i: usize) {
+    /// The two knockbacks of a stab on a non-living entity (projectile `i`), 0.4 then the weapon's `own`:
+    /// each pushes it along the player's yaw and 0.1 up (nothing left to push once destroyed), and
+    /// stops the player's sprint.
+    fn stab_push_entity(&mut self, i: usize, own: f32) {
         let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));
-        for power in [STAB_BASE_KNOCKBACK, self.stab_weapon_knockback()] {
+        for power in [STAB_BASE_KNOCKBACK, own] {
             if power <= 0.0 {
                 continue;
             }
@@ -646,11 +653,8 @@ impl Server {
     fn player_stab_mob(&mut self, m: &mut Mob, part: Option<usize>, hand: i32, fx: StabEffects) -> bool {
         let slot = self.hand_slot(hand);
         let weapon = self.slots[slot].clone();
-        // The enchantment bonus is read on the main hand's weapon, whatever the hand.
-        let main = self.slots[36 + self.held as usize].clone();
-        let bonus = main.as_ref().map_or(0.0, |w| self.enchanted_bonus(w, m));
-        let (base, magic) = self.stab_damage(hand, fx.damage, bonus);
         let ty = self.weapon_damage_type(weapon.as_ref(), false, "minecraft:player_attack");
+        let (base, magic) = self.stab_damage(hand, fx.damage, &ty, Side::Mob(m));
         let total = if fx.deals_damage { base + magic } else { 0.0 };
         let health_before = m.health;
         let hurt = fx.deals_damage && {
@@ -660,7 +664,7 @@ impl Server {
             hurt
         };
         if fx.deals_knockback {
-            self.stab_knockback_mob(m, total, part.is_some());
+            self.stab_knockback_mob(m, total, &ty, part.is_some());
         }
         // A dragon part rides nothing.
         let dismounted = fx.dismounts && part.is_none() && self.dismount_by_item(m);
@@ -698,9 +702,10 @@ impl Server {
     /// The two knockbacks of a stab on a mob, along the player's yaw: 0.4, then the weapon's own;
     /// each one that pushes stops the player's sprint. On a dragon part, the push goes to the part,
     /// never to the dragon.
-    fn stab_knockback_mob(&mut self, m: &mut Mob, damage: f32, on_dragon_part: bool) {
+    fn stab_knockback_mob(&mut self, m: &mut Mob, damage: f32, ty: &str, on_dragon_part: bool) {
         let (xd, zd) = (f64::from(sin(self.yaw * DEG)), f64::from(-cos(self.yaw * DEG)));
-        for (power, from_effect) in [(STAB_BASE_KNOCKBACK, false), (self.stab_weapon_knockback(), true)] {
+        let own = self.stab_weapon_knockback(ty, Side::Mob(m));
+        for (power, from_effect) in [(STAB_BASE_KNOCKBACK, false), (own, true)] {
             if power > 0.0 {
                 if !on_dragon_part {
                     self.mob_knockback(m, f64::from(power), xd, zd, Some(Ent::Player), damage, from_effect);

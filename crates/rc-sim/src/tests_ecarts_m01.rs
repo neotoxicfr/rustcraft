@@ -786,7 +786,7 @@ fn what_prevents_a_critical_hit() {
     let crit = |p: &mut Probe| {
         p.s.life.vit.fall = 1.0;
         p.s.mobs.attack_ticker = 100;
-        let mut swing = p.s.player_swing_start(|_, _| 0.0).expect("swing");
+        let mut swing = p.s.player_swing_start(crate::ench_fx::Side::Player).expect("swing");
         p.s.player_swing_aim(&mut swing);
         swing.crit
     };

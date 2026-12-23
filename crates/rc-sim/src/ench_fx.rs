@@ -179,13 +179,20 @@ impl Server {
     /// the tool (Silk Touch sets it to 0), conditions and values drawn on the level's random,
     /// truncated like the game.
     pub(crate) fn ench_block_experience(&mut self, tool: Option<&Stack>, amount: i32) -> i32 {
+        self.ench_item_count(tool, "minecraft:block_experience", amount)
+    }
+
+    /// `amount` after the effects `component` (`block_experience`, `item_damage`) of every
+    /// enchantment of the item `tool`, their conditions read on the item alone, conditions and
+    /// values drawn on the level's random, truncated like the game.
+    pub(crate) fn ench_item_count(&mut self, tool: Option<&Stack>, component: &str, amount: i32) -> i32 {
         let Some(t) = tool.filter(|t| enchanted(&self.life.items, t)) else { return amount };
         let ctx = Ctx { tool: Some(Some(t)), ..Ctx::default() };
         let mut rng = self.life.rng;
         let mut value = amount as f32;
         for (ench, lvl) in crate::enchanting::read_comp(&self.life.items, t, "minecraft:enchantments") {
             let Some(def) = self.life.pack.get("enchantment", &ench) else { continue };
-            let Some(Value::Array(list)) = def["effects"].get("minecraft:block_experience") else { continue };
+            let Some(Value::Array(list)) = def["effects"].get(component) else { continue };
             for x in list {
                 if x.get("requirements").is_none_or(|r| self.ench_req(r, &ctx, lvl, &mut rng)) {
                     value = self.value_effect(&x["effect"], lvl, value, &mut rng);
@@ -286,6 +293,51 @@ impl Server {
             }
         }
         v
+    }
+
+    /// `base` after the effects `component` (`damage`, `knockback`) of every enchantment of the
+    /// weapon `w`, whatever its slots, for the blow `hit`: conditions drawn on the world's random,
+    /// values on the mob struck's (the level's for anything else).
+    fn blow_value(&mut self, hit: &mut Hit<'_>, w: Option<&Stack>, component: &str, base: f32) -> f32 {
+        let Some(w) = w.filter(|w| enchanted(&self.life.items, w)) else { return base };
+        let mut world = self.mobs.rng;
+        let value = if let Side::Mob(m) = &hit.victim {
+            let mut own = m.rng;
+            let value = self.ench_weapon_value(w, component, base, &self.hit_ctx(hit), &mut world, &mut own);
+            if let Side::Mob(m) = &mut hit.victim {
+                m.rng = own;
+            }
+            value
+        } else {
+            let mut own = self.life.rng;
+            let value = self.ench_weapon_value(w, component, base, &self.hit_ctx(hit), &mut world, &mut own);
+            self.life.rng = own;
+            value
+        };
+        self.mobs.rng = world;
+        value
+    }
+
+    /// [`Self::blow_value`] of the installed player's blow of type `ty` on `victim`.
+    pub(crate) fn player_blow_value(&mut self, victim: Side<'_>, ty: &str, w: Option<&Stack>, component: &str, base: f32) -> f32 {
+        self.blow_value(&mut Hit { ty, victim, attacker: Some(Side::Player), direct: true }, w, component, base)
+    }
+
+    /// [`Self::blow_value`] of the blow of type `ty` of mob `m` (held outside the list) on `t`.
+    pub(crate) fn mob_blow_value(&mut self, m: &mut Mob, t: Ent, ty: &str, w: Option<&Stack>, component: &str, base: f32) -> f32 {
+        let Some(w) = w.filter(|w| enchanted(&self.life.items, w)) else { return base };
+        let attacker = Some(Side::Mob(m));
+        match t {
+            Ent::Player => self.blow_value(&mut Hit { ty, victim: Side::Player, attacker, direct: true }, Some(w), component, base),
+            Ent::Mob(id) => {
+                let Some(i) = self.mob_index(id) else { return base };
+                let Some(mut o) = self.mobs.list.take(i) else { return base };
+                let mut hit = Hit { ty, victim: Side::Mob(o.as_mut()), attacker, direct: true };
+                let value = self.blow_value(&mut hit, Some(w), component, base);
+                self.mobs.list.put(i, o);
+                value
+            }
+        }
     }
 
     /// Armor fraction of a hit after the weapon's `armor_effectiveness` (Breach), clamped to
