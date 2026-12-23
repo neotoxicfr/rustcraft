@@ -412,7 +412,11 @@ fn without_cart_speed(tree: &mut Commands, body: &[u8]) -> Option<Vec<u8>> {
     let rules = &mut tree.nodes.iter_mut().find(|n| n.children.iter().any(|c| speed.contains(c)))?.children;
     let old = list(rules);
     rules.retain(|c| !speed.contains(c));
-    let at = body.windows(old.len()).position(|w| w == old)?;
+    let at = body.windows(old.len()).position(|w| w == old);
+    if at.is_none() {
+        eprintln!("singleplayer: the clients keep the speed rule of the improved minecarts in /gamerule");
+    }
+    let at = at?;
     Some([&body[..at], &list(rules), &body[at + old.len()..]].concat())
 }
 
