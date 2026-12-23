@@ -135,6 +135,11 @@ fn first_difference(a: &[String], b: &[String]) -> Option<usize> {
     a.iter().zip(b).position(|(x, y)| x != y).or_else(|| (a.len() != b.len()).then(|| a.len().min(b.len())))
 }
 
+/// ECART-CP-06 changed the archers, the two dimension changes and the fishing at once: the steps of
+/// the mobs say how many ticks they last, the player is told its first three attributes and no
+/// absorption, the game time told is the one before the tick. The four undone, all the values stored
+/// before come back (measured).
+///
 /// Every path of `paths` gives the trace of the first; the first's fingerprint is `stored`
 /// (Windows only: the libc's sine and cosine differ elsewhere, as for the other fingerprints).
 /// Every sabotage of `faults` must change the trace.
@@ -316,7 +321,7 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x1555_0b8f_fa54_7bdb);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xcded_5247_cc1e_3939);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
@@ -436,7 +441,7 @@ fn check_hit_kept(arrow: Option<&Proj>, place: &str, trace: &mut Vec<String>) {
 #[test]
 fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0x3d0d_1cc4_412a_1763);
+    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0x5033_b273_77c8_f732);
 }
 
 /// The write-back after a list change, reached when the move happens during an entity walk that
@@ -446,7 +451,7 @@ fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
 fn dimension_change_during_a_bare_walk_writes_the_parked_slot_back() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
     let faults = [("slot-not-written-back", sabotaged(Sabotage::SlotNotWrittenBackAfterListChange))];
-    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0x4c1a_1ef0_b831_e199);
+    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0xc97a_6b3a_d545_f683);
 }
 
 // ---------- Targets and owner in a crowd ----------
@@ -733,7 +738,7 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x500b_34f8_48a8_c7e5);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x9bba_31c3_3edf_b225);
 }
 
 // ---------- Mace smash of a mob ----------

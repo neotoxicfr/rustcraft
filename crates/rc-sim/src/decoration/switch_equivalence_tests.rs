@@ -83,6 +83,10 @@ fn run_scene(tag: String, switches: DecoSwitches, scene: fn(&mut Probe, &mut Vec
     })
 }
 
+/// ECART-CP-06 changed the four fingerprints at once: the steps of the stands and mannequins say how
+/// many ticks they last, the player is told its first three attributes and no absorption, the game time
+/// told is the one before the tick. The four undone, all the values stored before come back (measured).
+///
 /// Every path gives the reference trace; the reference's fingerprint is the stored one
 /// (Windows only: the libc's sine and cosine differ elsewhere, as for the other fingerprints).
 fn assert_paths_agree(name: &str, scene: fn(&mut Probe, &mut Vec<String>), paths: &[(&str, DecoSwitches)], stored: u64) {
@@ -193,7 +197,7 @@ fn explosion_scene(p: &mut Probe, trace: &mut Vec<String>) {
 
 // L18-P2-29: the far stands lifted by the wind bursts count their fall in single precision. The
 // fixed frames in reach of the two ordinary blasts stay, with their items.
-const EXPLOSION_FINGERPRINT: u64 = 0x7c9e_3a76_34a0_e140;
+const EXPLOSION_FINGERPRINT: u64 = 0x50f2_0bf5_0fb4_4c19;
 
 /// The explosion reads the compounds in place: same events, drops and compounds as the former
 /// copy of every compound, and the wind bursts (sharing its reach reckoning) keep their stored
@@ -261,7 +265,7 @@ fn tick_scene(p: &mut Probe, trace: &mut Vec<String>) {
 // `item: None` in the trace instead of `item: -1`; written the old way the value stored before comes
 // back, 0xb797_6c76_64b9_c739 (measured). ECART-M09: particles more than 32 blocks from the player
 // no longer sent (particle lines left out, the fingerprint is the same with and without the distance).
-const TICK_FINGERPRINT: u64 = 0xc098_bfe4_4283_9927;
+const TICK_FINGERPRINT: u64 = 0xf81a_2cb3_cd53_71fe;
 
 /// The lookups by registry index and by remembered slot find the same compounds as the walks by
 /// identifier: same packets and same entity lists over 400 ticks, each lead alone and together.
@@ -329,7 +333,7 @@ fn living_blocks_scene(p: &mut Probe, trace: &mut Vec<String>) {
 // stack in the trace, like above (0x21ed_0b41_a15e_2594 written the old way, measured). ECART-M09:
 // particles more than 32 blocks from the player no longer sent (particle lines left out, the
 // fingerprint is the same with and without the distance).
-const LIVING_BLOCKS_FINGERPRINT: u64 = 0x20ef_f78f_ccd5_8edc;
+const LIVING_BLOCKS_FINGERPRINT: u64 = 0xcf57_9f23_2109_ea2c;
 
 /// Skipping the crossed-block pass of a quiet decoration and the supporting-block search under
 /// a step that cannot act change nothing: same packets and entity lists over 200 ticks.
@@ -387,7 +391,7 @@ fn still_scene(p: &mut Probe, trace: &mut Vec<String>) {
 
 /// Changed when the kept displays, markers and interactions started holding the fields the game
 /// writes (their `Motion` now always present in the trace, zero until pushed).
-const STILL_FINGERPRINT: u64 = 0x5b90_a398_b129_8c49;
+const STILL_FINGERPRINT: u64 = 0x4fd9_b98d_568c_952c;
 
 /// The still compounds' blast pass tests the distance before or after the type: same motions
 /// and packets. Sabotage seen failing: the reach halved on the distance-first path.

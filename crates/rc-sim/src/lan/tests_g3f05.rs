@@ -1413,7 +1413,7 @@ pub(super) fn sounds_in(t: &T, ps: &[Vec<u8>]) -> Vec<i32> {
 }
 
 /// Positioned sounds among packets `ps`: registry id, volume and pitch.
-fn sound_details(t: &T, ps: &[Vec<u8>]) -> Vec<(i32, f32, f32)> {
+pub(super) fn sound_details(t: &T, ps: &[Vec<u8>]) -> Vec<(i32, f32, f32)> {
     let sound = ids(t).sound;
     ps.iter()
         .filter(|p| id_of(p) == sound)

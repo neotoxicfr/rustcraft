@@ -1,0 +1,499 @@
+//! What a guest is told as it arrives, packet by packet, and what the players are told of each
+//! other's moves: gaps the comparison of both servers' packets showed (`tools/compare`, network).
+
+use rc_client::{EntityEvent, Event};
+use rc_proto::Reader;
+use rc_proto_v777::entity::Delta;
+
+use super::tests_g3f05::{
+    FLOOR, G, T, body, drain, guest_packets, host_sound_ids, id_of, ids, join, open, publish, server_tick,
+    sound_details, sound_id,
+};
+use crate::mobs::track::{PlayerPlace, PlayerTracker};
+
+/// Position of the guest of seat `seat`.
+fn place(t: &T, seat: usize) -> [f64; 3] {
+    t.s.lan.as_ref().and_then(|l| l.guests[seat].ctx.as_ref()).expect("a guest").pos
+}
+
+/// The packets a guest receives as it joins, up to its first chunks, by name.
+fn arrival(t: &T, packets: &[Vec<u8>]) -> Vec<&'static str> {
+    let i = ids(t);
+    let names = [
+        (i.login, "login"),
+        (i.update_tags, "tags"),
+        (i.change_difficulty, "difficulty"),
+        (i.abilities, "abilities"),
+        (i.set_held_slot, "held slot"),
+        (i.update_recipes, "recipes"),
+        (i.entity_event, "level"),
+        (i.commands, "commands"),
+        (i.recipe_book_settings, "book settings"),
+        (i.recipe_book_add, "book"),
+        (i.player_position, "position"),
+        (i.server_data, "server data"),
+        (i.player_info_update, "players"),
+        (i.initialize_border, "border"),
+        (i.set_time, "time"),
+        (i.spawn_position, "spawn"),
+        (i.game_event, "game event"),
+        (i.ticking_state, "ticking"),
+        (i.ticking_step, "steps"),
+        (i.chunk_center, "center"),
+        (i.waypoint, "waypoint"),
+        (i.post_effects, "screen effects"),
+        (i.container_set_content, "inventory"),
+        (i.set_entity_data, "entity data"),
+    ];
+    packets.iter().filter_map(|p| names.iter().find(|(id, _)| *id == id_of(p)).map(|(_, name)| *name)).collect()
+}
+
+/// A guest's first packets are the game's, in its order: the tags it read during the configuration
+/// are not sent again, the players already there come before itself, and everything that describes
+/// the world after the player list. Fails on the code before (tags again, recipes and players last).
+#[test]
+fn a_guest_arrives_with_the_packets_of_the_game_in_its_order() {
+    let mut t = open("cp06-arrival");
+    publish(&mut t, false);
+    // A player who has not lived a tick has no waypoint yet.
+    server_tick(&mut t);
+    let g = join(&mut t, "Guest", 2);
+    let packets = guest_packets(&g);
+    let expected = [
+        "login",
+        "difficulty",
+        "abilities",
+        "held slot",
+        "recipes",
+        "level",
+        "commands",
+        "book settings",
+        "book",
+        "position",
+        "server data",
+        "players",
+        "players",
+        "border",
+        "time",
+        "spawn",
+        "game event",
+        "ticking",
+        "steps",
+        "center",
+        "waypoint",
+        "screen effects",
+        "inventory",
+        "entity data",
+    ];
+    assert_eq!(arrival(&t, &packets), expected);
+
+    // Every action of the player list at once, the host first.
+    let host = super::tests_g3f05::HOST_NAME;
+    let told = |names: &[&str]| (0xff, names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+    assert_eq!(player_lists(&t, &packets), [told(&[host]), told(&["Guest"])]);
+    let second = join(&mut t, "Second", 2);
+    assert_eq!(player_lists(&t, &guest_packets(&second)), [told(&[host, "Guest"]), told(&["Second"])]);
+}
+
+/// The player lists among `packets`: the actions, the names.
+fn player_lists(t: &T, packets: &[Vec<u8>]) -> Vec<(u8, Vec<String>)> {
+    let players = ids(t).player_info_update;
+    let read = |p: &Vec<u8>| {
+        let list = rc_proto_v777::players::read_info_update(&mut Reader::new(body(p))).expect("player list read back");
+        (list.actions, list.entries.into_iter().filter_map(|e| Some(e.profile?.0)).collect())
+    };
+    packets.iter().filter(|p| id_of(p) == players).map(read).collect()
+}
+
+/// The world is described to the guest who arrives, not again to those who are there: they are only
+/// told who comes. Fails on the code before (border, clocks, spawn point, tick rate to everyone).
+#[test]
+fn an_arrival_describes_the_world_to_nobody_else() {
+    let mut t = open("cp06-arrival-others");
+    publish(&mut t, false);
+    let first = join(&mut t, "First", 2);
+    let _ = (guest_packets(&first), drain(&t));
+    let _second = join(&mut t, "Second", 2);
+    assert_eq!(arrival(&t, &guest_packets(&first)), ["players"]);
+    let host = drain(&t);
+    let world = |e: &Event| {
+        matches!(
+            e,
+            Event::Border(_)
+                | Event::Time { .. }
+                | Event::SpawnPosition { .. }
+                | Event::Difficulty { .. }
+                | Event::GameEvent { .. }
+                | Event::TickingState { .. }
+                | Event::TickingStep(_)
+        )
+    };
+    assert!(!host.iter().any(world), "{host:?}");
+    assert_eq!(host.iter().filter(|e| matches!(e, Event::PlayerInfo(_))).count(), 1, "{host:?}");
+}
+
+/// Nothing more is told of a guest at rest than the game does: its attributes looked at by the first
+/// tick once, all three, and no absorption. Fails on the code before (no attribute; an absorption of
+/// zero).
+#[test]
+fn a_new_player_is_told_its_first_attributes_and_no_absorption() {
+    let mut t = open("cp06-attributes");
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    let first = guest_packets(&g);
+    let i = ids(&t);
+    assert!(!first.iter().any(|p| id_of(p) == i.update_attributes), "with its first tick only");
+    let mut packets = Vec::new();
+    for _ in 0..4 {
+        server_tick(&mut t);
+        packets.extend(guest_packets(&g));
+    }
+    let own = t.s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_ref()).expect("the guest").player_id;
+    let told = attributes(&t, &packets, own);
+    let id =
+        |name: &str| t.s.data.registry("minecraft:attribute").and_then(|r| r.entries.iter().position(|e| e == name));
+    let id = |name: &str| id(name).expect("an attribute") as i32;
+    let expected = [
+        id("minecraft:block_interaction_range"),
+        id("minecraft:entity_interaction_range"),
+        id("minecraft:movement_speed"),
+    ];
+    assert_eq!(told, [expected.map(|id| (id, 0)).to_vec()]);
+    let data = packets.iter().filter(|p| id_of(p) == i.set_entity_data);
+    let of_own = data.filter(|p| rc_proto::varint::read_varint(&mut Reader::new(body(p))).ok() == Some(own));
+    assert_eq!(of_own.count(), 0, "nothing of its own entity changed");
+}
+
+/// The attributes the packets tell of entity `of`: their number, the count of their modifiers.
+fn attributes(t: &T, packets: &[Vec<u8>], of: i32) -> Vec<Vec<(i32, usize)>> {
+    let told = packets.iter().filter(|p| id_of(p) == ids(t).update_attributes);
+    let read =
+        |p: &Vec<u8>| rc_proto_v777::play::read_update_attributes(&mut Reader::new(body(p))).expect("attributes");
+    told.map(read)
+        .filter(|(entity, _)| *entity == of)
+        .map(|(_, all)| all.iter().map(|a| (a.id, a.modifiers.len())).collect())
+        .collect()
+}
+
+/// A guest is told what its own equipment and its mode change of its attributes, tick by tick, like the
+/// host: its armour bar, its reach. Fails on the code before (told on its arrival, then only with an
+/// effect or a command).
+#[test]
+fn a_guest_is_told_its_attributes_as_they_change() {
+    let mut t = open("cp06-attribute-changes");
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    let own = t.s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_ref()).expect("the guest").player_id;
+    for _ in 0..4 {
+        server_tick(&mut t);
+    }
+    let _ = guest_packets(&g);
+    t.s.as_guest(0, |s| (s.loaded, s.teleport) = (true, None));
+    let id = |t: &T, name: &str| t.s.data.registry_id("minecraft:attribute", name).expect("an attribute") as i32;
+    let worn = crate::player::Stack { id: "minecraft:diamond_chestplate".into(), count: 1, components: None };
+    t.s.as_guest(0, |s| s.slots[6] = Some(worn));
+    server_tick(&mut t);
+    let (armor, toughness) = (id(&t, "minecraft:armor"), id(&t, "minecraft:armor_toughness"));
+    let mut worn = vec![(armor, 1), (toughness, 1)];
+    worn.sort_unstable();
+    assert_eq!(attributes(&t, &guest_packets(&g), own), [worn.clone()]);
+    t.s.as_guest(0, |s| s.slots[6] = None);
+    server_tick(&mut t);
+    worn.iter_mut().for_each(|a| a.1 = 0);
+    assert_eq!(attributes(&t, &guest_packets(&g), own), [worn]);
+}
+
+/// The game time told every second is the one before the tick. Fails on the code before (one more).
+#[test]
+fn the_time_told_is_the_one_before_the_tick() {
+    let mut t = open("cp06-time");
+    let _ = drain(&t);
+    let mut told = Vec::new();
+    for _ in 0..40 {
+        let (tick, before) = (t.s.tick, t.s.time);
+        server_tick(&mut t);
+        let times = drain(&t).into_iter().filter_map(|e| match e {
+            Event::Time { game_time, clocks } if clocks.is_empty() => Some(game_time),
+            _ => None,
+        });
+        let times: Vec<_> = times.collect();
+        assert_eq!(times, if tick % 20 == 0 { vec![before] } else { vec![] }, "tick {tick}");
+        told.extend(times);
+    }
+    assert_eq!(told.len(), 2);
+}
+
+/// Guests who come for the first time do not all appear on the same block: somewhere within the
+/// `respawn_radius` of the spawn point, on the ground. Fails on the code before (all on the point).
+#[test]
+fn new_guests_appear_around_the_spawn_point() {
+    let mut t = open("cp06-spawn");
+    crate::nbtio::set(&mut t.s.rules, "minecraft:respawn_radius", rc_proto::nbt::Nbt::Int(3));
+    publish(&mut t, false);
+    let _all: Vec<G> = ["A", "B", "C", "D", "E", "F", "G"].iter().map(|n| join(&mut t, n, 2)).collect();
+    let places: Vec<_> = (0..7).map(|seat| place(&t, seat)).collect();
+    let spawn = t.s.level.spawn_pos;
+    for p in &places {
+        let away = [p[0] - f64::from(spawn[0]) - 0.5, p[2] - f64::from(spawn[2]) - 0.5];
+        assert!(away.iter().all(|d| d.abs() <= 3.0 && d.fract() == 0.0), "{places:?}");
+        assert_eq!(p[1], f64::from(FLOOR + 1), "{places:?}");
+    }
+    assert!(places.iter().any(|p| *p != places[0]), "{places:?}");
+}
+
+/// The heightmaps of a chunk packet follow the order of their numbers. Fails on the code before (that
+/// of the file, or of their making).
+#[test]
+fn the_heightmaps_of_a_chunk_are_in_the_order_of_the_game() {
+    let t = open("cp06-heightmaps");
+    let c = t.s.chunks.get(&(0, 0)).and_then(|c| c.as_ref()).expect("chunk");
+    let kinds: Vec<_> = t.s.chunk_packet(c).heightmaps.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(kinds, [1, 4, 5]);
+}
+
+// ---- moves ----
+
+const ID: i32 = 7;
+
+fn at(x: f64) -> PlayerPlace {
+    PlayerPlace {
+        pos: [x, 64.0, 0.5],
+        yaw: 0.0,
+        pitch: 0.0,
+        on_ground: true,
+        vel: [0.0; 3],
+        gliding: false,
+        passenger: false,
+    }
+}
+
+/// What the tracker tells of the moves at each of `places`, one tick each.
+fn told(tracker: &mut PlayerTracker, places: &[PlayerPlace]) -> Vec<String> {
+    let units = |d: &Delta| match d {
+        Delta::Linear(d) => format!("straight {d:?}"),
+        Delta::Step(ticks, d) => format!("{ticks} ticks {d:?}"),
+        Delta::Steps(_) => unreachable!("never sent"),
+    };
+    let each = |e: EntityEvent| match e {
+        EntityEvent::Move(m) => {
+            assert_eq!(m.id, ID);
+            format!("move {} {:?}", m.delta.as_ref().map(units).unwrap_or_default(), m.rot)
+        }
+        EntityEvent::Sync(s) => {
+            format!("sync {:?} {:?}", s.path.end(), s.path.steps.iter().map(|s| s.1).collect::<Vec<_>>())
+        }
+        EntityEvent::Head { yaw, .. } => format!("head {yaw}"),
+        EntityEvent::Motion { velocity, .. } => format!("motion {velocity:?}"),
+        e => format!("{e:?}"),
+    };
+    let tick = |p: &PlayerPlace| {
+        let moves = tracker.tick(ID, p, false).unwrap_or_default();
+        moves.steps.into_iter().chain([moves.head]).flatten().map(each).collect::<Vec<_>>().join(", ")
+    };
+    places.iter().map(tick).collect()
+}
+
+/// A player who walks is told to the others one tick in two, by the way made since and the ticks it
+/// took; at rest, every 60 ticks. Fails on the code before (its whole place every tick, nothing at rest).
+#[test]
+fn a_walk_is_told_one_tick_in_two() {
+    let mut tracker = PlayerTracker::new(&at(0.0));
+    let walk: Vec<_> = (1..=5).map(|i| at(f64::from(i) * 0.125)).collect();
+    assert_eq!(
+        told(&mut tracker, &walk),
+        ["move straight [512, 0, 0] None", "", "move 2 ticks [1024, 0, 0] None", "", "move 2 ticks [1024, 0, 0] None"]
+    );
+    let still = told(&mut tracker, &[at(0.625); 120]);
+    let when: Vec<_> =
+        still.iter().enumerate().filter(|(_, e)| !e.is_empty()).map(|(i, e)| (i + 5, e.as_str())).collect();
+    assert_eq!(when, [(60, "move 2 ticks [0, 0, 0] None"), (120, "move 2 ticks [0, 0, 0] None")]);
+}
+
+/// A turn goes with the step, the head with the next one; a jump, a landing, a long way or the end of a ride tell
+/// the whole place; carried, only the way it faces; gliding, its velocity too.
+#[test]
+fn the_other_moves_of_a_player() {
+    let turned = PlayerPlace { yaw: 90.0, ..at(0.0) };
+    let mut tracker = PlayerTracker::new(&at(0.0));
+    let _ = told(&mut tracker, &[at(0.0); 2]);
+    assert_eq!(told(&mut tracker, &[turned; 2]), ["move  Some((90.0, 0.0))", ""]);
+    let jump = PlayerPlace { on_ground: false, ..turned };
+    assert_eq!(told(&mut tracker, &[jump; 2]), ["sync [0.0, 64.0, 0.5] [2], head 90", ""]);
+    let far = PlayerPlace { pos: [9.0, 64.0, 0.5], ..jump };
+    assert_eq!(told(&mut tracker, &[far; 2]), ["sync [9.0, 64.0, 0.5] [2]", ""]);
+    let ride = PlayerPlace { pos: [9.5, 64.0, 0.5], passenger: true, ..far };
+    assert_eq!(told(&mut tracker, &[ride; 2]), ["", ""]);
+    let down = PlayerPlace { passenger: false, ..ride };
+    assert_eq!(told(&mut tracker, &[down; 2]), ["sync [9.5, 64.0, 0.5] [2]", ""]);
+    // Its data changed between two looks: the next step lasts one tick.
+    let near = PlayerPlace { pos: [9.75, 64.0, 0.5], ..down };
+    assert!(tracker.tick(ID, &down, false).is_some_and(|m| m.steps.iter().all(Option::is_none)));
+    assert!(tracker.tick(ID, &down, true).is_some());
+    assert_eq!(told(&mut tracker, &[near; 2]), ["move 1 ticks [1024, 0, 0] None", ""]);
+    let glide = PlayerPlace { vel: [0.0, 0.0, 1.0], gliding: true, ..near };
+    assert_eq!(told(&mut tracker, &[glide; 2]), ["motion [0.0, 0.0, 1.0]", ""]);
+}
+
+/// Both sides of an open world: the guest hears of the host's walk one tick in two, and an observer
+/// paired late starts from the place the moves are counted from.
+#[test]
+fn a_guest_follows_the_walk_of_the_host() {
+    let mut t = open("cp06-walk");
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    let i = ids(&t);
+    let mut held = None;
+    let mut moves = 0;
+    for tick in 0..12 {
+        t.s.pos[0] += 0.125;
+        t.s.lan_tick();
+        for p in guest_packets(&g) {
+            let r = &mut Reader::new(body(&p));
+            if id_of(&p) == i.add_entity {
+                let add = rc_proto_v777::entity::read_add_entity(r).expect("add read back");
+                held = (add.id == t.s.player_id).then_some(add.pos).or(held);
+            } else if id_of(&p) == i.move_entity_pos {
+                let step = rc_proto_v777::entity::read_move_pos(r, false).expect("move read back");
+                assert_eq!(step.id, t.s.player_id);
+                let path = step.delta.expect("a step").path(held.expect("the host known first"));
+                held = Some(path.end());
+                moves += 1;
+                assert_eq!(held, Some(t.s.pos), "tick {tick}");
+            }
+        }
+    }
+    assert!((5..=6).contains(&moves), "one tick in two: {moves}");
+}
+
+/// A falling pig: every step told after the first says how many ticks it lasts, and together they last as
+/// long as the fall was looked at. A shulker, moved by nothing but its jumps, is told straight away. Fails
+/// on the code before (no step ever, which the clients spread over the interval of the species).
+#[test]
+fn the_steps_of_the_mobs_say_how_long_they_last() {
+    let mut t = open("cp06-mob-steps");
+    let [x, y, z] = t.s.pos;
+    for kind in ["pig", "shulker"] {
+        let src = t.s.server_source();
+        assert!(t.s.perform(src, &format!("summon minecraft:{kind} {} {} {z}", x + 2.0, y + 12.0)).0);
+    }
+    let mut moves: Vec<(i32, Delta)> = Vec::new();
+    let mut kinds: Vec<(i32, i32)> = Vec::new();
+    let _ = drain(&t);
+    for _ in 0..13 {
+        server_tick(&mut t);
+        for e in drain(&t) {
+            match e {
+                Event::Entity(EntityEvent::Add(a)) => kinds.push((a.id, a.kind)),
+                Event::Entity(EntityEvent::Move(m)) => moves.extend(m.delta.map(|d| (m.id, d))),
+                _ => {}
+            }
+        }
+    }
+    let of = |name: &str| {
+        let kind = t.s.entity_kind_id(name);
+        let id = kinds.iter().find(|k| k.1 == kind).expect("announced").0;
+        moves.iter().filter(|m| m.0 == id).map(|m| m.1.clone()).collect::<Vec<_>>()
+    };
+    let pig = of("minecraft:pig");
+    assert!(pig.len() >= 3, "{pig:?}");
+    let ticks: Vec<_> = pig.iter().map(|d| if let Delta::Step(ticks, _) = d { *ticks } else { 0 }).collect();
+    assert_eq!(ticks[1..], vec![3; ticks.len() - 1], "{pig:?}");
+    assert!(of("minecraft:shulker").iter().all(|d| matches!(d, Delta::Linear(_))));
+}
+
+// ---- footsteps ----
+
+/// Position of the installed player carried by `way` in steps of a fifth of a block.
+fn walk(s: &mut crate::server::Server, way: f64) {
+    for _ in 0..(way / 0.2).round() as usize {
+        let before = s.pos;
+        s.pos[0] += 0.2;
+        s.rec_player_moved(before);
+    }
+}
+
+/// The others hear the footsteps of a player, quieter than the block's own sound, and it does not: its
+/// client plays them. Fails on the code before (a silent walk).
+#[test]
+fn the_others_hear_the_footsteps_of_a_player() {
+    let mut t = open("cp06-footsteps");
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    let floor = |t: &mut T, block: &str| {
+        let state = t.s.default_state(block);
+        for x in -2..8 {
+            t.s.set_block([x, FLOOR, 0], state, 3);
+        }
+    };
+    floor(&mut t, "minecraft:stone");
+    let start = [0.5, f64::from(FLOOR + 1), 0.5];
+    let place = |s: &mut crate::server::Server| {
+        (s.pos, s.on_ground, s.flying, s.sneaking) = (start, true, false, false);
+        (s.mobs.rec.player_move_dist, s.mobs.rec.player_next_step) = (0.0, 0.0);
+    };
+    place(&mut t.s);
+    t.s.as_guest(0, place);
+    let _ = (guest_packets(&g), drain(&t));
+
+    // A step every five thirds of a block.
+    let step = sound_id(&t, "minecraft:block.stone.step");
+    walk(&mut t.s, 5.0);
+    let heard = sound_details(&t, &guest_packets(&g));
+    assert_eq!(heard, [(step, 0.15, 1.0); 2]);
+    assert!(host_sound_ids(&t).is_empty(), "heard twice by the walker");
+    t.s.as_guest(0, |s| walk(s, 5.0));
+    assert_eq!(host_sound_ids(&t), [step; 2]);
+    assert!(sound_details(&t, &guest_packets(&g)).is_empty(), "heard twice by the walker");
+
+    // Snow over the ground: both, the ground muffled. Sneaking: nothing.
+    let snow = t.s.default_state("minecraft:snow");
+    for x in -2..8 {
+        t.s.set_block([x, FLOOR + 1, 0], snow, 3);
+    }
+    let _ = (guest_packets(&g), drain(&t));
+    place(&mut t.s);
+    t.s.sneaking = true;
+    walk(&mut t.s, 5.0);
+    assert!(sound_details(&t, &guest_packets(&g)).is_empty(), "sneaking");
+    place(&mut t.s);
+    walk(&mut t.s, 2.0);
+    let heard = sound_details(&t, &guest_packets(&g));
+    assert_eq!(heard.iter().map(|h| h.0).collect::<Vec<_>>(), [sound_id(&t, "minecraft:block.snow.step"), step]);
+    assert_eq!((heard[1].1, heard[1].2), (0.05, 0.8));
+}
+
+/// On amethyst the chime comes with the step, a second apart at least; in the water, a stroke and the
+/// muffled step of the bottom.
+#[test]
+fn the_others_hear_the_chimes_and_the_strokes_of_a_player() {
+    let mut t = open("cp06-chimes");
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    let _ = guest_packets(&g);
+    let amethyst = t.s.default_state("minecraft:amethyst_block");
+    let on = [0, FLOOR, 0];
+    t.s.pos = [0.5, f64::from(FLOOR + 1), 0.5];
+    t.s.mobs.player_ticks = 100;
+    let id = |t: &T, name: &str| sound_id(t, name);
+    let (step, chime) = (id(&t, "minecraft:block.amethyst_block.step"), id(&t, "minecraft:block.amethyst_block.chime"));
+    let mut volumes = Vec::new();
+    for (tick, expected) in [(100, vec![step, chime]), (119, vec![step]), (120, vec![step, chime])] {
+        t.s.mobs.player_ticks = tick;
+        t.s.player_footstep_for_others(on, amethyst);
+        let heard = sound_details(&t, &guest_packets(&g));
+        assert_eq!(heard.iter().map(|h| h.0).collect::<Vec<_>>(), expected, "tick {tick}");
+        volumes.extend(heard.iter().filter(|h| h.0 == chime).map(|h| h.1));
+    }
+    assert!((volumes[0] - 0.184).abs() < 1.0e-6 && volumes[1] > volumes[0], "{volumes:?}");
+
+    t.s.mobs.rec.player_in_water = true;
+    t.s.mobs.player_vel = [0.0, 1.0, 0.0];
+    let stone = t.s.default_state("minecraft:stone");
+    t.s.player_footstep_for_others(on, stone);
+    let heard = sound_details(&t, &guest_packets(&g));
+    assert_eq!(
+        heard.iter().map(|h| h.0).collect::<Vec<_>>(),
+        [id(&t, "minecraft:entity.player.swim"), id(&t, "minecraft:block.stone.step")]
+    );
+    assert_eq!((heard[0].1, heard[1].1, heard[1].2), (0.35, 0.05, 0.8));
+}
