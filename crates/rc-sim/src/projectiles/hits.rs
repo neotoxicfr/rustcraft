@@ -811,15 +811,17 @@ impl Server {
     ) -> bool {
         match t {
             Target::Deco(id) => self.deco_hit_by_projectile(id, ty, amount, by, from.0, from.1),
-            // Marked hurt: the falling block's velocity goes out again.
+            // Marked hurt unless protected: the falling block's velocity goes out again.
             Target::Sim(id) => {
-                let falling = |e: &&mut SimEntity| e.id == id && matches!(e.kind, EntKind::Falling(_));
-                if let Some(e) = self.bs.entities.list.iter_mut().find(falling) {
-                    e.track.sync_velocity = true;
+                let falling = |e: &SimEntity| e.id == id && matches!(e.kind, EntKind::Falling(_));
+                if let Some(i) = self.bs.entities.list.iter().position(falling)
+                    && !self.invulnerable_to(self.bs.entities.list[i].common, ty, by)
+                {
+                    self.bs.entities.list[i].track.sync_velocity = true;
                 }
                 false
             }
-            Target::Crystal(id) => self.crystal_hurt(id, ty, by, false),
+            Target::Crystal(id) => self.crystal_hurt(id, ty, by),
             Target::Proj(id) => self.bullet_destroy(id),
             // G5-F06: minecart.
             Target::Cart(id) => match self.cart_take(id) {

@@ -204,6 +204,11 @@ impl Common {
             self.invulnerable_time -= 1;
         }
     }
+
+    /// Invulnerable for good or for the ticks it has left.
+    pub(crate) fn protected(&self) -> bool {
+        self.invulnerable || self.invulnerable_time > 0
+    }
 }
 
 /// Common entity part of an item or orb compound, read like the game's load: fire ticks, ground
@@ -2569,10 +2574,10 @@ impl Server {
         true
     }
 
-    /// `Invulnerable` item or orb: only damage of the `bypasses_invulnerability` tag, or caused by
-    /// a creative player, gets through.
-    fn invulnerable_to(&self, c: Common, ty: &str, by: Option<Ent>) -> bool {
-        (c.invulnerable || c.invulnerable_time > 0)
+    /// `Invulnerable` item, orb or falling block: only damage of the `bypasses_invulnerability` tag,
+    /// or caused by a creative player, gets through.
+    pub(crate) fn invulnerable_to(&self, c: Common, ty: &str, by: Option<Ent>) -> bool {
+        c.protected()
             && !(by == Some(Ent::Player) && self.game_mode == 1)
             && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability")
     }

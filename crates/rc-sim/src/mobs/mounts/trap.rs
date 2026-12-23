@@ -571,7 +571,7 @@ impl Server {
         let crystals = self.mobs.end.crystals.iter().filter(|c| !c.removed && c.bbox().intersects(area));
         let crystals: Vec<i32> = crystals.map(|c| c.id).collect();
         for id in crystals {
-            self.crystal_hurt(id, "minecraft:lightning_bolt", None, false);
+            self.crystal_hurt(id, "minecraft:lightning_bolt", None);
         }
         let struck = |p: &crate::projectiles::Proj| !p.removed && p.bbox().intersects(area);
         // By id: a bullet that breaks may be heard, and what hears it may change the list.
@@ -586,11 +586,11 @@ impl Server {
         }
         for h in self.proj.hooks.iter_mut().flatten().filter(|h| struck(&h.p)) {
             lightning_fire(&mut h.p.fire);
-            h.p.sync_velocity = true;
+            h.p.sync_velocity |= !h.p.common.protected();
         }
         for e in &mut self.bs.entities.list {
             let falling = matches!(e.kind, crate::blocks::entities::EntKind::Falling(_));
-            if falling && !e.removed && Server::entity_box(e).intersects(area) {
+            if falling && !e.removed && !e.common.protected() && Server::entity_box(e).intersects(area) {
                 e.track.sync_velocity = true;
             }
         }

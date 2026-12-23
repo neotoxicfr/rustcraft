@@ -344,7 +344,7 @@ impl Server {
             c.stuck = k;
         }
         if hurt {
-            self.crystal_hurt(id, "minecraft:cactus", None, false);
+            self.crystal_hurt(id, "minecraft:cactus", None);
         }
     }
 
@@ -470,12 +470,13 @@ impl Server {
     }
 
     /// Damage to a crystal; true if it lands.
-    pub(crate) fn crystal_hurt(&mut self, id: i32, ty: &str, by: Option<Ent>, creative: bool) -> bool {
+    pub(crate) fn crystal_hurt(&mut self, id: i32, ty: &str, by: Option<Ent>) -> bool {
         let Some(i) = self.mobs.end.crystals.iter().position(|c| c.id == id && !c.removed) else { return false };
         let c = &self.mobs.end.crystals[i];
-        // Invulnerable (except creative player or damage that bypasses),
-        // fire-immune.
+        // Invulnerable (except to damage that bypasses it and to whatever a creative player causes:
+        // a blow, a projectile, an explosion), fire-immune.
         let bypass = self.dmg_tag(ty, "minecraft:bypasses_invulnerability");
+        let creative = by == Some(Ent::Player) && self.game_mode == 1;
         if (c.invulnerable || c.invulnerable_time > 0) && !bypass && !creative {
             return false;
         }
@@ -514,13 +515,12 @@ impl Server {
         }
         let pos = c.pos;
         self.mobs.attack_ticker = 0;
-        let creative = self.game_mode == 1;
         // Damage source of the weapon (its type, the mace's smash).
         let weapon = self.player_weapon();
         let smash = weapon.as_ref().is_some_and(|w| w.id == crate::mace::MACE)
             && crate::mace::can_smash(self.life.vit.fall, self.proj_player.fall_flying);
         let ty = self.weapon_damage_type(weapon.as_ref(), smash, "minecraft:player_attack");
-        if self.crystal_hurt(id, &ty, Some(Ent::Player), creative) {
+        if self.crystal_hurt(id, &ty, Some(Ent::Player)) {
             // Non-living target hit: the player forgets their last victim; the weapon's after-hit
             // effects still run (Wind Burst).
             self.set_last_hurt_mob(Some(Ent::Player), None);

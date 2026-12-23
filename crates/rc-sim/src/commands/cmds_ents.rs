@@ -666,7 +666,7 @@ impl Server {
             return true;
         }
         // F15: End crystal.
-        self.crystal_hurt(id, ty, by, by == Some(Ent::Player) && self.game_mode == 1)
+        self.crystal_hurt(id, ty, by)
     }
 
     /// `damage` on the installed player without a mob author: with a player author, refused like a

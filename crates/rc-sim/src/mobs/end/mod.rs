@@ -441,7 +441,7 @@ impl Server {
             .map(|c| c.id)
             .collect();
         for id in ids {
-            self.crystal_hurt(id, ty, by, false);
+            self.crystal_hurt(id, ty, by);
         }
         let bullets: Vec<i32> = self
             .proj

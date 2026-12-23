@@ -1072,9 +1072,133 @@ fn a_crystal_is_protected_for_a_while() {
     let (mut p, dir) = new_world("m06-crystal-protected");
     run(&mut p, "summon end_crystal 8.5 -50 8.5 {invulnerable_time:2}");
     let id = p.s.mobs.end.crystals[0].id;
-    assert!(!p.s.crystal_hurt(id, "minecraft:in_wall", None, false), "hit while protected");
+    assert!(!p.s.crystal_hurt(id, "minecraft:in_wall", None), "hit while protected");
     ticks(&mut p, 2);
-    assert!(p.s.crystal_hurt(id, "minecraft:in_wall", None, false), "still protected");
+    assert!(p.s.crystal_hurt(id, "minecraft:in_wall", None), "still protected");
+    finish(p, dir);
+}
+
+/// A protected End crystal, for a while or for good, gives way to whatever a creative player
+/// causes: an arrow, a trident, the blast of a primed TNT, a guest's too, whatever the mode of the
+/// host. The same in survival, or from nobody, leaves it there.
+#[test]
+fn a_creative_player_breaks_a_protected_crystal_from_afar() {
+    let (mut p, dir) = new_world("m06-crystal-creative");
+    let _link = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [0.5, -60.0, -10.5]);
+    let owner = |uuid: u128| {
+        let Nbt::IntArray(u) = nbtio::uuid_nbt(uuid) else { panic!("UUID") };
+        format!("[I;{},{},{},{}]", u[0], u[1], u[2], u[3])
+    };
+    let (host, guest) = (owner(p.s.uuid), owner(rc_client::offline_uuid("Guest")));
+    let shot = "NoGravity:1b,Motion:[2.0,0.0,0.0]";
+    for protection in ["invulnerable_time:200", "Invulnerable:1b"] {
+        for (what, attack) in [
+            ("arrow", format!("summon arrow 6.5 -49.0 8.5 {{{shot},Owner:OWNER}}")),
+            ("trident", format!("summon trident 6.5 -49.0 8.5 {{{shot},Owner:OWNER}}")),
+            ("TNT", "summon tnt 6.5 -50 8.5 {NoGravity:1b,fuse:1s,owner:OWNER}".to_owned()),
+        ] {
+            // Mode of the host, mode of the guest, author, whether the crystal gives way.
+            for (host_mode, guest_mode, by, breaks) in [
+                (0, 1, &host, false),
+                (1, 0, &host, true),
+                (1, 0, &guest, false),
+                (0, 1, &guest, true),
+                (1, 1, &owner(UUID), false),
+            ] {
+                p.s.game_mode = host_mode;
+                p.s.as_guest(0, |s| s.game_mode = guest_mode);
+                run(&mut p, &format!("summon end_crystal 8.5 -50 8.5 {{{protection}}}"));
+                let health = p.s.life.vit.health;
+                run(&mut p, &attack.replace("OWNER", by));
+                ticks(&mut p, 3);
+                assert_eq!(health, p.s.life.vit.health, "{what}: the player is out of reach of this test");
+                let left = count(&mut p, "@e[type=end_crystal]");
+                assert_eq!(
+                    left,
+                    i32::from(!breaks),
+                    "{what}, {protection}, host in mode {host_mode}, guest in mode {guest_mode}, by {by}"
+                );
+                for ty in ["end_crystal", "arrow", "trident", "tnt", "item"] {
+                    let src = p.s.server_source();
+                    p.s.perform(src, &format!("kill @e[type={ty}]"));
+                }
+                ticks(&mut p, 1);
+            }
+        }
+    }
+    finish(p, dir);
+}
+
+/// A protected projectile or falling block that is hurt does not send its velocity again.
+#[test]
+fn a_protected_projectile_is_not_marked_hurt() {
+    let (mut p, dir) = new_world("m06-protected-velocity");
+    for (own, again) in [("", true), ("invulnerable_time:200,", false), ("Invulnerable:1b,", false)] {
+        run(&mut p, &format!("summon arrow 8.5 -50 8.5 {{{own}NoGravity:1b}}"));
+        run(&mut p, &format!("summon falling_block 8.5 -50 8.5 {{{own}NoGravity:1b,BlockState:\"minecraft:stone\"}}"));
+        let mut arrow = p.s.proj.list.pop().expect("arrow");
+        arrow.sync_velocity = false;
+        p.s.proj_hurt(&mut arrow);
+        assert_eq!(arrow.sync_velocity, again, "arrow {own}");
+        let id = p.s.bs.entities.list[0].id;
+        p.s.bs.entities.list[0].track.sync_velocity = false;
+        p.s.hurt_other(Target::Sim(id), "minecraft:arrow", None, 2.0, ((0.0, 1.0), false));
+        assert_eq!(p.s.bs.entities.list[0].track.sync_velocity, again, "falling block {own}");
+        p.s.bs.entities.list.clear();
+    }
+    finish(p, dir);
+}
+
+/// `/data` on a burning bobber leaves its fire on screen.
+#[test]
+fn a_burning_bobber_changed_by_data_still_burns() {
+    let (mut p, dir) = new_world("m06-burning-bobber");
+    p.s.sent.insert((0, 0));
+    make(&mut p, "fishing_bobber");
+    let id = p.s.proj.hooks.iter().flatten().next().expect("bobber").p.id;
+    ticks(&mut p, 1);
+    p.s.proj.hooks.iter_mut().flatten().for_each(|h| h.p.fire = 200);
+    let one = "@e[type=fishing_bobber,limit=1]";
+    // On fire (bit 0) and glowing (bit 6).
+    assert_eq!(data_sent(&mut p, id, &format!("data merge entity {one} {{Glowing:1b}}")), [(0, Meta::Byte(0x41))]);
+    finish(p, dir);
+}
+
+/// A falling block of air is gone at its first tick, without a block nor an item.
+#[test]
+fn a_falling_block_of_air_vanishes() {
+    let (mut p, dir) = new_world("m06-falling-air");
+    run(&mut p, "summon falling_block 8.5 -60 8.5 {BlockState:{Name:\"minecraft:air\"}}");
+    assert_eq!(count(&mut p, "@e[type=falling_block]"), 1, "not summoned");
+    ticks(&mut p, 1);
+    assert_eq!(count(&mut p, "@e[type=falling_block]"), 0, "still there");
+    ticks(&mut p, 2);
+    assert_eq!(count(&mut p, "@e[type=item]"), 0, "an item");
+    result(&mut p, "execute if block 8 -60 8 minecraft:air");
+    finish(p, dir);
+}
+
+/// A falling wall torch, banner, sign or head has the name of the standing one; a coral fan keeps
+/// that of its wall form.
+#[test]
+fn a_falling_wall_block_has_the_name_of_the_standing_one() {
+    let (mut p, dir) = new_world("m06-wall-names");
+    for (block, name) in [
+        ("white_wall_banner", "white_banner"),
+        ("wall_torch", "torch"),
+        ("oak_wall_hanging_sign", "oak_hanging_sign"),
+        ("creeper_wall_head", "creeper_head"),
+        ("tube_coral_wall_fan", "tube_coral_wall_fan"),
+        ("cobblestone_wall", "cobblestone_wall"),
+    ] {
+        run(&mut p, &format!("summon falling_block 8.5 -50 8.5 {{NoGravity:1b,BlockState:\"minecraft:{block}\"}}"));
+        let id = p.s.bs.entities.list[0].id;
+        let named = rc_text::Component::translate(format!("block.minecraft.{name}"), Vec::new());
+        let falling =
+            rc_text::Component::translate("entity.minecraft.falling_block_type", vec![rc_text::Arg::Component(named)]);
+        assert_eq!(p.s.ent_name(E::Other(id)), falling, "{block}");
+        p.s.bs.entities.list.clear();
+    }
     finish(p, dir);
 }
 

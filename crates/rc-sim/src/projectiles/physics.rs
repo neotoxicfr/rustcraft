@@ -665,13 +665,13 @@ impl Server {
 
     /// Damage a block, a fire or an explosion does to a projectile; true if it is hurt. Only the
     /// shulker bullet is (any damage breaks it). A fireball ignores it; the others only send their
-    /// velocity again.
+    /// velocity again, unless protected (nobody causes this damage, and none of it gets through).
     pub(crate) fn proj_hurt(&mut self, p: &mut Proj) -> bool {
         if p.kind == PKind::ShulkerBullet {
             self.bullet_break(p);
             return true;
         }
-        p.sync_velocity |= !p.kind.hurting() && p.kind != PKind::EyeOfEnder;
+        p.sync_velocity |= !p.common.protected() && !p.kind.hurting() && p.kind != PKind::EyeOfEnder;
         false
     }
 
