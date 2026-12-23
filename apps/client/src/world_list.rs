@@ -1501,7 +1501,7 @@ fn after_backup(after: After, _ok: bool) -> Msg {
 }
 
 /// The optimisation of a world: its screen, or the title screen when its `level.dat` cannot be
-/// brought up to date (damaged, or a version the conversion does not cover), like the game.
+/// brought up to date (damaged, or from before 1.13 without the tables of the game), like the game.
 fn optimize(dir: &Path, erase: bool) -> Msg {
     match crate::edit_world::Optimizing::new(dir, erase) {
         Ok(screen) => Msg::Push(Scr::Optimize(Box::new(screen))),

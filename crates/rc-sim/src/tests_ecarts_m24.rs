@@ -254,7 +254,7 @@ fn an_optimisation_brings_level_dat_up_to_date() {
 }
 
 /// What cannot be brought up to date is refused and left as it was: a world whose files are to be
-/// moved first, one the conversion does not cover, a damaged `level.dat` (its older copy is the
+/// moved first, one whose version cannot be converted, a damaged `level.dat` (its older copy is the
 /// recovery screen's business).
 #[test]
 fn a_world_that_cannot_be_optimised_is_left_alone() {

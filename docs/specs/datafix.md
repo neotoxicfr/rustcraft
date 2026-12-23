@@ -221,6 +221,11 @@ interest and a player waiting for entities (see "Known differences"). Where the 
   player's terrain, then stop its server. Here the chunk is kept and its blocks give the points again.
 - A player who arrives next to entities whose conversion fails waits for them without end in the
   game. Here they enter, without those entities.
+- The owner by name of an animal tamed before 1.8 is the host at once when the name is theirs. The
+  game asks the name cache, then the profile service: it only differs for a host without an account
+  who has the name of a real one and is not in the cache yet.
+- An item gone since, held by an item frame or worn by an armor stand, is not shown but stays in the
+  file; the game loses it at the next save.
 
 ## Proof
 

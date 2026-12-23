@@ -134,7 +134,11 @@ fn differences(at: &str, game: &Nbt, ours: &Nbt, found: &mut Vec<String>) {
 fn older_worlds_become_what_the_game_makes_of_them() {
     let cases = cases();
     assert!(!cases.is_empty());
-    for case in cases {
+    // The worlds from before 1.13 need tables taken out of an installed game.
+    let tables = rc_data::datafix_tables(rc_testdata::VERSION, |_| Ok::<_, std::convert::Infallible>(())).ok();
+    let tables = rc_testdata::need(tables, "tables of the oldest worlds").is_some();
+    let readable = |case: &Case| tables || !["world_-1_flat", "world_512_played", "world_1343_flat"].contains(&&case.name[..]);
+    for case in cases.into_iter().filter(readable) {
         let world = written(&case, "files");
         let progress = Progress::default();
         let lock = upgrade(&world, SessionLock::take(&world).unwrap(), &progress);
