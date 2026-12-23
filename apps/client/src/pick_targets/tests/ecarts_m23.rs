@@ -53,7 +53,8 @@ fn no_boat_from_inside_what_one_can_aim_at() {
 }
 
 /// Eyes inside what cannot be aimed at do not: a marker armor stand, a spectator, an item, the
-/// Ender dragon's large box away from its parts. Fails on the code before: each creature counted.
+/// Ender dragon's large box away from its parts. Fails on the code before for the spectator and the
+/// dragon, creatures counted by their box (a marker's has no size, an item was never counted).
 #[test]
 fn a_boat_from_inside_what_one_cannot_aim_at() {
     let around = [0.5, 65.3, 0.5];
