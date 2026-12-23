@@ -454,10 +454,11 @@ impl Server {
         let mut held_by = None;
         let (vel, on_ground, announced) = match l {
             Loose::Sim(e) => (e.vel, e.on_ground, true),
-            Loose::Proj(Proj { vel, on_ground, track, .. }) | Loose::Hook(Hook { p: Proj { vel, on_ground, track, .. }, .. }) => {
-                held_by = Some(Audience::of(track.observers));
-                (*vel, *on_ground, track.observers.any())
+            Loose::Proj(p) => {
+                held_by = Some(Audience::of(p.track.observers));
+                (p.vel, p.on_ground, p.track.observers.any())
             }
+            Loose::Hook(h) => (h.p.vel, h.p.on_ground, true),
             Loose::Cloud(c) => (c.vel, c.on_ground, c.seen),
             Loose::Fang(f) => ([0.0; 3], false, f.seen),
             Loose::Bolt(_) | Loose::Ominous(_) => ([0.0; 3], false, true),

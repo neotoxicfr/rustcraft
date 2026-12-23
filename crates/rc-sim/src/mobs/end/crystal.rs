@@ -464,6 +464,7 @@ impl Server {
         let (pos, uuid) = (c.pos, c.uuid);
         self.mobs.end.crystals[i].removed = true;
         self.entity_scores_removed(uuid);
+        self.end_snapshot(); // gone for the commands and the clicks that follow, the same tick
         if !self.dmg_tag(ty, "minecraft:is_explosion") {
             let ety = if by.is_some() { "minecraft:player_explosion" } else { "minecraft:explosion" };
             self.game_event_src("minecraft:explode", pos, Some(crate::mobs::recent::vibration::Src::Other), None);
