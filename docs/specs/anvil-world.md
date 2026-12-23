@@ -119,6 +119,11 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
 - Types: **1 gzip, 2 zlib ("deflate", the game's default), 3 none, 4 LZ4 (block format of
   `lz4-java`)**, 127 = custom compression (a modified UTF string follows: the game refuses ⇒
   chunk unreadable). Unknown type ⇒ unreadable.
+- LZ4 stream: blocks of a 21-byte header then the data: 8 bytes `LZ4Block`, a byte (method in the
+  high half: `0x10` stored, `0x20` compressed; class of the block size in the low half,
+  `1 << (10 + class)`), then in little-endian the data length, the length once decompressed, and
+  the xxHash32 (seed `0x9747b28c`, 28 low bits) of the decompressed bytes. An empty block ends the
+  stream; what follows it is not read. Checked against streams made by the game's own library.
 - Bit `0x80` of the type: **external stream** in `c.<cx>.<cz>.mcc` (absolute chunk coordinates,
   in the region's folder); the sector then contains only a stub (`length = 1`,
   type `| 0x80`). The `.mcc` contains the compressed stream alone, with no header.
@@ -449,8 +454,6 @@ closing: same, then closing the regions (padding, § 3.3.6), then releasing the 
 - Scheduled ticks of a chunk modified without a behaviour engine: keeping them as is may
   trigger, once reopened by the official game, a tick on a replaced block (the game generally ignores a tick
   whose block no longer matches). To be confirmed block by block when the engine arrives.
-- LZ4: exact stream format (`lz4-java` "block", with `LZ4Block` headers and xxhash
-  checksum) to be checked on a real file before writing a reader; no test world uses it.
 - `InhabitedTime`: exact increment rule (per tick, if a player is within the simulation radius)
   not reread; no visible effect at milestone 1.
 - Exact list of "point of interest" states: to be extracted from the game's data by

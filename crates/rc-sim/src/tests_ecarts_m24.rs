@@ -1,0 +1,115 @@
+//! Saves and region files: streams of a server set to LZ4, damaged or misplaced chunks told to the
+//! host, `level.dat` and the dimensions of an optimisation, damaged player file, dates of the
+//! other season.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use rc_proto::nbt::Nbt;
+
+use crate::chunk::DATA_VERSION;
+use crate::nbtio;
+use crate::region::{RegionFile, Unreadable, local_index};
+use crate::storage::{self, Optimize};
+
+fn scratch(tag: &str) -> PathBuf {
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-m24-{tag}-{}", std::process::id())));
+    std::fs::create_dir_all(&dir).expect("folder");
+    dir
+}
+
+fn bytes(hex: &str) -> Vec<u8> {
+    let digit = |c: u8| (c as char).to_digit(16).expect("hexadecimal") as u8;
+    hex.as_bytes().as_chunks::<2>().0.iter().map(|[a, b]| digit(*a) << 4 | digit(*b)).collect()
+}
+
+fn compound(fields: &[(&str, Nbt)]) -> Nbt {
+    Nbt::Compound(fields.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())
+}
+
+fn text(s: &str) -> Nbt {
+    Nbt::String(s.to_owned())
+}
+
+/// A region file whose chunks (local index, compression byte, stream, length written instead of the
+/// true one) take one sector each.
+fn raw_region(path: &Path, chunks: &[(usize, u8, &[u8], Option<u32>)]) {
+    let mut file = vec![0u8; 8192];
+    for (k, (index, kind, stream, length)) in chunks.iter().enumerate() {
+        let slot = ((k as u32 + 2) << 8) | 1;
+        file[index * 4..index * 4 + 4].copy_from_slice(&slot.to_be_bytes());
+        let start = file.len();
+        file.extend(length.unwrap_or(stream.len() as u32 + 1).to_be_bytes());
+        file.push(*kind);
+        file.extend(*stream);
+        assert!(file.len() - start <= 4096, "one sector per chunk");
+        file.resize(start + 4096, 0);
+    }
+    std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    std::fs::write(path, file).expect("region file");
+}
+
+// Streams made by the library the game uses (its own compressor, not ours).
+const LZ4_NBT: &str = "4c5a34426c6f636b160c0000000c0000008090560d0a00000300017600000007004c5a34426c6f636b16000000000000000000000000";
+const LZ4_TEXT: &str = "4c5a34426c6f636b261b0000004e000000d534a0096f68656c6c6f200600167f2c2073746f6e650600005073746f6e654c5a34426c6f636b16000000000000000000000000";
+const LZ4_TWO_BLOCKS: &str = "4c5a34426c6f636b201d0000004000000094a561046f68656c6c6f20060016f0022c2073746f6e652073746f6e652073746f4c5a34426c6f636b100e0000000e000000fe110b0a6e652073746f6e652073746f6e654c5a34426c6f636b10000000000000000000000000";
+const LZ4_EMPTY: &str = "4c5a34426c6f636b16000000000000000000000000";
+const TEXT: &str = "hello hello hello hello hello hello hello hello, stone stone stone stone stone";
+
+/// The four shapes of a stream: a block kept as it is, a compressed one with its repeats, several
+/// blocks, nothing.
+#[test]
+fn lz4_streams_of_the_game_are_read() {
+    let read = |hex: &str| crate::lz4_blocks::decompress(&bytes(hex));
+    assert_eq!(read(LZ4_NBT), Ok(vec![10, 0, 0, 3, 0, 1, b'v', 0, 0, 0, 7, 0]));
+    assert_eq!(read(LZ4_TEXT), Ok(TEXT.as_bytes().to_vec()));
+    assert_eq!(read(LZ4_TWO_BLOCKS), Ok(TEXT.as_bytes().to_vec()));
+    assert_eq!(read(LZ4_EMPTY), Ok(Vec::new()));
+    // Only the first of two streams put end to end, like the game.
+    assert_eq!(read(&(LZ4_TEXT.to_owned() + LZ4_NBT)), Ok(TEXT.as_bytes().to_vec()));
+}
+
+/// A damaged stream is an error, never wrong bytes nor a crash: each byte of the stream changed in
+/// turn, and the stream cut at each length.
+#[test]
+fn a_damaged_lz4_stream_is_refused() {
+    let whole = bytes(LZ4_TEXT);
+    for at in 0..whole.len() {
+        let mut damaged = whole.clone();
+        damaged[at] ^= 0x55;
+        // The high bits of the checksum's last byte and the size class do not count.
+        if let Ok(got) = crate::lz4_blocks::decompress(&damaged) {
+            assert_eq!(got, TEXT.as_bytes(), "byte {at} changed");
+        }
+        let cut = crate::lz4_blocks::decompress(&whole[..at]);
+        assert!(cut.is_err() || cut == Ok(TEXT.as_bytes().to_vec()), "cut at {at}: {cut:?}");
+    }
+    let mut wrong_sum = whole.clone();
+    wrong_sum[17] ^= 1;
+    assert_eq!(crate::lz4_blocks::decompress(&wrong_sum), Err("corrupted LZ4 stream"));
+    assert_eq!(crate::lz4_blocks::decompress(&[]), Err("LZ4 stream ended prematurely"));
+}
+
+/// A world of a server set to `region-file-compression=lz4` opens: compression 4 read from the
+/// region file by the opening of the world and by the optimisation, a wrong sum still refused.
+#[test]
+fn chunks_compressed_with_lz4_are_read() {
+    let dir = scratch("lz4");
+    let good = bytes(LZ4_NBT);
+    let mut wrong = good.clone();
+    wrong[17] ^= 1;
+    let path = dir.join("region").join("r.0.0.mca");
+    raw_region(&path, &[(0, 4, &good, None), (1, 4, &wrong, None)]);
+    let want = compound(&[("v", Nbt::Int(7))]);
+    let mut r = RegionFile::open(&path, false).expect("region");
+    for plan in [crate::region::ReadPlan::OLD, crate::region::ReadPlan::from_switches()] {
+        r.read_plan = plan;
+        let root = r.read(0, 0, 0).expect("read").expect("there");
+        assert_eq!(nbtio::parse_root(&root).expect("compound"), want);
+        assert!(matches!(r.read(1, 1, 0), Err(Unreadable::Inflate(_))));
+    }
+    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let mut dim = crate::world::Dimension::new(&dir, crate::dims::OVERWORLD, crate::dimension_height(&data, crate::dims::OVERWORLD));
+    dim.dir = dir.clone();
+    assert_eq!(dim.load_raw("region", &[(0, 0)]), [((0, 0), Some(want))]);
+}

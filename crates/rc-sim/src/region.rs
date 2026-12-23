@@ -1000,6 +1000,7 @@ pub fn decompress(kind: u8, stream: &[u8]) -> Result<Vec<u8>, Unreadable> {
         1 => flate2::read::GzDecoder::new(stream).read_to_end(&mut out),
         2 => flate2::read::ZlibDecoder::new(stream).read_to_end(&mut out),
         3 => return Ok(stream.to_vec()),
+        4 => return crate::lz4_blocks::decompress(stream).map_err(|e| Unreadable::Inflate(e.into())),
         k => return Err(Unreadable::Compression(k)),
     };
     r.map(|_| out).map_err(|e| Unreadable::Inflate(e.to_string()))
