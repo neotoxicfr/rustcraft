@@ -135,7 +135,9 @@ impl App {
         match self.packs.screen_outside_world(self.menus.is_open()) {
             // Debug options (F3+F6): alone over the panorama, drawn below.
             _ if debug_options => {}
-            crate::reload::ScreenOutsideWorld::Menus => self.menus.draw(&mut r.gui, &q, &self.options, mouse, time),
+            crate::reload::ScreenOutsideWorld::Menus => {
+                self.menus.draw(&mut r.gui, &q, &self.options, mouse, time, &mut |_, _, _, _| {});
+            }
             crate::reload::ScreenOutsideWorld::Front if dialog_open => {}
             crate::reload::ScreenOutsideWorld::Front => self.front.draw(&mut r.gui, &q, &self.options, mouse, time),
             // Packs screen: drawn with the overlays (`Packs::draw`). Hidden: under the loading screen.
@@ -419,7 +421,7 @@ impl App {
             // Wait of n ticks before the next step.
             ["wait", n] => self.front.test_next = self.menutest.1 + n.trim().parse::<u32>().unwrap_or(0),
             ["pause"] => {
-                self.open_pause(false);
+                self.open_pause();
             }
             [x, y] if x != "k" && x != "t" => {
                 let m = (f(x), f(y));
@@ -894,6 +896,7 @@ impl App {
     /// be joined without restarting the client.
     fn leave_world(&mut self) {
         self.session.link.disconnect();
+        self.front.unseen_loading = None;
         self.profiling_cancel();
         // Singleplayer: the integrated server saves and releases the lock; "Saving world…"
         // shown over the screens outside a world until the end.

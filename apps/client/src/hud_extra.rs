@@ -195,7 +195,7 @@ impl HudExtra {
     }
 
     /// Effects at the top right (`hud.md` § 5.4), in the hotbar's stratum.
-    pub fn draw_effects(&mut self, gui: &mut Gui) {
+    pub fn draw_effects(&mut self, gui: &mut Gui, demo: bool) {
         let (mut list, mut path) = (std::mem::take(&mut self.effect_order), std::mem::take(&mut self.effect_sprite));
         let effects = &self.effects;
         list.clear();
@@ -207,14 +207,15 @@ impl HudExtra {
             effect_order(b, a, color(b), color(a))
         });
         let (mut good, mut bad) = (0, 0);
+        let (good_y, bad_y) = effect_rows(demo);
         for e in list.iter().map(|&i| &effects[i]) {
             let beneficial = usize::try_from(e.id).ok().and_then(|i| BENEFICIAL.get(i)).copied().unwrap_or(false);
             let (n, y) = if beneficial {
                 good += 1;
-                (good, 1.0)
+                (good, good_y)
             } else {
                 bad += 1;
-                (bad, 27.0)
+                (bad, bad_y)
             };
             let x = gui.width.floor() - 25.0 * n as f32;
             let ambient = e.flags & 1 != 0;
@@ -329,6 +330,31 @@ impl HudExtra {
         }
         gui.pose = pose;
     }
+}
+
+/// Tops of the two rows of effect icons, beneficial then harmful: lower in demo mode, whose
+/// remaining time takes the top line.
+pub(crate) fn effect_rows(demo: bool) -> (f32, f32) {
+    if demo { (16.0, 42.0) } else { (1.0, 27.0) }
+}
+
+/// Time left in the demo at `game_time`, in the server's ticks per second.
+pub(crate) fn demo_text(game_time: i64, tick_rate: f32) -> rc_text::Component {
+    let left = rc_sim::demo::TOTAL_PLAY_TICKS - game_time;
+    if left <= 0 {
+        return rc_text::Component::translate("demo.demoExpired", Vec::new());
+    }
+    let left = crate::tooltips::tick_duration(left as i32, tick_rate);
+    rc_text::Component::translate("demo.remainingTime", vec![rc_text::Arg::Text(left)])
+}
+
+/// Remaining time of the demo, in the top right corner.
+pub fn draw_demo(gui: &mut Gui, queue: &wgpu::Queue, game_time: i64, tick_rate: f32, background: u32) {
+    gui.next_layer();
+    let text = rc_text::styled_chars(&rc_text::flatten(&demo_text(game_time, tick_rate), &gui.lang));
+    let width = rc_text::width(gui, &text);
+    let x = gui.width.floor() - (width + 10) as f32;
+    crate::hud::text_with_backdrop(gui, queue, &text, x, 5.0, width, 0xffff_ffff, background);
 }
 
 /// Natural order of two effects (`hud-advanced.md` § 2.4): if either duration ≤ 32147 and

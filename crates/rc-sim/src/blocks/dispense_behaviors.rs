@@ -471,21 +471,11 @@ impl Server {
 
     /// `n` points of wear without a holder: durability drawn on the world random;
     /// worn down to the end, the item disappears.
-    fn hurt_dispensed(&mut self, mut s: Stack, n: i32) -> Option<Stack> {
-        if !self.life.items.damageable(&s) {
-            return Some(s);
+    fn hurt_dispensed(&mut self, s: Stack, n: i32) -> Option<Stack> {
+        match self.wear_stack(&s, n) {
+            Some((left, _)) => left,
+            None => Some(s),
         }
-        let n = self.unbreaking_kept(&s, n, false);
-        if n <= 0 {
-            return Some(s);
-        }
-        let items = &self.life.items;
-        let (max, dmg) = (items.max_damage(&s), items.damage(&s).saturating_add(n));
-        if dmg >= max {
-            return shrink(s);
-        }
-        crate::items::set_component(&mut s, "minecraft:damage", Nbt::Int(dmg));
-        Some(s)
     }
 
     /// Shulker box placed in front: facing `f` if the

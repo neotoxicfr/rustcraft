@@ -642,6 +642,20 @@ pub(crate) fn fill_glow_colors(
     }
 }
 
+/// Outline key of a spectator held: every player gets the outline of a glowing entity (colour of its
+/// team, otherwise white), added to `out`; the mannequins do not.
+pub(crate) fn add_player_outlines(
+    out: &mut hashbrown::HashMap<u128, u32>,
+    ents: &entities::Entities,
+    players: &players::PlayerList,
+    scores: &scoreboard::Scoreboard,
+) {
+    for e in ents.map.values().chain(ents.me.as_ref()).filter(|e| e.kind == "player") {
+        let rgb = team_holder(e, ents, players, scores).and_then(|h| scores.team_rgb(&h)).unwrap_or(0xff_ffff);
+        out.insert(e.uuid, rgb);
+    }
+}
+
 /// Entities carrying an item and in a coloured team: identity → colour of the team, written into
 /// `out`.
 pub(crate) fn fill_team_colors(

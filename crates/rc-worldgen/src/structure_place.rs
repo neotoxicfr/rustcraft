@@ -10,7 +10,7 @@ use rc_proto::nbt::Nbt;
 use crate::decor::Ctx;
 use crate::decor_blocks::{Blocks, State};
 use crate::decor_data::DecorData;
-use crate::decor_pred::{IntP, Rule};
+use crate::decor_pred::{Blockset, IntP, Rule, chance, get_f32, opt_f32, opt_i32, optional};
 use crate::decor_region::{BeData, Hm, Region};
 use crate::decor_rng::DecoRng;
 use crate::jigsaw::{Element, JigsawPiece, Projection};
@@ -20,6 +20,7 @@ use crate::structure_coded::CodedPiece;
 use crate::structure_procs::ProcTables;
 use crate::template::{BBox, Mirror, Rot, Template, transform};
 use crate::terrain::TerrainGenerator;
+use crate::Error;
 
 // ---------------------------------------------------------------- Processors
 
@@ -45,7 +46,7 @@ pub struct PRule {
     loc: Rule,
     pub(crate) pos: PosPred,
     output: State,
-    modifier: BeMod,
+    pub(crate) modifier: BeMod,
 }
 
 impl PRule {
@@ -59,11 +60,11 @@ impl PRule {
 pub enum Proc {
     Nop,
     Ignore(Vec<u16>),
-    Rot { integrity: f32, rottable: Option<u16> },
+    Rot { integrity: f32, rottable: Option<Blockset> },
     Rules(Vec<PRule>),
     Gravity { hm: Hm, offset: i32 },
     JigsawReplace,
-    Protected(Option<u16>),
+    Protected(Blockset),
     Capped { delegate: Box<Proc>, limit: IntP },
     Age { mossiness: f32 },
     Blackstone,
@@ -75,95 +76,111 @@ pub(crate) fn json_to_nbt(j: &Json) -> Nbt {
         Json::Null => Nbt::Compound(Vec::new()),
         Json::Bool(b) => Nbt::Byte(i8::from(*b)),
         Json::Num(s) => s.parse::<i32>().map(Nbt::Int).unwrap_or_else(|_| Nbt::Double(s.parse().unwrap_or(0.0))),
+        Json::Tag(n) => (**n).clone(),
         Json::Str(s) => Nbt::String(s.clone()),
         Json::Arr(a) => Nbt::List(a.iter().map(json_to_nbt).collect()),
         Json::Obj(m) => Nbt::Compound(m.iter().map(|(k, v)| (k.to_owned(), json_to_nbt(v))).collect()),
     }
 }
 
+/// Position condition of a rule. One that does not read (unknown kind, wrong field) is replaced by
+/// "always", like by the game. `None`: an empty range of distances, on which the game fails the
+/// whole definition (that of a condition that leaves both ends at 0, too).
+fn position_predicate(j: Option<&Json>) -> Option<PosPred> {
+    let read = |j: &Json| {
+        let kind = j.get("predicate_type")?.as_str()?;
+        let axis = match kind.strip_prefix("minecraft:").unwrap_or(kind) {
+            // Plain linear test: Manhattan distance over the three axes (axis 3).
+            "linear_pos" => 3,
+            "axis_aligned_linear_pos" => {
+                optional(j, "axis", 1, |a| ["x", "y", "z"].iter().position(|n| a.as_str() == Some(n))).ok()?
+            }
+            _ => return None,
+        };
+        Some(PosPred::Linear(
+            opt_f32(j, "min_chance", 0.0).ok()?,
+            opt_f32(j, "max_chance", 0.0).ok()?,
+            opt_i32(j, "min_dist", 0).ok()?,
+            opt_i32(j, "max_dist", 0).ok()?,
+            axis,
+        ))
+    };
+    match j.and_then(read) {
+        Some(PosPred::Linear(_, _, min, max, _)) if min >= max => None,
+        read => Some(read.unwrap_or(PosPred::Always)),
+    }
+}
+
+/// Block entity change of a rule. `None`: it does not read, the game then leaves the data alone.
+fn block_entity_modifier(j: &Json) -> Option<BeMod> {
+    let kind = j.get("type")?.as_str()?;
+    Some(match kind.strip_prefix("minecraft:").unwrap_or(kind) {
+        "clear" => BeMod::Clear,
+        "append_static" => BeMod::Static(json_to_nbt(j.get("data").filter(|d| matches!(d, Json::Obj(_)))?)),
+        "append_loot" => BeMod::Loot(crate::data::full_id(j.get("loot_table")?.as_str()?)),
+        _ => return None,
+    })
+}
+
+/// `None`: a kind the game does not have, or one of its fields missing or wrong.
 fn parse_proc(j: &Json, b: &Blocks) -> Option<Proc> {
     let t = j.get("processor_type")?.as_str()?;
     Some(match t.strip_prefix("minecraft:").unwrap_or(t) {
         "nop" => Proc::Nop,
         "block_ignore" => Proc::Ignore(
-            j.get("blocks")?.as_array()?.iter().filter_map(|s| b.parse_state(s).ok().map(|st| b.block(st))).collect(),
+            j.get("blocks")?
+                .as_array()?
+                .iter()
+                .map(|s| b.parse_state(s).ok().map(|st| b.block(st)))
+                .collect::<Option<_>>()?,
         ),
         "block_rot" => Proc::Rot {
-            integrity: j.get("integrity").and_then(Json::as_f32).unwrap_or(1.0),
-            rottable: j
-                .get("rottable_blocks")
-                .and_then(Json::as_str)
-                .and_then(|t| b.tag(t.strip_prefix('#').unwrap_or(t))),
+            integrity: chance(j, "integrity").ok()?,
+            rottable: j.get("rottable_blocks").map(|set| Blockset::parse(set, b)).transpose().ok()?,
         },
         "rule" => Proc::Rules(
             j.get("rules")?
                 .as_array()?
                 .iter()
-                .filter_map(|r| {
-                    let kind = r
-                        .get("position_predicate")
-                        .and_then(|p| p.get("predicate_type"))
-                        .and_then(Json::as_str)
-                        .map(|k| k.strip_prefix("minecraft:").unwrap_or(k));
-                    let pos = match r.get("position_predicate") {
-                        Some(p) if matches!(kind, Some("axis_aligned_linear_pos" | "linear_pos")) => {
-                            // Plain linear test: Manhattan distance over the three axes (axis 3).
-                            let axis = match p.get("axis").and_then(Json::as_str).unwrap_or("y") {
-                                _ if kind == Some("linear_pos") => 3,
-                                "x" => 0,
-                                "z" => 2,
-                                _ => 1,
-                            };
-                            PosPred::Linear(
-                                p.get("min_chance").and_then(Json::as_f32).unwrap_or(0.0),
-                                p.get("max_chance").and_then(Json::as_f32).unwrap_or(0.0),
-                                p.get("min_dist").and_then(Json::as_i32).unwrap_or(0),
-                                p.get("max_dist").and_then(Json::as_i32).unwrap_or(0),
-                                axis,
-                            )
-                        }
-                        _ => PosPred::Always,
-                    };
-                    let modifier = match r.get("block_entity_modifier") {
-                        Some(m) => match m.get("type").and_then(Json::as_str).unwrap_or("") {
-                            "minecraft:clear" => BeMod::Clear,
-                            "minecraft:append_static" => {
-                                BeMod::Static(json_to_nbt(m.get("data").unwrap_or(&Json::Null)))
-                            }
-                            "minecraft:append_loot" => {
-                                BeMod::Loot(m.get("loot_table").and_then(Json::as_str).unwrap_or("").to_owned())
-                            }
-                            _ => BeMod::Pass,
-                        },
-                        None => BeMod::Pass,
-                    };
+                .map(|r| {
                     Some(PRule {
                         input: Rule::parse(r.get("input_predicate")?, b).ok()?,
                         loc: Rule::parse(r.get("location_predicate")?, b).ok()?,
-                        pos,
+                        pos: position_predicate(r.get("position_predicate"))?,
                         output: b.parse_state(r.get("output_state")?).ok()?,
-                        modifier,
+                        modifier: r.get("block_entity_modifier").and_then(block_entity_modifier).unwrap_or(BeMod::Pass),
                     })
                 })
-                .collect(),
+                .collect::<Option<_>>()?,
         ),
         "gravity" => Proc::Gravity {
-            hm: j.get("heightmap").and_then(Json::as_str).and_then(Hm::from_name).unwrap_or(Hm::WorldSurfaceWg),
-            offset: j.get("offset").and_then(Json::as_i32).unwrap_or(0),
+            hm: j.get("heightmap").map_or(Some(Hm::WorldSurfaceWg), |h| Hm::from_name(h.as_str()?))?,
+            offset: opt_i32(j, "offset", 0).ok()?,
         },
         "jigsaw_replacement" => Proc::JigsawReplace,
-        "protected_blocks" => {
-            Proc::Protected(j.get("value").and_then(Json::as_str).and_then(|t| b.tag(t.strip_prefix('#').unwrap_or(t))))
-        }
+        "protected_blocks" => Proc::Protected(Blockset::parse(j.get("value")?, b).ok()?),
         "capped" => Proc::Capped {
             delegate: Box::new(parse_proc(j.get("delegate")?, b)?),
-            limit: IntP::parse(j.get("limit")?).ok()?,
+            limit: IntP::field(j, "limit", 1, i32::MAX).ok()?,
         },
-        "block_age" => Proc::Age { mossiness: j.get("mossiness").and_then(Json::as_f32).unwrap_or(0.0) },
+        "block_age" => Proc::Age { mossiness: get_f32(j, "mossiness").ok()? },
         "blackstone_replace" => Proc::Blackstone,
         "lava_submerged_block" => Proc::LavaSubmerged,
-        _ => Proc::Nop,
+        _ => return None,
     })
+}
+
+/// Processor list of a definition: the id of a known one, or the processors themselves, each of a
+/// known kind with what it needs.
+pub(crate) fn processor_list(j: &Json, d: &DecorData, b: &Blocks) -> Result<Json, Error> {
+    let bad = || Error::Format("processor list".to_owned());
+    let list = match j {
+        Json::Str(id) if d.raw("processor_list", &crate::data::full_id(id)).is_some() => return Ok(j.clone()),
+        Json::Str(id) => return Err(Error::Missing(format!("processor list {id}"))),
+        Json::Arr(a) => a.as_slice(),
+        o => o.get("processors").and_then(Json::as_array).ok_or_else(bad)?,
+    };
+    if list.iter().all(|p| parse_proc(p, b).is_some()) { Ok(j.clone()) } else { Err(bad()) }
 }
 
 /// Processor lists (`worldgen/processor_list`), analysed on demand.
@@ -306,7 +323,7 @@ fn process_one(
         Proc::Nop => Some(cur),
         Proc::Ignore(list) => (!list.contains(&b.block(cur.state))).then_some(cur),
         Proc::Rot { integrity, rottable } => {
-            let concerned = rottable.is_none_or(|t| b.in_tag(cur.state, t));
+            let concerned = rottable.as_ref().is_none_or(|set| set.contains(b.block(cur.state)));
             if concerned {
                 let mut local;
                 let rng: &mut DecoRng = match shared {
@@ -398,10 +415,7 @@ fn process_one(
             }
             Some(BInfo { pos: cur.pos, state: st, nbt: None })
         }
-        Proc::Protected(tag) => {
-            let w = r.get_p(cur.pos);
-            if tag.is_some_and(|t| b.in_tag(w, t)) { None } else { Some(cur) }
-        }
+        Proc::Protected(set) => (!set.contains(b.block(r.get_p(cur.pos)))).then_some(cur),
         Proc::Capped { .. } => Some(cur),
         Proc::Age { mossiness } => {
             let mut local;

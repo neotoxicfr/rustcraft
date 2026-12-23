@@ -309,9 +309,11 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// item written as a number again 0xa1af_8455_fc60_9c95 comes back (measured).
 /// ECART-M11: player boxes in single precision, like the game's; with the former double sizes
 /// 0xb010_e274_4262_70a5 comes back, the value of the code before (measured).
+/// ECART-M12: the player's velocity on the server is simulated at each tick; with the former damping
+/// and sending alone put back 0x9da6_54c1_1343_e3bb comes back (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x9da6_54c1_1343_e3bb);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x0b07_f227_166a_731b);
 }
 
 // ---------- Dimension change during a projectile's tick ----------

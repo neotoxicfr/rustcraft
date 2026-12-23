@@ -93,7 +93,7 @@ fn key_text(k: &str) -> String {
 }
 
 /// A value as the game prints its tag (numbers by the suffix of their type, compound sorted by key).
-fn tag_text(v: &Value) -> String {
+pub(crate) fn tag_text(v: &Value) -> String {
     match v {
         Value::Str(s) => quoted_tag_text(s),
         Value::Bool(b) => format!("{}b", u8::from(*b)),

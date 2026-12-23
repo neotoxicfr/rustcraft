@@ -1155,7 +1155,7 @@ impl Server {
             hashed_seed: crate::server::sha256_seed(self.seed()),
             game_mode: self.game_mode,
             previous_game_mode: self.pdata.previous_game_mode,
-            debug: false,
+            debug: self.debug_world,
             flat: self.spawn_info_flat(),
             last_death: self.last_death_pos(),
             portal_cooldown: self.dims.player.cooldown,

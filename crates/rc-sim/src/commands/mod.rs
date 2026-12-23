@@ -244,8 +244,10 @@ pub struct Marker {
 pub struct Border {
     pub center: [f64; 2],
     pub size: f64,
-    pub damage: f32,
-    pub buffer: f32,
+    /// Damage per block outside and safe zone, doubles like the game's: a real typed in a command
+    /// has single precision, so 0.2 typed is not the 0.2 of a new world.
+    pub damage: f64,
+    pub buffer: f64,
     pub warn_time: i32,
     pub warn_blocks: i32,
     /// Transition in progress: start size, end size, duration, ticks remaining.
@@ -294,8 +296,8 @@ impl Border {
             lerp: (lerp_time > 0).then(|| (size, f("lerp_target", size), lerp_time, lerp_time)),
             center: [f("center_x", 0.0), f("center_z", 0.0)],
             size,
-            damage: f("damage_per_block", 0.2) as f32,
-            buffer: f("safe_zone", 5.0) as f32,
+            damage: f("damage_per_block", 0.2),
+            buffer: f("safe_zone", 5.0),
             warn_time: f("warning_time", 300.0) as i32,
             warn_blocks: f("warning_blocks", 5.0) as i32,
         }
@@ -353,8 +355,8 @@ impl Border {
             ("size".into(), Nbt::Double(self.size)),
             ("lerp_target".into(), Nbt::Double(self.lerp.map_or(self.size, |l| l.1))),
             ("lerp_time".into(), Nbt::Long(self.lerp.map_or(0, |l| l.3))),
-            ("damage_per_block".into(), Nbt::Double(f64::from(self.damage))),
-            ("safe_zone".into(), Nbt::Double(f64::from(self.buffer))),
+            ("damage_per_block".into(), Nbt::Double(self.damage)),
+            ("safe_zone".into(), Nbt::Double(self.buffer)),
             ("warning_time".into(), Nbt::Int(self.warn_time)),
             ("warning_blocks".into(), Nbt::Int(self.warn_blocks)),
         ])
@@ -462,7 +464,7 @@ pub(crate) fn registry_tags(data: &rc_data::VersionData, regs: &crate::registrie
 /// with that registry's name. These four are world generation data, frozen when the world opens.
 const IDS_FROZEN_AT_OPENING: [(&str, &str); 4] = [
     ("worldgen/structure", "minecraft:worldgen/structure"),
-    ("worldgen/configured_feature", "minecraft:worldgen/configured_feature"),
+    ("worldgen/feature", "minecraft:worldgen/feature"),
     ("worldgen/template_pool", "minecraft:worldgen/template_pool"),
     ("worldgen/structure_set", "minecraft:worldgen/structure_set"),
 ];
@@ -554,6 +556,7 @@ impl Cmds {
             d.set_tags_from(tags_reg, map);
         }
         d.particle_check = Some(cmds_basic::check_particle);
+        d.feature_check = Some(cmds_s9d::feature_check(data));
         d.dimensions = crate::server::DIMENSIONS.iter().map(|s| (*s).to_owned()).collect();
         d.summonable = data
             .registry("minecraft:entity_type")

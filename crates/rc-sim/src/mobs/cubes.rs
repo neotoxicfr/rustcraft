@@ -1057,6 +1057,14 @@ impl Server {
         }
     }
 
+    /// The same on mannequin `id`.
+    pub(crate) fn sulfur_contact_mannequin(&mut self, m: &mut Mob, id: i32) {
+        for (ty, amount, attr) in m.cube.contacts.clone() {
+            let a = crate::ench_fx::sample(&amount, &mut m.rng);
+            self.mannequin_hurt(id, &ty, a, attr.then_some(Ent::Mob(m.id)), Some(m.pos()));
+        }
+    }
+
     // ----- Sulfur cube damage and knockback -----
 
     /// The server-side damage computation of the sulfur cube: priming, immunity with an absorbed block (knockback only).

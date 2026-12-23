@@ -106,10 +106,12 @@ impl ApplicationHandler for App {
                     && self.death.is_none()
                     && self.chat.input.is_none()
                     && self.creative_event(e) => {}
-            // End screen, spectator menu (`win_screen.rs`, `spectator.rs`).
-            ref e if self.win_key(e) || self.spectator_event(e) => {}
-            // Death screen: neither game keyboard nor Esc.
-            WindowEvent::KeyboardInput { event, .. } if self.death.is_some() => self.death_key(&event),
+            // End screen (`win_screen.rs`).
+            ref e if self.win_key(e) => {}
+            // Death screen: neither game keyboard nor Esc (the demo welcome may have opened over it).
+            WindowEvent::KeyboardInput { event, .. } if self.death.is_some() && !self.menus.is_open() => {
+                self.death_key(&event);
+            }
             // Menus (pause, options): all the input goes to them.
             WindowEvent::KeyboardInput { event, .. } if self.menus.is_open() => {
                 if event.state != ElementState::Pressed {
