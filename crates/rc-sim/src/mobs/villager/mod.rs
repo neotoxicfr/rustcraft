@@ -1229,8 +1229,7 @@ impl Server {
 
     pub(crate) fn villager_destroy_block(&mut self, m: &Mob, p: [i32; 3]) {
         // Loot with an empty tool, nothing from the player.
-        let by = crate::mobs::recent::vibration::Src::Living(crate::mobs::mob::Ent::Mob(m.id));
-        self.destroy_block_by(p, true, 512, Some(by));
+        self.mob_destroy_block(p, true, m);
     }
 
     pub(crate) fn plant_seed(&mut self, m: &mut Mob, p: [i32; 3]) {

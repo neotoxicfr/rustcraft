@@ -445,6 +445,13 @@ impl Server {
         }
     }
 
+    /// Identifier of the variant, or of the sound variant, of a mob whose species registers them.
+    pub(crate) fn registered_variant_name(&self, m: &Mob, sound: bool) -> Option<&str> {
+        let (reg, _, sound_reg) = variant_regs(m.kind)?;
+        let (registry, i) = if sound { (sound_reg, m.sound_variant) } else { (reg, m.variant) };
+        self.regs.entries(registry).get(usize::try_from(i).ok()?).map(String::as_str)
+    }
+
     /// Re-reading of the NBT of an already built mob (complete):
     /// `Mob::load` then the variants, which need the registries, and the wither's bar name, which
     /// needs the teams. Single re-read point

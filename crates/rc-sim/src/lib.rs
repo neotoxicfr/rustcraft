@@ -103,6 +103,7 @@ mod respawn;
 // Effects, potions, enchanting, stations, loot chests (S7).
 pub mod brewing;
 pub mod effects;
+mod env_attr;
 pub mod enchanting;
 pub mod lootchest;
 mod lootfn;
@@ -361,6 +362,8 @@ mod tests_g4f08; // G4-F08: shulker push, TNT, sulfur cube, creaking, warden, sm
 mod tests_g3f08; // G3-F08: compute, posteffect, fetchprofile, attribute reset, loot targets
 #[cfg(test)]
 mod tests_ecarts_m18; // shulker box lids, End crystals and armor stands pushed
+#[cfg(test)]
+mod tests_ecarts_m22; // loot of blocks nobody breaks, looting, names, what predicates read, attributes
 #[cfg(test)]
 mod tests_l10ent; // L10-ENT: pistons and shulkers on stands, mannequins, minecarts; item fields; raids per dimension
 #[cfg(test)]
