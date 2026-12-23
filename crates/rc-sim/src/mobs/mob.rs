@@ -1205,6 +1205,25 @@ impl Mob {
         });
     }
 
+    /// Its compound gave it a size of its own, for which the game measures it anew while reading,
+    /// the `scale` attribute included: it does not grow during its first tick.
+    pub(super) fn sized_when_read(&self) -> bool {
+        self.is_baby()
+            || self.mount.camel_sitting_pose
+            || match self.kind {
+                Kind::Phantom => self.x.size != 0,
+                Kind::Pufferfish => self.sea.puff != 0,
+                Kind::Salmon => super::sealife::dim_scale(self) != 1.0,
+                _ => false,
+            }
+    }
+
+    /// It enters another world, where the game makes it again from its compound: its first tick
+    /// there is one more first tick (`mob_refit`).
+    pub(crate) fn made_again(&mut self) {
+        (self.body_fx.dims, self.scale) = (None, 1.0);
+    }
+
     /// Scale of the dimensions (phantom: 1 + 0.15 × size; F09: puffing up, salmon size).
     fn dim_scale(&self) -> f32 {
         if self.kind == Kind::Phantom {

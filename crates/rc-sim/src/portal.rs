@@ -1782,6 +1782,7 @@ impl Server {
                 self.mobs.list.put(i, m);
             } else {
                 self.mobs.remove_slot(i);
+                m.made_again();
                 let dim = t.dim.clone();
                 self.in_world(&dim, move |s| s.mobs.push(m));
                 self.place_transition_ticket(&t);

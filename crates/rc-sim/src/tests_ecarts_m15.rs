@@ -668,3 +668,74 @@ fn a_lid_moves_a_snowball_and_a_bobber_but_no_bullet() {
     close(p.s.proj.hooks[0].as_ref().expect("bobber").p.pos[1], -58.65, "bobber");
     finish(p, dir);
 }
+
+/// A mob that comes with a scale is measured without it while its compound is read: it grows at the
+/// end of its first tick, moved out of the wall it was put against, whether summoned, read back
+/// from the disk or arrived from another world. One the game measures again while reading (a baby, a
+/// large phantom, salmon or puffed pufferfish) is already that big: it stays in the wall. Before:
+/// all of them stayed in it.
+#[test]
+fn a_mob_that_comes_with_a_scale_is_moved_out_of_the_wall() {
+    const ALONE: &str = "NoAI:1b,NoGravity:1b,PersistenceRequired:1b";
+    let (mut p, dir) = open("m15-scale-at-first");
+    cmd(&mut p, "fill 6 -60 -8 8 -50 8 minecraft:stone");
+    // Newest mob, and where its grown half width puts it against the wall.
+    let newest = |p: &Probe| p.s.mobs.list.iter().max_by_key(|m| m.id).expect("a mob").clone();
+    for (name, own, scale, moved) in [
+        ("zombie", "", 2.0, true),
+        ("zombie", "", 3.0, false), // more than 4 blocks high: the game looks for no place
+        ("zombie", "", 1.0, false),
+        ("zombie", "IsBaby:1b", 2.0, false),
+        ("cow", "Age:-1000", 3.0, false),
+        ("cow", "", 2.0, true),
+        ("phantom", "size:0", 3.0, true),
+        ("phantom", "size:2", 2.0, false),
+        ("salmon", "type:\"large\"", 3.0, false),
+        ("salmon", "type:\"medium\"", 3.0, true),
+        ("pufferfish", "PuffState:0", 3.0, true),
+        ("pufferfish", "PuffState:1", 3.0, false),
+    ] {
+        let what = format!("{name} {own} scale {scale}");
+        let comma = if own.is_empty() { "" } else { "," };
+        cmd(
+            &mut p,
+            &format!(
+                "summon minecraft:{name} 5.5 -60 0.5 \
+                 {{{ALONE},{own}{comma}attributes:[{{id:\"minecraft:scale\",base:{scale}d}}]}}"
+            ),
+        );
+        assert_eq!(newest(&p).scale, 1.0, "{what}: measured before its first tick");
+        game_ticks(&mut p, 1);
+        let m = newest(&p);
+        assert_eq!(m.scale, scale, "{what}");
+        let edge = if moved { 6.0 - f64::from(m.width()) / 2.0 } else { 5.5 };
+        close(m.pos()[0], edge, &what);
+        close(m.pos()[1], -60.0, &what);
+        p.s.mobs.get_mut(m.id).expect("mob").removed = true;
+        game_ticks(&mut p, 1);
+    }
+
+    cmd(
+        &mut p,
+        &format!("summon minecraft:zombie 5.5 -60 0.5 {{{ALONE},attributes:[{{id:\"minecraft:scale\",base:2.0d}}]}}"),
+    );
+    p.s.save(true);
+    let data = p.s.data.clone();
+    drop(p);
+    let mut p = reopen(&dir, data);
+    close(the(&p, Kind::Zombie).pos()[0], 5.5, "read back");
+    game_ticks(&mut p, 1);
+    close(the(&p, Kind::Zombie).pos()[0], 5.4, "after its first tick back");
+    // Grown for good: put in the wall it stays there, until another world makes it again.
+    for (again, x) in [(false, 5.5), (true, 5.4)] {
+        with_mob(&mut p, Kind::Zombie, |_, m| {
+            m.set_pos([5.5, -60.0, 0.5]);
+            if again {
+                m.made_again();
+            }
+        });
+        game_ticks(&mut p, 1);
+        close(the(&p, Kind::Zombie).pos()[0], x, "put back in the wall");
+    }
+    finish(p, dir);
+}

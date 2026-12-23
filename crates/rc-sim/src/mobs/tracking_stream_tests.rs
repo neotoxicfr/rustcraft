@@ -492,8 +492,10 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // the item in use (number, hand, vibrations) beside the boxed swing of the arm and the boxed
         // profile of the feeder; each set alone fitted in the padding. ECART-M04: -16, the
         // announced item of the wild family gone. ECART-M09: -272, the vibrations heard (few mobs
-        // listen) boxed in `recent::Rec`, now that they also name their player.
-        ("Mob", size_of::<Mob>(), 6640),
+        // listen) boxed in `recent::Rec`, now that they also name their player. ECART-M15: +32, the
+        // size multiplier: a boxed slot in the attributes (+8), one more fingerprint in the tracker
+        // (+8), the multiplier in force (+8), padded to the alignment.
+        ("Mob", size_of::<Mob>(), 6672),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1648),
