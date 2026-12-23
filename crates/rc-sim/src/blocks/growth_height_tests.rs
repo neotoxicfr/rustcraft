@@ -97,3 +97,22 @@ fn flowers_are_found_through_the_tags_of_placed_features() {
     let flowers = w.p.s.biome_bone_meal_features([5, -61, 5]);
     assert_eq!(flowers, ["minecraft:flower_meadow", "minecraft:flower_plain"]);
 }
+
+/// Selectors nested through tags are followed as deep as those written in place. Fails on the code
+/// before: a tag counted as a level, the search stopped twice as early.
+#[test]
+fn tags_of_placed_features_are_no_nesting_level() {
+    let mut w = world("m23-flower-depth");
+    let pack = &mut w.p.s.life.pack;
+    pack.insert_test_file("worldgen/biome/plains", r##"{"features":[["minecraft:m23_0"]]}"##);
+    for i in 0..6 {
+        let choice = format!(
+            r##"{{"feature":{{"type":"minecraft:simple_random_selector","features":"#minecraft:m23_{i}"}},"placement":[]}}"##
+        );
+        pack.insert_test_file(&format!("worldgen/placed_feature/m23_{i}"), &choice);
+        let next = format!(r#"{{"values":["minecraft:m23_{}"]}}"#, i + 1);
+        pack.insert_test_file(&format!("tags/worldgen/placed_feature/m23_{i}"), &next);
+    }
+    pack.insert_test_file("worldgen/placed_feature/m23_6", r#"{"feature":"minecraft:flower_plain","placement":[]}"#);
+    assert_eq!(w.p.s.biome_bone_meal_features([5, -61, 5]), ["minecraft:flower_plain"]);
+}

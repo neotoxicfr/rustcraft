@@ -583,10 +583,11 @@ impl Server {
         if depth > 8 {
             return;
         }
-        // A list written as a tag: its members, in order.
+        // A list written as a tag: its members, in order. It is no nesting level of its own (tags
+        // of tags are already resolved).
         if let Some(list) = placed.as_str().filter(|id| id.starts_with('#')) {
             for member in self.life.pack.tag("worldgen/placed_feature", list).iter() {
-                self.collect_placed_features(&Value::String(member.clone()), tag, out, depth + 1);
+                self.collect_placed_features(&Value::String(member.clone()), tag, out, depth);
             }
             return;
         }
