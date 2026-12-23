@@ -14,7 +14,7 @@ use super::attach::Sup;
 use super::orientation::{Orientation, SideBias};
 use super::table::View;
 use super::ticks::TickQueue;
-use super::{Dir, JavaRandom, Kind, P, Table, below, flag, rel};
+use super::{Dir, JavaRandom, Kind, P, Table, flag, rel};
 use crate::blocks::rules::*;
 use crate::server::Server;
 
@@ -1271,7 +1271,7 @@ impl Server {
             }
             Kind::Lectern => {
                 if v.get_bool(old, PropKey::Powered) {
-                    self.update_neighbors_at(below(p), v.block(old));
+                    self.lectern_update_below(p, old);
                 }
             }
             Kind::TripwireHook if !moved => self.hook_on_removed(old, p),

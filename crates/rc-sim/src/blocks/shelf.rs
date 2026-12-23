@@ -384,7 +384,11 @@ impl Server {
             return true;
         }
         let book = self.be_get(p).and_then(|b| read_items(b, 6).swap_remove(hit));
-        self.bookshelf_set(p, hit, None);
+        // State full but slot empty (contents changed by a command): nothing is taken out, the
+        // state stays as it is.
+        if book.is_some() {
+            self.bookshelf_set(p, hit, None);
+        }
         let enchanted = book.as_ref().is_some_and(|b| b.id == "minecraft:enchanted_book");
         let sound = if enchanted {
             "minecraft:block.chiseled_bookshelf.pickup.enchanted"

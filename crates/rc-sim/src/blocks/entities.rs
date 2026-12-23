@@ -2258,6 +2258,9 @@ impl Server {
     /// over the live state merged into the data (`live_block_data`), so cooking is not sent
     /// back to the last save.
     pub(crate) fn reload_live_be(&mut self, p: P) {
+        if self.view().kind(self.get(p)) == Kind::Lectern {
+            self.lectern_reloaded(p);
+        }
         match self.cont_kind(self.get(p)) {
             Cont::Furnace => {
                 self.life.furnaces.remove(&p);

@@ -696,6 +696,10 @@ impl Server {
         }
         // Menu change not yet copied back to the source: the menu's copy is authoritative.
         let Some(m) = self.life.menu.as_ref().filter(|m| !m.own_dirty) else { return };
+        if let (Kind::Container { menu_type: crate::blocks::lectern::MENU_TYPE, .. }, Some(p)) = (m.kind, m.block) {
+            self.lectern_pull(p);
+            return;
+        }
         let fresh: Option<Vec<Option<Stack>>> = match m.kind {
             // An Ender chest equal to the menu (or of another size, never taken) is not copied.
             Kind::Container { .. } if m.ender && in_place && !slots_differ(&self.life.vit.ender, &m.own) => None,
