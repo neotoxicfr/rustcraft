@@ -13,8 +13,13 @@ use rc_proto_v777::item::ItemStack;
 
 use super::*;
 
+// Blocks drawn like the terrain while they move (piston, fall, transient).
+mod moving_block;
 // Primed TNT (§ 4.1), drawn by the hundred when a heap goes off.
 mod primed_tnt;
+
+pub(super) use moving_block::MovingBlock;
+pub(crate) use moving_block::TerrainLook;
 
 /// Quad of a named block model: positions as a fraction of a block, UV as a fraction of the texture
 /// `tex` (atlas name), normal, tint index.
@@ -158,6 +163,7 @@ pub(super) struct Objects {
     pub(super) guardian_eyes: hashbrown::HashMap<i32, [f32; 2]>,
     /// Shared pose and kept placements of the primed TNT.
     primed_tnt: primed_tnt::TntDrawState,
+    moving_faces: moving_block::MovingFaces,
 }
 
 /// Colours of a block drawn as an entity: position-less colours of its tint sources
@@ -255,6 +261,11 @@ fn bolt_quads(seed: u64) -> Vec<[[f32; 3]; 4]> {
 }
 
 impl Objects {
+    #[cfg(test)]
+    pub(super) fn block_models(&self) -> Option<Arc<rc_assets::BlockModels>> {
+        self.blocks.clone()
+    }
+
     pub(super) fn new(
         blocks: Option<Arc<rc_assets::BlockModels>>,
         named: HashMap<String, Vec<ModelQuad>>,
@@ -285,6 +296,7 @@ impl Objects {
             guardian_eyes: Default::default(),
             lines: Vec::new(),
             primed_tnt: Default::default(),
+            moving_faces: Default::default(),
         }
     }
 }
@@ -764,17 +776,25 @@ impl EntityRenderer {
             "tnt" => self.push_primed_tnt(e, pt, rel, normal),
             "falling_block" => {
                 let state = u32::try_from(e.data).unwrap_or(0);
-                // Same state already placed in the world (landing): no duplicate.
-                if (world.state)(p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32) == state {
+                // Same state already placed in the world (landing): no duplicate. Position of the
+                // tick, like the reference cell: only the pose follows the frame.
+                let [x, y, z] = e.pos.map(|c| c.floor() as i32);
+                if (world.state)(x, y, z) == state {
                     return Some(false);
                 }
-                let m = t * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5));
-                // Tint: biome of the containing block (x, top of the box, z).
-                let top = p[1] + f64::from(e.dims(&self.dims)[1]);
-                let tint = self.world_tint(&[state], || {
-                    (world.biome_tints)(p[0].floor() as i32, top.floor() as i32, p[2].floor() as i32)
-                });
-                self.push_block_tinted(state, m, normal, NEUTRAL, tint)
+                let top = (e.pos[1] + f64::from(self.size_of(e).h)).floor() as i32;
+                // Model of the block it was: the start the server sends, else where it appeared.
+                let start = match e.meta.get(&8) {
+                    Some(Meta::BlockPos(Some(start))) => *start,
+                    _ => e.spawn_cell,
+                };
+                let block = MovingBlock {
+                    state,
+                    pose: t * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5)),
+                    cell: [x, top, z],
+                    seed_cell: start,
+                };
+                self.push_moving_block(&block, light, || (world.biome_tints)(x, top, z))
             }
             "leash_knot" => {
                 let m =
@@ -1159,25 +1179,8 @@ impl EntityRenderer {
         }
         let models = self.objects.blocks.clone()?;
         let sm = models.states.get(state as usize)?;
-        let mut rng = rc_assets::bake::Lcg::new(42);
         let mut picked: Vec<u32> = Vec::new();
-        for part in &sm.parts {
-            let (start, count) = if part.options.len() == 1 {
-                (part.options[0].1, part.options[0].2)
-            } else {
-                let mut pick = rng.next_int(part.total_weight);
-                let mut chosen = part.options[0];
-                for &o in &part.options {
-                    if pick < o.0 {
-                        chosen = o;
-                        break;
-                    }
-                    pick -= o.0;
-                }
-                (chosen.1, chosen.2)
-            };
-            picked.extend(start..start + count);
-        }
+        sm.select(|| 42, &mut picked);
         let mut tints: Vec<i32> = picked.iter().map(|&q| models.quads[q as usize].tint).collect();
         tints.sort_unstable();
         tints.dedup();
@@ -1276,15 +1279,15 @@ impl EntityRenderer {
         BlockTint::World(biome_colours())
     }
 
-    /// Baked mesh with the given matrix (block cube from 0 to 1 from the origin); `tint`:
-    /// state and colours of the tinted groups (none for the named models).
-    fn push_mesh(&mut self, mesh: usize, m: Mat4, light: u32, overlay: u32, tint: Option<(u32, BlockTint)>) {
+    /// Baked mesh with the given matrix (block cube from 0 to 1 from the origin); `tinted`: state
+    /// that colours the tinted groups (none for the named models).
+    fn push_mesh(&mut self, mesh: usize, m: Mat4, light: u32, overlay: u32, tinted: Option<u32>) {
         let base = self.mats.len() as u32;
         self.mats.push(PartMat::new(&m));
         let (pass, src) = self.mesh_pass(mesh);
         for g in 0..self.objects.meshes[mesh].len() {
             let (t, first, count) = self.objects.meshes[mesh][g];
-            let c = tint.map_or(0xffff_ffff, |(state, b)| self.block_tint(state, t, b));
+            let c = tinted.map_or(0xffff_ffff, |state| self.block_tint(state, t, BlockTint::Entity));
             let color = argb_to_instance_rgba(c);
             self.instances[pass].push((
                 src,
@@ -1321,25 +1324,16 @@ impl EntityRenderer {
     }
 
     /// Block "as an item" (§ 13.1) with position-less colours (carried, displayed, in a
-    /// minecart, TNT).
-    pub(super) fn push_block(&mut self, state: u32, m: Mat4, light: u32, overlay: u32) -> bool {
-        self.push_block_tinted(state, m, light, overlay, BlockTint::Entity)
-    }
-
-    /// Block "as an item": light combined with the block's emission, full light for an
-    /// emissive block; state model with colours `tint`, then, for an item only
-    /// (`BlockTint::Entity`), special model of the block if it has one (chests, heads, banners,
+    /// minecart, TNT): light combined with the block's emission, full light for an emissive
+    /// block; state model, then special model of the block if it has one (chests, heads, banners,
     /// Shulker boxes…), drawn without block-entity data.
-    pub(super) fn push_block_tinted(&mut self, state: u32, m: Mat4, light: u32, overlay: u32, tint: BlockTint) -> bool {
+    pub(super) fn push_block(&mut self, state: u32, m: Mat4, light: u32, overlay: u32) -> bool {
         let light = self.block_as_entity_light(state, light);
         let mesh = self.block_mesh(state);
         if let Some(mesh) = mesh {
-            self.push_mesh(mesh, m, light, overlay, Some((state, tint)));
+            self.push_mesh(mesh, m, light, overlay, Some(state));
         }
-        // Moving block (falling, pushed, transient), with world colours: the game only
-        // places its state model, never the special model.
-        let special = matches!(tint, BlockTint::Entity) && self.push_block_special(state, m, light, overlay);
-        special || mesh.is_some()
+        self.push_block_special(state, m, light, overlay) || mesh.is_some()
     }
 
     /// Block entity of state `state` without data (kind, variant, properties read from the state),

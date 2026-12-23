@@ -9,6 +9,7 @@ use glam::{EulerRot, Mat4, Vec3};
 
 use rc_proto_v777::item::ItemStack;
 
+use super::objects::MovingBlock;
 use super::{
     EntityRenderer, Instance, PASS_CUTOUT_CULL, PASS_SOLID, PartChain, Pass, Pose, animate_head, default_skin,
     deg, items_in, table_cos, table_sin,
@@ -472,7 +473,7 @@ impl EntityRenderer {
             Kind::TestInstance => self.push_test_beam(pos, bes.test_beam(e), t, f),
             Kind::EndPortal => self.push_end_portal(t),
             Kind::EndGateway => self.push_gateway(pos, e, t, f),
-            Kind::Piston => self.push_piston(e, t, light, f.pt, || (f.biome_tints)(pos[0], pos[1], pos[2])),
+            Kind::Piston => self.push_piston(pos, e, t, f),
             // Tracked only for its client tick (harmful gas): no rendering of its own.
             Kind::PotentSulfur => false,
         }
@@ -1221,42 +1222,37 @@ impl EntityRenderer {
 
     /// Moving piston block (§ 4.17), offset according to progress: head (short until
     /// mid-course), retracting base (short head past mid-course and extended base stationary), or
-    /// moved block. Nothing for air. Tints: those of the biome of the moving block
-    /// (`biome_colours`, read only if a drawn state takes them), for the head as for the base.
-    fn push_piston(
-        &mut self,
-        e: &BlockEntity,
-        t: Mat4,
-        light: u32,
-        pt: f32,
-        biome_colours: impl FnOnce() -> [u32; 4],
-    ) -> bool {
+    /// moved block. Nothing for air. Model, light and tint are those of the cell the block comes
+    /// from, except the extended base, drawn in its own.
+    fn push_piston(&mut self, pos: [i32; 3], e: &BlockEntity, t: Mat4, f: &BlockFrame<'_>) -> bool {
         let Data::Piston { state, facing, extending, source, .. } = e.data else { return false };
         if state == 0 || self.source.states.get(state as usize).is_some_and(|i| i.has(rc_data::flags::AIR)) {
             return false;
         }
-        let p = e.anim.open_o + (e.anim.open - e.anim.open_o) * pt.min(1.0);
+        let p = e.anim.open_o + (e.anim.open - e.anim.open_o) * f.pt.min(1.0);
         let k = if extending { p - 1.0 } else { 1.0 - p };
         let d = step(facing);
         let moved = t * Mat4::from_translation(Vec3::new(d[0] as f32, d[1] as f32, d[2] as f32) * k);
         let ps = &self.piston_states;
         // The game tests "progress ≤ 4", always true: the head is always drawn this way.
-        if let Some((f, sticky)) = ps.head_of(state) {
-            let head = ps.head(f, sticky, p <= 0.5);
-            let tint = self.world_tint(&[head], biome_colours);
-            return self.push_block_tinted(head, moved, light, NEUTRAL, tint);
-        }
-        if source
+        let (block, still_base) = if let Some((dir, sticky)) = ps.head_of(state) {
+            (ps.head(dir, sticky, p <= 0.5), None)
+        } else if source
             && !extending
-            && let Some((f, sticky, ext)) = ps.base(state)
+            && let Some((dir, sticky, extended)) = ps.base(state)
         {
-            let head = ps.head(f, sticky, p >= 0.5);
-            let tint = self.world_tint(&[head, ext], biome_colours);
-            let drawn = self.push_block_tinted(head, moved, light, NEUTRAL, tint);
-            return self.push_block_tinted(ext, t, light, NEUTRAL, tint) || drawn;
-        }
-        let tint = self.world_tint(&[state], biome_colours);
-        self.push_block_tinted(state, moved, light, NEUTRAL, tint)
+            (ps.head(dir, sticky, p >= 0.5), Some(extended))
+        } else {
+            (state, None)
+        };
+        let from: [i32; 3] = std::array::from_fn(|i| if extending { pos[i] - d[i] } else { pos[i] + d[i] });
+        // The base too takes the biome of the cell its head comes from.
+        let tints = || (f.biome_tints)(from[0], from[1], from[2]);
+        let moving = MovingBlock { state: block, pose: moved, cell: from, seed_cell: from };
+        let drawn = self.push_moving_block(&moving, f.light, tints);
+        let Some(state) = still_base else { return drawn };
+        let base = MovingBlock { state, pose: t, cell: pos, seed_cell: pos };
+        self.push_moving_block(&base, f.light, tints) || drawn
     }
 }
 

@@ -799,6 +799,11 @@ impl App {
             }
             fill_ghost_set(&mut er.ghosts, &self.entities, &self.players, (&self.scores, local_spectator));
             assign_env(&mut er.world, &env);
+            er.terrain_look = entity_render::TerrainLook {
+                shade: self.shade,
+                smooth: self.video.mesh.ao,
+                cutout_leaves: self.video.mesh.cutout_leaves,
+            };
             er.camera = self.exact.camera;
             refresh_player_sets(
                 [&mut er.spectators, &mut er.upside_down, &mut er.extra_ears],

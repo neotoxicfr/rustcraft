@@ -337,6 +337,8 @@ pub struct Entity {
     pub base: [f64; 3],
     pub pos: [f64; 3],
     pub pos_o: [f64; 3],
+    /// Cell where it appeared: a falling block keeps the model it had there.
+    pub spawn_cell: [i32; 3],
     pub yaw: f32,
     pub yaw_o: f32,
     pub pitch: f32,
@@ -1593,6 +1595,7 @@ impl Entities {
                         base: a.pos,
                         pos: a.pos,
                         pos_o: a.pos,
+                        spawn_cell: a.pos.map(|c| c.floor() as i32),
                         yaw,
                         yaw_o: yaw,
                         pitch,

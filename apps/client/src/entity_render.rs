@@ -45,6 +45,9 @@ mod tests_c3m11;
 mod tests_g2f05;
 #[cfg(test)]
 mod tests_moving_block_tints;
+// Moving blocks drawn like the terrain, vault items (mission M34).
+#[cfg(test)]
+mod tests_ecarts_m34;
 // Primed TNT and ground items in bulk: fast paths and their benches.
 #[cfg(test)]
 mod tests_mass_entities;
@@ -89,7 +92,7 @@ mod tests_block_entity_cracks;
 #[cfg(test)]
 mod tests_ecarts_m33;
 pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick};
-pub(crate) use objects::{DisplaySub, ObjectsFrame, TextDraw};
+pub(crate) use objects::{DisplaySub, ObjectsFrame, TerrainLook, TextDraw};
 use transparency::EntityOit;
 
 /// Client tick specific to the families (free state `Entity::extra`).
@@ -2705,6 +2708,8 @@ pub struct EntityRenderer {
     pub shadows: bool,
     /// Scale of display distances (`clamp(distance / 8, 1, 2.5) × entityDistanceScaling`).
     pub view_scale: f64,
+    /// Shading and options moving blocks take from the terrain; set before `prepare`.
+    pub(crate) terrain_look: TerrainLook,
     /// Dimensions per entity type (width, height, eyes, label).
     pub dims: Vec<[f32; 4]>,
     /// Work buffers reused from one entity to the next.
@@ -3131,6 +3136,8 @@ const LIGHT_GLINT_SPECIAL: u32 = 8 << 18;
 const LIGHT_FIRST_PERSON: u32 = 16 << 18;
 /// Interface context (`gui`): special glint scale 0.5.
 const LIGHT_GUI: u32 = 32 << 18;
+/// Face of a moving block: the instance's rectangle holds the light of its four corners.
+const LIGHT_CORNERS: u32 = 1 << 24;
 
 /// Scale flag of the special glint for a display context (index of
 /// `DISPLAY_CONTEXTS`): interface 0.5, first person 0.75, elsewhere 1 (no flag).
@@ -3514,6 +3521,7 @@ impl EntityRenderer {
             has_shadow,
             shadows: true,
             view_scale: 1.0,
+            terrain_look: TerrainLook::default(),
             dims: data.entity_dims.clone(),
             variant_defs: tex.variants,
             variants: HashMap::new(),
