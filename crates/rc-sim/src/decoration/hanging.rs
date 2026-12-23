@@ -489,6 +489,15 @@ impl Server {
         }
     }
 
+    /// The same for a hung frame whose compound `old` is replaced by `e`: the sound comes from the
+    /// block `e` names, against the side the frame was hung on until then.
+    pub(crate) fn frame_reread_sound(&mut self, e: &Nbt, old: Option<&Nbt>) {
+        if let Some(k) = garnished_frame(e) {
+            let facing = self.hang_place(k, old.unwrap_or(e)).1;
+            self.add_item_sound(k, e, center(&frame_box(block_pos_of(e), facing, false)));
+        }
+    }
+
     /// The same for a frame built from its compound `e`: the item goes in before the frame is turned
     /// (it still faces south) and, summoned, before it is placed: the sound is made where `e` says,
     /// at the world's origin if it says nothing. Only when a player of this world hears it.

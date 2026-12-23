@@ -424,7 +424,7 @@ impl Server {
                     self.display_resolve_text(i, at, o.get("text").cloned());
                     new = self.other(i).cloned().unwrap_or(new);
                 }
-                self.frame_read_sound(&new);
+                self.frame_reread_sound(&new, old.as_ref());
                 // The game's reading sets the position: a new `Pos` files it under its new chunk.
                 // After the text resolution, so that an entity entering the view is announced
                 // with the resolved text, as the game reads the whole compound before showing it.

@@ -314,6 +314,23 @@ fn a_summoned_frame_sounds_where_its_data_puts_it() {
     assert_eq!(summoned([4.5, -60.0, 1.5], block), [[6.5, -59.5, 3.031_25]], "block in the data");
 }
 
+/// A frame whose `Pos` a command changes keeps its block when that one is less than 16 blocks away:
+/// the sound comes from there, against the side it was hung on before the reading. Fails on the code
+/// before: it came from the `Pos` written.
+#[test]
+fn a_frame_moved_by_a_command_sounds_from_its_block() {
+    const ADDED: &str = "minecraft:entity.item_frame.add_item";
+    let (mut p, _dir) = open("m23-frame-moved");
+    cmd(&mut p, "summon minecraft:item_frame 2 -60 1 {block_pos:[I;2,-60,1],Facing:3b,Fixed:1b,Item:{id:\"minecraft:stick\",count:1}}");
+    let mut moved = |fields: &str| {
+        let _ = p.take_events();
+        cmd(&mut p, &format!("data merge entity @e[type=minecraft:item_frame,limit=1] {{{fields}}}"));
+        sounds_at(&mut p, ADDED)
+    };
+    assert_eq!(moved("ItemRotation:1b"), [[2.5, -59.5, 1.031_25]], "left where it is");
+    assert_eq!(moved("Pos:[6.5d,-59.5d,1.5d],Facing:4b"), [[2.5, -59.5, 1.031_25]], "four blocks away");
+}
+
 /// The frame a new structure hangs with its item (elytra of an end ship) makes its sound too, from
 /// its place. Fails on the code before: silent.
 #[test]
