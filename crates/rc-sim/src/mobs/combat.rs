@@ -924,8 +924,7 @@ impl Server {
         table: &str,
     ) -> Vec<Stack> {
         let table = table.to_owned();
-        let weapon = if by == Some(Ent::Player) { self.slots[36 + self.held as usize].clone() } else { None };
-        let looting = weapon.as_ref().map_or(0, |w| self.life.items.enchantment(w, "minecraft:looting"));
+
         let data = &self.data;
         let tags = &self.block_tags;
         let tag_fn = |tag: &str, name: &str| {
@@ -974,7 +973,6 @@ impl Server {
             killed_by_player: player_killed,
             on_fire: m.on_fire(),
             baby: m.is_baby(),
-            looting,
             damage_type: Some(ty.to_owned()),
             sheep: (m.kind == Kind::Sheep).then(|| (DYES[(m.wool & 15) as usize].to_owned(), m.sheared)),
             cube_size: m.kind.is_cube().then_some(m.cube.size),

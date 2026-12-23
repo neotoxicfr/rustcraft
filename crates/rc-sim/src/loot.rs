@@ -107,6 +107,17 @@ pub trait LootWorld {
     fn knows_all(&self) -> bool {
         false
     }
+    /// The world knows the entities, the damage and the place of the context, which the draw's own
+    /// fields leave out: it answers every condition about them, even one that tests nothing (an
+    /// entity that is not there fails it, and the fields cannot tell).
+    fn knows_entities(&self) -> bool {
+        false
+    }
+    /// Level of enchantment `ench` the attacker of the context wears: the highest among the slots
+    /// the enchantment works in, 0 without a living attacker.
+    fn attacker_level(&self, _ench: &str) -> i32 {
+        0
+    }
     /// Score of a holder in an objective (`None`: no holder, objective or score).
     fn score(&self, _holder: ScoreHolder<'_>, _objective: &str) -> Option<i32> {
         None
@@ -223,8 +234,7 @@ pub struct Ctx<'a> {
     pub killed_by_player: bool,
     pub on_fire: bool,
     pub baby: bool,
-    /// Looting level of the killer's weapon.
-    pub looting: i32,
+
     pub damage_type: Option<String>,
     /// Sheep: color (name) and sheared.
     pub sheep: Option<(String, bool)>,
@@ -398,6 +408,12 @@ fn ench_name(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Level of the enchantment `ench` the attacker of the context wears, asked of the world lent to
+/// the draw (none without a world: nobody attacked).
+fn attacker_level(ctx: &Ctx<'_>, ench: &Value) -> i32 {
+    ctx.world.map_or(0, |w| w.attacker_level(ench_name(ench)))
+}
+
 /// Chance of a `table_bonus` at enchantment level `lvl`: the numbers of `chances` (other values
 /// skipped), the last one beyond the list; `None` when there is none. Read in place.
 fn table_bonus_chance(chances: &Value, lvl: i32) -> Option<f32> {
@@ -471,8 +487,8 @@ impl Loot<'_> {
                 let ty = o.get("type").and_then(Value::as_str).unwrap_or("").trim_start_matches("minecraft:");
                 match ty {
                     "inverted" => !self.cond(&v["term"], ctx, rng),
-                    "any_of" => v["terms"].as_array().is_some_and(|t| t.iter().any(|c| self.cond(c, ctx, rng))),
-                    "all_of" => v["terms"].as_array().is_none_or(|t| t.iter().all(|c| self.cond(c, ctx, rng))),
+                    "any_of" => !self.pack.every_holder("predicate", &v["terms"], &mut |c| !self.cond(c, ctx, rng)),
+                    "all_of" => self.pack.every_holder("predicate", &v["terms"], &mut |c| self.cond(c, ctx, rng)),
                     "random_chance" => {
                         let p = self.float(&v["chance"], ctx, rng);
                         rng.next_float() < p
@@ -505,17 +521,9 @@ impl Loot<'_> {
                     "match_block" => self.match_block(v, ctx),
                     "killed_by_player" => ctx.killed_by_player,
                     "random_chance_with_enchanted_bonus" => {
-                        let lvl = ctx.looting;
+                        let lvl = attacker_level(ctx, &v["enchantment"]);
                         let c = if lvl > 0 {
-                            let e = &v["enchanted_chance"];
-                            match e.as_f64() {
-                                Some(x) => x as f32,
-                                None => {
-                                    let base = e["base"].as_f64().unwrap_or(0.0) as f32;
-                                    let per = e["per_level_above_first"].as_f64().unwrap_or(0.0) as f32;
-                                    base + per * (lvl - 1) as f32
-                                }
-                            }
+                            crate::projectiles::ench::level_value(&v["enchanted_chance"], lvl)
                         } else {
                             v["unenchanted_chance"].as_f64().unwrap_or(0.0) as f32
                         };
@@ -528,7 +536,7 @@ impl Loot<'_> {
                     "float_value_check" => self.float_test(&v["test"], &v["value"], ctx, rng),
                     "damage_source_properties" | "entity_properties" | "location_check"
                         if let Some(w) = ctx.world
-                            && (w.knows_all() || !locally_known(ty, v)) =>
+                            && (w.knows_all() || w.knows_entities() || !locally_known(ty, v)) =>
                     {
                         // Non-living direct entity (fireball…): its type tested here, the
                         // rest of the predicate by the world.
@@ -822,18 +830,16 @@ impl Loot<'_> {
     /// Values of the entries of an aggregate provider (`inputs`: list, reference or tag of
     /// providers), evaluated in order where they are (no copy of the entries).
     fn each_input<T>(&self, v: &Value, reg: &str, mut f: impl FnMut(&Value) -> Arith<T>) -> Arith<Vec<T>> {
-        match v {
-            Value::Array(a) => a.iter().map(f).collect(),
-            Value::String(id) => match id.strip_prefix('#') {
-                Some(_) => Ok(Vec::new()),
-                None => match self.pack.enter(reg, id) {
-                    Some(p) => Ok(vec![f(&p)?]),
-                    None => Ok(Vec::new()),
-                },
-            },
-            Value::Null => Ok(Vec::new()),
-            o => Ok(vec![f(o)?]),
-        }
+        let mut values = Vec::new();
+        let mut failure = None;
+        self.pack.every_holder(reg, v, &mut |x| {
+            match f(x) {
+                Ok(value) => values.push(value),
+                Err(e) => failure = Some(e),
+            }
+            failure.is_none()
+        });
+        failure.map_or(Ok(values), Err)
     }
 
     /// Value drawn from a weighted distribution (`distribution`: `data`, `weight`).
@@ -1220,8 +1226,16 @@ impl Loot<'_> {
                                     fields.push((k.to_owned(), Nbt::String(v.to_owned())));
                                 }
                             });
+                            // Added to the properties the stack already carries.
                             if !fields.is_empty() {
-                                crate::items::set_component(&mut s, "minecraft:block_state", Nbt::Compound(fields));
+                                let mut state = match crate::items::component(&s, "minecraft:block_state") {
+                                    Some(Nbt::Compound(held)) => Nbt::Compound(held.clone()),
+                                    _ => Nbt::Compound(Vec::new()),
+                                };
+                                for (k, v) in fields {
+                                    crate::nbtio::set(&mut state, &k, v);
+                                }
+                                crate::items::set_component(&mut s, "minecraft:block_state", state);
                             }
                         }
                     }
@@ -1246,7 +1260,11 @@ impl Loot<'_> {
                         }
                     }
                     "sequence" => {
-                        s = self.apply(&f["functions"], s, ctx, rng);
+                        self.pack.every_holder("item_modifier", &f["functions"], &mut |x| {
+                            let taken = std::mem::replace(&mut s, Stack { id: String::new(), count: 0, components: None });
+                            s = self.apply(x, taken, ctx, rng);
+                            true
+                        });
                     }
                     // Final empty stack: a following function does not revive it.
                     "discard" => {
@@ -1255,8 +1273,9 @@ impl Loot<'_> {
                         s.components = None;
                     }
                     "enchanted_count_increase" => {
-                        if ctx.looting > 0 {
-                            let k = ctx.looting as f32 * self.float(&f["count"], ctx, rng);
+                        let level = attacker_level(ctx, &f["enchantment"]);
+                        if level > 0 {
+                            let k = level as f32 * self.float(&f["count"], ctx, rng);
                             s.count += (k + 0.5).floor() as i32;
                             if let Some(l) = f["limit"].as_i64().filter(|l| *l > 0) {
                                 s.count = s.count.min(l as i32);
@@ -1423,6 +1442,9 @@ impl Loot<'_> {
         let r = match ty {
             "alternatives" => children.iter().any(|c| self.expand(c, ctx, rng, all, mods, out)),
             "sequence" => children.iter().all(|c| self.expand(c, ctx, rng, all, mods, out)),
+            // A group of one stands for its child, whose failure it passes on; any other group
+            // always succeeds.
+            _ if children.len() == 1 => self.expand(&children[0], ctx, rng, all, mods, out),
             _ => {
                 for c in children {
                     self.expand(c, ctx, rng, all, mods, out);

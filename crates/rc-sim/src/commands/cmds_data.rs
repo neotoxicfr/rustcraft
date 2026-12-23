@@ -1217,7 +1217,6 @@ impl Server {
             let name = self.data.block_of(*st).map_or("minecraft:air", |b| b.name.as_str());
             (name, crate::loot::BlockProps::of_state(&self.data, *st))
         });
-        let this_type = s.entity.map(|e| self.ent_type(e));
         let (tags, data) = (&self.block_tags, &self.data);
         let tag_fn = |tag: &str, name: &str| {
             let b = data.block_id(name).unwrap_or(u32::MAX);
@@ -1226,7 +1225,7 @@ impl Server {
         let mut rng = self.life.rng;
         let value = {
             use crate::progress::pred::{Ctx as PCtx, Who};
-            let world = self.loot_world(PCtx {
+            let world = self.loot_world_with_entities(PCtx {
                 this: s.entity.map(Who::E),
                 origin: Some(s.pos),
                 target: target.map(Who::E),
@@ -1237,7 +1236,6 @@ impl Server {
             let ctx = crate::loot::Ctx {
                 block,
                 block_entity: state.as_ref().and_then(|(_, be)| be.as_ref()),
-                this_type,
                 world: Some(&world),
                 ..Default::default()
             };

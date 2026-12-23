@@ -149,6 +149,8 @@ pub(crate) struct LootView<'s> {
     ctx: Ctx<'s>,
     /// Every draw-free condition is answered here (the draw has no context of its own).
     all: bool,
+    /// Every condition about an entity, the damage or the place is.
+    entities: bool,
 }
 
 impl crate::loot::LootWorld for LootView<'_> {
@@ -158,6 +160,14 @@ impl crate::loot::LootWorld for LootView<'_> {
 
     fn knows_all(&self) -> bool {
         self.all
+    }
+
+    fn knows_entities(&self) -> bool {
+        self.entities
+    }
+
+    fn attacker_level(&self, ench: &str) -> i32 {
+        self.ctx.attacker.map_or(0, |w| self.sv.w_enchantment_level(w, &full_id(ench)))
     }
 
     fn score(&self, holder: crate::loot::ScoreHolder<'_>, objective: &str) -> Option<i32> {
@@ -929,19 +939,21 @@ impl Server {
 
     /// Equipment: head, chest, legs, feet, body, hand, offhand.
     fn w_equipment(&self, w: Who<'_>, slot: &str) -> Option<Stack> {
+        let of_player = |slots: &[Option<Stack>], held: i32| {
+            let i = match slot {
+                "head" => 5,
+                "chest" => 6,
+                "legs" => 7,
+                "feet" => 8,
+                "mainhand" => 36 + held as usize,
+                "offhand" => 45,
+                _ => return None,
+            };
+            slots.get(i).cloned().flatten()
+        };
         match w {
-            Who::E(E::Player) => {
-                let i = match slot {
-                    "head" => 5,
-                    "chest" => 6,
-                    "legs" => 7,
-                    "feet" => 8,
-                    "mainhand" => 36 + self.held as usize,
-                    "offhand" => 45,
-                    _ => return None,
-                };
-                self.slots.get(i).cloned().flatten()
-            }
+            Who::E(E::Player) => of_player(&self.slots, self.held),
+            Who::E(E::OtherPlayer(id)) => self.other_player(id).and_then(|c| of_player(&c.slots, c.held)),
             _ => match self.w_mob(w) {
                 Some(m) => crate::mobs::mob::slot_index(slot).and_then(|i| m.equipment[i].clone()),
                 None => {
@@ -950,6 +962,28 @@ impl Server {
                 }
             },
         }
+    }
+
+    /// Highest level of enchantment `ench` among the pieces `w` wears or holds in the slots the
+    /// enchantment works in (whoever wears them); 0 for an entity that is not alive.
+    fn w_enchantment_level(&self, w: Who<'_>, ench: &str) -> i32 {
+        use crate::mobs::mob::SLOT_NAMES;
+        let Some(def) = self.life.pack.get("enchantment", ench) else { return 0 };
+        let level_in = |(slot, s): (usize, Option<&Stack>)| {
+            s.filter(|_| crate::ench_fx::slot_matches(&def, SLOT_NAMES[slot]))
+                .map_or(0, |s| self.life.items.enchantment(s, ench))
+        };
+        let highest = match w {
+            Who::E(E::Player) => self.player_gear().into_iter().map(level_in).max(),
+            _ => match self.w_mob(w) {
+                Some(m) => m.equipment.iter().map(Option::as_ref).enumerate().map(level_in).max(),
+                None if self.w_living(w) => {
+                    SLOT_NAMES.iter().enumerate().map(|(i, slot)| level_in((i, self.w_equipment(w, slot).as_ref()))).max()
+                }
+                None => None,
+            },
+        };
+        highest.unwrap_or(0)
     }
 
     /// Active effects: the player's, a mob's, or those of a living entity kept as its compound.
@@ -1051,6 +1085,17 @@ impl Server {
             }
         }
         true
+    }
+
+    /// Entity predicate on an entity no longer held, of which only the type is known (primed TNT, a
+    /// fireball…): the type is tested, any other part fails.
+    pub(crate) fn p_entity_of_type(&self, p: &Value, ty: &str) -> bool {
+        p.as_object().is_some_and(|parts| {
+            parts.iter().all(|(k, v)| {
+                matches!(full_id(k).as_ref(), "minecraft:entity_type" | "minecraft:type")
+                    && self.p_set("minecraft:entity_type", v, ty)
+            })
+        })
     }
 
     /// Location part of an entity predicate, or location check, at `at`: read in this world, unless
@@ -1500,10 +1545,11 @@ impl Server {
         }
         let ty = v.get("type").or_else(|| v.get("condition")).and_then(Value::as_str).unwrap_or("");
         let target = |name: Option<&str>| ctx.target_of(name.unwrap_or("this"));
+        let pack = &self.life.pack;
         match full_id(ty).as_ref() {
             "minecraft:inverted" => !self.p_condition(&v["term"], ctx),
-            "minecraft:any_of" => v["terms"].as_array().is_some_and(|t| t.iter().any(|c| self.p_condition(c, ctx))),
-            "minecraft:all_of" => v["terms"].as_array().is_none_or(|t| t.iter().all(|c| self.p_condition(c, ctx))),
+            "minecraft:any_of" => !pack.every_holder("predicate", &v["terms"], &mut |c| !self.p_condition(c, ctx)),
+            "minecraft:all_of" => pack.every_holder("predicate", &v["terms"], &mut |c| self.p_condition(c, ctx)),
             "minecraft:reference" => {
                 let id = full_id(v["name"].as_str().unwrap_or(""));
                 self.life.pack.enter("predicate", &id).is_some_and(|p| self.p_condition(&p, ctx))
@@ -1549,14 +1595,10 @@ impl Server {
                 let Some(Value::Object(scores)) = v.get("scores") else { return true };
                 scores.iter().all(|(obj, range)| {
                     self.cmd.scores.objective(obj).is_some()
-                        && self.cmd.scores.get(&holder, obj).is_some_and(|s| self.p_int_range(range, s))
+                        && self.cmd.scores.get(&holder, obj).is_some_and(|s| self.p_int_range(range, s, ctx))
                 })
             }
-            "minecraft:weather_check" => {
-                let w = &self.life.weather;
-                opt_bool(v, "raining").is_none_or(|b| b == w.raining)
-                    && opt_bool(v, "thundering").is_none_or(|b| b == w.thundering)
-            }
+            "minecraft:weather_check" => self.p_weather(v),
             "minecraft:time_check" => {
                 let clock = v["clock"].as_str().unwrap_or("minecraft:overworld");
                 let mut t = self.clocks.iter().find(|c| id_eq(clock, &c.0)).map_or(self.time, |c| c.1);
@@ -1565,30 +1607,49 @@ impl Server {
                 {
                     t %= p;
                 }
-                self.p_int_range(&v["value"], t as i32)
+                self.p_int_range(&v["value"], t as i32, ctx)
             }
             "minecraft:survives_explosion" => ctx.explosion.is_none_or(|r| LocalRand.next_float() <= 1.0 / r),
             "minecraft:enchantment_active_check" => false,
-            // Chance, value and bounds are number providers: the loot engine's evaluator, this
-            // context lent as its world, drawn on the local source.
-            kind @ ("minecraft:random_chance" | "minecraft:int_value_check" | "minecraft:float_value_check") => {
-                let bt = |tag: &str, name: &str| self.block_name_tagged(tag, name);
-                let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-                let view = LootView { sv: self, ctx: ctx.clone(), all: true };
-                let lctx = crate::loot::Ctx { world: Some(&view), ..Default::default() };
-                let rng = &mut LocalRand;
-                match kind {
-                    "minecraft:random_chance" => {
-                        let chance = loot.float(&v["chance"], &lctx, rng);
-                        rng.next_float() < chance
-                    }
-                    "minecraft:int_value_check" => loot.int_test(&v["test"], &v["value"], &lctx, rng),
-                    _ => loot.float_test(&v["test"], &v["value"], &lctx, rng),
-                }
+            // Chance, value and bounds are number providers: the loot engine's evaluator.
+            "minecraft:random_chance" => self.with_loot(ctx, |loot, lctx, rng| {
+                let chance = loot.float(&v["chance"], lctx, rng);
+                rng.next_float() < chance
+            }),
+            "minecraft:int_value_check" => {
+                self.with_loot(ctx, |loot, lctx, rng| loot.int_test(&v["test"], &v["value"], lctx, rng))
             }
-            "minecraft:table_bonus" | "minecraft:random_chance_with_enchanted_bonus" => false,
+            "minecraft:float_value_check" => {
+                self.with_loot(ctx, |loot, lctx, rng| loot.float_test(&v["test"], &v["value"], lctx, rng))
+            }
+            // Chances by the level of an enchantment (the tool's, the attacker's).
+            "minecraft:table_bonus" | "minecraft:random_chance_with_enchanted_bonus" => {
+                self.with_loot(ctx, |loot, lctx, rng| loot.cond(v, lctx, rng))
+            }
             _ => false,
         }
+    }
+
+    /// Runs `f` with the loot engine's evaluator, `ctx` lent as its world and the draws taken on the
+    /// local source.
+    fn with_loot<T>(
+        &self,
+        ctx: &Ctx<'_>,
+        f: impl FnOnce(&crate::loot::Loot<'_>, &crate::loot::Ctx<'_>, &mut LocalRand) -> T,
+    ) -> T {
+        let block_tag = |tag: &str, name: &str| self.block_name_tagged(tag, name);
+        let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &block_tag };
+        let view = LootView { sv: self, ctx: ctx.clone(), all: true, entities: true };
+        let lctx = crate::loot::Ctx { tool: ctx.tool, world: Some(&view), ..Default::default() };
+        f(&loot, &lctx, &mut LocalRand)
+    }
+
+    /// `weather_check`: the rain and the thunder the world shows (their levels, which take a few
+    /// seconds to follow the forecast), never in a dimension without weather.
+    pub(crate) fn p_weather(&self, v: &Value) -> bool {
+        opt_bool(v, "raining").is_none_or(|b| b == self.bs_raining())
+            && opt_bool(v, "thundering")
+                .is_none_or(|b| b == (self.can_have_weather() && self.life.weather.thunder_eff() > 0.9))
     }
 
     /// The conditions of predicate `v` that read `this` (entity properties and scores, value
@@ -1605,17 +1666,22 @@ impl Server {
     }
 
     fn collect_answers_about_this(&self, v: &Value, ctx: &Ctx<'_>, out: &mut Vec<AnswerAboutThis>) {
-        let named = |id: &str| self.life.pack.enter("predicate", &full_id(id));
+        let pack = &self.life.pack;
+        let named = |id: &str| pack.enter("predicate", &full_id(id));
         let mut walk = |c: &Value| self.collect_answers_about_this(c, ctx, out);
         match v {
             Value::String(id) => named(id).iter().for_each(|p| walk(p)),
             Value::Array(terms) => terms.iter().for_each(walk),
             _ => {
                 let ty = v.get("type").or_else(|| v.get("condition")).and_then(Value::as_str).unwrap_or("");
-                let terms = || v["terms"].as_array().into_iter().flatten();
                 match full_id(ty).as_ref() {
                     "minecraft:inverted" => walk(&v["term"]),
-                    "minecraft:any_of" | "minecraft:all_of" => terms().for_each(walk),
+                    "minecraft:any_of" | "minecraft:all_of" => {
+                        pack.every_holder("predicate", &v["terms"], &mut |c| {
+                            walk(c);
+                            true
+                        });
+                    }
                     "minecraft:reference" => named(v["name"].as_str().unwrap_or("")).iter().for_each(|p| walk(p)),
                     "minecraft:entity_properties"
                     | "minecraft:entity_scores"
@@ -1632,7 +1698,13 @@ impl Server {
     /// W8c: world lent to the loot tables: full evaluator of the draw-free loot conditions
     /// (location, entity properties, damage source…) and the data the draws read.
     pub(crate) fn loot_world<'s>(&'s self, ctx: Ctx<'s>) -> LootView<'s> {
-        LootView { sv: self, ctx, all: false }
+        LootView { sv: self, ctx, all: false, entities: false }
+    }
+
+    /// [`Self::loot_world`] for a draw that describes no entity, damage nor place itself (a block's,
+    /// a chest's, a command's): the world answers every condition about them.
+    pub(crate) fn loot_world_with_entities<'s>(&'s self, ctx: Ctx<'s>) -> LootView<'s> {
+        LootView { entities: true, ..self.loot_world(ctx) }
     }
 
     /// Block `name` in the block tag `tag` (the loot engine's `block_tag`).
@@ -1685,15 +1757,14 @@ impl Server {
         out
     }
 
-    /// Integer range (`IntRange`: constant bounds or simple providers).
-    fn p_int_range(&self, r: &Value, x: i32) -> bool {
+    /// Integer test: the value `x` must equal, or `{min, max}`; numbers read in place, any other
+    /// provider by the loot engine.
+    fn p_int_range(&self, r: &Value, x: i32, ctx: &Ctx<'_>) -> bool {
         match r {
+            Value::Null => true,
             Value::Number(n) => n.as_i64() == Some(i64::from(x)),
-            Value::Object(o) => {
-                let b = |k: &str| o.get(k).and_then(|v| v.as_f64().or_else(|| v.get("value").and_then(Value::as_f64)));
-                b("min").is_none_or(|m| f64::from(x) >= m) && b("max").is_none_or(|m| f64::from(x) <= m)
-            }
-            _ => true,
+            Value::Object(o) if o.values().all(Value::is_number) => ints(Some(r), i64::from(x)),
+            _ => self.with_loot(ctx, |loot, lctx, rng| loot.int_test(r, &Value::from(x), lctx, rng)),
         }
     }
 }

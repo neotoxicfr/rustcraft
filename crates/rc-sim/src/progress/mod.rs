@@ -974,17 +974,13 @@ impl Server {
                 let b = data.blocks.iter().position(|x| x.name == name).map_or(u32::MAX, |i| i as u32);
                 tags.get(tag.trim_start_matches('#')).is_some_and(|v| v.binary_search(&b).is_ok())
             };
-            let world = self.loot_world(pred::Ctx {
+            let world = self.loot_world_with_entities(pred::Ctx {
                 this: Some(pred::Who::E(crate::commands::ents::E::Player)),
                 origin: Some(self.pos),
                 ..Default::default()
             });
             let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-            let ctx = crate::loot::Ctx {
-                this_type: Some("minecraft:player".to_owned()),
-                world: Some(&world),
-                ..Default::default()
-            };
+            let ctx = crate::loot::Ctx { world: Some(&world), ..Default::default() };
             loot.drops(table, &ctx, &mut rng)
         };
         match &seq {

@@ -2086,12 +2086,9 @@ impl Server {
         };
         // The loot's draw lends the world to the conditions (location offset of tall grass,
         // breaking player).
-        let drops = if crate::loot::loot_context_borrowed() {
-            let mined = crate::block_loot::BlockRemoval::Mined { tool: tool.as_ref(), by_player: true };
-            self.draw_block_loot(p, state, mined)
-        } else {
-            self.mined_block_loot_with_owned_context(p, state, block, tool.as_ref(), true)
-        };
+        let breaker = crate::block_loot::Breaker::Entity(crate::commands::ents::E::Player.into());
+        let mined = crate::block_loot::BlockRemoval::Mined { tool: tool.as_ref(), breaker };
+        let drops = self.draw_block_loot(p, state, mined);
         for d in drops {
             self.pop_resource(p, d);
         }

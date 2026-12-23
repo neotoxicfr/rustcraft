@@ -278,7 +278,7 @@ fn destroy_blocks(s: &mut Server, m: &mut Mob) {
             for x in b[0] - w..=b[0] + w {
                 let p = [x, y, z];
                 if can_destroy(s, p) {
-                    destroyed = s.mob_destroy_block(p, true, m.id) || destroyed;
+                    destroyed = s.mob_destroy_block(p, true, m) || destroyed;
                 }
             }
         }
