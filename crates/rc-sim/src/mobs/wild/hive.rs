@@ -376,7 +376,7 @@ pub fn anger_nearby(s: &mut Server, p: [i32; 3]) {
 /// spectators aside (the installed one first; in singleplayer, the player alone).
 fn players_in_area(s: &Server, area: &rc_physics::Aabb) -> smallvec::SmallVec<[i32; 8]> {
     let mut found = smallvec::SmallVec::new();
-    if s.game_mode != 3 && s.player_stands_here() && s.player_aabb().intersects(area) {
+    if s.game_mode != 3 && s.player_present_here() && s.player_aabb().intersects(area) {
         found.push(s.player_id);
     }
     found.extend(s.other_players_in(area).into_iter().map(|(id, ..)| id));

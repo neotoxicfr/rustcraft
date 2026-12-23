@@ -108,3 +108,21 @@ fn a_dead_host_is_in_the_way_until_it_is_removed() {
         assert_eq!(found, (counted, counted), "dead for {ticks} ticks");
     }
 }
+
+/// Bees angered by a broken hive leave alone a player the game removed from the world after its
+/// death. Fails on the code before: they went for it until it respawned.
+#[test]
+fn bees_leave_alone_a_dead_player_once_it_is_removed() {
+    let mut t = open("m23-dead-bees");
+    let above = f64::from(FLOOR + 1);
+    host_ready(&mut t, [0.5, above, 0.5]);
+    let bee = t.s.new_mob(crate::mobs::species::Kind::Bee, [2.5, above, 0.5], 0.0);
+    let id = bee.id;
+    t.s.add_mob(bee);
+    for (ticks, angered) in [(20, false), (19, true)] {
+        (t.s.life.vit.dead, t.s.life.vit.death_time) = (true, ticks);
+        crate::mobs::wild::hive::anger_nearby(&mut t.s, [2, FLOOR + 1, 2]);
+        let i = t.s.mob_index(id).expect("bee");
+        assert_eq!(t.s.mobs.list.get(i).expect("bee").target.is_some(), angered, "dead for {ticks} ticks");
+    }
+}
