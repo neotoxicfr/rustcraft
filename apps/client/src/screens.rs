@@ -18,6 +18,8 @@ use crate::inventory::PlayerInventory;
 use crate::menu::{self, Kind, Menu, Rules};
 use crate::tooltips::{Audience, shared_cache};
 
+pub(crate) mod narration;
+
 /// Protocol click: slot, button, mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Click {

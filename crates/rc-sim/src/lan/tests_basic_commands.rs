@@ -249,7 +249,8 @@ fn teammsg_recipients() {
     let _ = (got(&bob, "-"), got(&carl, "-"));
     assert_eq!(run(&mut t, "teammsg hi"), (true, 2));
     assert!(chat_keys(&drain(&t)).contains(&"chat.type.team.sent".to_owned()));
-    assert!(got(&bob, "chat.type.team.text"), "teammate");
+    // The name of the team is in the message of the player; the key of the line is their client's.
+    assert!(got(&bob, "chat.type.team.hover"), "teammate");
     assert!(!got(&carl, "chat.type.team"), "outside the team");
     let src = t.s.server_source();
     assert!(!t.s.perform(src, "teammsg hi").0, "without an entity");

@@ -10,6 +10,8 @@ use crate::gui::Gui;
 use crate::kept_text::Kept;
 use crate::special::inside;
 
+mod narration;
+
 pub struct SignEdit {
     pub pos: [i32; 3],
     pub front: bool,

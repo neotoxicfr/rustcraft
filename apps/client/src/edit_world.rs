@@ -85,7 +85,7 @@ impl EditWorld {
         }
     }
 
-    fn layout(&mut self, gui: &Gui) {
+    pub(crate) fn layout(&mut self, gui: &Gui) {
         let size = (gui.width as i32, gui.height as i32);
         if self.size == size {
             return;
@@ -102,7 +102,8 @@ impl EditWorld {
         self.top = top;
         let mut f = TextField::new(Vec::new());
         f.replace(self.name.chars().collect(), usize::MAX);
-        let field = Widget::new(NAME, Kind::Field(Box::new(f)), x, top + 39, 200, 20, Vec::new());
+        let field = Widget::new(NAME, Kind::Field(Box::new(f)), x, top + 39, 200, 20, Vec::new())
+            .named(t(gui, "selectWorld.enterName"));
         let mut reset = Widget::button(RESET_ICON, x, top + 64, 200, &t(gui, "selectWorld.edit.resetIcon"));
         reset.active = self.dir.join("icon.png").is_file();
         let mut save = Widget::button(SAVE, x, top + 214, 98, &t(gui, "selectWorld.edit.save"));
@@ -291,7 +292,11 @@ impl Optimizing {
         self.tick()
     }
 
-    fn layout(&mut self, gui: &Gui) {
+    pub(crate) fn shown_title(&self, lang: &rc_text::Lang) -> String {
+        tr(lang, "optimizeWorld.title", std::slice::from_ref(&self.title))
+    }
+
+    pub(crate) fn layout(&mut self, gui: &Gui) {
         let size = (gui.width as i32, gui.height as i32);
         if self.size == size {
             return;

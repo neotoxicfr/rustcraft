@@ -221,3 +221,23 @@ fn a_recreated_world_without_its_type_is_custom() {
     assert!(s.c.asks_before_creating());
     assert_eq!((s.c.world_type.clone(), s.c.new_world().preset), (None, Preset::Dimensions(dimensions)));
 }
+
+/// The narrator names the type the button goes to: the one of the pack after the last of the game,
+/// then the first again. Needs a GPU too, skipped without it.
+#[test]
+fn the_narrator_says_the_next_type_of_a_pack() {
+    let Some(stage) = crate::tests_ecarts_m41::Stage::new() else { return };
+    let Some(mut s) = Screen::new("narrated") else { return };
+    s.pack("isles", &[], &[(ISLES_FILE, ISLES), (NORMAL_TAG, ADDED)]);
+    assert!(s.choose(&["isles"]));
+    s.c.tab = 1;
+    let mut next = |d: i32| {
+        s.c.cycle_type(d, false);
+        s.c.relayout();
+        s.c.layout(&stage.gui);
+        s.c.panel.get_mut(TYPE).and_then(|w| w.say.as_ref()?.next.clone()).expect("next type")
+    };
+    let named = |key: &str| gv(&stage.gui, "selectWorld.mapType", &stage.t(key));
+    assert_eq!(next(-1), named("generator.minecraft.normal"));
+    assert_eq!(next(-1), named("generator.t.isles"));
+}

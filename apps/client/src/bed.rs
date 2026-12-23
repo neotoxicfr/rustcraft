@@ -440,7 +440,10 @@ impl crate::App {
         };
         use rc_audio::Category as C;
         match kind {
-            0 => self.chat.add_client(Component::translate("block.minecraft.spawn.not_valid", vec![])),
+            0 => {
+                let c = Component::translate("block.minecraft.spawn.not_valid", vec![]);
+                self.chat.add_client_told(c, Some(crate::narrator::Source::SystemChat));
+            }
             4 => self.open_win_screen(),
             5 if param == 0.0 => self.open_demo_intro(),
             5 => {

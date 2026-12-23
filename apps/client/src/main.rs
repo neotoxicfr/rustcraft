@@ -84,6 +84,8 @@ mod maps;
 mod menu;
 mod menus;
 mod nametag;
+mod narrator;
+mod narrator_app;
 mod oit;
 mod options;
 mod outline;
@@ -542,12 +544,15 @@ struct App {
     change_delays: display_delay::ChangeDelays,
     /// Special screens outside containers, 3D interface models (`special.rs`).
     special: special::Special,
+    narrator: narrator::Narrator,
 }
 
 fn main() {
     startup::run();
 }
 
+#[cfg(test)]
+mod tests_ecarts_m41;
 #[cfg(test)]
 mod tests_ecarts_m29;
 #[cfg(test)]

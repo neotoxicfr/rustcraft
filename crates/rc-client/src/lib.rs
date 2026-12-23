@@ -156,6 +156,8 @@ pub enum Event {
         component: Box<rc_text::Component>,
         tag: ChatTag,
     },
+    /// What the narrator says of the player message emitted just before.
+    ChatNarration(Box<rc_text::Component>),
     /// Signature of the player message emitted just before (for `delete_chat`).
     ChatSignature(chat::Signature),
     /// Original signed text of the "modified" message emitted just before (tooltip of the tag).
@@ -174,8 +176,10 @@ pub enum Event {
         action: i32,
         entries: Vec<String>,
     },
-    /// Action bar text.
+    /// Message of the game shown in the action bar: the narrator says it.
     ActionBar(Box<rc_text::Component>),
+    /// Action bar text of the titles (`/title actionbar`), never said.
+    SilentActionBar(Box<rc_text::Component>),
     /// Game event (rain: types 1, 2, 7, 8).
     GameEvent {
         kind: u8,
@@ -563,3 +567,5 @@ mod tests {
 mod event_layout_tests;
 #[cfg(test)]
 mod session_close_tests;
+#[cfg(test)]
+mod tests_ecarts_m41; // what the narrator says of the messages

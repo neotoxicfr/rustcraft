@@ -9,6 +9,8 @@ use rc_text::{Arg, Component, StyledChar};
 
 use crate::gui::Gui;
 
+mod narration;
+
 /// Screen button: GUI position and size, label.
 struct Button {
     x: i32,

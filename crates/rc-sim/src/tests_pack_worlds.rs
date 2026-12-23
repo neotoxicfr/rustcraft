@@ -399,8 +399,11 @@ fn one_block(name: &str) -> Vec<u8> {
 #[test]
 fn a_reload_brings_the_templates_of_the_packs() {
     let w = World::new("reload", Preset::Flat, &[]);
-    w.write("data/t/structure/dot.nbt", &one_block("minecraft:gold_block"));
+    let gold = one_block("minecraft:gold_block");
+    w.write("data/t/structure/dot.nbt", &gold);
     let mut p = w.open();
+    // What the terrain places: the bytes of the file, which are no text.
+    assert_eq!(p.s.wgs.packs.files["data/t/structure/dot.nbt"][..], gold[..]);
     p.s.load_now(&[(-1, -1), (-1, 0), (0, -1), (0, 0)]);
     assert!(run(&mut p, "place template t:dot 4 100 4"), "template not found");
     assert_eq!(block(&p, [4, 100, 4]), "minecraft:gold_block");

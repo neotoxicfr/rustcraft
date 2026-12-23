@@ -10,6 +10,8 @@ use crate::gui::Gui;
 use crate::pause::Shown;
 use crate::widgets::{self, Event, Kind, List, Panel, TextField, Widget, chars, tr};
 
+mod narration;
+
 const FIELD: u32 = 5;
 const DEFAULT: u32 = 1;
 const PERFORMANCE: u32 = 2;
@@ -21,12 +23,15 @@ const ROW_WIDTH: i32 = 350;
 const HEADER: i32 = 61;
 const FOOTER: i32 = 33;
 
+#[derive(Default)]
 pub struct OptionsScreen {
     pub panel: Panel,
     /// UI size, version of the active list and scale setting at the last mount.
     built: Option<(i32, i32, u64, i32, String)>,
     /// Scale and language table the slider's text was written for.
     label: Option<(i32, u64)>,
+    /// Search the narrator last read the list with.
+    told: String,
 }
 
 /// Handle position of the scale slider for the setting `v` (-1 unchanged, 0 auto, 1..=max).
@@ -72,6 +77,7 @@ impl OptionsScreen {
         let field = old_field.unwrap_or_else(|| {
             let hint = chars(&format!("§7§o{}", t("debug.options.search")));
             Widget::new(FIELD, Kind::Field(Box::new(TextField::new(hint))), 0, 0, third, 20, Vec::new())
+                .named(t("debug.options.search"))
         });
         let search = match &field.kind {
             Kind::Field(f) => f.value(),
@@ -110,21 +116,20 @@ impl OptionsScreen {
             if cat != Some(e.text) {
                 cat = Some(e.text);
                 let key = if e.text { "debug.options.category.text" } else { "debug.options.category.renderer" };
-                let mut lw = Widget::new(
-                    0,
-                    Kind::Label { color: 0xffff_ffff, centered: true },
-                    0,
-                    2 + top + 6,
-                    w,
-                    9,
-                    chars(&format!("§l§n{}", t(key))),
-                );
+                // It takes the focus, like the titles of the other lists.
+                let label = chars(&format!("§l§n{}", t(key)));
+                let lw = rc_text::width(gui, &label) + 8;
+                let mut lw = Widget::new(0, Kind::Title, (w - lw) / 2, 2 + top + 2, lw, 17, label);
                 lw.in_list = true;
                 widgets.push(lw);
+                list.rows.push((2 + top, 20));
                 top += 20;
             }
+            list.rows.push((2 + top, 20));
             let allowed = !reduced || e.reduced;
-            let name = if allowed { chars(e.id) } else { chars(&format!("§o{}", e.id)) };
+            // Its code of style is read with it.
+            let id = if allowed { e.id.to_owned() } else { format!("§o{}", e.id) };
+            let name = chars(&id);
             let mut nl = Widget::new(
                 0,
                 Kind::Label { color: if allowed { 0xffff_ffff } else { 0xff80_8080 }, centered: false },
@@ -155,6 +160,13 @@ impl OptionsScreen {
                     Widget::new(ROW + 3 * i as u32 + k as u32, Kind::Button, bx + 60 * k as i32, 2 + top, 60, 16, msg);
                 b.active = !current;
                 b.in_list = true;
+                b.say(|s| {
+                    let now = tr(lang, &format!("debug.entry.currently.{}", status.name()), std::slice::from_ref(&id));
+                    s.title = Some(tr(lang, "options.generic_value", &[now, label.clone()]));
+                    s.usage = Some(["focused", "hovered"].map(|by| {
+                        tr(lang, &format!("narration.cycle_button.usage.{by}"), std::slice::from_ref(&label))
+                    }));
+                });
                 widgets.push(b);
             }
             top += 20;
@@ -189,6 +201,15 @@ impl OptionsScreen {
         self.panel.focus = focus.or(Some(0));
         self.built = Some((w, h, d.version, 0, search));
         self.label = Some((scale, lang.generation));
+    }
+
+    /// Mounts the components again if the size, the statuses or the search changed.
+    fn mount(&mut self, gui: &Gui, d: &DebugScreen, scale: i32) {
+        // Scale excluded from the key: the slider updates in place (continuous drag).
+        let size = (gui.width as i32, gui.height as i32, d.version);
+        if !self.built.as_ref().is_some_and(|b| (b.0, b.1, b.2) == size && self.same_search(&b.4)) {
+            self.build(gui, d, scale);
+        }
     }
 
     /// Keyboard step of the discrete scale slider: the screen computes the next value and moves
@@ -230,12 +251,7 @@ impl DebugScreen {
         in_world: bool,
     ) {
         let Some(mut s) = self.options_screen.take() else { return };
-        // Scale excluded from the key: the slider updates in place (continuous drag).
-        let size = (gui.width as i32, gui.height as i32, self.version);
-        let mounted = s.built.as_ref().is_some_and(|b| (b.0, b.1, b.2) == size && s.same_search(&b.4));
-        if !mounted {
-            s.build(gui, self, scale);
-        }
+        s.mount(gui, self, scale);
         let label = (scale, gui.lang.generation);
         if s.label != Some(label)
             && let Some(w) = s.panel.get_mut(SCALE)
@@ -329,7 +345,7 @@ impl crate::App {
         // the dialog had taken the place of.
         self.leave_screen();
         self.debug.switcher = None;
-        let mut s = OptionsScreen { panel: Panel::default(), built: None, label: None };
+        let mut s = OptionsScreen::default();
         s.panel.keyboard = true;
         self.debug.options_screen = Some(s);
         self.keys.clear();
@@ -512,6 +528,7 @@ mod tests {
             panel: Panel::new(vec![Widget::new(SCALE, kind, 0, 0, 110, 20, Vec::new())]),
             built: None,
             label: None,
+            told: String::new(),
         };
         s.panel.focus = Some(0);
         let mut ev = Vec::new();
@@ -535,11 +552,11 @@ mod tests {
         let mut f = TextField::new(Vec::new());
         f.text = "fps".chars().collect();
         let field = Widget::new(FIELD, Kind::Field(Box::new(f)), 0, 0, 100, 20, Vec::new());
-        let s = OptionsScreen { panel: Panel::new(vec![field]), built: None, label: None };
+        let s = OptionsScreen { panel: Panel::new(vec![field]), built: None, label: None, told: String::new() };
         assert!(s.same_search("fps"));
         assert!(!s.same_search("fp"));
         assert!(!s.same_search(""));
-        let s = OptionsScreen { panel: Panel::default(), built: None, label: None };
+        let s = OptionsScreen { panel: Panel::default(), built: None, label: None, told: String::new() };
         assert!(s.same_search(""));
         assert!(!s.same_search("fps"));
     }

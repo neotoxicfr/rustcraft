@@ -29,6 +29,8 @@ pub fn title_mode_key(solo: bool, published: bool, lan_guest: bool) -> &'static 
     }
 }
 
+mod narration;
+
 #[test]
 fn window_title_names_an_open_lan_world() {
     assert_eq!(title_mode_key(true, false, false), "title.singleplayer");
@@ -61,6 +63,10 @@ pub enum Action {
     ResetDemo,
     /// System notification (title, message).
     Toast(Box<(Component, Option<Component>)>),
+    /// Text for the narrator, after the others.
+    Say(String),
+    /// Narrator option changed: said, and shown in a notification.
+    Narrator,
     /// Reply to the server's code of conduct: accepted, "do not warn again" box, text.
     Conduct { accepted: bool, remember: bool, text: String },
     /// "Disconnect" on the reconfiguration screen.
@@ -82,6 +88,7 @@ const OPTIONS: u32 = 7;
 const QUIT: u32 = 8;
 const PLAY_DEMO: u32 = 9;
 const RESET_DEMO: u32 = 10;
+const CREDITS: u32 = 11;
 
 /// "Splash" text (§ 1.3): lines of the file, without the line that is never shown.
 pub fn splash_lines(text: &str) -> Vec<String> {
@@ -177,12 +184,6 @@ impl Title {
             1.0
         };
         (if self.keep_logo { 1.0 } else { rest }, rest)
-    }
-
-    /// The kept texts, built again when the language or the fonts changed since.
-    fn texts(&mut self, gui: &Gui) -> &TitleTexts {
-        let splash = self.splash.as_deref();
-        self.texts.get(gui, self.keep_texts, |gui| TitleTexts::new(gui, splash))
     }
 }
 
@@ -953,6 +954,7 @@ impl Front {
                             out.push(Action::Menu(vec![menus::Id::Options, menus::Id::Accessibility]))
                         }
                         Event::Press(QUIT) => out.push(Action::Quit),
+                        Event::Press(CREDITS) => out.push(Action::Menu(vec![menus::Id::Credits])),
                         _ => {}
                     }
                 }
@@ -1053,11 +1055,11 @@ impl Front {
                     }
                 }
             }
-            Screen::Onboarding(n) => {
-                if let Some(crate::notices::OnboardOut::Menu(ids)) = n.handle(&events, escape) {
-                    out.push(Action::Menu(ids));
-                }
-            }
+            Screen::Onboarding(n) => match n.handle(o, &events, escape) {
+                Some(crate::notices::OnboardOut::Menu(ids)) => out.push(Action::Menu(ids)),
+                Some(crate::notices::OnboardOut::Narrator) => out.extend([Action::Narrator, Action::SaveOptions]),
+                None => {}
+            },
             Screen::Reconfig(n) => {
                 if n.wants_disconnect(&events) {
                     out.push(Action::LeaveServer);
@@ -1149,6 +1151,9 @@ impl Front {
         }
         self.insert_account_notices(&gui.lang);
         let outs = match self.stack.last_mut() {
+            Some(Screen::Multiplayer(m)) => {
+                return m.worlds_found(gui).into_iter().map(Action::Say).collect();
+            }
             Some(Screen::Solo(s)) => {
                 let mut outs = match self.world_pack_result.take() {
                     Some(ok) => s.world_pack_done(gui, ok),
@@ -1266,13 +1271,6 @@ impl Front {
             && d.key_confirms(*k)
         {
             return self.handle(gui, o, vec![Event::Press(crate::server_list::DIRECT_SELECT)], false);
-        }
-        // Copyright notice (bottom right): "Credits & Attribution".
-        if let (Some(Screen::Title(t)), Input::Press(m, 0, _)) = (self.stack.last_mut(), &i)
-            && over_credits(gui, t.texts(gui).credits_width, *m)
-        {
-            self.clicks += 1;
-            return vec![Action::Menu(vec![menus::Id::Credits])];
         }
         let mut ev = Vec::new();
         let Some(p) = self.panel() else { return Vec::new() };
@@ -1486,6 +1484,15 @@ fn title_widgets(gui: &Gui, (w, h): (i32, i32), demo: Option<bool>, refusal: Opt
     );
     v.push(Widget::button(OPTIONS, x, icons_y + 24, 98, &t("menu.options")));
     v.push(Widget::button(QUIT, w / 2 + 2, icons_y + 24, 98, &t("menu.quit")));
+    // Copyright notice (bottom right), a button without its frame: "Credits & Attribution".
+    let credits = t("title.credits");
+    let width = rc_text::width(gui, &chars(&credits));
+    let (cx, cy) = credits_corner(gui, width);
+    let area = Kind::Area { sound: true, outline: false, extra: 0 };
+    v.push(Widget::new(CREDITS, area, cx, cy, width, 10, Vec::new()).saying(|s| {
+        s.title = Some(tr(&gui.lang, "gui.narrate.button", &[credits]));
+        s.usage = Some([t("narration.button.usage.focused"), t("narration.button.usage.hovered")]);
+    }));
     v
 }
 
@@ -1530,7 +1537,8 @@ fn draw_title(t: &mut Title, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32,
     }
     // Version (§ 1.5) at the bottom left, copyright at the bottom right.
     gui.text(q, &texts.version, 2.0, (h - 10) as f32, a | 0xff_ffff, true, 0);
-    let hover = mouse.is_some_and(|m| over_credits(gui, texts.credits_width, m));
+    let focus = t.panel.focus.and_then(|i| t.panel.widgets.get(i)).is_some_and(|w| w.id == CREDITS);
+    let hover = focus || mouse.is_some_and(|m| over_credits(gui, texts.credits_width, m));
     let (cx, cy) = credits_corner(gui, texts.credits_width);
     gui.text(q, texts.credits(hover), cx as f32, cy as f32, a | 0xff_ffff, true, 0);
     for wd in &mut t.panel.widgets {
