@@ -210,6 +210,7 @@ impl Server {
             let src = Some(crate::mobs::recent::vibration::Src::Other);
             self.game_event_src("minecraft:explode", c.pos, src, None);
             self.blast_direct_next(by, c.id, |s| s.cart_to_nbt(c)); // L10-COMBAT
+            self.proj.blast_by_next = Some(c.uuid);
             self.explode_with(
                 None,
                 by,
@@ -537,7 +538,9 @@ impl Server {
             let exposure = f64::from(self.seen_percent(center, &c.bbox()));
             let power = (1.0 - dist) * exposure;
             let damage = ((power * power + power) / 2.0 * 7.0 * diameter + 1.0) as f32;
-            self.cart_hurt(&mut c, ty, damage, by);
+            if self.blast_may_hurt_object(c.uuid) {
+                self.cart_hurt(&mut c, ty, damage, by);
+            }
             c.vel = [c.vel[0] + dir[0] * power, c.vel[1] + dir[1] * power, c.vel[2] + dir[2] * power];
             c.needs_sync = true;
             self.carts.list[i] = Some(c);

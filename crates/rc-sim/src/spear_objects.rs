@@ -81,13 +81,14 @@ impl Server {
         let carts = self.carts.list.iter().flatten();
         let carts = carts.filter(|c| !c.removed && !c.invulnerable && c.invulnerable_time <= 0 && c.id != root);
         out.extend(carts.filter(|c| hit(c.pos, c.bbox())).map(|c| object(c.id, ObjectKind::Vehicle)));
-        let crystals = self.mobs.end.crystals.iter().filter(|c| !c.removed && !c.invulnerable);
+        let crystals = self.mobs.end.crystals.iter().filter(|c| !c.removed && !c.invulnerable && c.invulnerable_time <= 0);
         out.extend(crystals.filter(|c| hit(c.pos, c.bbox())).map(|c| object(c.id, ObjectKind::Crystal)));
-        let blocks = self.bs.entities.list.iter().filter(|e| !e.removed && hit(e.pos, moving_block_box(e.pos)));
+        let blocks = self.bs.entities.list.iter().filter(|e| !e.removed && !e.common.protected());
+        let blocks = blocks.filter(|e| hit(e.pos, moving_block_box(e.pos)));
         out.extend(blocks.map(|e| {
             object(e.id, if matches!(e.kind, EntKind::Tnt(_)) { ObjectKind::Tnt } else { ObjectKind::FallingBlock })
         }));
-        out.extend(self.proj.list.iter().filter(|p| !p.removed).filter_map(|p| {
+        out.extend(self.proj.list.iter().filter(|p| !p.removed && !p.common.protected()).filter_map(|p| {
             let kind = match p.kind {
                 PKind::ShulkerBullet => ObjectKind::ShulkerBullet,
                 k if redirectable(k) => ObjectKind::Redirectable,
@@ -146,7 +147,7 @@ impl Server {
                 self.cart_put(i, c);
                 hurt
             }
-            ObjectKind::Crystal => self.crystal_hurt(o.id, ty, Some(by), by == Ent::Player && self.game_mode == 1),
+            ObjectKind::Crystal => self.crystal_hurt(o.id, ty, Some(by)),
             ObjectKind::ShulkerBullet => self.bullet_destroy(o.id),
             ObjectKind::Interaction | ObjectKind::Tnt | ObjectKind::FallingBlock | ObjectKind::Redirectable => false,
         }
@@ -317,9 +318,11 @@ impl Server {
     fn mob_hurts_object(&mut self, m: &mut Mob, o: SpearObject, pos: [f64; 3], ty: &str, dmg: f32) -> bool {
         let by = Ent::Mob(m.id);
         self.ghost_push(m);
+        // Seen before the blast opens the walls: the game hurts first, then breaks the blocks.
+        let seen = (o.kind == ObjectKind::Crystal).then(|| self.seen_percent(pos, &m.bbox()));
         let hurt = self.spear_object_hurt(o, ty, dmg, by);
-        if hurt && o.kind == ObjectKind::Crystal {
-            self.blast_hits_mob(None, m, pos, 12.0, Some(by), "minecraft:player_explosion");
+        if hurt && seen.is_some() {
+            self.blast_hits_mob(m, pos, 12.0, Some(by), "minecraft:player_explosion", seen);
         }
         self.ghost_pop();
         if o.kind == ObjectKind::FallingBlock

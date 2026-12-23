@@ -1135,9 +1135,12 @@ impl Server {
             let o = [pos[0] - center[0], pos[1] + eye - center[1], pos[2] - center[2]];
             let olen = (o[0] * o[0] + o[1] * o[1] + o[2] * o[2]).sqrt();
             let exposure = f64::from(self.seen_percent(center, &b));
-            let refused = (by_mob && !griefing) || self.deco_refuses_blast(k, &e, ty, by);
+            let spared = !self.blast_may_hurt_object(nbtio::uuid(e.get("UUID")).unwrap_or(0));
+            let refused = spared || (by_mob && !griefing) || self.deco_refuses_blast(k, &e, ty, by);
             if matches!(k, DKind::Stand | DKind::Mannequin) {
-                if k == DKind::Mannequin {
+                if k == DKind::Mannequin && spared {
+                    // Unhurt, still pushed below.
+                } else if k == DKind::Mannequin {
                     let pow = (1.0 - dist) * exposure;
                     let dmg = ((pow * pow + pow) / 2.0 * 7.0 * double + 1.0) as f32;
                     self.mannequin_hurt(id, ty, dmg, by, Some(center));
@@ -1229,7 +1232,8 @@ impl Server {
             return None;
         }
         let reach = self.deco_blast_reach(compound, blast.center, blast.diameter)?;
-        let refused = blast.refused_by_rule || self.deco_refuses_blast(kind, compound, blast.ty, blast.by);
+        let spared = !self.blast_may_hurt_object(nbtio::uuid(compound.get("UUID")).unwrap_or(0));
+        let refused = spared || blast.refused_by_rule || self.deco_refuses_blast(kind, compound, blast.ty, blast.by);
         let living = matches!(kind, DKind::Stand | DKind::Mannequin);
         // A smashed stand or a killed attached decoration does not read its exposure: deciding
         // these first spares the rays cast towards its box (the blast's dominant cost).
@@ -1246,7 +1250,7 @@ impl Server {
             // by the resistance read before any hurt (as the former copy did).
             let strength = (1.0 - dist) * exposure * (1.0 - self.deco_knockback_resistance(kind, compound));
             let knockback = crate::mobs::mth::normalize(to_eye).map(|v| v * strength);
-            if kind == DKind::Mannequin {
+            if kind == DKind::Mannequin && !spared {
                 let power = (1.0 - dist) * exposure;
                 let damage = ((power * power + power) / 2.0 * 7.0 * blast.diameter + 1.0) as f32;
                 return Some(DecoBlastEffect::HurtMannequin { damage, knockback });

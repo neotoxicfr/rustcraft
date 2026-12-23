@@ -401,6 +401,13 @@ pub struct Projs {
     pub blast_next: Option<(i32, rc_proto::nbt::Nbt)>,
     /// That entity during its explosion (out of its list: found by identifier through it).
     pub blast_ent: Option<(i32, rc_proto::nbt::Nbt)>,
+    /// Entity about to explode that is still on its scoreboard team by then (TNT minecart, fireball,
+    /// wither skull, crystals of the dragon ritual; an End crystal set off and a primed TNT leave the
+    /// world first, and their team with it): taken by the explosion.
+    pub blast_by_next: Option<u128>,
+    /// That entity, or the exploding mob, during its explosion: it spares the members of its team
+    /// without friendly fire.
+    pub blast_by: Option<u128>,
     /// Local network: a hit on another player while it is resolved on that player's side
     /// (`other_players.rs`).
     pub other_player_hit: Option<Box<other_players::OtherPlayerHit>>,

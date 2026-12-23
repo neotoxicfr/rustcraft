@@ -139,6 +139,7 @@ impl Server {
                 continue;
             }
             let Some(kb) = push(self, p.pos, p.kind.name(), &p.bbox()) else { continue };
+            let hurt = hurt && self.blast_may_hurt_object(p.uuid);
             let p = &mut self.proj.list[i];
             p.vel = [p.vel[0] + kb[0], p.vel[1] + kb[1], p.vel[2] + kb[2]];
             p.needs_sync = true;
@@ -150,6 +151,7 @@ impl Server {
         for i in 0..self.proj.hooks.len() {
             let Some(h) = &self.proj.hooks[i] else { continue };
             let Some(kb) = push(self, h.p.pos, "minecraft:fishing_bobber", &h.p.bbox()) else { continue };
+            let hurt = hurt && self.blast_may_hurt_object(h.p.uuid);
             let Some(h) = self.proj.hooks[i].as_mut() else { continue };
             h.p.vel = [h.p.vel[0] + kb[0], h.p.vel[1] + kb[1], h.p.vel[2] + kb[2]];
             h.p.needs_sync = true;

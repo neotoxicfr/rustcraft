@@ -15,6 +15,8 @@ use crate::mobs::piglins::spear::ReachSegment;
 use crate::mobs::species::Kind;
 use crate::other_dimension_send_tests::{new_world, run};
 use crate::player::Stack;
+use crate::projectiles::physics::{BlockHit, Hit};
+use crate::projectiles::{PKind, Proj};
 use crate::spear_objects::{ObjectKind, SpearObject};
 
 /// Height of the feet on the ground of the flat world.
@@ -171,6 +173,144 @@ fn members_of_a_team_without_friendly_fire_do_not_hurt_each_other() {
                 assert_eq!(touch.0, hurts, "contact of {:?}, {what}", p.s.mob_ref(id).expect("mob").kind);
                 let i = p.s.mob_index(id).expect("mob");
                 *m = *p.s.mobs.list.take(i).expect("mob");
+            }
+        }
+    }
+}
+
+/// Centre of the blasts below, 1.5 to 1.6 blocks from each target.
+const BLAST: [f64; 3] = [0.5, G + 0.5, 2.0];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Bomb {
+    Creeper,
+    TntMinecart,
+    Fireball,
+    WitherSkull,
+    RitualCrystal,
+    EndCrystal,
+    PrimedTnt,
+}
+
+/// Blows `bomb` up at [`BLAST`], on the red team or on none.
+fn blow_up(p: &mut Probe, bomb: Bomb, in_team: bool) {
+    let join = |p: &mut Probe, uuid: u128| {
+        if in_team {
+            put_in_team(p, "red", uuid);
+        }
+    };
+    match bomb {
+        Bomb::Creeper => {
+            let creeper = p.s.new_mob(Kind::Creeper, BLAST, 0.0);
+            join(p, creeper.uuid);
+            p.s.mob_explode(&creeper, BLAST, 2.0);
+        }
+        Bomb::TntMinecart => {
+            let id = summon(p, "tnt_minecart 0.5 -59.5 2.0");
+            let (i, mut c) = p.s.cart_take(id).expect("TNT minecart");
+            join(p, c.uuid);
+            p.s.tnt_cart_explode(&mut c, None, 0.0);
+            p.s.cart_put(i, c);
+        }
+        Bomb::Fireball | Bomb::WitherSkull => {
+            let kind = if bomb == Bomb::Fireball { PKind::LargeFireball } else { PKind::WitherSkull };
+            let mut ball = Proj::new(kind, 900_433, BLAST, spear());
+            ball.power = 2;
+            join(p, ball.uuid);
+            // The bedrock, which no blast opens.
+            let ground = BlockHit { loc: BLAST, pos: [0, -64, 2], face: 1, inside: false, border: false };
+            p.s.proj_hit(&mut ball, Hit::Block(ground));
+        }
+        Bomb::RitualCrystal | Bomb::EndCrystal => {
+            let id = p.s.spawn_crystal(BLAST, 0.0, false);
+            let uuid = p.s.crystal(id).expect("crystal").uuid;
+            join(p, uuid);
+            if bomb == Bomb::EndCrystal {
+                assert!(p.s.crystal_hurt(id, "minecraft:arrow", None), "not set off");
+            } else {
+                p.s.respawn_stage_tick(crate::mobs::end::fight::Stage::SummoningDragon, &[id], 100);
+            }
+        }
+        Bomb::PrimedTnt => {
+            let id = summon(p, "tnt 0.5 -59.5 2.0 {fuse:1,NoGravity:1b}");
+            let uuid = p.s.bs.entities.list.iter().find(|e| e.id == id).expect("TNT").uuid;
+            join(p, uuid);
+            p.tick();
+        }
+    }
+}
+
+/// Whatever explodes on the red team, without friendly fire, hurts no red entity, creature or not,
+/// and pushes it all the same; on no team it hurts them all. An End crystal set off and a primed
+/// TNT leave the world, and their team with it, before they explode: they hurt everyone. The
+/// advancements left to earn change nothing to it. Fails on the code before: only a creeper spared
+/// the creatures and the players, nothing spared the rest, and a TNT spared them while a kill
+/// criterion was open.
+#[test]
+fn a_blast_spares_the_team_of_what_explodes() {
+    let mut p = world("m43-blast-teams");
+    run(&mut p, "team add red");
+    run(&mut p, "team modify red friendlyFire false");
+    let name = p.s.name.clone();
+    run(&mut p, &format!("team join red {name}"));
+    let targets = [
+        "zombie 0.5 -60 0.5 {NoAI:1b,PersistenceRequired:1b}",
+        "mannequin 0.5 -60 3.5",
+        "armor_stand 1.5 -60 3.0",
+        "oak_boat 2.0 -60 2.0",
+        "end_crystal -1.0 -60 2.0",
+        "shulker_bullet -0.5 -59.5 3.0",
+        "item -0.5 -60 3.0 {Item:{id:\"minecraft:stone\",count:1}}",
+    ];
+    let bombs = [
+        Bomb::Creeper,
+        Bomb::TntMinecart,
+        Bomb::Fireball,
+        Bomb::WitherSkull,
+        Bomb::RitualCrystal,
+        Bomb::EndCrystal,
+        Bomb::PrimedTnt,
+    ];
+    for open_criterion in [false, true] {
+        let mut raw = std::collections::BTreeMap::new();
+        if open_criterion {
+            let kill = serde_json::json!({"trigger": "minecraft:player_killed_entity"});
+            raw.insert("m43:kill".to_owned(), serde_json::json!({"criteria": {"c": kill}}));
+        }
+        p.s.prog.reload(std::sync::Arc::new(crate::progress::Tree::build(raw)));
+        p.s.deco.switches.explosion_borrow = open_criterion; // both ways of the decorations
+        for bomb in bombs {
+            for in_team in [false, true] {
+                clear(&mut p);
+                full_health(&mut p);
+                p.s.pos = CARRIER;
+                p.s.mobs.player_ticks = 100;
+                let ids = targets.map(|t| summon(&mut p, t));
+                run(&mut p, "team join red @e[type=!player]");
+                blow_up(&mut p, bomb, in_team);
+
+                let [zombie, mannequin, stand, boat, crystal, bullet, item] = ids;
+                let low = |id: i32| kept(&p, id).and_then(|e| crate::nbtio::float(e, "Health")).is_some_and(|h| h < 20.0);
+                let hurt = [
+                    p.s.life.vit.health < 20.0,
+                    p.s.mob_ref(zombie).is_none_or(|m| m.health < 20.0),
+                    kept(&p, mannequin).is_none() || low(mannequin),
+                    kept(&p, stand).is_none(),
+                    p.s.cart_ref(boat).is_none_or(|c| c.damage > 0.0),
+                    p.s.crystal(crystal).is_none(),
+                    !p.s.proj.list.iter().any(|b| b.id == bullet && !b.removed),
+                    !p.s.life.drops.iter().any(|d| d.id == item && !d.is_removed() && d.health == 5),
+                ];
+                let spared = in_team && !matches!(bomb, Bomb::EndCrystal | Bomb::PrimedTnt);
+                let what = format!("{bomb:?}, in the team {in_team}, open criterion {open_criterion}");
+                assert_eq!(hurt, [!spared; 8], "{what}");
+                if spared {
+                    assert_ne!(p.s.mob_ref(zombie).expect("zombie").vel, [0.0; 3], "zombie not pushed: {what}");
+                    assert_ne!(vehicle(&p, boat).vel, [0.0; 3], "boat not pushed: {what}");
+                    for id in [mannequin, stand] {
+                        assert_ne!(motion(&p, id), [0.0; 3], "decoration not pushed: {what}");
+                    }
+                }
             }
         }
     }
@@ -426,7 +566,54 @@ fn a_mob_charge_touches_what_is_no_creature() {
     assert_eq!(velocity(&p, id), [0.0; 3], "TNT");
     clear(&mut p);
 
+    let (id, _) = charge(&mut p, "shulker_bullet 0.5 -59 2.5", [1.1, 2.5]);
+    assert!(!p.s.proj.list.iter().any(|b| b.id == id && !b.removed), "the bullet flies on");
+    clear(&mut p);
+
+    // Sent back by a player alone.
+    let (id, _) = charge(&mut p, "fireball 0.5 -59 2.5 {Motion:[0d,0.125d,0d],Owner:[I;1,2,3,4]}", [1.3, 2.5]);
+    let ball = p.s.proj.list.iter().find(|b| b.id == id && !b.removed).expect("the fireball");
+    let owner = u128::from_be_bytes([0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4]);
+    assert_eq!((ball.vel, ball.owner), ([0.0, 0.125, 0.0], Some(owner)), "fireball");
+    clear(&mut p);
+
     let (id, m) = charge(&mut p, "end_crystal 0.5 -60 2.5", [1.0, 2.5]);
     assert!(p.s.crystal(id).is_none(), "the crystal stays");
     assert!(m.health < 20.0, "the blast spared the one that set it off");
+}
+
+/// What is invulnerable, for good or for a time, is no target of a spear. Fails on the code before:
+/// TNT, falling blocks and bullets were met whatever they were, a crystal while its time ran.
+#[test]
+fn a_spear_passes_through_what_is_invulnerable() {
+    let mut p = world("m43-invulnerable");
+    let seg = ReachSegment { from: [0.5, G + 0.3, 0.5], to: [0.5, G + 0.3, 4.5] };
+    let sand = "BlockState:{Name:\"minecraft:sand\"},Time:1";
+    for (what, nbt) in [("tnt", "fuse:80"), ("falling_block", sand), ("end_crystal", "ShowBottom:0b"), ("shulker_bullet", "Steps:0")] {
+        for (protection, met) in [("", true), (",Invulnerable:1b", false), (",invulnerable_time:20", false)] {
+            let id = summon(&mut p, &format!("{what} 0.5 -60 2.5 {{{nbt}{protection}}}"));
+            let mut out = Vec::new();
+            p.s.spear_objects(&seg, 0.0, p.s.player_id, &mut out);
+            assert_eq!(out.iter().any(|o| o.id == id), met, "{what}{protection}");
+            clear(&mut p);
+        }
+    }
+}
+
+/// The blast of a crystal reaches the creature whose spear set it off before it opens the walls:
+/// behind a block of dirt it takes the least damage. Fails on the code before (killed through the
+/// wall the blast had just broken).
+#[test]
+fn a_wall_covers_the_creature_that_sets_a_crystal_off() {
+    let mut p = world("m43-wall");
+    p.s.pos = [-12.5, G, -12.5];
+    let dirt = p.s.default_state("minecraft:dirt");
+    p.s.set_block([0, -60, 1], dirt, crate::blocks::flag::ALL);
+    let id = summon(&mut p, "end_crystal 0.5 -60 2.5");
+    let mut m = charger(&mut p, [0.5, G + 1.6, 2.5]);
+    assert_eq!(p.s.seen_percent([0.5, G, 2.5], &m.bbox()), 0.0, "setup: hidden");
+    p.s.spear_use_tick(&mut m);
+    assert!(p.s.crystal(id).is_none(), "the crystal stays");
+    assert!(p.s.is_air([0, -60, 1]), "setup: the wall broken");
+    assert!(m.health < 20.0 && m.health >= 18.0, "health {}", m.health);
 }

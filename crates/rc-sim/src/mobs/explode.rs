@@ -13,6 +13,7 @@ use super::mob::{Ent, Mob};
 use super::mth::dist2;
 use crate::block_loot::{BlockRemoval, Breaker};
 use crate::commands::ents::E;
+use crate::commands::scores::Team;
 use crate::player::Stack;
 use crate::progress::pred::Who;
 use crate::server::Server;
@@ -233,6 +234,8 @@ impl Server {
         let outer_hit = if direct.is_none() { self.proj.direct_hit.take() } else { None };
         let me = self.proj.blast_next.take();
         let outer_ent = std::mem::replace(&mut self.proj.blast_ent, me);
+        let exploding = source.map(|m| m.uuid).or(self.proj.blast_by_next.take());
+        let outer_by = std::mem::replace(&mut self.proj.blast_by, exploding);
         // Direct source in water: the exploding mob, otherwise the value
         // set by the caller (TNT, projectile), consumed here.
         let direct_wet = source.map_or(self.deco.blast_wet, |m| m.in_water);
@@ -274,7 +277,7 @@ impl Server {
         #[allow(clippy::neg_cmp_op_on_partial_ord)]
         let reaches_entities = !(radius < 1.0e-5);
         if reaches_entities {
-            self.explosion_hits_mobs(source, center, double, exclude, by, ty, paths);
+            self.explosion_hits_mobs(center, double, exclude, by, ty, paths);
             // The current player, then the other players of the local network: hurt and pushed like
             // the host (W8c: the direct cause is the explosion's, whoever is installed).
             let cause = match (source, blast) {
@@ -320,6 +323,7 @@ impl Server {
             self.ghost_pop();
         }
         self.proj.blast_ent = outer_ent;
+        self.proj.blast_by = outer_by;
         if direct.is_none() {
             self.proj.direct_hit = outer_hit;
         }
@@ -427,7 +431,6 @@ impl Server {
     #[allow(clippy::too_many_arguments)]
     fn explosion_hits_mobs(
         &mut self,
-        source: Option<&Mob>,
         center: [f64; 3],
         double: f32,
         exclude: Option<i32>,
@@ -441,20 +444,21 @@ impl Server {
         for id in ids {
             let Some(i) = self.mob_index(id) else { continue };
             let Some(mut o) = self.mobs.list.take(i) else { continue };
-            self.blast_hits_mob(source, &mut o, center, double, by, ty);
+            self.blast_hits_mob(&mut o, center, double, by, ty, None);
             self.mobs.list.put(i, o);
         }
     }
 
-    /// The part of an explosion mob `o` takes, held out of the list; `double`: twice the radius.
+    /// The part of an explosion mob `o` takes, held out of the list; `double`: twice the radius;
+    /// `seen`: its part the centre sees, when the blocks have changed since.
     pub(crate) fn blast_hits_mob(
         &mut self,
-        source: Option<&Mob>,
         o: &mut Mob,
         center: [f64; 3],
         double: f32,
         by: Option<Ent>,
         ty: &str,
+        seen: Option<f32>,
     ) {
         let pos = o.pos();
         let dist = dist2(pos, center).sqrt() / f64::from(double);
@@ -462,7 +466,7 @@ impl Server {
             return;
         }
         let dir = super::mth::normalize([pos[0] - center[0], o.eye_y() - center[1], pos[2] - center[2]]);
-        let exposure = self.seen_percent(center, &o.bbox());
+        let exposure = seen.unwrap_or_else(|| self.seen_percent(center, &o.bbox()));
         let pow = (1.0 - dist) * f64::from(exposure);
         let dmg = ((pow * pow + pow) / 2.0 * 7.0 * f64::from(double) + 1.0) as f32;
         if rc_data::env_flag!("RUSTCRAFT_S4LOG") {
@@ -471,7 +475,7 @@ impl Server {
         // Ghast hit by the explosion of a fireball sent back by the player: 1,000.
         let reflected = super::nether::reflected_fireball(o, self.mobs.fireballs.direct_large, by);
         let dmg = if reflected { 1000.0 } else { dmg };
-        if self.blast_may_hurt(source, Party::Mob(o)) {
+        if self.blast_may_hurt(Party::Mob(o)) {
             self.mob_hurt(o, ty, dmg, by, Some(center));
         }
         // Knockback power, then along the direction; reduced by the explosion
@@ -481,18 +485,20 @@ impl Server {
         o.needs_sync = true;
     }
 
-    /// The exploding entity (`source`: a mob held out of the list, otherwise the one kept as the
-    /// explosion's direct entity) may hurt `to`: not inside one team without friendly fire.
-    fn blast_may_hurt(&self, source: Option<&Mob>, to: Party) -> bool {
-        if self.cmd.scores.teams.is_empty() {
-            return true;
-        }
-        let team = match (source, &self.proj.blast_ent) {
-            (Some(m), _) => self.team_of_mob(m),
-            (None, Some((_, n))) => crate::nbtio::uuid(n.get("UUID")).and_then(|u| self.cmd.scores.team_of_uuid(u)),
-            (None, None) => None,
-        };
-        self.team_allows_damage(team, to)
+    /// Team without friendly fire of the exploding entity, whose members it does not hurt.
+    fn blast_team(&self) -> Option<&Team> {
+        let team = self.cmd.scores.team_of_uuid(self.proj.blast_by?);
+        team.filter(|t| !t.friendly_fire)
+    }
+
+    /// The exploding entity may hurt `to` (which it pushes anyway).
+    fn blast_may_hurt(&self, to: Party) -> bool {
+        self.team_allows_damage(self.blast_team(), to)
+    }
+
+    /// [`Self::blast_may_hurt`] for the entity of `uuid`, neither a player nor a mob.
+    pub(crate) fn blast_may_hurt_object(&self, uuid: u128) -> bool {
+        self.blast_team().is_none_or(|t| !self.cmd.scores.uuid_in_team(uuid, &t.name))
     }
 
     /// Identifiers of the mobs an explosion may reach, in list order, `keep` deciding for each:
@@ -674,7 +680,7 @@ impl Server {
         };
         let mut hit = None;
         match (owner, author) {
-            _ if !self.blast_may_hurt(source, Party::Player) => {
+            _ if !self.blast_may_hurt(Party::Player) => {
                 self.prog.dmg_src = Default::default(); // refused before the hurt that takes it
             }
             (Some(o), _) => {
