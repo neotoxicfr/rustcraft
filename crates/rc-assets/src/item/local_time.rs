@@ -46,10 +46,10 @@ fn offset(out: &mut String, off: i32, colon: bool, short: bool) {
     out.push(if off < 0 { '-' } else { '+' });
     let a = off.unsigned_abs();
     pad(out, i64::from(a / 3600), 2);
-    if short && a % 3600 == 0 {
+    if short && a.is_multiple_of(3600) {
         return;
     }
-    for (part, wanted) in [(a % 3600 / 60, true), (a % 60, a % 60 != 0)] {
+    for (part, wanted) in [(a % 3600 / 60, true), (a % 60, !a.is_multiple_of(60))] {
         if wanted {
             if colon {
                 out.push(':');

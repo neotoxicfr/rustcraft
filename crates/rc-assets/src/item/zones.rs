@@ -62,17 +62,27 @@ mod system {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::sync::OnceLock;
 
-    /// Entry points of the system's date library. Status: positive = failure.
+    // Signatures of the system's date library; the last pointer is a status: positive = failure.
+    type Canonical = unsafe extern "C" fn(*const u16, i32, *mut u16, i32, *mut i8, *mut i32) -> i32;
+    type CalOpen = unsafe extern "C" fn(*const u16, i32, *const c_char, i32, *mut i32) -> *mut c_void;
+    type CalSet = unsafe extern "C" fn(*mut c_void, f64, *mut i32);
+    type CalGet = unsafe extern "C" fn(*const c_void, i32, *mut i32) -> i32;
+    type CalClose = unsafe extern "C" fn(*mut c_void);
+    type DatOpen =
+        unsafe extern "C" fn(i32, i32, *const c_char, *const u16, i32, *const u16, i32, *mut i32) -> *mut c_void;
+    type DatFormat = unsafe extern "C" fn(*const c_void, f64, *mut u16, i32, *mut c_void, *mut i32) -> i32;
+    type DatClose = unsafe extern "C" fn(*mut c_void);
+
+    /// Its entry points.
     struct Icu {
-        canonical: unsafe extern "C" fn(*const u16, i32, *mut u16, i32, *mut i8, *mut i32) -> i32,
-        cal_open: unsafe extern "C" fn(*const u16, i32, *const c_char, i32, *mut i32) -> *mut c_void,
-        cal_set: unsafe extern "C" fn(*mut c_void, f64, *mut i32),
-        cal_get: unsafe extern "C" fn(*const c_void, i32, *mut i32) -> i32,
-        cal_close: unsafe extern "C" fn(*mut c_void),
-        dat_open:
-            unsafe extern "C" fn(i32, i32, *const c_char, *const u16, i32, *const u16, i32, *mut i32) -> *mut c_void,
-        dat_format: unsafe extern "C" fn(*const c_void, f64, *mut u16, i32, *mut c_void, *mut i32) -> i32,
-        dat_close: unsafe extern "C" fn(*mut c_void),
+        canonical: Canonical,
+        cal_open: CalOpen,
+        cal_set: CalSet,
+        cal_get: CalGet,
+        cal_close: CalClose,
+        dat_open: DatOpen,
+        dat_format: DatFormat,
+        dat_close: DatClose,
     }
 
     /// The library, opened at the first named zone or foreign language: it does not exist before
@@ -101,14 +111,14 @@ mod system {
             // the one of the field.
             unsafe {
                 Some(Icu {
-                    canonical: std::mem::transmute::<*mut c_void, _>(entry(c"ucal_getCanonicalTimeZoneID")?),
-                    cal_open: std::mem::transmute::<*mut c_void, _>(entry(c"ucal_open")?),
-                    cal_set: std::mem::transmute::<*mut c_void, _>(entry(c"ucal_setMillis")?),
-                    cal_get: std::mem::transmute::<*mut c_void, _>(entry(c"ucal_get")?),
-                    cal_close: std::mem::transmute::<*mut c_void, _>(entry(c"ucal_close")?),
-                    dat_open: std::mem::transmute::<*mut c_void, _>(entry(c"udat_open")?),
-                    dat_format: std::mem::transmute::<*mut c_void, _>(entry(c"udat_format")?),
-                    dat_close: std::mem::transmute::<*mut c_void, _>(entry(c"udat_close")?),
+                    canonical: std::mem::transmute::<*mut c_void, Canonical>(entry(c"ucal_getCanonicalTimeZoneID")?),
+                    cal_open: std::mem::transmute::<*mut c_void, CalOpen>(entry(c"ucal_open")?),
+                    cal_set: std::mem::transmute::<*mut c_void, CalSet>(entry(c"ucal_setMillis")?),
+                    cal_get: std::mem::transmute::<*mut c_void, CalGet>(entry(c"ucal_get")?),
+                    cal_close: std::mem::transmute::<*mut c_void, CalClose>(entry(c"ucal_close")?),
+                    dat_open: std::mem::transmute::<*mut c_void, DatOpen>(entry(c"udat_open")?),
+                    dat_format: std::mem::transmute::<*mut c_void, DatFormat>(entry(c"udat_format")?),
+                    dat_close: std::mem::transmute::<*mut c_void, DatClose>(entry(c"udat_close")?),
                 })
             }
         })
