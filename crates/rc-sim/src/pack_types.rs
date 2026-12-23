@@ -65,8 +65,8 @@ pub(crate) fn check(jar: &Jar, data: &VersionData) -> Result<(), crate::Error> {
 
 /// Refuses the pack stack `jar` when a pack placed a file that is no JSON in a registry frozen at
 /// the opening: the game does not open a world with one. Files of the reloadable registries
-/// (recipes, loot…) and unreadable tag files are only left out. A timeline placed by a pack has all the timelines
-/// checked, those of the game with it.
+/// (recipes, loot…) and unreadable tag files are only left out. A timeline placed by a pack has all
+/// the timelines checked, those of the game with it.
 pub(crate) fn check_files(jar: &Jar) -> Result<(), crate::Error> {
     let folders = frozen_folders();
     let mut placed: Vec<&String> = jar.origins.keys().collect();

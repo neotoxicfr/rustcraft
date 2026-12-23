@@ -245,8 +245,9 @@ fn parse_meta(bytes: &[u8]) -> Option<Meta> {
     Some(Meta { description: description.clone(), compat, features, overlays, filter })
 }
 
-/// Id completed with the `minecraft` namespace.
+/// Id completed with the `minecraft` namespace, left out or empty.
 pub(crate) fn id_of(s: &str) -> String {
+    let s = s.strip_prefix(':').unwrap_or(s);
     if s.contains(':') { s.to_owned() } else { format!("minecraft:{s}") }
 }
 
@@ -687,7 +688,7 @@ fn id_characters(s: &str, signs: &str) -> bool {
 /// Content of a valid tag file: `values` list of valid entries, `replace`
 /// boolean if written. Otherwise `None` (file rejected).
 pub(crate) fn tag_values(v: &Value) -> Option<&Vec<Value>> {
-    if v.get("replace").is_some_and(|r| !r.is_boolean()) {
+    if v.get("replace").is_some_and(|r| !r.is_boolean() && !r.is_null()) {
         return None;
     }
     v.get("values").and_then(Value::as_array).filter(|a| a.iter().all(|x| entry_of(x).is_some()))
@@ -862,7 +863,10 @@ struct Entry {
 fn entry_of(v: &Value) -> Option<Entry> {
     let (s, required) = match v {
         Value::String(s) => (s.as_str(), true),
-        Value::Object(o) => (o.get("id")?.as_str()?, o.get("required").map_or(Some(true), Value::as_bool)?),
+        Value::Object(o) => {
+            let required = o.get("required").filter(|r| !r.is_null());
+            (o.get("id")?.as_str()?, required.map_or(Some(true), Value::as_bool)?)
+        }
         _ => return None,
     };
     let (tag, id) = match s.strip_prefix('#') {

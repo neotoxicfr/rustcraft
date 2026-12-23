@@ -173,7 +173,7 @@ fn known_entries_alone_give_the_games_own_types() {
     assert!(entries.resolve(&base).unwrap() == own);
     // Their tags are looked up like those of any type.
     entries.timeline_tags.remove(1);
-    let why = entries.resolve(&base).err().expect("accepted").to_string();
+    let why = entries.resolve(&base).expect_err("accepted").to_string();
     assert!(why.contains("minecraft:the_nether") && why.contains("minecraft:in_nether"), "{why}");
 }
 

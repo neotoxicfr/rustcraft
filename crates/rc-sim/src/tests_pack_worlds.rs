@@ -673,6 +673,7 @@ fn a_tag_without_its_entries_refuses_the_world() {
         ("minecraft/tags/timeline/in_overworld.json", lost_tag, "minecraft:overworld", "minecraft:in_overworld"),
         ("t/tags/timeline/mine.json", lost, "timeline/mine", "t:lost"),
         ("t/tags/timeline/mine.json", r##"{"values":["#t:none","lost"]}"##, "timeline/mine", "minecraft:lost"),
+        ("t/tags/timeline/mine.json", r#"{"values":[{"id":":lost","required":null}]}"#, "timeline/mine", "minecraft:lost"),
         ("t/tags/worldgen/biome/mine.json", lost, "worldgen/biome/mine", "t:lost"),
         ("t/tags/worldgen/structure/mine.json", lost, "worldgen/structure/mine", "t:lost"),
         ("minecraft/tags/damage_type/is_fire.json", lost, "damage_type/is_fire", "t:lost"),
