@@ -139,6 +139,24 @@ tick 1
     }
 }
 
+/// Every entity takes its seed, whatever its number (19530 was read as the mark of a generator the
+/// game has not).
+#[test]
+fn no_entity_number_is_taken_for_a_mark() {
+    let record = flat("numbers").record(
+        "
+region 0 -60 0 0 -60 0
+seed 1000
+nextid 19530
+summon minecraft:pig 4.5 -60 4.5
+summon minecraft:pig 12.5 -60 12.5
+tick 1
+",
+    );
+    let pigs: Vec<_> = entities(&record, "minecraft:pig").map(|e| e.1).collect();
+    assert!(started_from(&pigs[0], 1000) && started_from(&pigs[1], 1001), "{pigs:?}");
+}
+
 /// `random` reaches the draws of the blocks (fuse of a primer lit by an explosion: 10 to 29 ticks)
 /// and of the levels' items, and `drawn` gives the generator back where it was.
 #[test]
@@ -206,6 +224,152 @@ region 0 -60 0 0 -60 0
     };
     assert_eq!(read("minecraft:item", 3..6), spot);
     assert_eq!(read("minecraft:tnt", 7..10), [-turn.sin() * 0.02, 0.2f32.into(), -turn.cos() * 0.02]);
+}
+
+/// The numbers written in `fields` of an entity.
+fn reals(entity: &[&str], fields: std::ops::Range<usize>) -> Vec<f64> {
+    entity[fields].iter().map(|w| f64::from_bits(u64::from_str_radix(w, 16).expect("bits"))).collect()
+}
+
+/// The spot where a block broken at `p` drops, drawn from its level's generator.
+fn spot(level: &mut JRand, p: [i32; 3]) -> Vec<f64> {
+    let mut near = |c: i32, low: f64| f64::from(c) + 0.5 + (level.next_double() * 0.5 - 0.25) - low;
+    vec![near(p[0], 0.0), near(p[1], 0.125), near(p[2], 0.0)]
+}
+
+/// The conditions a command reads (`execute if predicate`) draw from their level's
+/// generator, as in the game: an imposed value decides them, and a drawn one is taken from the level.
+#[test]
+fn conditions_of_commands_draw_from_the_level() {
+    let w = flat("conditions");
+    let half = "{type:\"minecraft:random_chance\",chance:0.5}";
+    for (value, met) in [("min", true), ("max", false)] {
+        let record = w.record(&format!(
+            "
+region 0 -60 0 15 -60 15
+random {value}
+execute if predicate {half} run setblock 4 -60 4 minecraft:stone
+execute if predicate {half} run setblock 8 -60 8 minecraft:stone
+tick 1
+"
+        ));
+        let stones = record.lines().filter(|l| l.ends_with(" minecraft:stone")).count();
+        assert_eq!(stones, if met { 2 } else { 0 }, "random {value}");
+    }
+    let record = w.record(&format!(
+        "
+setblock 4 -60 4 minecraft:stone
+execute if predicate {half} run gamerule minecraft:random_tick_speed 0
+setblock 4 -60 4 minecraft:air destroy
+region 0 -60 0 0 -60 0
+"
+    ));
+    let mut game = JRand::new(1);
+    game.next_float();
+    let (_, item) = entities(&record, "minecraft:item").next().expect("item");
+    assert_eq!(reals(&item, 3..6), spot(&mut game, [4, -60, 4]), "the condition takes one draw");
+}
+
+/// What a command does in another dimension draws from the generator of that dimension, and leaves
+/// that of the player's where it was.
+#[test]
+fn a_command_elsewhere_draws_from_the_level_it_works_in() {
+    let record = flat("elsewhere").record(
+        "
+execute in minecraft:the_nether run forceload add 0 0
+settle 5
+load 0 0 1 0
+execute in minecraft:the_nether run setblock 4 100 4 minecraft:stone
+execute in minecraft:the_nether run setblock 4 100 4 minecraft:air destroy
+setblock 4 -60 4 minecraft:stone
+setblock 4 -60 4 minecraft:air destroy
+region 0 -60 0 0 -60 0
+execute in minecraft:the_nether run tp AgentS6 8 100 8
+region 0 100 0 0 100 0
+",
+    );
+    let items: Vec<_> = entities(&record, "minecraft:item").map(|e| reals(&e.1, 3..6)).collect();
+    // The levels take their seeds by name: overworld, end, nether.
+    let want = [spot(&mut JRand::new(1), [4, -60, 4]), spot(&mut JRand::new(3), [4, 100, 4])];
+    assert_eq!(items, want);
+}
+
+/// The blocks a wind burst reaches are triggered in the order of the game: that of its hash table,
+/// which the highest values leave as it is when they shuffle it. A lit lever met before the door it
+/// holds open closes it, and the burst opens it again; met after, it leaves it closed.
+#[test]
+fn a_wind_burst_triggers_blocks_in_the_order_of_the_game() {
+    // Lever, then the lower half of its door; the burst is at 8 -60 8.
+    let pairs = [
+        ([5, -60, 8], [6, -60, 8]),
+        ([11, -60, 8], [10, -60, 8]),
+        ([8, -60, 5], [8, -60, 6]),
+        ([8, -60, 11], [8, -60, 10]),
+        ([5, -60, 5], [5, -60, 6]),
+        ([11, -60, 11], [11, -60, 10]),
+        ([5, -60, 11], [6, -60, 11]),
+        ([11, -60, 5], [10, -60, 5]),
+    ];
+    let mut scene = String::from("region 0 -60 0 15 -60 15\nrandom max\n");
+    for ([lx, ly, lz], [x, y, z]) in pairs {
+        scene += &format!(
+            "setblock {x} {y} {z} minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock {x} {} {z} minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock {lx} {ly} {lz} minecraft:lever[face=floor,powered=true] strict\n",
+            y + 1
+        );
+    }
+    scene += "summon minecraft:breeze_wind_charge 8.5 -59 8.5 {Motion:[0d,-1d,0d]}\ntick 3\n";
+    let record = flat("burst").record(&scene);
+    let last = |[x, y, z]: [i32; 3]| {
+        let place = format!(" b {x} {y} {z} ");
+        record.lines().rfind(|l| l.contains(&place)).expect("block recorded").to_owned()
+    };
+    // The burst reaches between 385 and 768 blocks: a table of 1024.
+    let slot = |[x, y, z]: [i32; 3]| {
+        let h = (z.wrapping_mul(31).wrapping_add(y)).wrapping_mul(31).wrapping_add(x) as u32;
+        (h ^ h >> 16) & 1023
+    };
+    let mut seen = [0; 2];
+    for (lever, door) in pairs {
+        assert!(last(lever).contains("powered=false"), "lever not reached: {}", last(lever));
+        let open = slot(lever) < slot(door);
+        seen[usize::from(open)] += 1;
+        assert!(last(door).contains(&format!("open={open}")), "lever {lever:?}: {}", last(door));
+    }
+    assert!(seen[0] > 0 && seen[1] > 0, "both orders: {seen:?}");
+}
+
+/// `/spreadplayers` takes one seed of the counter for the generator which places its targets, and
+/// `/playsound` one long of its level.
+#[test]
+fn commands_with_draws_of_their_own() {
+    let record = flat("commands").record(
+        "
+region 0 -60 0 0 -60 0
+seed 100
+summon minecraft:arrow 4.5 -50 4.5
+spreadplayers 8 8 1 6 false @e[type=arrow]
+playsound minecraft:block.bell.use master @a
+setblock 4 -60 4 minecraft:stone
+setblock 4 -60 4 minecraft:air destroy
+summon minecraft:arrow 8.5 -50 8.5
+region 0 -60 0 0 -60 0
+",
+    );
+    let arrows: Vec<_> = entities(&record, "minecraft:arrow").map(|e| e.1).collect();
+    // Around 8.5 8.5, the middle of the block given.
+    let mut place = JRand::new(101);
+    let mut at = || (8.5 - 6.0 + place.next_double() * 12.0).floor() + 0.5;
+    let (x, z) = (at(), at());
+    let spread = reals(&arrows[0], 3..6);
+    assert_eq!([spread[0], spread[2]], [x, z]);
+    // The item takes the seed before.
+    assert!(started_from(&arrows[1], 103), "one seed for the command");
+    let mut game = JRand::new(1);
+    game.next_long();
+    let (_, item) = entities(&record, "minecraft:item").next().expect("item");
+    assert_eq!(reals(&item, 3..6), spot(&mut game, [4, -60, 4]), "one long for the sound");
 }
 
 /// A mistake in a scene is told with its line, not passed over.

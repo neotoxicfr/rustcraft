@@ -72,6 +72,13 @@ impl Rng {
         (self.lo, self.hi)
     }
 
+    /// A long the game draws on its level's generator (the seed of `/playsound`). Those of
+    /// [`Rng::next_long`] are parts of identifiers, which each entity draws on its own there.
+    pub(crate) fn next_level_long(&mut self) -> i64 {
+        level_draw!(self, next_long());
+        self.next_long()
+    }
+
     pub fn next_long(&mut self) -> i64 {
         let (s0, mut s1) = (self.lo, self.hi);
         let r = s0.wrapping_add(s1).rotate_left(17).wrapping_add(s0);

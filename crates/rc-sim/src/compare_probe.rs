@@ -69,7 +69,8 @@ const FIRST_SEED: i64 = 42;
 thread_local! {
     /// Seed of the next generator created; `None` outside a scene.
     static SEED: Cell<Option<i64>> = const { Cell::new(None) };
-    static LEVELS: RefCell<Vec<JRand>> = const { RefCell::new(Vec::new()) };
+    /// Name and generator of each level of the scene.
+    static LEVELS: RefCell<Vec<(String, JRand)>> = const { RefCell::new(Vec::new()) };
     static IMPOSED: Cell<Option<Imposed>> = const { Cell::new(None) };
     static IMPOSED_DRAWS: Cell<u32> = const { Cell::new(0) };
     /// Seed of the entity being created, and its generator while it draws.
@@ -89,9 +90,14 @@ pub(crate) fn next_seed() -> Option<i64> {
 /// generator there.
 pub(crate) fn seed_for(salt: i64) -> Option<i64> {
     match salt {
-        0x00C0_FFEE | 0x414E_4752 | 0x4c4a => SEED.get().map(|_| salt),
+        0x00C0_FFEE | 0x414E_4752 | crate::mobs::brainy::goat::ANGLES_SALT => SEED.get().map(|_| salt),
         _ => next_seed(),
     }
+}
+
+/// The shared generator of the level `name`, `None` outside a scene.
+pub(crate) fn level_of(name: &str) -> Option<LevelRandom> {
+    LEVELS.with_borrow(|l| l.iter().position(|(n, _)| n == name).map(LevelRandom))
 }
 
 /// The next draws are those a new entity makes with its own generator in the game, after `skipped`
@@ -137,7 +143,7 @@ impl LevelRandom {
             }
             let Some(which) = IMPOSED.get() else {
                 return LEVELS
-                    .with_borrow_mut(|l| drawn(l.get_mut(self.0).expect("generator drawn on another thread")));
+                    .with_borrow_mut(|l| drawn(&mut l.get_mut(self.0).expect("generator drawn on another thread").1));
             };
             IMPOSED_DRAWS.set(IMPOSED_DRAWS.get() + 1);
             assert!(IMPOSED_DRAWS.get() < TOO_MANY, "draws again until the value changes: scene without `random`");
@@ -151,6 +157,9 @@ impl LevelRandom {
     }
 
     pub fn next_int_bound(self, bound: i32) -> i32 {
+        if bound <= 0 {
+            return 0;
+        }
         self.draw([0, bound / 2, bound - 1], |r| r.next_int_bound(bound))
     }
 
@@ -233,7 +242,7 @@ impl Scene {
             s.in_world(name, |_| ());
         }
         each_level(&mut s, |_, _, mobs| mobs.halloween = Some(false));
-        LEVELS.set(levels.iter().map(|_| JRand::new(next_seed().unwrap_or_default())).collect());
+        LEVELS.set(levels.iter().map(|n| (n.clone(), JRand::new(next_seed().unwrap_or_default()))).collect());
         s.join();
         s.on_view_request(12);
         let now = Instant::now();
@@ -245,9 +254,8 @@ impl Scene {
 
     /// Every generator of a level draws from the one its level shares.
     fn share_generators(&mut self) {
-        let rank = |name: &str| self.levels.iter().position(|l| l == name).map(LevelRandom);
-        self.s.life.rng.level = rank(&self.s.dim.name);
-        each_level(&mut self.s, |name, bs, mobs| (bs.rng.level, mobs.rng.level) = (rank(name), rank(name)));
+        self.s.life.rng.level = level_of(&self.s.dim.name);
+        each_level(&mut self.s, |name, bs, mobs| (bs.rng.level, mobs.rng.level) = (level_of(name), level_of(name)));
     }
 
     fn play(&mut self, name: &str, script: &str) -> Result<(), String> {
@@ -369,7 +377,7 @@ impl Scene {
         SEED.set(Some(1));
         for (i, name) in self.levels.iter().enumerate() {
             let seed = next_seed().unwrap_or_default();
-            LEVELS.with_borrow_mut(|l| l[i] = JRand::new(seed));
+            LEVELS.with_borrow_mut(|l| l[i].1 = JRand::new(seed));
             // The positions of the random ticks have their own sequence.
             each_level(&mut self.s, |level, bs, _| {
                 if level == name {

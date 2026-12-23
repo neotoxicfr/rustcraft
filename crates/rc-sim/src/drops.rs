@@ -699,6 +699,9 @@ impl Server {
 
     /// Random initial velocity.
     pub(crate) fn spawn_item_random(&mut self, pos: [f64; 3], stack: Stack, delay: i32) {
+        if stack.count <= 0 {
+            return;
+        }
         // The item's own draws in the game, after its UUID, its bobbing and its yaw.
         #[cfg(test)]
         crate::compare_probe::own_draws(6);

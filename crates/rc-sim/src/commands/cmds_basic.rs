@@ -1326,7 +1326,7 @@ impl Server {
         let (volume, pitch, min_volume) = (f("volume", 1.0), f("pitch", 1.0), f("minVolume", 0.0));
         let range = if volume > 1.0 { 16.0 * volume } else { 16.0 };
         let max_d2 = f64::from(range * range);
-        let seed = self.life.rng.next_long();
+        let seed = self.life.rng.next_level_long();
         let mut t: Track<Touched> = Track::default();
         for e in targets {
             // Player in a different dimension than the source: nothing. Sending cut off = execution in
