@@ -1359,60 +1359,6 @@ impl Server {
         }
     }
 
-    /// Adds `v` to the player's velocity as is, then sends the velocity back to its client.
-    pub(crate) fn player_add_velocity(&mut self, v: [f64; 3]) {
-        let pv = self.mobs.player_vel;
-        let nv = [pv[0] + v[0], pv[1] + v[1], pv[2] + v[2]];
-        self.mobs.player_vel = nv;
-        let _ = self
-            .send(Event::Entity(EntityEvent::Motion { id: self.player_id, velocity: super::track::lp_quantize(nv) }));
-    }
-
-    /// Entity push of the player against the mob `a`: moved apart from each other by
-    /// 0.05 at most (the player on one side, the mob on the other).
-    pub(crate) fn player_push_from(&mut self, a: &mut Mob) {
-        let Some((xa, za)) = Self::entity_push_amount(self.pos, a.pos()) else { return };
-        self.player_add_velocity([-xa, 0.0, -za]);
-        a.vel = [a.vel[0] + xa, a.vel[1], a.vel[2] + za];
-        a.needs_sync = true;
-    }
-
-    /// Player knockback: server velocity, sent back to the client.
-    pub(crate) fn player_knockback(&mut self, power: f64, xd: f64, zd: f64) {
-        if self.push_player_velocity(power, xd, zd) {
-            self.send_player_velocity();
-        }
-    }
-
-    /// The player's server velocity sent to its client.
-    pub(crate) fn send_player_velocity(&self) {
-        let velocity = super::track::lp_quantize(self.mobs.player_vel);
-        let _ = self.send(Event::Entity(EntityEvent::Motion { id: self.player_id, velocity }));
-    }
-
-    /// Player knockback on the server velocity only, not sent; false when the knockback
-    /// resistance cancels it.
-    pub(crate) fn push_player_velocity(&mut self, power: f64, mut xd: f64, mut zd: f64) -> bool {
-        // W8a: knockback resistance (netherite, `/attribute`) like a mob's knockback.
-        let power = power * (1.0 - self.player_attribute("minecraft:knockback_resistance"));
-        if power <= 0.0 {
-            return false;
-        }
-        while xd * xd + zd * zd < f64::from(1.0e-5f32) {
-            xd = (self.mobs.rng.next_double() - self.mobs.rng.next_double()) * 0.01;
-            zd = (self.mobs.rng.next_double() - self.mobs.rng.next_double()) * 0.01;
-        }
-        let l = (xd * xd + zd * zd).sqrt();
-        let v = self.mobs.player_vel;
-        let nv = [
-            v[0] / 2.0 - xd / l * power,
-            if self.on_ground { (v[1] / 2.0 + power).min(0.4) } else { v[1] },
-            v[2] / 2.0 - zd / l * power,
-        ];
-        self.mobs.player_vel = nv;
-        true
-    }
-
     /// Value of a player attribute with the modifiers of the held item.
     fn player_attr(&self, name: &str) -> f64 {
         // Full value (W8a, `attrs.rs`): base, `/attribute`, effects and modifiers of
@@ -1687,6 +1633,7 @@ impl Server {
         let ty = hit.ty.as_str();
         let full = self.life.vit.cooldown <= 10;
         let old = self.life.vit.health;
+        let velocity_before = self.mobs.player_vel;
         let (parts, ok) = self.pvp_hurt(hit);
         if !ok {
             return (parts, None);
@@ -1698,6 +1645,7 @@ impl Server {
             let (s, c) = (sin(hit.yaw * DEG), cos(hit.yaw * DEG));
             self.player_knockback(f64::from(hit.knockback), f64::from(s), f64::from(-c));
         }
+        self.send_velocity_of_blow(velocity_before);
         (parts, Some((old, self.life.vit.health)))
     }
 
@@ -1903,31 +1851,20 @@ impl Server {
         let full = self.life.vit.cooldown <= 10;
         let (parts, hurt) = if fx.deals_damage { self.pvp_hurt(hit) } else { (None, false) };
         let ty = hit.ty.as_str();
-        // A full hurt marks the velocity to send (drowning aside); the game sends it at the first
-        // knockback below and then puts back the velocity from before the stab.
-        let mut velocity_to_send = hurt && full && !self.dmg_tag(ty, "minecraft:no_impact");
-        let default_knockback = hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback");
-        if default_knockback {
-            self.push_player_velocity(0.4, hit.pos[0] - self.pos[0], hit.pos[2] - self.pos[2]);
+        if hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
+            self.player_knockback(0.4, hit.pos[0] - self.pos[0], hit.pos[2] - self.pos[2]);
         }
         if fx.deals_knockback {
             let (s, c) = (f64::from(sin(hit.yaw * DEG)), f64::from(cos(hit.yaw * DEG)));
             for power in [0.4, hit.knockback] {
                 if power > 0.0 {
-                    self.push_player_velocity(f64::from(power), s, -c);
+                    self.player_knockback(f64::from(power), s, -c);
                 }
-                // Only the first knockback reaches the client; the second one stays on the server.
-                if velocity_to_send {
-                    self.send_player_velocity();
-                    self.mobs.player_vel = velocity_before;
-                    velocity_to_send = false;
-                }
+                // A full hurt asked for the velocity: it goes out at the first knockback, and only
+                // there; the second one stays on the server. Without a stab knockback, it goes out
+                // at the next tracking, like after any hurt.
+                self.send_velocity_of_blow(velocity_before);
             }
-        }
-        // Without a stab knockback, the hurt's own velocity (the default knockback) goes out
-        // like after any hurt that pushes.
-        if velocity_to_send && default_knockback {
-            self.send_player_velocity();
         }
         let dismounted = fx.dismounts && self.player_dismount_by_item();
         let received = StabReceived { hurt, dismounted, health_before, health_after: self.life.vit.health };

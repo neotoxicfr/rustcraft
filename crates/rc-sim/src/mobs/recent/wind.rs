@@ -274,11 +274,11 @@ impl Server {
         self.send_explosion(ex, player_kb, &peers);
         for (who, kb) in peers {
             if let Some(kb) = kb {
-                self.as_player(who, |sv| sv.add_player_vel(kb));
+                self.as_player(who, |sv| sv.player_add_velocity(kb));
             }
         }
         if let Some(kb) = player_kb {
-            self.add_player_vel(kb);
+            self.player_add_velocity(kb);
         }
     }
 
@@ -352,13 +352,6 @@ impl Server {
         let at = self.pos;
         self.life.vit.impulse_from_explosion(wind_charge, at);
         (!(self.game_mode == 1 && self.flying)).then(|| dir.map(|v| v * kp))
-    }
-
-    /// Server velocity of the installed player increased (the client applies the knockback of
-    /// the explosion packet itself).
-    pub(crate) fn add_player_vel(&mut self, kb: [f64; 3]) {
-        let v = self.mobs.player_vel;
-        self.mobs.player_vel = [v[0] + kb[0], v[1] + kb[1], v[2] + kb[2]];
     }
 
     /// The reaction to an explosion in "trigger" mode: levers, buttons, doors and trapdoors openable by

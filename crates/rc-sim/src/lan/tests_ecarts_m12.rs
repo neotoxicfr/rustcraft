@@ -1,10 +1,14 @@
 //! Combat between players: the thorns of a player's armor answer another player's hit, stab and
 //! arrow; its fire follows the enchantment's own effect; a mob hurt by a guest is the guest's; an
-//! interaction entity remembers which player touched it.
+//! interaction entity remembers which player touched it; the velocity a blow or a fishing rod gives
+//! another player.
 
 use rc_proto::nbt::Nbt;
 
-use super::tests_g3f05::{FLOOR, G, T, feet, guest_ready, host_ready, host_stab, join, open, publish, server_tick};
+use super::tests_g3f05::{
+    FLOOR, G, T, feet, guest_packets, guest_ready, host_ready, host_stab, id_of, ids, join, motion_body, motion_bodies, open,
+    publish, server_tick,
+};
 use crate::commands::ents::E;
 use crate::mobs::mob::Ent;
 use crate::mobs::species::Kind;
@@ -177,4 +181,52 @@ fn an_interaction_entity_names_the_guest() {
     assert_eq!(t.s.interaction_player(&e, "attack"), Some(E::OtherPlayer(id)));
     assert_eq!(t.s.as_guest(0, |s| s.interaction_player(&e, "attack")), Some(E::Player));
     assert_eq!(t.s.interaction_player(&e, "interaction"), None);
+}
+
+/// A player's blow sends the victim its velocity at once, raw (0.4 and 0.3608 for a victim standing
+/// still), and the server goes back to the one from before the blow: the next tick sends nothing
+/// more. Before: 0.4 upwards, and the server kept the pushed velocity.
+#[test]
+fn a_players_blow_sends_the_velocity_at_once() {
+    let (mut t, g, id) = host_and_guest("m12-blow");
+    for _ in 0..3 {
+        server_tick(&mut t);
+    }
+    arm_host(&mut t, None);
+    guest(&mut t).vit.cooldown = 0;
+    guest(&mut t).on_ground = true;
+    let before = guest(&mut t).player_vel;
+    assert!((before[1] + 0.0784).abs() < 1.0e-6, "at rest: {before:?}");
+    let _ = guest_packets(&g);
+    t.s.player_attack(id);
+    let raw = [0.0, before[1] / 2.0 + 0.4, 0.4];
+    assert_eq!(motion_bodies(&t, &g), vec![motion_body(id, raw)]);
+    assert_eq!(guest(&mut t).player_vel, before, "velocity from before the blow");
+    server_tick(&mut t);
+    assert!(motion_bodies(&t, &g).is_empty(), "sent again");
+}
+
+/// Reeling in a hooked player: its client pulls itself on the bobber's event (31); the server
+/// changes only the velocity it keeps. Before, it also sent it, and the player was pulled twice.
+#[test]
+fn a_hooked_player_is_pulled_once() {
+    let (mut t, g, id) = host_and_guest("m12-hooked");
+    for _ in 0..3 {
+        server_tick(&mut t);
+    }
+    arm_host(&mut t, Some(Stack { id: "minecraft:fishing_rod".into(), count: 1, components: None }));
+    assert!(t.s.fishing_rod_use(0), "cast");
+    let at = guest(&mut t).pos;
+    let h = t.s.own_hook_mut().expect("bobber");
+    h.p.pos = at;
+    h.hooked = Some(crate::projectiles::physics::Target::OtherPlayer(id));
+    let before = guest(&mut t).player_vel;
+    let _ = guest_packets(&g);
+    let rod = t.s.slots[36 + t.s.held as usize].clone().expect("rod");
+    assert_eq!(t.s.hook_retrieve(&rod), 5, "setup: the player is hooked");
+    let packets = guest_packets(&g);
+    let known = ids(&t);
+    let count = |wanted: i32| packets.iter().filter(|p| id_of(p) == wanted).count();
+    assert_eq!((count(known.entity_event), count(known.set_entity_motion)), (1, 0), "event 31 alone");
+    assert!(guest(&mut t).player_vel[2] < before[2] - 0.1, "pulled on the server too");
 }

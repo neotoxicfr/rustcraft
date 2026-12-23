@@ -654,7 +654,7 @@ impl Server {
         let power = (1.0 - dist) * f64::from(exposure) * (1.0 - r);
         let kb = dir.map(|v| v * power);
         // Flying in creative: pushed on the server, nothing in its packet.
-        self.add_player_vel(kb);
+        self.player_add_velocity(kb);
         ((!(self.game_mode == 1 && self.flying)).then_some(kb), hit)
     }
 

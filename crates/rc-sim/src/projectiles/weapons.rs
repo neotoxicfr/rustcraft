@@ -686,7 +686,9 @@ impl Server {
             return true;
         }
         self.s8_used(&s.id); // S9
-        // Impulse: the client pushes the player; the server arms the spin attack.
+        // Impulse: the client pushes the player; the server does the same to the velocity it keeps,
+        // without sending it, and arms the spin attack.
+        self.player_add_velocity(rc_physics::riptide_push(self.yaw, self.pitch, r));
         self.proj_player.spin = 20;
         self.proj_player.spin_damage = 8.0;
         self.proj_player.spin_item = self.slots[slot].clone();
@@ -697,6 +699,7 @@ impl Server {
         if self.on_ground {
             self.pos[1] += self.player_carried([0.0, f64::from(1.199_999_9_f32), 0.0])[1];
             self.on_ground = false;
+            self.life.attrs.motion.told_on_ground(false);
         }
         self.send_living_flags();
         self.play_sound(&sound, 7, self.pos, 1.0, 1.0);

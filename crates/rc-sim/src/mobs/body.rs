@@ -1830,15 +1830,16 @@ impl Server {
         self.mobs.list.put(slot, other);
     }
 
-    /// `m` touches the player: the player's push on the server side has no visible effect (the
-    /// client pushes itself); the mob, on the other hand, is pushed.
+    /// `m` touches the player: each moves aside, the player in the velocity the server keeps for it
+    /// (its client pushes itself).
     fn push_against_player(&mut self, m: &mut Mob) {
-        if let Some((xa, za)) = Self::entity_push_amount(self.pos, m.pos())
-            && self.mob_pushable(m)
-        {
-            m.vel[0] += xa;
-            m.vel[2] += za;
-            m.needs_sync = true;
+        if let Some((xa, za)) = Self::entity_push_amount(self.pos, m.pos()) {
+            self.player_pushed_apart(-xa, -za);
+            if self.mob_pushable(m) {
+                m.vel[0] += xa;
+                m.vel[2] += za;
+                m.needs_sync = true;
+            }
         }
         if m.kind == Kind::SulfurCube && !m.cube.contacts.is_empty() {
             self.sulfur_contact_damage(m);
@@ -1967,19 +1968,23 @@ impl Server {
         }
         for i in touched.drain(..) {
             let Some(mut o) = self.mobs.list.take(i) else { continue };
-            if let Some((xa, za)) = Self::entity_push_amount(o.pos(), ppos)
-                && self.mob_pushable(&o)
-                && o.sleeping_in().is_none()
+            if o.sleeping_in().is_none()
+                && let Some((xa, za)) = Self::entity_push_amount(o.pos(), ppos)
             {
-                o.vel[0] -= xa;
-                o.vel[2] -= za;
-                o.needs_sync = true;
+                self.player_pushed_apart(xa, za);
+                if self.mob_pushable(&o) {
+                    o.vel[0] -= xa;
+                    o.vel[2] -= za;
+                    o.needs_sync = true;
+                }
             }
             self.mobs.list.put(i, o);
         }
         self.mobs.push_slots = touched;
         for i in self.mannequins_pushed_in(&pb, team, None) {
-            self.mannequin_pushed_by(i, ppos);
+            if let Some((xa, za)) = self.mannequin_pushed_by(i, ppos) {
+                self.player_pushed_apart(xa, za);
+            }
         }
     }
 

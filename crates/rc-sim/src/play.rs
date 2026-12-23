@@ -667,6 +667,7 @@ impl Server {
         }
         let Some(target) = pos else {
             self.on_ground = on_ground;
+            self.life.attrs.motion.told_on_ground(on_ground);
             self.proj_player.horizontal_collision = horizontal_collision;
             // Rotation only: counted by the guests' speed check.
             if self.teleport.is_none() && self.lan_move_too_fast(None) {
@@ -780,6 +781,7 @@ impl Server {
         self.pos = target;
         self.last_good = target;
         self.on_ground = on_ground;
+        self.life.attrs.motion.told_on_ground(on_ground);
         self.proj_player.horizontal_collision = horizontal_collision;
     }
 

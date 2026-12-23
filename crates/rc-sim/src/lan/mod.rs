@@ -1503,6 +1503,7 @@ impl Server {
         self.demo_tick();
         self.player_world_rest();
         self.vitals_tick();
+        self.player_velocity_tick();
         self.mobs_player_tick(); // S4: hand, memory, parrots, swimming, darts
         self.proj_player_tick(); // S8: crossbow, reloads, stuck arrows, gliding
         self.mobs_player_touch(); // S4: mount, push, slimes, pufferfish

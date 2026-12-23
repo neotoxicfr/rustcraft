@@ -840,6 +840,7 @@ impl Server {
         self.vitals_tick();
         self.sign_editors_tick(); // W8a: sign editors too far away forgotten
         self.sync_attributes(); // W8a: attributes changed (equipment, effects, mode)
+        self.player_velocity_tick();
         if self.life.menu.is_some() && !self.menu_valid() {
             self.close_menu(true);
         }

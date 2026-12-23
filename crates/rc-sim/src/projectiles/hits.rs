@@ -148,16 +148,10 @@ impl Server {
         }
     }
 
-    /// Push (`push`) of a living entity.
+    /// Push of a living entity: a player's own client is told of it only if it was also hurt.
     pub(crate) fn push_ent(&mut self, t: Ent, d: [f64; 3]) {
         match t {
-            Ent::Player => {
-                let v = self.mobs.player_vel;
-                let nv = [v[0] + d[0], v[1] + d[1], v[2] + d[2]];
-                self.mobs.player_vel = nv;
-                let velocity = crate::mobs::track::lp_quantize(nv);
-                let _ = self.send(Event::Entity(EntityEvent::Motion { id: self.player_id, velocity }));
-            }
+            Ent::Player => self.player_add_velocity(d),
             Ent::Mob(id) => {
                 if let Some(i) = self.mob_index(id)
                     && let Some(m) = self.mobs.list.get_mut(i)

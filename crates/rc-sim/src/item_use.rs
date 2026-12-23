@@ -413,6 +413,7 @@ impl Server {
                         let dd = (xd * xd + zd * zd).max(0.001);
                         self.player_add_velocity([xd / dd * 4.0, 0.2, zd / dd * 4.0]);
                     }
+                    self.request_player_velocity();
                 }
             }
             _ => {

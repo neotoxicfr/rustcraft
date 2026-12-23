@@ -589,7 +589,7 @@ impl Server {
         };
         let push_player = |sv: &mut Server| {
             let v = impulse(sv.pitch, sv.yaw);
-            sv.player_add_velocity(v);
+            sv.player_impulse(v);
             sv.life.vit.impulse_grace = sv.life.vit.impulse_grace.max(10);
         };
         match hit.split(target).0 {

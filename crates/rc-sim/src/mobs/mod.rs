@@ -61,6 +61,7 @@ pub(crate) mod nav;
 mod pests;
 pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf, polar bear
 pub(crate) mod piglins; // F13: piglins and hoglins
+pub(crate) mod player_velocity; // the player's velocity on the server's side and its sending
 mod phantom;
 pub(crate) mod sealife;
 pub(crate) mod recent; // F14: warden, breeze, creaking, happy ghast

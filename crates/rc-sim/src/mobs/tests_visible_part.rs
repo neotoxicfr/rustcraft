@@ -361,7 +361,8 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
 
 /// Digest of the twenty TNT's state, recorded on the code before the visible-part paths
 /// (1e0a7de4, Windows); its events are compared with the former paths run here.
-const FROZEN_TWENTY_TNT: &str = "ba951c19508429c9";
+// ECART-M12: the player's velocity on the server is simulated at each tick; the rest is unchanged.
+const FROZEN_TWENTY_TNT: &str = "7d24c1cec5ea28e0";
 
 #[test]
 fn twenty_tnt_push_and_hurt_like_the_former_paths() {
@@ -401,7 +402,8 @@ fn tnt_heap(p: &mut Probe, record: &mut SceneRecord) {
 }
 
 /// Digest of the heap, recorded on the code before the visible-part paths (1e0a7de4, Windows).
-const FROZEN_TNT_HEAP: &str = "151af9d5fa45dd3d";
+// ECART-M12: the player's velocity on the server is simulated at each tick; the rest is unchanged.
+const FROZEN_TNT_HEAP: &str = "bccd27e25061d584";
 
 #[test]
 fn tnt_heap_leaves_the_world_of_the_former_paths() {

@@ -735,8 +735,11 @@ impl Server {
         }
         match e {
             E::Player => {
+                zero_absolute(&mut self.mobs.player_vel, rel);
                 if !self.proj_player.fall_flying {
+                    self.mobs.player_vel[1] = 0.0;
                     self.on_ground = true;
+                    self.life.attrs.motion.told_on_ground(true);
                 }
             }
             E::OtherPlayer(_) => {

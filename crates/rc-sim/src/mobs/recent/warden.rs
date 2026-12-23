@@ -667,7 +667,7 @@ pub fn sonic_tick(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     if hurt {
         let res = s.player_attribute("minecraft:knockback_resistance");
         let (kv, kh) = (0.5 * (1.0 - res), 2.5 * (1.0 - res));
-        s.player_push([n[0] * kh, n[1] * kv, n[2] * kh]);
+        s.player_add_velocity([n[0] * kh, n[1] * kv, n[2] * kh]);
     }
 }
 

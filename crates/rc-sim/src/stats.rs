@@ -340,6 +340,7 @@ impl Server {
         let d = [self.pos[0] - before[0], self.pos[1] - before[1], self.pos[2] - before[2]];
         if was_on_ground && !self.on_ground && d[1] > 0.0 {
             self.award_custom("jump", 1);
+            self.player_jump_velocity(before);
         }
         if d != [0.0; 3] {
             let full = ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32 * 100.0).round() as i32;

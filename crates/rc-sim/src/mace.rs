@@ -5,7 +5,6 @@
 //! ground beyond 5 blocks, air), the living entities within 3.5 blocks of the target are pushed
 //! away (level event 2013) and, for a player, the fall distance is reset after the hit.
 
-use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
@@ -99,11 +98,7 @@ impl Server {
             _ => self.pos,
         };
         self.life.vit.impulse_from_explosion(true, impact);
-        let nv = self.mobs.player_vel;
-        let _ = self.send(Event::Entity(EntityEvent::Motion {
-            id: self.player_id,
-            velocity: crate::mobs::track::lp_quantize(nv),
-        }));
+        self.send_player_velocity();
         let sound = if t.on_ground {
             self.life.vit.extra_fall_particles = true;
             if fall > 5.0 { "minecraft:item.mace.smash_ground_heavy" } else { "minecraft:item.mace.smash_ground" }
@@ -237,6 +232,7 @@ impl Server {
         let (p, kb) = smash_power(d, res, mult);
         if p > 0.0 {
             self.player_add_velocity([kb[0], f64::from(0.7f32), kb[1]]);
+            self.send_player_velocity();
         }
     }
 }

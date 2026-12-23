@@ -323,7 +323,6 @@ impl Server {
         let ty = self.weapon_damage_type(weapon.as_ref(), false, "minecraft:mob_attack");
         let mut affected = fx.deals_knockback;
         let mut hit = false;
-        let velocity_before = self.mobs.player_vel;
         if fx.deals_damage {
             let dealt = match e {
                 Ent::Player => {
@@ -375,15 +374,7 @@ impl Server {
         }
         if fx.dismounts {
             affected |= match e {
-                Ent::Player => {
-                    let off = self.player_dismount_by_item();
-                    // A client that ticks between the knockback and the dismount loses it, seated:
-                    // the game sends the velocity of the hit last.
-                    if off && self.mobs.player_vel != velocity_before {
-                        self.send_player_velocity();
-                    }
-                    off
-                }
+                Ent::Player => self.player_dismount_by_item(),
                 Ent::Mob(id) => match self.mob_index(id).and_then(|i| self.mobs.list.take(i).map(|o| (i, o))) {
                     Some((i, mut o)) => {
                         let off = self.dismount_by_item(&mut o);
