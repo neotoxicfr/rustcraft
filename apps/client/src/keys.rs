@@ -32,6 +32,16 @@ pub(crate) fn wheel_offsets(delta: &MouseScrollDelta) -> (f64, f64) {
     scale_wheel(x, y, discrete, k)
 }
 
+/// Event of a wheel turned by `notches` (up is positive), for the tests of the screens.
+#[cfg(test)]
+pub(crate) fn wheel_event(notches: f32) -> WindowEvent {
+    WindowEvent::MouseWheel {
+        device_id: winit::event::DeviceId::dummy(),
+        delta: MouseScrollDelta::LineDelta(0.0, notches),
+        phase: winit::event::TouchPhase::Moved,
+    }
+}
+
 fn scale_wheel(x: f64, y: f64, discrete: bool, k: f64) -> (f64, f64) {
     if discrete { (rc_physics::signum(x) * k, rc_physics::signum(y) * k) } else { (x * k, y * k) }
 }
