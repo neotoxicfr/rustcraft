@@ -17,7 +17,7 @@ use super::tests_ecarts_sh12::loaded;
 use super::tests_ecarts_sh13::cards;
 use super::uniforms::{Block, FrameValues};
 use crate::block_fx::{BeamVertex, BlockFx, FxFrame, PortalVertex};
-use crate::crack::{Cracked, CrackedBlock, Cracks, ModelFace};
+use crate::crack::{Cracked, CrackedBlock, Cracking, Cracks, ModelFace};
 use crate::debug_render::{DebugLines, Layer, box_edges};
 use crate::glyph_pool::tests::{SIZE, Target, test_projection};
 use crate::leash::{LeashRenderer, ROPE_VERTICES, Rope, geometry, strip};
@@ -121,13 +121,13 @@ impl Scene {
 
     /// In the order of the frame.
     fn ours(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.cracks.draw(pass, false);
+        self.cracks.draw(pass, Cracking::Blocks);
         self.leash.draw(pass);
         self.block_fx.draw_portals(pass);
         self.block_fx.draw_beams(pass, false);
         self.outline.draw(pass, false);
         self.debug.draw(pass, Layer::Depth);
-        self.cracks.draw(pass, true);
+        self.cracks.draw(pass, Cracking::Blended);
         self.outline.draw(pass, true);
         self.weather.wall.draw(pass);
         self.debug.draw(pass, Layer::Front);
@@ -567,6 +567,7 @@ void main() { shown = vec4(light, 0.0, 1.0); }
             let mut pass = target.pass(&mut encoder, true);
             scene.debug.draw(&mut pass, Layer::Depth);
             packs.draws.replay(Family::Cracks, Place::Solid, &mut pass);
+            packs.draws.replay(Family::Cracks, Place::OnModels, &mut pass);
             packs.draws.replay(Family::Cracks, Place::Translucent, &mut pass);
         }
         let image = target.read(&device, &queue, &mut up, encoder);

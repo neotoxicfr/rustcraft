@@ -2231,8 +2231,8 @@ enum Pass {
 /// mask, 4 additive (lightning), 5 dissolve, 6 glint in a separate pass, 7 swirl, 8 culled
 /// cutout (including cutout faces of items, carried or falling non-translucent blocks), 9 opaque,
 /// 10 culled translucent (ghost of an invisible entity), 11 translucent drawn with the
-/// solids (improved transparency only: special item models, whose blended banner
-/// and shield patterns stay in the game's solid phase), 12 translucent items and blocks
+/// solids (special item models, patterns of the banners and of the shields: they blend, but stay
+/// in the game's solid phase), 12 translucent items and blocks
 /// (translucent faces of items, carried or falling translucent blocks), back faces
 /// culled.
 const PASSES: usize = 13;
@@ -7069,24 +7069,24 @@ impl EntityRenderer {
         }
     }
 
-    /// Drawing in the frame pass (group 0 = camera already bound).
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_batches(pass, 0);
+    /// Drawing in the frame pass (group 0 = camera already bound), a half after the other.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, half: Half) {
+        self.draw_batches(pass, 0, half);
     }
 
     /// First-person hand (group 0 = hand camera already bound).
     pub fn draw_hand(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_batches(pass, 1);
+        self.draw_batches(pass, 1, Half::Both);
     }
 
     /// Totem animation (group 0 = camera of the view without rotation already bound).
     pub fn draw_totem(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_batches(pass, 2);
+        self.draw_batches(pass, 2, Half::Both);
     }
 
     /// Interface models (group 0 = interface camera already bound).
     pub fn draw_gui(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_batches(pass, 3);
+        self.draw_batches(pass, 3, Half::Both);
     }
 
     /// Start of the totem animation: what is added next (up to the interface models) is
@@ -7140,7 +7140,7 @@ impl EntityRenderer {
         self.push_book(root, 0xf0f0, 0.0, f1, f2, open);
     }
 
-    fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>, seg: usize) {
+    fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>, seg: usize, half: Half) {
         let (Some(bind), Some((inst, _))) = (&self.bind, &self.inst_buf) else { return };
         let len = self.batches.len();
         let split = self.hand_batch.min(len);
@@ -7166,6 +7166,7 @@ impl EntityRenderer {
         pass.set_bind_group(1, bind, &[]);
         // Shadows first (first of the game's translucent phase).
         if !hand
+            && half != Half::Blended
             && self.shadow_count > 0
             && let Some((sb, _)) = &self.shadow_buf
         {
@@ -7174,10 +7175,14 @@ impl EntityRenderer {
             pass.draw(0..6, 0..self.shadow_count);
         }
         let g_range = beams + rays..beams + rays + gbeams;
-        let mut beams_done = beams + gbeams == 0;
+        let mut beams_done = half == Half::Blended || beams + gbeams == 0;
         pass.set_vertex_buffer(1, inst.slice(..));
         let (mut current, mut bound) = (usize::MAX, u8::MAX);
         for (p, src, verts, first, count) in batches {
+            let blended = !matches!(*p, 0 | 5 | 6 | PASS_CUTOUT_CULL | PASS_SOLID | PASS_TRANSLUCENT_SOLID);
+            if half != Half::Both && blended != (half == Half::Blended) {
+                continue;
+            }
             // Beams (opaque) after the cutouts and the dissolve, in the world pass.
             if !hand
                 && !beams_done
@@ -7236,7 +7241,7 @@ impl EntityRenderer {
                 pass.set_pipeline(&self.free_gbeam);
                 pass.draw(g_range, 0..1);
             }
-            if rays > 0 && shows_lightning {
+            if rays > 0 && shows_lightning && half != Half::Solid {
                 pass.set_pipeline(&self.free_rays);
                 pass.draw(beams..beams + rays, 0..1);
             }
@@ -7258,6 +7263,14 @@ impl EntityRenderer {
     pub(crate) fn rays(&self) -> impl Iterator<Item = (Vec3, u32)> {
         self.free_verts[FREE_RAYS].iter().map(|v| (Vec3::from(v.pos), v.color))
     }
+}
+
+/// Batches of a part of the frame to draw. The cracks of the models go between the two halves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Half {
+    Both,
+    Solid,
+    Blended,
 }
 
 /// Distance from `eye` of the farthest point the energy swirl of an entity may cover, for an

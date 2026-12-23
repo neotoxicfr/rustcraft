@@ -1,6 +1,7 @@
 //! Whole frames of the renderer in a hidden window, on Vulkan and on DX12: a world with the sky, the clouds, stone and
 //! stained glass, the small things over them and the hand, drawn with the shaders of a pack that changes nothing, then
 //! with ours. What `Renderer::render` records, when it draws it and what it gives it are the same, or the images differ.
+//! Both are drawn at the same moments: the cracks, that a wrong moment hides or shows too much, are also judged alone.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -16,11 +17,12 @@ use winit::event_loop::EventLoop;
 use winit::platform::pump_events::EventLoopExtPumpEvents;
 
 use super::*;
+use crate::block_entities::{BlockEntities, Data, Profile};
 use crate::block_fx::{BeamVertex, PortalVertex};
 use crate::crack::{Cracked, CrackedBlock};
 use crate::debug_render::Layer as Trace;
 use crate::entities::{Entities, Entity};
-use crate::entity_render::ShadowWorld;
+use crate::entity_render::{BlockFrame, ShadowWorld};
 use crate::leash::{Rope, geometry};
 use crate::pack_shaders::pipelines::PackShaders;
 use crate::pack_shaders::tests::{installed, witness_pack};
@@ -40,12 +42,15 @@ const SECTIONS: i32 = 4;
 const COLUMNS: i32 = 3;
 
 /// What a frame shows beside the terrain. Each of them can be left out.
-const THINGS: [&str; 15] = [
+const THINGS: [&str; 18] = [
     "sky",
     "clouds",
     "border",
     "cracks of stone",
     "cracks of glass",
+    "cracks of a chest",
+    "cracks of a banner",
+    "cracks of a head",
     "leash",
     "outline",
     "traces",
@@ -150,20 +155,34 @@ impl View {
 struct Blocks {
     stone: u32,
     glass: u32,
+    water: u32,
+    /// What there is of the pane.
+    pane: Pane,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pane {
+    Glass,
+    /// With water in front of a half of it.
+    GlassAndWater,
+    Nothing,
 }
 
 impl Blocks {
     fn of(data: &VersionData) -> Blocks {
         let state = |name: &str| data.blocks.iter().find(|b| b.name == name).expect(name).first_state;
-        Blocks { stone: state("minecraft:stone"), glass: state("minecraft:red_stained_glass") }
+        let [stone, glass, water] =
+            ["stone", "red_stained_glass", "water"].map(|name| state(&format!("minecraft:{name}")));
+        Blocks { stone, glass, water, pane: Pane::Glass }
     }
 
     fn at(&self, [x, y, z]: [i32; 3]) -> u32 {
         let tower = (-8..=-6).contains(&x) && (22..=24).contains(&z) && y <= 36;
-        let pane = (-1..=2).contains(&x) && z == 14 && y <= 26;
-        match (y < 16 || tower, pane) {
-            (true, _) => self.stone,
-            (_, true) => self.glass,
+        let pane = |at: i32| (-1..=2).contains(&x) && z == at && y <= 26;
+        match self.pane {
+            _ if y < 16 || tower => self.stone,
+            Pane::Glass | Pane::GlassAndWater if pane(14) => self.glass,
+            Pane::GlassAndWater if pane(13) && y <= 21 => self.water,
             _ => 0,
         }
     }
@@ -206,6 +225,8 @@ struct Stage {
     data: Arc<VersionData>,
     models: Arc<rc_assets::BlockModels>,
     blocks: Blocks,
+    tables: Arc<rc_mesh::blocks::Tables>,
+    palette: rc_mesh::blocks::BiomePalette,
     image: std::path::PathBuf,
 }
 
@@ -253,19 +274,7 @@ impl Stage {
         r.cracks.load(&r.queue, &cracks);
 
         let blocks = Blocks::of(&data);
-        let direct_bits = (u32::BITS - (data.states.len() as u32 - 1).leading_zeros()) as u8;
-        let (x0, z0) = (EYE[0].floor() as i32 >> 4, EYE[2].floor() as i32 >> 4);
-        let near = |at: i32| at - COLUMNS..=at + COLUMNS;
-        let columns: std::collections::BTreeMap<_, _> = near(x0)
-            .flat_map(|x| near(z0).map(move |z| (x, z)))
-            .map(|(x, z)| ((x, z), Arc::new(blocks.column(x, z, direct_bits))))
-            .collect();
         let palette = rc_mesh::blocks::biome_palette(&data.world_types(), &colormaps, &["minecraft:plains".to_owned()]);
-        for column in columns.values() {
-            let job = MeshJob::gather(column.clone(), 1, |x, z| columns.get(&(x, z)).cloned());
-            r.upload(&rc_mesh::blocks::mesh(&job, &tables, &palette, 0), None, None);
-        }
-
         r.fade_secs = 0.0;
         // As the time of the portals below.
         r.post_time = (996, 0.0);
@@ -277,7 +286,25 @@ impl Stage {
         let left_out = r.load_pack_shaders(pack_shaders.as_deref(), &assets, &Default::default());
         assert!(left_out.is_empty(), "{left_out:?}");
         let packs = r.pack_shaders.take().expect("shaders of the pack");
-        (Stage { r, data, models, blocks, image: folder.join("frame.bmp") }, packs)
+        let mut stage = Stage { r, data, models, blocks, tables, palette, image: folder.join("frame.bmp") };
+        stage.build(Pane::Glass);
+        (stage, packs)
+    }
+
+    /// Builds the world, again if there is one.
+    fn build(&mut self, pane: Pane) {
+        self.blocks.pane = pane;
+        let direct_bits = (u32::BITS - (self.data.states.len() as u32 - 1).leading_zeros()) as u8;
+        let (x0, z0) = (EYE[0].floor() as i32 >> 4, EYE[2].floor() as i32 >> 4);
+        let near = |at: i32| at - COLUMNS..=at + COLUMNS;
+        let columns: std::collections::BTreeMap<_, _> = near(x0)
+            .flat_map(|x| near(z0).map(move |z| (x, z)))
+            .map(|(x, z)| ((x, z), Arc::new(self.blocks.column(x, z, direct_bits))))
+            .collect();
+        for column in columns.values() {
+            let job = MeshJob::gather(column.clone(), 1, |x, z| columns.get(&(x, z)).cloned());
+            self.r.upload(&rc_mesh::blocks::mesh(&job, &self.tables, &self.palette, 0), None, None);
+        }
     }
 
     fn show(&mut self, view: &View, shows: &dyn Fn(&str) -> bool) {
@@ -309,6 +336,47 @@ impl Stage {
         };
         let everything = FrameVisibility::everything();
         entities.prepare(bolt.into_iter(), 0.0, origin, EYE, &|_, _, _| (3, 15), &everything, Some(items), &around);
+        // A chest, a banner and a head, in front of the rest.
+        let state = |name: &str| self.data.blocks.iter().find(|b| b.name == name).expect(name).default_state;
+        let placed = [
+            ("cracks of a chest", "minecraft:chest", at(-3.4, -2.4, 5.0)),
+            ("cracks of a banner", "minecraft:blue_banner", at(4.9, 0.3, 6.0)),
+            ("cracks of a head", "minecraft:player_head", at(4.0, -2.3, 5.0)),
+        ]
+        .map(|(thing, name, p)| (thing, state(name), world(p).map(|c| c.floor() as i32)));
+        let mut in_blocks = BlockEntities::new(self.data.clone());
+        for (_, state, pos) in placed {
+            in_blocks.on_block_change(pos, 0, state);
+        }
+        in_blocks.fill_placed(placed[1].2, Data::Banner(vec![("entity/banner/stripe_center".to_owned(), 4)]));
+        // Of somebody: its image may blend.
+        let owner = Profile { uuid: Some(7), name: None, textures: None, patch_texture: None };
+        in_blocks.fill_placed(placed[2].2, Data::Skull(Some(Box::new(owner))));
+        let cracked = placed.into_iter().filter(|(thing, ..)| shows(thing));
+        let cracked: Vec<_> = cracked.map(|(_, state, pos)| CrackedBlock { pos, state, stage: 9 }).collect();
+        let around = BlockFrame {
+            pt: 0.0,
+            origin,
+            cam: EYE,
+            game_time: 0,
+            min_y: 0,
+            light: &|_, _, _| (3, 15),
+            visible: &everything,
+            items: None,
+            render_distance: COLUMNS,
+            top: SECTIONS * 16,
+            state: &|_, _, _| 0,
+            viewer: EYE,
+            scoping: false,
+            scoped_view: false,
+            biome_tints: &|_, _, _| [0xff_ffff; 4],
+            cracked: &cracked,
+        };
+        entities.push_block_entities(&in_blocks, &around);
+        assert_eq!(entities.blocks.drawn, placed.len());
+        let mut model_faces = Vec::new();
+        entities.crumbling_faces(&mut model_faces);
+
         let fx = &mut entities.blocks.fx;
         fx.clear();
         fx.time = 0.0415;
@@ -339,7 +407,7 @@ impl Stage {
             assert!(entities.push_stack(items, &stack, Some(crate::totem_anim::FIXED), None, held, light));
         }
 
-        let Blocks { stone, glass } = self.blocks;
+        let Blocks { stone, glass, .. } = self.blocks;
         let mut cracked = Vec::new();
         if shows("cracks of stone") {
             cracked.extend([[-3, 15, 15], [-4, 15, 14], [-7, 21, 22]].map(|pos| CrackedBlock {
@@ -351,7 +419,7 @@ impl Stage {
         if shows("cracks of glass") {
             cracked.extend([[0, 20, 14], [1, 22, 14]].map(|pos| CrackedBlock { pos, state: glass, stage: 8 }));
         }
-        r.cracks.set_blocks(&self.models, &self.data, Cracked { blocks: &cracked, model_faces: &[] }, origin);
+        r.cracks.set_blocks(&self.models, &self.data, Cracked { blocks: &cracked, model_faces: &model_faces }, origin);
 
         r.leash.verts.clear();
         if shows("leash") {
@@ -422,6 +490,55 @@ impl Stage {
     fn sections(&self) -> (usize, usize) {
         (self.r.drawn_sections.sections(&self.r.reached).len(), self.r.reached.len())
     }
+}
+
+/// The glass and the water in front go over the cracks of the glass, so these show less than on what is behind: by as
+/// much as what is behind shows less.
+fn glass_goes_over_its_cracks(stage: &mut Stage, api: &str) {
+    let env = |blue: f32| {
+        let mut env = DAY.env(&|thing| thing == "sky");
+        env.sky = [0.3, 0.5, blue, 1.0];
+        env.fog.color = [0.7, 0.8, blue, 1.0];
+        env
+    };
+    let image = |stage: &mut Stage, blue: f32, cracks: bool| {
+        stage.show(&DAY, &|thing| cracks && thing == "cracks of glass");
+        stage.frame(&env(blue))
+    };
+    // Behind the pane, the same with its cracks, and behind the pane with another blue: without it, then with it.
+    let [behind, seen] = [Pane::Nothing, Pane::GlassAndWater].map(|pane| {
+        stage.build(pane);
+        for _ in 0..3 {
+            // Where to look for the terrain is found on this very frame, and not in the background.
+            stage.r.reached_sight_limit = -1.0;
+            image(stage, 0.9, false);
+        }
+        [(0.9, false), (0.9, true), (0.2, false)].map(|(blue, cracks)| image(stage, blue, cracks))
+    });
+    stage.build(Pane::Glass);
+    // Cracked: behind the glass alone, behind the water too.
+    let (mut judged, mut cracked, mut wrong) = (0, [0; 2], 0);
+    const BLUE: usize = 0;
+    for i in (0..behind[0].len()).step_by(4) {
+        let at = |images: &[Vec<u8>; 3], which: usize, channel: usize| f32::from(images[which][i + channel]);
+        let step = at(&behind, 0, BLUE) - at(&behind, 2, BLUE);
+        // Where the sky is behind.
+        if step < 100.0 {
+            continue;
+        }
+        let through = (at(&seen, 0, BLUE) - at(&seen, 2, BLUE)) / step;
+        if through > 0.9 {
+            continue;
+        }
+        judged += 1;
+        let changes = [0, 1, 2].map(|c| at(&behind, 1, c) - at(&behind, 0, c));
+        cracked[usize::from(through < 0.3)] += usize::from(changes.iter().any(|change| change.abs() > 40.0));
+        let far = |c: usize| (at(&seen, 1, c) - at(&seen, 0, c) - through * changes[c]).abs() > 5.0;
+        wrong += usize::from((0..3).any(far));
+    }
+    eprintln!("{api}: {judged} pixels of the pane, {cracked:?} cracked, {wrong} wrong");
+    assert!(cracked.iter().all(|pixels| *pixels > 100), "{api}: {cracked:?}");
+    assert_eq!(wrong, 0, "{api}");
 }
 
 /// Pixels whose colours differ by more than `step`.
@@ -504,5 +621,10 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
             }
         }
         assert!(wrong.is_empty(), "{api}: {wrong:#?}");
+        glass_goes_over_its_cracks(&mut stage, &format!("{api}, ours"));
+        let light = DAY.light();
+        stage.r.pack_shaders = packs.take();
+        stage.r.set_lightmap(light, &rc_env::lightmap(&light));
+        glass_goes_over_its_cracks(&mut stage, &format!("{api}, pack"));
     }
 }

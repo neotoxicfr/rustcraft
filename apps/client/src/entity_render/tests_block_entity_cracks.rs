@@ -77,6 +77,9 @@ fn block_entity_models_take_the_cracks() {
     let banner = state_of(&k, "white_banner", &[("rotation", "0")]);
     let expected = model_faces(&k, &["minecraft:standing_banner#main", "minecraft:standing_banner#flag"]);
     assert_eq!(crack_faces(&mut k, banner, true).len(), expected, "banner");
+    // The colour of the banner is a pattern, that blends: drawn with the solids, or it hides the cracks of the cloth.
+    let drawn: Vec<usize> = (0..PASSES).filter(|pass| !k.r.instances[*pass].is_empty()).collect();
+    assert_eq!(drawn, [PASS_SOLID, PASS_TRANSLUCENT_SOLID], "banner");
     let bell = state_of(&k, "bell", &[("attachment", "floor"), ("facing", "north")]);
     assert_eq!(crack_faces(&mut k, bell, true).len(), model_faces(&k, &["minecraft:bell#main"]), "bell");
     // The decorated pot takes no crack over its model, like the game.

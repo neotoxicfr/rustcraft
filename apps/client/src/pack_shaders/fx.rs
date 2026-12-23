@@ -14,7 +14,7 @@ use super::pipelines::{Family, PackShaders, Pencils};
 use super::uniforms::{Block, Transforms};
 use super::vertices::Vertex;
 use crate::block_fx::{BeamVertex, FxFrame, PortalVertex};
-use crate::crack::Cracks;
+use crate::crack::{Cracking, Cracks};
 use crate::debug_render::{DebugLines, Segment};
 use crate::entity_render::EntityRenderer;
 use crate::leash::{ROPE_VERTICES, strip};
@@ -286,7 +286,11 @@ impl PackShaders {
     pub fn record_cracks(&mut self, view: &View<'_>, cracks: &Cracks) {
         let Some(mut pencils) = self.pencils(Family::Cracks) else { return };
         pencils.place(view, 0.0);
-        for (layer, late) in [(Layer::Solid, false), (Layer::Translucent, true)] {
+        for (layer, which) in [
+            (Layer::Solid, Cracking::Blocks),
+            (Layer::OnModels, Cracking::Models),
+            (Layer::Translucent, Cracking::Blended),
+        ] {
             for (stage, file) in CRACKS.iter().enumerate() {
                 let Some(texture) = pencils.images.file(file, "Sampler0") else { return };
                 let vertex = |v: crate::crack::Vertex, light: u32| Vertex {
@@ -296,7 +300,7 @@ impl PackShaders {
                     light: [(light & 0xff) as i16, (light >> 8) as i16],
                     ..Default::default()
                 };
-                let faces = quads(cracks.vertices(late)).zip(cracks.lights(late));
+                let faces = quads(cracks.vertices(which)).zip(cracks.lights(which));
                 let faces = faces.filter(|(face, _)| face[0].stage as usize == stage);
                 let faces = far_to_near(faces.map(|(face, light)| face.map(|v| vertex(v, light))).collect());
                 pencils.draw((Family::Cracks, layer), "crumbling", &[texture], Vertices::World(&faces));

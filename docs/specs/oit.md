@@ -52,7 +52,8 @@ models, swirls, weather, border, outlines, debug, flat clouds: both faces).
 ## 3. Frame order
 
 1. Solids pass: sky, opaque and cutout terrain, opaque and cutout entities (including the
-   special item models and their blended patterns, and the glints in a separate pass), faces without
+   special item models, the blended patterns of theirs and of the placed banners, the glints in a separate
+   pass, then the cracks of these models), faces without
    translucency of items, leashes, opaque texts without background (name tags, signs, displays),
    beam cores and portals, contrasted outline, opaque particles, opaque lines.
 2. Water mask: main depth copied into the terrain depth, then boats.

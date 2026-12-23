@@ -8,6 +8,8 @@
 use super::frame::WorldSky;
 use super::regions::RegionGpu;
 use super::{Batch, DrawArgs, DrawIndexedArgs, INDEXED_FACES, Renderer, TRANS_KEY};
+use crate::crack::Cracking;
+use crate::entity_render::Half;
 use crate::pack_shaders::draws::Layer;
 use crate::pack_shaders::pipelines::Family;
 
@@ -322,13 +324,18 @@ impl Renderer {
 
     /// Classic rendering: what follows the opaque and cutout terrain, before the translucent one
     /// (cracks of the opaque blocks, entities, leashes, labels, texts, effects, the block outline,
-    /// opaque particles, debug traces). Group 0 holds the world camera before and after.
+    /// opaque particles, debug traces, cracks of what blends). Group 0 holds the world camera before and after.
     pub(super) fn draw_opaque_features(&self, pass: &mut wgpu::RenderPass<'_>) {
         if !self.pack_draws(Family::Cracks, Layer::Solid, pass) {
-            self.cracks.draw(pass, false);
+            self.cracks.draw(pass, Cracking::Blocks);
         }
         if let Some(e) = &self.entities {
-            e.draw(pass);
+            e.draw(pass, Half::Solid);
+            // Over the models and the patterns of the banners, under what blends.
+            if !self.pack_draws(Family::Cracks, Layer::OnModels, pass) {
+                self.cracks.draw(pass, Cracking::Models);
+            }
+            e.draw(pass, Half::Blended);
             pass.set_bind_group(0, &self.bind, &[]);
             if !self.pack_draws(Family::Leash, Layer::Solid, pass) {
                 self.leash.draw(pass);
@@ -357,6 +364,10 @@ impl Renderer {
         // Debug (F3+B, F3+G, F3+F6 tracers): with the outlines, before the translucent
         // terrain (the water in front tints the lines).
         self.debug_lines.draw_in_the_world(pass, &|family, layer, pass| self.pack_draws(family, layer, pass));
+        // Last: the ice or the glass, and the water in front, go over their cracks.
+        if !self.pack_draws(Family::Cracks, Layer::Translucent, pass) {
+            self.cracks.draw(pass, Cracking::Blended);
+        }
     }
 
     /// Improved transparency, solids pass: what follows the opaque and cutout terrain
@@ -366,9 +377,10 @@ impl Renderer {
     pub(super) fn draw_solid_features(&self, pass: &mut wgpu::RenderPass<'_>) {
         // Cracks of the opaque blocks: stay in the solids pass (classic blend).
         pass.set_bind_group(0, &self.bind, &[]);
-        self.cracks.draw(pass, false);
+        self.cracks.draw(pass, Cracking::Blocks);
         if let Some(e) = &self.entities {
             e.draw_solid(pass);
+            self.cracks.draw(pass, Cracking::Models);
             pass.set_bind_group(0, &self.bind, &[]);
             if !self.pack_draws(Family::Leash, Layer::Solid, pass) {
                 self.leash.draw(pass);

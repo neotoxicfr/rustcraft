@@ -452,8 +452,8 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
     draws "nearer" has 1 − 1/4096 in its model view.
   - 3D crosshair: three axes of length 1 from the origin; the place, the turn and the size are in the model view.
   - Leashes: a strip of 100 vertices and a draw per rope. Beams: per image, the cores then the halos. Cracks: a draw per stage, from
-    the file of the stage and not from the atlas. Beams, cracks, lightning and faces of the debug displays go from the farthest
-    to the nearest; the rays of a dying dragon, the leashes, the portals and the lines keep their order.
+    the file of the stage and not from the atlas, at three moments (`interactions.md` § 2.2). Beams, cracks, lightning and
+    faces of the debug displays go from the farthest to the nearest; the rays of a dying dragon, the leashes, the portals and the lines keep their order.
 
 ## 7. Known differences in Rustcraft
 

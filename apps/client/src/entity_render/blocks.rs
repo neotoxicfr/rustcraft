@@ -658,10 +658,12 @@ impl EntityRenderer {
             0xff00_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
         };
         self.push_named(flag, "entity/banner/banner_base", m, PASS_SOLID, white, light, wave);
-        self.push_named(flag, "entity/banner/base", m, 1, argb(e.sub), light, wave);
+        // The patterns blend among the solids, on which they lie: the cracks go over them.
+        let patterned = super::PASS_TRANSLUCENT_SOLID;
+        self.push_named(flag, "entity/banner/base", m, patterned, argb(e.sub), light, wave);
         if let Data::Banner(patterns) = &e.data {
             for (sprite, color) in patterns.iter().take(16) {
-                self.push_named(flag, sprite, m, 1, argb(*color), light, wave);
+                self.push_named(flag, sprite, m, patterned, argb(*color), light, wave);
             }
         }
         true

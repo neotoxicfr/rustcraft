@@ -435,9 +435,6 @@ impl Renderer {
                 if !self.pack_draws(Family::Particles, Layer::Translucent, &mut pass) {
                     self.particles.draw_translucent(&mut pass);
                 }
-                if !self.pack_draws(Family::Cracks, Layer::Translucent, &mut pass) {
-                    self.cracks.draw(&mut pass, true);
-                }
                 if !self.pack_draws(Family::Lines, Layer::Translucent, &mut pass) {
                     self.outline.draw(&mut pass, true);
                 }

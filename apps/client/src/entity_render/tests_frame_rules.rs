@@ -330,7 +330,7 @@ pub(super) fn world_pass_over(
             ..Default::default()
         });
         pass.set_bind_group(0, &camera_bind, &[]);
-        k.r.draw(&mut pass);
+        k.r.draw(&mut pass, Half::Both);
         then(&mut pass);
     }
     let copy = device.create_buffer(&wgpu::BufferDescriptor {

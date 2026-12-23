@@ -18,7 +18,9 @@ use crate::render::upload::per_frame::FrameBuffer;
 pub(crate) enum Layer {
     /// Before the translucent terrain.
     Solid,
-    /// After it.
+    /// Over the opaque models, before what blends: the cracks of these models.
+    OnModels,
+    /// After the translucent terrain; just before it for the cracks of what blends.
     Translucent,
     /// Over the world, whatever hides it.
     Front,

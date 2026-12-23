@@ -131,7 +131,7 @@ Common to all:
 - **Cracks**: if the position has a destroy stage (`interactions.md` § 2, highest stage, **without**
   the 32-block limit of ordinary blocks), the renderers marked "crack" below redraw their model a
   second time with the crack texture (same projected UVs as in `interactions.md` § 2.2, from the
-  block position), drawn right after.
+  block position), once every solid model of the frame is drawn (moments in the same § 2.2).
 - No renderer depends on the graphics quality; only the chunk fade-in difference (§ 5) and the
   ranges (§ 5) hide them.
 
@@ -255,8 +255,8 @@ Angle `a` = `seg × 22.5` (on the ground / on the ceiling) or `rot_y(facing)` (o
   `entity/banner/base` dyed with the base colour (colour of the **block**) at order 1, then at most
   **16** layers from `patterns` (sprite `entity/banner/<asset_id>`, tint = diffuse colour of the
   layer's dye, table in `items.md` § 1.4) at orders `i + 2`, "banner pattern" render type
-  (translucent, `entities.md` § 3.2). Crack on pole/bar and on the flag at order
-  `layer_count + 2`.
+  (translucent, `entities.md` § 3.2, but drawn with the solid models). Crack on pole/bar and on the
+  flag at order `layer_count + 2`: over the patterns.
 - Footprint: the flag hangs below the block (standing banner: from the top of the pole ≈ 2 blocks).
 
 ### 4.5 Heads and skulls (`skull`)
