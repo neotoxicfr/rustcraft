@@ -11,6 +11,7 @@ use rc_proto_v777::item::{ItemCodec, ItemStack};
 #[cfg(test)]
 mod component_id_tests;
 mod data_component;
+mod received;
 pub(crate) use data_component::DataComponent;
 
 /// Registry of the component types.
@@ -109,6 +110,8 @@ pub struct ComponentIds {
     pub codec: ItemCodec,
     /// Item id of the rocket (crossbow charge), read once.
     rocket: Option<i32>,
+    /// Registries and tags received, for the component conditions of the item definitions.
+    pub received: received::Received,
 }
 
 const DYES: [&str; 16] = [
@@ -686,6 +689,18 @@ impl rc_assets::item::StackView for StackRef<'_> {
             let full = ctx.total(&items);
             full.0 as f32 / full.1 as f32
         })
+    }
+
+    fn component_test(&self, kind: &str, value: &serde_json::Value) -> bool {
+        self.ids.received.test(|t| t.matches(kind, value, self.stack))
+    }
+
+    fn component_is(&self, component: &str, value: &serde_json::Value) -> bool {
+        self.ids.received.test(|t| t.equals(component, value, self.stack))
+    }
+
+    fn content_key(&self) -> Option<u64> {
+        Some(self.ids.received.key(self.stack))
     }
 
     /// Item chosen with the wheel of the bundle of the hovered slot (`bundle.rs`).

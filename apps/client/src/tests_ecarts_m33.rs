@@ -247,3 +247,73 @@ fn chest_model_of_a_pack_opens() {
     let missing = chest(&[u32::MAX]);
     assert_eq!(special.names[missing[0].image], crate::item_special::MISSING);
 }
+
+/// `condition` on a component predicate, then `select` on a component: as many layers as answers
+/// (none without the predicate, one or two for the first or second case).
+#[test]
+fn component_conditions_and_choices_of_a_pack() {
+    let fast = r##"{"type":"condition","property":"component","predicate":"potion_contents",
+        "value":{"potions":"#pack:fast"},"on_true":{"type":"model","model":"item/a"},"on_false":{"type":"empty"}}"##;
+    let sharp = r#"{"type":"condition","property":"component","predicate":"enchantments",
+        "value":[{"enchantments":"minecraft:sharpness","levels":{"min":3}}],
+        "on_true":{"type":"model","model":"item/a"},"on_false":{"type":"empty"}}"#;
+    let by_rarity = r#"{"type":"select","property":"component","component":"rarity","cases":[
+        {"when":["common","uncommon"],"model":{"type":"model","model":"item/a"}},
+        {"when":"epic","model":{"type":"composite","models":[
+            {"type":"model","model":"item/a"},{"type":"model","model":"item/b"}]}}],
+        "fallback":{"type":"empty"}}"#;
+    let by_name = r#"{"type":"select","property":"component","component":"custom_name","cases":[
+        {"when":{"text":"Excalibur"},"model":{"type":"model","model":"item/a"}}],"fallback":{"type":"empty"}}"#;
+    let definitions = [("potion", fast), ("iron_sword", sharp), ("stick", by_rarity), ("paper", by_name)];
+    let Some(p) = Pack::new("component", &definitions) else { return };
+    let id = |name: &str| crate::stack::component_type_id(&p.data, name).expect("component");
+    let entry = |registry: &str, name: &str| {
+        let entries = &p.data.registry(registry).expect("registry").entries;
+        entries.iter().position(|e| e == name).expect("entry") as i32
+    };
+    let with = |item: &str, component: &str, bytes: Vec<u8>| {
+        let mut s = p.stack(item);
+        s.added.push((id(component), bytes.into_boxed_slice()));
+        s
+    };
+    let count = |stack: &ItemStack| p.layers(&p.view(stack, Hold::NONE), &NoHolder(&HudEnv::empty(), "gui")).len();
+    // Contents of a potion: the potion, no colour, no effect, no name.
+    let potion = |name: &str| {
+        let mut bytes = vec![1];
+        rc_proto::varint::write_varint(&mut bytes, entry("minecraft:potion", name));
+        bytes.extend([0, 0, 0]);
+        with("potion", "minecraft:potion_contents", bytes)
+    };
+    let enchanted = |level: u8| with("iron_sword", "minecraft:enchantments", vec![1, 1, level]);
+    let named = |name: &str| {
+        let mut bytes = Vec::new();
+        rc_proto::nbt::write(&mut bytes, Some(&rc_proto::nbt::Nbt::String(name.into())));
+        with("paper", "minecraft:custom_name", bytes)
+    };
+    let swiftness = potion("minecraft:swiftness");
+    assert_eq!(count(&swiftness), 0, "before the tags of the server");
+
+    let received = &p.ids.received;
+    received.registry("minecraft:enchantment", &["mending", "sharpness"].map(|e| (format!("minecraft:{e}"), ())));
+    let data = std::sync::Arc::new(p.data.clone());
+    let tags = |potions: Vec<i32>| vec![("minecraft:potion".to_owned(), vec![("pack:fast".to_owned(), potions)])];
+    received.tags(&data, &tags(vec![entry("minecraft:potion", "minecraft:swiftness")]));
+    assert_eq!([count(&swiftness), count(&potion("minecraft:healing")), count(&p.stack("potion"))], [1, 0, 0]);
+    // Tags sent again by the server: the answers kept in the definition are not used.
+    received.tags(&data, &tags(vec![entry("minecraft:potion", "minecraft:healing")]));
+    assert_eq!([count(&swiftness), count(&potion("minecraft:healing"))], [0, 1]);
+    assert_eq!([count(&enchanted(2)), count(&enchanted(3)), count(&p.stack("iron_sword"))], [0, 1, 0]);
+
+    let rarity = |n: u8| count(&with("stick", "minecraft:rarity", vec![n]));
+    assert_eq!([1, 2, 3].map(rarity), [1, 0, 2], "uncommon, rare, epic");
+    // The rarity of the item itself, read in the reports kept beside the version data.
+    let reports = rc_data::cache_root().join(&p.data.version).join("generated/reports/minecraft/components/item");
+    if reports.is_dir() {
+        assert_eq!(count(&p.stack("stick")), 1, "common by default");
+    }
+    let mut bare = p.stack("stick");
+    bare.removed.push(id("minecraft:rarity"));
+    assert_eq!(count(&bare), 0, "component taken away");
+    // The same text written in another way.
+    assert_eq!([count(&named("Excalibur")), count(&named("Durandal"))], [1, 0]);
+}

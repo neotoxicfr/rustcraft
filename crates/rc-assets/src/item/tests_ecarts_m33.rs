@@ -184,3 +184,81 @@ fn dates_of_a_named_zone_and_of_a_language() {
     assert_eq!(french, "vendredi 25 d\u{e9}cembre 2026 00:30");
     assert_eq!(date("d MMM e", "de", "GMT+1", T), "25 Dez. 5");
 }
+
+/// Stack that says how many times its components are read; `lore` is the only one it has.
+struct Asked {
+    times: std::cell::Cell<u32>,
+    key: u64,
+    lore: Value,
+}
+
+impl StackView for Asked {
+    fn has(&self, component: &str) -> bool {
+        component == "minecraft:lore"
+    }
+    fn component_test(&self, kind: &str, value: &Value) -> bool {
+        self.times.set(self.times.get() + 1);
+        kind == "minecraft:custom_data" && value["a"] == 1
+    }
+    fn component_is(&self, component: &str, value: &Value) -> bool {
+        self.times.set(self.times.get() + 1);
+        component == "minecraft:lore" && *value == self.lore
+    }
+    fn content_key(&self) -> Option<u64> {
+        Some(self.key)
+    }
+}
+
+#[test]
+fn component_tests_are_asked_once_per_stack_and_survive_the_cache() {
+    let load = |model: &str| {
+        let definition = format!(r#"{{"model":{model}}}"#);
+        let files = [("assets/minecraft/items/clock.json", definition.as_bytes())];
+        let dir = crate::source::testkit::dir("m33-component", &files);
+        let models = ItemModels::load(&Assets::new(vec![crate::source::Source::dir(&dir)]), ["minecraft:clock"]);
+        let _ = std::fs::remove_dir_all(dir);
+        models
+    };
+    let count = |models: &ItemModels, stack: &Asked| {
+        let (mut layers, mut key) = (Vec::new(), Vec::new());
+        models.layers("minecraft:clock", "minecraft:clock", stack, &V::default(), 0, &mut layers, &mut key);
+        layers.len()
+    };
+    let one = r#"{"type":"model","model":"item/a"}"#;
+    let definition = format!(
+        r#"{{"type":"composite","models":[
+        {{"type":"condition","property":"component","predicate":"custom_data","value":{{"a":1}},
+          "on_true":{one},"on_false":{{"type":"empty"}}}},
+        {{"type":"select","property":"component","component":"lore","cases":[{{"when":["x","y"],"model":{one}}}],
+          "fallback":{{"type":"empty"}}}}]}}"#
+    );
+    let stack = |key, lore| Asked { times: Default::default(), key, lore };
+    // The list of the case is a value of its own: a component may be a list.
+    let lore = stack(1, serde_json::json!(["x", "y"]));
+    let mut models = load(&definition);
+    assert_eq!(count(&models, &lore), 2);
+    assert_eq!(lore.times.get(), 4, "a condition, then three values");
+    assert_eq!((count(&models, &lore), lore.times.get()), (2, 4), "same stack: answers kept");
+    let other = stack(2, serde_json::json!("y"));
+    assert_eq!((count(&models, &other), other.times.get()), (2, 3));
+
+    // Written in the cache of the resources, then read back.
+    let node = &mut models.defs.get_mut("minecraft:clock").expect("definition").0;
+    let mut written = crate::cache::W::default();
+    crate::cache::Codec::enc(node, &mut written);
+    let read: Node = crate::cache::Codec::dec(&mut crate::cache::R::new(&written.buf)).expect("read back");
+    let mut twice = crate::cache::W::default();
+    crate::cache::Codec::enc(&read, &mut twice);
+    assert_eq!(twice.buf, written.buf);
+    *node = read;
+    let again = stack(1, serde_json::json!("z"));
+    assert_eq!((count(&models, &again), again.times.get()), (1, 4), "the answers are not written");
+
+    let refused = |select: &str| {
+        let model = format!(r#"{{"type":"select",{select},"cases":[],"fallback":{one}}}"#);
+        !load(&model).defs.contains_key("minecraft:clock")
+    };
+    assert!(refused(r#""property":"component""#), "no component named");
+    assert!(refused(r#""property":"no_such_property""#));
+    assert!(!refused(r#""property":"component","component":"rarity""#));
+}

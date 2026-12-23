@@ -205,6 +205,7 @@ impl App {
                 }
                 self.cmd.registry(&name, &entries);
                 self.creative_rec.registry(&name, &entries);
+                self.component_ids.received.registry(&name, &entries);
                 self.block_entities.received.registry(&name, &entries);
                 tooltips_items::set_registry(&name, &entries);
                 item_regs::set_registry(&name, &entries);
@@ -585,6 +586,7 @@ impl App {
                 }
                 self.cmd.tags(&tags);
                 self.creative_rec.tags(&tags);
+                self.component_ids.received.tags(&self.data, &tags);
                 menu_special::set_tags(&tags);
                 tooltips::set_tags(&tags);
                 tooltips_items::set_block_tags(&tags);

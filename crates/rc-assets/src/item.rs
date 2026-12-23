@@ -208,8 +208,39 @@ pub enum ComponentPred {
     Damage { durability: [Option<i32>; 2], damage: [Option<i32>; 2] },
     /// Component type without its own predicate: presence of the component.
     Present(String),
-    /// Own predicate not evaluated (enchantments, contents, books…): false.
+    /// Predicate of its own (enchantments, contents, books…), judged by the stack
+    /// ([`StackView::component_test`]).
+    Other { kind: String, value: Value, answers: Answers },
+    /// Without a type: false.
     Unsupported,
+}
+
+/// Last answers to a test on the components of a stack, by [`StackView::content_key`]: such a test
+/// reads the whole stack back, and it is asked again on every frame. Run-time state, outside comparison.
+#[derive(Debug, Clone, Default)]
+pub struct Answers(std::cell::RefCell<HashMap<u64, Option<u32>>>);
+
+impl PartialEq for Answers {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Answers {
+    fn get(&self, stack: &dyn StackView, test: impl FnOnce() -> Option<u32>) -> Option<u32> {
+        let Some(key) = stack.content_key() else { return test() };
+        if let Some(&answer) = self.0.borrow().get(&key) {
+            return answer;
+        }
+        let answer = test();
+        let mut kept = self.0.borrow_mut();
+        // Far more stacks than a screen shows: those of before.
+        if kept.len() >= 1024 {
+            kept.clear();
+        }
+        kept.insert(key, answer);
+        answer
+    }
 }
 
 /// Time zone of a `local_time` property: the system's, a fixed offset (seconds), or a zone of the
@@ -252,7 +283,8 @@ pub enum SelectProp {
     LocalTime { pattern: String, locale: String, zone: TimeZone, cache: TimeCache },
     ContextEntityType,
     ContextDimension,
-    Component(String),
+    /// Value of a component: `values`, those of all the cases in their order.
+    Component { name: String, values: Vec<Value>, answers: Answers },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -450,6 +482,19 @@ pub trait StackView {
     /// Weight of a bundle's contents (1: full).
     fn bundle_fullness(&self) -> f32 {
         0.0
+    }
+    /// Component predicate of type `kind`, with its own form of value.
+    fn component_test(&self, _kind: &str, _value: &Value) -> bool {
+        false
+    }
+    /// Component of the stack, its item's default included, equal to `value`.
+    fn component_is(&self, _component: &str, _value: &Value) -> bool {
+        false
+    }
+    /// Number of what the two tests above read: the same number, the same answers. `None`: their
+    /// answers are not kept.
+    fn content_key(&self) -> Option<u64> {
+        None
     }
     /// Item chosen from a bundle: `f(item, item model, stack)` called if there is one (true then).
     fn bundle_selected(&self, _f: &mut dyn FnMut(&str, &str, &dyn StackView)) -> bool {
@@ -1027,6 +1072,10 @@ impl Loader<'_> {
                     let zone = v.get("time_zone").and_then(Value::as_str);
                     self.failed |= !local_time::valid(pattern) || time_zone(zone).is_none();
                 }
+                let of_component = matches!(prop, SelectProp::Component { .. });
+                if let SelectProp::Component { name, .. } = &prop {
+                    self.failed |= name.is_empty();
+                }
                 let cases = v
                     .get("cases")
                     .and_then(Value::as_array)
@@ -1034,6 +1083,8 @@ impl Loader<'_> {
                         a.iter()
                             .map(|c| {
                                 let when = match c.get("when") {
+                                    // A component may itself be a list.
+                                    Some(l) if of_component => component_values(l).map(when_value).collect(),
                                     Some(Value::Array(l)) => l.iter().map(when_value).collect(),
                                     Some(w) => vec![when_value(w)],
                                     None => Vec::new(),
@@ -1200,8 +1251,13 @@ fn int_bounds(v: Option<&Value>) -> [Option<i32>; 2] {
     }
 }
 
-/// Predicates with their own value shape (not evaluated except damage); any other
-/// component type tests presence.
+/// Values that a case of a choice by component accepts: each element of a list, or the list itself.
+fn component_values(when: &Value) -> impl Iterator<Item = &Value> {
+    when.as_array().into_iter().flatten().chain(std::iter::once(when))
+}
+
+/// Predicates with their own value shape, besides damage; any other component type tests
+/// presence.
 const OWN_PREDICATES: [&str; 14] = [
     "enchantments",
     "stored_enchantments",
@@ -1227,7 +1283,10 @@ fn component_pred(v: &Value) -> ComponentPred {
             durability: int_bounds(value.and_then(|o| o.get("durability"))),
             damage: int_bounds(value.and_then(|o| o.get("damage"))),
         },
-        name if OWN_PREDICATES.contains(&name) => ComponentPred::Unsupported,
+        name if OWN_PREDICATES.contains(&name) => {
+            let value = value.cloned().unwrap_or(Value::Null);
+            ComponentPred::Other { kind: p, value, answers: Answers::default() }
+        }
         _ => ComponentPred::Present(p),
     }
 }
@@ -1289,7 +1348,16 @@ fn select_prop(v: &Value) -> SelectProp {
         }
         "minecraft:context_entity_type" => SelectProp::ContextEntityType,
         "minecraft:context_dimension" => SelectProp::ContextDimension,
-        other => SelectProp::Component(other.to_owned()),
+        // Without a name: a property that the game does not know.
+        property => {
+            let name = v.get("component").and_then(Value::as_str).filter(|_| property == "minecraft:component");
+            let cases = v.get("cases").and_then(Value::as_array).into_iter().flatten();
+            SelectProp::Component {
+                name: name.map(norm).unwrap_or_default(),
+                values: cases.filter_map(|c| c.get("when")).flat_map(component_values).cloned().collect(),
+                answers: Answers::default(),
+            }
+        }
     }
 }
 
@@ -1868,8 +1936,15 @@ fn select_cow<'e>(p: &SelectProp, s: &dyn StackView, env: &'e dyn EvalEnv) -> Op
         SelectProp::BlockState(prop) => s.block_state(prop).map(Cow::Owned),
         SelectProp::LocalTime { .. } => local_time::with_value(p, env, |v| v.map(|v| Cow::Owned(v.to_owned()))),
         SelectProp::ContextDimension => env.dimension().map(Cow::Owned),
-        SelectProp::Component(_) => None,
+        SelectProp::Component { .. } => component_value(p, s).map(Cow::Owned),
     }
+}
+
+/// Text, as in the cases, of the first value that the component of the stack equals.
+fn component_value(p: &SelectProp, s: &dyn StackView) -> Option<String> {
+    let SelectProp::Component { name, values, answers } = p else { return None };
+    let first = || values.iter().position(|v| s.component_is(name, v)).map(|i| i as u32);
+    answers.get(s, first).map(|i| when_value(&values[i as usize]))
 }
 
 /// Watched environment (`RUSTCRAFT_OPT_ITEMENVFLAG`): each read raises `read`.
@@ -2067,6 +2142,19 @@ impl StackView for WatchStack<'_> {
     fn bundle_fullness(&self) -> f32 {
         self.s.bundle_fullness()
     }
+    // The tags, which these tests read, may change without the stack.
+    fn component_test(&self, kind: &str, value: &Value) -> bool {
+        self.read.set(true);
+        self.s.component_test(kind, value)
+    }
+    fn component_is(&self, component: &str, value: &Value) -> bool {
+        self.read.set(true);
+        self.s.component_is(component, value)
+    }
+    fn content_key(&self) -> Option<u64> {
+        self.read.set(true);
+        self.s.content_key()
+    }
     // The selected item is client state (scroll wheel): it raises the flag, and the selected stack is
     // watched in turn.
     fn bundle_selected(&self, f: &mut dyn FnMut(&str, &str, &dyn StackView)) -> bool {
@@ -2131,6 +2219,9 @@ fn component_matches(p: &ComponentPred, s: &dyn StackView) -> bool {
             }
         }
         ComponentPred::Present(c) => s.has(c),
+        ComponentPred::Other { kind, value, answers } => {
+            answers.get(s, || s.component_test(kind, value).then_some(0)).is_some()
+        }
         ComponentPred::Unsupported => false,
     }
 }
@@ -2170,7 +2261,7 @@ fn select(p: &SelectProp, s: &dyn StackView, env: &dyn EvalEnv) -> Option<String
         SelectProp::LocalTime { .. } => local_time::with_value(p, env, |v| v.map(str::to_owned)),
         SelectProp::ContextEntityType => env.holder_type(),
         SelectProp::ContextDimension => env.dimension(),
-        SelectProp::Component(_) => None,
+        SelectProp::Component { .. } => component_value(p, s),
     }
 }
 
@@ -2270,6 +2361,11 @@ mod codec {
         t.enc(w);
     }
 
+    /// A value written as its text.
+    fn json(r: &mut R<'_>) -> Option<Value> {
+        serde_json::from_str(&String::dec(r)?).ok()
+    }
+
     impl Codec for Tint {
         fn enc(&self, w: &mut W) {
             match self {
@@ -2354,6 +2450,11 @@ mod codec {
                 }
                 ComponentPred::Present(c) => (tag(w, 1), c.enc(w)).1,
                 ComponentPred::Unsupported => tag(w, 2),
+                ComponentPred::Other { kind, value, .. } => {
+                    tag(w, 3);
+                    kind.enc(w);
+                    value.to_string().enc(w);
+                }
             }
         }
         fn dec(r: &mut R<'_>) -> Option<Self> {
@@ -2369,6 +2470,7 @@ mod codec {
                 }
                 1 => ComponentPred::Present(Codec::dec(r)?),
                 2 => ComponentPred::Unsupported,
+                3 => ComponentPred::Other { kind: Codec::dec(r)?, value: json(r)?, answers: Answers::default() },
                 _ => return None,
             })
         }
@@ -2409,7 +2511,11 @@ mod codec {
                 }
                 SelectProp::ContextEntityType => tag(w, 7),
                 SelectProp::ContextDimension => tag(w, 8),
-                SelectProp::Component(s) => (tag(w, 9), s.enc(w)).1,
+                SelectProp::Component { name, values, .. } => {
+                    tag(w, 9);
+                    name.enc(w);
+                    values.iter().map(Value::to_string).collect::<Vec<_>>().enc(w);
+                }
             }
         }
         fn dec(r: &mut R<'_>) -> Option<Self> {
@@ -2428,7 +2534,11 @@ mod codec {
                 },
                 7 => SelectProp::ContextEntityType,
                 8 => SelectProp::ContextDimension,
-                9 => SelectProp::Component(Codec::dec(r)?),
+                9 => {
+                    let (name, values): (String, Vec<String>) = (Codec::dec(r)?, Codec::dec(r)?);
+                    let values = values.iter().map(|v| serde_json::from_str(v).ok()).collect::<Option<_>>()?;
+                    SelectProp::Component { name, values, answers: Answers::default() }
+                }
                 _ => return None,
             })
         }

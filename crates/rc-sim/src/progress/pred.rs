@@ -424,6 +424,23 @@ impl Server {
         self.life.items.default_component(s, name).map(|v| crate::recipes::json_to_nbt(&v))
     }
 
+}
+
+/// The predicates on an item, written once for the two that judge them: the server, and a client
+/// that reads the component conditions of a resource pack. Each reads its own tags (`p_set`) and
+/// default components (`p_component`).
+macro_rules! item_predicates {
+    ($($methods:tt)*) => {
+        impl Server {
+            $($methods)*
+        }
+        impl crate::component_test::ComponentTests {
+            $($methods)*
+        }
+    };
+}
+
+item_predicates! {
     /// Item predicate (`items`, `count`, exact `components`, partial `predicates`).
     pub(crate) fn p_item(&self, p: &Value, s: Option<&Stack>) -> bool {
         if !crate::resource_id::borrowed() {
@@ -693,7 +710,9 @@ impl Server {
         }
         w.get("slot").and_then(Value::as_str).is_none_or(|slot| s("slot").as_deref().unwrap_or("any") == slot)
     }
+}
 
+impl Server {
     // ---- Locations ------------------------------------------------------------------------------
 
     /// Location predicate at `(x, y, z)` in the current dimension.
