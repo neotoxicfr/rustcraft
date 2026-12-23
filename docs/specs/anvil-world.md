@@ -328,7 +328,8 @@ Useful fields (seen and read):
 Item stack (common format): `id`, `count` (int, default 1), `components` (components differing
 from the default values, format of `item-components.md`).
 
-Reading: `.dat`, otherwise backup copy `<uuid>_corrupted_<date>.dat` then `.dat_old`. Missing
+Reading: `.dat`; if it is there and cannot be read, it is copied to
+`<uuid>_corrupted_<YYYY-MM-DD_HH-MM-SS>.dat` (local time) and `.dat_old` is read. Missing
 file ⇒ new player (world spawn point, `GameType`). Writing: temporary file
 `<uuid>-<random>.dat` in `players/data`, then safe replacement with `.dat_old` (§ 8.2). The
 `advancements/` and `stats/` files are not touched at milestone 1.

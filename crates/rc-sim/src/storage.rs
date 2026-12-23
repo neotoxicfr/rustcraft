@@ -173,7 +173,7 @@ fn moved(from: &Path, to: &Path) -> bool {
 }
 
 /// Date in file names, like the game: `YYYY-MM-DD_HH-MM-SS`.
-fn file_name_date((y, mo, d, h, mi, s): (i64, u32, u32, u32, u32, u32)) -> String {
+pub(crate) fn file_name_date((y, mo, d, h, mi, s): (i64, u32, u32, u32, u32, u32)) -> String {
     format!("{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}")
 }
 

@@ -114,6 +114,33 @@ fn chunks_compressed_with_lz4_are_read() {
     assert_eq!(dim.load_raw("region", &[(0, 0)]), [((0, 0), Some(want))]);
 }
 
+/// A player file that cannot be read is kept under another name before its older copy is used:
+/// the next save would otherwise have replaced both.
+#[test]
+fn a_damaged_player_file_is_kept_aside() {
+    let world = scratch("player");
+    let dir = world.join("players").join("data");
+    std::fs::create_dir_all(&dir).expect("folder");
+    let uuid = 0x0123_4567_89ab_cdef_0123_4567_89ab_cdef_u128;
+    let name = nbtio::uuid_text(uuid);
+    let older = compound(&[("DataVersion", Nbt::Int(DATA_VERSION)), ("XpLevel", Nbt::Int(12))]);
+    std::fs::write(dir.join(format!("{name}.dat_old")), nbtio::gzip(&nbtio::encode_root(&older))).expect("older copy");
+    // Without a file, nothing to keep.
+    assert_eq!(crate::player::PlayerData::read(&world, uuid).xp_level, 12);
+    assert_eq!(std::fs::read_dir(&dir).expect("folder").count(), 1);
+    std::fs::write(dir.join(format!("{name}.dat")), [7, 7, 7]).expect("damaged file");
+    assert_eq!(crate::player::PlayerData::read(&world, uuid).xp_level, 12, "the older copy is used");
+    let mut names: Vec<String> =
+        std::fs::read_dir(&dir).expect("folder").map(|e| e.expect("entry").file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    let kept = names.iter().find(|n| n.contains("_corrupted_")).expect("kept aside").clone();
+    let date = kept.strip_prefix(&format!("{name}_corrupted_")).and_then(|r| r.strip_suffix(".dat")).expect("name");
+    let shape: String = date.chars().map(|c| if c.is_ascii_digit() { '9' } else { c }).collect();
+    assert_eq!(shape, "9999-99-99_99-99-99");
+    assert_eq!(std::fs::read(dir.join(&kept)).expect("kept"), [7, 7, 7]);
+    assert_eq!(names.len(), 3, "{names:?}");
+}
+
 /// Upper and lower case follow the file system: two worlds differing by their case alone live side
 /// by side on Linux, the second one does not get a number.
 #[cfg(target_os = "linux")]
