@@ -448,11 +448,14 @@ impl Server {
                 }
                 self.mobs.list.put(i, m);
             }
-            Passenger::Other(id) => {
-                if let Some(seat) = self.seat_point(vid, p, None) {
-                    self.put_other_at(id, seat);
-                }
-            }
+            Passenger::Other(id) => self.back_on_seat(vid, id),
+        }
+    }
+
+    /// Rider `id`, neither a mob nor a player, put on its seat on `vid`.
+    pub(crate) fn back_on_seat(&mut self, vid: i32, id: i32) {
+        if let Some(seat) = self.seat_point(vid, Passenger::Other(id), None) {
+            self.put_other_at(id, seat);
         }
     }
 
@@ -526,6 +529,9 @@ impl Server {
             }
             self.mobs.list.put(i, m);
         }
+        if let Passenger::Other(id) = p {
+            self.stands_to_ride(id);
+        }
         // The two systems that keep their own lists know the players and the mobs.
         if !own_list || matches!(p, Passenger::Other(_)) {
             self.rides.on.insert(p.id(), vid);
@@ -573,6 +579,36 @@ impl Server {
         let at = self.mob_ref(vid).map(|m| m.pos()).or_else(|| self.other_pos(vid)).unwrap_or_default();
         self.game_event_src("minecraft:entity_mount", at, Some(src), None);
         self.players_start_riding(vid);
+        true
+    }
+
+    /// Rider `id` takes its standing pose to get on (only a mannequin has another one).
+    fn stands_to_ride(&mut self, id: i32) {
+        let bent = |n: &Nbt| n.get("pose").and_then(Nbt::as_str).is_some_and(|p| p != "standing");
+        if self.deco_nbt(id).is_some_and(bent) {
+            self.deco_edit(id, |n| nbtio::set(n, "pose", Nbt::String("standing".into())));
+            let values = vec![(6, rc_proto_v777::entity::Meta::Pose(0))];
+            self.send_to_holders(id, Event::Entity(EntityEvent::Data { id, values }));
+        }
+    }
+
+    /// Entity `id`, neither a mob nor a player, riding nothing and touched by `c` (a minecart or a
+    /// boat, out of its list), gets on it of its own accord, with the game event. It sits down when
+    /// `c` ticks its passengers. False if there is no seat, if it has just got off a vehicle, or if it
+    /// is what carries `c`.
+    pub(crate) fn other_boards_cart(&mut self, c: &mut Cart, id: i32) -> bool {
+        let waits = self.cart_ref(id).map_or_else(|| self.deco_boarding_cooldown(id), |o| o.boarding_cooldown);
+        let carries_it = self.root_of_entity(c.id) == id;
+        if waits > 0 || carries_it || !self.vehicle_can_add_passenger(c) {
+            return false;
+        }
+        self.stands_to_ride(id);
+        c.passengers.push(Passenger::Other(id));
+        self.rides.on.insert(id, c.id);
+        self.rides.disturbed(c.id);
+        self.rewrite_chunk_of(id);
+        self.game_event_src("minecraft:entity_mount", c.pos, Some(Src::Other), None);
+        self.tell_players_aboard(c.id, None);
         true
     }
 
@@ -787,6 +823,7 @@ impl Server {
             Some(Place::Slot(Fam::Cart, i)) => {
                 if let Some(c) = self.carts.list[i].as_mut() {
                     c.needs_sync = true;
+                    c.boarding_cooldown = 60;
                     c.track.got_off();
                 }
             }
@@ -849,10 +886,18 @@ impl Server {
                 continue;
             }
             if !self.in_this_world(id) {
-                self.unlink(id);
+                self.rider_gone(id);
             } else if !self.in_this_world(vid) {
                 self.gets_off(id);
             }
+        }
+    }
+
+    /// Rider `id`, killed, picked up or otherwise destroyed on its vehicle, leaves it.
+    fn rider_gone(&mut self, id: i32) {
+        let Some(vid) = self.unlink(id) else { return };
+        if let Some(at) = self.mob_ref(vid).map(|m| m.pos()).or_else(|| self.other_pos(vid)) {
+            self.game_event_src("minecraft:entity_dismount", at, Some(Src::Other), None);
         }
     }
 
@@ -1035,38 +1080,38 @@ impl Server {
     /// back on its seat, then its own riders if it ticked.
     pub(crate) fn tick_other_rider(&mut self, vid: i32, id: i32) {
         let pos = self.other_pos(id).unwrap_or_default();
-        self.stop_other(id);
         let slot = match self.place_of(id) {
             Some(Place::Slot(f, i)) => Some((f, i)),
             Some(Place::Deco(..)) => self.deco_live_slot(id).map(|i| (Fam::Deco, i)),
             _ => None,
         };
         let lives = match slot {
-            Some((f, i)) => {
-                let lives = self.meets_to_tick(f, i, pos);
-                self.fam_visit(f, i);
-                lives
-            }
+            Some((f, i)) => self.meets_to_tick(f, i, pos),
             None => self.entity_ticks_at(pos),
         };
+        if lives {
+            self.stop_other(id);
+        }
+        if let Some((f, i)) = slot {
+            self.fam_visit(f, i);
+        }
         // Gone, before or during its tick.
         let Some(place) = self.place_of(id) else {
-            self.unlink(id);
+            self.rider_gone(id);
             return;
         };
-        if self.rides.vehicle_of(id) != Some(vid) {
+        // Hanging over a chunk that does not tick, it stays as it is, wherever its vehicle goes.
+        if !lives || self.rides.vehicle_of(id) != Some(vid) {
             return;
         }
-        if let Some(seat) = self.seat_point(vid, Passenger::Other(id), None) {
-            self.put_other_at(id, seat);
-        }
+        self.back_on_seat(vid, id);
         if self.standing_size(id).is_some()
             && let Some((c, k)) = self.kept_entity_slot(id)
             && matches!(self.entities[&c][k].1.get("fall_distance"), Some(Nbt::Double(d)) if *d != 0.0)
         {
             self.edit_kept_at(id, c, k, |n| nbtio::set(n, "fall_distance", Nbt::Double(0.0)));
         }
-        if lives && !matches!(place, Place::Slot(Fam::Cart, _)) {
+        if !matches!(place, Place::Slot(Fam::Cart, _)) {
             self.tick_carried(id);
         }
     }

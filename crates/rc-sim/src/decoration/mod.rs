@@ -199,6 +199,8 @@ struct Live {
     removed: bool,
     /// Network tracking of a decoration that moves (armor stand, mannequin).
     track: crate::mobs::track::Tracker,
+    /// Mannequin: ticks before it may get on a vehicle by itself (60 once it got off one, not saved).
+    boarding_cooldown: i32,
     /// Mannequin: hurt cooldown (ticks) and the damage of the last hit (not saved, like the game).
     hurt_cooldown: i32,
     last_hurt: f32,
@@ -246,6 +248,7 @@ impl Live {
             last_hit: 0,
             removed: false,
             track: Default::default(),
+            boarding_cooldown: 0,
             hurt_cooldown: 0,
             last_hurt: 0.0,
             piston: Default::default(),
@@ -922,7 +925,13 @@ impl Server {
         if let Some(l) = self.deco_live(id) {
             l.track.got_off();
             l.track.needs_sync = true;
+            l.boarding_cooldown = 60;
         }
+    }
+
+    /// Ticks before decoration `id` may get on a vehicle by itself.
+    pub(crate) fn deco_boarding_cooldown(&self, id: i32) -> i32 {
+        self.deco.live.iter().find(|l| l.id == id && !l.removed).map_or(0, |l| l.boarding_cooldown)
     }
 
     pub(crate) fn deco_rank(&self, i: usize) -> Option<u64> {

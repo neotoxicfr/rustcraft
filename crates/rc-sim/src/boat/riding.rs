@@ -137,7 +137,8 @@ impl Server {
     pub(crate) fn boat_moved_by_pilot(&mut self, to: [f64; 3], yaw: f32, pitch: f32, on_ground: bool) {
         let Some(id) = self.pcart.vehicle else { return };
         let Some((i, mut c)) = self.cart_take(id) else { return };
-        if self.installed_player_pilots(&c) {
+        // Seated on something else, nobody steers it.
+        if self.installed_player_pilots(&c) && !self.rides.carried(id) {
             self.boat_follow_pilot(&mut c, to, [yaw, pitch], on_ground);
         } else {
             self.answer_false_pilot(to, c.pos, [c.yaw, c.pitch]);

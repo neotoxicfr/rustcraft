@@ -598,7 +598,9 @@ fn a_naturally_spawned_mob_keeps_its_head_to_the_south() {
     assert!(born.len() >= 3, "setup: {} animals", born.len());
     for m in &born {
         assert!((0.0..std::f32::consts::TAU).contains(&m.head_yaw), "head of {:?}: {}", m.kind, m.head_yaw);
-        assert_eq!(m.body_yaw, 0.0, "body of {:?}", m.kind);
+        // A slime that took another size than the smallest turned as a whole to its head.
+        let body = if m.kind == Kind::Slime && m.cube.size != 1 { m.head_yaw } else { 0.0 };
+        assert_eq!(m.body_yaw, body, "body of {:?}", m.kind);
     }
     assert!(born.iter().any(|m| m.head_yaw != 0.0), "heads a few degrees off");
     assert!(born.iter().any(|m| m.yaw > std::f32::consts::TAU), "yaws of any value");
@@ -1141,5 +1143,267 @@ fn an_item_through_a_gateway_holds_its_arrival() {
     game_ticks(&mut p, 2);
     assert_at(p.s.other_pos(only(&p, "item")), [40.5, -60.0, 8.5], "arrived");
     assert!(!p.s.portal_tickets.is_empty(), "arrival held");
+    finish(p, dir);
+}
+
+// ---------- Vehicles that take aboard who they touch ----------
+
+/// The minecart `id` thrown east, fast enough to take aboard who it touches.
+fn throw_east(p: &mut Probe, id: i32, speed: f64) {
+    p.s.cart_mut(id).expect("minecart").vel = [speed, 0.0, 0.0];
+}
+
+fn motion_of(p: &Probe, id: i32) -> [f64; 3] {
+    match p.s.cart_ref(id) {
+        Some(c) => c.vel,
+        None => nbtio::motion(p.s.deco_nbt(id).expect("compound").get("Motion")).unwrap_or_default(),
+    }
+}
+
+/// An empty simple minecart that rolls takes the mannequin or the boat it touches aboard, in
+/// both behaviours of the minecarts. Once full, it takes no other one; the boat it carries does.
+/// Before: it pushed them along.
+#[test]
+fn a_rolling_minecart_takes_a_mannequin_or_a_boat_aboard() {
+    for improved in [false, true] {
+        // Beside its way: one in front stops it.
+        for (ty, z) in [("mannequin", 1.4), ("oak_boat", 1.75)] {
+            let (mut p, dir) = open("m16-cart-boards");
+            p.s.minecart_improvements = improved;
+            let what = format!("{ty}, improved: {improved}");
+            let cart = summoned(&mut p, "minecart 20.5 -60 0.5");
+            let rider = summoned(&mut p, &format!("{ty} 20.5 -60 {z}"));
+            if !improved {
+                game_ticks(&mut p, 1);
+                assert!(riders(&p, cart).is_empty(), "at rest: {what}");
+            }
+            throw_east(&mut p, cart, 0.3);
+            game_ticks(&mut p, 1);
+            assert_eq!(riders(&p, cart), [rider], "{what}");
+            assert_eq!(p.s.rides.vehicle_of(rider), Some(cart), "{what}");
+            // Seated in that very tick, and not ticked again at its own rank after it.
+            let above = |p: &Probe| {
+                let (seat, sits) = (p.s.cart_ref(cart).expect("minecart").pos, p.s.other_pos(rider).expect("rider"));
+                [sits[0] - seat[0], sits[1] - seat[1], sits[2] - seat[2]]
+            };
+            let first = above(&p);
+            assert_eq!([first[0], first[2]], [0.0; 2], "seated in its tick: {what}");
+            game_ticks(&mut p, 1);
+            assert_eq!(above(&p), first, "seated in its tick: {what}");
+            // Full, it pushes the next one.
+            let at = p.s.cart_ref(cart).expect("minecart").pos;
+            let next = summoned(&mut p, &format!("mannequin {} -60 -0.4", at[0]));
+            throw_east(&mut p, cart, 0.3);
+            game_ticks(&mut p, 1);
+            assert_eq!(riders(&p, cart), [rider], "one seat: {what}");
+            // The boat has two of its own.
+            let taken_by = (ty == "oak_boat").then_some(rider);
+            assert_eq!(p.s.rides.vehicle_of(next), taken_by, "one seat: {what}");
+            finish(p, dir);
+        }
+    }
+}
+
+/// Another kind of minecart takes nobody.
+#[test]
+fn a_rolling_chest_minecart_takes_nobody_aboard() {
+    let (mut p, dir) = open("m16-chest-cart");
+    let cart = summoned(&mut p, "chest_minecart 20.5 -60 0.5");
+    summoned(&mut p, "mannequin 20.5 -60 1.4");
+    throw_east(&mut p, cart, 0.3);
+    game_ticks(&mut p, 1);
+    assert!(riders(&p, cart).is_empty());
+    finish(p, dir);
+}
+
+/// What has just got off a vehicle waits 60 ticks before a vehicle takes it again. A boat put off a
+/// rolling minecart, in particular, does not get back on it at once.
+#[test]
+fn a_mannequin_or_a_boat_just_off_waits_before_it_is_taken_again() {
+    let (mut p, dir) = open("m16-boards-again");
+    for (x, ty, z) in [(20.5, "mannequin", 1.4), (30.5, "oak_boat", 1.75)] {
+        let cart = summoned(&mut p, &format!("minecart {x} -60 0.5"));
+        let rider = summoned(&mut p, &format!("{ty} {x} -60 {z}"));
+        throw_east(&mut p, cart, 0.3);
+        game_ticks(&mut p, 1);
+        assert_eq!(riders(&p, cart), [rider], "setup: {ty}");
+        assert!(p.s.other_leaves_vehicle(rider), "setup: {ty}");
+        let mut waited = 0;
+        while riders(&p, cart).is_empty() && waited < 100 {
+            // Kept against each other, the minecart rolling.
+            let at = p.s.cart_ref(cart).expect("minecart").pos;
+            p.s.put_other_at(rider, [at[0], at[1], at[2] + z - 0.5]);
+            throw_east(&mut p, cart, 0.3);
+            game_ticks(&mut p, 1);
+            waited += 1;
+        }
+        // Its own tick, which counts the wait down, comes after the minecart's.
+        assert_eq!(waited, 61, "{ty}");
+    }
+    finish(p, dir);
+}
+
+/// A boat no player steers takes the mannequin it touches aboard while it has a seat, then pushes the
+/// next ones; the mannequin gets up from its pose. Before: it only pushed them.
+#[test]
+fn a_boat_takes_mannequins_aboard() {
+    let (mut p, dir) = open("m16-boat-boards");
+    let boat = summoned(&mut p, "oak_boat 20.5 -60 0.5");
+    let first = summoned(&mut p, "mannequin 21.4 -60 0.5 {pose:\"crouching\"}");
+    game_ticks(&mut p, 1);
+    assert_eq!(riders(&p, boat), [first]);
+    let pose = p.s.deco_nbt(first).and_then(|n| n.get("pose")?.as_str().map(str::to_owned));
+    assert_eq!(pose.as_deref(), Some("standing"), "its pose");
+    let wide = "{attributes:[{id:\"minecraft:scale\",base:2.5}]}";
+    let large = summoned(&mut p, &format!("mannequin 21.6 -60 0.5 {wide}"));
+    game_ticks(&mut p, 1);
+    assert_eq!(riders(&p, boat), [first], "wider than the boat");
+    assert!(motion_of(&p, large)[0] > 0.0, "pushed instead");
+    p.s.take_away(large);
+    let second = summoned(&mut p, "mannequin 19.6 -60 0.5");
+    let third = summoned(&mut p, "mannequin 20.5 -60 1.4");
+    game_ticks(&mut p, 1);
+    assert_eq!(riders(&p, boat), [first, second], "two seats");
+    assert_eq!(p.s.rides.vehicle_of(third), None);
+    finish(p, dir);
+}
+
+/// A boat a player steers takes nobody: it pushes the mannequin.
+#[test]
+fn a_boat_steered_by_a_player_takes_no_mannequin() {
+    let (mut p, dir) = open("m16-piloted-boat");
+    let boat = summoned(&mut p, "oak_boat 20.5 -60 0.5");
+    cmd(&mut p, "ride @p mount @e[type=oak_boat,limit=1]");
+    p.s.teleport = None; // confirmed by the client
+    let player = p.s.player_id;
+    assert_eq!(riders(&p, boat), [player], "setup");
+    let mannequin = summoned(&mut p, "mannequin 21.4 -60 0.5");
+    game_ticks(&mut p, 1);
+    assert_eq!(riders(&p, boat), [player]);
+    assert!(motion_of(&p, mannequin)[0] > 0.0, "pushed instead");
+    finish(p, dir);
+}
+
+/// Who sits in a vehicle does not hold it back: a minecart carrying a mannequin or an armor stand
+/// rolls as far as with an item in it, and two mannequins of one boat do not push each other nor the
+/// boat. Before: each pushed its own vehicle away from it.
+#[test]
+fn a_seated_mannequin_or_stand_does_not_push_its_vehicle() {
+    let (mut p, dir) = open("m16-seated-push");
+    let mut stops = Vec::new();
+    for (z, rider) in [(0.5, "item\",Item:{id:\"minecraft:stone\"}"), (8.5, "mannequin\""), (16.5, "armor_stand\"")] {
+        let rolls = format!("{{Motion:[0.4,0.0,0.0],Passengers:[{{id:\"minecraft:{rider}}}]}}");
+        cmd(&mut p, &format!("summon minecraft:minecart 20.5 -60 {z} {rolls}"));
+    }
+    game_ticks(&mut p, 10);
+    for id in others(&p, "minecart") {
+        stops.push(p.s.cart_ref(id).expect("minecart").pos[0]);
+    }
+    assert!(stops[0] > 20.8, "setup: {stops:?}");
+    assert_eq!(stops, [stops[0]; 3]);
+    let two = "{Passengers:[{id:\"minecraft:mannequin\"},{id:\"minecraft:mannequin\"}]}";
+    cmd(&mut p, &format!("summon minecraft:oak_boat 40.5 -60 0.5 {two}"));
+    let boat = only(&p, "oak_boat");
+    game_ticks(&mut p, 5);
+    let at = p.s.cart_ref(boat).expect("boat").pos;
+    assert_eq!([at[0], at[2]], [40.5, 0.5]);
+    for id in riders(&p, boat) {
+        assert_eq!(motion_of(&p, id)[0], 0.0, "pushed by its neighbour");
+    }
+    finish(p, dir);
+}
+
+/// A vehicle runs into nothing it carries: neither the mannequin seated in it, nor the boat, nor what
+/// that boat carries.
+#[test]
+fn a_vehicle_is_not_stopped_by_what_it_carries() {
+    let (mut p, dir) = open("m16-own-riders");
+    cmd(
+        &mut p,
+        "summon minecraft:minecart 20.5 -60 0.5 {Passengers:[{id:\"minecraft:oak_boat\",\
+         Passengers:[{id:\"minecraft:mannequin\"}]}]}",
+    );
+    game_ticks(&mut p, 1);
+    let cart = only(&p, "minecart");
+    let mut met = Vec::new();
+    let around = p.s.cart_ref(cart).expect("minecart").bbox().inflate([0.5; 3]);
+    p.s.vehicle_obstacles(cart, &around, &mut met);
+    assert_eq!(met.len(), 0, "{met:?}");
+    finish(p, dir);
+}
+
+/// A rider hanging over a chunk that does not tick is left where it is, with its motion.
+#[test]
+fn a_rider_over_a_still_chunk_is_not_put_back_on_its_seat() {
+    let (mut p, dir) = open("m16-still-chunk");
+    let vehicle = summoned(&mut p, "item 20.5 -60 0.5 {Item:{id:\"minecraft:stone\"},Age:-32768s}");
+    let rider = summoned(&mut p, "oak_boat 20.5 -59 0.5");
+    p.s.mount_any(crate::commands::ents::E::Other(rider), crate::commands::ents::E::Item(vehicle));
+    game_ticks(&mut p, 1);
+    let far = [100_000.5, -60.0, 0.5];
+    p.s.put_other_at(rider, far);
+    p.s.cart_mut(rider).expect("boat").vel = [0.0, 0.0, 0.5];
+    game_ticks(&mut p, 1);
+    assert_eq!(riders(&p, vehicle), [rider], "still its passenger");
+    assert_eq!(p.s.other_pos(rider), Some(far), "left where it is");
+    assert_eq!(motion_of(&p, rider), [0.0, 0.0, 0.5], "with its motion");
+    finish(p, dir);
+}
+
+/// An armor stand turned while it rides is shown turned, once.
+#[test]
+fn a_seated_stand_shows_its_turn() {
+    let (mut p, dir) = open("m16-seated-turn");
+    chunks_shown(&mut p);
+    cmd(&mut p, "summon minecraft:pig 4.5 -60 0.5 {NoAI:1b,Passengers:[{id:\"minecraft:armor_stand\"}]}");
+    let stand = only(&p, "armor_stand");
+    game_ticks(&mut p, 6);
+    while p.session.events.try_recv().is_ok() {}
+    p.s.turn_other(stand, [90.0, 0.0]);
+    game_ticks(&mut p, 12);
+    let turns: Vec<(f32, f32)> = std::iter::from_fn(|| p.session.events.try_recv().ok())
+        .filter_map(|e| match e {
+            rc_client::Event::Entity(rc_client::EntityEvent::Move(m)) if m.id == stand => {
+                assert!(m.delta.is_none(), "its place is its vehicle's");
+                m.rot
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(turns, [(90.0, 0.0)]);
+    finish(p, dir);
+}
+
+/// A cube that takes another size at its birth turns as a whole towards where its head looks.
+#[test]
+fn a_cube_that_changes_size_turns_to_its_head() {
+    let (mut p, dir) = open("m16-cube-facing");
+    let mut m = p.s.new_mob(Kind::Slime, [20.5, -60.0, 0.5], 200.0);
+    let head = m.head_yaw;
+    m.set_size(1, true);
+    assert_eq!((m.yaw, m.body_yaw), (200.0, 0.0), "the size it is born with");
+    m.set_size(4, true);
+    assert_eq!((m.yaw, m.body_yaw), (head, head));
+    finish(p, dir);
+}
+
+/// What is destroyed on its vehicle is heard getting off it (sculk sensors), where the vehicle is.
+/// Before: it left without an event.
+#[test]
+fn a_rider_destroyed_on_its_vehicle_gets_off_it() {
+    let (mut p, dir) = open("m16-rider-gone");
+    let two = "{Passengers:[{id:\"minecraft:end_crystal\"},{id:\"minecraft:armor_stand\"}]}";
+    cmd(&mut p, &format!("summon minecraft:interaction 20.5 -60 0.5 {two}"));
+    let seat = only(&p, "interaction");
+    game_ticks(&mut p, 1);
+    for ty in ["end_crystal", "armor_stand"] {
+        p.s.mobs.rec.vib.log.clear();
+        cmd(&mut p, &format!("kill @e[type={ty}]"));
+        game_ticks(&mut p, 1);
+        let off: Vec<[f64; 3]> =
+            p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:entity_dismount").map(|e| e.1).collect();
+        assert_eq!(off, [[20.5, -60.0, 0.5]], "{ty}");
+    }
+    assert!(riders(&p, seat).is_empty());
     finish(p, dir);
 }

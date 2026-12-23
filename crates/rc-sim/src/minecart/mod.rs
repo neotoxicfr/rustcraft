@@ -214,6 +214,8 @@ pub struct Cart {
     pub leash: Option<Box<crate::mobs::leash::Leash>>,
     // --- Passengers. ---
     pub passengers: Vec<Passenger>,
+    /// Ticks before it may get on a vehicle by itself (a boat: 60 once it got off one, never saved).
+    pub boarding_cooldown: i32,
     /// Passengers not simulated, in the order read.
     pub foreign: Vec<KeptPassenger>,
     /// Fields kept as is (name, tags, spawner, command…), simulated keys removed.
@@ -349,6 +351,7 @@ impl Cart {
             improved: improved::Improved::default(),
             leash: None,
             passengers: Vec::new(),
+            boarding_cooldown: 0,
             foreign: Vec::new(),
             nbt: Nbt::Compound(Vec::new()),
             rng,
@@ -378,6 +381,11 @@ impl Cart {
 
     pub fn block_pos(&self) -> [i32; 3] {
         self.pos.map(|v| v.floor() as i32)
+    }
+
+    /// Entity `id`, neither a mob nor a player, sits in it.
+    pub(crate) fn carries(&self, id: i32) -> bool {
+        self.passengers.contains(&Passenger::Other(id))
     }
 
     /// Occupied vehicle.
@@ -587,6 +595,10 @@ impl Server {
             *slot = Some(cart);
         }
         self.cart_run_pending_command(id);
+        // Carried itself: back on its seat before what it carries ticks and sits.
+        if let Some(vid) = self.rides.vehicle_of(id) {
+            self.back_on_seat(vid, id);
+        }
         self.cart_tick_passengers(id);
     }
 

@@ -498,7 +498,7 @@ impl Server {
         c.improved.moves.forget_last();
     }
 
-    /// The mobs, players and vehicles around after a movement; true if a mob got in while nothing was
+    /// The mobs, players and vehicles around after a movement; true if one got in while nothing was
     /// pushed after a collision.
     fn improved_contacts(&mut self, c: &mut Cart) -> bool {
         let around = c.bbox();
@@ -516,7 +516,8 @@ impl Server {
         boarded.is_some() && !pushed
     }
 
-    /// The first mob touched that can gets in an empty simple minecart; its box before.
+    /// The first mob, mannequin or boat touched that can gets in an empty simple minecart; its box
+    /// before.
     fn improved_board(&mut self, c: &mut Cart, hit: &Aabb) -> Option<Aabb> {
         if c.kind != CKind::Rideable || c.is_vehicle() {
             return None;
@@ -537,7 +538,15 @@ impl Server {
             }
         }
         self.carts.touched = touched;
-        boarded
+        if boarded.is_some() {
+            return boarded;
+        }
+        let mut others: Vec<(i32, Aabb)> = self.mannequins_met(c, hit).into_iter().map(|m| (m.id, m.bbox)).collect();
+        let boats = self.carts.list.iter().flatten().filter(|o| o.kind.is_boat() && !o.removed);
+        let met = boats.filter(|o| o.bbox().intersects(hit) && self.teams_allow_push(Some(c.uuid), Some(o.uuid)));
+        others.extend(met.map(|o| (o.id, o.bbox())));
+        let gets_on = |(id, _): &(i32, Aabb)| !self.rides.carried(*id) && self.other_boards_cart(c, *id);
+        others.into_iter().find(gets_on).map(|(_, stood)| stood)
     }
 
     /// Pushes what the cart touches: a simple minecart the golems, the players, the seated mobs and,
@@ -559,11 +568,14 @@ impl Server {
             }
             self.carts.touched = touched;
             pushed |= self.cart_pushed_back_by_players(c, hit);
-            if occupied {
-                self.vehicle_pushes_mannequins(c, hit);
+            for m in self.mannequins_met(c, hit) {
+                if occupied || self.rides.carried(m.id) {
+                    self.vehicle_pushes_mannequin(c, &m);
+                    pushed = true;
+                }
             }
         }
-        self.cart_pushes_vehicles(c, hit, simple, simple && occupied) || pushed
+        self.cart_meets_vehicles(c, hit, simple, false) || pushed
     }
 
     /// Its movement for the clients holding it: the steps since the last send or, if there were none

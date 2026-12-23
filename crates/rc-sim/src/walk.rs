@@ -408,7 +408,8 @@ impl Server {
                 _ => {
                     let mut i = start;
                     loop {
-                        if riding {
+                        // A first ride may begin during the walk (a boat rolled into a minecart).
+                        if riding || self.rides.walked() {
                             self.visit_with_riders(f, i as usize);
                         } else {
                             self.fam_visit(f, i as usize);

@@ -1202,6 +1202,11 @@ impl Server {
         }
         root
     }
+
+    /// Root vehicle of entity `id`, not a player, in its list (itself if it rides nothing).
+    pub(crate) fn root_of_entity(&self, id: i32) -> i32 {
+        self.root_of(id, self.mob_ref(id).and_then(|m| m.mount.vehicle).or_else(|| self.rides.vehicle_of(id)))
+    }
 }
 
 impl Server {
