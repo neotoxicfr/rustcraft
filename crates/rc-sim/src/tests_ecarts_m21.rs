@@ -307,6 +307,37 @@ fn locate_poi_reads_the_chunks_of_an_earlier_session() {
     w.finish();
 }
 
+/// Test instance blocks of an earlier session, their chunks not loaded: `/test` reads their data,
+/// so loads them, in every dimension of the save, even one not opened yet. Before: `locate` and
+/// `clear…` found nothing, `run…` and `reset…` said there was no test instance there.
+#[test]
+fn test_reads_the_blocks_of_an_earlier_session() {
+    let data = crate::gametest::Data::new(Some("minecraft:always_pass".into()), [1, 1, 1], rc_worldgen::template::Rot::None);
+    let (here, there) = ([3, Y + 1, 3], [190, 60, 3]);
+    let mut w = world("test-disk");
+    let lay = |s: &mut crate::server::Server, at: [i32; 3]| {
+        s.load_now(&[(at[0] >> 4, at[2] >> 4)]);
+        let block = s.default_state("minecraft:test_instance_block");
+        assert!(s.set_block(at, block, crate::blocks::flag::ALL));
+        s.ti_set(at, &data);
+    };
+    lay(&mut w.p.s, here);
+    w.p.s.in_world("minecraft:the_nether", |s| lay(s, there));
+    let far = [203.5, f64::from(Y), 3.5];
+    let mut w = w.reopened(far);
+    assert!(!w.p.s.is_loaded(here) && w.p.s.dims.parked.is_empty(), "the scenario");
+    assert_eq!(w.cmd("test locate minecraft:always_pass"), 2, "this world and the Nether");
+    let mut w = w.reopened(far);
+    assert!(!w.p.s.is_loaded(here));
+    assert_eq!(w.cmd("test resetthese"), 1);
+    let mut w = w.reopened(far);
+    assert!(!w.p.s.is_loaded(here));
+    assert_eq!(w.cmd("test clearthese"), 1);
+    assert_eq!(w.name(here), "minecraft:air");
+    w.refused("test clearthese", "commands.test.clear.error.no_tests");
+    w.finish();
+}
+
 /// The state of a structure block follows the mode of the data it loads, data mode without one.
 /// Before: the state kept its mode, the block showed one and did another.
 #[test]
