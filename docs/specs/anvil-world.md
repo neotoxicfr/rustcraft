@@ -247,9 +247,13 @@ in the low nibble. Absent ⇒ unknown (not "zero"). If `isLightOn` is absent, th
 official game recomputes all of the chunk's light on loading.
 Rust singleplayer: on reading, if `isLightOn` is 1, the stored light is sent as is to the client
 (format identical to `chunks.md` § "Chunk packet with light"); after block changes,
-the light is recomputed by the engine of `lighting.md`, then rewritten with `isLightOn = 1`. Acceptable
-fallback: write without `isLightOn` (the official game will repair it) — to be avoided, Rust singleplayer would
-then reread wrong light.
+the light is recomputed by the engine of `lighting.md`, then rewritten with `isLightOn = 1`.
+Without the mark (converted chunk, cached data erased by "Optimize World"), a finished chunk is lit
+as soon as it is read, with the neighbours that are loaded, and again as each of the others comes
+(`rc-sim/src/relight_on_load.rs`); it is marked, and saved, once its 8 neighbours are there. The
+game waits for the 8 first. Difference: in the game the light a neighbour was saved with does not enter
+the chunk lit again, only the light computed since, which leaves a dark seam next to it until a
+block changes there; here the light is complete.
 
 ### 4.5 Heightmaps
 `Heightmaps`: one long array per type. 256 columns, index `x + z · 16`, value = `y_free −
@@ -308,7 +312,8 @@ Root: `DataVersion`, `Sections` (compound indexed by the section Y as text: `"-4
 section `{ Valid: byte, Records: [{ pos: int[3], type: "minecraft:home", free_tickets: int }] }`.
 The official game only rebuilds a section **if `Valid` is 0 or if it is absent** (and the
 block section contains a "point of interest" state: beds, workstations, bell, beehives,
-Nether portal, lodestone…). Rust singleplayer rule: when a block change adds or removes a
+Nether portal, lodestone…). It walks the section along x, then up, then along z, and keeps the whole
+record of a position that still has such a state, even of another type; so does singleplayer. Rust singleplayer rule: when a block change adds or removes a
 point-of-interest state, write the matching `poi` section with `Valid = 0` (keeping its
 `Records`); the official game will fix it.
 

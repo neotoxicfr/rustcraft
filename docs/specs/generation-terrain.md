@@ -63,7 +63,7 @@ Details of the stages other than `terrain`:
 - `structure_references`: for each source chunk within ±8 (x then z), each valid start whose
   box intersects the target chunk's columns (x ∈ [x_min, x_min+15], z likewise) → reference added.
 - `biomes`: biomes of each section per quart (4×4×4) via the biome source
-  (`generation-noise.md`), with the blending of old chunks (out of scope here).
+  (`generation-noise.md`), with the blending of old chunks (§ 11).
 - `features`: spec to come; decoration seed at the chunk's origin.
 - `spawn`: if `disable_mob_generation` is false and the chunk is not being upgraded,
   LCG randomness seeded by the decoration seed (§ 7.2) at (x_min, z_min) of the central chunk; spec to come.
@@ -602,6 +602,63 @@ Junction: `beard(Δx, Δy, Δz, Δy)·0.4` (Δ from the source on the ground).
 
 ---
 
+## 11. Next to the chunks of an older version
+
+An *old chunk* carries a readable `blending_data`: `min_section` and `max_section` (its *area*, both
+required) and optionally `heights` (16 floats; any other length makes the whole field unreadable). The
+conversion gives one to every overworld chunk written before version 4997 (`datafix.md`), so **every
+chunk of a 26.2 world is an old one**: what follows is met by any such world explored further. It
+counts for its neighbours if it had at least its biomes. Computation: `rc-worldgen/src/blend.rs`;
+search and reading: `rc-sim/src/old_chunks.rs`. Flat worlds: only § 11.5.
+
+### 11.1 What is kept of an old chunk
+Sixteen columns on its edges, in quarts, 4 being the far side (read at block 15): `(3,0) (2,0) (1,0)
+(0,0) (0,1) (0,2) (0,3) (0,4) (1,4) (2,4) (3,4) (4,4) (4,3) (4,2) (4,1) (4,0)`. A column is only read
+where the neighbour is not an old chunk: north for (1..3,0), west for (0,1..3), east for (4,1..3),
+south for (0..3,4); (0,0) if north, west or north-west is new; (4,0) if east and north-east are;
+(4,4) if east, south and south-east are.
+- **Height**: the saved one, otherwise the first block of a list of eleven (podzol, gravel, grass, stone,
+  coarse dirt, sand, red sand, mycelium, snow block, terracotta, dirt) from the top of the area down
+  (an unfinished chunk: from its `WORLD_SURFACE_WG` at most); none: the bottom of the area.
+- **Density**, one value per 8 blocks: average of 15 readings of +1 (ground) or −1, ground being
+  neither leaves, logs nor giant mushroom, with a collision shape; then the two values around the
+  height are replaced so that the density crosses zero there. Read times 0.1.
+- **Biomes**: the saved column over the area.
+The heights leave with the chunk when it is saved for another reason; the rest is computed again at
+each opening. The blocks are those of the moment, buildings of the players included.
+
+### 11.2 Relief
+Old chunks at `dx² + dz² ≤ 64`, |dx| and |dz| ≤ 7, the chunk itself included. Per quart: on a kept
+column, weight 0 and the offset of its height; otherwise the average of the heights at distance
+`d ≤ 27` weighted by `1/d⁴`, and `a = d_min / 28`, weight `3a² − 2a³`. The noise settings mix the
+offset, the factor (10) and the jaggedness (0) with that weight. The sums are in double, the distances
+in float, and the order of the walk settles the last bit and the ties: that of a hash table of the
+game, replayed by `walk_order`.
+
+### 11.3 Density and biomes
+Density, at the corners of the cells: on a kept column, its own value; at the bottom of the area of an
+old chunk, 0.1 **everywhere in the chunk**, columns or not, which closes the ground under a chunk of
+before 1.18; otherwise the average of the values at distance ≤ 2 (vertical counted twice, old chunks
+at 1 or less), mixed up to distance 3. Biomes: that of the closest column at 27 quarts or less, if
+`(d_min + 12 · noise) / 28 ≤ 0.5`, the noise being that of `minecraft:offset` from the fixed seed 42.
+Neither the climate, nor the biomes read by the sources of caves, nor the heights structures ask for
+are bent. The surface reads the biomes the 3 × 3 chunks really have.
+
+### 11.4 Carved caves
+With an old chunk in the 3 × 3, a cell is only carved **less than 4 blocks away** from the old area (its
+position frayed by a noise of ±4). The caves of a new chunk next to an old one stop there.
+
+### 11.5 What an old chunk still lacks
+- `below_zero_retrogen`: the step its version had reached decides. Finished: only the part below 0
+  (`generation-decoration.md` § 1.2), without first animals; terrain only: decorated over its whole
+  height like a new chunk; biomes only: a whole new terrain, under the old biomes above 0.
+- Structure starts: those the chunk recorded, and for a chunk to complete those born between −64 and
+  −1 whose set has none yet. A new chunk therefore never gets the half of a village the old one
+  lacks. The recorded pieces themselves are not read again: a start is kept if this version draws the
+  same structure at the same place (difference with the game, which goes on with the old pieces).
+- After the decoration of an old chunk, the leaves and fluids at the limits of its area and on the sides
+  that touch a new chunk are marked for update.
+
 ## Verification (rc-worldgen, part 2)
 
 Implementation: `crates/rc-worldgen/src/{palette,proto,aquifer,material,carver,terrain}.rs`.
@@ -635,8 +692,8 @@ pre-filling of the veins over the reduced volume → lazy minimum surface → ca
    (the blur only reads within ±1 quart); if doubt remains, do not apply it.
 6. **Asymmetric slope** (`gX ≤ −4` or `gZ ≥ 4`) and the effect of the extensions on the slopes of the
    following columns: read, not verified by world comparison.
-7. **Blending with old chunks** (`blend_density`, mask filter, border ticks) and
-   regeneration below zero of old worlds: out of scope.
+7. **Blending with old chunks** (§ 11): written from the reading, never compared with chunks the
+   official server made next to old ones.
 8. **Biome of the caves**: read at the quart y = 0 of the source chunk's corner, without blur; the value cached
    per chunk in the region is the same computation (assumed).
 9. Content specific to 26.3 (`sulfur_caves`, `cinnabar`, `sulfur`, `dappled_forest`): rules taken
