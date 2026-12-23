@@ -1,7 +1,7 @@
 //! The game's checks between two compiled programs and the pipeline that joins them, in its order.
 
 use hashbrown::HashMap;
-use rc_data::shader_table::{Component, Pipeline, ResourceKind};
+use rc_data::shader_table::{Attribute, Component, Pipeline, ResourceKind, VertexBuffer};
 
 use crate::reflect::{Base, DIMENSION_1D, DIMENSION_3D, DIMENSION_BUFFER, Interface, Kind, Module};
 
@@ -19,24 +19,35 @@ pub(crate) fn link(pipeline: &Pipeline, vertex: &Module, fragment: &Module) -> R
     Ok(())
 }
 
-/// Vertex data against the inputs of the vertex program. Data that no input asks for is ignored.
-fn attributes(pipeline: &Pipeline, inputs: &[Interface]) -> Result<(), String> {
-    let mut formats = HashMap::new();
+/// Location that each piece of vertex data feeds, with its buffer; `inputs`: location of an input of the vertex program,
+/// by name. Data that no input asks for is ignored.
+pub(crate) fn fed(
+    pipeline: &Pipeline,
+    inputs: impl Fn(&str) -> Option<u32>,
+) -> HashMap<u32, (&VertexBuffer, &Attribute)> {
+    let mut fed = HashMap::new();
     // Several times the same name in a row: the following locations, even from one buffer to the next.
     let mut previous: Option<(&str, u32)> = None;
-    for attribute in pipeline.vertex_buffers.iter().flat_map(|buffer| &buffer.attributes) {
-        let Some(input) = inputs.iter().find(|input| input.name == attribute.name) else { continue };
+    for (buffer, attribute) in pipeline.vertex_buffers.iter().flat_map(|b| b.attributes.iter().map(move |a| (b, a))) {
+        let Some(input) = inputs(&attribute.name) else { continue };
         let location = match previous {
             Some((name, location)) if name == attribute.name => location + 1,
-            _ => input.location,
+            _ => input,
         };
-        formats.insert(location, attribute.format);
+        fed.insert(location, (buffer, attribute));
         previous = Some((&attribute.name, location));
     }
+    fed
+}
+
+/// Vertex data against the inputs of the vertex program.
+fn attributes(pipeline: &Pipeline, inputs: &[Interface]) -> Result<(), String> {
+    let fed = fed(pipeline, |name| inputs.iter().find(|input| input.name == name).map(|input| input.location));
     for input in inputs {
         let name = &input.name;
         no_component(input)?;
-        let format = formats.get(&input.location).ok_or_else(|| format!("attribute {name}: not in the vertex data"))?;
+        let (_, Attribute { format, .. }) =
+            fed.get(&input.location).ok_or_else(|| format!("attribute {name}: not in the vertex data"))?;
         let given = match format.component {
             Component::Uint8 | Component::Uint16 | Component::Uint32 => Base::Int { bits: 32, signed: false },
             Component::Sint8 | Component::Sint16 | Component::Sint32 => Base::Int { bits: 32, signed: true },

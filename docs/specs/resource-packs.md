@@ -250,6 +250,31 @@ server told **0**: refusing would shut the player out of a server that requires 
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use, but nothing draws
 with them yet.
 
+**Drawing** (`Judge::translate`): an accepted pipeline is compiled a second time by the same compiler (Vulkan 1.1, optimized
+for speed: every function is merged into `main`), its SPIR-V is changed, then naga reads and checks it before wgpu
+writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot draw with this program.
+
+- Bindings, all in group 0: `2n` for the image or block of rank `n` in the pipeline, `2n + 1` for the sampler of the image,
+  then one block of our own with the height of the target.
+- A buffer of texels becomes an image 4,096 texels wide (`TEXELS_PER_ROW`): texel `i` is in column `i mod 4096`, row
+  `i / 4096`.
+- Rows: the first row of an image is its bottom in the game and its top with wgpu. `Orientation::Game` keeps the rows of the
+  game (screen effects, light map, atlases): only the position is turned over, and the front faces are clockwise for
+  wgpu. `Orientation::Screen` draws into our images, first row on top: the front faces are counterclockwise,
+  `gl_FragCoord.y`, the vertical derivatives and the reads of the images named by the caller (those an earlier pass drew)
+  are turned over, so that `texelFetch(image, ivec2(gl_FragCoord.xy), 0)` still reads the pixel being drawn.
+- Interpolation: that of the fragment program, as on Vulkan. An output of the fragment program with fewer than four components
+  is completed with `(0, 0, 1)`; a target without output needs an empty write mask.
+- Added in GLSL when a program uses them, for lack of them in naga: `inverse`, `outerProduct`, `modf`, `frexp`, `ldexp`,
+  `interpolateAtCentroid`, `interpolateAtSample` (one sample per pixel: the value at the centre).
+- Constants a pipeline could change have the value written in the program.
+- Known not to be drawn, though the game accepts them: matrices of two rows in a block, arrays of images, `textureSize` of a
+  buffer of texels, `textureQueryLod`, 64 bit numbers, `gl_PointCoord` on DX12, `textureGather` or an offset on an image that an
+  earlier pass drew.
+- The output of the compiler is kept in `pack_shaders`, next to the prepared data, by fingerprint of the texts, of their
+  includes and of the constants: 64 MiB, then the oldest files go. A damaged file is made again. naga checks the module
+  at each start.
+
 ## 7. Known differences in Rustcraft
 
 - No merging between packs (languages, `sounds.json`, fonts, atlases): the first file found
