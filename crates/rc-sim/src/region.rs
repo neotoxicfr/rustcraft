@@ -748,6 +748,26 @@ impl RegionFile {
         (0..1024).filter(|&i| self.locations[i] != 0)
     }
 
+    /// Whether the game counts chunk `i` as stored when it lists a region: its slot leads to a
+    /// known compression and to a length its sectors can hold, or to an external stream whose
+    /// file is there. A damaged header is not a chunk of that list ([`RegionFile::present`]
+    /// only says that the slot is taken).
+    pub(crate) fn holds_chunk(&self, i: usize, cx: i32, cz: i32) -> bool {
+        let slot = self.locations[i];
+        let mut head = [0u8; 5];
+        if slot == 0 || !matches!(read_at(&self.file, &mut head, u64::from(slot >> 8) * SECTOR), Ok(5)) {
+            return false;
+        }
+        let [a, b, c, d, kind] = head;
+        if !matches!(kind & 0x7f, 1..=4 | 127) {
+            return false;
+        }
+        if kind & 0x80 != 0 {
+            return parent_dir(&self.path).join(external_name(cx, cz)).is_file();
+        }
+        (1..=1 + u64::from(slot & 0xff) * SECTOR).contains(&u64::from(u32::from_be_bytes([a, b, c, d])))
+    }
+
     pub fn timestamp(&self, i: usize) -> u32 {
         self.timestamps[i]
     }

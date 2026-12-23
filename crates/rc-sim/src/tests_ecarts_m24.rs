@@ -114,6 +114,48 @@ fn chunks_compressed_with_lz4_are_read() {
     assert_eq!(dim.load_raw("region", &[(0, 0)]), [((0, 0), Some(want))]);
 }
 
+fn dimension_folder(world: &Path, dimension: &str, folder: &str) -> PathBuf {
+    crate::world::dimension_dir(world, dimension).join(folder)
+}
+
+/// A chunk with stored heights: "converted" by an optimisation that erases them.
+fn chunk_with_heights() -> Vec<u8> {
+    let root = compound(&[("DataVersion", Nbt::Int(DATA_VERSION)), ("Heightmaps", compound(&[]))]);
+    nbtio::zlib(&nbtio::encode_root(&root))
+}
+
+/// The optimisation counts the chunks the game counts: one whose header is damaged is left out
+/// and does not end its file, the chunk after it is optimised too.
+#[test]
+fn a_damaged_header_does_not_stop_an_optimised_file() {
+    let good = chunk_with_heights();
+    // In the order of the work: a column of the region after the other.
+    let second_damaged: [(&str, u8, Option<u32>); 5] = [
+        ("no length", 2, Some(0)),
+        ("longer than its sector", 2, Some(4098)),
+        ("unknown compression", 9, None),
+        ("no compression", 0, None),
+        ("external stream missing", 2 | 0x80, None),
+    ];
+    for (what, kind, length) in second_damaged {
+        let world = scratch("optimize-header");
+        let path = dimension_folder(&world, "minecraft:overworld", "region").join("r.0.0.mca");
+        raw_region(&path, &[(0, 2, &good, None), (32, kind, &good, length), (64, 2, &good, None)]);
+        let p = Optimize::default();
+        storage::optimize(&world, true, &p);
+        let counts = [&p.total, &p.converted, &p.skipped].map(|c| c.load(Ordering::Relaxed));
+        assert_eq!(counts, [2, 2, 0], "{what}");
+    }
+    // The headers the game takes: an external stream that is there, the largest length.
+    let world = scratch("optimize-external");
+    let folder = dimension_folder(&world, "minecraft:overworld", "region");
+    raw_region(&folder.join("r.-1.0.mca"), &[(31, 2 | 0x80, &[], None), (30, 3, &[], Some(4097)), (29, 127, &[], None)]);
+    std::fs::write(folder.join("c.-1.0.mcc"), &good).expect("external stream");
+    let r = RegionFile::open(&folder.join("r.-1.0.mca"), false).expect("region");
+    let held: Vec<bool> = [31, 30, 29, 28].map(|i| r.holds_chunk(i, i as i32 - 32, 0)).to_vec();
+    assert_eq!(held, [true, true, true, false]);
+}
+
 fn level(data: &[(&str, Nbt)]) -> Vec<u8> {
     nbtio::gzip(&nbtio::encode_root(&compound(&[("Data", compound(data)), ("Other", Nbt::Int(1))])))
 }
@@ -122,6 +164,79 @@ fn data_of(world: &Path) -> Nbt {
     let root = storage::read_level(world, false).expect("level.dat");
     assert!(matches!(&root, Nbt::Compound(f) if f.len() == 1), "`Data` alone: {root:?}");
     root.get("Data").expect("Data").clone()
+}
+
+/// An optimised world has its `level.dat` brought to this version first: without it, the world
+/// list went on asking to optimise it (and to back it up before playing) forever.
+#[test]
+fn an_optimisation_brings_level_dat_up_to_date() {
+    let world = scratch("refresh");
+    let old = level(&[
+        ("DataVersion", Nbt::Int(4900)),
+        ("Version", compound(&[("Id", Nbt::Int(4900)), ("Name", text("older"))])),
+        ("LevelName", text("Mine")),
+        ("LastPlayed", Nbt::Long(1)),
+        ("Time", Nbt::Long(77)),
+        ("ServerBrands", Nbt::List(vec![text("fabric")])),
+        ("WasModded", Nbt::Byte(1)),
+        ("CustomThing", Nbt::Int(3)),
+    ]);
+    std::fs::write(world.join("level.dat"), &old).expect("level.dat");
+    let (name, dims) = storage::refresh_level(&world, None).expect("brought up to date");
+    assert_eq!(name, "Mine");
+    assert_eq!(dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]);
+    let d = data_of(&world);
+    assert_eq!(d.get("DataVersion"), Some(&Nbt::Int(DATA_VERSION)));
+    assert_eq!(d.get("Version").and_then(|v| v.get("Id")), Some(&Nbt::Int(DATA_VERSION)));
+    assert!(matches!(d.get("LastPlayed"), Some(Nbt::Long(ms)) if *ms > 1), "opened now, like the game");
+    assert_eq!(d.get("Time"), Some(&Nbt::Long(77)));
+    // No server ran: the brands stay as they were.
+    assert_eq!(d.get("ServerBrands"), Some(&Nbt::List(vec![text("fabric")])));
+    assert_eq!(d.get("WasModded"), Some(&Nbt::Byte(1)));
+    assert_eq!(d.get("CustomThing"), None);
+    assert_eq!(std::fs::read(world.join("level.dat_old")).expect("kept"), old);
+}
+
+/// What cannot be brought up to date is refused and left as it was: a world the conversion does not
+/// cover, a damaged `level.dat` (its older copy is the recovery screen's business).
+#[test]
+fn a_world_that_cannot_be_optimised_is_left_alone() {
+    let world = scratch("refresh-refused");
+    let too_old = level(&[("DataVersion", Nbt::Int(4000)), ("LevelName", text("Old"))]);
+    std::fs::write(world.join("level.dat"), &too_old).expect("level.dat");
+    assert!(storage::refresh_level(&world, None).is_err());
+    assert_eq!(std::fs::read(world.join("level.dat")).expect("level.dat"), too_old);
+    assert!(!world.join("level.dat_old").exists());
+    let good = level(&[("DataVersion", Nbt::Int(DATA_VERSION)), ("LevelName", text("Good"))]);
+    std::fs::write(world.join("level.dat"), b"damaged").expect("level.dat");
+    std::fs::write(world.join("level.dat_old"), &good).expect("level.dat_old");
+    assert!(storage::refresh_level(&world, None).is_err());
+    assert_eq!(std::fs::read(world.join("level.dat")).expect("level.dat"), b"damaged");
+    assert_eq!(std::fs::read(world.join("level.dat_old")).expect("level.dat_old"), good);
+}
+
+/// The dimensions a world adds to the three of the game are optimised after them.
+#[test]
+fn every_dimension_of_the_world_is_optimised() {
+    let world = scratch("optimize-dimensions");
+    std::fs::write(world.join("level.dat"), level(&[("DataVersion", Nbt::Int(DATA_VERSION))])).expect("level.dat");
+    let settings = compound(&[("data", compound(&[("dimensions", compound(&[("t:void", compound(&[]))]))]))]);
+    let file = world.join("data").join("minecraft").join("world_gen_settings.dat");
+    std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+    std::fs::write(&file, nbtio::gzip(&nbtio::encode_root(&settings))).expect("settings");
+    let good = chunk_with_heights();
+    for dimension in ["minecraft:the_nether", "t:void"] {
+        raw_region(&dimension_folder(&world, dimension, "region").join("r.0.0.mca"), &[(0, 2, &good, None)]);
+    }
+    let (_, dims) = storage::refresh_level(&world, None).expect("brought up to date");
+    assert_eq!(dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end", "t:void"]);
+    let p = Optimize::new(dims);
+    storage::optimize(&world, true, &p);
+    assert_eq!(p.converted.load(Ordering::Relaxed), 2);
+    assert_eq!([0, 1, 2, 3].map(|k| p.dim_progress(k)), [0.0, 0.5, 0.0, 0.5]);
+    let path = dimension_folder(&world, "t:void", "region").join("r.0.0.mca");
+    let root = RegionFile::open(&path, false).expect("region").read(0, 0, 0).expect("read").expect("there");
+    assert_eq!(nbtio::parse_root(&root).expect("compound").get("Heightmaps"), None, "optimised");
 }
 
 /// The save writes the fields of `level.dat` the game knows, not whatever the file held besides.

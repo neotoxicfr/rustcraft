@@ -236,17 +236,31 @@ fn optimize_status(stage: u8, pass: u8) -> String {
     }
 }
 
+/// Colour of a dimension's part of the bar; those of data packs share one.
+fn dimension_color(name: &str) -> u32 {
+    match name {
+        "minecraft:overworld" => 0xff33_6622,
+        "minecraft:the_nether" => 0xff66_4433,
+        "minecraft:the_end" => 0xff77_8855,
+        _ => 0xffdd_dddd,
+    }
+}
+
 impl Optimizing {
-    pub fn new(dir: &Path, erase: bool) -> Optimizing {
-        let name = rc_sim::level::Level::read(dir).map(|l| l.name).unwrap_or_default();
-        let progress = Arc::new(rc_sim::storage::Optimize::default());
+    /// The world's `level.dat` brought up to date, then its chunks optimised in the background. An
+    /// error: nothing was touched, the world is not optimised.
+    pub fn new(dir: &Path, erase: bool) -> Result<Optimizing, rc_sim::Error> {
+        let data = crate::create_world::shared_data();
+        let (name, dims) = rc_sim::storage::refresh_level(dir, data.as_deref())?;
+        let progress = Arc::new(rc_sim::storage::Optimize::new(dims));
         let p = progress.clone();
         let d = dir.to_owned();
         let thread = std::thread::Builder::new()
             .name("world-optimization".into())
             .spawn(move || rc_sim::storage::optimize(&d, erase, &p))
             .ok();
-        Optimizing { panel: Panel::default(), size: (-1, -1), title: name, progress, thread, texts: Default::default() }
+        let (panel, texts) = (Panel::default(), Default::default());
+        Ok(Optimizing { panel, size: (-1, -1), title: name, progress, thread, texts })
     }
 
     /// End of the work: back to the list. A worker that could not be started ends it at once,
@@ -326,12 +340,11 @@ impl Optimizing {
                 let s = kept.get((v, lang), || chars(&tr(&gui.lang, key, &[v.to_string()])));
                 gui.text(q, s, x0 as f32, y as f32, GRAY, true, 0);
             }
-            // Bar: one color per dimension, each as long as its share of the pass's region files.
-            let colors = [0xff33_6622, 0xff66_4433, 0xff77_8855];
+            // Bar: one part per dimension, each as long as its share of the pass's region files.
             let mut x = 0;
-            for (k, c) in colors.iter().enumerate() {
+            for (k, name) in p.dims.iter().enumerate() {
                 let len = (p.dim_progress(k) * (x1 - x0) as f32).floor() as i32;
-                gui.fill(f(x0 + x), f(y0), f(x0 + x + len), f(y1), *c);
+                gui.fill(f(x0 + x), f(y0), f(x0 + x + len), f(y1), dimension_color(name));
                 x += len;
             }
             let done = conv + skip;
@@ -361,6 +374,10 @@ impl Drop for Optimizing {
 #[cfg(test)]
 #[path = "tests_ecarts_fl_m7.rs"]
 mod tests_ecarts_fl_m7;
+
+#[cfg(test)]
+#[path = "tests_ecarts_m24_optimize.rs"]
+mod tests_ecarts_m24_optimize;
 
 #[cfg(test)]
 mod tests {

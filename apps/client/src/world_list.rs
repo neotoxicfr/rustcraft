@@ -1239,10 +1239,20 @@ fn after_backup(after: After, _ok: bool) -> Msg {
     match after {
         After::ToList => Msg::ToList,
         After::Open(dir, stage) => Msg::Open(dir, stage),
-        After::Optimize(dir, erase) => {
-            Msg::Push(Scr::Optimize(Box::new(crate::edit_world::Optimizing::new(&dir, erase))))
-        }
+        After::Optimize(dir, erase) => optimize(&dir, erase),
         After::Restore(dir, lock) => Msg::Restore(dir, lock),
+    }
+}
+
+/// The optimisation of a world: its screen, or the title screen when its `level.dat` cannot be
+/// brought up to date (damaged, or a version the conversion does not cover), like the game.
+fn optimize(dir: &Path, erase: bool) -> Msg {
+    match crate::edit_world::Optimizing::new(dir, erase) {
+        Ok(screen) => Msg::Push(Scr::Optimize(Box::new(screen))),
+        Err(e) => {
+            eprintln!("world optimisation: {}: {e}", dir.display());
+            Msg::Title
+        }
     }
 }
 
@@ -1439,9 +1449,7 @@ impl BackupConfirm {
                         out.push(Msg::Job(Job::Backup(self.dir.clone(), after)));
                     } else {
                         match after {
-                            After::Optimize(d, e) => {
-                                out.push(Msg::Push(Scr::Optimize(Box::new(crate::edit_world::Optimizing::new(&d, e)))))
-                            }
+                            After::Optimize(d, e) => out.push(optimize(&d, e)),
                             After::Open(d, stage) => out.push(Msg::Open(d, stage)),
                             _ => {}
                         }

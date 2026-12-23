@@ -113,6 +113,4 @@ cannot yet open itself to the network (reason in the tooltip).
   "validation failed" screen), a dropped file is only checked to be a folder or a `.zip`; no
   search, generic icon.
 - "Debug Mode" type (Alt key) not offered; "old customized" worlds not handled.
-- Optimization: chunks from an older version are counted "skipped" (no
-  conversion); only `region` files are walked.
 - "Report Bug" link opened without a confirmation screen.
