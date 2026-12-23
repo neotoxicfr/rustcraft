@@ -84,11 +84,14 @@ Gzip. Root `{ Data: { … } }`. Keys seen in 26.3 (test world):
 | `singleplayer_uuid` | int[4] | owner's UUID in singleplayer (§ 5); absent on a dedicated-server world |
 
 Reading: `Time` absent ⇒ 0; `spawn` absent ⇒ (0, 64?, 0) at the surface — see uncertain points.
-Writing: the official game **rebuilds** `Data` from its model (unknown keys lost);
+Writing: the official game **rebuilds** `Data` from its model: the keys of the table above and
+nothing else, anything another tool or an older version left there is lost at the first save
+(`removed_features` is written only when it is not empty), and the root holds `Data` alone.
 Rust singleplayer starts from the compound it read, updates `Time`, `LastPlayed`, `spawn`,
 `difficulty_settings`, `GameType`, `singleplayer_uuid`, and at every save the version fields the
 game rewrites whatever the file said (`Version`, `DataVersion`, `version`, `ServerBrands`,
-`WasModded`, `version_history`, rules above), and **keeps everything else as is**.
+`WasModded`, `version_history`, rules above), then drops the same keys. Renaming the world and
+choosing its data packs only change their own key, in both.
 
 Safe replacement (§ 8.2) with backup copy `level.dat_old`. On opening: if `level.dat` is
 unreadable, try `level.dat_old`. Recovery ("Restore" of the recovery screen): the damaged

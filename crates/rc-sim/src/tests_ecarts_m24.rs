@@ -114,6 +114,50 @@ fn chunks_compressed_with_lz4_are_read() {
     assert_eq!(dim.load_raw("region", &[(0, 0)]), [((0, 0), Some(want))]);
 }
 
+fn level(data: &[(&str, Nbt)]) -> Vec<u8> {
+    nbtio::gzip(&nbtio::encode_root(&compound(&[("Data", compound(data)), ("Other", Nbt::Int(1))])))
+}
+
+fn data_of(world: &Path) -> Nbt {
+    let root = storage::read_level(world, false).expect("level.dat");
+    assert!(matches!(&root, Nbt::Compound(f) if f.len() == 1), "`Data` alone: {root:?}");
+    root.get("Data").expect("Data").clone()
+}
+
+/// The save writes the fields of `level.dat` the game knows, not whatever the file held besides.
+#[test]
+fn unknown_level_keys_are_dropped() {
+    let (mut p, dir) = crate::tests_g3f13::open("m24-level-keys");
+    let before: Vec<String> = match p.s.level.root.get("Data") {
+        Some(Nbt::Compound(f)) => f.iter().map(|(k, _)| k.clone()).collect(),
+        other => panic!("Data: {other:?}"),
+    };
+    let root = &mut p.s.level.root;
+    nbtio::set(root, "ModData", Nbt::Int(1));
+    let d = nbtio::get_mut(root, "Data").expect("Data");
+    nbtio::set(d, "CustomThing", Nbt::Int(3));
+    nbtio::set(d, "Player", compound(&[("Health", Nbt::Float(3.0))]));
+    nbtio::set(d, "removed_features", Nbt::List(Vec::new()));
+    p.s.save(true);
+    let d = data_of(&dir);
+    for key in &before {
+        assert!(d.get(key).is_some(), "{key} lost by the save");
+    }
+    for key in ["CustomThing", "Player", "removed_features"] {
+        assert_eq!(d.get(key), None, "{key}");
+    }
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// The features a world lost stay listed: only an empty list goes.
+#[test]
+fn removed_features_are_kept() {
+    let lost = Nbt::List(vec![text("minecraft:winter_drop")]);
+    let mut root = compound(&[("Data", compound(&[("removed_features", lost.clone())]))]);
+    crate::save::refresh_level_root(&mut root, None);
+    assert_eq!(root.get("Data").and_then(|d| d.get("removed_features")), Some(&lost));
+}
+
 /// A player file that cannot be read is kept under another name before its older copy is used:
 /// the next save would otherwise have replaced both.
 #[test]

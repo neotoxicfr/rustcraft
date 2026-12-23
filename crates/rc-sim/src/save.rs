@@ -235,15 +235,14 @@ impl Server {
     }
 
     /// `level.dat`: compound read, then what the game rewrites at every save: `Time`,
-    /// `LastPlayed`, `singleplayer_uuid` and the version fields ([`write_level_version`], § 2).
+    /// `singleplayer_uuid`, and the rest of [`refresh_level_root`] (§ 2).
     fn level_nbt(&self) -> Nbt {
         let mut root = self.level.root.clone();
-        let Some(d) = nbtio::get_mut(&mut root, "Data") else { return root };
-        set(d, "Time", Nbt::Long(self.time));
-        let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64);
-        set(d, "LastPlayed", Nbt::Long(now));
-        set(d, "singleplayer_uuid", nbtio::uuid_nbt(self.uuid));
-        write_level_version(d);
+        if let Some(d) = nbtio::get_mut(&mut root, "Data") {
+            set(d, "Time", Nbt::Long(self.time));
+            set(d, "singleplayer_uuid", nbtio::uuid_nbt(self.uuid));
+        }
+        refresh_level_root(&mut root, Some(SERVER_BRAND));
         root
     }
 
@@ -455,12 +454,55 @@ fn region_sync_only_at_closing() -> bool {
 /// Brand this server adds to `ServerBrands` (the client and the server say `vanilla`).
 const SERVER_BRAND: &str = "vanilla";
 
+/// The fields of `level.dat`'s `Data` the game knows. It writes them anew at every save, so that
+/// anything else a file holds (another tool's, a mod's, an older version's) goes with the first
+/// one. `removed_features` is only written with something in it.
+const LEVEL_KEYS: [&str; 18] = [
+    "ServerBrands",
+    "WasModded",
+    "removed_features",
+    "Version",
+    "version_history",
+    "DataVersion",
+    "GameType",
+    "spawn",
+    "Time",
+    "LastPlayed",
+    "LevelName",
+    "version",
+    "allowCommands",
+    "initialized",
+    "difficulty_settings",
+    "singleplayer_uuid",
+    "DataPacks",
+    "enabled_features",
+];
+
+/// `level.dat` as the game writes it back, at a save or before an optimisation: `Data` alone with
+/// the fields it knows alone, played now, version fields up to date ([`write_level_version`]).
+pub(crate) fn refresh_level_root(root: &mut Nbt, brand: Option<&str>) {
+    let Some(d) = nbtio::get_mut(root, "Data") else { return };
+    if let Nbt::Compound(fields) = d {
+        fields.retain(|(key, value)| {
+            LEVEL_KEYS.contains(&key.as_str())
+                && !(key == "removed_features" && matches!(value, Nbt::List(l) if l.is_empty()))
+        });
+    }
+    let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64);
+    set(d, "LastPlayed", Nbt::Long(now));
+    write_level_version(d, brand);
+    if let Nbt::Compound(fields) = root {
+        fields.retain(|(key, _)| key == "Data");
+    }
+}
+
 /// The version fields the game writes into `level.dat`'s `Data` at every save, whatever the file
 /// said: `Version` (name, data version, snapshot flag, series), `DataVersion`, `version` (19133),
-/// `ServerBrands` (the strings read, once each in first-seen order, this server's added last if
-/// new), `WasModded` (read as a flag, never set by this server), and `version_history` (the
-/// numbers read, the current version appended unless it is already the last one).
-pub(crate) fn write_level_version(d: &mut Nbt) {
+/// `ServerBrands` (the strings read, once each in first-seen order, `brand` added last if new: a
+/// server adds its own, an optimisation none), `WasModded` (read as a flag, never set by this
+/// server), and `version_history` (the numbers read, the current version appended unless it is
+/// already the last one).
+pub(crate) fn write_level_version(d: &mut Nbt, brand: Option<&str>) {
     let current = crate::chunk::DATA_VERSION;
     let text = |t: &str| Nbt::String(t.to_owned());
     set(
@@ -483,8 +525,8 @@ pub(crate) fn write_level_version(d: &mut Nbt) {
             }
         }
     }
-    if !brands.contains(&SERVER_BRAND) {
-        brands.push(SERVER_BRAND);
+    if let Some(brand) = brand.filter(|b| !brands.contains(b)) {
+        brands.push(brand);
     }
     let brands = Nbt::List(brands.into_iter().map(text).collect());
     set(d, "ServerBrands", brands);
