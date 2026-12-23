@@ -124,6 +124,12 @@ pub fn wither_track(ents: &mut crate::entities::Entities) {
     animals::cat_track(ents);
 }
 
+/// Before the entities of a frame are drawn: height of the End podium for the dragons landing on it
+/// or leaving it; `height`: first free y there, read only for them.
+pub fn podium_track(ents: &mut crate::entities::Entities, height: &dyn Fn() -> i32) {
+    dragon::see_podium(ents, height);
+}
+
 /// Jukebox that starts or stops playing (events 1010 / 1011): nearby parrots marked.
 pub fn jukebox_notify(ents: &mut crate::entities::Entities, dims: &[[f32; 4]], p: [i32; 3], playing: bool) {
     animals::jukebox_notify(ents, dims, p, playing);

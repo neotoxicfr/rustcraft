@@ -439,23 +439,38 @@ fn dragon_bends_its_neck_as_the_podium_comes_closer() {
     let e = all.map.get_mut(&7).unwrap();
     e.meta.insert(16, Meta::Int(3));
     all.tick();
-    let e = all.map.get_mut(&7).unwrap();
-    let mut r = WorldRandom::default();
-    let mut bend = |e: &mut Entity, podium: i32| {
-        dragon::client_fx(e, &mut r, &mut || podium, &mut |_| {});
+    let bend = |all: &mut crate::entities::Entities, podium: i32| {
+        dragon::see_podium(all, &|| podium);
+        let e = &all.map[&7];
         let s = state(e, 1.0);
         let mut p = Pose::reset(&l, Vec::new(), Vec::new());
         dragon::animate(&mut p, e, &s, 1.0);
         let wave = table_cos(0.45 * 4.0 + e.extra[1] * 2.0 * PI) * 0.15;
         (p.parts[4][3] - wave).to_degrees()
     };
-    let far = bend(e, 53);
+    let far = bend(&mut all, 53);
     assert!(far > 0.5 && far < 2.0, "{far}");
-    assert!((bend(e, 64) - 30.0).abs() < 1e-3, "on the podium");
+    assert!((bend(&mut all, 64) - 30.0).abs() < 1e-3, "on the podium");
     // Taking off too, and a dragon without intelligence.
+    let e = all.map.get_mut(&7).unwrap();
     e.meta.insert(16, Meta::Int(4));
     e.meta.insert(15, Meta::Byte(1));
-    assert!(bend(e, 53) < 2.0);
+    assert!(bend(&mut all, 53) < 2.0);
+
+    // Landing learnt since the last tick (frames before the next one, or a frozen world): at once
+    // right, whether the dragon has already lived a tick (effects included) or none.
+    for ticked in [true, false] {
+        let mut all = testkit::spawn("ender_dragon");
+        all.map.get_mut(&7).unwrap().meta.insert(16, Meta::Int(2));
+        if ticked {
+            all.tick();
+            let e = all.map.get_mut(&7).unwrap();
+            dragon::client_fx(e, &mut WorldRandom::default(), &mut || 53, &mut |_| {});
+        }
+        all.map.get_mut(&7).unwrap().meta.insert(16, Meta::Int(3));
+        let first = bend(&mut all, 53);
+        assert!(first > 0.5 && first < 2.0, "ticked {ticked}: {first}");
+    }
 }
 
 /// Crystal of the dragon: chosen on the ticks that search, the nearest within reach; kept until
@@ -680,6 +695,7 @@ fn arm_poses(k: &mut Kit) {
         entity(k, "player", 7, |e| {
             e.meta.insert(8, Meta::Byte(1));
             e.equipment[0] = item;
+            crate::entity_fx::learn_use(e, 32);
         })
     };
     for (animation, pose) in [

@@ -779,6 +779,17 @@ impl App {
                 }
                 er.set_skin(uuid, s.skin, s.cape, s.elytra);
             }
+            entity_render::podium_track(&mut self.entities, &|| {
+                let w = crate::particles::TickWorld {
+                    grid: &self.world.grid,
+                    min_y: self.world.min_y,
+                    height: self.world.height,
+                    phys: &self.phys,
+                    player: None,
+                    scope: None,
+                };
+                self.block_anim.no_leaves_height(&w, &self.data, 0, 0)
+            });
             let items = r.gui.items.as_ref().map(|a| &a.models);
             // Local player only in third person (no name above oneself).
             // Camera on another entity: the local player is not drawn, nor the followed

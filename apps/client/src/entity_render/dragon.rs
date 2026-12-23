@@ -12,9 +12,9 @@
 //! Client state: `history` = ring of 64 [y, yaw, 0]; `extra[0]` = index of the last
 //! sample, `extra[1]` / `extra[2]` = current / previous wing flap, `extra[FLAP]` = flap
 //! crossed this tick, `extra[GROWL]` = ticks before the next growl, `extra[SEEN]` = phase
-//! seen + 1 (0: never), `extra[PHASE_T]` = phase counter (flames, death), `extra[EGG]` = squared
-//! distance to the podium while landing or taking off, `extra[CRYSTAL]` = id of the End crystal
-//! healing it (bits, 0: none).
+//! seen + 1 (0: never), `extra[PHASE_T]` = phase counter (flames, death), `extra[EGG]` = first
+//! free y at the podium, read again for each frame while landing or taking off (`see_podium`),
+//! `extra[CRYSTAL]` = id of the End crystal healing it (bits, 0: none).
 //! Aim of the breaths: head yaw of the living entity (`head`), which the dragon only changes
 //! through the mobs' body catch-up (`Entity::tick`); its head packets are ignored.
 
@@ -121,10 +121,26 @@ pub(super) fn tick(e: &mut Entity) {
     }
 }
 
+/// Squared distance from the dragon to the middle of the first free block above the podium (0, 0).
+fn podium_distance2(e: &Entity, y: f64) -> f64 {
+    (0.5 - e.pos[0]).powi(2) + (y + 0.5 - e.pos[1]).powi(2) + (0.5 - e.pos[2]).powi(2)
+}
+
+/// Before the entities of a frame are drawn: height of the podium for the dragons whose neck bends
+/// as it comes closer. Not left to the tick: a phase received since the last one, or while the
+/// world is frozen, shows at once.
+pub(super) fn see_podium(ents: &mut crate::entities::Entities, egg_y: &dyn Fn() -> i32) {
+    for e in ents.map.values_mut() {
+        if e.kind == KIND && matches!(e.meta_int(16), Some(3 | 4)) {
+            e.extra[EGG] = egg_y() as f32;
+        }
+    }
+}
+
 /// Vertical offset of a neck or head part (in "degrees" before × 7.5).
 fn head_offset(e: &Entity, i: usize, base: (f64, f32), point: (f64, f32)) -> f64 {
     match e.meta_int(16) {
-        Some(3 | 4) => i as f64 / (f64::from(e.extra[EGG]) / 4.0).max(1.0),
+        Some(3 | 4) => i as f64 / (podium_distance2(e, f64::from(e.extra[EGG])) / 4.0).max(1.0),
         Some(5 | 6 | 7 | 10) => i as f64,
         _ if i == 6 => 0.0,
         _ => point.0 - base.0,
@@ -436,8 +452,8 @@ fn breath(e: &Entity, r: &mut WorldRandom, per: u32, vel: impl Fn(u32) -> [f64; 
 
 /// Client tick of the dragon (after `tick`): flap and growls, death explosions, phase effects
 /// (landing, flames, sitting attack, death). `egg_y`: first free y of the "blocks motion, leaves
-/// excluded" height map at the podium (0, 0) (fight origin zero on the client), read only when
-/// landing or taking off.
+/// excluded" height map at the podium (0, 0) (fight origin zero on the client), read only for the
+/// landing breath.
 pub(super) fn client_fx(e: &mut Entity, r: &mut WorldRandom, egg_y: &mut dyn FnMut() -> i32, emit: &mut dyn FnMut(Fx)) {
     if e.kind != KIND {
         return;
@@ -452,12 +468,6 @@ pub(super) fn client_fx(e: &mut Entity, r: &mut WorldRandom, egg_y: &mut dyn FnM
         e.extra[SEEN] = (phase + 1) as f32;
         e.extra[PHASE_T] = 0.0;
     }
-    // The neck bends down as the podium comes closer, whatever the state of the dragon.
-    let egg = matches!(phase, 3 | 4).then(|| {
-        let ey = f64::from(egg_y()) + 0.5;
-        (0.5 - e.pos[0]).powi(2) + (ey - e.pos[1]).powi(2) + (0.5 - e.pos[2]).powi(2)
-    });
-    e.extra[EGG] = egg.unwrap_or(0.0) as f32;
     let pitch = |r: &mut WorldRandom| 0.8 + r.f() * 0.3;
     let dying = dying(e);
     // The dragon's own death counter (1 on the first dying tick): `death_time` has already advanced.
@@ -485,7 +495,7 @@ pub(super) fn client_fx(e: &mut Entity, r: &mut WorldRandom, egg_y: &mut dyn FnM
     match phase {
         // Landing: head raised according to the distance to the egg, 8 breaths per tick.
         3 => {
-            let dist = (egg.unwrap_or(0.0).sqrt() as f32 / 4.0).max(1.0);
+            let dist = (podium_distance2(e, f64::from(egg_y())).sqrt() as f32 / 4.0).max(1.0);
             let d = look(-(6.0 / dist) * 1.5 * 5.0, e.head_o);
             let v = e.velocity;
             let f03 = f64::from(0.3f32);
