@@ -918,7 +918,7 @@ impl Server {
         template_file(&self.world, id)?;
         let (ns, path) = id.split_once(':')?;
         let key = format!("data/{ns}/structure/{path}.nbt");
-        let repo = crate::packs::with_world(&self.cmd.builtin_packs, &self.world);
+        let repo = crate::packs::with_world(&self.cmd.packs.builtin, &self.world);
         let jar = crate::registries::client_jar(&self.data).and_then(|j| rc_data::jar::index(&j).ok());
         crate::packs::stack_file(&repo, &enabled, &key, |name| jar.as_ref()?.get(name).map(rc_data::jar::Blob::bytes))
     }

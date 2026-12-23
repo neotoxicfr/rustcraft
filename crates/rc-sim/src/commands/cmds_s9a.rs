@@ -12,6 +12,7 @@ use super::ents::E;
 use super::src::{Fail, Src};
 use super::text::{self, lit};
 use super::{Parsed, R, Seg, args};
+use crate::packs::Pack;
 use crate::server::Server;
 use crate::tr;
 
@@ -681,13 +682,14 @@ impl Server {
     // ---- spectate ---------------------------------------------------------------------------
 
     fn cmd_spectate(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
-        let player = match p.arg(seg, "player") {
-            Some(t) => self.arg_entity(s, &t, true)?,
-            None => self.source_player(s)?,
-        };
+        // The target is looked up first: with neither found, the error is about the target.
         let target = match p.arg(seg, "target") {
             Some(t) => Some(self.arg_entity(s, &t, false)?),
             None => None,
+        };
+        let player = match p.arg(seg, "player") {
+            Some(t) => self.arg_entity(s, &t, true)?,
+            None => self.source_player(s)?,
         };
         if target == Some(player) {
             return Err(Fail(tr!("commands.spectate.self")));
@@ -808,7 +810,7 @@ impl Server {
                 pos.len(),
                 c[0].clone(),
                 c[1].clone(),
-                format!("{min_dist:.2}")
+                text::f2(min_dist)
             )));
         }
         let mut avg = 0.0;
@@ -857,7 +859,7 @@ impl Server {
                 pos.len(),
                 c[0].clone(),
                 c[1].clone(),
-                super::cmds_ents::java_2f(avg)
+                text::f2(avg)
             ),
         );
         Ok(pos.len() as i32)
@@ -1010,14 +1012,34 @@ impl Server {
 
     // ---- datapack ---------------------------------------------------------------------------
 
-    /// Available packs (`packs.rs`): built-in ones read at opening, world folder re-read.
-    fn datapack_repo(&self) -> Vec<crate::packs::Pack> {
-        crate::packs::with_world(&self.cmd.builtin_packs, &self.world)
+    /// Known packs not chosen that the world's features allow, sorted by id.
+    pub(super) fn packs_to_enable(&self) -> Vec<&Pack> {
+        let known = &self.cmd.packs;
+        let allowed = |p: &Pack| p.features.iter().all(|f| self.features.contains(f));
+        known.available.iter().filter(|p| !known.selected.contains(&p.id) && allowed(p)).collect()
     }
 
-    /// Chosen packs, in order (level.dat, rewritten at opening and at each reload).
-    fn datapack_enabled(&self) -> Vec<String> {
-        crate::packs::config_of(self.level.root.get("Data")).0
+    /// The known pack `id` names, that `/datapack` may enable (`enabling`), or disable or place
+    /// another one next to: the game refuses both on the same grounds, so a pack never goes
+    /// before or after a feature pack.
+    fn known_pack(&self, id: &str, enabling: bool) -> Result<Pack, Fail> {
+        let known = &self.cmd.packs;
+        let Some(pack) = known.get(id) else { return Err(Fail(tr!("commands.datapack.unknown", id.to_owned()))) };
+        let refused = |key: &str| Err(Fail(tr!(key, id.to_owned())));
+        match (enabling, known.selected.iter().any(|x| x == id)) {
+            (true, true) => return refused("commands.datapack.enable.failed"),
+            (false, false) => return refused("commands.datapack.disable.failed"),
+            _ => {}
+        }
+        if !enabling && !pack.features.is_empty() && pack.source == crate::packs::Source::Feature {
+            return refused("commands.datapack.disable.failed.feature");
+        }
+        let missing: Vec<&str> =
+            pack.features.iter().filter(|f| !self.features.contains(f)).map(String::as_str).collect();
+        if !missing.is_empty() {
+            return Err(Fail(tr!("commands.datapack.enable.failed.no_flags", id.to_owned(), missing.join(", "))));
+        }
+        Ok(pack.clone())
     }
 
     fn pack_link(&self, p: &crate::packs::Pack, enabled: bool) -> Component {
@@ -1034,20 +1056,19 @@ impl Server {
 
     fn cmd_datapack(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
         let w: Vec<&str> = seg.path.iter().map(String::as_str).collect();
-        let repo = self.datapack_repo();
-        let mut enabled = self.datapack_enabled();
-        let features = self.features.clone();
-        let feat_ok = |e: &crate::packs::Pack| e.features.iter().all(|f| features.contains(f));
+        let name = |arg: &str| {
+            let text: Vec<char> = p.arg(seg, arg).unwrap_or_default().chars().collect();
+            rc_commands::reader::Reader::new(&text, 0).read_string().unwrap_or_default()
+        };
         match w.get(1).copied() {
             Some("list") => {
                 let which = w.get(2).copied();
+                self.cmd.packs.refresh(&self.world);
                 let mut total = 0;
                 if which != Some("available") {
-                    let sel: Vec<Component> = enabled
-                        .iter()
-                        .filter_map(|id| repo.iter().find(|r| r.id == *id))
-                        .map(|r| self.pack_link(r, true))
-                        .collect();
+                    let known = &self.cmd.packs;
+                    let chosen = known.selected.iter().filter_map(|id| known.get(id));
+                    let sel: Vec<Component> = chosen.map(|r| self.pack_link(r, true)).collect();
                     if sel.is_empty() {
                         self.ok_with(s, |_| tr!("commands.datapack.list.enabled.none"));
                     } else {
@@ -1057,11 +1078,8 @@ impl Server {
                     }
                 }
                 if which != Some("enabled") {
-                    let av: Vec<Component> = repo
-                        .iter()
-                        .filter(|r| !enabled.contains(&r.id) && feat_ok(r))
-                        .map(|r| self.pack_link(r, false))
-                        .collect();
+                    let av: Vec<Component> =
+                        self.packs_to_enable().into_iter().map(|r| self.pack_link(r, false)).collect();
                     if av.is_empty() {
                         self.ok_with(s, |_| tr!("commands.datapack.list.available.none"));
                     } else {
@@ -1074,35 +1092,19 @@ impl Server {
             }
             Some("enable") | Some("disable") => {
                 let en = w[1] == "enable";
-                let id = p.arg(seg, "name").unwrap_or_default();
-                let id = id.trim_matches('"').to_owned();
-                let Some(entry) = repo.iter().find(|r| r.id == id).cloned() else {
-                    return Err(Fail(tr!("commands.datapack.unknown", id)));
-                };
-                let is_on = enabled.contains(&id);
-                if en && is_on {
-                    return Err(Fail(tr!("commands.datapack.enable.failed", id)));
-                }
-                if !en && !is_on {
-                    return Err(Fail(tr!("commands.datapack.disable.failed", id)));
-                }
-                if !en && !entry.features.is_empty() && entry.source == crate::packs::Source::Feature {
-                    return Err(Fail(tr!("commands.datapack.disable.failed.feature", id)));
-                }
-                if !feat_ok(&entry) {
-                    return Err(Fail(tr!("commands.datapack.enable.failed.no_flags", id, entry.features.join(", "))));
-                }
+                let id = name("name");
+                let entry = self.known_pack(&id, en)?;
+                let mut enabled = self.cmd.packs.selected.clone();
                 if en {
                     match (w.get(3).copied(), p.arg(seg, "existing")) {
                         (Some("first"), _) => enabled.insert(0, id.clone()),
-                        (Some("before"), Some(x)) | (Some("after"), Some(x)) => {
-                            let x = x.trim_matches('"').to_owned();
-                            let Some(i) = enabled.iter().position(|e| *e == x) else {
-                                return Err(Fail(tr!("commands.datapack.unknown", x)));
-                            };
-                            let at = if w[3] == "before" { i } else { i + 1 };
-                            enabled.insert(at, id.clone());
+                        (Some(place @ ("before" | "after")), Some(_)) => {
+                            let next_to = self.known_pack(&name("existing"), false)?;
+                            let i = enabled.iter().position(|e| *e == next_to.id).unwrap_or(0);
+                            enabled.insert(if place == "before" { i } else { i + 1 }, id.clone());
                         }
+                        // Without a place the base pack goes back to the bottom of the stack.
+                        (None, _) if entry.source == crate::packs::Source::BuiltIn => enabled.insert(0, id.clone()),
                         _ => enabled.push(id.clone()),
                     }
                     self.ok_with(s, |sv| tr!("commands.datapack.modify.enable", sv.pack_link(&entry, true)));
@@ -1111,7 +1113,7 @@ impl Server {
                     self.ok_with(s, |sv| tr!("commands.datapack.modify.disable", sv.pack_link(&entry, true)));
                 }
                 // Announced before the reload, like the game; a failed reload says so after.
-                if !self.reload_packs(&repo, &enabled) {
+                if !self.reload_packs(&enabled) {
                     self.fail(s, tr!("commands.reload.failure"));
                 }
                 Ok(enabled.len() as i32)
@@ -1121,8 +1123,7 @@ impl Server {
                 // checked (argument of the command).
                 let desc = p.arg(seg, "description").unwrap_or_default();
                 let desc = self.arg_component(s, &desc, None)?;
-                let id = p.arg(seg, "id").unwrap_or_default();
-                let id = id.trim_matches('"').to_owned();
+                let id = name("id");
                 let valid = !id.is_empty()
                     && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-.".contains(c))
                     && id != "."
@@ -1133,8 +1134,7 @@ impl Server {
                 if !path_part_portable(&id) {
                     return Err(Fail(tr!("commands.datapack.create.invalid_full_name", id)));
                 }
-                let full = format!("file/{id}");
-                if repo.iter().any(|r| r.id == full) || self.world.join("datapacks").join(&id).exists() {
+                if self.world.join("datapacks").join(&id).exists() {
                     return Err(Fail(tr!("commands.datapack.create.already_exists", id)));
                 }
                 let dir = self.world.join("datapacks").join(&id);
@@ -1157,14 +1157,16 @@ impl Server {
     /// `/reload`: chosen packs, plus the packs that appeared since and are not disabled.
     /// `false`: the reload failed and nothing changed (`reload_packs`).
     pub(crate) fn s9_reload(&mut self) -> bool {
-        let repo = self.datapack_repo();
-        let (mut enabled, disabled, _) = crate::packs::config_of(self.level.root.get("Data"));
-        for p in &repo {
+        let disabled = crate::packs::config_of(self.level.root.get("Data")).1;
+        let mut enabled = self.cmd.packs.selected.clone();
+        // Known from now on, even if the reload then fails.
+        self.cmd.packs.refresh(&self.world);
+        for p in &self.cmd.packs.available {
             if !disabled.contains(&p.id) && !enabled.contains(&p.id) {
                 enabled.push(p.id.clone());
             }
         }
-        self.reload_packs(&repo, &enabled)
+        self.reload_packs(&enabled)
     }
 
     /// Data reload with the `enabled` packs (in order): stack rebuilt, selection rewritten in
@@ -1173,7 +1175,7 @@ impl Server {
     /// not be built (game jar unreadable) and, like the game's failed reload, nothing changed
     /// (selection, templates and data stay); the caller answers `commands.reload.failure`.
     #[must_use]
-    fn reload_packs(&mut self, repo: &[crate::packs::Pack], enabled: &[String]) -> bool {
+    fn reload_packs(&mut self, enabled: &[String]) -> bool {
         // The world settings, the dimensions the packs declared included, stay those of the
         // opening (`self.wgs` untouched): the game reads them again only on a restart.
         let Some(mut jar) =
@@ -1184,12 +1186,13 @@ impl Server {
         };
         // G6-F14: the template manager forgets everything, unsaved captures included.
         self.cmd.templates.clear();
-        let sel = crate::packs::explicit(repo, enabled, &self.features);
+        let sel = crate::packs::explicit(&self.cmd.packs.available, enabled, &self.features);
         if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
             crate::packs::write_config(d, &sel);
         }
-        crate::packs::stack(&mut jar, repo, &sel);
-        self.set_known_packs(crate::packs::known_pack_ids(repo, &sel.enabled));
+        crate::packs::stack(&mut jar, &self.cmd.packs.available, &sel);
+        self.set_known_packs(crate::packs::known_pack_ids(&self.cmd.packs.available, &sel.enabled));
+        self.cmd.packs.selected.clone_from(&sel.enabled);
         // Registries frozen at opening, like the game: only the tags are rebuilt.
         self.set_registry_tags(crate::registries::tags_for(&jar, &self.data, &self.regs.synced));
         self.cmd.jar_tags = super::registry_tags(&self.data, &self.regs);
@@ -1270,7 +1273,7 @@ fn path_part_portable(name: &str) -> bool {
 }
 
 /// Quotes if necessary.
-fn escape_if_required(s: &str) -> String {
+pub(super) fn escape_if_required(s: &str) -> String {
     let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_-.+".contains(c));
     if plain { s.to_owned() } else { format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")) }
 }
@@ -1351,6 +1354,8 @@ mod s9a_tests {
         std::fs::create_dir_all(pack.join("data")).expect("pack folder");
         let meta = r#"{"pack":{"description":"x","min_format":121,"max_format":121}}"#;
         std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack meta");
+        // A pack placed while the world runs is known once listed.
+        assert!(operator(&mut p, "datapack list").0);
         let data = p.s.data.clone();
         let mut unreadable = (*data).clone();
         unreadable.version = "rustcraft-missing-version".into();
@@ -1360,10 +1365,10 @@ mod s9a_tests {
         assert!(ok, "{sent}");
         let (enable, failure) = (sent.find("commands.datapack.modify.enable"), sent.find("commands.reload.failure"));
         assert!(enable.is_some() && failure.is_some() && enable < failure, "{sent}");
-        assert!(!p.s.datapack_enabled().contains(&"file/x".to_owned()), "selection written");
+        assert!(!p.s.cmd.packs.selected.contains(&"file/x".to_owned()), "selection written");
         p.s.data = data;
         let (ok, events) = operator(&mut p, "datapack enable \"file/x\"");
         assert!(ok, "retry: {}", text(&events));
-        assert!(p.s.datapack_enabled().contains(&"file/x".to_owned()), "enabled after the retry");
+        assert!(p.s.cmd.packs.selected.contains(&"file/x".to_owned()), "enabled after the retry");
     }
 }

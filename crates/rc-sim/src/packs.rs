@@ -154,6 +154,33 @@ pub fn folder_packs(dir: &Path) -> Vec<Pack> {
     out
 }
 
+/// The data packs a running server knows. The world's folder is read at opening, by `/reload` and
+/// by `/datapack list` only: a pack added since is unknown to every other command.
+#[derive(Default)]
+pub struct Known {
+    pub(crate) builtin: Vec<Pack>,
+    /// Available packs, sorted by id.
+    pub(crate) available: Vec<Pack>,
+    /// Ids of the chosen packs among them, in order.
+    pub(crate) selected: Vec<String>,
+}
+
+impl Known {
+    pub(crate) fn new(builtin: Vec<Pack>, available: Vec<Pack>, selected: Vec<String>) -> Known {
+        Known { builtin, available, selected }
+    }
+
+    /// Reads the world's folder again; a chosen pack that left it is forgotten.
+    pub(crate) fn refresh(&mut self, world: &Path) {
+        self.available = with_world(&self.builtin, world);
+        self.selected.retain(|id| self.available.iter().any(|p| p.id == *id));
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Option<&Pack> {
+        self.available.iter().find(|p| p.id == id)
+    }
+}
+
 struct Meta {
     description: Value,
     features: Vec<String>,
@@ -395,14 +422,14 @@ pub fn write_config(data: &mut Nbt, sel: &Selection) {
     }
 }
 
-/// Full opening of a world: built-in packs, selection, stack placed on `jar`.
-pub(crate) fn open(jar: &mut Jar, world: &Path, data: Option<&Nbt>) -> (Vec<Pack>, Selection) {
+/// Full opening of a world: known packs, selection, stack placed on `jar`.
+pub(crate) fn open(jar: &mut Jar, world: &Path, data: Option<&Nbt>) -> (Known, Selection) {
     let builtin = builtin(jar);
     let avail = with_world(&builtin, world);
     let (enabled, disabled, flags) = config_of(data);
     let sel = select(&avail, &enabled, &disabled, &flags);
     stack(jar, &avail, &sel);
-    (builtin, sel)
+    (Known::new(builtin, avail, sel.enabled.clone()), sel)
 }
 
 /// Imposed selection (`/datapack enable|disable`, `/reload`): the available `enabled` ones in

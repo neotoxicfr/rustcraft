@@ -490,7 +490,7 @@ impl Server {
         };
         // World data packs chosen according to level.dat and stacked on the jar; the
         // computed selection is rewritten into level.dat, like the game.
-        let (builtin_packs, packs) = crate::packs::open(&mut jar, &world, level.root.get("Data"));
+        let (known_packs, packs) = crate::packs::open(&mut jar, &world, level.root.get("Data"));
         if let Some(d) = nbtio::get_mut(&mut level.root, "Data") {
             crate::packs::write_config(d, &packs);
         }
@@ -510,7 +510,7 @@ impl Server {
         let early_generator = crate::generation::command_generators::early_generator_start()
             .then(|| crate::generation::start_before_registries(&data, &world, &dim_name, height));
         let mut regs = crate::registries::load_jar(&jar, &data);
-        regs.known_packs = crate::packs::known_pack_ids(&builtin_packs, &packs.enabled);
+        regs.known_packs = crate::packs::known_pack_ids(&known_packs.available, &packs.enabled);
         let block_tags = block_tag_map(&regs.tags);
         let tag_bits = crate::tag_bits::TagBits::new(&block_tags, &data);
         let mut phys = rc_physics::Tables::new(&data);
@@ -557,7 +557,7 @@ impl Server {
             &opts.name,
             level.allow_commands,
         )); // S5
-        cmd.builtin_packs = builtin_packs;
+        cmd.packs = known_packs;
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
