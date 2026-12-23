@@ -6,9 +6,12 @@
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
 
+use crate::blocks::flag;
 use crate::blocks::probe::Probe;
 use crate::commands::schedule::ScheduledFunctions;
+use crate::dims::NETHER;
 use crate::nbtio;
+use crate::server::Server;
 use crate::tests_g3f13::{finish, open};
 
 /// Where the crafted chunk arrives, outside the loaded area (chunks -2..=9 by -2..=2).
@@ -48,18 +51,25 @@ fn build(p: &mut Probe, blocks: &[([i32; 3], &str)]) {
 /// A copy of the workshop arrives at `AT` with `fields` in its compound, like a chunk read from the
 /// disk or generated.
 fn arrive(p: &mut Probe, fields: Vec<(&str, Nbt)>) {
-    let mut c = p.s.chunks.get(&WORKSHOP).cloned().flatten().expect("workshop");
+    arrive_in(&mut p.s, fields);
+}
+
+fn arrive_in(s: &mut Server, fields: Vec<(&str, Nbt)>) {
+    let mut c = s.chunks.get(&WORKSHOP).cloned().flatten().expect("workshop");
     (c.x, c.z) = AT;
     for (key, value) in fields {
         nbtio::set(&mut c.root, key, value);
     }
-    p.s.chunks.insert(AT, Some(c));
-    p.s.import_chunk_ticks(AT);
+    s.chunks.insert(AT, Some(c));
+    s.import_chunk_ticks(AT);
+}
+
+fn around_the_crafted_chunk() -> Vec<(i32, i32)> {
+    (-1..=1).flat_map(|x| (-1..=1).map(move |z| (AT.0 + x, AT.1 + z))).collect()
 }
 
 fn neighbours_arrive(p: &mut Probe) {
-    let around: Vec<(i32, i32)> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (AT.0 + x, AT.1 + z))).collect();
-    p.s.load_now(&around);
+    p.s.load_now(&around_the_crafted_chunk());
 }
 
 /// List of marked positions as the game saves it (x and z in the chunk, any y of the world).
@@ -106,6 +116,50 @@ fn marked_fluids_flow_when_the_neighbours_are_there() {
     p.s.cmd.ticking.set_frozen(false);
     game_ticks(&mut p, 5);
     assert_eq!(block(&p, here(5, -60, 3)), "minecraft:water", "then the water goes on");
+    finish(p, dir);
+}
+
+/// Chunk at `AT` of the world `s` is in, holding a single marked `liquid` at height `y`, and its
+/// neighbours.
+fn marked_liquid_arrives(s: &mut Server, liquid: &str, y: i32) {
+    s.load_now(&[WORKSHOP]);
+    let state = s.default_state(liquid);
+    assert!(s.set_block([WORKSHOP.0 * 16 + 3, y, WORKSHOP.1 * 16 + 3], state, flag::KNOWN_SHAPE), "setup");
+    let section = ((y - s.dim.height.min_y) >> 4) as usize;
+    let mut sections = vec![Nbt::List(Vec::new()); section];
+    sections.push(Nbt::List(vec![Nbt::Short((3 | (y & 15) << 4 | 3 << 8) as i16)]));
+    arrive_in(s, vec![("PostProcessing", Nbt::List(sections))]);
+    s.load_now(&around_the_crafted_chunk());
+}
+
+/// The debug world takes its marks away and changes nothing, like the game, whose debug world
+/// refuses every block.
+#[test]
+fn the_debug_world_drops_its_marks() {
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-m08-debug-{}", std::process::id())));
+    let data = std::sync::Arc::new(rc_testdata::version_data().expect("game data"));
+    let mut w = crate::newworld::NewWorld::new("m08-debug");
+    w.preset = crate::newworld::Preset::Debug;
+    crate::newworld::create_world(&dir, &data, &w).expect("creation");
+    let mut p = crate::other_dimension_send_tests::open_world(&dir);
+    marked_liquid_arrives(&mut p.s, "minecraft:water", 100);
+    assert_eq!(marks_left(&p), 1, "setup");
+    p.s.wake_chunks();
+    assert_eq!(marks_left(&p), 0, "done once");
+    assert_eq!(block(&p, here(3, 100, 3)), "minecraft:water", "setup");
+    assert_eq!(block(&p, here(3, 99, 3)), "minecraft:air", "the water flowed");
+    finish(p, dir);
+}
+
+/// A world nobody is in wakes its chunks too, at the next server tick.
+#[test]
+fn chunks_wake_in_a_world_nobody_is_in() {
+    let (mut p, dir) = open("m08-parked");
+    p.s.in_world(NETHER, |s| marked_liquid_arrives(s, "minecraft:lava", 200));
+    let below = |p: &mut Probe| p.s.in_world(NETHER, |s| s.state_name(s.get(here(3, 199, 3))).to_owned());
+    assert_eq!(below(&mut p), "minecraft:air", "setup: above the roof");
+    game_ticks(&mut p, 1);
+    assert_eq!(below(&mut p), "minecraft:lava");
     finish(p, dir);
 }
 
@@ -179,6 +233,50 @@ fn saved_ticks_sleep_until_the_neighbours_are_there() {
     assert_eq!(block(&p, here(10, -60, 9)), "minecraft:water", "due 3 ticks after the last neighbour");
     game_ticks(&mut p, 2);
     assert_eq!(saved_delays(&mut p, "block_ticks"), [0i64; 0], "due 5 ticks after the last neighbour");
+    finish(p, dir);
+}
+
+/// The generation takes a half-generated chunk up again with the ticks and the marks a complete one
+/// would keep: numbers of any type, fluids and blocks without their namespace, nothing of another
+/// chunk. Before: that reader took whole numbers and full fluid names only, such a tick was dropped.
+#[test]
+fn half_generated_chunks_read_their_ticks_like_complete_ones() {
+    let (p, dir) = open("m08-half");
+    let (data, states) = (&p.s.data, &p.s.states);
+    let jar = crate::registries::client_jar(data).expect("client jar");
+    let decor = rc_worldgen::decor_data::DecorData::from_jar(&jar).expect("decoration data");
+    let blocks = rc_worldgen::decor_blocks::Blocks::new(data, &decor).expect("decoration blocks");
+    let conv = crate::generation_nbt::Conv::new(data, states, &blocks, p.s.dim.height, &states.biome_names);
+    let whole = |name: &str, at| tick(name, at, Nbt::Int(0), Nbt::Int(0));
+    let elsewhere = [AT.0 * 16 - 1, -60, 3];
+    let fluids = vec![
+        whole("water", here(3, -60, 3)),
+        whole("minecraft:flowing_lava", here(4, -60, 3)),
+        whole("water", elsewhere),
+        whole("not_a_fluid", here(5, -60, 3)),
+    ];
+    let falling = vec![whole("sand", here(6, -60, 3)), whole("minecraft:sand", elsewhere)];
+    let mark = Nbt::Double(f64::from(3 | 4 << 4 | 5 << 8));
+    let root = Nbt::Compound(
+        [
+            ("DataVersion", Nbt::Int(crate::chunk::DATA_VERSION)),
+            ("Status", Nbt::String(crate::generation_nbt::TERRAIN.into())),
+            ("xPos", Nbt::Int(AT.0)),
+            ("zPos", Nbt::Int(AT.1)),
+            ("fluid_ticks", Nbt::List(fluids)),
+            ("block_ticks", Nbt::List(falling)),
+            ("PostProcessing", Nbt::List(vec![Nbt::List(vec![mark])])),
+        ]
+        .map(|(k, v)| (k.to_owned(), v))
+        .into(),
+    );
+    let (read, _, _) = conv.from_nbt(&root).expect("half-generated chunk");
+    let name = |k: u8| rc_worldgen::decor_region::FLUID_TICK_NAMES[usize::from(k)];
+    let fluids: Vec<_> = read.fluid_ticks.iter().map(|&(at, k)| (at, name(k))).collect();
+    assert_eq!(fluids, [(here(3, -60, 3), "minecraft:water"), (here(4, -60, 3), "minecraft:flowing_lava")]);
+    let sand = blocks.block_id("minecraft:sand").expect("sand");
+    assert_eq!(read.block_ticks, [(here(6, -60, 3), sand, 0)]);
+    assert_eq!(read.post_process, [here(3, -60, 5)]);
     finish(p, dir);
 }
 

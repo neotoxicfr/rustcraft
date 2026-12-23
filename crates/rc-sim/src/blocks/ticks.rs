@@ -611,17 +611,22 @@ impl TickQueue {
 }
 
 /// A tick read from a chunk's `block_ticks` or `fluid_ticks`.
-struct StoredTick {
-    pos: P,
-    kind: u32,
+pub(crate) struct StoredTick {
+    pub(crate) pos: P,
+    pub(crate) kind: u32,
     delay: i32,
     priority: i8,
 }
 
 /// The saved ticks of chunk `ch` the game keeps, in the file's order: every field there (`i` a
 /// known block or fluid, `x` `y` `z` `t` `p` numbers of any type, decimals cut) and the position
-/// inside the chunk; the priority brought into -3..=3 like the game's.
-fn saved_ticks(list: Option<&Nbt>, ch: (i32, i32), kind_of: impl Fn(&str) -> Option<u32>) -> Vec<StoredTick> {
+/// inside the chunk; the priority brought into -3..=3 like the game's. Complete chunks and those the
+/// generation takes up again are read alike.
+pub(crate) fn saved_ticks(
+    list: Option<&Nbt>,
+    ch: (i32, i32),
+    kind_of: impl Fn(&str) -> Option<u32>,
+) -> Vec<StoredTick> {
     let Some(Nbt::List(list)) = list else { return Vec::new() };
     let read = |t: &Nbt| {
         let int = |k: &str| t.get(k).and_then(crate::loot::tag_int);
@@ -681,6 +686,12 @@ pub(crate) fn section_has_random_ticks(
 /// Names of the fluid types (indices of `Fluid::type_id`).
 pub(crate) const FLUID_NAMES: [&str; 5] =
     ["minecraft:empty", "minecraft:water", "minecraft:flowing_water", "minecraft:lava", "minecraft:flowing_lava"];
+
+/// Index in `names` (written with their namespace) of the fluid `name`, with or without its own.
+pub(crate) fn fluid_index(names: &[&str], name: &str) -> Option<u32> {
+    let short = name.strip_prefix("minecraft:").unwrap_or(name);
+    names.iter().position(|n| n.strip_prefix("minecraft:") == Some(short)).map(|k| k as u32)
+}
 
 impl Server {
     fn rule_int(&self, name: &str, default: i64) -> i64 {
@@ -1201,12 +1212,8 @@ impl Server {
             return;
         }
         let kind_of_block = |name: &str| Some(self.bs.t.block_id(name)).filter(|&b| b != u16::MAX).map(u32::from);
-        let kind_of_fluid = |name: &str| {
-            let short = name.strip_prefix("minecraft:").unwrap_or(name);
-            FLUID_NAMES.iter().position(|n| n.strip_prefix("minecraft:") == Some(short)).map(|k| k as u32)
-        };
         let blocks = saved_ticks(c.root.get("block_ticks"), ch, kind_of_block);
-        let fluids = saved_ticks(c.root.get("fluid_ticks"), ch, kind_of_fluid);
+        let fluids = saved_ticks(c.root.get("fluid_ticks"), ch, |n| fluid_index(&FLUID_NAMES, n));
         if !blocks.is_empty() || !fluids.is_empty() || super::wake::has_marked_positions(&c.root) {
             self.bs.asleep.insert(ch);
         }
