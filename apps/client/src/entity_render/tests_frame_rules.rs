@@ -270,12 +270,13 @@ pub(super) fn world_pass_over(
     let color = target(wgpu::TextureFormat::Bgra8UnormSrgb, attachment | wgpu::TextureUsages::COPY_SRC);
     let depth = target(wgpu::TextureFormat::Depth32Float, attachment);
     // Camera uniform: projection (right angle, near plane at 0.05 and depth 1, far away at 0)
-    // of what the eye sees towards -Z, no fog (everything else at 0).
+    // of what the eye sees towards -Z, no fog (its distances, words 36 to 39, out of reach; everything else at 0).
     let mut projection = Mat4::IDENTITY.to_cols_array_2d();
     (projection[2], projection[3]) = ([0.0, 0.0, 0.0, -1.0], [0.0, 0.0, 0.05, 0.0]);
     let view = Mat4::from_translation(-Vec3::new(0.5, 65.0, 5.5));
     let mut camera = (Mat4::from_cols_array_2d(&projection) * view).to_cols_array().to_vec();
     camera.resize(64, 0.0f32);
+    camera[36..40].fill(1e9);
     let buffer = |contents: &[f32], usage| {
         let contents = bytemuck::cast_slice(contents);
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents, usage })

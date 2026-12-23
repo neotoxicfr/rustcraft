@@ -3672,7 +3672,7 @@ impl EntityRenderer {
             // Water mask: depth only (shader without discard, no colour written).
             water_mask: pipeline_masked("water mask", "fs_eyes", None, true, wgpu::ColorWrites::empty()),
             // Lightning: depth written, back faces culled.
-            additive: culled("additive entities", "fs_eyes", additive_blend, true),
+            additive: culled("additive entities", "fs_bolt", additive_blend, true),
             dissolve: pipeline("dissolving entities", "fs_dissolve", None, true),
             glint_started: Instant::now(),
             anims: tex.anims.into_iter().map(|(n, s)| (n, s, false)).collect(),
