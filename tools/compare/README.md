@@ -17,6 +17,21 @@ python -I tools/compare/reference.py scene target/compare/flat tools/testmap/sce
 
 The top of `reference.py` gives the commands, the words of a scene and the format of a record.
 
+`crates/rc-sim/src/compare_probe.rs` is our side: an ignored test which plays the same scenes on
+Rustcraft's server, in copies of the same world, and writes records of the same format. `-` stands for
+what Rustcraft does not hold (the generator of an item...), and is not to be compared. The program
+delivered contains none of it.
+
+```bash
+COMPARE_WORLD=$PWD/target/compare/flat COMPARE_OUT=$PWD/target/compare/ours \
+    COMPARE_BEFORE=$PWD/tools/compare/scenes/before/builds.txt \
+    COMPARE_SCRIPT=$PWD/tools/testmap/scenarios-blocks/tnt.txt \
+    cargo test --release -p rc-sim compare_scene -- --ignored --nocapture
+```
+
+`COMPARE_SCRIPT` takes several scenes, separated like the folders of `PATH`; whole paths, as the test runs
+in the folder of its crate.
+
 ## What makes two runs identical
 
 The game takes seven things from outside its world; the reference fixes each of them
@@ -37,6 +52,18 @@ carry them, which no record holds.
 
 The real game varies in all of them: where the result depends on one, the reference gives one of the
 results the game can give, not the only one.
+
+## Randomness on both sides
+
+After `load`, both sides hold the same seeds: one generator per level, one counter for the generators
+created next (each entity takes one). Two sides which draw the same things in the same order therefore
+write the same record. When a record differs, `random min`, `mid` and `max` tell why: they give every draw
+of the levels the same value on both sides, so what still differs is a rule, and what no longer does was
+only the order of the draws. `scenes/blocks/tnt-imposed.txt` does it for explosions.
+
+A difference proves nothing where our side draws from another place: `@e[sort=random]`, and the player's
+own draws (its level's here). A villager and a copper golem do not take as many seeds of the counter as in
+the game: put `seed N` before what is created after them.
 
 Each scene has its own copy of the world and its own server, so its record does not depend on the
 scenes played before it in the same start of Java. `distance` and the size of the area loaded count,
