@@ -146,6 +146,12 @@ pub(crate) fn pause_screen(debug_modifier: bool, solo: bool, published: bool) ->
     if debug_modifier && solo && !published { Id::Paused } else { Id::Pause }
 }
 
+/// Key of the social interactions: it opens the screen on a server or in a world open to the LAN;
+/// otherwise the game only says that it is for multiplayer.
+pub(crate) fn social_opens(solo: bool, published: bool) -> bool {
+    !solo || published
+}
+
 /// Setting displayed by a component.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Opt {

@@ -86,6 +86,24 @@ pub const QUICK_ACTIONS: usize = 29;
 pub const HOTBAR: usize = 32;
 /// Game assignments tracked here (the F3 debug keys stay in `debug_keys.rs`).
 const N: usize = 41;
+/// Screen, or menu of the spectator, that an action asks for in the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opens {
+    Advancements,
+    Social,
+    SpectatorMenu,
+}
+
+/// What the key of action `i` opens in the game, whatever it is bound to (§ 2).
+pub(crate) fn opens(i: usize) -> Option<Opens> {
+    match i {
+        ADVANCEMENTS => Some(Opens::Advancements),
+        SOCIAL => Some(Opens::Social),
+        SPECTATOR_HOTBAR => Some(Opens::SpectatorMenu),
+        _ => None,
+    }
+}
+
 const DEBUG_OVERLAY: usize = 30;
 const DEBUG_MODIFIER: usize = 31;
 
@@ -269,6 +287,11 @@ impl Binds {
     /// The action is held down (or activated, in toggle mode).
     pub fn down(&self, i: usize) -> bool {
         self.down[i]
+    }
+
+    /// Every player is outlined: a spectator holds the key of the outlines.
+    pub(crate) fn outlines_players(&self, game_mode: i32) -> bool {
+        game_mode == 3 && self.down[SPECTATOR_OUTLINES]
     }
 
     /// Held actions, bit `i` = `options::KEYS[i]` (debug keys included: never).
@@ -561,12 +584,6 @@ impl App {
                 self.debug.modifier_down = false;
             }
             SPECTATOR_SHADER if !self.debug.modifier_down => self.misc.toggle_effect(),
-            ADVANCEMENTS => {
-                self.open_advancements(false, false);
-                self.debug.modifier_down = false;
-            }
-            SOCIAL => self.social_key(),
-            SPECTATOR_HOTBAR => self.act.spectator_press(),
             PERSPECTIVE => self.camera.view = self.camera.view.next(),
             SMOOTH_CAMERA => self.binds.smooth_camera = !self.binds.smooth_camera,
             QUICK_ACTIONS => self.quick_actions(),
@@ -579,7 +596,15 @@ impl App {
                     self.hud.selected = slot;
                 }
             }
-            _ => {}
+            _ => match opens(i) {
+                Some(Opens::Advancements) => {
+                    self.open_advancements(false, false);
+                    self.debug.modifier_down = false;
+                }
+                Some(Opens::Social) => self.social_key(),
+                Some(Opens::SpectatorMenu) => self.act.spectator_press(),
+                None => {}
+            },
         }
     }
 

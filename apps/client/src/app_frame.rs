@@ -808,7 +808,7 @@ impl App {
             });
             let local_spectator = self.env.game_mode == 3;
             fill_glow_colors(&mut er.glow, &self.entities, &self.players, &self.scores);
-            if local_spectator && self.binds.down(keys::SPECTATOR_OUTLINES) {
+            if self.binds.outlines_players(self.env.game_mode) {
                 add_player_outlines(&mut er.glow, &self.entities, &self.players, &self.scores);
             }
             if items.is_some_and(rc_assets::item::ItemModels::uses_team_tint) {
