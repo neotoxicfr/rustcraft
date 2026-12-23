@@ -244,7 +244,8 @@ fn made_to_fail(root: &Nbt, from: i32, context: &rc_datafix::Context<'_>) -> Opt
 }
 
 /// Tests: data with this field convert only for a generator of the type it holds, and stop the
-/// conversion otherwise. No data the conversion covers so far fail by themselves.
+/// conversion otherwise: a failure for any kind of data, at any version. Data that fail by
+/// themselves, as in the game, are in `tests_ecarts_am1` and `world_upgrade::tests_ecarts_am5`.
 #[cfg(test)]
 pub(crate) const CONVERTS_FOR: &str = "rustcraft_test_converts_for";
 

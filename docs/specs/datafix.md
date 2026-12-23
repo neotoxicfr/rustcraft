@@ -13,8 +13,8 @@ first brings it to its own version, then reads it as current data. Rustcraft doe
   advancements and the world's saved data; 500 for a structure template; 0 for the options; 4649
   for the debug screen profile. Any integer width is read, cut to 32 bits.
 - Data of a newer version is read as it is (the world list offers a backup first).
-- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 4899 for now)
-  is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
+- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 2852 for now:
+  1.18) is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
   what the world list says of a `level.dat`, converted from any version.
 
 ## World list and file moves
@@ -27,7 +27,9 @@ re-creation available. The upgrade (`crates/rc-sim/src/world_upgrade`: the eight
 world prepared apart then swapped in) runs behind the screens of `world-screens.md` § 1. A world
 opened without them is upgraded by the server before anything else of it is read, without a question,
 its progress in the log (at the first operation, then at most once a second). Worlds older than
-`OLDEST_CONVERTIBLE` keep their play button off, with one extra tooltip line.
+`OLDEST_CONVERTIBLE` keep their play button off, with one extra tooltip line. So far a newer world is
+refused too, and left as it was, when its `data` folder still holds one of the structure lists of
+before 1.13 (`Monument.dat`, `Temple.dat`...), which the first file rule reads.
 
 An upgrade cut in the middle of the swap can leave the world's folder without `level.dat` and the
 upgraded world beside it, in `<world> upgraded`. Then nothing is created or opened in the first one
@@ -53,12 +55,14 @@ it was (`Outcome::Failed`).
 The registry has 416 rules up to 4899 and 16 above. Of the first, 335 change data in a world and are
 all written, in one file per range of versions and subject (`src/ranges`); 63 only add identifiers,
 which is the map's business; 18 concern the client's options and are not written, since nothing
-imports the official client's options file. They are not in use: `OLDEST_CONVERTIBLE` goes down one
-range at a time, once its rules give the game's results on the reference conversions.
+imports the official client's options file. Those from `OLDEST_CONVERTIBLE` on are in use: it goes down
+one range at a time, once its rules give the game's results on the reference conversions and a whole
+world of that range becomes what the game makes of it (`crates/rc-sim/tests/oracle`).
 
 The rules from before 1.13 need three tables taken out of the player's installed game (old block
 states, old items by damage value, item numbers: `src/tables.rs`,
-`tools/extractor/datafix_tables`). Without them, data of version 1451 or older is reported too old.
+`tools/extractor/datafix_tables`), the first time a file needs them: about 3 s, once per version of the
+game (`rc_data::datafix_tables`). Without them, data of version 1451 or older is reported too old.
 
 Rules above 4899, all written: 4996 pot decorations (list of four item ids to four sides, missing
 or non-text entry a brick, an empty id keeps the list), 4996.1 decorated pot sherds (same; a pot
@@ -116,8 +120,8 @@ harm and is written like the game writes it.
 
 ## Where it is applied
 
-- `level.dat` (`Data` compound) when the world opens; the server refuses only a world needing
-  file moves (or older than the chain).
+- `level.dat` (`Data` compound) when the world opens, once the files of a world that needs it are
+  moved ("World list and file moves"); the server refuses a world older than the chain.
 - Players (`players/data`), at their first read.
 - Chunks, at every read, before anything else (the status is never looked at before the version):
   a converted chunk is marked to be written back at the next save. The generation thread converts

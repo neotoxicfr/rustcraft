@@ -23,6 +23,7 @@ use rc_world::LightLayer;
 
 use crate::Error;
 use crate::chunk::Chunk;
+use crate::chunk_entities::not_among;
 use crate::input::Input;
 use crate::lan::Audience;
 use crate::level::Level;
@@ -1300,31 +1301,17 @@ impl Server {
                 self.adopt_entities_of(p);
                 continue;
             };
-            let mut had_bolt = false;
-            let mut list: Vec<(i32, Nbt)> = nbt
-                .iter()
-                .flat_map(|n| list(n.get("Entities")).iter())
-                .filter(|e| {
-                    let bolt = crate::mobs::mounts::trap::is_lightning_bolt(e);
-                    had_bolt |= bolt;
-                    !bolt
-                })
-                .map(|e| {
-                    self.next_entity += 1;
-                    (self.next_entity, e.clone())
-                })
-                .collect();
-            // Displays, interactions and markers as the game holds them once read.
-            for (_, e) in &mut list {
-                self.join_teams_of_compound(e);
-                if let Some(normal) = self.normalized_still_entity(e) {
-                    *e = normal;
-                }
-            }
+            let in_folder = list(nbt.as_ref().and_then(|n| n.get("Entities")));
+            // Their file cannot take those of the chunk: they stay in it.
+            let kept_on_disk = read.too_old_entities.contains(&p)
+                || read.unread.iter().any(|u| u.chunk == p && u.keeps_entities());
+            let in_chunk = if kept_on_disk { Vec::new() } else { self.take_entities_in_chunk(p, nbt.is_some()) };
+            let list = self.entities_read(in_chunk.iter().chain(not_among(&in_chunk, in_folder)));
+            let left_out = list.len() < in_chunk.len() + in_folder.len();
             let come_since = self.settle_unread_entities(p);
             self.entities.insert(p, list);
-            if had_bolt {
-                // Written by an older Rustcraft: the chunk is saved again without them.
+            if left_out {
+                // A lightning bolt, or an entity the chunk had too: saved again without them.
                 self.life.drop_chunks.insert(p);
             }
             self.adopt_entities_of(p);
@@ -1338,6 +1325,12 @@ impl Server {
         // After the entities: what an earlier read could not give is settled by then.
         self.too_old_entity_chunks.extend(&read.too_old_entities);
         self.note_unread(&read.unread);
+        for &p in &late {
+            if !self.too_old_entity_chunks.contains(&p) {
+                let in_chunk = self.take_entities_in_chunk(p, true);
+                self.adopt_entities_beside(p, in_chunk);
+            }
+        }
         self.send_again(&late);
     }
 

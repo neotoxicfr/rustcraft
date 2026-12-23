@@ -2274,32 +2274,11 @@ impl crate::server::Server {
             if !self.generator.as_mut().is_some_and(|g| g.populated.remove(&p)) {
                 self.spawn_original_mobs(p);
             }
-            if ents.is_empty() {
-                continue;
-            }
-            let list: Vec<(i32, Nbt)> = ents
-                .into_iter()
-                .map(|mut e| {
-                    self.join_teams_of_compound(&mut e);
-                    self.next_entity += 1;
-                    (self.next_entity, e)
-                })
-                .collect();
-            // Decorations of the new chunk (elytra frame of the End ships...): the chunk has
-            // already been adopted empty on request, they are registered here (otherwise the upcoming
-            // adoption will take them).
+            // Elytra frame of the End ships... (the upcoming adoption makes it, if there is one).
             if self.deco.adopted.contains(&p) {
-                for (id, e) in &list {
-                    self.deco_register(*id, e);
-                    self.structure_frame_sound(e);
-                }
+                ents.iter().for_each(|e| self.structure_frame_sound(e));
             }
-            self.entities.entry(p).or_default().extend(list);
-            // They exist nowhere on disk yet (they left the generator with the full chunk): the
-            // next save writes them, even if nothing else changes in that chunk.
-            self.life.drop_chunks.insert(p);
-            self.mobs.adopted.remove(&p);
-            self.adopt_mobs(&[p]);
+            self.adopt_entities_beside(p, ents);
         }
         let mut to_client = Vec::new();
         for (p, sky, block) in relit {

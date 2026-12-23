@@ -1,6 +1,7 @@
 //! What a chunk does when its 8 neighbours become loaded, once, like the game: the positions the
-//! generation marked are taken up (water and lava start to flow, plants without soil go), then its
-//! saved ticks join the queue, their delay counted from there. It happens between two ticks, frozen
+//! generation marked are taken up (water and lava start to flow, plants without soil go), the blocks
+//! the conversion of an old world marked take their shape (`upgrade_data`), then its saved ticks
+//! join the queue, their delay counted from there. It happens between two ticks, frozen
 //! game included, and whatever the simulation distance: only the ticks scheduled then wait for the
 //! chunk to be simulated. Until then the chunk is saved with its marks and its delays as they were.
 
@@ -37,6 +38,7 @@ impl Server {
         for &ch in &ready {
             self.bs.asleep.remove(&ch);
             marks += self.take_up_marked_positions(ch);
+            self.upgrade_marked_chunk(ch);
             let now = self.time;
             self.bs.block_ticks.wake(ch, now);
             self.bs.fluid_ticks.wake(ch, now);
