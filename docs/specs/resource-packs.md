@@ -373,7 +373,8 @@ of the twelve atlases, under every setting, are those of our tests, along with 3
 Our shaders read data of their own, packed; those of a pack expect the vertices, the blocks and the images of the game. A
 pack that replaces a program sends its **family** to a second way of drawing (`pack_shaders/pipelines.rs`, `draws.rs`):
 all the pipelines of the family, touched by the pack or not, so that they keep one order. Without such a pack
-nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none yet.
+nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the interface without its text, and the
+panorama.
 
 - **Failure**: a pipeline that cannot be translated, that the card refuses, or that reads under a name another kind of image
   than the one the game gives (the game draws something undefined) takes its two programs from the game, and so do all the
@@ -406,6 +407,20 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none
   reads zeros here. Without fog, the colour is 0 0 0 0 and the six distances are the largest number.
 - **Images**: without smaller levels, the level read stops at 0.25, which still tells an image seen smaller than it is from one
   seen larger.
+- **Interface** (`gui/game_faces.rs`): one face of four corners per shape, recorded instead of ours.
+  - Corners: from the bottom right one, then up, for a plain rectangle and the sky of the End; from the top left one, then down,
+    for a gradient or an image. Colours of 8 bits, rounded down when they are computed (vignette, overlays of the camera).
+  - Consecutive faces with the same pipeline, image and scissor make one draw. Our clipping becomes the scissor: position and
+    **size** each rounded down to whole pixels. A face wholly outside it is not drawn.
+  - The sprites are on the atlases `gui`, `map_decorations` and `banner_patterns`; every other image is one of its own, that
+    repeats past its edges unless its `.mcmeta` says `clamp`. A repeated background is thus a single face, whose coordinates go
+    past 1; only the background of a tab of the advancements has a face per tile.
+  - A sprite with borders or tiles: the corners, the first and last edges, then the middle, tiles column after column. A part of it is
+    the whole sprite behind a scissor.
+  - Items are images that the game has drawn itself: their first row is at the bottom, so their coordinates are turned over.
+  - Panorama: a cube of six faces, its veil being the first shape of the interface.
+  - Ours still: the text with what is in it (program `text`), the models in the screens, which the game
+    draws aside and then shows as an image, and the pie chart of the debug screen.
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
 
