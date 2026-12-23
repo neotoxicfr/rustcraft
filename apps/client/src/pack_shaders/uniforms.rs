@@ -45,6 +45,8 @@ pub(crate) struct FrameValues {
     pub rgss: bool,
     /// Directions of the two lights of what was drawn last.
     pub lights: [[f32; 3]; 2],
+    /// While the world is drawn: colour, then the distances of its fog in the order of the block.
+    pub fog: Option<[f32; 10]>,
 }
 
 impl FrameValues {
@@ -64,8 +66,11 @@ impl FrameValues {
                 ];
                 block(&[Uniform::Mat4(std::array::from_fn(|i| rows[i / 4][i % 4]))])
             }
-            // The world is drawn: no fog any more.
-            "Fog" => [[0.0; 4].as_slice(), &[f32::MAX; 6]].concat().iter().flat_map(|f| f.to_le_bytes()).collect(),
+            // Once the world is drawn: no fog any more.
+            "Fog" => {
+                let none = std::array::from_fn(|i| if i < 4 { 0.0 } else { f32::MAX });
+                self.fog.unwrap_or(none).iter().flat_map(|f| f.to_le_bytes()).collect()
+            }
             "Lighting" => block(&self.lights.map(Uniform::Vec3)),
             _ => return None,
         })
@@ -85,6 +90,12 @@ impl FrameValues {
             Uniform::Int(i32::from(self.rgss)),
         ])
     }
+}
+
+/// Hour of the world and fraction of its tick (`of_the_world`) as the programs of the packs read them: 0 on the screens
+/// out of a world, whatever world was left before.
+pub(crate) fn time_for_effects(of_the_world: (i64, f32), out_of_world: bool) -> (i64, f32) {
+    if out_of_world { (0, 0.0) } else { of_the_world }
 }
 
 /// Values of one draw. By default: nothing moved, nothing tinted.

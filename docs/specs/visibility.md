@@ -102,6 +102,9 @@ the order down, up, north, south, west, east.
   slightly different approximation. Every section is drawn under that option;
   `RUSTCRAFT_OPT_FOG_CULL_UNDER_IMPROVED_TRANSPARENCY=1` (off) lets the paths that are on cull
   there too, to be settled by screenshots.
+- Depth: the game writes that of the sections its fog hides, a section left out writes none. While
+  an effect of a resource pack reads the depth of the world (`resource-packs.md` § 6.1), every
+  section is drawn and the walk is not cut, under every switch.
 - Under a drawn sky the section stands as a fog-coloured patch in front of sky that is not
   fog-coloured, so two more paths stay off until a screenshot comparison settles them:
   `RUSTCRAFT_OPT_FOG_CULL_BELOW_SKY_RIM=1` leaves out the sections that stay under the slope where
