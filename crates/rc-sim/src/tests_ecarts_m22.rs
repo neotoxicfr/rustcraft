@@ -256,6 +256,14 @@ fn conditions_read_out_of_a_table() {
     let ctx = |attacker| Ctx { attacker, origin: Some(p.s.pos), ..Ctx::default() };
     assert!(p.s.p_condition(&bonus, &ctx(Some(Who::E(E::Player)))), "a chance of one at the third level");
     assert!(!p.s.p_condition(&bonus, &ctx(None)), "nobody strikes");
+
+    // The rain of the overworld does not fall in the Nether.
+    (p.s.life.weather.raining, p.s.life.weather.rain_level) = (true, 1.0);
+    for (dimension, want) in [("minecraft:overworld", true), ("minecraft:the_nether", false)] {
+        let src = p.s.server_source();
+        let rain = format!("execute in {dimension} if predicate {{type:\"minecraft:weather_check\",raining:true}}");
+        assert_eq!(p.s.perform(src, &rain).0, want, "{dimension}");
+    }
 }
 
 // ---------- Names written for an entity ----------
@@ -296,6 +304,13 @@ fn names_are_resolved_for_their_entity() {
     let lines: Vec<String> = crate::nbtio::list(Some(&held(&s[0], "minecraft:lore"))).iter().map(plain).collect();
     // The cow being killed is in no list any more.
     assert_eq!(lines, ["entity.minecraft.cow", "x"], "the creature that dies");
+
+    // The same function given to a command: `this` is whoever runs it.
+    run(&mut p, "item replace entity @e[type=minecraft:fox] weapon.mainhand with minecraft:stick");
+    let score = "{type:\"minecraft:set_name\",entity:\"this\",name:{score:{name:\"@s\",objective:\"kills\"}}}";
+    run(&mut p, &format!("execute as @e[type=minecraft:fox] run item modify entity @s weapon.mainhand {score}"));
+    let stick = p.s.mob_ref(fox).expect("fox").equipment[0].clone().expect("stick");
+    assert_eq!(plain(&held(&stick, "minecraft:custom_name")), "4", "`item modify`");
 }
 
 // ---------- What a predicate reads of an entity ----------
