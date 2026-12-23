@@ -147,6 +147,8 @@ fn chunks_compressed_with_lz4_are_read() {
     let data = rc_testdata::version_data().expect("26.3 version data missing");
     let mut dim = crate::world::Dimension::new(&dir, crate::dims::OVERWORLD, crate::dimension_height(&data, crate::dims::OVERWORLD));
     dim.dir = dir.clone();
+    // Its position, left out, is written in.
+    let want = compound(&[("v", Nbt::Int(7)), ("xPos", Nbt::Int(0)), ("zPos", Nbt::Int(0))]);
     assert_eq!(dim.load_raw("region", &[(0, 0)]), [((0, 0), Some(want))]);
 }
 
@@ -421,8 +423,8 @@ fn a_failed_chunk_write_tells_the_host() {
 
 /// A chunk whose stream is damaged: the host is told for each folder, and the entities that could
 /// not be read are not written over by the next save, even when something of this session lies there.
-/// What the game takes as absent (unknown compression, length beyond the sectors) is not reported,
-/// but its entities are kept all the same.
+/// An unknown compression, which the game takes as absent, is not reported, but its entities are kept
+/// all the same: they may be sound.
 #[test]
 fn an_unreadable_chunk_tells_the_host() {
     let (mut p, dir) = crate::tests_g3f13::open("m24-read-failure");
@@ -442,6 +444,31 @@ fn an_unreadable_chunk_tells_the_host() {
     }
     p.s.save(true);
     assert!(std::fs::read(far_region(&dir, "entities")).expect("entities") == before, "entity file written over");
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// An entity chunk cut short or whose external stream is gone holds nothing any more: it is saved anew
+/// with what lies there. All that came to live there was lost each time the world was opened.
+#[test]
+fn an_entity_chunk_with_nothing_left_is_saved_again() {
+    let (mut p, dir) = crate::tests_g3f13::open("m24-entities-anew");
+    let lost = [(FAR, 2, &b"cut"[..], Some(9000)), ((FAR.0 + 1, FAR.1), 0x82, &b""[..], None)];
+    let chunks = lost.map(|((x, z), kind, stream, length)| (local_index(x, z), kind, stream, length));
+    raw_region(&far_region(&dir, "entities"), &chunks);
+    let places = lost.map(|(at, ..)| at);
+    let why = p.s.dim.read_raw("entities", &places).into_iter().map(|(_, read)| read.err());
+    assert_eq!(why.collect::<Vec<_>>(), [Some(Unreadable::Truncated), Some(Unreadable::NoExternal)]);
+    p.s.load_now(&places);
+    assert_eq!(failures(&mut p), [], "only logged");
+    for (x, z) in places {
+        p.s.spawn_item([f64::from(x * 16) + 0.5, 64.0, f64::from(z * 16) + 0.5], [0.0; 3], stone(), 0);
+    }
+    p.s.save(true);
+    for (at, nbt) in p.s.dim.load_raw("entities", &places) {
+        let nbt = nbt.unwrap_or_else(|| panic!("entities of {at:?} not saved"));
+        let items = nbtio::list(nbt.get("Entities")).iter().map(|e| e.get("Item").and_then(|i| i.get("id")));
+        assert_eq!(items.collect::<Vec<_>>(), [Some(&text("minecraft:stone"))], "{at:?}");
+    }
     crate::tests_g3f13::finish(p, dir);
 }
 
@@ -501,17 +528,20 @@ fn a_damaged_chunk_is_generated_again() {
 
 /// A chunk saved by hand with a stone section: the generation keeps it whole unless `damage` spoils it.
 fn saved_chunk(at: (i32, i32), damage: impl FnOnce(&mut Vec<(String, Nbt)>)) -> Vec<u8> {
+    nbtio::zlib(&nbtio::encode_root(&chunk_root(at, damage)))
+}
+
+fn chunk_root(at: (i32, i32), damage: impl FnOnce(&mut Vec<(String, Nbt)>)) -> Nbt {
     let stone = compound(&[("palette", Nbt::List(vec![text("minecraft:stone")]))]);
     let Nbt::Compound(mut section) = compound(&[("Y", Nbt::Byte(0)), ("block_states", stone)]) else { unreachable!() };
     damage(&mut section);
-    let root = compound(&[
+    compound(&[
         ("DataVersion", Nbt::Int(DATA_VERSION)),
         ("xPos", Nbt::Int(at.0)),
         ("zPos", Nbt::Int(at.1)),
         ("Status", text("minecraft:full")),
         ("sections", Nbt::List(vec![Nbt::Compound(section)])),
-    ]);
-    nbtio::zlib(&nbtio::encode_root(&root))
+    ])
 }
 
 /// Damaged chunks the generation meets first, next to the chunk the server asks for and farther than
@@ -600,6 +630,34 @@ fn odd_sections_the_game_reads_are_kept() {
     let at = [FAR.0 * 16 + 3, 5, 5];
     let stone = p.s.states.state_of(&p.s.data, &text("minecraft:stone")).expect("stone");
     assert_eq!(p.s.state_at(at), Some(stone), "new terrain made over the saved one");
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// A position left out, or that is not a number, is 0: where that is the right place, the chunk is read
+/// without a word, by the generation as by the server. New terrain was made and saved over it.
+#[test]
+fn a_position_left_out_where_it_is_zero_is_not_damage() {
+    let (mut p, dir) = crate::tests_g3f13::open("m24-no-position");
+    let (no_x, no_z, text_z) = ((0, 320), FAR, (FAR.0 + 12, FAR.1));
+    let stream = |at, field: &str, instead: Option<Nbt>| {
+        let Nbt::Compound(mut fields) = chunk_root(at, |_| ()) else { unreachable!() };
+        fields.retain(|(key, _)| key != field);
+        fields.extend(instead.map(|v| (field.to_owned(), v)));
+        nbtio::zlib(&nbtio::encode_root(&Nbt::Compound(fields)))
+    };
+    let slot = |(x, z): (i32, i32)| local_index(x, z);
+    let [a, b, c] = [stream(no_x, "xPos", None), stream(no_z, "zPos", None), stream(text_z, "zPos", Some(text("0")))];
+    let south = far_region(&dir, "region").with_file_name("r.0.10.mca");
+    raw_region(&south, &[(slot(no_x), 2, &a, None)]);
+    raw_region(&far_region(&dir, "region"), &[(slot(no_z), 2, &b, None), (slot(text_z), 2, &c, None)]);
+    let all = [no_x, no_z, text_z];
+    p.s.load_now(&all.map(|(x, z)| (x - 1, z)));
+    p.s.load_now(&all);
+    assert_eq!(failures(&mut p), []);
+    let stone = p.s.states.state_of(&p.s.data, &text("minecraft:stone")).expect("stone");
+    for (x, z) in all {
+        assert_eq!(p.s.state_at([x * 16 + 3, 5, z * 16 + 5]), Some(stone), "new terrain made over ({x}, {z})");
+    }
     crate::tests_g3f13::finish(p, dir);
 }
 

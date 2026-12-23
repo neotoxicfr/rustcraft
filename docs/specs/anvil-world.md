@@ -455,8 +455,9 @@ failure replacing the one shown. Its details go to
   chunk (then only its input/output errors and damage), once for both readers.
 - Only logged, the chunk being taken as absent: header cut, length beyond the sectors, unknown
   compression, external stream missing. The `.dat` files are only logged too.
-- An entity chunk that could not be read is never written over. Rust singleplayer: nor is one only
-  logged as above, which the game writes anew as soon as an entity lies there.
+- An entity chunk that could not be read is never written over, except one cut short or whose external
+  stream is missing: nothing can be got from it any more, it is written anew as soon as an entity lies
+  there. Rust singleplayer: one of unknown compression is kept (the game writes it anew too).
 - Points of interest that could not be read are found again from the blocks and saved, like the game:
   only the claims of the villagers are lost.
 - Rust singleplayer: a block chunk that may be sound is never written over either (the game makes new
@@ -476,7 +477,8 @@ failure replacing the one shown. Its details go to
 
 ### 8.5 "Optimize World"
 `level.dat` is first read, converted and written back (the game would fall back on `level.dat_old`,
-we do not: the "Edit" screen does not open on a damaged file), its former version kept as `level.dat_old`: version fields and `LastPlayed` of now, no brand added. A damaged file, or a
+we do not: the "Edit" screen does not open on a damaged file), its former version kept as
+`level.dat_old`: version fields and `LastPlayed` of now, no brand added. A damaged file, or a
 version the conversion does not cover: nothing is written, back to the title screen. The dimensions
 worked on are those of the world, data packs included. The chunks counted are those with a sound
 header: known compression, length from 1 to the reserved sectors + 1, or external stream present.

@@ -15,6 +15,7 @@ use hashbrown::{HashMap, HashSet};
 use rc_proto::nbt::Nbt;
 
 use crate::loader::{Read, Unread};
+use crate::region::Unreadable;
 use crate::server::Server;
 use crate::states::States;
 use crate::world::{Dimension, Load, LoadPlan};
@@ -328,11 +329,14 @@ impl Server {
     }
 
     /// Chunks just read that a folder holds and could not give: the host is told of those the game
-    /// tells, and what the entity file holds is not to be written over.
+    /// tells, and what the entity file holds is not to be written over, unless nothing can be got
+    /// from it any more (stream cut short or gone): the game then writes the chunk anew.
     pub(crate) fn note_unread(&mut self, unread: &[Unread]) {
         for u in unread {
             if u.folder == "entities" {
-                self.too_old_entity_chunks.insert(u.chunk);
+                if !matches!(u.why, Unreadable::Truncated | Unreadable::NoExternal) {
+                    self.too_old_entity_chunks.insert(u.chunk);
+                }
                 if u.why.may_pass() {
                     self.unread.disk_failed("entities", u.chunk, self.tick);
                 }

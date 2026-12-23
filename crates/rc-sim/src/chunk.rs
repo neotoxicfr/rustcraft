@@ -973,14 +973,17 @@ pub fn parse(root: Nbt, data: &VersionData, states: &States, h: Height) -> Resul
 /// (a position left out is 0): a region file renamed or copied by hand moves its terrain, the game
 /// uses each chunk in the place it is stored at. Its block entities follow; its scheduled ticks,
 /// which name blocks of the other place, are left out when they are read. The position it had, if
-/// it is moved.
+/// it is moved: one left out where it is 0 is only written in, or the readers would refuse the chunk.
 pub(crate) fn settle_at(root: &mut Nbt, (x, z): (i32, i32)) -> Option<(i32, i32)> {
-    let stored = (int(root, "xPos").unwrap_or(0) as i32, int(root, "zPos").unwrap_or(0) as i32);
+    let (x_pos, z_pos) = (int(root, "xPos"), int(root, "zPos"));
+    let stored = (x_pos.unwrap_or(0) as i32, z_pos.unwrap_or(0) as i32);
+    if stored != (x, z) || x_pos.is_none() || z_pos.is_none() {
+        crate::nbtio::set(root, "xPos", Nbt::Int(x));
+        crate::nbtio::set(root, "zPos", Nbt::Int(z));
+    }
     if stored == (x, z) {
         return None;
     }
-    crate::nbtio::set(root, "xPos", Nbt::Int(x));
-    crate::nbtio::set(root, "zPos", Nbt::Int(z));
     if let Some(Nbt::List(entities)) = crate::nbtio::get_mut(root, "block_entities") {
         for e in entities {
             for (axis, chunk) in [("x", x), ("z", z)] {
