@@ -739,7 +739,7 @@ impl App {
         let cam_kind = self.exact.camera.and_then(|id| self.entities.map.get(&id)).map(|e| e.kind.as_str());
         let (packs, detached) = (r.pack_effects.as_ref(), self.camera.view.detached());
         self.misc.effects(self.exact.camera, cam_kind, detached, packs, &mut r.post_effects);
-        r.post_time = (self.env.env.clocks.game_time, partial);
+        r.post_time = (self.env.env.clocks.game_time, self.exact.rate.world_partial(partial));
         r.post_blur = self.options.i("menuBackgroundBlurriness");
         let win_size = r.size();
         // Filled again below by the block entities drawn this frame.
