@@ -374,6 +374,46 @@ region 0 -60 0 0 -60 0
     assert_eq!(reals(&item, 3..6), spot(&mut game, [4, -60, 4]), "one long for the sound");
 }
 
+/// With `block_drops` off, the spot where a block would drop is drawn all the same.
+#[test]
+fn a_drop_refused_by_the_rule_is_drawn() {
+    let record = flat("no-drop").record(
+        "
+setblock 4 -60 4 minecraft:stone
+setblock 6 -60 4 minecraft:stone
+gamerule minecraft:block_drops false
+setblock 4 -60 4 minecraft:air destroy
+gamerule minecraft:block_drops true
+setblock 6 -60 4 minecraft:air destroy
+region 0 -60 0 0 -60 0
+",
+    );
+    let mut game = JRand::new(1);
+    spot(&mut game, [4, -60, 4]);
+    let items: Vec<_> = entities(&record, "minecraft:item").map(|e| reals(&e.1, 3..6)).collect();
+    assert_eq!(items, [spot(&mut game, [6, -60, 4])]);
+
+    // Those of an explosion too: the next block drops at the same spot, whatever the rule was.
+    let after_a_blast = |rule: bool| {
+        let record = flat("no-blast-drop").record(&format!(
+            "
+gamerule minecraft:block_drops {rule}
+summon minecraft:tnt 4.5 -60 4.5 {{fuse:1}}
+settle 3
+gamerule minecraft:block_drops true
+kill @e[type=item]
+setblock 12 -60 12 minecraft:stone
+setblock 12 -60 12 minecraft:air destroy
+region 0 -60 0 0 -60 0
+"
+        ));
+        let items: Vec<_> = entities(&record, "minecraft:item").map(|e| reals(&e.1, 3..6)).collect();
+        assert_eq!(items.len(), 1);
+        items
+    };
+    assert_eq!(after_a_blast(false), after_a_blast(true));
+}
+
 /// A mistake in a scene is told with its line, not passed over.
 #[test]
 fn a_mistake_fails_the_scene() {

@@ -48,7 +48,6 @@ pub(crate) type BlastCells = ([f64; 3], Vec<[i32; 3]>);
 struct DestroyLookups {
     tnt: u16,
     air: u32,
-    block_drops: bool,
 }
 
 /// Who stands behind the blocks an explosion destroys.
@@ -505,7 +504,6 @@ impl Server {
         let lookups = paths.lookups_once.then(|| DestroyLookups {
             tnt: self.table().block_id("tnt"),
             air: self.default_state("minecraft:air"),
-            block_drops: self.rule("minecraft:block_drops", true),
         });
         let mut loot = BlastLoot::new(paths.open_stacks);
         // Block names read through a shared handle: no name copied per blown block.
@@ -531,14 +529,12 @@ impl Server {
             if hive {
                 self.hive_blown(p, hive_release);
             }
-            let block_drops = lookups.as_ref().map_or_else(|| self.rule("minecraft:block_drops", true), |l| l.block_drops);
             // The after-break effects come before the loot, like the game (same random sequence).
             self.blown_block_after_break(&data, p, s, authors.damage == Some(Ent::Player));
-            if block_drops {
-                let how = BlockRemoval::Blown { radius: decay_radius, source: authors.source };
-                for d in self.draw_block_loot(p, s, how) {
-                    loot.add(p, d);
-                }
+            // Drawn whatever the `block_drops` rule says: `pop_resource` reads it.
+            let how = BlockRemoval::Blown { radius: decay_radius, source: authors.source };
+            for d in self.draw_block_loot(p, s, how) {
+                loot.add(p, d);
             }
             // Contents thrown by the removal itself (`container_broken` in `set_block`).
             self.set_block(p, air, crate::blocks::flag::ALL);

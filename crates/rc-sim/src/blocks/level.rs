@@ -722,7 +722,8 @@ impl Server {
         self.infested_broken(p, &block, tool);
     }
 
-    /// Items drawn from the loot table of the block (tool present but possibly empty).
+    /// Items drawn from the loot table of the block (tool present but possibly empty), whatever the
+    /// `block_drops` rule says: `pop_resource` reads it.
     pub(crate) fn block_drops(
         &mut self,
         p: P,
@@ -730,9 +731,6 @@ impl Server {
         tool: Option<&crate::player::Stack>,
         breaker: Breaker<'_>,
     ) -> Vec<crate::player::Stack> {
-        if !self.rule("minecraft:block_drops", true) {
-            return Vec::new();
-        }
         self.draw_block_loot(p, state, BlockRemoval::Mined { tool, breaker })
     }
 

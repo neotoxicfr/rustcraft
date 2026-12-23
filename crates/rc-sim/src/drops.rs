@@ -712,17 +712,17 @@ impl Server {
         self.spawn_item(pos, [vx, 0.2, vz], stack, delay);
     }
 
-    /// Loot placed at the center of a block, if the `block_drops` rule allows it.
+    /// Loot placed at the center of a block, if the `block_drops` rule allows it. Its spot is drawn
+    /// first, as by the game: the rule changes nothing to the draws which follow.
     pub(crate) fn pop_resource(&mut self, p: [i32; 3], stack: Stack) {
-        if !self.rule("minecraft:block_drops", true) {
-            return;
-        }
         let r = &mut self.life.rng;
         let mut off = || r.next_double() * 0.5 - 0.25;
         let x = f64::from(p[0]) + 0.5 + off();
         let y = f64::from(p[1]) + 0.5 + off() - ITEM_SIZE / 2.0;
         let z = f64::from(p[2]) + 0.5 + off();
-        self.spawn_item_random([x, y, z], stack, 10);
+        if self.rule("minecraft:block_drops", true) {
+            self.spawn_item_random([x, y, z], stack, 10);
+        }
     }
 
     /// Contents of a scattered container.
