@@ -17779,3 +17779,36 @@ A cost, not a gain; nothing below has been timed yet.
   after the water from one met before; no shortcut for the short moves. Same bench.
 - Client: the way of a cart is kept in its entity (one pointer per entity); the offsets of a frame are
   worked out only in such a world, by one pass over the entities.
+
+## AM-3 (fidelity): chunks of older versions (to be measured on the quiet bench)
+
+A cost, not a gain; nothing below has been timed yet.
+
+- Looking for old chunks (`crates/rc-sim/src/old_chunks.rs`): before the terrain of a batch, the saved
+  chunks at 9 or less of it are read once per session and searched for three names in their bytes,
+  without parsing those of this version. A fresh world has no file to read. To be measured: a flight
+  over the border of a large 26.3 world, first pass.
+- Next to old chunks: their edges are read once (about 7 KiB each, 4,096 kept); a new chunk within 7
+  computes its relief again per quart and its density per cell corner, with a generator compiled at
+  the first need. Beyond 4,096 they are all forgotten and read again as they count. To be measured:
+  chunks per second along the border of a 26.2 world, along one long enough to go over 4,096, and far
+  from it.
+- Recorded structures (`crates/rc-worldgen/src/structure_read.rs`): the same search now runs in every
+  dimension, and the saved chunks that hold a structure start or where the seed may place one are
+  parsed, the form of their sections checked (a damaged chunk is made again with the structures of the
+  seed), and their pieces read. In the Nether the seed may place one in about a quarter of the chunks. In
+  exchange, those starts are not drawn again. Each reference walk looks 289 positions up in a table
+  once a chunk on the disk is known. To be measured: a flight over the border of a large Nether.
+- Block changes in the terrain of an older version are sent to the generation thread from 8 chunks of
+  the unexplored part instead of 2: up to 289 lookups per changed chunk and tick, there only.
+- Light on reading (`crates/rc-sim/src/relight_on_load.rs`): nothing for chunks saved with their light.
+  A chunk without it is lit up to 9 times as its neighbours come, by squares of 8 on the pool. To be
+  measured: opening a world just converted, at 32 chunks.
+  Next to a chunk that has its light (`crates/rc-light/src/entering.rs`), it is lit alone, on the
+  server's thread. To be measured: a flight along the border between the part of a world saved lit and
+  the part never opened since its conversion.
+  Each relight looks whether a chunk it reaches has a neighbour absent or without light (up to 9 lookups
+  per chunk reached), and only there keeps the light from before. To be measured: many changes per tick.
+- Memory: the starts recorded by the chunks found on the disk are kept for the session, one entry per
+  chunk met within 9 of new terrain (an empty list for most). To be measured: resident memory after a
+  long flight along the border of an old world.

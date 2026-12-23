@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rc_proto::nbt::Nbt;
 
 use crate::decor::Ctx;
-use crate::decor_blocks::{Dir, State};
+use crate::decor_blocks::{Blocks, Dir, State};
 use crate::decor_pred::{Blockset, IntP, Rule};
 use crate::decor_region::{BeData, Hm, Region};
 use crate::decor_rng::DecoRng;
@@ -40,7 +40,11 @@ impl VPlace {
 
     /// Placement of a name; an unknown name means on the land surface.
     fn from_name(name: &str) -> VPlace {
-        VPlace::NAMES.iter().find(|(_, n)| *n == name).map_or(VPlace::Land, |(p, _)| *p)
+        VPlace::known(name).unwrap_or(VPlace::Land)
+    }
+
+    pub(crate) fn known(name: &str) -> Option<VPlace> {
+        VPlace::NAMES.iter().find(|(_, n)| *n == name).map(|(p, _)| *p)
     }
 
     pub fn name(self) -> &'static str {
@@ -131,7 +135,7 @@ pub struct TemplPiece {
 }
 
 impl TemplPiece {
-    fn settings(&self) -> Settings {
+    pub(crate) fn settings(&self) -> Settings {
         Settings { mirror: self.mirror, rot: self.rot, pivot: self.pivot }
     }
 
@@ -154,8 +158,7 @@ fn piece(id: &'static str, t: &Template, tp: TemplPiece) -> Piece {
     Piece::Coded { id, bbox, data: Arc::new(CodedPiece::Template(Arc::new(tp))) }
 }
 
-fn ignore(g: &GenStart, air: bool) -> Proc {
-    let b = g.b;
+pub(crate) fn ignore(b: &Blocks, air: bool) -> Proc {
     let mut v: Vec<u16> = b.block_id("minecraft:structure_block").into_iter().collect();
     if air {
         v.extend(b.block_id("minecraft:air"));
@@ -163,8 +166,8 @@ fn ignore(g: &GenStart, air: bool) -> Proc {
     Proc::Ignore(v)
 }
 
-fn st(g: &GenStart, n: &str) -> State {
-    g.b.block_id(n).map(|i| g.b.default_state(i)).unwrap_or(0)
+fn st(b: &Blocks, n: &str) -> State {
+    b.block_id(n).map(|i| b.default_state(i)).unwrap_or(0)
 }
 
 /// Occupied height (first free − 1) without decoration.
@@ -230,51 +233,50 @@ pub fn ruined_portal(g: &mut GenStart, setups: &[PortalSetup]) -> Option<([i32; 
             .deco
             .as_ref()
             .is_some_and(|d| !d.warm_enough_to_rain(g.biome_at(origin[0], origin[1], origin[2]), origin, g.t.gc.sea));
-    let b = g.b;
-    let mut rules = vec![PRule::simple(Rule::RandomBlock(b.block_id("gold_block")?, 0.3), st(g, "air"), BeMod::Pass)];
+    let kind = TKind::Portal {
+        placement: setup.placement,
+        cold,
+        overgrown: setup.overgrown,
+        vines: setup.vines,
+        air_pocket,
+        mossiness: setup.mossiness,
+        blackstone: setup.blackstone,
+    };
+    let procs = Arc::new(portal_procs(g.b, &kind)?);
+    let tp = TemplPiece { location: loc, pos: Mutex::new(origin), mirror, rot, pivot, procs, kind };
+    Some((origin, vec![piece("ruined_portal", &t, tp)]))
+}
+
+/// Processors of a ruined portal piece.
+pub(crate) fn portal_procs(b: &Blocks, portal: &TKind) -> Option<Vec<Proc>> {
+    let &TKind::Portal { placement, cold, air_pocket, mossiness, blackstone, .. } = portal else { return None };
+    let mut rules = vec![PRule::simple(Rule::RandomBlock(b.block_id("gold_block")?, 0.3), st(b, "air"), BeMod::Pass)];
     let lava = b.block_id("lava")?;
-    rules.push(match (setup.placement, cold) {
-        (VPlace::OceanFloor, _) => PRule::simple(Rule::Block(lava), st(g, "magma_block"), BeMod::Pass),
-        (_, true) => PRule::simple(Rule::Block(lava), st(g, "netherrack"), BeMod::Pass),
-        _ => PRule::simple(Rule::RandomBlock(lava, 0.2), st(g, "magma_block"), BeMod::Pass),
+    rules.push(match (placement, cold) {
+        (VPlace::OceanFloor, _) => PRule::simple(Rule::Block(lava), st(b, "magma_block"), BeMod::Pass),
+        (_, true) => PRule::simple(Rule::Block(lava), st(b, "netherrack"), BeMod::Pass),
+        _ => PRule::simple(Rule::RandomBlock(lava, 0.2), st(b, "magma_block"), BeMod::Pass),
     });
     if !cold {
         rules.push(PRule::simple(
             Rule::RandomBlock(b.block_id("netherrack")?, 0.07),
-            st(g, "magma_block"),
+            st(b, "magma_block"),
             BeMod::Pass,
         ));
     }
     let protected = Json::Str("#minecraft:features_cannot_replace".into());
     let protected = Blockset::parse(&protected, b).unwrap_or_default();
     let mut procs = vec![
-        ignore(g, !air_pocket),
+        ignore(b, !air_pocket),
         Proc::Rules(rules),
-        Proc::Age { mossiness: setup.mossiness },
+        Proc::Age { mossiness },
         Proc::Protected(protected),
         Proc::LavaSubmerged,
     ];
-    if setup.blackstone {
+    if blackstone {
         procs.push(Proc::Blackstone);
     }
-    let tp = TemplPiece {
-        location: loc,
-        pos: Mutex::new(origin),
-        mirror,
-        rot,
-        pivot,
-        procs: Arc::new(procs),
-        kind: TKind::Portal {
-            placement: setup.placement,
-            cold,
-            overgrown: setup.overgrown,
-            vines: setup.vines,
-            air_pocket,
-            mossiness: setup.mossiness,
-            blackstone: setup.blackstone,
-        },
-    };
-    Some((origin, vec![piece("ruined_portal", &t, tp)]))
+    Some(procs)
 }
 
 fn portal_y(g: &mut GenStart, p: VPlace, air_pocket: bool, surface: i32, span: i32, bb: &BBox) -> i32 {
@@ -352,7 +354,7 @@ pub fn nether_fossil(g: &mut GenStart, height: &crate::decor_pred::HeightP) -> O
         mirror: Mirror::None,
         rot,
         pivot: [0, 0, 0],
-        procs: Arc::new(vec![ignore(g, true)]),
+        procs: Arc::new(vec![ignore(g.b, true)]),
         kind: TKind::NetherFossil,
     };
     Some((pos, vec![piece("nether_fossil", &t, tp)]))
@@ -456,7 +458,7 @@ pub fn shipwreck(g: &mut GenStart, beached: bool) -> Option<([i32; 3], Vec<Piece
         mirror: Mirror::None,
         rot,
         pivot: [4, 0, 15],
-        procs: Arc::new(vec![ignore(g, true)]),
+        procs: Arc::new(vec![ignore(g.b, true)]),
         kind: TKind::Shipwreck { beached, adjusted: Mutex::new(adjusted) },
     };
     Some((start, vec![piece("shipwreck", &t, tp)]))
@@ -474,18 +476,7 @@ fn ruin_piece(
     loc: String,
 ) -> Option<Piece> {
     let t = g.sg.templates.get(&loc, g.b)?;
-    let b = g.b;
-    let (from, to, table) = if warm {
-        ("sand", "suspicious_sand", "minecraft:archaeology/ocean_ruin_warm")
-    } else {
-        ("gravel", "suspicious_gravel", "minecraft:archaeology/ocean_ruin_cold")
-    };
-    let rule = PRule::simple(Rule::Block(b.block_id(from)?), st(g, to), BeMod::Loot(table.into()));
-    let procs = vec![
-        Proc::Rot { integrity, rottable: None },
-        ignore(g, true),
-        Proc::Capped { delegate: Box::new(Proc::Rules(vec![rule])), limit: IntP::Const(5) },
-    ];
+    let procs = ruin_procs(g.b, warm, integrity)?;
     let tp = TemplPiece {
         location: loc,
         pos: Mutex::new(pos),
@@ -496,6 +487,21 @@ fn ruin_piece(
         kind: TKind::OceanRuin { large, warm, integrity },
     };
     Some(piece("ocean_ruin", &t, tp))
+}
+
+/// Processors of an ocean ruin piece.
+pub(crate) fn ruin_procs(b: &Blocks, warm: bool, integrity: f32) -> Option<Vec<Proc>> {
+    let (from, to, table) = if warm {
+        ("sand", "suspicious_sand", "minecraft:archaeology/ocean_ruin_warm")
+    } else {
+        ("gravel", "suspicious_gravel", "minecraft:archaeology/ocean_ruin_cold")
+    };
+    let rule = PRule::simple(Rule::Block(b.block_id(from)?), st(b, to), BeMod::Loot(table.into()));
+    Some(vec![
+        Proc::Rot { integrity, rottable: None },
+        ignore(b, true),
+        Proc::Capped { delegate: Box::new(Proc::Rules(vec![rule])), limit: IntP::Const(5) },
+    ])
 }
 
 fn add_ruin(g: &mut GenStart, out: &mut Vec<Piece>, pos: [i32; 3], rot: Rot, warm: bool, large: bool, integrity: f32) {

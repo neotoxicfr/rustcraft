@@ -4,6 +4,7 @@
 
 pub mod aquifer;
 pub mod biome;
+pub mod blend;
 pub mod carver;
 pub mod chunkgen;
 pub mod data;
@@ -54,6 +55,7 @@ pub mod structure_nbt;
 pub mod structure_piece;
 pub mod structure_place;
 pub mod structure_procs;
+mod structure_read;
 pub mod structure_scattered;
 pub mod structure_stronghold;
 pub mod structure_templ;

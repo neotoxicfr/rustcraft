@@ -438,11 +438,11 @@ fn regeneration_below_zero_matches_old() {
     for &(x, z) in &TARGETS {
         dg.conversion = ConversionOpts::OLD;
         let mut old = dg.terrain(x, z, &cache, None);
-        old.retro = Some(Retro { missing_bedrock: vec![0x00ff_00ff_00ff_00ff, 0, 0, u64::MAX] });
-        let reference = dg.retro_terrain(&old).expect("regeneration");
+        old.retro = Some(Retro { missing_bedrock: vec![0x00ff_00ff_00ff_00ff, 0, 0, u64::MAX], ..Retro::default() });
+        let reference = dg.retro_terrain(&old, None).expect("regeneration");
         for (name, o) in conversion_variants() {
             dg.conversion = o;
-            let got = dg.retro_terrain(&old).expect("regeneration");
+            let got = dg.retro_terrain(&old, None).expect("regeneration");
             if let Some(d) = chunk_difference(&reference, &got) {
                 panic!("({x}, {z}) [{name}]: {d}");
             }

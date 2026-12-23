@@ -174,13 +174,24 @@ fn parse_proc(j: &Json, b: &Blocks) -> Option<Proc> {
 /// known kind with what it needs.
 pub(crate) fn processor_list(j: &Json, d: &DecorData, b: &Blocks) -> Result<Json, Error> {
     let bad = || Error::Format("processor list".to_owned());
-    let list = match j {
-        Json::Str(id) if d.raw("processor_list", &crate::data::full_id(id)).is_some() => return Ok(j.clone()),
-        Json::Str(id) => return Err(Error::Missing(format!("processor list {id}"))),
-        Json::Arr(a) => a.as_slice(),
-        o => o.get("processors").and_then(Json::as_array).ok_or_else(bad)?,
-    };
-    if list.iter().all(|p| parse_proc(p, b).is_some()) { Ok(j.clone()) } else { Err(bad()) }
+    match j {
+        Json::Str(id) if d.raw("processor_list", &crate::data::full_id(id)).is_some() => Ok(j.clone()),
+        Json::Str(id) => Err(Error::Missing(format!("processor list {id}"))),
+        _ if reads_inline(j, b) => Ok(j.clone()),
+        _ => Err(bad()),
+    }
+}
+
+/// The processors written in place: a bare list or a `{processors}` object.
+fn inline_processors(j: &Json) -> Option<&[Json]> {
+    match j {
+        Json::Arr(a) => Some(a),
+        o => o.get("processors").and_then(Json::as_array),
+    }
+}
+
+fn reads_inline(j: &Json, b: &Blocks) -> bool {
+    inline_processors(j).is_some_and(|list| list.iter().all(|p| parse_proc(p, b).is_some()))
 }
 
 /// Processor lists (`worldgen/processor_list`), analysed on demand.
@@ -234,14 +245,18 @@ impl ProcLists {
         ProcLists { raw, cache: Mutex::new(HashMap::new()) }
     }
 
+    /// [`processor_list`] among these lists.
+    pub(crate) fn reads(&self, j: &Json, b: &Blocks) -> bool {
+        match j {
+            Json::Str(id) => crate::data::with_full_id(id, |k| self.raw.contains_key(k)),
+            _ => reads_inline(j, b),
+        }
+    }
+
     /// List designated by an identifier, a `{processors}` object or a bare list.
     pub fn get(&self, j: &Json, b: &Blocks) -> Arc<Vec<Proc>> {
         let parse = |j: &Json| -> Vec<Proc> {
-            let list = match j {
-                Json::Arr(a) => a.as_slice(),
-                o => o.get("processors").and_then(Json::as_array).unwrap_or(&[]),
-            };
-            list.iter().filter_map(|p| parse_proc(p, b)).collect()
+            inline_processors(j).unwrap_or(&[]).iter().filter_map(|p| parse_proc(p, b)).collect()
         };
         match j {
             Json::Str(id) if crate::opt::pools_table() => {

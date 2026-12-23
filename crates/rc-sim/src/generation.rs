@@ -24,8 +24,9 @@ use rc_world::LightLayer;
 
 /// Redone light of a full chunk: (position, sky, blocks).
 type Relit = ((i32, i32), Vec<LightLayer>, Vec<LightLayer>);
-use rc_worldgen::chunkgen::{DimGen, FlatSpec, GenSpec, SourceSpec, TerrainReferences, WorldData};
-use rc_worldgen::decor_region::DecoChunk;
+use rc_worldgen::chunkgen::{DimGen, FlatSpec, GenSpec, OldSurroundings, SourceSpec, TerrainReferences, WorldData};
+use rc_worldgen::decor_region::{DecoChunk, OldStep};
+use rc_worldgen::structure::DrawnStarts;
 use rc_worldgen::terrain::BiomeCache;
 
 use crate::chunk::{Chunk, Height};
@@ -51,6 +52,11 @@ pub(crate) use mushroom_light::MushroomLightCounts;
 #[path = "generation_returned_chunks.rs"]
 mod returned_chunks;
 use returned_chunks::ReturnedChunks;
+
+#[path = "old_chunks.rs"]
+mod old_chunks;
+use old_chunks::OldChunks;
+pub(crate) use old_chunks::write_old_heights;
 
 #[path = "generation_requests.rs"]
 mod requests;
@@ -317,6 +323,11 @@ pub(crate) enum Out {
     /// Saved chunk that could not be read, and why, for the host. Sent at each reading: the server
     /// may never read it itself (made again, or farther than it loads).
     FailedRead((i32, i32), String),
+    /// The full chunk that follows was finished by an older version, only its part below 0 is new:
+    /// it had its first animals then.
+    Populated((i32, i32)),
+    /// Heights read on the edges of old chunks, for those the server holds (`write_old_heights`).
+    OldHeights(Vec<old_chunks::OldHeights>),
     /// End of the numbered batch: all its outputs precede this message.
     Batch(u64),
 }
@@ -358,6 +369,8 @@ pub(crate) struct Gen {
     thread_generator: ThreadGenerator,
     /// Block changes for the thread's copies of the full chunks.
     pub(crate) block_changes: ChangesForGenerator,
+    /// Chunks received that get no first animals (`Out::Populated`).
+    populated: HashSet<(i32, i32)>,
 }
 
 /// What the thread needs to generate a dimension.
@@ -509,6 +522,7 @@ impl Gen {
             pending: HashSet::new(),
             requests,
             paths,
+            populated: HashSet::new(),
             requesting_awaited: false,
             given_up: HashSet::new(),
             thread: Some(thread),
@@ -566,9 +580,14 @@ impl Gen {
         Some(wait)
     }
 
-    /// Sends the pending block changes of the chunks the thread may still read (`full_on_server`).
-    pub(crate) fn send_block_changes(&mut self, full_on_server: impl Fn((i32, i32)) -> bool) {
-        let Some((number, changes)) = self.block_changes.next_message(full_on_server) else { return };
+    /// Sends the pending block changes of the chunks the thread may still read, `chunks` being those
+    /// of the server.
+    pub(crate) fn send_block_changes(&mut self, chunks: &HashMap<(i32, i32), Option<Box<Chunk>>>) {
+        let loaded = |p: (i32, i32)| chunks.get(&p).and_then(Option::as_ref);
+        let old_terrain = |p| loaded(p).is_some_and(|c| c.root.get("blending_data").is_some());
+        let Some((number, changes)) = self.block_changes.next_message(|p| loaded(p).is_some(), old_terrain) else {
+            return;
+        };
         if let Some(tx) = &self.tx {
             let _ = tx.send(Msg::Blocks(number, changes));
         }
@@ -748,6 +767,8 @@ pub(crate) struct Worker {
     /// spawner a second time in the corridor's next chunk whenever its starting chunk is with the
     /// server, not saved yet.
     placed_corridors: HashMap<(i32, i32), HeldStarts>,
+    /// Chunks of an older version near those made here; `None` only while they are looked for.
+    old_chunks: Option<OldChunks>,
     /// Tests: pause between the relights and the new chunks of each batch, so that the server
     /// takes them in two polls.
     #[cfg(test)]
@@ -856,6 +877,7 @@ impl Worker {
         if timed {
             eprintln!("{}", setup.line(&s.dimension));
         }
+        let old_chunks = Some(OldChunks::new(&dg.blocks));
         Ok(Worker {
             states,
             light,
@@ -892,6 +914,7 @@ impl Worker {
             incremental_eviction: rc_data::opt_switch!("RUSTCRAFT_OPT_INCREMENTAL_EVICTION"),
             changed_since_eviction: Vec::new(),
             placed_corridors: HashMap::new(),
+            old_chunks,
             #[cfg(test)]
             pause_between_light_and_chunks: std::time::Duration::ZERO,
             #[cfg(test)]
@@ -933,12 +956,13 @@ impl Worker {
                 let placed: Vec<_> =
                     self.placed_corridors.keys().map(|&q| (q, self.dg.starts_nbt(q.0, q.1))).collect();
                 (self.world_data, self.dg, self.structures) = (world_data, built.dg, built.structures);
-                // The spawners placed stay so for the lists of the new generator.
                 self.placed_corridors.clear();
+                // What was read under the former generator is read again.
+                self.old_chunks = Some(OldChunks::new(&self.dg.blocks));
                 for (q, starts) in placed {
-                    let live = self.dg.structure_starts(q.0, q.1);
-                    self.dg.restore_structures(q.0, q.1, &Nbt::Compound(vec![("starts".into(), starts)]));
-                    self.placed_corridors.insert(q, live);
+                    // The chunk keeps its starts, the spawners placed with them.
+                    self.dg.limit_starts(q, Some(&Nbt::Compound(vec![("starts".into(), starts)])), DrawnStarts::Nothing);
+                    self.placed_corridors.insert(q, self.dg.structure_starts(q.0, q.1));
                 }
                 // They hold the structure starts of the old generator.
                 for slot in self.map.values_mut() {
@@ -1096,20 +1120,30 @@ impl Worker {
             decorate = self.to_decorate_around(&targets);
             terrain = around(&decorate);
         }
+        self.look_for_old_chunks(&terrain, &[]);
         clock.lap(Phase::Load);
         // (2) Terrain of the missing ones, in parallel.
         let missing: Vec<(i32, i32)> = terrain.into_iter().filter(|p| !self.map.contains_key(p)).collect();
         if !missing.is_empty() {
             self.dg.prepare_biomes(&mut self.biomes, &missing);
             clock.lap(Phase::Biomes);
-            let g = &self.dg;
-            let cache = &self.biomes;
             // Structure starts read from disk for these chunks: handed over, not copied.
             let saved: Vec<Option<Nbt>> = missing.iter().map(|p| self.saved_structures.remove(p)).collect();
+            let near = |p: &(i32, i32)| self.old_chunks.as_ref().filter(|old| old.near(*p));
+            let near_old: Vec<(i32, i32)> = missing.iter().copied().filter(|p| near(p).is_some()).collect();
+            let as_they_are = self.biomes_near_old(&near_old);
+            let g = &self.dg;
+            let cache = &self.biomes;
             let made: Vec<(DecoChunk, Option<TerrainReferences>)> = missing
                 .par_iter()
                 .zip(saved)
-                .map(|(&(x, z), saved)| g.terrain_with_structures(x, z, cache, saved))
+                .map(|(&(x, z), saved)| match near(&(x, z)) {
+                    None => g.terrain_with_structures(x, z, cache, saved),
+                    Some(old) => {
+                        let around = OldSurroundings { old: &|p| old.at(p), biomes: &as_they_are };
+                        g.terrain_near_old((x, z), around, saved)
+                    }
+                })
                 .collect();
             clock.lap(Phase::Terrain);
             self.changed_since_eviction.extend(&missing);
@@ -1489,7 +1523,9 @@ impl Worker {
     /// Sends the batch's new full chunks, marked full and returned in the table.
     fn send_new_chunks(&mut self, fulls: Vec<(Chunk, Vec<Nbt>)>) {
         for (c, mut ents) in fulls {
+            let mut populated = false;
             if let Some(s) = self.map.get_mut(&(c.x, c.z)) {
+                populated = s.c.retro.as_ref().is_some_and(|retro| retro.reached == OldStep::Finished);
                 s.stage = Stage::Full;
                 s.disk_full = false;
                 s.dirty = false;
@@ -1503,6 +1539,9 @@ impl Worker {
             }
             self.made.insert((c.x, c.z));
             self.changed_since_eviction.push((c.x, c.z));
+            if populated {
+                let _ = self.out.send(Out::Populated((c.x, c.z)));
+            }
             let _ = self.out.send(Out::Full(Box::new(c), ents));
         }
     }
@@ -1680,6 +1719,7 @@ impl Worker {
             let dim = &self.dim;
             let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, raw)| read_for_generation(&conv, dim, p, raw)).collect();
             drop(conv);
+            let mut incomplete = Vec::new();
             for DiskRead { pos: p, usable, saved_starts, converted, too_old, failed } in read {
                 if let Some(why) = failed {
                     let _ = self.out.send(Out::FailedRead(p, why));
@@ -1694,17 +1734,17 @@ impl Worker {
                 }
                 // The disk gave it this time.
                 self.too_old.remove(&p);
-                let Some((mut c, rank, bes)) = usable else {
+                let Some((c, rank, bes)) = usable else {
                     if let Some(s) = saved_starts {
                         self.saved_structures.insert(p, s);
                     }
                     continue;
                 };
                 // Old converted chunk (read under status `terrain`): band under y = 0
-                // regenerated, old blocks kept (rc-worldgen `retro_terrain`).
+                // regenerated below, old blocks kept (rc-worldgen `retro_terrain`).
                 let retro = rank < RANK_TERRAIN;
-                if retro && let Some(t) = self.dg.retro_terrain(&c) {
-                    c = t;
+                if retro {
+                    incomplete.push(p);
                 }
                 let stage = if rank >= RANK_FULL {
                     Stage::Full
@@ -1726,6 +1766,7 @@ impl Worker {
                 // The disk holds the server's last save, not the changes made since.
                 self.catch_up_server_changes(p);
             }
+            self.complete_old_chunks(&incomplete);
         }
     }
 
@@ -1981,7 +2022,12 @@ pub fn generate_now(
                 }
             }
             Out::Disabled(e) => return Err(e),
-            Out::Batch(_) | Out::ChangesApplied(_) | Out::Refused(..) | Out::FailedRead(..) => {}
+            Out::Batch(_)
+            | Out::ChangesApplied(_)
+            | Out::Refused(..)
+            | Out::FailedRead(..)
+            | Out::Populated(_)
+            | Out::OldHeights(_) => {}
         }
     }
     Ok((full, protos))
@@ -2123,6 +2169,16 @@ impl crate::server::Server {
                 Out::FailedRead(p, why) => {
                     self.dim.failed_reads.note_read(self.dim.region_path("region", p), p, why, true);
                 }
+                Out::Populated(p) => {
+                    g.populated.insert(p);
+                }
+                Out::OldHeights(list) => {
+                    for (p, heights) in list {
+                        if let Some(Some(c)) = self.chunks.get_mut(&p) {
+                            write_old_heights(c, &heights);
+                        }
+                    }
+                }
                 Out::Batch(s) => g.seen = g.seen.max(s),
             }
             next = g.rx.try_recv().ok();
@@ -2166,8 +2222,7 @@ impl crate::server::Server {
     /// read (`generation_block_changes.rs`).
     pub(crate) fn send_block_changes_to_generator(&mut self) {
         let Some(g) = &mut self.generator else { return };
-        let chunks = &self.chunks;
-        g.send_block_changes(|p| matches!(chunks.get(&p), Some(Some(_))));
+        g.send_block_changes(&self.chunks);
     }
 
     /// Changes that reached the generation thread after it computed the light just taken: relit
@@ -2212,10 +2267,13 @@ impl crate::server::Server {
         relit: Vec<Relit>,
         missed: Vec<[i32; 3]>,
     ) {
+        let positions: Vec<(i32, i32)> = arrived.iter().map(|(p, _)| *p).collect();
         for (p, ents) in arrived {
             self.import_chunk_ticks(p);
             // "Spawns" step of a new chunk: biome animals.
-            self.spawn_original_mobs(p);
+            if !self.generator.as_mut().is_some_and(|g| g.populated.remove(&p)) {
+                self.spawn_original_mobs(p);
+            }
             if ents.is_empty() {
                 continue;
             }
@@ -2249,24 +2307,15 @@ impl crate::server::Server {
             c.sky = sky;
             c.block = block;
             c.dirty = true;
-            // To every player holding the chunk, border or not: this light corrects the one that
-            // left with the chunk, which no client can work out from the blocks.
-            let holders = self.holders_of_chunk(p);
-            if !holders.is_empty() {
-                to_client.push((p, holders));
-            }
+            to_client.push(p);
         }
         // Before the new light leaves: the client never sees the light of blocks that are gone.
         self.relight_changes_the_generator_missed(missed);
-        for (p, holders) in to_client {
-            let Some(Some(c)) = self.chunks.get(&p) else { continue };
-            let light = Box::new(crate::server::light_data(&c.sky, &c.block, self.light_opts.sections));
-            // Sent before the next broadcast: a packet of this column still waiting there is
-            // older and would bring stale sections back over this one.
-            self.drop_pending_light_update(p.0, p.1);
-            self.to_audience(holders, || {
-                let _ = self.send(rc_client::Event::LightUpdate { x: p.0, z: p.1, light });
-            });
+        self.light_unlit_chunks(&positions);
+        for p in to_client {
+            // To every player holding the chunk, border or not: this light corrects the one that
+            // left with the chunk, which no client can work out from the blocks.
+            self.send_whole_light(p);
         }
     }
 
@@ -2331,10 +2380,11 @@ fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: c
     match crate::chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
         Ok(converted) => {
             read.converted = converted;
-            read.saved_starts = saved_starts_proto(&root);
             read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
-            if read.usable.is_none() && crate::generation_nbt::holds_terrain(&root) {
+            if read.usable.is_none() && !crate::chunk::sections_are_readable(&mut root, dim.height) {
                 read.failed = Some("damaged section".into());
+            } else {
+                read.saved_starts = saved_starts_proto(&root);
             }
         }
         Err(crate::chunk::Skip::Corrupt(why)) => read.failed = Some(why),
@@ -2345,10 +2395,13 @@ fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: c
     }
     // Not usable: made again, unless a newer version wrote it and there is more to it than an
     // unfinished generation.
-    let newer = || crate::nbtio::int(&root, "DataVersion").is_some_and(|v| v > i64::from(crate::chunk::DATA_VERSION));
-    let kept = read.usable.is_none() && newer() && !crate::generation_nbt::before_terrain(&root);
+    let kept = read.usable.is_none() && of_a_newer_version(&root) && !crate::generation_nbt::before_terrain(&root);
     read.too_old = kept.then_some(false);
     read
+}
+
+fn of_a_newer_version(root: &Nbt) -> bool {
+    crate::nbtio::int(root, "DataVersion").is_some_and(|v| v > i64::from(crate::chunk::DATA_VERSION))
 }
 
 /// Structure starts recorded for a "structure_starts" proto-chunk (neither terrain nor converted

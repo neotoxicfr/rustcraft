@@ -176,7 +176,7 @@ fn source_height(g: &Grid, t: &LightTables, x: i32, z: i32) -> i32 {
 /// edge down from the sky is already closed). The sky above the world is full (15) and spreads down
 /// like any other level: through the cell's opacity, unless the faces close the passage.
 /// 0 when the cell lets nothing in (opaque, or closed by its faces).
-fn sky_from_above(t: &LightTables, state: u32) -> u8 {
+pub(crate) fn sky_from_above(t: &LightTables, state: u32) -> u8 {
     if t.occluded(0, state, 0) { 0 } else { 15u8.saturating_sub(t.opacity(state)) }
 }
 
@@ -457,7 +457,7 @@ pub fn raw_light_at_least(
 
 /// Lowest height of stack `(x, z)` of `col` from which every cell up to the top has sky 15 (`height`:
 /// none), same rule as the resolution.
-fn sky_source_height(t: &LightTables, col: &[u32], height: i32, x: i32, z: i32) -> i32 {
+pub(crate) fn sky_source_height(t: &LightTables, col: &[u32], height: i32, x: i32, z: i32) -> i32 {
     stack(t, col, height, x, z, true).1.max(0)
 }
 
