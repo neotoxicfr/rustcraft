@@ -263,6 +263,8 @@ struct Connection<'a> {
     peek: flate2::Decompress,
     ctx: Option<ChunkContext>,
     batch_start: Instant,
+    /// Clock of the batches of chunks; stands still for a scripted player.
+    now: fn() -> Instant,
     rate: ChunkBatchRate,
     states: u32,
     /// The game's own data: known packs, contents of the entries the server omits.
@@ -307,6 +309,7 @@ impl<'a> Connection<'a> {
             meta,
             ctx: None,
             batch_start: Instant::now(),
+            now: Instant::now,
             rate: ChunkBatchRate::default(),
             states: data.states.len() as u32,
             data,
@@ -849,12 +852,12 @@ impl<'a> Connection<'a> {
                 }
             }
             W::ChunkBatchStart => {
-                self.batch_start = Instant::now();
+                self.batch_start = (self.now)();
                 return Ok(Flow::Next);
             }
             W::ChunkBatchFinished => {
                 let size = read_varint(r)?;
-                self.rate.on_batch(size, self.batch_start.elapsed().as_nanos() as f64);
+                self.rate.on_batch(size, ((self.now)() - self.batch_start).as_nanos() as f64);
                 let desired = self.rate.desired_chunks_per_tick();
                 self.link.send(self.link.ids.chunk_batch_received, |w| desired.encode(w))?;
                 return Ok(Flow::Next);
@@ -1536,6 +1539,9 @@ mod network_thread_tests {
         assert!(conn.handle(&pop, &mut out, &mut dec, &mut decoding).is_err(), "bundle past the limit accepted");
     }
 }
+
+#[path = "scripted.rs"]
+pub mod scripted;
 
 #[cfg(test)]
 #[path = "held_chat_tests.rs"]

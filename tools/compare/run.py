@@ -10,7 +10,8 @@
                          built first, by `cargo` or the command `COMPARE_CARGO` names
 
 Shows a line per scene, then the table of the domains; `target/compare/report.json` and `report.md` say more,
-`target/compare/ours/` keeps our records and `game/` what the game made this time. Fails if something differs which
+`target/compare/ours/` keeps our records, `game/` what the game made this time and `packets/` a table by type of packet of
+each scene with guests. Fails if something differs which
 `known.toml` does not say, if a scene could not be compared, if an entry of `known.toml` no longer serves, or if a
 fault is not seen.
 
@@ -49,7 +50,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import diff_state  # noqa: E402
+import diff_packets  # noqa: E402
 import reference  # noqa: E402
 import report  # noqa: E402
 
@@ -59,6 +60,8 @@ KNOWN = HERE / "known.toml"
 CACHE = Path(os.environ.get("COMPARE_CACHE") or TARGET / "cache")
 FLAT = "--no-structures --chunks -3 -3 14 14"
 KEYS = {"scenes": str, "before": str, "world": str, "level": str, "fault": dict}
+# What the client of the guests is made of, from the root.
+CLIENT = ("crates/rc-client/examples/scripted.rs", *(f"crates/{c}/src/**/*.rs" for c in ("rc-client", "rc-net", "rc-proto", "rc-proto-v777")))
 # Scenes given to one start of our side: Windows takes 32,767 characters a variable.
 AT_ONCE = 100
 
@@ -89,6 +92,11 @@ class Play:
     @property
     def record(self) -> str:
         return self.name.replace("/", ".") + (".fault" if self.fault else "") + ".txt"
+
+    @property
+    def guests(self) -> bool:
+        both = [self.path, *([self.domain.before] if self.domain.before else [])]
+        return any(re.search(r"^\s*guest\s", path.read_text(encoding="utf-8"), re.MULTILINE) for path in both)
 
     def script(self) -> str:
         text = self.path.read_text(encoding="utf-8")
@@ -162,8 +170,8 @@ def stage(folder: Path, plays: list[Play]) -> list[Path]:
 class Kept:
     """The worlds and the records of the official game, by what they depend on."""
 
-    def __init__(self, folder: Path, fingerprint: str):
-        self.folder, self.fingerprint = folder, fingerprint
+    def __init__(self, folder: Path, fingerprint: str, client: Path | None = None):
+        self.folder, self.fingerprint, self.client = folder, fingerprint, client
 
     def key(self, *parts: str) -> str:
         return hashlib.sha256("\0".join([self.fingerprint, *parts]).encode()).hexdigest()[:32]
@@ -171,7 +179,9 @@ class Kept:
     def record(self, play: Play) -> Path:
         before = play.domain.before.read_text(encoding="utf-8") if play.domain.before else ""
         script = play.path.read_text(encoding="utf-8")
-        return self.folder / "records" / f"{self.key(play.domain.world, before, script)}.txt"
+        # The record holds the packets of our client.
+        guests = [client_sources()] if play.guests else []
+        return self.folder / "records" / f"{self.key(play.domain.world, before, script, *guests)}.txt"
 
     def world(self, words: str) -> Path:
         kept = self.folder / "worlds" / self.key(words)
@@ -203,14 +213,14 @@ class Kept:
             failed, passes = {}, []
             for order in (scripts, scripts[::-1]):
                 passes.append(made / f"{n}-{'second' if passes else 'first'}")
-                failed |= play_reference(world, [s for s in order if s.name not in failed], passes[-1], before)
+                failed |= play_reference(world, [s for s in order if s.name not in failed], passes[-1], before, self.client)
             for script, play in zip(scripts, group):
                 if script.name not in failed:
                     texts = [(out / script.name).read_text(encoding="utf-8") for out in passes]
                     if texts[0] == texts[1]:
                         self.keep(play, passes[0] / script.name)
                         continue
-                    failed[script.name] = "unstable reference: " + unstable(*texts)
+                    failed[script.name] = "unstable reference: " + unstable(*texts, self.client)
                 problems[play.name] = failed[script.name]
             print(f"    {time.monotonic() - started:.0f} s", flush=True)
         return problems
@@ -224,18 +234,25 @@ class Kept:
         fresh.replace(kept)
 
 
-def unstable(one: str, other: str) -> str:
-    found = diff_state.compare(one, other).differences
+def client_sources() -> str:
+    digest = hashlib.sha256()
+    for path in sorted(p for pattern in CLIENT for p in ROOT.glob(pattern)):
+        digest.update(path.read_text(encoding="utf-8").encode())
+    return digest.hexdigest()
+
+
+def unstable(one: str, other: str, client: Path | None) -> str:
+    found = diff_packets.compare(one, other, client).differences
     return next((report.describe(*first) for first in found.items()), "the game gives two records of it")
 
 
-def play_reference(world: Path, scripts: list[Path], out: Path, before: Path | None) -> dict[str, str]:
+def play_reference(world: Path, scripts: list[Path], out: Path, before: Path | None, client: Path | None = None) -> dict[str, str]:
     """Plays the scripts on the game; gives, by file name, why some left no record."""
     problems, told = {}, io.StringIO()
     if scripts:
         try:
             with contextlib.redirect_stderr(told):
-                for name, passed, _, _ in reference.play(world, scripts, out, before):
+                for name, passed, _, _ in reference.play(world, scripts, out, before, guest=client):
                     # What is told before the line of a scene is about it.
                     if not passed:
                         problems[f"{name}.txt"] = "the game does not play it: " + one_line(told.getvalue())
@@ -257,8 +274,16 @@ def one_line(text: str) -> str:
 
 
 def build_probe() -> Path:
+    return build("test", "-p", "rc-sim", "--lib", "--no-run")
+
+
+def build_client() -> Path:
+    return build("build", "-p", "rc-client", "--example", "scripted")
+
+
+def build(*words: str) -> Path:
     cargo = shlex.split(os.environ.get("COMPARE_CARGO") or "cargo")
-    words = ["test", "--release", "-p", "rc-sim", "--lib", "--no-run", "--message-format=json-render-diagnostics"]
+    words = [*words, "--release", "--message-format=json-render-diagnostics"]
     built = subprocess.run([*cargo, *words], cwd=ROOT, stdout=subprocess.PIPE, encoding="utf-8")
     if built.returncode:
         raise SystemExit("our side does not build")
@@ -323,8 +348,8 @@ def play_ours(program: Path, world: Path, scripts: list[Path], out: Path, before
 
 
 def compare(plays: list[Play], program: Path, kept: Kept, known: report.Known) -> tuple[list[report.Result], list[report.Fault]]:
-    ours, game = TARGET / "ours", TARGET / "game"
-    for folder in (ours, game):
+    ours, game, tables = TARGET / "ours", TARGET / "game", TARGET / "packets"
+    for folder in (ours, game, tables):
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
     refused = kept.fill([play for play in plays if not play.fault], game)
@@ -350,7 +375,10 @@ def compare(plays: list[Play], program: Path, kept: Kept, known: report.Known) -
                 results.append(report.Result(where, name, report.DIFFERENT, f"our side does not play it: {failed}", False))
             continue
         both = [path.read_text(encoding="utf-8") for path in (kept.record(play), ours / play.record)]
-        comparison = diff_state.compare(*both)
+        comparison = diff_packets.compare(*both, kept.client)
+        if play.guests and not play.fault:
+            table = diff_packets.table(*both, comparison, kept.client)
+            (tables / play.record).with_suffix(".md").write_text("\n".join(table) + "\n", encoding="utf-8", newline="\n")
         if play.fault:
             # What differs without it proves nothing.
             before = plain.get(play.name)
@@ -384,7 +412,8 @@ def main(argv=None) -> int:
     program = (a.probe or build_probe()).resolve()
     if not program.is_file():
         raise SystemExit(f"{program}: no such program")
-    results, faults = compare(plays, program, Kept(CACHE, fingerprint), known)
+    client = build_client() if any(play.guests for play in plays) else None
+    results, faults = compare(plays, program, Kept(CACHE, fingerprint, client), known)
     useless = known.useless({r.name for r in results if r.events})
     failed = report.failures(results, faults, useless)
     built = program.stat().st_mtime

@@ -357,7 +357,7 @@ class Run(InFolder):
         self.starts.append(["gen", *words[2:]])
         Path(words[1]).mkdir()
 
-    def play(self, world, scripts, out, before):
+    def play(self, world, scripts, out, before, guest=None):
         self.starts.append([s.name for s in scripts])
         self.assertTrue(world.is_dir())
         self.assertEqual(before.name, "builds.txt")

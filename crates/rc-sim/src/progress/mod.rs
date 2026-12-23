@@ -728,6 +728,11 @@ fn json_str(s: &str) -> String {
 }
 
 pub fn now_ms() -> i64 {
+    // The date of the scene compared with the official game, if one plays on this thread.
+    #[cfg(test)]
+    if let Some(ms) = crate::compare_probe::date() {
+        return ms;
+    }
     std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64)
 }
 

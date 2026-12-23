@@ -3,9 +3,16 @@ import com.mojang.authlib.services.ServicesKeySet;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.Dynamic;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandler;
+import io.netty.channel.ChannelInitializer;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
@@ -58,7 +65,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.progress.LoggingLevelLoadListener;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerConnectionListener;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.network.ServerHandshakePacketListenerImpl;
 import net.minecraft.server.notifications.EmptyNotificationService;
 import net.minecraft.server.notifications.NotificationManager;
 import net.minecraft.server.packs.repository.PackRepository;
@@ -189,8 +198,8 @@ public class RefServer extends MinecraftServer {
             copyWorld(world, copy);
             int[] ticks = {0};
             boolean played = open(copy, null, keep, server -> {
-                try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(record, StandardCharsets.UTF_8))) {
-                    Scene scene = new Scene(server, out);
+                try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(record, StandardCharsets.UTF_8));
+                     Scene scene = new Scene(server, out)) {
                     for (int i = 2; i < w.length; i++) scene.play(Path.of(w[i]));
                     // An empty record would pass for a scene in which nothing changes.
                     if (scene.level == null && !keep) throw new IllegalArgumentException("records nothing: no `region`");
@@ -265,6 +274,8 @@ public class RefServer extends MinecraftServer {
     private final boolean save;
     private final Job job;
     private boolean failed;
+    /** Open to guests: from the first of them on. */
+    private boolean published;
     /** True while the game computes: what is thrown then comes from the game, not from the scene. */
     private boolean computing;
 
@@ -398,13 +409,30 @@ public class RefServer extends MinecraftServer {
         return done;
     }
 
-    /** One tick on the scene's clock, which stands still during the tick. */
-    private void step() throws IllegalAccessException {
+    /** One tick on the scene's clock, which stands still during the tick; the packets of the guests come first. */
+    private void step(List<Guest> guests) throws Exception {
         FixedSeeds.elapsed += TICK;
+        for (Guest guest : guests) guest.act();
         computing = true;
         tickUntil(FixedSeeds.elapsed + TICK);
         finishTasks();
         computing = false;
+    }
+
+    private static final Field TICKS = field(MinecraftServer.class, "tickCount");
+    private static final Field LATENCIES = field(PlayerList.class, "sendAllPlayerInfoIn");
+    private static final Field SESSION = field(ServerConnectionListener.class, "sessionId");
+
+    /** The world opens to guests. The two sides of a comparison do not take as many ticks to load their
+     * chunks: the clock and what the game counts in ticks go to the next minute, from which they agree. */
+    private void publish() throws IllegalAccessException {
+        published = true;
+        int ticks = (getTickCount() / 1200 + 1) * 1200;
+        TICKS.setInt(this, ticks);
+        FixedSeeds.elapsed = ticks * TICK;
+        LATENCIES.setInt(getPlayerList(), 0);
+        // Drawn at each start by the game; the same for all its connections.
+        SESSION.set(getConnection(), new UUID(0, 0));
     }
 
     // ---- answers the game asks of every server ----
@@ -421,7 +449,7 @@ public class RefServer extends MinecraftServer {
     @Override public int getCommandSpamThresholdSeconds() { return 0; }
     @Override public int getChatSpamThresholdSeconds() { return 0; }
     @Override public boolean useNativeTransport() { return false; }
-    @Override public boolean isPublished() { return false; }
+    @Override public boolean isPublished() { return published; }
     @Override public int getMaxPlayers() { return 8; }
     @Override public boolean shouldInformAdmins() { return false; }
     /** The others are guests, as on a world open to the local network. */
@@ -444,7 +472,7 @@ public class RefServer extends MinecraftServer {
     // ---- scenes ----
 
     /** A script played by one simulated player; writes what changed after each recorded tick. */
-    private static class Scene {
+    private static class Scene implements AutoCloseable {
         final RefServer server;
         final PrintWriter out;
         /** Its `player` changes when the player comes back to life. */
@@ -458,6 +486,9 @@ public class RefServer extends MinecraftServer {
         ServerLevel level;
         BlockPos low, high;
         BlockState[] last;
+
+        /** In the order in which they came. */
+        final List<Guest> guests = new ArrayList<>();
 
         Scene(RefServer server, PrintWriter out) {
             this.server = server;
@@ -519,10 +550,11 @@ public class RefServer extends MinecraftServer {
                 case "settle" -> {
                     for (int i = numbers(line, 1)[0]; i > 0; i--) step();
                 }
+                case "guest" -> guest(line.split("\\s+", 3));
                 case "tick", "wait" -> {
                     for (int i = numbers(line, 1)[0]; i > 0; i--) {
-                        step();
                         tick++;
+                        step();
                         record();
                     }
                 }
@@ -556,13 +588,19 @@ public class RefServer extends MinecraftServer {
             random.set(owner, value == 3 ? drawn : new Imposed(drawn, value));
         }
 
-        private void step() throws IllegalAccessException {
+        private void step() throws Exception {
             Imposed.draws = 0;
             // A player come back to life has a new generator.
             impose(PLAYER_RANDOM, client.player, imposed);
             answerAsClient();
-            server.step();
+            server.step(guests);
             channel.releaseOutbound();
+            for (Guest guest : guests) {
+                guest.receive();
+                guest.lines.toString().lines().forEach(l -> out.printf("%d p %s %s\n", tick, guest.name, l));
+                guest.lines.setLength(0);
+            }
+            guests.removeIf(guest -> !guest.channel.isOpen());
             // An error in the player's tick only shows in the game's log, and the world goes on without it.
             if (!channel.isOpen()) throw new IllegalStateException("the player has left the world (see the game's log)");
         }
@@ -582,7 +620,7 @@ public class RefServer extends MinecraftServer {
 
         /** Waits, the world standing still, until every chunk of the box ticks its entities; then puts
          * the randomness back to its start, whatever the chunks have drawn. */
-        private void load(int[] box) throws IllegalAccessException {
+        private void load(int[] box) throws Exception {
             var rate = server.tickRateManager();
             boolean frozen = rate.isFrozen();
             rate.setFrozen(true);
@@ -607,6 +645,29 @@ public class RefServer extends MinecraftServer {
             // The player goes on in a world which stands still; what it does every 20 ticks counts from here.
             client.player.getRandom().setSeed(FixedSeeds.next());
             client.player.tickCount = 0;
+        }
+
+        /** `guest NAME WORDS`: a guest comes, does what its client understands or leaves. */
+        private void guest(String[] words) throws Exception {
+            if (words.length < 3) throw new IllegalArgumentException("guest NAME join, leave or what it does expected");
+            Guest there = guests.stream().filter(g -> g.name.equals(words[1])).findAny().orElse(null);
+            if (words[2].equals("join")) {
+                if (there != null) throw new IllegalArgumentException("already there");
+                there = new Guest(server, words[1]);
+                guests.add(there);
+                there.enter();
+            } else if (there == null) {
+                throw new IllegalArgumentException("not there");
+            } else if (words[2].equals("leave")) {
+                there.leave();
+            } else {
+                there.ask('l', words[2].getBytes(StandardCharsets.UTF_8));
+            }
+        }
+
+        @Override
+        public void close() {
+            guests.forEach(Guest::leave);
         }
 
         /** The positions of the random ticks have their own sequence. */
@@ -682,6 +743,102 @@ public class RefServer extends MinecraftServer {
             } catch (IllegalAccessException x) {
                 throw new IllegalStateException(x);
             }
+        }
+    }
+
+    /**
+     * A player who comes by the network. The bytes on both ways are those of a real connection; its client
+     * is Rustcraft's ({@code crates/rc-client/examples/scripted.rs}, whose requests and answers these are),
+     * so that the two sides of a comparison are asked the same things in the same words.
+     */
+    private static class Guest {
+        /** The program of the client. */
+        private static final String CLIENT = System.getenv("REFERENCE_GUEST");
+        final RefServer server;
+        final String name;
+        final Process client;
+        final Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        final EmbeddedChannel channel;
+        private final DataOutputStream to;
+        private final DataInputStream from;
+        /** Lines of its packets not yet in the record. */
+        final StringBuilder lines = new StringBuilder();
+        /** Bytes of the client kept for the next tick. */
+        private byte[] kept;
+        private boolean left;
+
+        Guest(RefServer server, String name) throws Exception {
+            if (CLIENT == null) throw new IllegalArgumentException("no program for the client of a guest: REFERENCE_GUEST");
+            this.server = server;
+            this.name = name;
+            if (!server.published) server.publish();
+            client = new ProcessBuilder(CLIENT, "play", name).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            to = new DataOutputStream(client.getOutputStream());
+            from = new DataInputStream(client.getInputStream());
+            channel = new EmbeddedChannel(new ChannelInitializer<Channel>() {
+                @Override
+                protected void initChannel(Channel channel) {
+                    Connection.configureSerialization(channel.pipeline(), PacketFlow.SERVERBOUND, false, null);
+                    connection.configurePacketHandler(channel.pipeline());
+                    connection.setListenerForServerboundHandshake(new ServerHandshakePacketListenerImpl(server, connection));
+                }
+            });
+        }
+
+        /** The login and the configuration, the world standing still; the client's last answer, upon which
+         * the player comes into the world, waits for the next tick. */
+        void enter() throws Exception {
+            for (int turn = 0; turn < 1000; turn++) {
+                int before = lines.length();
+                byte[] sent = ask('t');
+                if (lines.indexOf(" configuration finish_configuration ", before) >= 0) {
+                    kept = sent;
+                    server.getConnection().getConnections().add(connection);
+                    return;
+                }
+                channel.writeInbound(Unpooled.wrappedBuffer(sent));
+                connection.tick();
+                server.finishTasks();
+                receive();
+                if (!channel.isOpen()) break;
+            }
+            throw new IllegalStateException("does not come into the world (see the game's log)");
+        }
+
+        /** The connection cut; the game sees it in the next tick. */
+        void leave() {
+            left = true;
+            client.destroy();
+            channel.close();
+        }
+
+        /** One tick of the client, whose packets the game takes in at once. */
+        void act() throws IOException {
+            byte[] sent = kept == null ? ask('t') : kept;
+            kept = null;
+            if (channel.isOpen()) channel.writeInbound(Unpooled.wrappedBuffer(sent));
+        }
+
+        /** The client reads what the game has sent it. */
+        void receive() throws IOException {
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            for (ByteBuf part; (part = channel.readOutbound()) != null; part.release()) part.readBytes(all, part.readableBytes());
+            if (all.size() > 0) ask('b', all.toByteArray());
+        }
+
+        /** Asks the client something; keeps the lines it gives and returns its bytes for the game. */
+        byte[] ask(char what, byte... with) throws IOException {
+            if (left) return new byte[0];
+            to.writeByte(what);
+            to.writeInt(with.length);
+            to.write(with);
+            to.flush();
+            byte kind = from.readByte();
+            String told = new String(from.readNBytes(from.readInt()), StandardCharsets.UTF_8);
+            byte[] sent = from.readNBytes(from.readInt());
+            if (kind != 'k') throw new IllegalStateException("client of " + name + ": " + told);
+            lines.append(told);
+            return sent;
         }
     }
 

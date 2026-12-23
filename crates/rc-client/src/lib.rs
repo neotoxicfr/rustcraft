@@ -31,6 +31,8 @@ mod seq;
 use std::sync::Arc;
 
 pub use conn::connect;
+#[doc(hidden)]
+pub use conn::scripted;
 use rc_proto::BlockPos;
 use rc_proto_v777::chunk::ChunkPacket;
 use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo};

@@ -35,7 +35,26 @@ Our side is always played. `run.py` builds it with `cargo`, or with the command 
 paths); `--probe PROGRAM` plays the tests of rc-sim already built, and tells when the sources have changed since. Working copies which give `COMPARE_CACHE` the same
 folder share the records of the game, and those which give `RUSTCRAFT_JAVA_LOCK` the same file start it one at a time.
 
-`diff_state.py` compares two records, `diff_world.py` two worlds: every file, blocks and biomes cell by cell.
+`diff_state.py` compares two records, `diff_packets.py` the packets of those which have some, `diff_world.py` two
+worlds: every file, blocks and biomes cell by cell.
+
+## Packets
+
+A scene can call guests (`guest NAME join`, then `walk`, `look`, `keys`, `leave`): players who come by the network
+while the first player stays there. Their packets, from the first of the login to the last, both ways, go to the
+record, whole and decompressed, and are compared to the last byte. Their client is Rustcraft's own on both sides
+(`rc_client::scripted`): the connection of the game delivered, without its socket, its threads and its clock, driven
+tick by tick. Our side calls it directly; the official game, in Java, talks to the program
+`crates/rc-client/examples/scripted.rs`. So both servers hear the same things, and what differs comes from them.
+
+`target/compare/packets/` receives a table a scene: a line per type of packet, with how many each side sends, how many
+are identical, and the first difference; then the types of the game the scene does not make. The names of the differences
+(top of `diff_packets.py`) say the field, as our client reads it. A packet whose bytes differ while no field does is still
+a difference, `TYPE.bytes`: our client does not read all of it, or not as finely as the game writes it.
+
+What stays outside: the encryption and the account (both sides take the guest in as a server without authentication
+does), the cut of the bytes into network packets, the compression (each side's is undone before the comparison), and
+delays shorter than a tick.
 
 ## The two sides
 
@@ -77,13 +96,13 @@ The game takes seven things from outside its world; the reference fixes each of 
 | Seeds of the generators created without one | a counter, put back to a known value by `seed N` |
 | Generators of a thread | the same counter |
 | List shuffles without a generator | a generator of their own, which `seed N` puts back too |
-| Clock and date | 50 ms a tick from the start of the scene; 15 June 2026 |
+| Clock and date | 50 ms a tick from the start of the scene; 15 June 2026 (our side has the clock for the keep-alives of the guests only) |
 | Work of the other threads | one queue, run by the server thread between two ticks |
 | Hash codes Java draws for the objects which have none (order of decoration of the chunks, recipes used by a furnace...) | the same for all, by an option of Java |
 | Order of Java's small fixed sets and maps, drawn at each start (mobs of a trial spawner in its save...) | drawn from zero instead of the clock, in a copy of the class of Java which holds them |
 
-Not fixed: the identifiers of the boss bars read back from a world, drawn at each start; only packets
-carry them, which no record holds.
+The session identifier which ends the login of a guest is zero on both sides. Not fixed: the identifiers of the boss
+bars read back from a world, drawn at each start; only packets carry them, and no scene with guests has one.
 
 The real game varies in all of them: where the result depends on one, the reference gives one of the
 results the game can give, not the only one.
@@ -127,5 +146,5 @@ Each scene has its own copy of the world and its own server, so its record does 
 scenes played before it in the same start of Java. `distance` and the size of the area loaded count,
 though: each chunk which ticks draws from the generator of its level.
 
-Tests: `test_compare.py`, without the game, and `test_reference.py`; those which need the installed game are
+Tests: `test_compare.py` and `test_packets.py`, without the game, and `test_reference.py`; those which need the installed game are
 skipped without it.

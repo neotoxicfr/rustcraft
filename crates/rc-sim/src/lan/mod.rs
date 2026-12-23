@@ -197,6 +197,17 @@ const INFO_ADD: u8 =
 
 /// Interval of the connection keep-alive (and reply timeout) of the game.
 const KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The clock of the keep-alives.
+fn now() -> std::time::Instant {
+    // That of the scene compared with the official game, if one plays on this thread.
+    #[cfg(test)]
+    if let Some(t) = crate::compare_probe::now() {
+        return t;
+    }
+    std::time::Instant::now()
+}
+
 /// Ticks between two sends of the latencies to everyone.
 const LATENCY_INTERVAL: u64 = 600;
 
@@ -335,7 +346,7 @@ pub struct Lan {
     /// Stop of the multicast announcement.
     announce_stop: Arc<std::sync::atomic::AtomicBool>,
     /// Origin of the keep-alive challenges (milliseconds since opening).
-    epoch: std::time::Instant,
+    pub(crate) epoch: std::time::Instant,
     /// Ticks since the last send of the latencies.
     latency_ticks: u64,
     /// Players the events sent now are meant for (`Server::to_audience`); `None`: usual routing.
@@ -671,13 +682,28 @@ impl Server {
         if self.lan.is_some() {
             return Err("already open".into());
         }
+        let shared = Arc::new(self.lan_shared());
+        if rc_data::env_str!("RUSTCRAFT_LAN_AUTH") == Some("0") {
+            auth::VERIFY.store(false, Ordering::Relaxed);
+        }
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let port = conn::listen(port, shared.clone(), tx).map_err(|e| e.to_string())?;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        announce::start(shared.motd.clone(), port, stop.clone());
+        self.lan_open(port, shared, rx, stop);
+        eprintln!("singleplayer: world opened to the local network on port {port}");
+        Ok(port)
+    }
+
+    /// What the connections of the guests need of the world.
+    pub(crate) fn lan_shared(&self) -> conn::Shared {
         let level_name = self.level.name.clone();
         let motd = format!("{} - {}", self.name, level_name);
         let tags = std::sync::Mutex::new(self.regs.tags.clone());
-        let shared = Arc::new(conn::Shared {
+        conn::Shared {
             data: self.data.clone(),
             ids: *self.peer.ids(),
-            motd: motd.clone(),
+            motd,
             max_players: 1 + GUEST_SEATS,
             online: std::sync::atomic::AtomicUsize::new(1),
             names: std::sync::Mutex::new(vec![(self.name.clone(), self.uuid, true)]),
@@ -692,14 +718,17 @@ impl Server {
             status: std::sync::Mutex::new(None),
             features: self.features.clone(),
             session_id: conn::random_session_id(),
-        });
-        if rc_data::env_str!("RUSTCRAFT_LAN_AUTH") == Some("0") {
-            auth::VERIFY.store(false, Ordering::Relaxed);
         }
-        let (tx, rx) = crossbeam_channel::unbounded();
-        let port = conn::listen(port, shared.clone(), tx).map_err(|e| e.to_string())?;
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        announce::start(motd, port, stop.clone());
+    }
+
+    /// The world takes in the guests who come through `joined`.
+    pub(crate) fn lan_open(
+        &mut self,
+        port: u16,
+        shared: Arc<conn::Shared>,
+        joined: Receiver<conn::Joined>,
+        announce_stop: Arc<std::sync::atomic::AtomicBool>,
+    ) {
         let commands = if crate::commands::packet_kept_as_bytes() {
             Vec::new()
         } else {
@@ -708,7 +737,7 @@ impl Server {
         self.lan = Some(Box::new(Lan {
             port,
             shared,
-            joined: rx,
+            joined,
             guests: Vec::new(),
             active: None,
             seen: HashMap::new(),
@@ -719,13 +748,11 @@ impl Server {
             left_saves: Vec::new(),
             split_worlds: false,
             commands,
-            announce_stop: stop,
-            epoch: std::time::Instant::now(),
+            announce_stop,
+            epoch: now(),
             latency_ticks: 0,
             audience: std::cell::Cell::new(None),
         }));
-        eprintln!("singleplayer: world opened to the local network on port {port}");
-        Ok(port)
     }
 
     /// Runs `f` with the state of guest `i` installed, in the guest's own world (the one its
@@ -869,7 +896,7 @@ impl Server {
 
     /// Network loop: new guests, guest packets, departures.
     pub(crate) fn lan_poll(&mut self) {
-        self.lan_poll_with(std::time::Instant::now);
+        self.lan_poll_with(now);
     }
 
     /// [`Self::lan_poll`] reading the time of each keep-alive reply from `now` (tests give a
@@ -996,7 +1023,7 @@ impl Server {
                 properties: j.properties,
                 latency: j.latency,
                 allow_listing: j.info.allow_listing,
-                keep_time: Some(std::time::Instant::now()),
+                keep_time: Some(now()),
                 ..Default::default()
             },
             req_view,
@@ -2086,7 +2113,7 @@ impl Server {
     /// 600 ticks.
     fn lan_keep_alive(&mut self) {
         let ids = *self.peer.ids();
-        let now = std::time::Instant::now();
+        let now = now();
         let mut timeout = Vec::new();
         let Some(l) = &mut self.lan else { return };
         let epoch = l.epoch;
