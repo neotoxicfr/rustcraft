@@ -88,7 +88,6 @@ impl PlacementPredictor {
         PlacementPredictor { table: Table::shared(data) }
     }
 
-    #[cfg(test)]
     pub(crate) fn table(&self) -> &Arc<Table> {
         &self.table
     }
@@ -103,7 +102,7 @@ impl PlacementPredictor {
         player: &PlacingPlayer,
         click: &BlockClick,
     ) -> Option<PredictedPlacement> {
-        let reader = ClientReader { world, table: &self.table, data };
+        let reader = ClientReader { world, table: &self.table, data, changed: Default::default() };
         let block = self.table.block_id(rc_data::rules::placed_block(click.item));
         if block == u16::MAX {
             return None;
@@ -136,7 +135,7 @@ impl PlacementPredictor {
         pos: [i32; 3],
         state: u32,
     ) -> Option<([i32; 3], u32)> {
-        let reader = ClientReader { world, table: &self.table, data };
+        let reader = ClientReader { world, table: &self.table, data, changed: Default::default() };
         reader.placed_second_block(pos, state).filter(|s| s.on_client).map(|SecondBlock { pos, state, .. }| (pos, state))
     }
 }
@@ -148,15 +147,20 @@ pub fn solid_bucket_sound(item: &str) -> Option<&'static str> {
 }
 
 /// The client world read by the server's rules.
-struct ClientReader<'a, W: ?Sized> {
-    world: &'a W,
-    table: &'a Table,
-    data: &'a VersionData,
+pub(crate) struct ClientReader<'a, W: ?Sized> {
+    pub(crate) world: &'a W,
+    pub(crate) table: &'a Table,
+    pub(crate) data: &'a VersionData,
+    /// Cells changed on top of `world` while the shapes around a change are worked out.
+    pub(crate) changed: std::cell::RefCell<Vec<(P, u32)>>,
 }
 
 impl<W: ClientWorld + ?Sized> BlockReader for ClientReader<'_, W> {
     /// Void air outside the world's height, like the game's level.
     fn get(&self, p: P) -> u32 {
+        if let Some(&(_, state)) = self.changed.borrow().iter().find(|(q, _)| *q == p) {
+            return state;
+        }
         if (self.min_y()..self.top_y()).contains(&p[1]) {
             self.world.block_state(p)
         } else {

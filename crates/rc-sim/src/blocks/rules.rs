@@ -24,6 +24,7 @@ pub(crate) use super::potent_sulfur::SulfurRules;
 pub(crate) use super::redstone::SignalRules;
 pub(crate) use super::shape::ShapeRules;
 pub(crate) use super::speleothem::SpeleothemRules;
+pub(crate) use crate::click_prediction::UsedStateRules;
 
 /// What the block rules read of a world: block states, the block table, tags, light, the world's
 /// height and border, and the few block entity facts the signal reads need.
@@ -67,6 +68,11 @@ pub(crate) trait BlockReader {
     #[inline]
     fn view(&self) -> View<'_> {
         View { table: self.table(), data: self.data() }
+    }
+
+    /// State of the plain air block.
+    fn air_state(&self) -> u32 {
+        self.view().default_state(self.table().id.air)
     }
 
     #[inline]
