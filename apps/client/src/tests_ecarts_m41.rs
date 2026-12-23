@@ -878,6 +878,22 @@ fn the_player_list_is_said_in_its_order() {
     assert_eq!(said(&players), "Online: Ann, bob, carl");
 }
 
+/// With the interface hidden (F1) the list is neither shown nor said; still held when the interface
+/// comes back, it is said then, once.
+#[test]
+fn a_hidden_interface_keeps_the_player_list_silent() {
+    let mut list = crate::tablist::TabList::default();
+    let mut step = |hidden: bool, held: bool| list.appears(hidden, held);
+    assert!(!step(true, false) && !step(true, true) && !step(true, true), "F1, then the key");
+    assert!(step(false, true), "interface back, key still held");
+    assert!(!step(false, true), "said once");
+    // Hidden then shown again with the key held all along: the list never closed.
+    assert!(!step(true, true) && !step(false, true));
+    // Released and pressed again while hidden: nothing moved either.
+    assert!(!step(true, false) && !step(true, true) && !step(false, true));
+    assert!(!step(false, false) && step(false, true), "ordinary press");
+}
+
 /// Titles of the columns of the flat world layers.
 #[test]
 fn the_titles_of_a_list_are_its_first_row() {

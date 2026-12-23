@@ -167,9 +167,11 @@ impl App {
                 }
                 self.narrator.key_used(now);
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, .. } => {
+            WindowEvent::MouseInput { state, .. } => {
                 self.narrator.note_input(false);
-                self.narrator.mouse_used(now);
+                if *state == ElementState::Pressed {
+                    self.narrator.mouse_used(now);
+                }
             }
             WindowEvent::MouseWheel { .. } => self.narrator.mouse_used(now),
             WindowEvent::CursorMoved { .. } => self.narrator.mouse_moved(now),

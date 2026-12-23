@@ -448,7 +448,7 @@ impl App {
             // Player list while Tab is held (game keys inactive during input).
             let tab = self.binds.down(keys::PLAYERLIST) || rc_data::env_flag!("RUSTCRAFT_TABTEST");
             let tab = tab && tablist::visible(self.solo.is_some(), &self.players, &self.scores);
-            if self.tab_list.set_visible(tab) && tab {
+            if self.tab_list.appears(self.hud.hidden, tab) {
                 let names = tablist::told(&self.players, &self.scores);
                 self.narrator.say_now(&self.options, &rc_text::plain_string(&names, &r.gui.lang));
             }

@@ -531,8 +531,14 @@ impl TabList {
         }
     }
 
-    /// Show or hide (each frame): the hearts and the kept rows are forgotten on every change. Returns
-    /// whether it changed.
+    /// Step of each frame: whether the list has just appeared, so is to be said. With the interface
+    /// hidden (F1) the game skips it whole: nothing changes until the interface comes back.
+    pub fn appears(&mut self, hud_hidden: bool, visible: bool) -> bool {
+        !hud_hidden && self.set_visible(visible) && visible
+    }
+
+    /// Show or hide: the hearts and the kept rows are forgotten on every change. Returns whether it
+    /// changed.
     pub fn set_visible(&mut self, visible: bool) -> bool {
         let changed = self.shown != visible;
         if changed {
