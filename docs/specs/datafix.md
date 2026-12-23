@@ -13,8 +13,8 @@ first brings it to its own version, then reads it as current data. Rustcraft doe
   advancements and the world's saved data; 500 for a structure template; 0 for the options; 4649
   for the debug screen profile. Any integer width is read, cut to 32 bits.
 - Data of a newer version is read as it is (the world list offers a backup first).
-- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 2558 for now:
-  1.16) is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
+- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 1948 for now:
+  1.14) is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
   what the world list says of a `level.dat`, converted from any version.
 
 ## World list and file moves

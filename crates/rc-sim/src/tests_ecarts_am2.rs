@@ -359,15 +359,15 @@ fn a_new_map_takes_no_old_map_number() {
     let (dir, data) = flat_world("map-counter");
     let maps = minecraft_data(&dir).join("maps");
     let old_maps: Vec<Vec<u8>> = (0..4)
-        .map(|n| dat(&with_version(snbt(&format!("{{data: {{xCenter: {n}, zCenter: 0, dimension: 0}}}}")), 1631)))
+        .map(|n| dat(&with_version(snbt(&format!("{{data: {{xCenter: {n}, zCenter: 0, dimension: 0}}}}")), TOO_OLD)))
         .collect();
     for (n, bytes) in old_maps.iter().enumerate() {
         write(&maps.join(format!("{n}.dat")), bytes);
     }
     let counter = maps.join("last_id.dat");
-    write(&counter, &dat(&with_version(snbt("{map: 3s}"), 1631)));
+    write(&counter, &dat(&with_version(snbt("{map: 3s}"), TOO_OLD)));
     let mut p = Probe::open(&dir, data.clone());
-    assert!(p.s.map_get(0).is_none(), "a map of 1.13 read as one of today");
+    assert!(p.s.map_get(0).is_none(), "a map too old to convert read as one of today");
     assert_eq!(p.s.map_create(500.0, 500.0, 0, true, false), 4);
     p.s.save(true);
     drop(p);
@@ -389,7 +389,7 @@ fn a_new_map_takes_no_old_map_number() {
 fn a_world_made_anew_forgets_the_files_to_keep() {
     let (dir, data) = flat_world("made-anew");
     let map = minecraft_data(&dir).join("maps").join("0.dat");
-    write(&map, &dat(&with_version(snbt("{data: {xCenter: 0, zCenter: 0, dimension: 0}}"), 1631)));
+    write(&map, &dat(&with_version(snbt("{data: {xCenter: 0, zCenter: 0, dimension: 0}}"), TOO_OLD)));
     let mut p = Probe::open(&dir, data.clone());
     assert!(p.s.map_get(0).is_none());
     assert!(crate::saved_data::is_kept(&map));
