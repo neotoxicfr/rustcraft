@@ -70,6 +70,34 @@ def write_region(path: Path, chunks: dict) -> None:
     path.write_bytes(table + body)
 
 
+def write_world(folder: Path, files: dict) -> None:
+    """A world folder from its files by path: a region file is a compound of chunks by place (`"0 31"`),
+    any other compound is a gzip file, a text is a file as it is."""
+    for name, content in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, str):
+            path.write_text(content, encoding="utf-8", newline="\n")
+        elif path.suffix == ".mca":
+            write_region(path, {tuple(map(int, place.split())): chunk for place, chunk in content.items()})
+        else:
+            path.write_bytes(gzip.compress(nbt.to_bytes(content, named=True), mtime=0))
+
+
+def read_world(folder: Path) -> dict:
+    """The files of a world folder, as `write_world` takes them."""
+    files = {}
+    for path in sorted(p for p in folder.rglob("*") if p.is_file() and p.name != "session.lock"):
+        name = path.relative_to(folder).as_posix()
+        if path.suffix == ".mca":
+            files[name] = {f"{x} {z}": chunk for (x, z), chunk in read_region(path)}
+        elif path.suffix in (".dat", ".nbt"):
+            files[name] = read_file(path)
+        else:
+            files[name] = path.read_text(encoding="utf-8")
+    return files
+
+
 def differences(left, right, at: str = ""):
     """Where two values differ. The fields of a compound have no order, the items of a list do."""
     if isinstance(left, dict) and isinstance(right, dict):
