@@ -24,22 +24,16 @@ impl Server {
             c.vel[2] *= k;
         }
         let pos = c.pos;
-        // `Src::Item`: a body whose step a shrieker answers for the player behind it.
-        let step = |s: &mut Server, player: Option<Ent>| {
-            s.object_step_on(under, pos, || Src::Item { owner: player, dampens: false });
-        };
+        // `Src::Item`: a body whose step a shrieker answers for the player behind it, the host or a
+        // guest, each with its own warning level.
         let pilot = c.passengers.first().filter(|_| crate::boat::riding::player_pilots(c)).map(|p| p.id());
-        match pilot {
-            None => step(self, None),
-            Some(id) if id == self.player_id => step(self, Some(Ent::Player)),
-            // A LAN guest: warned itself, with its own warning level.
-            Some(id) => {
-                let warns = self.mobs.rec.vib_blocks.contains_key(&under.0);
-                if !warns || self.on_player_by_id(id, |s| step(s, Some(Ent::Player))).is_none() {
-                    step(self, None);
-                }
+        let player = pilot.and_then(|id| {
+            if id == self.player_id {
+                return Some(self.uuid);
             }
-        }
+            self.kept_players().find(|(_, g)| g.player_id == id).map(|(_, g)| g.uuid)
+        });
+        self.object_step_on(under, pos, || Src::Item { player, dampens: false });
     }
 
     /// A body at `pos`, held by `support`, bounces off the block of state `effect` (0.2 under it):

@@ -1207,8 +1207,8 @@ impl Server {
                 self.landing_effects(d.pos, below, support, src);
             }
             if std::mem::take(&mut d.body.bounced) {
-                let dampens = dampens_vibrations(&d.stack.id);
-                self.bounced_off(d.pos, support, self.get(below), false, Src::Item { owner: None, dampens });
+                let src = self.item_src(d);
+                self.bounced_off(d.pos, support, self.get(below), false, src);
             }
             if d.on_ground {
                 d.body.fall = 0.0;

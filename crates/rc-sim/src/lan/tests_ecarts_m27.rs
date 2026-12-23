@@ -137,3 +137,23 @@ fn a_rolling_minecart_is_pushed_back_by_a_guest() {
     }
     p.s.lan_close();
 }
+
+/// The shrieker that answers a guest steering a boat on it warns that guest, not the host far from
+/// there: each player has its own warning level.
+#[test]
+fn a_guest_steering_a_boat_on_a_shrieker_is_warned_itself() {
+    let (mut p, _dir, _packets, _keep) = host_and_guest("m27-guest-warned");
+    p.s.pos = [60.5, -60.0, 0.5];
+    assert!(host_runs(&mut p, "difficulty hard").0);
+    assert!(host_runs(&mut p, "setblock 6 -60 0 minecraft:sculk_shrieker[can_summon=true]").0);
+    let boat = vehicle(&mut p, "oak_boat 6.5 -59.5 0.5");
+    assert!(host_runs(&mut p, "ride Guest mount @e[type=oak_boat,limit=1]").0, "the guest boards");
+    guest_mut(&mut p, 0).game_mode = 0;
+    let (i, mut c) = p.s.cart_take(boat).expect("boat");
+    c.on_ground = true;
+    p.s.cart_block_effects(&mut c);
+    p.s.cart_put(i, c);
+    let levels = (guest(&p, 0).vit.warden_tracker.warning_level, p.s.life.vit.warden_tracker.warning_level);
+    assert_eq!(levels, (1, 0), "guest, host");
+    p.s.lan_close();
+}
