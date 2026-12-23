@@ -1573,11 +1573,7 @@ impl crate::App {
             None
         };
         let (weather, env, palette) = (&self.weather, &self.env, &self.palette);
-        let raining_at = |p: [i32; 3]| {
-            rain && view.light_pair(p[0], p[1], p[2]).1 == 15
-                && weather.heights.get(p[0], p[2], weather.climate.sea_level) <= p[1]
-                && weather.climate.at(&view, p[0], p[1], p[2]) == crate::weather::Precip::Rain
-        };
+        let raining_at = |p: [i32; 3]| rain && weather.rain_reaches(&view, p);
         let center = |p: [i32; 3]| [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         let biome = |p: [i32; 3]| env.biome_at(&view, center(p));
         let foliage = |p: [i32; 3]| palette.get(env.biome_at(&view, center(p)) as usize).map_or(0x48b518, |c| c[1]);

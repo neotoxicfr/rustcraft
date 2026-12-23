@@ -637,6 +637,13 @@ fn half_width(dx: i32, dz: i32) -> (f32, f32) {
 }
 
 impl WeatherState {
+    /// Rain, when it rains, falls down to block `p`: open sky, nothing above, a rainy biome.
+    pub(crate) fn rain_reaches(&self, w: &WorldView<'_>, [x, y, z]: [i32; 3]) -> bool {
+        w.light_pair(x, y, z).1 == 15
+            && self.heights.get(x, z, self.climate.sea_level) <= y
+            && self.climate.at(w, x, y, z) == Precip::Rain
+    }
+
     /// Rain and snow columns of the frame (§ 1.4-1.7). Redone only when the camera block,
     /// the radius or the world change: the rest (scrolling, alpha) is in the shader.
     #[allow(clippy::too_many_arguments)]

@@ -2340,7 +2340,6 @@ impl Player {
         zd *= strength / dist;
         self.push([f64::from(xd), f64::from(yd), f64::from(zd)]);
         self.spin_attack_ticks = 20;
-        self.spin_attack = true;
         if self.on_ground {
             let input = Input { shift, ..Default::default() };
             self.descending = shift;

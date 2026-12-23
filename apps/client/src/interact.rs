@@ -24,6 +24,7 @@ mod fluid_use;
 pub(crate) mod instrument;
 mod placed_contents;
 mod redstone_wire_use;
+mod riptide;
 
 /// Brush use duration (ticks).
 const BRUSH_TICKS: i32 = 200;
@@ -1575,6 +1576,9 @@ impl crate::App {
                 }
             }
             "minecraft:trident" => {
+                if !self.may_ready_trident(&stack) {
+                    return UseRes::Fail;
+                }
                 self.start_using(hand, stack.item, 72000);
                 UseRes::Success { swing: false }
             }
@@ -1945,6 +1949,9 @@ impl crate::App {
         if let Some(u) = self.act.using.take()
             && self.hand_stack(u.hand).is_some_and(|s| s.item == u.item)
         {
+            if self.item_name(u.item) == "minecraft:trident" {
+                self.release_trident(u.hand, u.duration - u.remaining);
+            }
             self.spyglass_stop(u.item);
         }
     }

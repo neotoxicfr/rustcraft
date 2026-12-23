@@ -45,6 +45,19 @@ pub(crate) struct HeldStack<'a> {
 }
 
 impl HeldStack<'_> {
+    /// The next point of damage breaks the stack.
+    pub(super) fn about_to_break(&self) -> bool {
+        use rc_assets::item::StackView;
+        let wears_out = self.has("max_damage") && self.has("damage") && !self.has("unbreakable");
+        wears_out
+            && self.stack.is_some_and(|stack| {
+                let info = usize::try_from(stack.item).ok().and_then(|i| self.data.items.get(i));
+                let hold = crate::stack::Hold::NONE;
+                let view = crate::stack::StackRef { stack, info, ids: self.components, data: self.data, hold };
+                view.damage() + 1 >= view.max_damage()
+            })
+    }
+
     fn view(&self) -> Option<ItemView<'_>> {
         self.stack.map(|s| ItemView::new(s, self.data, self.ids))
     }
