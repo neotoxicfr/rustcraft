@@ -23,11 +23,15 @@ pub const HEADER: usize = 8192;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unreadable {
     Io(String),
-    /// Length announced beyond the reserved sectors.
+    /// Length announced beyond the reserved sectors, or header cut by the end of the file.
     Truncated,
-    /// Unknown or unsupported compression (LZ4, custom).
+    /// Its external `.mcc` stream is not there.
+    NoExternal,
+    /// Unknown or unsupported compression (custom).
     Compression(u8),
     Inflate(String),
+    /// The stream is whole, what it holds is not a chunk.
+    Damaged(String),
 }
 
 impl std::fmt::Display for Unreadable {
@@ -35,9 +39,41 @@ impl std::fmt::Display for Unreadable {
         match self {
             Unreadable::Io(e) => write!(f, "read: {e}"),
             Unreadable::Truncated => f.write_str("truncated"),
+            Unreadable::NoExternal => f.write_str("external stream missing"),
             Unreadable::Compression(t) => write!(f, "compression {t} not supported"),
             Unreadable::Inflate(e) => write!(f, "decompression: {e}"),
+            Unreadable::Damaged(e) => f.write_str(e),
         }
+    }
+}
+
+impl Unreadable {
+    /// The game finds nothing there: it says so in its log and goes on as if the chunk had never
+    /// been saved, whereas any other failure is reported to the player.
+    pub(crate) fn counts_as_absent(&self) -> bool {
+        matches!(self, Unreadable::Truncated | Unreadable::NoExternal | Unreadable::Compression(_))
+    }
+
+    /// The data itself is not known to be damaged: the disk failed, or a server with its own
+    /// compression wrote it.
+    pub(crate) fn may_be_sound(&self) -> bool {
+        self.may_pass() || matches!(self, Unreadable::Compression(_))
+    }
+
+    /// The disk failed, or another program holds the file: a later read may give the chunk.
+    pub(crate) fn may_pass(&self) -> bool {
+        matches!(self, Unreadable::Io(_))
+    }
+}
+
+/// A region file just opened: `None` when nothing is saved there (no file, or a folder in its place,
+/// like the game). A file that is there but does not open (held by another program, too many files
+/// open) says nothing of its chunks.
+pub(crate) fn if_there<T>(path: &Path, opened: std::io::Result<T>) -> Result<Option<T>, Unreadable> {
+    match opened {
+        Ok(file) => Ok(Some(file)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || path.is_dir() => Ok(None),
+        Err(e) => Err(io_error(e)),
     }
 }
 
@@ -329,12 +365,21 @@ impl Compressed {
 
 /// External stream `c.<x>.<z>.mcc` of a chunk.
 fn read_external(dir: &Path, cx: i32, cz: i32, kind: u8) -> Result<Option<Compressed>, Unreadable> {
-    let bytes = std::fs::read(dir.join(external_name(cx, cz))).map_err(io_error)?;
+    let path = dir.join(external_name(cx, cz));
+    if !path.is_file() {
+        return Err(Unreadable::NoExternal);
+    }
+    let bytes = std::fs::read(path).map_err(io_error)?;
     Ok(Some(Compressed::whole(kind & 0x7f, bytes)))
 }
 
 fn io_error(e: std::io::Error) -> Unreadable {
     Unreadable::Io(e.to_string())
+}
+
+/// Failed read of a chunk's bytes: the end of the file, or the disk.
+fn head_error(e: std::io::Error) -> Unreadable {
+    if e.kind() == std::io::ErrorKind::UnexpectedEof { Unreadable::Truncated } else { io_error(e) }
 }
 
 /// Under the region lock: the slot word read again (a writer may have moved the chunk since
@@ -370,7 +415,7 @@ fn fetch_sequential(
     let (sector, count) = (u64::from(known.slot >> 8), u64::from(known.slot & 0xff));
     file.seek(SeekFrom::Start(sector * SECTOR)).map_err(io_error)?;
     let mut head = [0u8; 5];
-    file.read_exact(&mut head).map_err(io_error)?;
+    file.read_exact(&mut head).map_err(head_error)?;
     let length = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
     if length == 0 {
         return Ok(None);
@@ -383,7 +428,7 @@ fn fetch_sequential(
         return Err(Unreadable::Truncated);
     }
     let mut buf = vec![0u8; (length - 1) as usize];
-    file.read_exact(&mut buf).map_err(|_| Unreadable::Truncated)?;
+    file.read_exact(&mut buf).map_err(head_error)?;
     Ok(Some(Compressed::whole(kind, buf)))
 }
 
@@ -422,7 +467,7 @@ fn fetch_positioned(
     buf.truncate(got);
     let mut head = [0u8; 5];
     // Fewer than 5 bytes left: the same error as the old read of the head.
-    (&buf[..]).read_exact(&mut head).map_err(io_error)?;
+    (&buf[..]).read_exact(&mut head).map_err(head_error)?;
     let length = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
     if length == 0 {
         return Ok(None);
@@ -748,6 +793,26 @@ impl RegionFile {
         (0..1024).filter(|&i| self.locations[i] != 0)
     }
 
+    /// Whether the game counts chunk `i` as stored when it lists a region: its slot leads to a
+    /// known compression and to a length its sectors can hold, or to an external stream whose
+    /// file is there. A damaged header is not a chunk of that list ([`RegionFile::present`]
+    /// only says that the slot is taken).
+    pub(crate) fn holds_chunk(&self, i: usize, cx: i32, cz: i32) -> bool {
+        let slot = self.locations[i];
+        let mut head = [0u8; 5];
+        if slot == 0 || !matches!(read_at(&self.file, &mut head, u64::from(slot >> 8) * SECTOR), Ok(5)) {
+            return false;
+        }
+        let [a, b, c, d, kind] = head;
+        if !matches!(kind & 0x7f, 1..=4 | 127) {
+            return false;
+        }
+        if kind & 0x80 != 0 {
+            return parent_dir(&self.path).join(external_name(cx, cz)).is_file();
+        }
+        (1..=1 + u64::from(slot & 0xff) * SECTOR).contains(&u64::from(u32::from_be_bytes([a, b, c, d])))
+    }
+
     pub fn timestamp(&self, i: usize) -> u32 {
         self.timestamps[i]
     }
@@ -889,18 +954,23 @@ impl SharedRegions {
     }
 
     /// The region file at `path`, opened if needed. A missing file is not remembered: the write
-    /// thread may create it later.
-    pub(crate) fn get(&self, path: &Path) -> Option<Arc<SharedRegion>> {
+    /// thread may create it later. One that does not open is an error ([`if_there`]).
+    pub(crate) fn get(&self, path: &Path) -> Result<Option<Arc<SharedRegion>>, Unreadable> {
         if let Some(r) = self.files().get(path) {
-            return Some(r.clone());
+            return Ok(Some(r.clone()));
         }
         // Opened outside the table lock: other folders and regions keep being served meanwhile.
-        let opened = Arc::new(SharedRegion::open(path).ok()?);
+        let Some(opened) = if_there(path, SharedRegion::open(path))?.map(Arc::new) else { return Ok(None) };
         let mut files = self.files();
         if files.len() >= MAX_OPEN_REGIONS {
             files.clear();
         }
-        Some(files.entry(path.to_owned()).or_insert(opened).clone())
+        Ok(Some(files.entry(path.to_owned()).or_insert(opened).clone()))
+    }
+
+    /// Closes one kept file: the next read opens it anew.
+    pub(crate) fn forget(&self, path: &Path) {
+        self.files().remove(path);
     }
 
     /// Closes every kept file (the ones a load still reads close when it ends).
@@ -1000,6 +1070,7 @@ pub fn decompress(kind: u8, stream: &[u8]) -> Result<Vec<u8>, Unreadable> {
         1 => flate2::read::GzDecoder::new(stream).read_to_end(&mut out),
         2 => flate2::read::ZlibDecoder::new(stream).read_to_end(&mut out),
         3 => return Ok(stream.to_vec()),
+        4 => return crate::lz4_blocks::decompress(stream).map_err(|e| Unreadable::Inflate(e.into())),
         k => return Err(Unreadable::Compression(k)),
     };
     r.map(|_| out).map_err(|e| Unreadable::Inflate(e.to_string()))

@@ -33,7 +33,8 @@ use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
 
 use crate::states::States;
-use crate::world::{Dimension, Load, LoadPlan};
+use crate::region::Unreadable;
+use crate::world::{Dimension, Load, LoadPlan, RawRead};
 
 /// Half-side of the square always processed in the first slice of a send (17 × 17).
 pub(crate) const SPAWN_RADIUS: i32 = 8;
@@ -149,6 +150,16 @@ pub(crate) struct Read {
     /// Entity chunks older than the conversion covers: not read (left out of `entities`), and
     /// never to be written over.
     pub(crate) too_old_entities: Vec<(i32, i32)>,
+    /// Chunks a folder holds and could not give (empty in `entities` and `poi`), told to the host
+    /// once adopted.
+    pub(crate) unread: Vec<Unread>,
+}
+
+/// A chunk of the folder `folder` that could not be read.
+pub(crate) struct Unread {
+    pub(crate) folder: &'static str,
+    pub(crate) chunk: (i32, i32),
+    pub(crate) why: Unreadable,
 }
 
 impl Read {
@@ -173,7 +184,7 @@ impl Read {
         plan: LoadPlan,
     ) -> Read {
         let (chunks, entities, poi) = if plan.shared_handle && plan.off_pool {
-            let mut parts = (Vec::new(), RawChunks::new(), RawChunks::new());
+            let mut parts = (Vec::new(), Vec::new(), Vec::new());
             for (p, saved) in dim.load_saved(list, data, states, per_task, plan) {
                 parts.0.push((p, saved.chunk));
                 parts.1.push((p, saved.entities));
@@ -185,11 +196,43 @@ impl Read {
             let (entities, poi) = (raw("entities"), raw("poi"));
             (dim.load_split_with(list, data, states, per_task, plan), entities, poi)
         };
+        Read::assembled(dim, chunks, entities, poi)
+    }
+
+    /// What the three folders gave, sorted out and converted.
+    pub(crate) fn assembled(
+        dim: &Dimension,
+        chunks: Vec<((i32, i32), Load)>,
+        entities: Vec<((i32, i32), RawRead)>,
+        poi: Vec<((i32, i32), RawRead)>,
+    ) -> Read {
+        let mut unread = Vec::new();
+        for (p, load) in &chunks {
+            let why = match load {
+                Load::Unreadable(e) => e.clone(),
+                Load::Skipped(crate::chunk::Skip::Corrupt(e)) => Unreadable::Damaged(e.clone()),
+                _ => continue,
+            };
+            unread.push(Unread { folder: "region", chunk: *p, why });
+        }
+        let entities = given("entities", entities, &mut unread);
+        let poi = given("poi", poi, &mut unread);
         let (entities, too_old_entities) = upgraded(entities, rc_datafix::FileKind::EntityChunk);
+        // Entities stored in the place of another chunk's: used there, like the game, which says so.
+        for (p, nbt) in &entities {
+            let Some(nbt) = nbt else { continue };
+            let stored = match nbt.get("Position") {
+                Some(Nbt::IntArray(at)) if at.len() == 2 => Some((at[0], at[1])),
+                _ => None,
+            };
+            if stored != Some(*p) {
+                dim.failed_reads.note_misplaced(dim.region_path("entities", *p), *p, stored);
+            }
+        }
         // Points of interest too old to convert are read as absent: the loaded chunk's blocks
         // give them again (only the claims are lost).
         let (poi, _) = upgraded(poi, rc_datafix::FileKind::PoiChunk);
-        Read { chunks, entities, poi, too_old_entities }
+        Read { chunks, entities, poi, too_old_entities, unread }
     }
 
     /// Keeps only the positions of `keep`.
@@ -198,11 +241,24 @@ impl Read {
         self.entities.retain(|(p, _)| keep.contains(p));
         self.poi.retain(|(p, _)| keep.contains(p));
         self.too_old_entities.retain(|p| keep.contains(p));
+        self.unread.retain(|u| keep.contains(&u.chunk));
     }
 }
 
 /// Raw compounds of a region folder, by position (absent: `None`).
 pub(crate) type RawChunks = Vec<((i32, i32), Option<Nbt>)>;
+
+/// The chunks `folder` gave; those it could not give become absent, listed in `unread`.
+fn given(folder: &'static str, list: Vec<((i32, i32), RawRead)>, unread: &mut Vec<Unread>) -> RawChunks {
+    let take = |(chunk, raw): ((i32, i32), RawRead)| {
+        let nbt = raw.unwrap_or_else(|why| {
+            unread.push(Unread { folder, chunk, why });
+            None
+        });
+        (chunk, nbt)
+    };
+    list.into_iter().map(take).collect()
+}
 
 /// Raw chunks of `kind` brought to the current data version (as the game does when it reads
 /// them); those older than the conversion covers become absent, listed apart.
@@ -326,7 +382,7 @@ mod tests {
         let (tx, jobs) = crossbeam_channel::unbounded::<Job>();
         let (out, rx) = crossbeam_channel::unbounded::<Batch>();
         let (started_tx, started) = crossbeam_channel::bounded::<()>(1);
-        let empty = || Read { chunks: Vec::new(), entities: Vec::new(), poi: Vec::new(), too_old_entities: Vec::new() };
+        let empty = || Read { chunks: Vec::new(), entities: Vec::new(), poi: Vec::new(), too_old_entities: Vec::new(), unread: Vec::new() };
         let counted = reads.clone();
         let gave_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let gave_up_here = gave_up.clone();

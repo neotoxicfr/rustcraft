@@ -46,11 +46,24 @@ const PROFILE_COMMENTS: [&str; 10] = [
     "Numbers first, opinions later.",
 ];
 
+/// Header remarks of the reports on a chunk not read or not written (our own wording too).
+const CHUNK_COMMENTS: [&str; 8] = [
+    "This chunk went for a walk.",
+    "Sixteen by sixteen blocks of regret.",
+    "A copy of your world is never a bad idea.",
+    "The disk said no.",
+    "Some sectors have a mind of their own.",
+    "There used to be a hill here.",
+    "Handle your region files with care.",
+    "Bedrock is hard, storage is harder.",
+];
+
 /// Kind of report: header title and remarks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Crash,
     Profile,
+    ChunkIo,
 }
 
 /// Common header (`---- <title> ----`, remark, empty line); `nanos` draws the remark.
@@ -58,6 +71,7 @@ pub fn header(kind: Kind, nanos: u128) -> String {
     let (title, list): (&str, &[&str]) = match kind {
         Kind::Crash => ("Minecraft Crash Report", &COMMENTS),
         Kind::Profile => ("Minecraft Profiler Results", &PROFILE_COMMENTS),
+        Kind::ChunkIo => ("Minecraft Chunk IO Error Report", &CHUNK_COMMENTS),
     };
     format!("---- {title} ----\n// {}\n\n", list[(nanos % list.len() as u128) as usize])
 }

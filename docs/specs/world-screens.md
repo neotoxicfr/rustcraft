@@ -153,6 +153,4 @@ cannot yet open itself to the network (reason in the tooltip).
   file the game reads with more than 127 nested levels, an escaped half character or a number too
   large for a double does not stop the load, but its entry is left out.
 - A failed creation removes the folder it had begun (the game leaves it).
-- Optimization: chunks from an older version are counted "skipped" (no
-  conversion); only `region` files are walked.
 - "Report Bug" link opened without a confirmation screen.

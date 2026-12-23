@@ -243,6 +243,7 @@ pub(crate) fn run() {
         hotbars: Default::default(),
         recipe_book: recipe_book::RecipeBook::new(),
         toasts: Default::default(),
+        storage: Default::default(),
         fx: Default::default(),
         ev: Default::default(),
         block_anim: block_anim::BlockAnim::new(&data),

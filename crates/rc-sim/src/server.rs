@@ -74,6 +74,8 @@ pub struct Handle {
     pub debug_chunks: Arc<crate::debug_chunks::DebugChunks>,
     /// The client's new language table, picked up by the server on its next loop turn.
     language: LanguageRequest,
+    /// What the world's storage has to tell the player.
+    alerts: Arc<crate::storage_alerts::StorageAlerts>,
 }
 
 /// A language table the client hands to its integrated server (`None`: nothing new).
@@ -125,6 +127,12 @@ impl Handle {
     /// automatic save.
     pub fn saving(&self) -> bool {
         self.saving.load(Ordering::Acquire)
+    }
+
+    /// Chunks that could not be read or written, disk nearly full. To be kept after the world is
+    /// closed: its last save may fail too.
+    pub fn storage_alerts(&self) -> Arc<crate::storage_alerts::StorageAlerts> {
+        self.alerts.clone()
     }
 
     /// Singleplayer pause (pause screen open), `integrated-server.md` § 9.
@@ -201,6 +209,8 @@ pub fn start_in_language(
     let dr = debug_report.clone();
     let ended = Arc::new(AtomicBool::new(false));
     let en = ended.clone();
+    let alerts: Arc<crate::storage_alerts::StorageAlerts> = Arc::default();
+    let al = alerts.clone();
     let debug_chunks: Arc<crate::debug_chunks::DebugChunks> = Arc::default();
     let dc = debug_chunks.clone();
     let thread = std::thread::Builder::new().name("singleplayer".into()).stack_size(SOLO_STACK).spawn(move || {
@@ -218,6 +228,8 @@ pub fn start_in_language(
                 s.entity_distance_req = ed;
                 s.gen_debug = gd;
                 s.debug_report = dr;
+                s.alerts = al;
+                s.warn_on_low_disk();
                 s.debug_chunks = dc;
                 s.prep_open(pr);
                 s.run()
@@ -244,6 +256,7 @@ pub fn start_in_language(
         debug_report,
         debug_chunks,
         language: language_request,
+        alerts,
     }))
 }
 
@@ -277,9 +290,13 @@ pub struct Server {
     pub(crate) entities: HashMap<(i32, i32), Vec<(i32, Nbt)>>,
     /// Where each compound of `entities` sits, checked at every read (`kept_entity_index`).
     pub(crate) kept_index: crate::commands::kept_entity_index::KeptEntityIndex,
-    /// Entity chunks on disk older than the conversion covers: their entities are not read and
-    /// their file is never written over.
+    /// Entity chunks on disk older than the conversion covers, or that could not be read: their
+    /// entities are not there and their file is never written over.
     pub(crate) too_old_entity_chunks: HashSet<(i32, i32)>,
+    /// Chunks the disk failed to give, read again now and then (`unread_chunks.rs`).
+    pub(crate) unread: crate::unread_chunks::UnreadChunks,
+    /// Their reading under way, whatever the world.
+    pub(crate) rereading: Option<crate::unread_chunks::Attempt>,
     pub(crate) next_entity: i32,
     pub(crate) paused: Arc<AtomicBool>,
     /// Save in progress (read by the client: indicator), reset to false by the write thread.
@@ -295,6 +312,8 @@ pub struct Server {
     pub(crate) gen_debug: Arc<crate::gen_debug::GenDebug>,
     /// F3 server values requested by the client (`debug_report.rs`).
     pub(crate) debug_report: Arc<crate::debug_report::DebugReport>,
+    /// What the world's storage has to tell the host (`storage_alerts.rs`).
+    pub(crate) alerts: Arc<crate::storage_alerts::StorageAlerts>,
     /// Squares of chunks requested by the client's F3 view (`debug_chunks.rs`).
     pub(crate) debug_chunks: Arc<crate::debug_chunks::DebugChunks>,
     was_paused: bool,
@@ -671,6 +690,8 @@ impl Server {
             entities: HashMap::new(),
             kept_index: Default::default(),
             too_old_entity_chunks: HashSet::new(),
+            unread: Default::default(),
+            rereading: None,
             next_entity: 2,
             paused,
             saving: Arc::new(AtomicBool::new(false)),
@@ -680,6 +701,7 @@ impl Server {
             entity_distance_req: Arc::new(AtomicU64::new(1.0f64.to_bits())),
             gen_debug: Arc::default(),
             debug_report: Arc::default(),
+            alerts: Arc::default(),
             debug_chunks: Arc::default(),
             was_paused: false,
             tick: 0,
@@ -1174,18 +1196,19 @@ impl Server {
         self.join_light(crate::light_async::Site::Adopt);
         #[cfg(test)]
         crate::loader::ADOPTED.with(|a| a.borrow_mut().extend_from_slice(missing));
+        // Those that fill a place left empty because the disk had failed.
+        let mut late = Vec::new();
         let mut generate = Vec::new();
         for (p, l) in read.chunks {
+            let settled = self.settle_unread_chunk(p, &l);
+            if l.is_made_again() {
+                generate.push(p);
+            }
             let slot = match l {
                 Load::Loaded(c) => Some(c),
-                Load::Absent | Load::Skipped(crate::chunk::Skip::NotFull(_)) => {
-                    generate.push(p);
-                    None
-                }
+                Load::Absent | Load::Skipped(crate::chunk::Skip::NotFull(_)) => None,
                 Load::Skipped(s) => {
-                    if !matches!(s, crate::chunk::Skip::NotFull(_)) {
-                        eprintln!("singleplayer: chunk {p:?} ignored: {s}");
-                    }
+                    eprintln!("singleplayer: chunk {p:?} ignored: {s}");
                     None
                 }
                 Load::Unreadable(e) => {
@@ -1193,6 +1216,9 @@ impl Server {
                     None
                 }
             };
+            if settled && slot.is_some() {
+                late.push(p);
+            }
             self.chunks.insert(p, slot);
             self.import_chunk_ticks(p);
         }
@@ -1207,10 +1233,6 @@ impl Server {
             generate.extend(missing.iter().copied().filter(|p| absent.contains(p)));
         }
         self.want_generated(generate);
-        for &p in &read.too_old_entities {
-            eprintln!("singleplayer: entities of chunk {p:?} ignored: not converted (version too old, or damaged data)");
-            self.too_old_entity_chunks.insert(p);
-        }
         self.poi_loaded(read.poi); // F05: points of interest
         // Entities chunk by chunk in the order of the request, each chunk adopted before the next
         // one draws its identifiers: the identifiers (and the ground items' saved UUIDs, the mobs'
@@ -1243,13 +1265,27 @@ impl Server {
                     *e = normal;
                 }
             }
+            let come_since = self.settle_unread_entities(p);
             self.entities.insert(p, list);
             if had_bolt {
                 // Written by an older Rustcraft: the chunk is saved again without them.
                 self.life.drop_chunks.insert(p);
             }
             self.adopt_entities_of(p);
+            if let Some(others) = come_since {
+                if self.entities.get(&p).is_some_and(|l| !l.is_empty()) {
+                    late.push(p);
+                }
+                self.keep_beside(p, others);
+            }
         }
+        // After the entities: what an earlier read could not give is settled by then.
+        for &p in &read.too_old_entities {
+            eprintln!("singleplayer: entities of chunk {p:?} ignored: not converted (version too old, or damaged data)");
+            self.too_old_entity_chunks.insert(p);
+        }
+        self.note_unread(&read.unread);
+        self.send_again(&late);
     }
 
     /// The entities read with chunk `p` made live (furnaces and brewing stands: with the other
@@ -1710,6 +1746,7 @@ impl Server {
         crate::commands::cmds_ents::debug_profiler_tick_start(self.tick); // `/debug start`
         // (0 bis) chunks read on the separate thread, adopted before everything else in the tick.
         self.poll_loader();
+        self.report_storage_failures();
         self.stage_log.lap(TickStage::ChunkAdoption);
         // (1) client messages, after its language change (a command typed next is read in it).
         self.take_language_change();
@@ -1771,6 +1808,9 @@ impl Server {
         }
         // (3) chunks.
         self.update_tracking();
+        if !paused {
+            self.read_failed_chunks_again();
+        }
         self.poll_gen();
         self.stage_log.lap(TickStage::Tracking);
         // Batches finished during the tick: adopted right away, sent in this tick rather
@@ -1877,6 +1917,7 @@ impl Server {
         self.award_custom("leave_game", 1); // S9: leaving statistic (like removing a player from the list)
         self.save(true);
         // Region files kept open for reading: closed before the folder is deleted or reused.
+        self.rereading = None;
         self.dim.close_region_files();
         self.dims.parked.iter().for_each(|w| w.dim.close_region_files());
         if let Some(l) = self.lock.take() {
@@ -2114,6 +2155,7 @@ mod handle_tests {
             debug_report: Arc::default(),
             debug_chunks: Arc::default(),
             language: Arc::default(),
+            alerts: Arc::default(),
         }
     }
 

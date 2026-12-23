@@ -73,7 +73,7 @@ fn chunks_too_old_to_convert_are_never_generated_over() {
     write_raw(&dir, (2, 0), &old_proto);
     let before = (read_raw(&dir, (1, 0)), read_raw(&dir, (2, 0)));
     let outs = generate(&mut w, &rx, &[(0, 0), (4, 0), (30, 0)]);
-    let refused: Vec<(i32, i32)> = outs.iter().filter_map(|o| if let Out::Refused(p) = o { Some(*p) } else { None }).collect();
+    let refused: Vec<(i32, i32)> = outs.iter().filter_map(|o| if let Out::Refused(p, false) = o { Some(*p) } else { None }).collect();
     // (4, 0) itself is clear, but its neighbour (3, 0) still to decorate touches the old proto-chunk.
     assert_eq!(refused, [(0, 0), (4, 0)], "the chunks whose generation reaches the old ones are refused");
     assert_eq!(made(&outs), [(30, 0)], "only the distant chunk is made");

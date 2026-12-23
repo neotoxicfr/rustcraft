@@ -24,6 +24,7 @@ pub mod input;
 pub mod level;
 mod loader;
 pub mod lock;
+mod lz4_blocks; // chunk streams of a server set to LZ4
 pub mod mem_stats;
 pub mod nbtio;
 pub mod newworld;
@@ -56,6 +57,8 @@ mod save;
 pub mod server;
 pub mod states;
 pub mod storage;
+pub mod storage_alerts; // chunks not read or written, disk nearly full: told to the host
+mod unread_chunks; // chunks the disk failed to give: read again until it does
 pub mod version_info;
 pub mod world;
 // W8a: equipment attributes, client packets specific to singleplayer.
@@ -314,6 +317,8 @@ mod tests_g3f11;
 mod tests_g3f13;
 #[cfg(test)]
 mod tests_chunk_tickets; // pearl and fight tickets, state kept with its dimension
+#[cfg(test)]
+mod tests_ecarts_m24; // saves: LZ4 chunks, storage failures told to the host, level.dat, damaged player file
 #[cfg(test)]
 mod tests_ecarts_zs1; // living zone around the players on every view and simulation distance
 #[cfg(test)]

@@ -26,6 +26,8 @@ mod tests_command_relay;
 #[cfg(test)]
 mod tests_dimensions; // players of different worlds: presence, cracks, tracking and world events
 #[cfg(test)]
+mod tests_ecarts_m24; // a chunk read late reaches every player of its world
+#[cfg(test)]
 mod tests_commands_reach_guests; // selectors, player commands, whispers, bars, chat tags, arrival scoreboard
 #[cfg(test)]
 mod tests_shared_vehicles; // host and guest on one camel, in one boat: an entry and a seat each
@@ -1054,7 +1056,10 @@ impl Server {
         }
         l.left_saves.clear();
         if let Some(w) = self.writer.take() {
+            // Like the closing save: what this thread could not write goes away with it.
+            let failed = w.failed.clone();
             w.finish();
+            self.tell_storage_failures(failed.take());
         }
     }
 
@@ -2332,6 +2337,33 @@ mod own_state_tests {
         crate::save::TEST_WRITER_DELAY_MS.with(|d| d.set(1_000));
         t.s.writer = Some(crate::save::Writer::new());
         crate::save::TEST_WRITER_DELAY_MS.with(|d| d.set(0));
+    }
+
+    /// A chunk that could not be written before a guest comes back (a folder in the place of its region
+    /// file): the host is told, though the return ends the write thread that knew of it.
+    #[test]
+    fn a_write_that_failed_before_a_guest_came_back_is_told() {
+        let mut t = open("failed-before-return");
+        publish(&mut t, false);
+        let _first = join(&mut t, "Guest", 2);
+        if let Some(w) = t.s.writer.take() {
+            w.finish();
+        }
+        // Written on this thread: the failure is noted before the guest is back.
+        crate::save::TEST_WRITER_NO_THREAD.set(true);
+        std::fs::create_dir_all(t.s.dim.region_path("entities", (320, 0))).expect("folder");
+        t.s.spawn_item([5120.5, 64.0, 0.5], [0.0; 3], stack("minecraft:stone", 1), 0);
+        t.s.save(false);
+        t.s.lan_leave(0);
+        // The save of the departure still queued, as when the disk is slow.
+        let queued = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let lan = t.s.lan.as_mut().expect("published");
+        lan.left_saves.last_mut().expect("just left").1 = queued;
+        assert!(t.s.alerts.take_failures().is_empty());
+        let _back = join(&mut t, "Guest", 2);
+        crate::save::TEST_WRITER_NO_THREAD.set(false);
+        let told: Vec<_> = t.s.alerts.take_failures().into_iter().map(|f| (f.load, f.storage, f.chunk)).collect();
+        assert_eq!(told, [(false, "entities", (320, 0))]);
     }
 
     /// The guest seated last: where it stands, what its first hotbar slot holds.

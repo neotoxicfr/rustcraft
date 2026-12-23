@@ -116,8 +116,9 @@ harm and is written like the game writes it.
   a converted chunk is marked to be written back at the next save. The generation thread converts
   the chunks it rereads the same way; a converted proto-chunk is written back converted.
 - Entity chunks and points of interest, as they are read.
-- "Optimize World": every chunk, entity chunk and points of interest chunk of an older version is
-  converted and rewritten ("converted"); one too old is "skipped".
+- "Optimize World": `level.dat` first (`anvil-world.md` § 8.5), then every chunk, entity chunk and
+  points of interest chunk of an older version is converted and rewritten ("converted"); one too
+  old is "skipped".
 
 ## Too old
 

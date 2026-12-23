@@ -164,16 +164,12 @@ fn edit_chunks(
 fn read_chunk(file: &mut RegionFile, (cx, cz): At) -> Result<Option<Vec<u8>>, UpgradeError> {
     match file.read(region::local_index(cx, cz), cx, cz) {
         Ok(chunk) => Ok(chunk),
-        // The game reads it.
-        Err(Unreadable::Compression(4)) => {
-            Err(UpgradeError::Unsupported(format!("chunk {cx} {cz}: LZ4 compression is not read yet")))
-        }
         // The file was read whole just before, for its copy: these are a head cut by the end of the
         // file, a missing external file, a wrong length or an unknown compression. The chunk stays
         // as it is.
-        Err(Unreadable::Io(_) | Unreadable::Truncated | Unreadable::Compression(_)) => Ok(None),
+        Err(Unreadable::Io(_) | Unreadable::Truncated | Unreadable::NoExternal | Unreadable::Compression(_)) => Ok(None),
         // Like the game, one damaged chunk in reach of an old structure stops the whole upgrade.
-        Err(e @ Unreadable::Inflate(_)) => Err(stopped_by((cx, cz), e)),
+        Err(e @ (Unreadable::Inflate(_) | Unreadable::Damaged(_))) => Err(stopped_by((cx, cz), e)),
     }
 }
 
@@ -450,9 +446,10 @@ mod tests {
         }
         let error = |file: &[u8]| rule(file).map(|_| ()).unwrap_err();
         assert!(matches!(error(&damaged(5, b"text")), UpgradeError::Unexpected(_)));
-        // Not compressed, and not NBT either.
-        assert!(matches!(error(&damaged(4, &[3])), UpgradeError::Unexpected(_)));
-        assert!(matches!(error(&damaged(4, &[4])), UpgradeError::Unsupported(_)));
+        // Not compressed, and not NBT either; not an LZ4 stream.
+        for compression in [3, 4] {
+            assert!(matches!(error(&damaged(4, &[compression])), UpgradeError::Unexpected(_)));
+        }
         // Out of reach, it is not read.
         write_index(&world, "Monument", &[start("Monument", (9, 0), "OMB")]);
         rule(&damaged(5, b"text")).unwrap();

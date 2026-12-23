@@ -154,12 +154,35 @@ pub struct PlayerData {
     pub post_effects_dirty: bool,
 }
 
+/// A player file that cannot be read, kept aside before its older copy takes its place (and the
+/// next save its name): `<uuid>_corrupted_<local date>.dat`, like the game. Nothing without such a
+/// file; a failed copy only reaches the log.
+fn keep_damaged_file(dir: &Path, name: &str) {
+    let path = dir.join(format!("{name}.dat"));
+    if !path.is_file() {
+        return;
+    }
+    let date = crate::storage::file_name_date(crate::storage::local_datetime(crate::progress::now_ms()));
+    let kept = dir.join(format!("{name}_corrupted_{date}.dat"));
+    match std::fs::copy(&path, &kept) {
+        Ok(_) => eprintln!("singleplayer: {} unreadable, kept as {}", path.display(), kept.display()),
+        Err(e) => eprintln!("singleplayer: {} unreadable, not kept aside: {e}", path.display()),
+    }
+}
+
 impl PlayerData {
+    /// The player's file, otherwise its `.dat_old` (the damaged one then kept aside, see
+    /// [`keep_damaged_file`]), otherwise a new player.
     pub fn read(world: &Path, uuid: u128) -> PlayerData {
         let dir = world.join("players").join("data");
         let name = nbtio::uuid_text(uuid);
         let path = dir.join(format!("{name}.dat"));
-        let root = nbtio::read_dat(&path).or_else(|_| nbtio::read_dat(&dir.join(format!("{name}.dat_old")))).ok();
+        let root = nbtio::read_dat(&path)
+            .or_else(|_| {
+                keep_damaged_file(&dir, &name);
+                nbtio::read_dat(&dir.join(format!("{name}.dat_old")))
+            })
+            .ok();
         let exists = root.is_some();
         let mut root = root.unwrap_or(Nbt::Compound(Vec::new()));
         // Converted when older, like the game (one older than the conversion covers is read as

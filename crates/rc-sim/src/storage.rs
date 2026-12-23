@@ -41,10 +41,11 @@ fn reserved(name: &str) -> bool {
             && stem.as_bytes()[3] != b'0')
 }
 
-/// First free name in `dir` for `base` (+ `suffix`): cleaned name, then " (n)" added from 1
-/// as long as the folder exists (case ignored on Windows). A base already ending in " (n)" keeps
-/// it and gets a second counter ("World (3)" → "World (3) (1)"): the game's copy-counter
-/// pattern never matches (quirk reproduced, `docs/quirks-to-reproduce.md`).
+/// First free name in `dir` for `base` (+ `suffix`): cleaned name, then " (n)" added from 1 as
+/// long as something has that name for the file system, whose rule on upper and lower case is the
+/// one that counts, like the game (a link leading nowhere takes its name too). A base already
+/// ending in " (n)" keeps it and gets a second counter ("World (3)" → "World (3) (1)"): the game's
+/// copy-counter pattern never matches (quirk reproduced, `docs/quirks-to-reproduce.md`).
 pub fn find_available_name(dir: &Path, base: &str, suffix: &str) -> String {
     let mut base = sanitize_name(base);
     if reserved(&base) {
@@ -54,9 +55,6 @@ pub fn find_available_name(dir: &Path, base: &str, suffix: &str) -> String {
     let limit = |s: &str, n: usize| -> String { s.chars().take(n).collect() };
     let max = 255usize.saturating_sub(suffix.chars().count());
     base = limit(&base, max);
-    let taken: Vec<String> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect())
-        .unwrap_or_default();
     loop {
         let mut name = base.clone();
         if count != 0 {
@@ -65,7 +63,7 @@ pub fn find_available_name(dir: &Path, base: &str, suffix: &str) -> String {
             name.push_str(&tail);
         }
         name.push_str(suffix);
-        if !taken.contains(&name.to_lowercase()) && !dir.join(&name).exists() {
+        if std::fs::symlink_metadata(dir.join(&name)).is_err() {
             return name;
         }
         count += 1;
@@ -175,7 +173,7 @@ fn moved(from: &Path, to: &Path) -> bool {
 }
 
 /// Date in file names, like the game: `YYYY-MM-DD_HH-MM-SS`.
-fn file_name_date((y, mo, d, h, mi, s): (i64, u32, u32, u32, u32, u32)) -> String {
+pub(crate) fn file_name_date((y, mo, d, h, mi, s): (i64, u32, u32, u32, u32, u32)) -> String {
     format!("{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}")
 }
 
@@ -199,15 +197,50 @@ pub fn usable_space(dir: &Path) -> u64 {
         let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, std::ptr::null_mut(), std::ptr::null_mut()) };
         if ok != 0 { avail } else { u64::MAX }
     }
-    #[cfg(not(windows))]
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    {
+        use std::ffi::{c_char, c_int};
+        use std::os::unix::ffi::OsStrExt;
+        /// Figures of a file system as the C library gives them (same layout for the GNU library
+        /// and musl on 64 bits): size of a block and of a fragment, fragments in all, free, usable
+        /// by us, then the files, the identifier, the flags, the longest name and room to spare.
+        #[repr(C)]
+        struct FileSystem {
+            block: u64,
+            fragment: u64,
+            all: u64,
+            free: u64,
+            usable: u64,
+            rest: [u64; 16],
+        }
+        unsafe extern "C" {
+            fn statvfs(path: *const c_char, out: *mut FileSystem) -> c_int;
+        }
+        let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return u64::MAX };
+        let mut fs = FileSystem { block: 0, fragment: 0, all: 0, free: 0, usable: 0, rest: [0; 16] };
+        // SAFETY: zero-terminated string, structure at least as large as the one the call fills in.
+        let known = unsafe { statvfs(path.as_ptr(), &mut fs) } == 0;
+        if known { fs.usable.saturating_mul(fs.fragment) } else { u64::MAX }
+    }
+    #[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64"))))]
     {
         let _ = dir;
         u64::MAX
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the free space [`low_disk_space`] finds, on this thread.
+    pub(crate) static TEST_FREE_SPACE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 /// Less than `LOW_DISK` free under the world: warning before opening it.
 pub fn low_disk_space(dir: &Path) -> bool {
+    #[cfg(test)]
+    if let Some(free) = TEST_FREE_SPACE.get() {
+        return is_low(free);
+    }
     is_low(usable_space(dir))
 }
 
@@ -251,27 +284,60 @@ pub fn local_offset_secs() -> i64 {
     }
     #[cfg(unix)]
     {
-        use std::ffi::{c_char, c_int, c_long};
-        /// Date and time split up by the C library (same layout under Linux, macOS and the BSDs):
-        /// nine counters, offset east of UTC in seconds, name of the zone.
-        #[repr(C)]
-        struct SplitTime {
-            counters: [c_int; 9],
-            offset: c_long,
-            zone: *const c_char,
-        }
-        unsafe extern "C" {
-            fn localtime_r(secs: *const i64, out: *mut SplitTime) -> *mut SplitTime;
-        }
-        let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
-        let mut split = SplitTime { counters: [0; 9], offset: 0, zone: std::ptr::null() };
-        // SAFETY: both pointers are valid for the call, which only fills in `split`.
-        let known = !unsafe { localtime_r(&now, &mut split) }.is_null();
-        if known { split.offset } else { 0 }
+        unix_offset_at(std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64))
     }
     #[cfg(not(any(windows, unix)))]
     {
         0
+    }
+}
+
+/// Offset in seconds of the local time zone at `secs` (seconds since 1970), 0 if unknown.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn unix_offset_at(secs: i64) -> i64 {
+    use std::ffi::{c_char, c_int, c_long};
+    /// Date and time split up by the C library (same layout under Linux, macOS and the BSDs):
+    /// nine counters, offset east of UTC in seconds, name of the zone.
+    #[repr(C)]
+    struct SplitTime {
+        counters: [c_int; 9],
+        offset: c_long,
+        zone: *const c_char,
+    }
+    unsafe extern "C" {
+        fn localtime_r(secs: *const i64, out: *mut SplitTime) -> *mut SplitTime;
+    }
+    let mut split = SplitTime { counters: [0; 9], offset: 0, zone: std::ptr::null() };
+    // SAFETY: both pointers are valid for the call, which only fills in `split`.
+    let known = !unsafe { localtime_r(&secs, &mut split) }.is_null();
+    if known { split.offset } else { 0 }
+}
+
+/// Local offset (seconds) at an instant (ms).
+#[cfg(test)]
+type Zone = fn(i64) -> i64;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the local time zone, on this thread.
+    pub(crate) static TEST_ZONE: std::cell::Cell<Option<Zone>> = const { std::cell::Cell::new(None) };
+}
+
+/// Local time zone offset in seconds at instant `ms`: a date of the other season has the hour it
+/// had then, not the one today's rule would give it.
+pub fn local_offset_at(ms: i64) -> i64 {
+    #[cfg(test)]
+    if let Some(zone) = TEST_ZONE.get() {
+        return zone(ms);
+    }
+    #[cfg(unix)]
+    {
+        unix_offset_at(ms.div_euclid(1000))
+    }
+    #[cfg(not(unix))]
+    {
+        local_zone_at(ms).map_or_else(local_offset_secs, |z| z.0)
     }
 }
 
@@ -350,7 +416,7 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 
 /// Local date and time (year, month, day, hour, minute, second) of a Unix instant in ms.
 pub fn local_datetime(ms: i64) -> (i64, u32, u32, u32, u32, u32) {
-    civil_from_secs(ms.div_euclid(1000) + local_offset_secs())
+    civil_from_secs(ms.div_euclid(1000) + local_offset_at(ms))
 }
 
 /// Date and time (year, month, day, hour, minute, second) of `s` seconds since 1970.
@@ -707,8 +773,10 @@ fn list_tree(
 
 /// Optimisation progress, read by the screen while the thread works. Like the game, the chunk
 /// counters and the pass progress restart with each pass; the dimensions' progress does not.
-#[derive(Default)]
 pub struct Optimize {
+    /// The world's dimensions, in the order they are worked on: the three of the game, then those
+    /// its settings or its data packs add.
+    pub dims: Vec<String>,
     /// 0 counting, 1 upgrading, 2 finished (last dimension worked on).
     pub stage: AtomicU8,
     /// Pass: 0 none yet, otherwise rank + 1 in [`OPTIMIZE_PASSES`].
@@ -717,9 +785,9 @@ pub struct Optimize {
     pub total: AtomicU32,
     pub converted: AtomicU32,
     pub skipped: AtomicU32,
-    /// Progress (`f32` bits) of each dimension (Overworld, Nether, End): its region files done
-    /// over all the region files of the pass.
-    pub dim_progress: [AtomicU32; 3],
+    /// Progress (`f32` bits) of each dimension of `dims`: its region files done over all the
+    /// region files of the pass.
+    pub dim_progress: Vec<AtomicU32>,
     /// Progress (`f32` bits) of the pass, in region files.
     pub progress: AtomicU32,
     pub cancel: AtomicBool,
@@ -728,7 +796,31 @@ pub struct Optimize {
     cancel_after: AtomicU32,
 }
 
+/// The three dimensions of the game.
+impl Default for Optimize {
+    fn default() -> Optimize {
+        Optimize::new(crate::server::DIMENSIONS.iter().map(|d| (*d).to_owned()).collect())
+    }
+}
+
 impl Optimize {
+    /// Nothing done yet on the dimensions `dims` (those [`refresh_level`] gives).
+    pub fn new(dims: Vec<String>) -> Optimize {
+        Optimize {
+            dim_progress: dims.iter().map(|_| AtomicU32::default()).collect(),
+            dims,
+            stage: AtomicU8::default(),
+            pass: AtomicU8::default(),
+            total: AtomicU32::default(),
+            converted: AtomicU32::default(),
+            skipped: AtomicU32::default(),
+            progress: AtomicU32::default(),
+            cancel: AtomicBool::default(),
+            #[cfg(test)]
+            cancel_after: AtomicU32::default(),
+        }
+    }
+
     pub fn dim_progress(&self, k: usize) -> f32 {
         f32::from_bits(self.dim_progress[k].load(Ordering::Relaxed))
     }
@@ -760,6 +852,42 @@ pub fn optimize_cancels_at_once() -> bool {
 /// Passes of the optimisation in the game's order: (folder of the dimension, status key suffix).
 pub const OPTIMIZE_PASSES: [(&str, &str); 3] = [("entities", "entities"), ("poi", "poi"), ("region", "chunks")];
 
+/// What the game does to a world before it optimises it: its `level.dat` read (ours alone never
+/// falls back on its copy: the screen this starts from does not open on a damaged file), brought to
+/// this version and written back with the date of the day, the former file kept as `level.dat_old`.
+/// Returns the name of the world and its dimensions, those of its data packs included when the
+/// game's jar is at hand (`data`), taken by the `rules` of an opening. An error leaves every file as
+/// it was: the world is not to be optimised.
+pub fn refresh_level(
+    world: &Path,
+    data: Option<&rc_data::VersionData>,
+    rules: crate::packs::OpenRules,
+) -> Result<(String, Vec<String>), Error> {
+    let mut level = crate::level::Level::from_root(read_level(world, false)?)?;
+    // The same worlds as at opening: what the conversion does not cover is never written over.
+    let version = level.data_version;
+    if rc_datafix::requires_file_fixing(version) || version < rc_datafix::OLDEST_CONVERTIBLE {
+        return Err(Error::Refused(format!(
+            "world with data version {version}: open it first with the official game 26.3"
+        )));
+    }
+    let mut settings = crate::dims::GenSettings::read(world);
+    let jar = data.and_then(crate::registries::client_jar).and_then(|j| crate::registries::Jar::read(&j).ok());
+    if let Some(mut jar) = jar {
+        let (_, packs) = crate::packs::open(&mut jar, world, level.root.get("Data"), rules);
+        if let Some(d) = nbtio::get_mut(&mut level.root, "Data") {
+            crate::packs::write_config(d, &packs);
+        }
+        settings = settings.with_pack_dimensions(&crate::datapack::DataPack::dimensions_from_jar(&jar));
+    }
+    crate::save::refresh_level_root(&mut level.root, None);
+    // A failed write only reaches the log, like the game: the chunks are optimised all the same.
+    if let Err(e) = write_level(world, &level.root) {
+        eprintln!("world optimisation: level.dat not written: {e}");
+    }
+    Ok((level.name, settings.dimension_names()))
+}
+
 /// Optimisation ("Optimize World"), three passes like the game: entity chunks, points of
 /// interest, then block chunks, each dimension in turn. A pass counts the region files holding
 /// chunks, then reads the chunks of each file again: in the block pass, `erase_cache` removes stored
@@ -777,7 +905,7 @@ pub fn optimize(world: &Path, erase_cache: bool, p: &Optimize) {
 }
 
 fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize, hold: usize) {
-    let dims = crate::server::DIMENSIONS;
+    let dims = &p.dims;
     for (rank, (folder, _)) in OPTIMIZE_PASSES.iter().enumerate() {
         for c in [&p.total, &p.converted, &p.skipped] {
             c.store(0, Ordering::Relaxed);
@@ -803,7 +931,7 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize, 
                 // Files finished, under the lock so that the shown progress only grows.
                 let done = std::sync::Mutex::new(0usize);
                 // Only block chunks are converted with their dimension, like the game.
-                let dimension = (kind == rc_datafix::FileKind::Chunk).then_some(dims[k]);
+                let dimension = (kind == rc_datafix::FileKind::Chunk).then_some(dims[k].as_str());
                 let pass = OptimizePass { kind, erase, dimension, hold };
                 let work = || {
                     while !p.cancelled() {
@@ -838,7 +966,8 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize, 
 }
 
 /// Region files (`r.<x>.<z>.mca`) of `dir` holding chunks, with their chunks in the game's order
-/// (a column of the region after the other). Cancelled: the files counted so far.
+/// (a column of the region after the other): those it counts as stored, a chunk with a damaged
+/// header being left out of the count and of the work. Cancelled: the files counted so far.
 fn region_files(dir: &Path, p: &Optimize) -> Vec<(PathBuf, Vec<usize>)> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out = Vec::new();
@@ -847,15 +976,12 @@ fn region_files(dir: &Path, p: &Optimize) -> Vec<(PathBuf, Vec<usize>)> {
             break;
         }
         let path = e.path();
-        if region_coords(&path).is_none() {
-            continue;
-        }
+        let Some((rx, rz)) = region_coords(&path) else { continue };
         let Ok(r) = RegionFile::open(&path, false) else { continue };
-        let mut have = [false; 1024];
-        for i in r.present() {
-            have[i] = true;
-        }
-        let chunks: Vec<usize> = (0..32).flat_map(|x| (0..32).map(move |z| x + 32 * z)).filter(|&i| have[i]).collect();
+        let chunks: Vec<usize> = (0..32)
+            .flat_map(|x| (0..32).map(move |z| x + 32 * z))
+            .filter(|&i| r.holds_chunk(i, rx * 32 + (i % 32) as i32, rz * 32 + (i / 32) as i32))
+            .collect();
         if !chunks.is_empty() {
             out.push((path, chunks));
         }
@@ -865,12 +991,12 @@ fn region_files(dir: &Path, p: &Optimize) -> Vec<(PathBuf, Vec<usize>)> {
 
 /// What a pass of the optimisation does to each chunk of its folder.
 #[derive(Clone, Copy)]
-struct OptimizePass {
+struct OptimizePass<'a> {
     kind: rc_datafix::FileKind,
     /// Block chunks: stored heights and light removed.
     erase: bool,
     /// The dimension a block chunk's conversion is told about.
-    dimension: Option<&'static str>,
+    dimension: Option<&'a str>,
     /// Compressed bytes of a file held before they are written (0: each chunk written at once).
     hold: usize,
 }
@@ -892,7 +1018,7 @@ fn write_held(r: &mut RegionFile, held: &mut Vec<Held>) {
 /// then, would end it at once. The game never leaves one, cancelling waits for the file. Here the
 /// chunks are written together at the end, so cancelling before leaves the file untouched for the
 /// next optimisation (`false`). Past `pass.hold` bytes they are written and the file is finished.
-fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass, p: &Optimize) -> bool {
+fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Optimize) -> bool {
     let Some((rx, rz)) = region_coords(path) else { return true };
     let Ok(mut r) = RegionFile::open(path, true) else {
         p.skipped.fetch_add(u32::from(!chunks.is_empty()), Ordering::Relaxed);
