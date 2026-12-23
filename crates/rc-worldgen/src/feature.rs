@@ -535,14 +535,22 @@ impl Registry {
                 let st = j.get("state").ok_or_else(|| bad("state"))?;
                 let name =
                     st.get("id").and_then(Json::as_str).ok_or_else(|| bad("fluid"))?;
-                let block = match name.strip_prefix("minecraft:").unwrap_or(name) {
-                    "water" | "flowing_water" => "water",
-                    "lava" | "flowing_lava" => "lava",
+                let (block, flowing) = match name.strip_prefix("minecraft:").unwrap_or(name) {
+                    "water" => ("water", false),
+                    "flowing_water" => ("water", true),
+                    "lava" => ("lava", false),
+                    "flowing_lava" => ("lava", true),
                     x => return Err(bad(format!("source fluid {x}"))),
                 };
                 let bid = b.block_id(block).ok_or_else(|| bad("fluid"))?;
+                // Level of the block for the fluid state: a source is 0 whatever its properties. A
+                // flowing fluid is of amount 1 and falling unless its properties say otherwise.
+                let property = |k: &str| st.get("properties").and_then(|p| p.get(k)).and_then(Json::as_str);
+                let amount = ["1", "2", "3", "4", "5", "6", "7", "8"].iter().position(|v| property("level") == Some(v));
+                let falling = if property("falling") == Some("false") { 0 } else { 8 };
+                let level = if flowing { 7 - amount.unwrap_or(0) as i32 + falling } else { 0 };
                 Feature::Spring(Box::new(Spring {
-                    state: b.default_state(bid),
+                    state: b.prop("level").map_or(b.default_state(bid), |p| b.with_int(b.default_state(bid), p, level)),
                     requires_below: opt_bool(j, "requires_block_below", true)?,
                     rock_count: opt_i32(j, "rock_count", 4)?,
                     hole_count: opt_i32(j, "hole_count", 1)?,

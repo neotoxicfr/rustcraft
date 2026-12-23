@@ -322,9 +322,17 @@ fn load_command(w: &WorldData, fields: &[(&str, Nbt)]) -> Result<Feature, Error>
 fn numbers_of_a_command_are_booleans_and_integers() {
     let Some(w) = world_data() else { return };
     let text = |s: &str| Nbt::String(s.into());
-    for (value, expected) in
-        [(Nbt::Int(1), true), (Nbt::Byte(1), true), (Nbt::Double(1.5), true), (Nbt::Int(256), false), (Nbt::Byte(0), false)]
-    {
+    let values = [
+        (Nbt::Int(1), true),
+        (Nbt::Byte(1), true),
+        (Nbt::Double(1.5), true),
+        (Nbt::Double(0.5), true),
+        (Nbt::Int(256), true),
+        (Nbt::Long(1 << 32), true),
+        (Nbt::Byte(0), false),
+        (Nbt::Double(0.0), false),
+    ];
+    for (value, expected) in values {
         let read = load_command(w, &[("type", text("minecraft:end_podium")), ("active", value.clone())]);
         assert!(matches!(read, Ok(Feature::EndPodium { active }) if active == expected), "{value:?}: {read:?}");
     }
@@ -341,6 +349,70 @@ fn numbers_of_a_command_are_booleans_and_integers() {
     let wrong = [("type", text("minecraft:end_podium")), ("active", text("yes"))];
     assert!(load_command(w, &wrong).is_err());
     assert!(load(w, r#"{"type": "minecraft:end_podium", "active": 1}"#).is_err(), "in a file");
+}
+
+/// The three providers with a noise, written in a command: the seed is a number of any type.
+/// Before: `dual_noise` refused every one of them for its seed.
+#[test]
+fn noise_providers_of_a_command_read_their_seed() {
+    let Some(w) = world_data() else { return };
+    let text = |s: &str| Nbt::String(s.into());
+    let compound = |f: &[(&str, Nbt)]| Nbt::Compound(f.iter().map(|(k, v)| ((*k).into(), v.clone())).collect());
+    let stone = || Nbt::List(vec![compound(&[("id", text("minecraft:stone"))])]);
+    let noise = || compound(&[("base_octave", Nbt::Int(0)), ("base_amplitude", Nbt::Double(1.0))]);
+    let kinds = [
+        ("minecraft:noise", vec![("states", stone())]),
+        (
+            "minecraft:noise_threshold",
+            vec![
+                ("threshold", Nbt::Double(0.0)),
+                ("high_chance", Nbt::Double(0.5)),
+                ("default_state", compound(&[("id", text("minecraft:stone"))])),
+                ("low_states", stone()),
+                ("high_states", stone()),
+            ],
+        ),
+        (
+            "minecraft:dual_noise",
+            vec![
+                ("states", stone()),
+                ("variety", Nbt::IntArray(vec![1, 3])),
+                ("slow_noise", noise()),
+                ("slow_scale", Nbt::Double(1.0)),
+            ],
+        ),
+    ];
+    for (kind, own) in kinds {
+        for seed in [Nbt::Int(2345), Nbt::Long(2345), Nbt::Long(1 << 40)] {
+            let mut fields =
+                vec![("type", text(kind)), ("seed", seed.clone()), ("noise", noise()), ("scale", Nbt::Double(0.05))];
+            fields.extend(own.iter().cloned());
+            let feature = [("type", text("minecraft:simple_block")), ("to_place", compound(&fields))];
+            let read = load_command(w, &feature);
+            assert!(read.is_ok(), "{kind} {seed:?}: {:?}", read.err());
+        }
+    }
+}
+
+/// The fluid of a spring: a source whatever its properties, a flowing one of the level its
+/// properties give, 1 and falling by default. Before: always a source.
+#[test]
+fn a_spring_places_the_fluid_state_written() {
+    let Some(w) = world_data() else { return };
+    let cases = [
+        (r#""minecraft:water", "properties": {"falling": "true"}"#, "water[level=0]"),
+        (r#""minecraft:flowing_water""#, "water[level=15]"),
+        (r#""minecraft:flowing_water", "properties": {"falling": "false"}"#, "water[level=7]"),
+        (r#""minecraft:flowing_water", "properties": {"falling": "false", "level": "8"}"#, "water[level=0]"),
+        (r#""flowing_lava", "properties": {"falling": "true", "level": "6"}"#, "lava[level=10]"),
+        (r#""flowing_lava", "properties": {"falling": "no", "level": "9"}"#, "lava[level=15]"),
+    ];
+    for (fluid, expected) in cases {
+        let json =
+            format!(r#"{{"type": "minecraft:spring_feature", "state": {{"id": {fluid}}}, "valid_blocks": "minecraft:stone"}}"#);
+        let Ok(Feature::Spring(s)) = load(w, &json) else { panic!("{json}") };
+        assert_eq!(s.state, state(&w.blocks, expected), "{fluid}");
+    }
 }
 
 /// What the game refuses when it reads a definition: a required field left out, a value out of its
@@ -415,6 +487,51 @@ fn processors_are_read_whole() {
     for id in w.decor.ids("processor_list") {
         let list = String::from_utf8_lossy(w.decor.raw("processor_list", &id).expect("list"));
         read(&list).unwrap_or_else(|e| panic!("{id}: {e}"));
+    }
+}
+
+/// The two optional parts of a rule fall back when they do not read: any position, block entity
+/// left alone. Before: a linear condition with a wrong field kept its kind with zeros, and a
+/// change named without its namespace was ignored.
+#[test]
+fn optional_parts_of_a_rule_fall_back_to_their_default() {
+    use crate::structure_place::{BeMod, PRule, PosPred, Proc, ProcLists};
+    let Some(w) = world_data() else { return };
+    let lists = ProcLists::new(&w.decor);
+    let rule = |rest: &str| -> Option<PRule> {
+        let always = r#"{"predicate_type": "always_true"}"#;
+        let json = format!(
+            r#"[{{"processor_type": "rule", "rules": [{{"input_predicate": {always}, "location_predicate": {always},
+                "output_state": {{"id": "minecraft:stone"}}, {rest}}}]}}]"#
+        );
+        match lists.get(&crate::json::parse(&json).expect("json"), &w.blocks).first() {
+            Some(Proc::Rules(rules)) => rules.first().cloned(),
+            _ => None,
+        }
+    };
+    let position = |kind: &str, fields: &str| {
+        rule(&format!(r#""position_predicate": {{"predicate_type": "{kind}", {fields}}}"#)).map(|r| r.pos)
+    };
+    let good = r#""min_dist": 0, "max_dist": 8, "max_chance": 0.5"#;
+    assert!(matches!(position("linear_pos", good), Some(PosPred::Linear(0.0, 0.5, 0, 8, 3))));
+    assert!(matches!(position("axis_aligned_linear_pos", good), Some(PosPred::Linear(0.0, 0.5, 0, 8, 1))));
+    for wrong in [r#""max_dist": "8""#, r#""max_dist": 8, "min_chance": "a""#, r#""max_dist": 8, "axis": "w""#] {
+        assert!(matches!(position("axis_aligned_linear_pos", wrong), Some(PosPred::Always)), "{wrong}");
+    }
+    assert!(matches!(position("nope", good), Some(PosPred::Always)));
+    // The game fails on an empty range, whatever the default.
+    assert!(position("linear_pos", r#""min_dist": 8, "max_dist": 8"#).is_none());
+
+    let change = |fields: &str| rule(&format!(r#""block_entity_modifier": {{{fields}}}"#)).expect("rule").modifier;
+    for prefix in ["", "minecraft:"] {
+        assert!(matches!(change(&format!(r#""type": "{prefix}clear""#)), BeMod::Clear));
+        let data = change(&format!(r#""type": "{prefix}append_static", "data": {{"a": 1}}"#));
+        assert!(matches!(data, BeMod::Static(Nbt::Compound(f)) if f.len() == 1));
+        let loot = change(&format!(r#""type": "{prefix}append_loot", "loot_table": "{prefix}chests/a""#));
+        assert!(matches!(loot, BeMod::Loot(t) if t == "minecraft:chests/a"));
+    }
+    for wrong in [r#""type": "append_static""#, r#""type": "append_static", "data": 1"#, r#""type": "append_loot""#] {
+        assert!(matches!(change(wrong), BeMod::Pass), "{wrong}");
     }
 }
 

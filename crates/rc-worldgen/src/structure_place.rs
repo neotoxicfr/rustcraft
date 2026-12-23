@@ -10,7 +10,7 @@ use rc_proto::nbt::Nbt;
 use crate::decor::Ctx;
 use crate::decor_blocks::{Blocks, State};
 use crate::decor_data::DecorData;
-use crate::decor_pred::{Blockset, IntP, Rule, chance, get_f32, opt_i32};
+use crate::decor_pred::{Blockset, IntP, Rule, chance, get_f32, opt_f32, opt_i32, optional};
 use crate::decor_region::{BeData, Hm, Region};
 use crate::decor_rng::DecoRng;
 use crate::jigsaw::{Element, JigsawPiece, Projection};
@@ -46,7 +46,7 @@ pub struct PRule {
     loc: Rule,
     pub(crate) pos: PosPred,
     output: State,
-    modifier: BeMod,
+    pub(crate) modifier: BeMod,
 }
 
 impl PRule {
@@ -83,6 +83,45 @@ pub(crate) fn json_to_nbt(j: &Json) -> Nbt {
     }
 }
 
+/// Position condition of a rule. One that does not read (unknown kind, wrong field) is replaced by
+/// "always", like by the game. `None`: an empty range of distances, on which the game fails the
+/// whole definition (that of a condition that leaves both ends at 0, too).
+fn position_predicate(j: Option<&Json>) -> Option<PosPred> {
+    let read = |j: &Json| {
+        let kind = j.get("predicate_type")?.as_str()?;
+        let axis = match kind.strip_prefix("minecraft:").unwrap_or(kind) {
+            // Plain linear test: Manhattan distance over the three axes (axis 3).
+            "linear_pos" => 3,
+            "axis_aligned_linear_pos" => {
+                optional(j, "axis", 1, |a| ["x", "y", "z"].iter().position(|n| a.as_str() == Some(n))).ok()?
+            }
+            _ => return None,
+        };
+        Some(PosPred::Linear(
+            opt_f32(j, "min_chance", 0.0).ok()?,
+            opt_f32(j, "max_chance", 0.0).ok()?,
+            opt_i32(j, "min_dist", 0).ok()?,
+            opt_i32(j, "max_dist", 0).ok()?,
+            axis,
+        ))
+    };
+    match j.and_then(read) {
+        Some(PosPred::Linear(_, _, min, max, _)) if min >= max => None,
+        read => Some(read.unwrap_or(PosPred::Always)),
+    }
+}
+
+/// Block entity change of a rule. `None`: it does not read, the game then leaves the data alone.
+fn block_entity_modifier(j: &Json) -> Option<BeMod> {
+    let kind = j.get("type")?.as_str()?;
+    Some(match kind.strip_prefix("minecraft:").unwrap_or(kind) {
+        "clear" => BeMod::Clear,
+        "append_static" => BeMod::Static(json_to_nbt(j.get("data").filter(|d| matches!(d, Json::Obj(_)))?)),
+        "append_loot" => BeMod::Loot(crate::data::full_id(j.get("loot_table")?.as_str()?)),
+        _ => return None,
+    })
+}
+
 /// `None`: a kind the game does not have, or one of its fields missing or wrong.
 fn parse_proc(j: &Json, b: &Blocks) -> Option<Proc> {
     let t = j.get("processor_type")?.as_str()?;
@@ -104,49 +143,12 @@ fn parse_proc(j: &Json, b: &Blocks) -> Option<Proc> {
                 .as_array()?
                 .iter()
                 .map(|r| {
-                    let kind = r
-                        .get("position_predicate")
-                        .and_then(|p| p.get("predicate_type"))
-                        .and_then(Json::as_str)
-                        .map(|k| k.strip_prefix("minecraft:").unwrap_or(k));
-                    let pos = match r.get("position_predicate") {
-                        Some(p) if matches!(kind, Some("axis_aligned_linear_pos" | "linear_pos")) => {
-                            // Plain linear test: Manhattan distance over the three axes (axis 3).
-                            let axis = match p.get("axis").and_then(Json::as_str).unwrap_or("y") {
-                                _ if kind == Some("linear_pos") => 3,
-                                "x" => 0,
-                                "z" => 2,
-                                _ => 1,
-                            };
-                            PosPred::Linear(
-                                p.get("min_chance").and_then(Json::as_f32).unwrap_or(0.0),
-                                p.get("max_chance").and_then(Json::as_f32).unwrap_or(0.0),
-                                p.get("min_dist").and_then(Json::as_i32).unwrap_or(0),
-                                p.get("max_dist").and_then(Json::as_i32).unwrap_or(0),
-                                axis,
-                            )
-                        }
-                        _ => PosPred::Always,
-                    };
-                    let modifier = match r.get("block_entity_modifier") {
-                        Some(m) => match m.get("type").and_then(Json::as_str).unwrap_or("") {
-                            "minecraft:clear" => BeMod::Clear,
-                            "minecraft:append_static" => {
-                                BeMod::Static(json_to_nbt(m.get("data").unwrap_or(&Json::Null)))
-                            }
-                            "minecraft:append_loot" => {
-                                BeMod::Loot(m.get("loot_table").and_then(Json::as_str).unwrap_or("").to_owned())
-                            }
-                            _ => BeMod::Pass,
-                        },
-                        None => BeMod::Pass,
-                    };
                     Some(PRule {
                         input: Rule::parse(r.get("input_predicate")?, b).ok()?,
                         loc: Rule::parse(r.get("location_predicate")?, b).ok()?,
-                        pos,
+                        pos: position_predicate(r.get("position_predicate"))?,
                         output: b.parse_state(r.get("output_state")?).ok()?,
-                        modifier,
+                        modifier: r.get("block_entity_modifier").and_then(block_entity_modifier).unwrap_or(BeMod::Pass),
                     })
                 })
                 .collect::<Option<_>>()?,
