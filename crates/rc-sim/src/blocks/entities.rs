@@ -414,7 +414,8 @@ fn leak_name(n: &str) -> &'static str {
     g.entry(n.to_owned()).or_insert_with(|| Box::leak(format!("minecraft:{n}").into_boxed_str()))
 }
 
-const FALLING_SIZE: f64 = 0.98;
+/// Width and height of a falling block and of primed TNT (single precision, as the game holds them).
+pub(crate) const FALLING_SIZE: f64 = 0.98f32 as f64;
 
 /// Primed TNT or falling block of slot `i` pushed by a moving block, its body `b` taken out of
 /// it; the slot follows each push, then the blocks the push crossed act on it.
@@ -786,7 +787,8 @@ impl Server {
                 }
             }
         }
-        e.vel = [e.vel[0] * 0.98, e.vel[1] * 0.98, e.vel[2] * 0.98];
+        // Single-precision drag, like the one the client foresees.
+        e.vel = e.vel.map(|v| v * f64::from(0.98f32));
     }
 
     /// Fall distance of a non-living entity after a move `mv` starting from `from`

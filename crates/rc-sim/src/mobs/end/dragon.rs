@@ -5,6 +5,7 @@
 //! hit, fatal blow (death phase) and death animation (200 ticks, experience, victory signaled
 //! to the fight).
 
+use super::super::allies::Party;
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{DEG, atan2, cos, rotate_if_necessary, sin, wrap};
 use super::graph::Graph;
@@ -458,9 +459,9 @@ impl Server {
     }
 
     /// Wings: living entities in the box (the mobs `ids`, then the players) are pushed back, and
-    /// hurt (5) outside the sitting phase if their last injury by a mob is at least 3 ticks old;
-    /// true if it touched anyone.
-    fn dragon_knockback_targets(&mut self, m: &mut Mob, d: &mut Dragon, area: rc_physics::Aabb, ids: Vec<i32>) -> bool {
+    /// hurt (5) outside the sitting phase if their last injury by a mob is at least 3 ticks old and
+    /// the teams allow it; true if it touched anyone.
+    pub(crate) fn dragon_knockback_targets(&mut self, m: &mut Mob, d: &mut Dragon, area: rc_physics::Aabb, ids: Vec<i32>) -> bool {
         let body = part_box(d, BODY);
         let xm = (body.min[0] + body.max[0]) / 2.0;
         let zm = (body.min[2] + body.max[2]) / 2.0;
@@ -473,7 +474,8 @@ impl Server {
             o.vel = [o.vel[0] + xd / dd * 4.0, o.vel[1] + f64::from(0.2f32), o.vel[2] + zd / dd * 4.0];
             o.needs_sync = true;
             let stamp = o.last_hurt_by_mob.map_or(0, |h| h.1);
-            if !d.phase.sitting() && stamp < o.tick_count - 2 {
+            let allowed = self.teams_allow_damage(Party::Mob(m), Party::Mob(&o));
+            if !d.phase.sitting() && stamp < o.tick_count - 2 && allowed {
                 self.mob_hurt_by(&mut o, m, "minecraft:mob_attack", 5.0);
                 self.dragon_post_attack(m, d, &mut o); // even without a hit dealt, like the game
             }
@@ -484,7 +486,8 @@ impl Server {
             let dd = (xd * xd + zd * zd).max(0.1);
             s.player_add_velocity([xd / dd * 4.0, f64::from(0.2f32), zd / dd * 4.0]);
             let stamp = s.mobs.player_hurt_by.map_or(0, |h| h.1);
-            if !d.phase.sitting() && stamp < s.mobs.player_ticks - 2 {
+            let allowed = s.teams_allow_damage(Party::Mob(m), Party::Player);
+            if !d.phase.sitting() && stamp < s.mobs.player_ticks - 2 && allowed {
                 let kb = Some((m.pos()[0] - s.pos[0], m.pos()[2] - s.pos[2]));
                 s.player_hurt_by_mob(m, "minecraft:mob_attack", 5.0, kb);
                 s.dragon_thorns(m, d); // even without a hit dealt, like the game
@@ -493,7 +496,7 @@ impl Server {
         touched
     }
 
-    /// Head and neck: 10 damage to every living entity in the box.
+    /// Head and neck: 10 damage to every living entity in the box the teams let it hurt.
     #[cfg(test)]
     pub(crate) fn dragon_bite(&mut self, m: &mut Mob, d: &mut Dragon, area: rc_physics::Aabb) {
         let ids = self.dragon_box_targets(m, &area, None);
@@ -506,11 +509,16 @@ impl Server {
         for id in ids {
             let Some(i) = self.mob_index(id) else { continue };
             let Some(mut o) = self.mobs.list.take(i) else { continue };
-            self.mob_hurt_by(&mut o, m, "minecraft:mob_attack", 10.0);
-            self.dragon_post_attack(m, d, &mut o); // even without a hit dealt, like the game
+            if self.teams_allow_damage(Party::Mob(m), Party::Mob(&o)) {
+                self.mob_hurt_by(&mut o, m, "minecraft:mob_attack", 10.0);
+                self.dragon_post_attack(m, d, &mut o); // even without a hit dealt, like the game
+            }
             self.mobs.list.put(i, o);
         }
         touched |= self.dragon_touches_players(m, &area, |s, m| {
+            if !s.teams_allow_damage(Party::Mob(m), Party::Player) {
+                return;
+            }
             let kb = Some((m.pos()[0] - s.pos[0], m.pos()[2] - s.pos[2]));
             s.player_hurt_by_mob(m, "minecraft:mob_attack", 10.0, kb);
             s.dragon_thorns(m, d); // even without a hit dealt, like the game

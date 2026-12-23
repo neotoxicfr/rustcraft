@@ -6,12 +6,15 @@ use rc_client::Event;
 use rc_proto_v777::entity::Particle;
 use rc_proto_v777::play::SoundRef;
 
+use super::allies::Party;
 use super::blast_rays::{self, BlastPaths, CellEffect, ExplosionRules};
 use super::env::Fluid;
 use super::mob::{Ent, Mob};
 use super::mth::dist2;
 use crate::block_loot::{BlockRemoval, Breaker};
+use crate::commands::ents::E;
 use crate::player::Stack;
+use crate::progress::pred::Who;
 use crate::server::Server;
 use crate::tag_bits::TagId;
 
@@ -271,7 +274,7 @@ impl Server {
         #[allow(clippy::neg_cmp_op_on_partial_ord)]
         let reaches_entities = !(radius < 1.0e-5);
         if reaches_entities {
-            self.explosion_hits_mobs(center, double, exclude, by, ty, paths);
+            self.explosion_hits_mobs(source, center, double, exclude, by, ty, paths);
             // The current player, then the other players of the local network: hurt and pushed like
             // the host (W8c: the direct cause is the explosion's, whoever is installed).
             let cause = match (source, blast) {
@@ -282,13 +285,13 @@ impl Server {
             // A player author (TNT primer, crystal breaker…) read now: once another player is
             // installed, `Ent::Player` designates that one.
             let author =
-                if by == Some(Ent::Player) { self.player_author(crate::commands::ents::E::Player) } else { None };
+                if by == Some(Ent::Player) { self.player_author(E::Player) } else { None };
             let (kb, own) = self.explosion_player(source, by, ty, center, double, cause, author.as_ref());
             player_kb = kb;
             // The author hurt by its own explosion: `player_hurt_entity` on itself; no kill credit
             // (the game never credits a player with its own death).
             if let Some((original, taken, blocked)) = own {
-                let me = Some(crate::progress::pred::Who::E(crate::commands::ents::E::Player));
+                let me = Who::E(E::Player);
                 self.s9_player_hurt_living(me, ty, original, taken, blocked);
             }
             for o in self.lan_peers().into_iter().filter(|o| o.game_mode != 3) {
@@ -297,7 +300,7 @@ impl Server {
                 // Credited to the author (the current player again); its death credits the author
                 // through the attacker it recorded.
                 if let Some((original, taken, blocked)) = hit {
-                    self.s9_player_hurt_living(None, ty, original, taken, blocked);
+                    self.s9_player_hurt_living(Who::E(E::OtherPlayer(o.id)), ty, original, taken, blocked);
                 }
                 peers.push((o.who, kb));
             }
@@ -419,9 +422,12 @@ impl Server {
     }
 
     /// Mobs hurt and pushed by an explosion; `double`: twice its radius. A digging or emerging
-    /// warden ignores explosions (neither hurt nor pushed).
+    /// warden ignores explosions (neither hurt nor pushed); one the exploding entity's team spares
+    /// is only pushed.
+    #[allow(clippy::too_many_arguments)]
     fn explosion_hits_mobs(
         &mut self,
+        source: Option<&Mob>,
         center: [f64; 3],
         double: f32,
         exclude: Option<i32>,
@@ -433,34 +439,60 @@ impl Server {
             Some(o.id) != exclude && !super::recent::ignores_explosion(o)
         });
         for id in ids {
-            let t = Ent::Mob(id);
-            let (Some(pos), Some(eye), Some(bb)) = (self.ent_pos(t), self.ent_eye(t), self.ent_bbox(t)) else {
-                continue;
-            };
-            let dist = dist2(pos, center).sqrt() / f64::from(double);
-            if dist > 1.0 {
-                continue;
-            }
-            let dir = super::mth::normalize([pos[0] - center[0], eye - center[1], pos[2] - center[2]]);
-            let exposure = self.seen_percent(center, &bb);
-            let pow = (1.0 - dist) * f64::from(exposure);
-            let dmg = ((pow * pow + pow) / 2.0 * 7.0 * f64::from(double) + 1.0) as f32;
-            if rc_data::env_flag!("RUSTCRAFT_S4LOG") {
-                eprintln!("explosion: {t:?} at {pos:?}, distance {dist:.3}, seen part {exposure}, damage {dmg}");
-            }
             let Some(i) = self.mob_index(id) else { continue };
-            let mut o = self.mobs.list.take(i).expect("mob");
-            // Ghast hit by the explosion of a fireball sent back by the player: 1,000.
-            let reflected = super::nether::reflected_fireball(&o, self.mobs.fireballs.direct_large, by);
-            let dmg = if reflected { 1000.0 } else { dmg };
-            self.mob_hurt(&mut o, ty, dmg, by, Some(center));
-            // Knockback power, then along the direction; reduced by the explosion
-            // knockback resistance (Blast Protection), like the game.
-            let knockback = (1.0 - dist) * f64::from(exposure) * (1.0 - o.attrs.explosion_kb_resistance.value());
-            o.vel = [o.vel[0] + dir[0] * knockback, o.vel[1] + dir[1] * knockback, o.vel[2] + dir[2] * knockback];
-            o.needs_sync = true;
+            let Some(mut o) = self.mobs.list.take(i) else { continue };
+            self.blast_hits_mob(source, &mut o, center, double, by, ty);
             self.mobs.list.put(i, o);
         }
+    }
+
+    /// The part of an explosion mob `o` takes, held out of the list; `double`: twice the radius.
+    pub(crate) fn blast_hits_mob(
+        &mut self,
+        source: Option<&Mob>,
+        o: &mut Mob,
+        center: [f64; 3],
+        double: f32,
+        by: Option<Ent>,
+        ty: &str,
+    ) {
+        let pos = o.pos();
+        let dist = dist2(pos, center).sqrt() / f64::from(double);
+        if dist > 1.0 {
+            return;
+        }
+        let dir = super::mth::normalize([pos[0] - center[0], o.eye_y() - center[1], pos[2] - center[2]]);
+        let exposure = self.seen_percent(center, &o.bbox());
+        let pow = (1.0 - dist) * f64::from(exposure);
+        let dmg = ((pow * pow + pow) / 2.0 * 7.0 * f64::from(double) + 1.0) as f32;
+        if rc_data::env_flag!("RUSTCRAFT_S4LOG") {
+            eprintln!("explosion: mob {} at {pos:?}, distance {dist:.3}, seen part {exposure}, damage {dmg}", o.id);
+        }
+        // Ghast hit by the explosion of a fireball sent back by the player: 1,000.
+        let reflected = super::nether::reflected_fireball(o, self.mobs.fireballs.direct_large, by);
+        let dmg = if reflected { 1000.0 } else { dmg };
+        if self.blast_may_hurt(source, Party::Mob(o)) {
+            self.mob_hurt(o, ty, dmg, by, Some(center));
+        }
+        // Knockback power, then along the direction; reduced by the explosion
+        // knockback resistance (Blast Protection), like the game.
+        let knockback = (1.0 - dist) * f64::from(exposure) * (1.0 - o.attrs.explosion_kb_resistance.value());
+        o.vel = [o.vel[0] + dir[0] * knockback, o.vel[1] + dir[1] * knockback, o.vel[2] + dir[2] * knockback];
+        o.needs_sync = true;
+    }
+
+    /// The exploding entity (`source`: a mob held out of the list, otherwise the one kept as the
+    /// explosion's direct entity) may hurt `to`: not inside one team without friendly fire.
+    fn blast_may_hurt(&self, source: Option<&Mob>, to: Party) -> bool {
+        if self.cmd.scores.teams.is_empty() {
+            return true;
+        }
+        let team = match (source, &self.proj.blast_ent) {
+            (Some(m), _) => self.team_of_mob(m),
+            (None, Some((_, n))) => crate::nbtio::uuid(n.get("UUID")).and_then(|u| self.cmd.scores.team_of_uuid(u)),
+            (None, None) => None,
+        };
+        self.team_allows_damage(team, to)
     }
 
     /// Identifiers of the mobs an explosion may reach, in list order, `keep` deciding for each:
@@ -595,7 +627,8 @@ impl Server {
     /// (`fall_after_explosion`), impulse grace cancelled, damage (from its author when a mob is
     /// behind it), then its knockback added to its server velocity; returned for its packet
     /// unless it flies in creative mode. `double`: twice the radius. A player `author` is refused
-    /// by the `pvp` rule or a common team without friendly fire (the push stays), otherwise named
+    /// by the `pvp` rule or a common team without friendly fire (the push stays; the same when it
+    /// is the exploding entity that shares such a team with the player), otherwise named
     /// as the attacker (death message, `killed_by`); then also returned: the hurt report if the
     /// hit went past the invulnerability window, and the player's name if it died of it.
     #[allow(clippy::too_many_arguments)]
@@ -641,6 +674,9 @@ impl Server {
         };
         let mut hit = None;
         match (owner, author) {
+            _ if !self.blast_may_hurt(source, Party::Player) => {
+                self.prog.dmg_src = Default::default(); // refused before the hurt that takes it
+            }
             (Some(o), _) => {
                 self.player_hurt_by_mob(&o, ty, dmg, Some((center[0] - pos[0], center[2] - pos[2])));
             }
@@ -678,8 +714,7 @@ impl Server {
 
     /// Player `e` (the installed one or another) as the author of a hit; `None` for any other
     /// entity.
-    pub(crate) fn player_author(&self, e: crate::commands::ents::E) -> Option<PlayerAuthor> {
-        use crate::commands::ents::E;
+    pub(crate) fn player_author(&self, e: E) -> Option<PlayerAuthor> {
         let (id, name, slots, held) = match e {
             E::Player => (self.player_id, &self.name, &self.slots, self.held),
             E::OtherPlayer(id) => {

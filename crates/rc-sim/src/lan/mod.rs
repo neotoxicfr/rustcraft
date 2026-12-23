@@ -76,6 +76,8 @@ mod tests_ecarts_m39; // a respawn at once: what the player no longer sees
 #[cfg(test)]
 mod tests_ecarts_m40;
 #[cfg(test)]
+mod tests_ecarts_m43; // the player hurt named to a criterion
+#[cfg(test)]
 mod tests_ecarts_m12; // thorns, fire and credits between players
 #[cfg(test)]
 mod tests_ecarts_m14; // the arm swing of a player as the others see it

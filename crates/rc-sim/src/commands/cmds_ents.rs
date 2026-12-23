@@ -270,10 +270,9 @@ impl Server {
     /// compound, as a chunk load keeps them.
     fn summoned_mob(&mut self, kind: Kind, ty: &str, pos: [f64; 3], nbt: Option<&Nbt>, riders: &mut Vec<Mob>) -> Mob {
         let mut m = self.new_mob(kind, pos, 0.0);
-        let yaw = m.rng.next_float() * std::f32::consts::TAU;
-        m.yaw = yaw;
-        m.head_yaw = yaw;
-        m.body_yaw = yaw;
+        // The random yaw a creature is made with is drawn, then lost: the command always reads the
+        // creature from a compound, where no `Rotation` means facing south, head and body with it.
+        let _ = m.rng.next_float();
         let Some(n) = nbt else { return m };
         let mut full = n.clone();
         let passengers = crate::mobs::mounts::riding::take_passengers(&mut full);

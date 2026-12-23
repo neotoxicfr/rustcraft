@@ -11,6 +11,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 use serde_json::Value;
 
+use super::allies::Party;
 use super::goals::{Goal, JUMP, LOOK, MOVE};
 use super::mob::{Ent, Mob, MoveOp};
 use super::mth::{dist2, reduced, rotlerp_360};
@@ -955,9 +956,9 @@ impl Server {
         }
     }
 
-    /// Alive, melee range, direct line of sight.
+    /// Alive, melee range, direct line of sight, no common team without friendly fire.
     fn cube_deal_damage(&mut self, m: &mut Mob) {
-        if !m.alive() || m.dead {
+        if !m.alive() || m.dead || !self.teams_allow_damage(Party::Mob(m), Party::Player) {
             return;
         }
         if !self.within_melee(m, Ent::Player) {

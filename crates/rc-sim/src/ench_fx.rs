@@ -361,6 +361,22 @@ impl Server {
         }
     }
 
+    /// [`Self::mob_blow_value`] on the entity `victim` at `pos`, neither a mob nor the player.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn mob_blow_value_on(
+        &mut self,
+        m: &mut Mob,
+        victim: E,
+        pos: [f64; 3],
+        ty: &str,
+        w: Option<&Stack>,
+        component: &str,
+        base: f32,
+    ) -> f32 {
+        let mut hit = Hit { ty, victim: Side::Other(victim, pos), attacker: Some(Side::Mob(m)), proj: None, direct: true };
+        self.blow_value(&mut hit, w, component, base)
+    }
+
     /// Armor fraction of a hit after the weapon's `armor_effectiveness` (Breach), clamped to
     /// `[0, 1]`; unchanged without a weapon.
     pub(crate) fn armor_fraction(&self, frac: f32, weapon: Option<&Stack>, ctx: &Ctx<'_>, own: &mut dyn Rand) -> f32 {
@@ -829,7 +845,7 @@ impl Server {
                     sv.prog.hurt_parts.take()
                 });
                 if let Some((original, taken, blocked)) = hurt.flatten() {
-                    self.s9_player_hurt_player(&ty, original, taken, blocked);
+                    self.s9_player_hurt_player(id, &ty, original, taken, blocked);
                 }
             }
             Some(Side::Other(E::Other(id), _)) => {
@@ -849,7 +865,8 @@ impl Server {
             self.player_hurt_by_gear_of_player(&author, from, ty, dmg);
             // The author's own criterion, on its side.
             if let Some((original, taken, blocked)) = self.prog.hurt_parts.take() {
-                self.on_player_by_id(id, |sv| sv.s9_player_hurt_player(ty, original, taken, blocked));
+                let victim = self.player_id;
+                self.on_player_by_id(id, |sv| sv.s9_player_hurt_player(victim, ty, original, taken, blocked));
             }
             return;
         }

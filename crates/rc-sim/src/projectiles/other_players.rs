@@ -169,7 +169,7 @@ impl Server {
     pub(crate) fn credit_author(&mut self, report: &OtherPlayerHit) {
         if let Some(((original, taken, blocked), ty)) = &report.hurt {
             let victim = Who::E(E::OtherPlayer(report.victim));
-            self.s9_player_hurt_living(Some(victim), ty, *original, *taken, *blocked);
+            self.s9_player_hurt_living(victim, ty, *original, *taken, *blocked);
         }
     }
 

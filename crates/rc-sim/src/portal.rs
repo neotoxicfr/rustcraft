@@ -13,6 +13,7 @@ use rc_physics::{Aabb, collide};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::TeleportEntity;
 
+use crate::blocks::entities::FALLING_SIZE;
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, Kind, P, flag};
 use crate::dims::{END, EntPortal, NETHER, OVERWORLD, PortalKind, Proc, TicketSpot, Transition, rel};
@@ -2068,7 +2069,7 @@ impl Server {
     /// Portals touched by the movement of this tick of a falling block or a TNT
     /// (application of block effects).
     pub(crate) fn sim_entity_portal_mark(&mut self, e: &crate::blocks::entities::SimEntity) {
-        let touched = self.portals_touched_swept(e.old, e.pos, 0.98, 0.98, false);
+        let touched = self.portals_touched_swept(e.old, e.pos, FALLING_SIZE, FALLING_SIZE, false);
         self.entity_portal_mark(e.id, &touched, ENTITY_COOLDOWN);
     }
 
@@ -2078,7 +2079,7 @@ impl Server {
     /// from the End for the falling block. The passed TNT does not blow up the Nether portal.
     fn sim_entity_portal_go(&mut self, e: &mut crate::blocks::entities::SimEntity, pr: Proc) -> Option<bool> {
         use crate::blocks::entities::EntKind;
-        let t = self.entity_destination(pr, e.pos, 0.98, 0.98, false, false)?;
+        let t = self.entity_destination(pr, e.pos, FALLING_SIZE, FALLING_SIZE, false, false)?;
         let from = self.dim.name.clone();
         let tnt = matches!(e.kind, EntKind::Tnt(_));
         // Falling block and TNT: zero yaw.

@@ -439,9 +439,7 @@ impl Server {
         if golem.kind != Kind::IronGolem || !cube.kind.is_cube() || !cube.can_deal_damage() || !cube.alive() {
             return;
         }
-        if self.cmd.scores.team_of_uuid(cube.uuid).is_some_and(|t| !t.friendly_fire)
-            && self.on_same_team(Party::Mob(cube), Party::Mob(golem))
-        {
+        if !self.teams_allow_damage(Party::Mob(cube), Party::Mob(golem)) {
             return;
         }
         let r = f64::from(2.04f32).sqrt() - f64::from(0.6f32);

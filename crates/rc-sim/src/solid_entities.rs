@@ -211,7 +211,7 @@ impl Server {
 
     /// A free-room test made for the installed player, where it stands.
     pub(crate) fn room_for_player(&self) -> RoomFor {
-        let root = self.root_of(self.player_id, self.mobs.mounts.riding.vehicle);
+        let root = self.root_of(self.player_id, self.player_vehicle_id());
         let position = [self.pos[0], self.pos[2]];
         RoomFor::Entity(Asker { id: self.player_id, root, happy_ghast: false, vehicle: false, position })
     }
