@@ -4,6 +4,7 @@
 //! Positions are character indices in the full input (the `/` included).
 
 pub mod args;
+mod char_names;
 pub mod components;
 pub mod data;
 pub mod javafmt;

@@ -41,7 +41,6 @@ rsa.workspace = true
 getrandom.workspace = true
 rand_core.workspace = true
 base64.workspace = true
-unicode_names2.workspace = true
 
 [dev-dependencies]
 rc-testdata.workspace = true

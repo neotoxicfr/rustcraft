@@ -2429,6 +2429,7 @@ dependencies = [
  "rc-proto",
  "rc-proto-v777",
  "rc-testdata",
+ "unicode_names2",
 ]
 
 [[package]]
@@ -2578,7 +2579,6 @@ dependencies = [
  "serde_json",
  "smallvec",
  "thiserror 2.0.21",
- "unicode_names2",
  "zip",
 ]
 
