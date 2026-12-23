@@ -10,7 +10,7 @@ use rc_physics::collide;
 use super::improved::PastTrack;
 use super::{CKind, Cart};
 use crate::blocks::rules::BlockReader;
-use crate::inside_blocks::Move;
+use crate::inside_blocks::{Crossed, Move};
 use crate::mobs::mob::Passenger;
 use crate::mobs::mth::{atan2, wrap};
 use crate::mobs::recent::vibration::Src;
@@ -90,16 +90,31 @@ fn equal(a: f64, b: f64) -> bool {
     (b - a).abs() < 1.0e-5
 }
 
-/// Cells whose blocks act on `c`, each with the part of the way that crosses it: those of its box `b`
+/// What the blocks and fluids reached at one step of the way do once the whole way is walked.
+#[derive(Default)]
+struct StepEffects {
+    freeze: bool,
+    /// Damage of each fire.
+    fires: PerCell<f32>,
+    /// Lava cells and lava cauldrons.
+    lava: i32,
+    /// Water puts the fire out.
+    water: bool,
+    /// Cauldrons and powder snow (`true`) that put it out at their expense.
+    quench: PerCell<([i32; 3], bool)>,
+}
+
+/// Cells whose blocks act on `c`, each with the part of the way that crosses it: those of its box
 /// where it stands (x, y, z order), or those crossed on `path`, again for each segment that does.
-fn crossed_cells(c: &Cart, b: &rc_physics::Aabb, path: &[Move]) -> PerCell<crate::contact::Seen> {
+fn crossed_cells(c: &Cart, path: &[Move]) -> PerCell<Crossed> {
     let mut cells = PerCell::new();
     if path.is_empty() {
+        let b = c.bbox().deflate(1.0e-5);
         let lo = b.min.map(|v| v.floor() as i32);
         let hi = b.max.map(|v| v.floor() as i32);
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
-                cells.extend((lo[2]..=hi[2]).map(|z| ([x, y, z], c.pos, c.pos)));
+                cells.extend((lo[2]..=hi[2]).map(|z| ([x, y, z], c.pos, c.pos, 0)));
             }
         }
         return cells;
@@ -734,8 +749,8 @@ impl Server {
     /// block stepped on the ground (slime, redstone ore, sculk), then blocks touched in x, y, z
     /// order (plates, tripwire, big dripleaf, detector rail, cobweb and powder snow that entangle, cactus, the slide
     /// down a honey block's side), then the deferred effects in the game's order: freezing, fire
-    /// (ignition then damage of each fire), lava cauldron, water and powder snow cauldrons that
-    /// extinguish; finally the fire state (rain, extinguishing sound, −1 off fire). A cart is
+    /// (ignition then damage of each fire), lava and lava cauldrons, water, its cauldrons and powder snow
+    /// that extinguish; finally the fire state (rain, extinguishing sound, −1 off fire). A cart is
     /// not living: it never breaks turtle eggs. A bubble column pushes it like any entity the
     /// server moves.
     pub(crate) fn cart_block_effects(&mut self, c: &mut Cart) {
@@ -743,7 +758,8 @@ impl Server {
     }
 
     /// The same for the blocks crossed on `path` (improved minecarts), each once, in the order of the
-    /// way; an empty path: those of the box where it stands.
+    /// way, the deferred effects step by step; a portal on the way takes the cart. An empty path: the
+    /// blocks of the box where it stands.
     pub(super) fn cart_block_effects_along(&mut self, c: &mut Cart, path: &[Move]) {
         if c.removed {
             return;
@@ -755,24 +771,32 @@ impl Server {
         }
         let was_on_fire = c.fire > 0;
         let before = c.fire;
-        let b = c.bbox().deflate(1.0e-5);
-        let cells = crossed_cells(c, &b, path);
-        // Deferred effects: freezing, fire damage, lava cauldrons, extinguishing (block, state).
-        let mut freeze = false;
-        let mut fires: PerCell<f32> = PerCell::new();
-        let mut lava = 0;
-        let mut quench: PerCell<([i32; 3], bool)> = PerCell::new();
+        let cells = crossed_cells(c, path);
+        let (mut steps, mut last) = (smallvec::SmallVec::<[StepEffects; 1]>::new(), 0);
+        let mut now = StepEffects::default();
         self.carts.ticking = Some((c.pos, c.kind));
         let mut entered: PerCell<[i32; 3]> = PerCell::new();
-        for (p, from, to) in cells {
+        for (p, from, to, step) in cells {
+            // Destroyed on the way (cactus): it touches nothing more.
+            if c.removed {
+                break;
+            }
+            let state = self.st(p);
+            if self.data.states.get(state as usize).is_some_and(|i| i.has(rc_data::flags::AIR)) {
+                continue;
+            }
             let name = self.bname(p);
-            // On a way, a cell acts for the first segment that touches it. A tripwire is only touched
-            // by its shape: each segment is tried (once pulled, it no longer answers).
-            if !path.is_empty() && name != "minecraft:tripwire" {
+            // On a way, a cell acts for the first segment that touches it. A tripwire and an End portal
+            // are only touched by their shape: each segment is tried (a second time changes nothing).
+            if !path.is_empty() && !matches!(name, "minecraft:tripwire" | "minecraft:end_portal") {
                 if entered.contains(&p) {
                     continue;
                 }
                 entered.push(p);
+            }
+            if step != last {
+                last = step;
+                steps.push(std::mem::take(&mut now));
             }
             match name {
                 n if n.ends_with("pressure_plate") => self.plate_entity_inside(p, crate::mobs::recent::vibration::Src::Other),
@@ -799,8 +823,8 @@ impl Server {
                         let at = [c.pos[0], f64::from(p[1] + 1), c.pos[2]];
                         self.particles_full("minecraft:snowflake", 0, at, [0.0; 3], [sx, 0.05, sz], 1, 1);
                     }
-                    quench.push((p, true));
-                    freeze = true;
+                    now.quench.push((p, true));
+                    now.freeze = true;
                 }
                 "minecraft:cactus" => {
                     self.cart_hurt(c, "minecraft:cactus", 1.0, None);
@@ -812,20 +836,30 @@ impl Server {
                     let drag_down = self.view().get_bool(self.st(p), rc_data::PropKey::Drag);
                     self.cart_bubble_column(c, p, drag_down);
                 }
-                "minecraft:fire" => fires.push(1.0),
-                "minecraft:soul_fire" => fires.push(2.0),
-                "minecraft:lava_cauldron" => lava += 1,
-                // A minecart takes the lava in its own tick; a boat as any entity does.
-                "minecraft:lava" if c.kind.is_boat() && self.fluid_reaches(p, b.min[1]) => lava += 1,
-                "minecraft:water_cauldron" | "minecraft:powder_snow_cauldron" => quench.push((p, false)),
+                "minecraft:fire" => now.fires.push(1.0),
+                "minecraft:soul_fire" => now.fires.push(2.0),
+                "minecraft:lava_cauldron" => now.lava += 1,
+                "minecraft:water_cauldron" | "minecraft:powder_snow_cauldron" => now.quench.push((p, false)),
+                // Where it stands, `carts_portal_tick` looks.
+                "minecraft:nether_portal" | "minecraft:end_portal" | "minecraft:end_gateway" if !path.is_empty() => {
+                    self.vehicle_portal_mark(c.id, p, from, to, c.kind.size());
+                }
+                _ => {}
+            }
+            match self.fluid_met(c, p, from, to) {
+                1 => now.water = true,
+                2 => now.lava += 1,
                 _ => {}
             }
         }
+        steps.push(now);
         self.carts.ticking = None;
         // Freezing can only stop through fire or lava: read only in that case.
-        let thaws = !fires.is_empty() || lava > 0;
+        let thaws = steps.iter().any(|s| !s.fires.is_empty() || s.lava > 0);
         let was_freezing = thaws && crate::nbtio::int(&c.nbt, "TicksFrozen").unwrap_or(0) > 0;
-        self.cart_inside_effects(c, freeze, &fires, lava, &quench);
+        for s in &steps {
+            self.cart_inside_effects(c, s);
+        }
         // End of effects: rain, extinguishing sound, 0 off fire (only the player keeps −20).
         if !c.removed {
             let top = [c.pos[0].floor() as i32, c.bbox().max[1].floor() as i32, c.pos[2].floor() as i32];
@@ -846,9 +880,18 @@ impl Server {
         }
     }
 
-    /// The fluid of block `p` rises above height `y`.
-    fn fluid_reaches(&self, p: [i32; 3], y: f64) -> bool {
-        !self.fluid_at(p).is_empty() && y < f64::from(p[1]) + self.fluid_height_at(p)
+    /// The fluid of block `p` (1 water, 2 lava) that the box of `c` meets from `from` to `to`, up to its
+    /// surface; 0 without any.
+    fn fluid_met(&self, c: &Cart, p: [i32; 3], from: [f64; 3], to: [f64; 3]) -> u8 {
+        let kind = self.fluid_at(p).kind;
+        if kind == 0 {
+            return 0;
+        }
+        let o = p.map(f64::from);
+        let fluid = rc_physics::Aabb { min: o, max: [o[0] + 1.0, o[1] + self.fluid_height_at(p), o[2] + 1.0] };
+        let travel = std::array::from_fn(|i| to[i] - from[i]);
+        let met = crate::mobs::nether::ghast::collided_along(&super::bbox_of(c.kind, from), travel, &[fluid]);
+        if met { kind } else { 0 }
     }
 
     /// Honey block at `p` touched by the minecart: falling along its side, the cart takes the
@@ -863,14 +906,15 @@ impl Server {
         self.object_honey_slide_effects(c.id, c.pos, c.silent);
     }
 
-    /// Deferred effects of the touched blocks, in the game's order (stop as soon as the minecart is
-    /// removed): freezing, ignition then damage of each fire, lava (ignition then damage of each
-    /// cauldron), cauldrons and powder snow emptied if the minecart burns, extinguishing.
-    fn cart_inside_effects(&mut self, c: &mut Cart, freeze: bool, fires: &[f32], lava: i32, quench: &[([i32; 3], bool)]) {
+    /// Deferred effects of the blocks touched in a step, in the game's order (stop as soon as the minecart
+    /// is removed): freezing, ignition then damage of each fire, lava (ignition then damage of each
+    /// cell), cauldrons and powder snow emptied if the minecart burns, extinguishing.
+    fn cart_inside_effects(&mut self, c: &mut Cart, step: &StepEffects) {
+        let StepEffects { freeze, fires, lava, water, quench } = step;
         if c.removed {
             return;
         }
-        if freeze {
+        if *freeze {
             let t = crate::nbtio::int(&c.nbt, "TicksFrozen").unwrap_or(0) as i32;
             self.cart_set_frozen(c, (t + 1).min(140));
         }
@@ -890,7 +934,7 @@ impl Server {
                 self.cart_hurt(c, "minecraft:in_fire", d, None);
             }
         }
-        if lava > 0 {
+        if *lava > 0 {
             if c.removed {
                 return;
             }
@@ -898,14 +942,14 @@ impl Server {
             if c.fire < 300 {
                 c.fire = 300;
             }
-            for _ in 0..lava {
+            for _ in 0..*lava {
                 if c.removed {
                     return;
                 }
                 self.cart_lava_hurt(c);
             }
         }
-        if !quench.is_empty() {
+        if *water || !quench.is_empty() {
             for &(p, snow) in quench {
                 if c.removed {
                     return;
@@ -963,7 +1007,8 @@ impl Server {
         c.set_meta(7, rc_proto_v777::entity::Meta::Int(t));
     }
 
-    /// Fluids: water (fall reset, splash, current), lava.
+    /// Fluids: water (fall reset, splash, current), lava. Water puts a fire out with the other blocks
+    /// touched (`cart_block_effects`).
     pub(crate) fn cart_fluids(&mut self, c: &mut Cart) {
         let eye = c.pos[1] + c.kind.eye_height();
         let mut flow = c.vel;
@@ -980,9 +1025,6 @@ impl Server {
         }
         c.in_water = in_water;
         c.in_lava = !c.first_tick && lava > 0.0;
-        if in_water {
-            c.fire = c.fire.min(0);
-        }
     }
 
     /// The splash in the water of a non-living entity (volume × 0.2); the server

@@ -336,6 +336,108 @@ fn improved_cart_is_caught_by_the_cobweb_it_crosses() {
     finish(p, dir);
 }
 
+/// A portal crossed within the tick takes the cart, although it ends blocks away from it, with whoever
+/// is aboard. At 5 blocks a tick the box where it ends never met the portal.
+#[test]
+fn improved_cart_is_taken_by_the_portal_it_crosses() {
+    let nether = ["fill 5 -61 -1 5 -57 2 obsidian", "fill 5 -60 0 5 -58 1 nether_portal[axis=z]"];
+    for (tag, portal, to) in
+        [("nether", &nether[..], crate::dims::NETHER), ("end", &["setblock 5 -60 0 end_portal"], crate::dims::END)]
+    {
+        for player in [false, true] {
+            let (mut p, dir) = world(&format!("portal-{tag}-{player}"), true);
+            cmd(&mut p, "gamerule minecraft:max_minecart_speed 100");
+            cmd(&mut p, "fill 0 -60 0 2 -60 0 rail[shape=east_west]");
+            portal.iter().for_each(|text| cmd(&mut p, text));
+            let id = vehicle(&mut p, "minecart 0.5 -60 0.5 {Motion:[5d,0d,0d]}");
+            if player {
+                p.s.pos = [0.5, -60.0, 1.5];
+                assert!(p.s.cart_interact(id, 0) && p.s.pcart.vehicle == Some(id), "aboard");
+            }
+            p.s.minecarts_tick();
+            let x = cart(&p, id).pos[0];
+            assert!(x > 7.0, "past the portal: {x}");
+            p.s.carts_portal_tick();
+            if player {
+                assert_eq!((p.s.dim.name.as_str(), p.s.pcart.vehicle), (to, Some(id)), "{tag}: with its player");
+            }
+            assert!(p.s.in_world(to, |s| s.cart_ref(id).is_some()), "{tag}: gone through");
+            finish(p, dir);
+        }
+    }
+}
+
+/// Lava crossed within the tick destroys the cart (two passes, 4 of damage each), although it ends out of
+/// it; just above its surface, in the same cell, nothing happens.
+#[test]
+fn improved_cart_burns_in_the_lava_it_crosses() {
+    let (mut p, dir) = world("lava", true);
+    cmd(&mut p, "gamerule minecraft:max_minecart_speed 100");
+    cmd(&mut p, "setblock 3 -50 0 lava");
+    for (y, burns) in [(-49.5, true), (-49.05, false)] {
+        let id = vehicle(&mut p, &format!("minecart 0.5 {y:?} 0.5 {{Motion:[5d,0d,0d]}}"));
+        p.s.minecarts_tick();
+        assert_eq!(p.s.bname([3, -50, 0]), "minecraft:lava");
+        let left = p.s.cart_ref(id).filter(|c| !c.removed);
+        assert_eq!(left.is_none(), burns, "from {y}: {:?}", left.map(|c| (c.pos, c.fire, c.damage)));
+        if let Some(c) = left {
+            assert!(c.pos[0] > 5.0 && c.pos[1] < -49.0, "over the cell: {:?}", c.pos);
+            assert_eq!((c.fire, c.damage), (0, 0.0));
+        }
+    }
+    finish(p, dir);
+}
+
+/// Water crossed within the tick puts the cart out; the order of the way counts: a fire met after the
+/// water leaves it burning.
+#[test]
+fn improved_cart_is_put_out_by_the_water_it_crosses() {
+    let (mut p, dir) = world("water", true);
+    cmd(&mut p, "gamerule minecraft:max_minecart_speed 100");
+    cmd(&mut p, "fill 0 -51 0 9 -51 0 netherrack");
+    let mut fire_after = |cells: [&str; 2], fire: i32| {
+        for (x, block) in [2, 4].into_iter().zip(cells) {
+            // Refused where the block is already that one.
+            let src = p.s.server_source();
+            p.s.perform(src, &format!("setblock {x} -50 0 {block}"));
+        }
+        let id = vehicle(&mut p, &format!("minecart 0.5 -50 0.5 {{Motion:[5d,0d,0d],Fire:{fire}s}}"));
+        p.s.minecarts_tick();
+        assert_eq!([2, 4].map(|x| p.s.bname([x, -50, 0]).trim_start_matches("minecraft:")), cells);
+        let c = cart(&p, id);
+        assert!(c.pos[0] > 5.0, "past them: {:?}", c.pos);
+        c.fire
+    };
+    assert_eq!(fire_after(["structure_void", "structure_void"], 200), 200, "nothing on the way");
+    assert_eq!(fire_after(["water", "structure_void"], 200), 0);
+    assert_eq!(fire_after(["fire", "water"], 0), 0);
+    assert_eq!(fire_after(["water", "fire"], 0), 160);
+    finish(p, dir);
+}
+
+/// Where it stands too, and without the experiment: lava destroys the cart in the tick it touches it
+/// (before: one hit, destroyed at the next), and water puts it out with the hiss of a fire.
+#[test]
+fn a_cart_at_rest_burns_and_goes_out_with_the_blocks_it_touches() {
+    for improved in [true, false] {
+        let (mut p, dir) = world(if improved { "rest" } else { "rest-old" }, improved);
+        client_near(&mut p);
+        cmd(&mut p, "setblock 2 -50 0 lava");
+        let id = vehicle(&mut p, "minecart 2.5 -50 0.5 {NoGravity:1b}");
+        p.s.minecarts_tick();
+        assert!(p.s.cart_ref(id).is_none_or(|c| c.removed), "destroyed, improved: {improved}");
+        cmd(&mut p, "setblock 2 -50 0 water");
+        let id = vehicle(&mut p, "minecart 2.5 -50 0.5 {NoGravity:1b,Fire:200s}");
+        p.take_events();
+        p.s.minecarts_tick();
+        assert_eq!(cart(&p, id).fire, 0, "improved: {improved}");
+        let hiss = rc_proto_v777::play::SoundRef::Id(p.s.sound_id("minecraft:entity.generic.extinguish_fire").expect("sound"));
+        let heard = p.take_events().iter().filter(|e| matches!(e, Event::Sound(s) if s.sound == hiss)).count();
+        assert_eq!(heard, 1, "improved: {improved}");
+        finish(p, dir);
+    }
+}
+
 fn stack(id: &str, count: i32) -> Stack {
     Stack { id: id.into(), count, components: None }
 }

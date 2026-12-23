@@ -1540,6 +1540,16 @@ impl Server {
         self.dims.ents.insert(id, ep);
     }
 
+    /// Vehicle `id`, a box of `size`, crosses cell `p` on the segment from `from` to `to` of its way: a
+    /// portal there takes it, however far it ends.
+    pub(crate) fn vehicle_portal_mark(&mut self, id: i32, p: P, from: [f64; 3], to: [f64; 3], size: (f64, f64)) {
+        let Some(kind) = self.portal_blocks_from_table().kind_of(self.state_block(self.get(p))) else { return };
+        let (start, travel) = (ent_box(from, size.0, size.1), std::array::from_fn(|i| to[i] - from[i]));
+        if kind != PortalKind::End || crate::mobs::nether::ghast::collided_along(&start, travel, &[end_portal_shape(p)]) {
+            self.entity_portal_mark(id, &[Touch { kind, pos: p }], CART_COOLDOWN);
+        }
+    }
+
     /// The portal handling of an entity other than the player (delay 0): return delay counted down,
     /// process advanced; returns the passage due (return delay reset to `cooldown`: 300, vehicle 10).
     pub(crate) fn entity_portal_process(&mut self, id: i32, cooldown: i32) -> Option<Proc> {

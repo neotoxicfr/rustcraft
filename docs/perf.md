@@ -17764,6 +17764,9 @@ A cost, not a gain; nothing below has been timed yet.
   the default speed rule, 50 at its maximum (1,000 blocks a second). To be measured on the quiet
   bench: a hundred carts on powered rails, rule at 8 then at 200.
 - Without the experiment: one flag read per question; the block pass of a cart or a boat first lists
-  its cells (18 kept without an allocation), then acts on them.
+  its cells (18 kept without an allocation), then acts on them: one state read per cell, and for those
+  that are not air their name and their fluid.
+- Each pass of an improved cart walks its way cell by cell in the game's order, which tells a fire met
+  after the water from one met before; no shortcut for the short moves. Same bench.
 - Client: the way of a cart is kept in its entity (one pointer per entity); the offsets of a frame are
   worked out only in such a world, by one pass over the entities.

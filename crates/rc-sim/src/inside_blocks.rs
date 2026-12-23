@@ -292,6 +292,10 @@ pub(crate) fn each_cell_between(
 
 // ---------- Movements of the tick ----------
 
+/// Cell crossed by a movement: itself, the two ends of the segment that crosses it, and the step of the
+/// traversal that reaches it.
+pub(crate) type Crossed = ([i32; 3], [f64; 3], [f64; 3], i32);
+
 /// Recorded movement: start, arrival, wanted movement (axis order of the traversal).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Move {
@@ -306,12 +310,43 @@ impl Move {
         Move { from, to, wanted: None }
     }
 
-    /// Cells crossed by a box (half-width `half`, height `h`) that makes this movement, each with the
-    /// segment that crosses it, once per segment (a straight line is one).
-    pub(crate) fn cells(&self, half: f64, h: f64, out: &mut Vec<crate::contact::Seen>) {
+    /// Cells crossed by a box (half-width `half`, height `h`) that makes this movement, in the order of
+    /// the traversal, once per segment (one per axis, or the straight line).
+    pub(crate) fn cells(&self, half: f64, h: f64, out: &mut Vec<Crossed>) {
+        let eps = f64::from(1.0e-5f32);
+        let mut seen = Seen::default();
+        let mut walk = |from: [f64; 3], to: [f64; 3], max: i32| -> i32 {
+            let at = Aabb {
+                min: [to[0] - half + eps, to[1] + eps, to[2] - half + eps],
+                max: [to[0] + half - eps, to[1] + h - eps, to[2] + half - eps],
+            };
+            let mut last = 0;
+            each_cell_stepped(from, to, &at, &mut seen, &mut |p, step| {
+                if step >= max {
+                    return false;
+                }
+                last = step;
+                out.push((p, from, to, step));
+                true
+            });
+            last + 1
+        };
+        let mut left = MAX_STEPS;
         match self.wanted {
-            Some(wanted) => crate::contact::segment_cells(self.from, self.to, wanted, half, h, out),
-            None => crate::contact::path_cells(self.from, self.to, half, h, true, out),
+            Some(w) if self.from != self.to => {
+                let order = if w[0].abs() < w[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
+                let mut p = self.from;
+                for a in order.into_iter().filter(|&a| self.from[a] != self.to[a]) {
+                    let mut q = p;
+                    q[a] = self.to[a];
+                    left -= walk(p, q, left);
+                    p = q;
+                }
+            }
+            _ => left -= walk(self.from, self.to, MAX_STEPS),
+        }
+        if left <= 0 {
+            walk(self.to, self.to, 1);
         }
     }
 }

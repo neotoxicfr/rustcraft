@@ -142,47 +142,23 @@ pub(crate) fn path_cells(from: [f64; 3], to: [f64; 3], half: f64, h: f64, straig
         envelope_cells(from, to, half, h, out);
         return;
     } else {
-        axis_walks(from, to, axis_order(d), half, h, out)
+        axis_walks(from, to, half, h, out)
     };
     if budget <= 0 {
         walk(to, to, half, h, 1, out);
     }
 }
 
-/// [`path_cells`] of a movement with collisions that wanted `wanted`, for an effect that depends on
-/// the segment that meets the cell: every cell comes with its one-axis segment, in the order of the
-/// way, once for each segment that crosses it.
-pub(crate) fn segment_cells(from: [f64; 3], to: [f64; 3], wanted: [f64; 3], half: f64, h: f64, out: &mut Vec<Seen>) {
-    let d: [f64; 3] = std::array::from_fn(|i| to[i] - from[i]);
-    if d.iter().map(|v| v.abs()).sum::<f64>() >= SHORT {
-        if axis_walks(from, to, axis_order(wanted), half, h, out) <= 0 {
-            walk(to, to, half, h, 1, out);
-        }
-        return;
-    }
-    // Short: the cap is out of reach, each segment is a path of its own.
-    if d == [0.0; 3] {
-        return path_cells(from, to, half, h, false, out);
-    }
-    let mut p = from;
-    for a in axis_order(wanted).into_iter().filter(|&a| d[a] != 0.0) {
-        let mut q = p;
-        q[a] = to[a];
-        path_cells(p, q, half, h, false, out);
-        p = q;
-    }
-}
-
-/// One-axis segments walked one by one, in `order`, under the common cap; returns the remaining budget.
+/// One-axis segments walked one by one under the common cap; returns the remaining budget.
 /// Null path: the arrival box alone, like the game (straight line of zero length).
-fn axis_walks(from: [f64; 3], to: [f64; 3], order: [usize; 3], half: f64, h: f64, out: &mut Vec<Seen>) -> i32 {
+fn axis_walks(from: [f64; 3], to: [f64; 3], half: f64, h: f64, out: &mut Vec<Seen>) -> i32 {
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let mut budget = MAX_STEPS;
     if d == [0.0; 3] {
         return budget - walk(from, to, half, h, budget, out);
     }
     let mut p = from;
-    for a in order {
+    for a in axis_order(d) {
         if d[a] != 0.0 {
             let mut q = p;
             q[a] = to[a];
@@ -197,7 +173,6 @@ fn axis_walks(from: [f64; 3], to: [f64; 3], order: [usize; 3], half: f64, h: f64
 /// envelope), each cell once, with the whole path as the test segment.
 fn envelope_cells(from: [f64; 3], to: [f64; 3], half: f64, h: f64, out: &mut Vec<Seen>) {
     let e = f64::from(1.0e-5f32);
-    let start = out.len();
     let push_env = |a: [f64; 3], b: [f64; 3], out: &mut Vec<Seen>| {
         let lo = |i: usize, off: f64| (a[i].min(b[i]) + off + e).floor() as i32;
         let hi = |i: usize, off: f64| (a[i].max(b[i]) + off - e).floor() as i32;
@@ -207,7 +182,7 @@ fn envelope_cells(from: [f64; 3], to: [f64; 3], half: f64, h: f64, out: &mut Vec
         for x in x0..=x1 {
             for y in y0..=y1 {
                 for z in z0..=z1 {
-                    if !out[start..].iter().any(|s| s.0 == [x, y, z]) {
+                    if !out.iter().any(|s| s.0 == [x, y, z]) {
                         out.push(([x, y, z], from, to));
                     }
                 }
@@ -717,7 +692,7 @@ mod tests {
             fast.clear();
             exact.clear();
             path_cells(from, to, half, h, false, &mut fast);
-            assert!(axis_walks(from, to, axis_order(d), half, h, &mut exact) > 0, "cap reached: {from:?} -> {to:?}");
+            assert!(axis_walks(from, to, half, h, &mut exact) > 0, "cap reached: {from:?} -> {to:?}");
             let set = |v: &Vec<Seen>| {
                 let mut c: Vec<P> = v.iter().map(|s| s.0).collect();
                 c.sort_unstable();
@@ -735,31 +710,6 @@ mod tests {
                 let quick = fast.iter().filter(|s| s.0 == p).any(|s| swept_touches(&c, s.1, s.2, half, h));
                 let slow = exact.iter().filter(|s| s.0 == p).any(|s| swept_touches(&c, s.1, s.2, half, h));
                 assert_eq!(quick, slow, "shape {c:?}, {from:?} -> {to:?}, half-width {half}, height {h}");
-            }
-        }
-    }
-
-    /// `segment_cells` of a short movement names, for each cell, the segments the walk names, the
-    /// first one included, in the order of what the entity wanted rather than of what it could do.
-    #[test]
-    fn segment_cells_name_the_segments_of_the_walk() {
-        let mut r = crate::mobs::jrand::JRand::new(26);
-        let (mut fast, mut exact) = (Vec::new(), Vec::new());
-        for i in 0..5_000 {
-            let from: [f64; 3] = std::array::from_fn(|_| r.next_double() * 8.0 - 4.0);
-            let wanted: [f64; 3] = std::array::from_fn(|_| r.next_double() * 4.0 - 2.0);
-            // Stopped short on one axis every other time.
-            let to = std::array::from_fn(|a| from[a] + if a == i % 6 { wanted[a] * 0.1 } else { wanted[a] });
-            fast.clear();
-            exact.clear();
-            segment_cells(from, to, wanted, 0.49, 0.7, &mut fast);
-            assert!(axis_walks(from, to, axis_order(wanted), 0.49, 0.7, &mut exact) > 0, "cap reached");
-            let segments = |v: &[Seen], p: P| -> Vec<([f64; 3], [f64; 3])> {
-                v.iter().filter(|s| s.0 == p).map(|s| (s.1, s.2)).collect()
-            };
-            assert_eq!(fast.len(), exact.len(), "{from:?} -> {to:?}");
-            for s in &exact {
-                assert_eq!(segments(&fast, s.0), segments(&exact, s.0), "cell {:?}, {from:?} -> {to:?}", s.0);
             }
         }
     }
