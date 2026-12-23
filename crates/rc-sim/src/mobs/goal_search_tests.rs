@@ -397,16 +397,19 @@ fn run_pen(tag: &str) -> PenRun {
 /// 0x090c_4df2_beda_6906 … 0xd994_5a48_d96f_fbf9 return (checked). Then ECART-M17: a llama's
 /// spit flies on the common projectile engine and draws its aim from that engine's random source;
 /// with the spit's former seed alone put back 0x225b_68bd_6eef_88c6 … 0x3895_df3f_ee70_a0fa come
-/// back (checked). The old and the new search paths give the values below alike.
+/// back (checked). Then ECART-M16: the two jockeys sit where the game puts them, lower on the spider,
+/// behind the middle of the chicken; both on top of the box again, 0x8d5e_51b3_db81_abf8 …
+/// 0x0b38_5016_de53_7180 come back (checked). The old and the new search paths give the values below
+/// alike.
 const PEN_CHECKPOINTS: [u64; 8] = [
-    0x8d5e_51b3_db81_abf8,
-    0x1e35_f2d8_f777_40fb,
-    0x1713_3157_ed6a_daa9,
-    0x7ff4_1ccb_de46_d147,
-    0x894c_22d0_521d_3375,
-    0xac06_08f8_cfde_c7eb,
-    0xda05_81a6_1ec6_2b91,
-    0x0b38_5016_de53_7180,
+    0x61e7_d7f1_455f_335c,
+    0x1b2f_772d_2b75_a52e,
+    0xd035_b5e7_9eb4_4027,
+    0x0435_66c2_36e7_9831,
+    0x371d_65ca_5d5c_a9d2,
+    0x4029_262e_a8ff_c60a,
+    0x6222_410c_176d_6014,
+    0x8daf_3984_21f0_b175,
 ];
 
 fn check_pen(run: &PenRun, what: &str) {

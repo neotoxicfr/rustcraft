@@ -9,6 +9,7 @@
 use hashbrown::HashMap;
 
 use rc_client::link::Move;
+use rc_data::seats;
 use rc_physics::mounts::{Controls, Kind as MountKind, Mount, Pilot};
 use rc_physics::{FallRule, World as _};
 use rc_proto_v777::entity::Meta;
@@ -113,93 +114,118 @@ fn turn_rider(p: &mut Entity, body: f32, in_boat: bool) {
     }
 }
 
-/// "Passenger" attachment point of the types that declare one (height; setback for a few).
-fn declared_point(kind: &str) -> Option<[f64; 3]> {
-    let y = |v: f64| Some([0.0, v, 0.0]);
-    match kind {
-        "cat" => y(0.5125),
-        "chicken" => Some([0.0, 0.7, -0.1]),
-        "cow" | "mooshroom" => y(1.36875),
-        "donkey" => y(1.1125),
-        "drowned" | "zombie" | "piglin" | "piglin_brute" => y(2.0125),
-        "elder_guardian" => y(2.350625),
-        "enderman" => y(2.80625),
-        "endermite" | "silverfish" => y(0.2375),
-        "ender_dragon" => y(3.0),
-        "evoker" | "illusioner" | "pillager" | "vindicator" | "zombified_piglin" => y(2.0),
-        "fox" => Some([0.0, 0.6375, -0.25]),
-        "frog" => Some([0.0, 0.375, -0.25]),
-        "ghast" => y(4.0625),
-        "goat" => y(1.1125),
-        "guardian" => y(0.975),
-        "hoglin" | "zoglin" => y(1.49375),
-        "horse" => y(1.44375),
-        "husk" => y(2.075),
-        "llama" | "trader_llama" => Some([0.0, 1.37, -0.3]),
-        "mule" => y(1.2125),
-        "nautilus" | "zombie_nautilus" => y(1.1375),
-        "ocelot" => y(0.6375),
-        "parrot" => y(0.4625),
-        "phantom" => y(0.3375),
-        "pig" => y(0.86875),
-        "ravager" => Some([0.0, 2.2625, -0.0625]),
-        "sheep" => y(1.2375),
-        "skeleton_horse" | "zombie_horse" => y(1.31875),
-        "sniffer" => y(2.09375),
-        "spider" | "cave_spider" => y(0.765),
-        "turtle" => Some([0.0, 0.55625, -0.25]),
-        "vex" => y(0.7375),
-        "warden" => y(3.15),
-        "witch" => y(2.2625),
-        "wolf" => Some([0.0, 0.81875, -0.0625]),
-        "zombie_villager" => y(2.125),
-        k if k.ends_with("minecart") => y(0.1875),
-        _ => None,
-    }
-}
-
-/// "Vehicle" attachment of a passenger `r` (height removed from the seat's attachment point), following
-/// its scale attribute `scale`. Riding offset r of the types that declare one: attachment =
-/// (0, −r, 0); baby zombie, drowned, husk, piglin and zombified piglin have their own
-/// value (0.1875), the zombie villager too (0.125). A spider sits lower on a vehicle `v` no wider
-/// than itself (`table`: dimensions by type).
+/// How far above its feet the seat holds passenger `r`, of scale attribute `scale`, on vehicle `v`: a
+/// spider sits lower on one no wider than itself (`table`: dimensions by type).
 pub(crate) fn rider_attach_on(r: &Entity, scale: f64, v: &Entity, table: &[[f32; 4]]) -> f64 {
-    match r.kind.as_str() {
-        "spider" if v.size(table).w <= r.size(table).w => 0.3125 * scale,
-        "cave_spider" if v.size(table).w <= r.size(table).w => 0.21875 * scale,
+    match seats::spider_attach(&r.kind) {
+        Some(low) if v.size(table).w <= r.size(table).w => low * scale,
         _ => rider_attach(r, scale),
     }
 }
 
 /// [`rider_attach_on`] whatever the vehicle.
 pub(crate) fn rider_attach(r: &Entity, scale: f64) -> f64 {
-    if matches!(r.kind.as_str(), "player" | "mannequin") {
-        return 0.6 * scale;
-    }
-    let base = if r.baby() {
-        match r.kind.as_str() {
-            "zombie" | "husk" | "drowned" | "piglin" | "zombified_piglin" => 0.1875,
-            "zombie_villager" => 0.125,
-            k => -riding_offset(k) * 0.5,
-        }
-    } else {
-        -riding_offset(&r.kind)
-    };
-    base * scale
+    seats::vehicle_attach(&r.kind, r.baby()) * own_stretch(r) * scale
 }
 
-fn riding_offset(kind: &str) -> f64 {
-    match kind {
-        "allay" | "vex" => 0.04,
-        "bogged" | "drowned" | "husk" | "parched" | "piglin" | "piglin_brute" | "skeleton" | "stray" | "zombie"
-        | "zombie_villager" | "zombified_piglin" => -0.7,
-        "evoker" | "illusioner" | "pillager" | "vindicator" => -0.6,
-        "ghast" | "happy_ghast" => 0.5,
-        "giant" => -3.75,
-        "phantom" => -0.125,
-        "wither_skeleton" => -0.875,
-        _ => 0.0,
+/// What the size of a phantom, or the leap of a goat, does to its attachment points.
+fn own_stretch(e: &Entity) -> f64 {
+    f64::from(match e.kind.as_str() {
+        "phantom" => e.size_factor().unwrap_or(1.0),
+        "goat" if e.pose() == 6 => 0.7,
+        _ => 1.0,
+    })
+}
+
+/// Seat vehicle `v` declares, before its rotation and its scale attribute; `None` for the top of its
+/// box. A pose with a box of its own (asleep, a digging sniffer or warden) declares none.
+fn declared_point(v: &Entity) -> Option<[f64; 3]> {
+    let boxed = match v.kind.as_str() {
+        "sniffer" => v.meta_int(18) == Some(5),
+        "warden" => matches!(v.pose(), 13 | 14),
+        _ => false,
+    };
+    if boxed || v.class != Kind::Other && v.pose() == 2 {
+        return None;
     }
+    seats::passenger_point(&v.kind, v.baby()).map(|p| p.map(|c| c * own_stretch(v)))
+}
+
+/// Seat of rank `rank` of vehicle `v` (before rotation) for a rider of kind `rider`; `table`:
+/// dimensions by type.
+pub(crate) fn passenger_point(
+    v: &Entity,
+    rank: usize,
+    rider: Option<&str>,
+    game_time: i64,
+    table: &[[f32; 4]],
+) -> [f64; 3] {
+    let k = v.kind.as_str();
+    if lowered_seat(k, rider) {
+        return [0.0; 3];
+    }
+    let count = v.passengers.len();
+    let rider_animal = rider.is_some_and(is_animal);
+    let h = f64::from(v.size(table).h);
+    if is_boat(k) {
+        let y = if k.ends_with("_raft") { f64::from(h as f32 * 0.888_888_9) } else { f64::from(h as f32 / 3.0) };
+        let mut z: f32 = if k.contains("chest") { 0.15 } else { 0.0 };
+        if count > 1 {
+            z = if rank == 0 { 0.2 } else { -0.6 };
+            if rider_animal {
+                z += 0.2;
+            }
+        }
+        return [0.0, y, f64::from(z)];
+    }
+    let living = v.class != Kind::Other;
+    let age: f32 = match k {
+        _ if !v.baby() => 1.0,
+        "camel" | "camel_husk" => 0.6,
+        "happy_ghast" => 0.2375,
+        _ => 0.5,
+    };
+    let own = if living { v.attribute_scale() } else { 1.0 };
+    // Scale times age scale in single precision, as the game multiplies them.
+    let s = f64::from(own * age);
+    match k {
+        "camel" | "camel_husk" => {
+            let pose = camel_pose(v, game_time);
+            let y = camel_seat_height(h, s as f32, v.baby(), rank == 0, pose, 0.0);
+            let mut z = 0.5f32;
+            if count > 1 {
+                if rank != 0 {
+                    z = -0.7;
+                }
+                if rider_animal {
+                    z += 0.2;
+                }
+            }
+            return [0.0, f64::from(y as f32), f64::from(z * s as f32)];
+        }
+        "strider" => {
+            let osc = 0.12 * (v.walk_pos * 1.5).cos() * 2.0 * v.walk_speed.min(0.25);
+            let seat = declared_point(v).map_or(h, |p| p[1] * f64::from(own));
+            return [0.0, seat + f64::from(osc) * s, 0.0];
+        }
+        "happy_ghast" => {
+            const SEATS: [[f64; 3]; 4] = [[0.0, 4.0, 1.7], [-1.7, 4.0, 0.0], [0.0, 4.0, -1.7], [1.7, 4.0, 0.0]];
+            return SEATS[rank.min(3)].map(|c| c * s);
+        }
+        "cushion" => return [0.0, 0.25, 0.0],
+        _ => {}
+    }
+    let mut p = declared_point(v).map_or([0.0, h, 0.0], |p| p.map(|c| c * f64::from(own)));
+    if matches!(k, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse") {
+        // Rearing: old value of the animation (equine rendering, extra[3]).
+        let a = f64::from(v.extra[3]);
+        p[1] += 0.15 * a * s;
+        p[2] += -0.7 * a * s;
+    } else if matches!(k, "slime" | "magma_cube" | "sulfur_cube") {
+        // A cube's rider sits a little into it.
+        p[1] -= 0.015_625 * f64::from(v.meta_int(18).unwrap_or(1).clamp(1, 127)) * s;
+    }
+    p
 }
 
 /// Physical kind of a vehicle that the client knows how to pilot.
@@ -806,77 +832,12 @@ impl App {
 
     // ---------- Seats ----------
 
-    /// "Passenger" attachment point of vehicle `v` for rank `rank` (before rotation).
-    fn passenger_point(&self, v: &Entity, vid: i32, rank: usize, rider: Option<&str>, rider_animal: bool) -> [f64; 3] {
-        let k = v.kind.as_str();
-        if lowered_seat(k, rider) {
-            return [0.0; 3];
-        }
-        let count = v.passengers.len();
-        let (_, h) = self.width_height(v);
-        if is_boat(k) {
-            let y = if k.ends_with("_raft") { f64::from(h as f32 * 0.888_888_9) } else { f64::from(h as f32 / 3.0) };
-            let mut z: f32 = if k.contains("chest") { 0.15 } else { 0.0 };
-            if count > 1 {
-                z = if rank == 0 { 0.2 } else { -0.6 };
-                if rider_animal {
-                    z += 0.2;
-                }
-            }
-            return [0.0, y, f64::from(z)];
-        }
-        let living = v.class != Kind::Other;
-        let age: f32 = if v.baby() { if k.starts_with("camel") { 0.6 } else { 0.5 } } else { 1.0 };
-        // Scale times age scale in single precision, as the game multiplies them.
-        let s = if living { f64::from(self.entity_scale(vid) * age) } else { 1.0 };
-        match k {
-            "camel" | "camel_husk" => {
-                let game_time = self.env.env.clocks.game_time;
-                let pose = camel_pose(v, game_time);
-                let height = if pose.0 { 0.945 } else { 2.375 } * s;
-                let y = camel_seat_height(height, s as f32, v.baby(), rank == 0, pose, 0.0);
-                let mut z = 0.5f32;
-                if count > 1 {
-                    if rank != 0 {
-                        z = -0.7;
-                    }
-                    if rider_animal {
-                        z += 0.2;
-                    }
-                }
-                return [0.0, f64::from(y as f32), f64::from(z * s as f32)];
-            }
-            "strider" => {
-                let osc = 0.12 * (v.walk_pos * 1.5).cos() * 2.0 * v.walk_speed.min(0.25);
-                return [0.0, 1.7 * s + f64::from(osc) * s, 0.0];
-            }
-            "happy_ghast" => {
-                const SEATS: [[f64; 3]; 4] = [[0.0, 4.0, 1.7], [-1.7, 4.0, 0.0], [0.0, 4.0, -1.7], [1.7, 4.0, 0.0]];
-                return SEATS[rank.min(3)].map(|c| c * s);
-            }
-            "cushion" => return [0.0, 0.25, 0.0],
-            "zombie_horse" if v.baby() => return [0.0, 1.35 * 0.7, 0.0],
-            _ => {}
-        }
-        let mut p = declared_point(k).unwrap_or_else(|| [0.0, h / s.max(1e-6), 0.0]).map(|c| c * s);
-        if matches!(k, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse") {
-            // Rearing: old value of the animation (equine rendering, extra[3]).
-            let a = f64::from(v.extra[3]);
-            p[1] += 0.15 * a * s;
-            p[2] += -0.7 * a * s;
-        } else if matches!(k, "slime" | "magma_cube" | "sulfur_cube") {
-            // A cube's rider sits a little into it.
-            p[1] -= 0.015_625 * f64::from(v.meta_int(18).unwrap_or(1).clamp(1, 127)) * s;
-        }
-        p
-    }
-
     /// Seat of passenger `pid` (rank `rank`) of vehicle `vid`.
     fn seat(&self, vid: i32, rank: usize, pid: i32) -> Option<[f64; 3]> {
         let v = self.entities.map.get(&vid)?;
         let rider = self.entities.map.get(&pid);
-        let animal = rider.is_some_and(|r| is_animal(&r.kind));
-        let p = self.passenger_point(v, vid, rank, rider.map(|r| r.kind.as_str()), animal);
+        let game_time = self.env.env.clocks.game_time;
+        let p = passenger_point(v, rank, rider.map(|r| r.kind.as_str()), game_time, self.dims_table());
         // Rotation of −yaw around Y (tabulated sines).
         let r = -v.yaw * (std::f32::consts::PI / 180.0);
         let (s, c) = (f64::from(rc_physics::sin_t(r)), f64::from(rc_physics::cos_t(r)));

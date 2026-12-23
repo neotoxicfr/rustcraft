@@ -1245,7 +1245,7 @@ impl Mob {
     }
 
     /// Scale of the dimensions (phantom: 1 + 0.15 × size; F09: puffing up, salmon size).
-    fn dim_scale(&self) -> f32 {
+    pub(crate) fn dim_scale(&self) -> f32 {
         if self.kind == Kind::Phantom {
             1.0 + 0.15 * self.x.size as f32
         } else {
@@ -1255,7 +1255,7 @@ impl Mob {
 
     /// In the sleeping pose: a place in a bed. Its box is the same small one for every species and
     /// size.
-    fn lies_asleep(&self) -> bool {
+    pub(crate) fn lies_asleep(&self) -> bool {
         self.x.lying || self.npc.as_ref().is_some_and(|n| n.sleeping.is_some())
     }
 

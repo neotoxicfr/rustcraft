@@ -5,6 +5,7 @@
 //! inventory), navigation lent by the mount to the rider who steers it.
 
 use rc_client::{EntityEvent, Event};
+use rc_data::seats;
 use rc_proto::Reader;
 use rc_proto::varint::read_varint;
 
@@ -39,76 +40,41 @@ impl PlayerRide {
     }
 }
 
-/// "Vehicle" attachment of a passenger (declared, ×0.5 for a baby, times its scale) on a vehicle
-/// `vehicle_width` wide: a spider sits lower on one no wider than itself.
+/// How far above its feet rider `rider` (`None`: a player) is held by its seat on a vehicle
+/// `vehicle_width` wide.
 pub(crate) fn vehicle_attach(rider: Option<&Mob>, vehicle_width: f32) -> f64 {
-    let Some(r) = rider else { return 0.6 };
-    if matches!(r.kind, Kind::Spider | Kind::CaveSpider) && vehicle_width <= r.width() {
-        return if r.kind == Kind::Spider { 0.3125 } else { 0.218_75 } * r.scale;
-    }
-    // F13: piglins (babies: own attachment).
-    if let Some(v) = super::super::piglins::vehicle_attach(r) {
-        return v * r.scale;
-    }
-    let off = match r.kind {
-        Kind::Zombie
-        | Kind::Husk
-        | Kind::ZombieVillager
-        | Kind::Skeleton
-        | Kind::Stray
-        | Kind::Bogged
-        | Kind::Parched => -0.7,
-        Kind::Giant => -3.75,
-        Kind::Phantom => -0.125,
-        // F07: illagers (ravager riders), vex.
-        Kind::Pillager | Kind::Vindicator | Kind::Evoker | Kind::Illusioner => -0.6,
-        Kind::Vex => 0.04,
-        // F12: wither skeleton.
-        Kind::WitherSkeleton => -0.875,
-        _ => 0.0,
-    };
-    -off * if r.is_baby() { 0.5 } else { 1.0 } * r.scale
+    let Some(r) = rider else { return seats::vehicle_attach("player", false) };
+    let kind = type_name(r);
+    let narrow = seats::spider_attach(kind).filter(|_| vehicle_width <= r.width());
+    narrow.unwrap_or_else(|| seats::vehicle_attach(kind, r.is_baby()) * own_stretch(r)) * f64::from(r.scale as f32)
 }
 
-/// Declared "passenger" attachment point (before rotation), current dimensions.
+/// Type of `m` without its namespace.
+fn type_name(m: &Mob) -> &'static str {
+    let name = m.kind.info().name;
+    name.strip_prefix("minecraft:").unwrap_or(name)
+}
+
+/// What the size of a phantom, or the leap of a goat, does to its attachment points.
+fn own_stretch(m: &Mob) -> f64 {
+    let leaping = m.kind == Kind::Goat && super::super::brainy::pose_dims(m).is_some();
+    f64::from(if leaping { 0.7 } else { m.dim_scale() })
+}
+
+/// Seat of vehicle `v` before its rotation, in its current dimensions: the one its type declares,
+/// otherwise the top of its box. A pose with a box of its own (asleep, a digging sniffer or warden)
+/// declares none.
 fn declared_point(v: &Mob) -> [f64; 3] {
-    let baby = v.is_baby();
-    let point = match v.kind {
-        Kind::Horse => [0.0, if baby { f64::from((1.6f32 - 0.125) * 0.7) } else { 1.443_75 }, 0.0],
-        Kind::SkeletonHorse | Kind::ZombieHorse => {
-            [0.0, if baby { f64::from((1.6f32 - 0.25) * 0.7) } else { 1.318_75 }, 0.0]
-        }
-        Kind::Donkey | Kind::Mule => {
-            let h = if v.kind == Kind::Donkey { 1.5f32 } else { 1.6 };
-            if baby {
-                [0.0, f64::from((h + 0.031_25) * 0.5), f64::from(-0.3125f32 * 0.5)]
-            } else {
-                [0.0, if v.kind == Kind::Donkey { 1.1125 } else { 1.2125 }, 0.0]
-            }
-        }
-        Kind::Llama | Kind::TraderLlama => {
-            let s = if baby { 0.5 } else { 1.0 };
-            [0.0, 1.37 * s, -0.3 * s]
-        }
-        // F07: ravager (raid rider).
-        Kind::Ravager => [0.0, 2.2625, -0.0625],
-        // F09: nautiluses (baby: 0.5).
-        Kind::Nautilus | Kind::ZombieNautilus => [0.0, if baby { 0.5 } else { f64::from(1.1375f32) }, 0.0],
-        // F12: baby strider (own attachment 0.65625; the adult keeps its height).
-        Kind::Strider if baby => [0.0, 0.656_25, 0.0],
-        // F13: hoglin, zoglin, piglins.
-        k if super::super::piglins::handles(k) && super::super::piglins::passenger_point(v).is_some() => {
-            super::super::piglins::passenger_point(v).unwrap_or_default()
-        }
-        // W8c: declared attachments of the pig and the wolf (baby: half).
-        Kind::Pig => [0.0, 0.868_75 * if baby { 0.5 } else { 1.0 }, 0.0],
-        Kind::Wolf => {
-            let s = if baby { 0.5 } else { 1.0 };
-            [0.0, 0.818_75 * s, -0.0625 * s]
-        }
-        _ => return [0.0, f64::from(v.height()), 0.0],
-    };
-    point.map(|c| c * v.scale)
+    let digging = v.kind == Kind::Sniffer && super::super::brainy::pose_dims(v).is_some()
+        || super::super::recent::pose_dims(v).is_some();
+    let declared = if digging || v.lies_asleep() { None } else { seats::passenger_point(type_name(v), v.is_baby()) };
+    if let Some(p) = declared {
+        let by = own_stretch(v) * f64::from(v.scale as f32);
+        return p.map(|c| c * by);
+    }
+    // A shulker on the ground lifts its rider as it opens.
+    let open = if v.kind == Kind::Shulker && v.end.attach == 0 { v.end.peek_amount.max(0.0) } else { 0.0 };
+    [0.0, f64::from(v.height() * (1.0 + open)), 0.0]
 }
 
 /// Average of the declared "passenger" attachment points, without rotation (where sheared

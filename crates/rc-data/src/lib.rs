@@ -17,6 +17,7 @@ pub mod pack_zip;
 mod prepare;
 pub mod prop_index;
 pub mod rules;
+pub mod seats;
 pub mod shader_table;
 pub mod symlinks;
 mod world_types;
