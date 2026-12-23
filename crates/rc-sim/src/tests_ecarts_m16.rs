@@ -248,10 +248,9 @@ fn chunks_shown(p: &mut Probe) {
     p.s.sent.extend(loaded);
 }
 
-/// Height of the first seat of a mob.
-fn seat_height(p: &Probe, mob: i32) -> f64 {
-    p.s.passenger_point(p.s.mob_ref(mob).expect("mob"), 0, false)[1]
-}
+/// Height of the seat of a pig, and how far above its feet an adult zombie is held by its own.
+const PIG_SEAT: f64 = 0.86875;
+const ZOMBIE_HELD: f64 = 0.7;
 
 /// The last passenger list told for `vehicle` among `events`.
 fn told_riders(events: &[rc_client::Event], vehicle: i32) -> Option<Vec<i32>> {
@@ -279,7 +278,7 @@ fn a_text_display_rides_the_mob_it_is_summoned_on() {
     let (pig, display) = (mobs(&p, Kind::Pig)[0].id, only(&p, "text_display"));
     assert_eq!(riders(&p, pig), [display]);
     assert_eq!(told_riders(&p.take_events(), pig), Some(vec![display]), "told to the client");
-    let top = seat_height(&p, pig);
+    let top = PIG_SEAT;
     assert_at(p.s.other_pos(display), [10.5, -60.0 + top, 0.5], "on the pig");
     cmd(&mut p, "tp @e[type=pig] 13.5 -60 2.5");
     game_ticks(&mut p, 1);
@@ -330,14 +329,15 @@ fn a_zombie_rides_an_armor_stand() {
     let (mut p, dir) = open("m16-zombie-on-stand");
     cmd(
         &mut p,
-        "summon minecraft:armor_stand 10.5 -60 0.5 {Passengers:[{id:\"minecraft:zombie\",PersistenceRequired:1b}]}",
+        "summon minecraft:armor_stand 10.5 -60 0.5 \
+         {Passengers:[{id:\"minecraft:zombie\",IsBaby:0b,PersistenceRequired:1b}]}",
     );
     game_ticks(&mut p, 20);
     let (stand, zombie) = (only(&p, "armor_stand"), mobs(&p, Kind::Zombie)[0].id);
     assert_eq!(riders(&p, stand), [zombie]);
     let m = p.s.mob_ref(zombie).expect("zombie");
     let top = f64::from(1.975f32);
-    let sat = [10.5, -60.0 + top - crate::mobs::mounts::riding::vehicle_attach(Some(m), 0.5), 0.5];
+    let sat = [10.5, -60.0 + top - ZOMBIE_HELD, 0.5];
     assert_at(Some(m.pos()), sat, "zombie seated");
     assert!(m.tick_count >= 18, "ticked by its vehicle: {}", m.tick_count);
     cmd(&mut p, "ride @e[type=zombie,limit=1] dismount");
@@ -357,7 +357,7 @@ fn tnt_items_and_minecarts_ride() {
     cmd(&mut p, "summon minecraft:minecart 14.5 -60 0.5 {Passengers:[{id:\"minecraft:chest_minecart\"}]}");
     game_ticks(&mut p, 10);
     let pig = mobs(&p, Kind::Pig)[0].id;
-    let top = seat_height(&p, pig);
+    let top = PIG_SEAT;
     let (tnt, item, chest) = (only(&p, "tnt"), only(&p, "item"), only(&p, "chest_minecart"));
     assert_eq!(riders(&p, pig), [tnt]);
     assert_eq!(riders(&p, only(&p, "armor_stand")), [item]);
@@ -1673,5 +1673,169 @@ fn a_player_is_turned_by_a_horse_alone() {
         assert_eq!([p.s.yaw, p.s.pitch], want, "{mount}, by a command");
         p.s.player_stop_riding();
     }
+    finish(p, dir);
+}
+
+// ---------- Who carries nobody, and where riders sit ----------
+
+/// A marker and an ominous item spawner carry nobody, even as read: what a summon or a spawner puts on
+/// them, at any depth, never enters the world, and its UUIDs are not asked for. Before: a pig rode a
+/// marker the clients know nothing of, and the pair was saved.
+#[test]
+fn nothing_summoned_rides_what_carries_nobody() {
+    let (mut p, dir) = open("m16-nobody-summoned");
+    chunks_shown(&mut p);
+    let _ = p.take_events();
+    let cow = "{id:\"minecraft:cow\",UUID:[I;1,2,3,4],Passengers:[{id:\"minecraft:block_display\"}]}";
+    for ty in ["marker", "ominous_item_spawner"] {
+        cmd(&mut p, &format!("summon minecraft:{ty} 10.5 -60 0.5 {{Passengers:[{cow}]}}"));
+        let id = only(&p, ty);
+        let carrier = format!("{{id:\"minecraft:{ty}\",Passengers:[{{id:\"minecraft:chicken\"}}]}}");
+        cmd(&mut p, &format!("summon minecraft:pig 12.5 -60 0.5 {{Passengers:[{carrier}]}}"));
+        assert_eq!(riders(&p, mobs(&p, Kind::Pig)[0].id).len(), 1, "{ty}: rides the pig");
+        spawner(&mut p, [20, -60, 0], &format!("SpawnData:{{entity:{{id:\"minecraft:{ty}\",Passengers:[{cow}]}}}}"));
+        spawn_now(&mut p, [20, -60, 0]);
+        assert!(others(&p, ty).len() > 2, "{ty}: spawned");
+        game_ticks(&mut p, 1);
+        assert_eq!(told_riders(&p.take_events(), id), None, "{ty}: nothing told");
+        assert_eq!((mobs(&p, Kind::Cow).len(), mobs(&p, Kind::Chicken).len()), (0, 0), "{ty}");
+        assert!(others(&p, "block_display").is_empty(), "{ty}: nor what its rider carries");
+        // The UUID of a rider that stays out is not looked at.
+        cmd(&mut p, "summon minecraft:sheep 30.5 -60 0.5 {UUID:[I;1,2,3,4]}");
+        cmd(&mut p, &format!("summon minecraft:{ty} 10.5 -60 0.5 {{Passengers:[{cow}]}}"));
+        cmd(&mut p, "setblock 20 -60 0 minecraft:air");
+        cmd(&mut p, "kill @e[type=!player]");
+        game_ticks(&mut p, 25);
+    }
+    finish(p, dir);
+}
+
+/// Read with a chunk, the riders of a marker are in the world, each by itself where it was saved, with
+/// what it carries, and saved so.
+#[test]
+fn the_riders_read_with_a_marker_stand_alone() {
+    let (mut p, dir) = open("m16-nobody-read");
+    cmd(&mut p, "summon minecraft:marker 10.5 -60 0.5");
+    let marker = only(&p, "marker");
+    let chicken = "{id:\"minecraft:chicken\",NoAI:1b,Pos:[12.5d,-59d,1.5d]}";
+    let pig = format!(
+        "{{id:\"minecraft:pig\",NoAI:1b,NoGravity:1b,PersistenceRequired:1b,Pos:[12.5d,-60d,1.5d],Passengers:[{chicken}]}}"
+    );
+    let list = format!("[{pig},{{id:\"minecraft:item_display\",Pos:[13.5d,-58d,2.5d]}}]");
+    let read = crate::commands::snbt::parse(&format!("{{Passengers:{list}}}")).expect("compound");
+    let kept = p.s.entities.get_mut(&(0, 0)).expect("chunk").iter_mut().find(|(id, _)| *id == marker).expect("marker");
+    nbtio::set(&mut kept.1, "Passengers", read.get("Passengers").expect("passengers").clone());
+    p.s.rides_adopt((0, 0));
+    for again in [false, true] {
+        if again {
+            p.s.save(true);
+            let data = p.s.data.clone();
+            drop(p);
+            p = crate::tests_g3f13::reopen(&dir, data);
+        }
+        game_ticks(&mut p, 2);
+        let pigs = mobs(&p, Kind::Pig);
+        assert_eq!((pigs.len(), pigs[0].mount.vehicle), (1, None), "read again: {again}");
+        assert_at(Some(pigs[0].pos()), [12.5, -60.0, 1.5], "the pig where it was saved");
+        let chickens: Vec<i32> = mobs(&p, Kind::Chicken).iter().map(|c| c.id).collect();
+        assert_eq!(riders(&p, pigs[0].id), chickens, "the chicken on the pig");
+        assert_eq!(chickens.len(), 1);
+        let display = only(&p, "item_display");
+        assert_at(p.s.other_pos(display), [13.5, -58.0, 2.5], "the display where it was saved");
+        assert!(!p.s.rides.carried(display));
+        assert!(riders(&p, only(&p, "marker")).is_empty());
+    }
+    finish(p, dir);
+}
+
+/// A passenger's type written without its namespace is the game's, as for the summoned entity itself.
+/// Before: such a passenger never entered the world.
+#[test]
+fn passengers_need_no_namespace() {
+    let (mut p, dir) = open("m16-namespace");
+    let list = "[{id:\"chicken\",Passengers:[{id:\"text_display\"}]},{id:\"armor_stand\"}]";
+    cmd(&mut p, &format!("summon pig 10.5 -60 0.5 {{Passengers:{list}}}"));
+    let chicken = mobs(&p, Kind::Chicken)[0].id;
+    assert_eq!(riders(&p, mobs(&p, Kind::Pig)[0].id), [chicken, only(&p, "armor_stand")]);
+    assert_eq!(riders(&p, chicken), [only(&p, "text_display")]);
+    finish(p, dir);
+}
+
+/// Every rider sits where the game puts it, in blocks above and behind the feet of its vehicle. Before:
+/// on top of the box of most vehicles, babies and the drowned held as others are.
+#[test]
+fn riders_sit_at_the_height_of_the_game() {
+    let (mut p, dir) = open("m16-seats");
+    let display = "text_display";
+    let double = "attributes:[{id:\"minecraft:scale\",base:2.0d}]";
+    // Vehicle, its data, rider, its data, height, offset along z.
+    let seats = [
+        ("zombie_nautilus", "", "drowned", "IsBaby:0b", 1.1375 - 0.7, 0.0),
+        ("spider", "", "skeleton", "", 0.765 - 0.7, 0.0),
+        ("cave_spider", "", display, "", 0.765, 0.0),
+        ("chicken", "", "zombie", "IsBaby:1b", 0.7 - 0.1875, -0.1),
+        ("chicken", "Age:-24000", display, "", 0.375, 0.0),
+        ("cow", "", display, "", 1.36875, 0.0),
+        ("cow", "Age:-24000", display, "", 0.75, 0.0),
+        ("cow", double, display, "", 2.7375, 0.0),
+        ("pig", "Age:-24000", display, "", 0.5, 0.0),
+        ("pig", "", "husk", "IsBaby:1b", 0.86875 - 0.1875, 0.0),
+        ("pig", "", "zombie_villager", "IsBaby:1b", 0.86875 - 0.125, 0.0),
+        ("pig", "", "ghast", "", 0.86875 + 0.5, 0.0),
+        ("pig", "", "happy_ghast", "Age:-24000", 0.86875 + 0.5 * 0.2375, 0.0),
+        ("pig", "", "allay", "", 0.86875 + 0.04, 0.0),
+        ("pig", "", "phantom", "size:2", 0.86875 - 0.125 * 1.3, 0.0),
+        ("phantom", "size:2", display, "", 0.3375 * 1.3, 0.0),
+        ("sniffer", "", display, "", 2.09375, 0.0),
+        ("sniffer", "Age:-24000", display, "", 2.09375 / 2.0, 0.0),
+        ("turtle", "", display, "", 0.55625, -0.25),
+        ("turtle", "Age:-24000", display, "", 0.12, -0.075),
+        ("wolf", "Age:-24000", display, "", 0.4375, 0.0),
+        ("llama", "Age:-24000", display, "", 0.81, -0.15),
+        ("fox", "", display, "", 0.6375, -0.25),
+        ("witch", "", display, "", 2.2625, 0.0),
+        ("warden", "", display, "", 3.15, 0.0),
+        ("enderman", "", display, "", 2.80625, 0.0),
+        ("iron_golem", "", display, "", 2.7, 0.0),
+        ("zombie", "IsBaby:1b", display, "", 0.98, 0.0),
+        ("shulker", "", display, "", 1.0, 0.0),
+    ];
+    for (vehicle, its, rider, own, up, back) in seats {
+        let comma = |data: &str| if data.is_empty() { String::new() } else { format!(",{data}") };
+        let still = "NoAI:1b,NoGravity:1b,Rotation:[0f,0f]";
+        let on = format!("{{id:\"minecraft:{rider}\",{still}{}}}", comma(own));
+        cmd(&mut p, &format!("summon minecraft:{vehicle} 10.5 -60 0.5 {{{still}{},Passengers:[{on}]}}", comma(its)));
+        game_ticks(&mut p, 2);
+        let what = format!("{rider} ({own}) on {vehicle} ({its})");
+        let id = the(&p, rider);
+        let at = p.s.mob_ref(id).map(|m| m.pos()).or_else(|| p.s.other_pos(id));
+        assert_at(at, [10.5, -60.0 + up, 0.5 + back], &what);
+        cmd(&mut p, "kill @e[type=!player]");
+        game_ticks(&mut p, 25);
+    }
+    finish(p, dir);
+}
+
+/// What a mob that changes species carried or rode keeps its place: the zombified piglin sits on the
+/// horse the piglin rode, and faces as that horse.
+#[test]
+fn a_rider_that_changes_species_stays_on_its_horse() {
+    let (mut p, dir) = open("m16-converted-rider");
+    let piglin = "{id:\"minecraft:piglin\",IsBaby:0b,PersistenceRequired:1b,TimeInOverworld:299}";
+    cmd(
+        &mut p,
+        &format!("summon minecraft:horse 10.5 -60 0.5 {{NoAI:1b,Tame:1b,Rotation:[90f,20f],Passengers:[{piglin}]}}"),
+    );
+    game_ticks(&mut p, 1);
+    p.s.mobs.get_mut(mobs(&p, Kind::Piglin)[0].id).expect("piglin").yaw = 0.0;
+    let ticks = (0..5).take_while(|_| {
+        game_ticks(&mut p, 1);
+        mobs(&p, Kind::ZombifiedPiglin).is_empty()
+    });
+    assert!(ticks.count() < 5, "never converted");
+    let (horse, new) = (mobs(&p, Kind::Horse)[0].id, mobs(&p, Kind::ZombifiedPiglin)[0]);
+    assert_eq!(new.yaw, 90.0, "turned as the horse");
+    assert_eq!((riders(&p, horse), new.mount.vehicle), (vec![new.id], Some(horse)));
+    assert_at(Some(new.pos()), [10.5, -60.0 + 1.44375 - 0.7, 0.5], "seated");
     finish(p, dir);
 }

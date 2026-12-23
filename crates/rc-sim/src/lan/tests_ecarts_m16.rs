@@ -229,6 +229,8 @@ fn fangs_bobbers_and_ominous_spawners_follow_each_players_view() {
         step(&mut p, 1);
         let told = guest_told(&p, &g);
         assert!(shown(&told, ids[0]) && shown(&told, ids[1]), "back (frozen {frozen}): {told:?}");
+        // The bobber ended its cast once its thrower was too far, unless the game was frozen.
+        assert_eq!(shown(&told, hook), frozen, "bobber (frozen {frozen}): {told:?}");
         let host = host_told(&p);
         assert!(!ids.iter().any(|&id| shown(&host, id)), "the host never sees them: {host:?}");
         p.s.lan_close();

@@ -2170,7 +2170,7 @@ impl Server {
         if let Some(equipment) = spawn.equipment {
             self.equip_from_table(&mut m, equipment);
         }
-        if !self.uuids_free(spawn.compound) {
+        if !self.uuids_free(spawn.type_name, spawn.compound) {
             return SpawnerAttempt::GaveUp;
         }
         let id = m.id;

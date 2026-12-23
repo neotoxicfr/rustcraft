@@ -1030,8 +1030,8 @@ impl Server {
             m
         } else {
             let mut full = ent.clone();
-            self.turn_riders(&mut full, false);
             self.join_teams_of_compound(&mut full);
+            self.turn_riders(&mut full, false);
             let type_name = kind.info().name;
             self.loaded_mob(kind, type_name, pos, &full, crate::mobs::spawn::LoadedFacing::Drawn, &mut riders)
         };
@@ -1046,7 +1046,7 @@ impl Server {
         if let Some(eq) = next.get("equipment") {
             self.equip_from_table(&mut m, eq);
         }
-        if !self.uuids_free(ent) {
+        if !self.uuids_free(kind.info().name, ent) {
             return None;
         }
         let (id, uuid) = (m.id, m.uuid);

@@ -146,7 +146,7 @@ impl Server {
             if let Some(n) = &mut nbt {
                 self.join_teams_of_compound(n);
             }
-            self.summon_uuids_free(nbt.as_ref())?;
+            self.summon_uuids_free(ty, nbt.as_ref())?;
             let mut riders = Vec::new();
             let mut m = match &nbt {
                 Some(n) => self.loaded_mob(kind, ty, pos, n, LoadedFacing::Read, &mut riders),
@@ -174,7 +174,7 @@ impl Server {
         if let Some(n) = &mut nbt {
             self.join_teams_of_compound(n);
         }
-        self.summon_uuids_free(nbt.as_ref())?;
+        self.summon_uuids_free(ty, nbt.as_ref())?;
         // A real lightning bolt, which reads what every entity does from the compound.
         if ty == crate::mobs::mounts::trap::LIGHTNING_BOLT {
             return Ok(E::Other(self.summon_lightning(pos, nbt.as_ref())));
@@ -294,17 +294,20 @@ impl Server {
     /// The game adds a summoned entity only when neither it nor any passenger of its compound
     /// carries the UUID of an entity already in the world (`commands.summon.failed.uuid`); before
     /// that check, a second entity kept the same UUID under another network identifier.
-    fn summon_uuids_free(&self, nbt: Option<&Nbt>) -> Result<(), Fail> {
+    fn summon_uuids_free(&self, ty: &str, nbt: Option<&Nbt>) -> Result<(), Fail> {
         match nbt {
-            Some(n) if !self.uuids_free(n) => Err(Fail(tr!("commands.summon.failed.uuid"))),
+            Some(n) if !self.uuids_free(ty, n) => Err(Fail(tr!("commands.summon.failed.uuid"))),
             _ => Ok(()),
         }
     }
 
-    /// No entity of the world has the UUID an entity compound, or one of its passengers, brings.
-    pub(crate) fn uuids_free(&self, entity: &Nbt) -> bool {
+    /// No entity of the world has the UUID the compound of an entity of type `ty`, or one of its
+    /// passengers, brings. The passengers of a type that carries nobody never enter the world.
+    pub(crate) fn uuids_free(&self, ty: &str, entity: &Nbt) -> bool {
+        let type_of = |p: &Nbt| p.get("id").and_then(Nbt::as_str).unwrap_or_default().to_owned();
         crate::nbtio::uuid(entity.get("UUID")).is_none_or(|u| self.ent_by_uuid(u).is_none())
-            && crate::nbtio::list(entity.get("Passengers")).iter().all(|p| self.uuids_free(p))
+            && (crate::rides::carries_nobody(ty)
+                || crate::nbtio::list(entity.get("Passengers")).iter().all(|p| self.uuids_free(&type_of(p), p)))
     }
 
     /// A mob read from the compound of a summon or of a spawner, at `pos`. Its passengers that are

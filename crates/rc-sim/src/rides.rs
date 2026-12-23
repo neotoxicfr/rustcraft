@@ -118,7 +118,7 @@ enum Place {
 
 /// A type that never carries anybody, even by force: the marker and the ominous item spawner; and
 /// those the game does not register for saving.
-fn carries_nobody(ty: &str) -> bool {
+pub(crate) fn carries_nobody(ty: &str) -> bool {
     matches!(
         ty,
         "minecraft:marker"
@@ -1270,7 +1270,8 @@ impl Server {
     /// entity (with its own, at any depth) and rides by force, without event nor criterion. `at`:
     /// where a summon puts them all; without it they stay where they were saved until the first
     /// tick. One the game would not create (its species absent in peaceful, a UUID already there) is
-    /// left out; one of a type nobody knows stays as read.
+    /// left out; one of a type nobody knows stays as read. On a vehicle that carries nobody, a summon
+    /// leaves them all out, with their own; a chunk puts each in the world by itself.
     pub(crate) fn rides_settle(&mut self, at: Option<[f64; 3]>) {
         let mut next = 0;
         while let Some(&vid) = self.rides.arriving.get(next) {
@@ -1284,6 +1285,14 @@ impl Server {
             } else {
                 continue;
             };
+            let alone = !kept.is_empty() && self.other_type(vid).is_some_and(|t| carries_nobody(&t));
+            if alone {
+                self.rides.under.remove(&vid);
+                self.rewrite_chunk_of(vid);
+                if at.is_some() {
+                    continue;
+                }
+            }
             let mut unknown = Vec::new();
             let mut after_last = 0;
             for k in kept {
@@ -1296,6 +1305,9 @@ impl Server {
                 let rank = riders.iter().rposition(|p| k.after.contains(&p.id())).map_or(0, |i| i + 1).max(after_last);
                 let vehicle = self.mob_ref(vid).map(|m| m.pos()).or_else(|| self.other_pos(vid)).unwrap_or_default();
                 let Some(p) = self.read_rider(vehicle, &ty, k.nbt, at) else { continue };
+                if alone {
+                    continue;
+                }
                 self.link(vid, p, Some(rank));
                 after_last = rank + 1;
                 if at.is_some() {
