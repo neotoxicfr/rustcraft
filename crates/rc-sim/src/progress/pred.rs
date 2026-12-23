@@ -1883,7 +1883,7 @@ impl Server {
     fn p_int_range(&self, r: &Value, x: i32, ctx: &Ctx<'_>) -> bool {
         match r {
             Value::Null => true,
-            Value::Number(n) => n.as_i64() == Some(i64::from(x)),
+            Value::Number(_) | Value::Bool(_) => ints(Some(r), i64::from(x)),
             Value::Object(o) if o.values().all(Value::is_number) => ints(Some(r), i64::from(x)),
             _ => self.with_loot(ctx, |loot, lctx, rng| loot.int_test(r, &Value::from(x), lctx, rng)),
         }

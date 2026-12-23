@@ -12,7 +12,7 @@ use crate::commands::text::jf;
 use crate::datapack::DataPack;
 use crate::items::Items;
 use crate::player::Stack;
-use crate::progress::pred::{flag, whole};
+use crate::progress::pred::{flag, num, whole};
 use crate::randsrc::Rand;
 
 /// Candidate of a draw: entry, weight, the part of the entry it stands for, and the modifiers
@@ -431,7 +431,7 @@ fn attacker_level(ctx: &Ctx<'_>, ench: &Value) -> i32 {
 /// Chance of a `table_bonus` at enchantment level `lvl`: the numbers of `chances` (other values
 /// skipped), the last one beyond the list; `None` when there is none. Read in place.
 fn table_bonus_chance(chances: &Value, lvl: i32) -> Option<f32> {
-    let numbers = || chances.as_array().into_iter().flatten().filter_map(Value::as_f64);
+    let numbers = || chances.as_array().into_iter().flatten().filter_map(num);
     let count = numbers().count();
     numbers().nth((lvl as usize).min(count.saturating_sub(1))).map(|f| f as f32)
 }
@@ -439,7 +439,7 @@ fn table_bonus_chance(chances: &Value, lvl: i32) -> Option<f32> {
 /// Old reading (`RUSTCRAFT_OPT_LOOT_BORROWED_CONTEXT=0`): the chances copied into a list first.
 fn table_bonus_chance_listed(chances: &Value, lvl: i32) -> Option<f32> {
     let chances: Vec<f32> =
-        chances.as_array().map(|a| a.iter().filter_map(Value::as_f64).map(|f| f as f32).collect()).unwrap_or_default();
+        chances.as_array().map(|a| a.iter().filter_map(num).map(|f| f as f32).collect()).unwrap_or_default();
     chances.get((lvl as usize).min(chances.len().saturating_sub(1))).copied()
 }
 
@@ -558,7 +558,7 @@ impl Loot<'_> {
                         let c = if lvl > 0 {
                             crate::projectiles::ench::level_value(&v["enchanted_chance"], lvl)
                         } else {
-                            v["unenchanted_chance"].as_f64().unwrap_or(0.0) as f32
+                            num(&v["unenchanted_chance"]).unwrap_or(0.0) as f32
                         };
                         rng.next_float() < c
                     }
@@ -872,13 +872,13 @@ impl Loot<'_> {
     /// Value drawn from a weighted distribution (`distribution`: `data`, `weight`).
     fn weighted<'v>(&self, v: &'v Value, rng: &mut dyn Rand) -> Option<&'v Value> {
         let list = v["distribution"].as_array()?;
-        let total: i64 = list.iter().map(|e| e["weight"].as_i64().unwrap_or(0)).sum();
+        let total: i64 = list.iter().map(|e| whole(&e["weight"]).unwrap_or(0)).sum();
         if total <= 0 || total > i64::from(i32::MAX) {
             return None;
         }
         let mut k = i64::from(rng.next_int_bound(total as i32));
         for e in list {
-            k -= e["weight"].as_i64().unwrap_or(0);
+            k -= whole(&e["weight"]).unwrap_or(0);
             if k < 0 {
                 return Some(&e["data"]);
             }
@@ -1441,8 +1441,8 @@ impl Loot<'_> {
         }
         let ty = e["type"].as_str().unwrap_or("").trim_start_matches("minecraft:");
         if !matches!(ty, "alternatives" | "sequence" | "group") {
-            let weight = e["weight"].as_i64().unwrap_or(1) as f32;
-            let quality = e["quality"].as_i64().unwrap_or(0) as f32;
+            let weight = whole(&e["weight"]).unwrap_or(1) as f32;
+            let quality = whole(&e["quality"]).unwrap_or(0) as f32;
             let w = ((weight + quality * ctx.luck).floor() as i32).max(0);
             if w == 0 && !all {
                 return true;

@@ -10,7 +10,7 @@ use crate::enchanting;
 use crate::items::{Items, set_component};
 use crate::loot::{Ctx, Loot};
 use crate::player::Stack;
-use crate::progress::pred::{flag, whole};
+use crate::progress::pred::{flag, num, whole};
 use crate::randsrc::Rand;
 
 const CUSTOM_DATA: &str = "minecraft:custom_data";
@@ -652,7 +652,7 @@ pub(crate) fn list_op<T: Clone>(op: &Value, old: Vec<T>, new: Vec<T>, max: usize
     let num = |k: &str| -> Option<Option<usize>> {
         match op.get(k) {
             None => Some(None),
-            Some(v) => v.as_u64().and_then(|x| usize::try_from(x).ok()).map(Some),
+            Some(v) => whole(v).and_then(|x| usize::try_from(x).ok()).map(Some),
         }
     };
     let (Some(offset), Some(size)) = (num("offset"), num("size")) else { return old };
@@ -861,7 +861,7 @@ fn explosion(v: &Value, old: &Nbt) -> Nbt {
     for k in ["colors", "fade_colors"] {
         let l = match v.get(k) {
             Some(a) => Some(Nbt::List(
-                a.as_array().into_iter().flatten().filter_map(Value::as_i64).map(|x| Nbt::Int(x as i32)).collect(),
+                a.as_array().into_iter().flatten().filter_map(whole).map(|x| Nbt::Int(x as i32)).collect(),
             )),
             None => old.get(k).cloned(),
         };
@@ -897,7 +897,7 @@ fn written_book(s: &Stack) -> Nbt {
 /// Colour written as three floats (`[r, g, b]` in 0..1): opaque ARGB integer, each channel
 /// floored after scaling to 255.
 fn rgb_color(rgb: &[Value]) -> i32 {
-    let ch = |i: usize| ((rgb.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32 * 255.0).floor() as i32) & 255;
+    let ch = |i: usize| ((rgb.get(i).and_then(num).unwrap_or(0.0) as f32 * 255.0).floor() as i32) & 255;
     (255 << 24) | (ch(0) << 16) | (ch(1) << 8) | ch(2)
 }
 
