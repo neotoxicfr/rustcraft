@@ -103,6 +103,7 @@ mod respawn;
 // Effects, potions, enchanting, stations, loot chests (S7).
 pub mod brewing;
 pub mod effects;
+mod env_attr;
 pub mod enchanting;
 pub mod lootchest;
 mod lootfn;

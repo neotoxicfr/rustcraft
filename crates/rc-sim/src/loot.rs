@@ -143,6 +143,10 @@ pub trait LootWorld {
     fn resolve_text(&self, _target: &str, _text: &Nbt) -> Option<Nbt> {
         None
     }
+    /// Number or angle environment attribute `key` at the place of the context.
+    fn env_float(&self, _key: &str) -> Option<f32> {
+        None
+    }
     /// Components carried by the entity of a target (custom name, variants), registry order.
     fn entity_components(&self, _target: &str) -> Option<Vec<(String, Nbt)>> {
         None
@@ -1025,7 +1029,7 @@ impl Loot<'_> {
                         Some(x) => Ok(x),
                         None => self.int_checked(&v["fallback"], ctx, rng),
                     },
-                    // `environment_attribute`: the server has no environment attribute system (0).
+                    // `environment_attribute` included: no attribute of the game is an integer.
                     _ => Ok(0),
                 }
             }
@@ -1133,7 +1137,9 @@ impl Loot<'_> {
                     // Value per level at the context's enchantment level: no loot context
                     // carries one, so level 0.
                     "enchantment_level" => crate::projectiles::ench::level_value(&v["amount"], 0),
-                    // `environment_attribute`: the server has no environment attribute system (0).
+                    "environment_attribute" => {
+                        ctx.world.zip(v["attribute"].as_str()).and_then(|(w, key)| w.env_float(key)).unwrap_or(0.0)
+                    }
                     _ => 0.0,
                 })
             }

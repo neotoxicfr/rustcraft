@@ -1457,7 +1457,9 @@ fn provider_direct_ok(v: &serde_json::Value, float: bool, exists: &dyn Fn(&str, 
             }),
             _ => false,
         },
-        "environment_attribute" => string("attribute"),
+        "environment_attribute" if float => {
+            o.get("attribute").and_then(Value::as_str).is_some_and(crate::env_attr::is_number)
+        }
         "enchantment_level" if float => present("amount"),
         "storage" => string("storage") && string("path") && opt("fallback", float),
         "score" if !float => present("target") && string("score") && opt("fallback", false),

@@ -204,6 +204,10 @@ impl crate::loot::LootWorld for LootView<'_> {
         })
     }
 
+    fn env_float(&self, key: &str) -> Option<f32> {
+        self.sv.env_float(key, self.ctx.origin)
+    }
+
     fn resolve_text(&self, target: &str, text: &Nbt) -> Option<Nbt> {
         super::loot_text::resolve(self.sv, self.ctx.target_of(target)?, text)
     }
@@ -1616,6 +1620,9 @@ impl Server {
                 })
             }
             "minecraft:weather_check" => self.p_weather(v),
+            "minecraft:environment_attribute_check" => {
+                v["attribute"].as_str().is_some_and(|key| self.env_attribute_is(key, &v["value"], ctx.origin))
+            }
             "minecraft:time_check" => {
                 let clock = v["clock"].as_str().unwrap_or("minecraft:overworld");
                 let mut t = self.clocks.iter().find(|c| id_eq(clock, &c.0)).map_or(self.time, |c| c.1);

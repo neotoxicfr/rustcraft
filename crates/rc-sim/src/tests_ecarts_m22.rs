@@ -448,3 +448,64 @@ fn a_partial_predicate_needs_its_component() {
     assert!(is(&p, &stone, "minecraft:enchantments", json!([])), "every item has a list of enchantments");
     assert!(is(&p, &plain("minecraft:enchanted_book"), "minecraft:stored_enchantments", json!([])));
 }
+
+// ---------- Environment attributes ----------
+
+/// The value of an environment attribute, in a table and in a predicate: that of the dimension, of
+/// the biome, of the time of day and of the weather. Fails on the code before: always 0, and the
+/// condition always false.
+#[test]
+fn environment_attributes_in_tables_and_predicates() {
+    let mut p = world("m22-attributes");
+    let hatch = |p: &Probe, test: Value| {
+        let value = json!({"type": "minecraft:environment_attribute", "attribute": "minecraft:gameplay/turtle_egg_hatch_chance"});
+        holds(p, &json!({"type": "minecraft:float_value_check", "value": value, "test": test}))
+    };
+    let is = |p: &Probe, name: &str, value: Value| {
+        holds(p, &json!({"type": "minecraft:environment_attribute_check", "attribute": name, "value": value}))
+    };
+    let time = |p: &mut Probe, t: i64| {
+        run(p, &format!("time set {t}"));
+    };
+    time(&mut p, 6000);
+    assert!(hatch(&p, json!({"min": 0.0019, "max": 0.0021})), "at noon");
+    assert!(is(&p, "minecraft:gameplay/villager_activity", json!("minecraft:work")));
+    assert!(is(&p, "gameplay/baby_villager_activity", json!("idle")), "the namespace may be left out");
+    assert!(is(&p, "minecraft:gameplay/eyeblossom_open", json!(false)));
+    assert!(is(&p, "minecraft:gameplay/eyeblossom_open", json!(0)), "written in a command");
+    assert!(is(&p, "minecraft:gameplay/sky_light_level", json!(15.0)));
+    assert!(is(&p, "minecraft:gameplay/bees_stay_in_hive", json!(false)));
+    let entry = json!([{"type": "minecraft:item", "name": "minecraft:bone", "modifier": {"type": "minecraft:set_count",
+        "count": {"type": "minecraft:from_float", "input": {"type": "minecraft:environment_attribute",
+            "attribute": "minecraft:gameplay/sky_light_level"}}}}]);
+    assert_eq!(count(&drawn(&mut p, None, &entry), "minecraft:bone"), 15, "in a table");
+    time(&mut p, 18000);
+    assert!(is(&p, "minecraft:gameplay/sky_light_level", json!(4.0)), "at midnight");
+    assert!(is(&p, "minecraft:gameplay/bees_stay_in_hive", json!(true)));
+    assert!(is(&p, "minecraft:gameplay/eyeblossom_open", json!(true)));
+    assert!(is(&p, "minecraft:gameplay/villager_activity", json!("minecraft:rest")));
+    time(&mut p, 21100);
+    assert!(hatch(&p, json!({"min": 0.99})), "before dawn");
+
+    // The rain keeps the bees in and dims the sky.
+    time(&mut p, 6000);
+    (p.s.life.weather.raining, p.s.life.weather.rain_level) = (true, 1.0);
+    assert!(is(&p, "minecraft:gameplay/bees_stay_in_hive", json!(true)), "in the rain");
+    assert!(!is(&p, "minecraft:gameplay/sky_light_level", json!(15.0)), "dimmed by the rain");
+
+    // The biome under the player and the dimension it is in.
+    assert!(is(&p, "minecraft:gameplay/piglins_zombify", json!(true)));
+    assert!(is(&p, "minecraft:gameplay/snow_golem_melts", json!(false)));
+    run(&mut p, "fillbiome -4 -64 -4 4 -50 4 minecraft:desert");
+    assert!(is(&p, "minecraft:gameplay/snow_golem_melts", json!(true)), "in the desert");
+    for (dimension, want) in [("minecraft:overworld", true), ("minecraft:the_nether", false)] {
+        let src = p.s.server_source();
+        // `true` written in a command is a byte.
+        let zombify = "{type:\"minecraft:environment_attribute_check\",\
+            attribute:\"minecraft:gameplay/piglins_zombify\",value:true}";
+        let test = format!("execute in {dimension} positioned 0 60 0 if predicate {zombify}");
+        assert_eq!(p.s.perform(src, &test).0, want, "{dimension}");
+    }
+    let away = json!({"type": "minecraft:environment_attribute_check", "attribute": "minecraft:gameplay/snow_golem_melts", "value": true});
+    assert!(!p.s.p_condition(&away, &Ctx::default()), "without a place: the default value");
+}
