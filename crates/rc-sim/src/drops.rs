@@ -1190,6 +1190,10 @@ impl Server {
                 let dampens = dampens_vibrations(&d.stack.id);
                 self.landing_effects(d.pos, below, support, Src::Item { owner: None, dampens });
             }
+            if std::mem::take(&mut d.body.bounced) {
+                let dampens = dampens_vibrations(&d.stack.id);
+                self.bounced_off(d.pos, support, self.get(below), false, Src::Item { owner: None, dampens });
+            }
             if d.on_ground {
                 d.body.fall = 0.0;
             }
@@ -1745,6 +1749,9 @@ impl Server {
         self.walk.orb_followers = players;
         if self.fall_step(&mut o.body.fall, from, mv, wet, o.on_ground) {
             self.landing_effects(o.pos, below, support, Src::Other);
+        }
+        if std::mem::take(&mut o.body.bounced) {
+            self.bounced_off(o.pos, support, self.get(below), true, Src::Other);
         }
         if o.on_ground {
             o.body.fall = 0.0;

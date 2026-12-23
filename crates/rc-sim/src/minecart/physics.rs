@@ -545,7 +545,8 @@ impl Server {
                 };
             }
             if bounced {
-                self.game_event_src("minecraft:bounce", c.pos, Some(Src::Other), None);
+                self.bounced_off(c.pos, c.support, effect_st, true, Src::Other);
+                c.needs_sync = true;
             }
             c.vel = v;
         }
@@ -646,13 +647,13 @@ impl Server {
     }
 
     /// Effects of the blocks at the position (after each movement and once in the tick):
-    /// block stepped on the ground (lit redstone ore), then blocks touched in x, y, z order
-    /// (plates, tripwire, detector rail, cobweb and powder snow that entangle, cactus, the slide
+    /// block stepped on the ground (slime, redstone ore, sculk), then blocks touched in x, y, z
+    /// order (plates, tripwire, big dripleaf, detector rail, cobweb and powder snow that entangle, cactus, the slide
     /// down a honey block's side), then the deferred effects in the game's order: freezing, fire
     /// (ignition then damage of each fire), lava cauldron, water and powder snow cauldrons that
     /// extinguish; finally the fire state (rain, extinguishing sound, −1 off fire). A cart is
     /// not living: it never breaks turtle eggs. A bubble column pushes it like any entity the
-    /// server moves. Not reproduced: stepped-on sculk sensor, big dripleaf (docs/gaps-client.md).
+    /// server moves.
     pub(crate) fn cart_block_effects(&mut self, c: &mut Cart) {
         if c.removed {
             return;
@@ -660,7 +661,7 @@ impl Server {
         if c.on_ground {
             let p = self.cart_on_pos(c, 0.2);
             let s = self.st(p);
-            self.redstone_ore_touch(p, s);
+            self.cart_step_on(c, (p, s));
         }
         let was_on_fire = c.fire > 0;
         let before = c.fire;
@@ -683,6 +684,7 @@ impl Server {
                             let (width, height) = c.kind.size();
                             self.tripwire_entity_inside(p, false, c.pos, c.pos, width / 2.0, height, false);
                         }
+                        "minecraft:big_dripleaf" => self.dripleaf_entity_inside(p, c.on_ground, c.pos[1]),
                         "minecraft:bubble_column" if c.kind.is_boat() => self.boat_in_bubble_column(c, p),
                         "minecraft:detector_rail" => self.detector_rail_inside(p),
                         "minecraft:cobweb" => {

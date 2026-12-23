@@ -57,6 +57,8 @@ pub mod world;
 // W8a: equipment attributes, client packets specific to singleplayer.
 pub mod attrs;
 pub mod contact; // G5-F02e: crossed blocks, enchanted boots
+mod footing; // steps of the vehicles, bounces heard
+mod vehicle_contacts; // what boats and minecarts bump into, the players that push them
 mod solo_packets;
 mod tech_blocks; // G6-F14: structure, jigsaw and test blocks, live templates
 #[cfg(test)]

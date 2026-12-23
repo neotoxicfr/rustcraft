@@ -685,7 +685,7 @@ impl Server {
         // The movement meets the solid entities it collides with (a shulker, a still happy ghast).
         b.fall_move(&self.world_for_room(Self::room_for_object(e.id, e.pos)), &self.phys);
         let (mv, below, support) = (b.moved, b.below(&self.phys, &self.world(), 0.2), b.support());
-        let stepped_on = b.stepped_on;
+        let (stepped_on, bounced) = (b.stepped_on, std::mem::take(&mut b.bounced));
         Self::put_body(e, b);
         // Fall distance, during the move as in the game (the falling block never
         // updates its "in water" state: the fall counts in water too, except when reset
@@ -694,6 +694,9 @@ impl Server {
         if self.fall_step(&mut e.fall, from, mv, false, e.on_ground) {
             self.falling_fall_on(e);
             self.landing_effects(e.pos, below, support, Src::Other);
+        }
+        if bounced {
+            self.bounced_off(e.pos, support, self.get(below), true, Src::Other);
         }
         if e.on_ground {
             e.fall = 0.0;
@@ -962,11 +965,15 @@ impl Server {
         let alive = b.tick_tnt(&self.world_for_room(Self::room_for_object(e.id, e.pos)), &self.phys, &mut fuse);
         let (mv, below, support) = (b.moved, b.below(&self.phys, &self.world(), 0.2), b.support());
         let (stepped_on, honey_slides) = (b.stepped_on, b.honey_slides);
+        let bounced = std::mem::take(&mut b.bounced);
         Self::put_body(e, b);
         e.kind = EntKind::Tnt(fuse);
         // Fall distance and landing (inside the movement, so before the explosion).
         if self.fall_step(&mut e.fall, from, mv, wet, e.on_ground) {
             self.landing_effects(e.pos, below, support, Src::Other);
+        }
+        if bounced {
+            self.bounced_off(e.pos, support, self.get(below), false, Src::Other);
         }
         if e.on_ground {
             e.fall = 0.0;
@@ -1038,6 +1045,9 @@ impl Server {
             }
         }
         self.contact_triggers(from, pos, FALLING_SIZE / 2.0, FALLING_SIZE, on_ground, Src::Other);
+        if !tnt {
+            self.falling_block_crushes_frogspawn();
+        }
     }
 
     /// G5-F02e: plates and tripwire right after the movement from `from` (before the portal,
@@ -1046,6 +1056,9 @@ impl Server {
         self.contact.ticking_sim = Some((e.id, Self::entity_box(e)));
         self.contact_triggers(from, e.pos, FALLING_SIZE / 2.0, FALLING_SIZE, e.on_ground, Src::Other);
         self.contact.ticking_sim = None;
+        if matches!(e.kind, EntKind::Falling(_)) {
+            self.falling_block_crushes_frogspawn();
+        }
     }
 
     /// Primed TNT and falling blocks to write into the entity chunks, with the fields the game
