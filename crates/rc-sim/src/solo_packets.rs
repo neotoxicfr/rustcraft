@@ -854,14 +854,15 @@ impl Server {
             return Some(E::Player);
         }
         self.all_ents().into_iter().find(|e| match e {
-            E::Mob(i) | E::Item(i) | E::Orb(i) | E::Other(i) => *i == id,
+            E::Mob(i) | E::Item(i) | E::Orb(i) => *i == id,
+            E::Other(i) => *i == id && self.loose_ent(id).is_none(),
             E::Player | E::OtherPlayer(_) => false,
         })
     }
 
     /// The lists `all_ents` joins, searched in its order without building or sorting the list:
     /// its sort is stable, so the first entity carrying `id` is the same one. Keep the lists in
-    /// step with `all_ents`.
+    /// step with `all_ents`, less what a click names by its own list (projectiles, TNT, clouds…).
     fn e_of_net_direct(&self, id: i32) -> Option<E> {
         if id == self.player_id {
             return Some(E::Player);
