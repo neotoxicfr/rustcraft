@@ -829,7 +829,8 @@ impl DebugLines {
         let colours = [0xFFFF_0000, 0xFF00_FF00, 0xFF7F_7FFF];
         let lines = [([0xFF00_0000; 3], 4.0), (colours, 2.0)];
         for (colours, width) in lines {
-            let axis = |(axis, color)| Segment { a: centre.to_array(), b: end(axis).to_array(), color: rgba(color), width };
+            let axis =
+                |(axis, color)| Segment { a: centre.to_array(), b: end(axis).to_array(), color: rgba(color), width };
             self.lists[CROSSHAIR].extend(colours.into_iter().enumerate().map(axis));
         }
     }

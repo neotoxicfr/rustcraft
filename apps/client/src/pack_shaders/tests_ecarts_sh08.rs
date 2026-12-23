@@ -815,7 +815,8 @@ fn the_3d_crosshair_is_in_the_depth_of_the_hand() {
     let Some(rig) = Rig::new() else { return };
     // Axes of 7 texels from the middle of the frame, x to the right and y upwards.
     let crosshair = |rig: &Rig, hand: &wgpu::TextureView| {
-        let image = debug_lines(rig, hand, |l| l.add_crosshair(180.0, 0.0, 20), |l, pass| l.draw(pass, Layer::Crosshair));
+        let image =
+            debug_lines(rig, hand, |l| l.add_crosshair(180.0, 0.0, 20), |l, pass| l.draw(pass, Layer::Crosshair));
         (image, rig.depths(hand))
     };
     let at = |depths: &[f32], (x, y): (u32, u32)| depths[(y * SIZE.0 + x) as usize];
