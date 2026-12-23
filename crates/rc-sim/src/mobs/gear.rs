@@ -62,32 +62,42 @@ impl Server {
     /// slot, equipment sent back.
     pub(crate) fn mob_hurt_slot(&mut self, m: &mut Mob, k: usize, n: i32) {
         let Some(s) = m.equipment[k].clone() else { return };
-        if !self.life.items.damageable(&s) {
-            return;
+        let Some((worn, broken)) = self.wear_stack(&s, n) else { return };
+        if broken {
+            self.mob_remove_stack_mods(m, &s, k);
+        }
+        m.equipment[k] = worn;
+        if broken {
+            let event = BREAK_EVENTS[k];
+            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Event { id: m.id, event }));
+        }
+        self.send_mob_equipment(m, &[k]);
+    }
+
+    /// Stack `s` worn by `n` points: what is left of it and whether an item of it broke; `None` when
+    /// nothing changes (not damageable, all points avoided by Unbreaking).
+    pub(crate) fn wear_stack(&mut self, s: &Stack, n: i32) -> Option<(Option<Stack>, bool)> {
+        if !self.life.items.damageable(s) {
+            return None;
         }
         let armor = self.life.items.has_tag("minecraft:enchantable/armor", &s.id);
-        let n = self.unbreaking_kept(&s, n, armor);
+        let n = self.unbreaking_kept(s, n, armor);
         if n <= 0 {
-            return;
+            return None;
         }
         // 32-bit sum like the game: past the largest value it wraps, and the wear stored is then
         // clamped to 0 (the piece is not broken, it comes out unworn), never negative or a panic.
-        let dmg = self.life.items.damage(&s).wrapping_add(n);
-        let mut s = s;
+        let dmg = self.life.items.damage(s).wrapping_add(n);
+        let mut s = s.clone();
         let max = self.life.items.max_damage(&s);
-        if dmg >= max {
-            self.mob_remove_stack_mods(m, &s, k);
+        let broken = dmg >= max;
+        if broken {
             s.count -= 1;
-            // The rest of the stack keeps the wear, capped at the durability (broken too).
-            crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(max));
-            m.equipment[k] = (s.count > 0).then_some(s);
-            let event = BREAK_EVENTS[k];
-            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Event { id: m.id, event }));
-        } else {
-            crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(dmg.max(0)));
-            m.equipment[k] = Some(s);
         }
-        self.send_mob_equipment(m, &[k]);
+        // The rest of a broken stack keeps the wear, capped at the durability (broken too).
+        let kept = if broken { max } else { dmg.max(0) };
+        crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(kept));
+        Some(((s.count > 0).then_some(s), broken))
     }
 }
 

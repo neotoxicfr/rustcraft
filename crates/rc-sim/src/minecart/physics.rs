@@ -845,6 +845,12 @@ impl Server {
     }
 
     /// Freezing ticks (kept field and synchronized data 7).
+    /// Set on fire for `ticks`, a longer fire kept; the ignition thaws it.
+    pub(crate) fn cart_ignite(&mut self, c: &mut Cart, ticks: i32) {
+        c.fire = c.fire.max(ticks);
+        self.cart_set_frozen(c, 0);
+    }
+
     pub(super) fn cart_set_frozen(&mut self, c: &mut Cart, t: i32) {
         let old = crate::nbtio::int(&c.nbt, "TicksFrozen").unwrap_or(0) as i32;
         if old == t {

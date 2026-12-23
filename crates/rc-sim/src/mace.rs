@@ -9,6 +9,7 @@ use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
+use crate::mobs::allies::Party;
 use crate::mobs::mob::{Ent, Mob};
 use crate::player::Stack;
 use crate::progress::pred::Ctx;
@@ -167,8 +168,9 @@ impl Server {
             Ent::Mob(id) if borrow => self.mob_ref(id),
             _ => attacker_copy.as_ref(),
         };
-        // `same_team` with each entity, the attacker's team looked up once and the entities'
-        // UUIDs never formatted (team found by UUID).
+        let striker = if attacker == Ent::Player { Some(Party::Player) } else { attacker_mob.map(Party::Mob) };
+        // `same_team` with each living decoration, the attacker's team looked up once and the
+        // entities' UUIDs never formatted (team found by UUID).
         let attacker_team = self.cmd.scores.team_of(attacker_name).map(|t| t.name.clone());
         let ally = |s: &Self, uuid: u128| attacker_team.as_ref().is_some_and(|own| s.cmd.scores.uuid_in_team(uuid, own));
         let ids: Vec<i32> = self
@@ -177,7 +179,7 @@ impl Server {
             .iter()
             .filter(|o| Ent::Mob(o.id) != attacker && Ent::Mob(o.id) != t.ent && o.touches(&area) && near(o.pos()))
             .filter(|o| !(o.tame && o.owner == Some(t.uuid) && crate::mobs::species::tamable(o.kind)))
-            .filter(|o| !ally(self, o.uuid) && !attacker_mob.is_some_and(|a| crate::mobs::illagers::allied(self, a, o)))
+            .filter(|o| !striker.is_some_and(|a| self.allied(a, Party::Mob(o))))
             .map(|o| o.id)
             .collect();
         for id in ids {

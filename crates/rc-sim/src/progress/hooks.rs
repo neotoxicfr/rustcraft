@@ -225,20 +225,32 @@ impl Server {
         self.proj.direct_hit = hit;
     }
 
-    /// Death of a mob: credit to the player (the reaction to a kill).
+    /// Death of a mob: credit to the player who hurt it recently, itself or through its tamed wolf,
+    /// if it still stands in this world.
     pub(crate) fn s9_mob_died(&mut self, m: &Mob, ty: &str, by: Option<Ent>) {
-        if m.last_hurt_by_player <= 0 {
-            return;
-        }
+        let Some(seat) = self.credited_player_seat(m) else { return };
         // Display name taken from `m`: a mob that dies during its tick is out of the list, not
         // findable by its UUID.
-        self.s9_living_killed(m.kind.info().name, m.uuid, Who::Mob(m), m.pos(), &|s| s.mob_display(m), ty, by);
+        self.as_player(seat, |sv| {
+            sv.s9_living_killed(m.kind.info().name, m.uuid, Who::Mob(m), m.pos(), &|s| s.mob_display(m), ty, by);
+        });
     }
 
-    /// Kill of a non-player living entity credited to the player: statistics `killed` (its type
-    /// `kind`) and `mob_kills`, criteria `totalKillCount`, `teamkill.<colour>` (victim's team),
-    /// `killedByTeam.<colour>` scored by the victim (`uuid`, displayed as `shown`), then
-    /// `player_killed_entity`.
+    /// Seat (for `as_player`) of the player the death of `m` is credited to: `None` when no player
+    /// hurt it recently, or when that one is no longer in this world.
+    pub(crate) fn credited_player_seat(&self, m: &Mob) -> Option<Option<usize>> {
+        if m.last_hurt_by_player <= 0 {
+            return None;
+        }
+        let credited = self.ent_id(self.player_with_uuid(m.credited_player)?);
+        self.player_in_world(credited, &self.dim.name)?;
+        self.seat_of_uuid(m.credited_player)
+    }
+
+    /// Kill of a non-player living entity credited to the player: statistics `mob_kills` and, when
+    /// the player dealt the killing hit itself, `killed` (its type `kind`), criteria
+    /// `totalKillCount`, `teamkill.<colour>` (victim's team), `killedByTeam.<colour>` scored by the
+    /// victim (`uuid`, displayed as `shown`), then `player_killed_entity`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn s9_living_killed(
         &mut self,
@@ -250,7 +262,9 @@ impl Server {
         ty: &str,
         by: Option<Ent>,
     ) {
-        self.award_stat("minecraft:killed", kind, 1);
+        if by == Some(Ent::Player) {
+            self.award_stat("minecraft:killed", kind, 1);
+        }
         self.award_custom("mob_kills", 1);
         self.score_criteria_add("totalKillCount", 1);
         if !self.cmd.scores.objectives.is_empty() {

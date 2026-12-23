@@ -122,6 +122,7 @@ pub fn tear_down(s: &mut Server, m: &mut Mob) {
 pub fn death_effects(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) {
     if by == Some(Ent::Player) {
         m.last_hurt_by_player = 100;
+        m.credited_player = s.uuid;
     }
     s.mob_die(m, ty, by);
     s.make_sound(m, "minecraft:entity.creaking.twitch");
@@ -146,6 +147,7 @@ pub fn before_hurt(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) -> Op
     }
     if player {
         m.last_hurt_by_player = 100;
+        m.credited_player = s.uuid;
     }
     m.rec.invul_anim = 8;
     s.mob_event(m, 66);

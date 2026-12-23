@@ -1569,7 +1569,7 @@ impl Server {
 
     /// A living decoration set on fire for `ticks` (times its burning time), like the game's
     /// ignition: a longer fire is kept, and the entity thaws.
-    pub(super) fn deco_ignite(&mut self, id: i32, ticks: i32) {
+    pub(crate) fn deco_ignite(&mut self, id: i32, ticks: i32) {
         if let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed) {
             self.deco_ignite_at(i, ticks);
         }
@@ -1584,8 +1584,7 @@ impl Server {
             return true;
         }
         match kind {
-            DKind::Stand => self.stand_attacked(id),
-            DKind::Mannequin => self.mannequin_attacked(id),
+            DKind::Stand | DKind::Mannequin => self.living_decoration_attacked(id, kind == DKind::Stand),
             k => {
                 // Hit at 0 if the block is reachable.
                 let Some(e) = self.deco_nbt(id).cloned() else { return true };

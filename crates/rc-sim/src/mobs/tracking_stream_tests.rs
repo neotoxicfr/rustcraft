@@ -479,8 +479,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // of its own. AUDIT-107: -48, the announced item of the wild family boxed (`wild::Wild`),
         // which leaves room for the boxed profile of a fox's feeder. ECART-M13 and ECART-M14: +16,
         // the item in use (number, hand, vibrations) beside the boxed swing of the arm and the boxed
-        // profile of the feeder; each set alone fitted in the padding.
-        ("Mob", size_of::<Mob>(), 6928),
+        // profile of the feeder; each set alone fitted in the padding. ECART-M12: +16, the identity of
+        // the player the death is credited to.
+        ("Mob", size_of::<Mob>(), 6944),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1640),

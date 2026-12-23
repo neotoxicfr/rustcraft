@@ -357,7 +357,7 @@ impl Server {
     /// Adding an effect: the player's (S7, `effects.rs`), a simulated mob's (F01 + S7,
     /// `mobs/effects.rs`); another living entity (armor stand, mannequin) keeps its effects in its
     /// compound, where its damage, its breath and its save read them and its tick counts them down.
-    fn give_effect(&mut self, e: E, inst: Inst) -> bool {
+    pub(crate) fn give_effect(&mut self, e: E, inst: Inst) -> bool {
         if let E::OtherPlayer(_) = e {
             return self.on_player(e, |sv| sv.give_effect(E::Player, inst)).unwrap_or(false);
         }
@@ -384,7 +384,7 @@ impl Server {
         true
     }
 
-    fn take_effect(&mut self, e: E, which: Option<&str>) -> bool {
+    pub(crate) fn take_effect(&mut self, e: E, which: Option<&str>) -> bool {
         if let E::OtherPlayer(_) = e {
             return self.on_player(e, |sv| sv.take_effect(E::Player, which)).unwrap_or(false);
         }
@@ -692,17 +692,11 @@ impl Server {
         author: Option<&crate::mobs::explode::PlayerAuthor>,
         dir: (f64, f64),
     ) -> bool {
+        if let Some(a) = author {
+            return self.player_hurt_by_author(a, ty, amount, Some(dir));
+        }
         let full = self.life.vit.cooldown <= 10 || self.dmg_tag(ty, "minecraft:bypasses_cooldown");
-        let hurt = match author {
-            Some(a) if self.refuses_player_damage(&a.name) => false,
-            Some(a) => {
-                self.prog.attacker_player = Some((a.display.clone(), a.named_item.clone()));
-                let r = self.hurt_by_player(ty, amount, a.id);
-                self.prog.attacker_player = None;
-                r
-            }
-            None => self.hurt(ty, amount),
-        };
+        let hurt = self.hurt(ty, amount);
         if hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
             self.player_knockback(0.4, dir.0, dir.1);
         }

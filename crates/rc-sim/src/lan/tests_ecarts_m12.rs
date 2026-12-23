@@ -1,0 +1,180 @@
+//! Combat between players: the thorns of a player's armor answer another player's hit, stab and
+//! arrow; its fire follows the enchantment's own effect; a mob hurt by a guest is the guest's; an
+//! interaction entity remembers which player touched it.
+
+use rc_proto::nbt::Nbt;
+
+use super::tests_g3f05::{FLOOR, G, T, feet, guest_ready, host_ready, host_stab, join, open, publish, server_tick};
+use crate::commands::ents::E;
+use crate::mobs::mob::Ent;
+use crate::mobs::species::Kind;
+use crate::player::Stack;
+use crate::projectiles::{PKind, Proj};
+
+fn host_and_guest(tag: &str) -> (T, G, i32) {
+    let mut t = open(tag);
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    host_ready(&mut t, feet([0, FLOOR + 1, 0]));
+    guest_ready(&mut t, feet([0, FLOOR + 1, 2]));
+    let id = guest(&mut t).player_id;
+    (t, g, id)
+}
+
+fn guest(t: &mut T) -> &mut super::ctx::PlayerCtx {
+    t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap()
+}
+
+fn enchanted(id: &str, enchantment: &str, level: i32) -> Stack {
+    let mut s = Stack { id: id.into(), count: 1, components: None };
+    let fields = vec![(enchantment.to_owned(), Nbt::Int(level))];
+    crate::items::set_component(&mut s, "minecraft:enchantments", Nbt::Compound(fields.into_iter().collect()));
+    s
+}
+
+/// Slot of the chest piece in a player's inventory.
+const CHEST: usize = 6;
+
+/// The guest wears a chestplate whose thorns always answer, whole; the host is in full health.
+fn spiky_guest(t: &mut T) {
+    let c = guest(t);
+    c.slots[CHEST] = Some(enchanted("minecraft:iron_chestplate", "minecraft:thorns", 7));
+    (c.vit.health, c.vit.cooldown) = (20.0, 0);
+    (t.s.life.vit.health, t.s.life.vit.cooldown) = (20.0, 0);
+    t.s.life.vit.last_damage = None;
+    t.s.mobs.player_hurt_by_player = None;
+}
+
+/// Points lost by the host and wear of the guest's chestplate.
+fn answer(t: &mut T) -> (f32, i32) {
+    let piece = guest(t).slots[CHEST].clone().expect("chestplate");
+    (20.0 - t.s.life.vit.health, t.s.life.items.damage(&piece))
+}
+
+fn arm_host(t: &mut T, item: Option<Stack>) {
+    let slot = 36 + t.s.held as usize;
+    t.s.slots[slot] = item;
+    t.s.equipment_tick();
+    t.s.mobs.attack_ticker = 100;
+    (t.s.yaw, t.s.pitch) = (0.0, 0.0);
+}
+
+/// The host hits, stabs then shoots a guest wearing thorns: each time the host loses 1 to 5 points
+/// to the guest's armor, which wears by 2, and that hurt names the guest. The guest's arrow on a
+/// host wearing thorns answers the guest the same way. Fails on the code before: the armor of
+/// another player was never read.
+#[test]
+fn thorns_answer_another_players_hits() {
+    let (mut t, _g, id) = host_and_guest("m12-thorns");
+    let hurt_by_thorns = |t: &mut T, how: &str| {
+        let (lost, worn) = answer(t);
+        assert!((1.0..=5.0).contains(&lost), "{how}: {lost} points");
+        // The hit itself wears the piece too (a quarter of the damage, 1 at least).
+        assert!(worn >= 2, "{how}: wear {worn}");
+        let ty = t.s.life.vit.last_damage.as_ref().map(|d| d.0.clone());
+        assert_eq!(ty.as_deref(), Some("minecraft:thorns"), "{how}");
+        assert_eq!(t.s.recent_player_attacker(), Some(id), "{how}: author");
+    };
+    spiky_guest(&mut t);
+    arm_host(&mut t, None);
+    t.s.player_attack(id);
+    hurt_by_thorns(&mut t, "hit");
+
+    spiky_guest(&mut t);
+    let spear = Stack { id: "minecraft:iron_spear".into(), count: 1, components: None };
+    arm_host(&mut t, Some(spear));
+    host_stab(&mut t);
+    hurt_by_thorns(&mut t, "stab");
+
+    spiky_guest(&mut t);
+    let shooter = t.s.uuid;
+    shoot(&mut t, shooter, [0.5, f64::from(FLOOR) + 2.2, 1.6], [0.0, 0.0, 1.5]);
+    until_hurt(&mut t, |t| guest(t).vit.health);
+    hurt_by_thorns(&mut t, "arrow");
+
+    // The other way round: the guest's arrow on the host.
+    guest(&mut t).slots[CHEST] = None;
+    (guest(&mut t).vit.health, guest(&mut t).vit.cooldown) = (20.0, 0);
+    (t.s.life.vit.health, t.s.life.vit.cooldown) = (20.0, 0);
+    t.s.slots[CHEST] = Some(enchanted("minecraft:iron_chestplate", "minecraft:thorns", 7));
+    let shooter = guest(&mut t).uuid;
+    shoot(&mut t, shooter, [0.5, f64::from(FLOOR) + 2.2, 1.4], [0.0, 0.0, -1.5]);
+    until_hurt(&mut t, |t| t.s.life.vit.health);
+    let lost = 20.0 - guest(&mut t).vit.health;
+    assert!((1.0..=5.0).contains(&lost), "guest's arrow: {lost} points");
+}
+
+/// Ticks the server until the target of the arrow in flight, of health `health`, is hurt.
+fn until_hurt(t: &mut T, health: impl Fn(&mut T) -> f32) {
+    for _ in 0..5 {
+        server_tick(t);
+        if health(t) < 20.0 {
+            return;
+        }
+    }
+    panic!("setup: the arrow missed");
+}
+
+/// An arrow of `owner`, out of its owner's reach already.
+fn shoot(t: &mut T, owner: u128, pos: [f64; 3], vel: [f64; 3]) {
+    let id = t.s.proj_new_id();
+    let arrow = Stack { id: "minecraft:arrow".into(), count: 1, components: None };
+    let mut a = Proj::new(PKind::Arrow, id, pos, arrow);
+    a.owner = Some(owner);
+    a.damage = 2.0;
+    a.vel = vel;
+    a.left_owner = true;
+    t.s.proj_add(a);
+}
+
+/// Fire Aspect on another player is the enchantment's own effect: 4 seconds of fire, times the
+/// victim's burning time attribute. Fails on the code before: 80 ticks whatever the attribute.
+#[test]
+fn fire_aspect_follows_the_victims_burning_time() {
+    let (mut t, _g, id) = host_and_guest("m12-fire");
+    for (burning_time, fire) in [(1, 80), (0, 0), (2, 160)] {
+        t.s.as_guest(0, |s| {
+            let mut src = s.player_source();
+            src.level = 4;
+            assert!(s.perform(src, &format!("attribute @s minecraft:burning_time base set {burning_time}")).0);
+        });
+        let c = guest(&mut t);
+        (c.vit.health, c.vit.cooldown, c.vit.fire) = (20.0, 0, 0);
+        arm_host(&mut t, Some(enchanted("minecraft:iron_sword", "minecraft:fire_aspect", 1)));
+        t.s.player_attack(id);
+        assert!(guest(&mut t).vit.health < 20.0, "setup: the hit did not land");
+        assert_eq!(guest(&mut t).vit.fire, fire, "burning time {burning_time}");
+    }
+}
+
+/// A creature the guest hurt, then killed by something else, counts for the guest, not for the
+/// host. Fails on the code before: the installed player took it.
+#[test]
+fn a_death_counts_for_the_guest_who_hurt_the_creature() {
+    let (mut t, _g, _id) = host_and_guest("m12-credit");
+    let mut pig = t.s.new_mob(Kind::Pig, [0.5, f64::from(FLOOR) + 1.0, 4.5], 0.0);
+    t.s.as_guest(0, |s| assert!(s.mob_hurt(&mut pig, "minecraft:player_attack", 1.0, Some(Ent::Player), None)));
+    pig.damage_cooldown = 0;
+    assert!(t.s.mob_hurt(&mut pig, "minecraft:magic", 100.0, None, None));
+    assert!(pig.dead);
+    let kills = |s: &crate::server::Server| s.stat_value("minecraft:custom", "minecraft:mob_kills");
+    assert_eq!(kills(&t.s), 0, "counted for the host");
+    assert_eq!(t.s.as_guest(0, |s| kills(s)), 1, "not counted for the guest");
+}
+
+/// An interaction entity names the player who hit it, whichever it is: `on attacker` finds the
+/// guest. Fails on the code before: only the installed player was looked for.
+#[test]
+fn an_interaction_entity_names_the_guest() {
+    let (mut t, _g, id) = host_and_guest("m12-interaction");
+    let uuid = crate::nbtio::uuid_nbt(guest(&mut t).uuid);
+    let action = |who: Nbt| Nbt::Compound(vec![("player".to_owned(), who), ("timestamp".to_owned(), Nbt::Long(1))].into_iter().collect());
+    let e = Nbt::Compound(
+        vec![("id".to_owned(), Nbt::String("minecraft:interaction".into())), ("attack".to_owned(), action(uuid))]
+            .into_iter()
+            .collect(),
+    );
+    assert_eq!(t.s.interaction_player(&e, "attack"), Some(E::OtherPlayer(id)));
+    assert_eq!(t.s.as_guest(0, |s| s.interaction_player(&e, "attack")), Some(E::Player));
+    assert_eq!(t.s.interaction_player(&e, "interaction"), None);
+}

@@ -1070,7 +1070,9 @@ impl Server {
     pub(crate) fn mob_kill_credit(&self, m: &crate::mobs::mob::Mob) -> Option<rc_text::Component> {
         use crate::mobs::mob::Ent as E;
         if m.last_hurt_by_player > 0 {
-            return Some(self.player_display_name());
+            let player = self.player_with_uuid(m.credited_player)?;
+            self.player_in_world(self.ent_id(player), &self.dim.name)?;
+            return Some(self.ent_display(player));
         }
         match m.last_hurt_by_mob?.0 {
             E::Player => Some(self.player_display_name()),

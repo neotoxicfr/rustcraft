@@ -18,12 +18,14 @@ use crate::projectiles::ench::level_value;
 use crate::randsrc::Rand;
 use crate::server::Server;
 
-/// One side of a hit: the current player, a mob held outside the list by the caller, or another
-/// struck entity (armor stand, minecart, crystal, another local-network player) seen only by its
-/// identifier and position: no equipment read, no effect applied to it.
+/// One side of a hit: the current player, a mob or a minecart held outside its list by the caller,
+/// or another entity designated by its identifier and position: another local-network player
+/// (`E::OtherPlayer`), an armor stand or a mannequin (their gear is read, they take the effects), a
+/// crystal (neither).
 pub(crate) enum Side<'a> {
     Player,
     Mob(&'a mut Mob),
+    Cart(&'a mut crate::minecart::Cart),
     Other(E, [f64; 3]),
     /// As the attacker only: the victim itself (hit by its own projectile). `Hit::side` and
     /// `Hit::split` resolve it to the victim.
@@ -35,7 +37,7 @@ impl Side<'_> {
         match self {
             Side::Player => Some(Ent::Player),
             Side::Mob(m) => Some(Ent::Mob(m.id)),
-            Side::Other(..) | Side::Itself => None,
+            Side::Cart(_) | Side::Other(..) | Side::Itself => None,
         }
     }
 
@@ -43,6 +45,7 @@ impl Side<'_> {
         match self {
             Side::Player => Who::E(E::Player),
             Side::Mob(m) => Who::Mob(m),
+            Side::Cart(c) => Who::E(E::Other(c.id)),
             Side::Other(e, _) => Who::E(*e),
             Side::Itself => unreachable!("resolved to the victim by Hit::side"),
         }
@@ -293,14 +296,38 @@ impl Server {
         self.ench_weapon_value(w, "minecraft:armor_effectiveness", frac, ctx, &mut world, own).clamp(0.0, 1.0)
     }
 
+    /// The enchanted equipment of a victim designated by its identifier, by slot index
+    /// (`SLOT_NAMES`): another player, an armor stand or a mannequin; nothing for the others.
+    fn other_enchanted_gear(&self, e: E) -> Vec<(usize, Stack)> {
+        let kept = |s: &Stack| enchanted(&self.life.items, s);
+        match e {
+            E::OtherPlayer(id) => {
+                let Some(c) = self.other_player(id) else { return Vec::new() };
+                (0..6)
+                    .filter_map(|k| Some((k, c.slots.get(player_slot(c.held, k)?)?.as_ref().filter(|s| kept(s))?.clone())))
+                    .collect()
+            }
+            E::Other(id) => {
+                let Some(gear) = self.living_decoration_gear(id) else { return Vec::new() };
+                gear.into_iter().filter(|(_, s)| kept(s)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// After-hit effects of a landed hit: the victim's equipment (all slots, enchanted = victim),
     /// then the attacker's weapon in the main hand (enchanted = attacker).
     pub(crate) fn post_attack(&mut self, hit: &mut Hit<'_>, weapon: Option<&Stack>) {
+        if let Side::Other(e, _) = hit.victim {
+            for (k, s) in self.other_enchanted_gear(e) {
+                self.post_attack_item(hit, &s, Role::Victim, k);
+            }
+        }
         for k in 0..8 {
             let s = match &hit.victim {
                 Side::Player => player_slot(self.held, k).and_then(|i| self.slots[i].as_ref()),
                 Side::Mob(m) => m.equipment[k].as_ref(),
-                Side::Other(..) | Side::Itself => None,
+                Side::Cart(_) | Side::Other(..) | Side::Itself => None,
             };
             // Only an enchanted item is copied (the effects may change the slot while they run).
             let Some(s) = s.filter(|s| enchanted(&self.life.items, s)).cloned() else { continue };
@@ -313,9 +340,9 @@ impl Server {
         }
     }
 
-    /// After-hit effects of the player's weapon on a struck entity that is neither the player nor
-    /// a mob (`victim` at `pos`: armor stand, minecart, crystal, another local-network player);
-    /// the victim's equipment is not read.
+    /// After-hit effects of the player's hit on an entity that is neither the player nor a mob
+    /// (`victim` at `pos`: another local-network player, armor stand, mannequin, crystal): the
+    /// victim's equipment (thorns), then the weapon.
     pub(crate) fn player_weapon_post_attack(&mut self, victim: E, pos: [f64; 3], ty: &str, weapon: Option<&Stack>) {
         let mut hit = Hit { ty, victim: Side::Other(victim, pos), attacker: Some(Side::Player), direct: true };
         self.post_attack(&mut hit, weapon);
@@ -342,6 +369,10 @@ impl Server {
     /// After-hit effects of a hit on `t` caused by `by` through a projectile or another entity: the
     /// victim's equipment only (thorns on the shooter); the shooter is looked up in the list.
     pub(crate) fn post_attack_by(&mut self, t: Ent, by: Option<Ent>, ty: &str) {
+        // The installed player as the victim of another player's projectile: that player, not
+        // installed, is the attacker.
+        let other_shooter = self.proj.other_player_hit.as_ref().filter(|_| by.is_none() && t == Ent::Player);
+        let other_shooter = other_shooter.and_then(|h| h.author.as_ref()).map(|a| a.id);
         // Hit by its own projectile (`by == t`): the victim is its own attacker, like the game (its
         // thorns hurt it and wear the piece).
         let take = |s: &mut Server, id: i32| s.mob_index(id).and_then(|i| Some((i, s.mobs.list.take(i)?)));
@@ -360,7 +391,8 @@ impl Server {
             (Some(b), _) if b == t => Some(Side::Itself),
             (Some(Ent::Player), _) => Some(Side::Player),
             (_, Some((_, a))) => Some(Side::Mob(a.as_mut())),
-            _ => None,
+            _ => other_shooter
+                .and_then(|id| Some(Side::Other(E::OtherPlayer(id), self.other_player(id)?.pos))),
         };
         let victim_side = match victim.as_mut() {
             Some((_, v)) => Side::Mob(v.as_mut()),
@@ -468,6 +500,7 @@ impl Server {
         match s {
             Side::Player => self.pos,
             Side::Mob(m) => m.pos(),
+            Side::Cart(c) => c.pos,
             Side::Other(_, p) => *p,
             Side::Itself => unreachable!("resolved to the victim by Hit::side"),
         }
@@ -493,6 +526,16 @@ impl Server {
                         }
                     }
                     Some(Side::Mob(m)) => self.mob_hurt_slot(m, k, n),
+                    Some(Side::Other(E::OtherPlayer(id), _)) => {
+                        self.on_player_by_id(*id, |sv| {
+                            if let Some(i) = player_slot(sv.held, k)
+                                && sv.slots[i].as_ref().is_some_and(|s| sv.life.items.damageable(s))
+                            {
+                                sv.hurt_item(i, n);
+                            }
+                        });
+                    }
+                    Some(Side::Other(E::Other(id), _)) => self.living_decoration_hurt_slot(*id, k, n),
                     _ => {}
                 }
             }
@@ -501,6 +544,11 @@ impl Server {
                 match hit.split(target).0 {
                     Some(Side::Player) => self.player_ignite(ticks),
                     Some(Side::Mob(m)) => crate::inside_blocks::mob_ignite(m, ticks),
+                    Some(Side::Cart(c)) => self.cart_ignite(c, ticks),
+                    Some(Side::Other(E::OtherPlayer(id), _)) => {
+                        self.on_player_by_id(*id, |sv| sv.player_ignite(ticks));
+                    }
+                    Some(Side::Other(E::Other(id), _)) => self.deco_ignite(*id, ticks),
                     _ => {}
                 }
             }
@@ -508,9 +556,17 @@ impl Server {
             "explode" => self.fx_explode(hit, e, lvl, target),
             "play_sound" => self.fx_sound(hit, e, lvl, target),
             "apply_exhaustion" => {
-                if let Some(Side::Player) = hit.side(target) {
-                    let invulnerable = self.abilities().invulnerable;
-                    self.life.vit.exhaust(level_value(&e["amount"], lvl), invulnerable);
+                let amount = level_value(&e["amount"], lvl);
+                let exhaust = |sv: &mut Server| {
+                    let invulnerable = sv.abilities().invulnerable;
+                    sv.life.vit.exhaust(amount, invulnerable);
+                };
+                match hit.side(target) {
+                    Some(Side::Player) => exhaust(self),
+                    Some(Side::Other(E::OtherPlayer(id), _)) => {
+                        self.on_player_by_id(*id, exhaust);
+                    }
+                    _ => {}
                 }
             }
             "apply_impulse" => self.fx_impulse(hit, e, lvl, target),
@@ -531,11 +587,15 @@ impl Server {
             let turned = turn_by_look(pitch, yaw, direction);
             std::array::from_fn(|i| turned[i] * scale[i] * magnitude)
         };
+        let push_player = |sv: &mut Server| {
+            let v = impulse(sv.pitch, sv.yaw);
+            sv.player_add_velocity(v);
+            sv.life.vit.impulse_grace = sv.life.vit.impulse_grace.max(10);
+        };
         match hit.split(target).0 {
-            Some(Side::Player) => {
-                let v = impulse(self.pitch, self.yaw);
-                self.player_add_velocity(v);
-                self.life.vit.impulse_grace = self.life.vit.impulse_grace.max(10);
+            Some(Side::Player) => push_player(self),
+            Some(Side::Other(E::OtherPlayer(id), _)) => {
+                self.on_player_by_id(*id, push_player);
             }
             Some(Side::Mob(m)) => {
                 let v = impulse(m.pitch, m.yaw);
@@ -563,6 +623,7 @@ impl Server {
                         let kb = (o.pos()[0] - self.pos[0], o.pos()[2] - self.pos[2]);
                         self.player_hurt_by_mob(o, &ty, dmg, Some(kb));
                     }
+                    Some(Side::Other(e, from)) => self.player_hurt_by_gear_of(*e, *from, &ty, dmg),
                     _ => {
                         let kb = src_pos.map(|p| (p[0] - self.pos[0], p[2] - self.pos[2]));
                         self.player_hurt_kb(&ty, dmg, kb);
@@ -583,7 +644,72 @@ impl Server {
                     }
                 }
             }
+            // Another player: hurt on its own side, the installed one named as the author.
+            Some(Side::Other(E::OtherPlayer(id), _)) => {
+                let (id, from) = (*id, self.pos);
+                let by_player = matches!(src, Some(Side::Player));
+                let author = by_player.then(|| self.player_author(E::Player)).flatten();
+                let hurt = self.on_player_by_id(id, |sv| {
+                    let dmg = sv.life.rng.next_float() * (hi - lo) + lo;
+                    let Some(a) = &author else {
+                        sv.player_hurt_kb(&ty, dmg, None);
+                        return None;
+                    };
+                    sv.player_hurt_by_gear_of_player(a, from, &ty, dmg);
+                    sv.prog.hurt_parts.take()
+                });
+                if let Some((original, taken, blocked)) = hurt.flatten() {
+                    self.s9_player_hurt_player(&ty, original, taken, blocked);
+                }
+            }
+            Some(Side::Other(E::Other(id), _)) => {
+                let dmg = self.mobs.rng.next_float() * (hi - lo) + lo;
+                self.deco_hurt(*id, &ty, dmg, src_ent, src_pos);
+            }
             _ => {}
+        }
+    }
+
+    /// Damage dealt to the installed player by the enchanted gear of the entity `e` it struck, at
+    /// `from`: another player (its author, refused like a hit from it), or a living decoration,
+    /// whose damage follows the difficulty like that of any living entity but a player.
+    fn player_hurt_by_gear_of(&mut self, e: E, from: [f64; 3], ty: &str, dmg: f32) {
+        if let E::OtherPlayer(id) = e {
+            let Some(author) = self.player_author(e) else { return };
+            self.player_hurt_by_gear_of_player(&author, from, ty, dmg);
+            // The author's own criterion, on its side.
+            if let Some((original, taken, blocked)) = self.prog.hurt_parts.take() {
+                self.on_player_by_id(id, |sv| sv.s9_player_hurt_player(ty, original, taken, blocked));
+            }
+            return;
+        }
+        let Some(dmg) = self.mob_damage_on_player(ty, dmg) else { return };
+        self.prog.dmg_src = Self::gear_damage_source(from);
+        self.prog.attacker_player = Some((self.ent_display(e), None));
+        self.player_hurt_kb(ty, dmg, Some((from[0] - self.pos[0], from[2] - self.pos[2])));
+        self.prog.attacker_player = None;
+    }
+
+    /// Damage dealt to the installed player by the gear of player `author`, standing at `from`.
+    fn player_hurt_by_gear_of_player(
+        &mut self,
+        author: &crate::mobs::explode::PlayerAuthor,
+        from: [f64; 3],
+        ty: &str,
+        dmg: f32,
+    ) -> bool {
+        self.prog.dmg_src = Self::gear_damage_source(from);
+        self.player_hurt_by_author(author, ty, dmg, Some((from[0] - self.pos[0], from[2] - self.pos[2])))
+    }
+
+    /// The source of the damage dealt by the gear of a living entity standing at `from`: that
+    /// entity itself, as in a melee hit.
+    fn gear_damage_source(from: [f64; 3]) -> crate::item_use::DmgSrc {
+        crate::item_use::DmgSrc {
+            pos: Some(from),
+            direct_living: true,
+            attacker_pos: Some(from),
+            ..Default::default()
         }
     }
 
@@ -615,6 +741,10 @@ impl Server {
             Some(Side::Mob(m)) => {
                 let (id, ticks, amp) = draw(&mut m.rng);
                 self.give_mob_effect(m, &id, ticks, amp);
+            }
+            Some(Side::Other(e, _)) => {
+                let (id, ticks, amp) = draw(&mut self.mobs.rng);
+                self.give_effect(*e, crate::effects::Inst::new(&id, ticks, amp));
             }
             _ => {}
         }
@@ -676,6 +806,13 @@ impl Server {
                 }
                 let (v, p) = (sample(&e["volume"], &mut m.rng), sample(&e["pitch"], &mut m.rng));
                 (m.pos(), Self::mob_sound_source(m), v, p)
+            }
+            Some(Side::Cart(c)) => (c.pos, 6, sample(&e["volume"], &mut c.rng), sample(&e["pitch"], &mut c.rng)),
+            Some(Side::Other(o, pos)) => {
+                let mut r = self.life.rng;
+                let (v, p) = (sample(&e["volume"], &mut r), sample(&e["pitch"], &mut r));
+                self.life.rng = r;
+                (*pos, if matches!(o, E::OtherPlayer(_)) { 7 } else { 6 }, v, p)
             }
             _ => return,
         };
