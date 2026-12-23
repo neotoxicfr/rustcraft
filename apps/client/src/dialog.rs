@@ -99,18 +99,8 @@ pub fn json_to_nbt(v: &serde_json::Value) -> Nbt {
 /// rejected, as are non-decimal numbers (½, Ⅻ). Known difference: combining marks
 /// classed as alphabetic by Unicode (Indic vowels, circled letters) remain allowed.
 fn variable_name_ok(s: &str) -> bool {
-    s.chars().all(|c| c == '_' || (c.len_utf16() == 1 && ((c.is_alphabetic() && !c.is_numeric()) || decimal_digit(c))))
-}
-
-/// Unicode decimal digit (category Nd) of the basic plane: runs of ten starting at these values.
-fn decimal_digit(c: char) -> bool {
-    const STARTS: [u32; 37] = [
-        0x30, 0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xDE6, 0xE50, 0xED0,
-        0xF20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620,
-        0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
-    ];
-    let c = c as u32;
-    STARTS.iter().any(|&s| (s..s + 10).contains(&c))
+    let digit = |c| rc_text::decimal_digit(c).is_some();
+    s.chars().all(|c| c == '_' || (c.len_utf16() == 1 && ((c.is_alphabetic() && !c.is_numeric()) || digit(c))))
 }
 
 /// Command template `$(key)`: alternating pieces of text and variables.
