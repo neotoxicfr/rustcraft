@@ -9,6 +9,7 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.embedded.EmbeddedChannel;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -18,6 +19,7 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -61,6 +63,7 @@ import net.minecraft.server.WorldLoader;
 import net.minecraft.server.WorldStem;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ServerEntity;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.progress.LoggingLevelLoadListener;
@@ -422,17 +425,32 @@ public class RefServer extends MinecraftServer {
     private static final Field TICKS = field(MinecraftServer.class, "tickCount");
     private static final Field LATENCIES = field(PlayerList.class, "sendAllPlayerInfoIn");
     private static final Field SESSION = field(ServerConnectionListener.class, "sessionId");
+    private static final Field STATUS = field(MinecraftServer.class, "status");
+    private static final Field TRACKED = field(ChunkMap.class, "entityMap");
+    private static final Field TRACKER_TICKS = field(ServerEntity.class, "tickCount");
+    private static final Field TRACKER_DELAY = field(ServerEntity.class, "teleportDelay");
 
     /** The world opens to guests. The two sides of a comparison do not take as many ticks to load their
      * chunks: the clock and what the game counts in ticks go to the next minute, from which they agree. */
-    private void publish() throws IllegalAccessException {
+    private void publish() throws ReflectiveOperationException {
         published = true;
         int ticks = (getTickCount() / 1200 + 1) * 1200;
         TICKS.setInt(this, ticks);
         FixedSeeds.elapsed = ticks * TICK;
         LATENCIES.setInt(getPlayerList(), 0);
+        for (ServerPlayer player : getPlayerList().getPlayers()) {
+            Object tracked = ((Int2ObjectMap<?>) TRACKED.get(player.level().getChunkSource().chunkMap)).get(player.getId());
+            Object tracker = field(tracked.getClass(), "serverEntity").get(tracked);
+            TRACKER_TICKS.setInt(tracker, 0);
+            TRACKER_DELAY.setInt(tracker, 0);
+        }
         // Drawn at each start by the game; the same for all its connections.
         SESSION.set(getConnection(), new UUID(0, 0));
+        // What a player's own server says of itself: the loop which makes it does not run here.
+        setMotd(PLAYER + " - " + getWorldData().getLevelName());
+        Method status = MinecraftServer.class.getDeclaredMethod("buildServerStatus");
+        status.setAccessible(true);
+        STATUS.set(this, status.invoke(this));
     }
 
     // ---- answers the game asks of every server ----
@@ -788,10 +806,13 @@ public class RefServer extends MinecraftServer {
         /** The login and the configuration, the world standing still; the client's last answer, upon which
          * the player comes into the world, waits for the next tick. */
         void enter() throws Exception {
+            // No account is checked; yet the player is told of a server which checks them.
+            server.setUsesAuthentication(false);
             for (int turn = 0; turn < 1000; turn++) {
                 int before = lines.length();
                 byte[] sent = ask('t');
                 if (lines.indexOf(" configuration finish_configuration ", before) >= 0) {
+                    server.setUsesAuthentication(true);
                     kept = sent;
                     server.getConnection().getConnections().add(connection);
                     return;

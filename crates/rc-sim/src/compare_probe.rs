@@ -95,9 +95,11 @@ pub(crate) fn date() -> Option<i64> {
 /// chunks: the clock and the count of ticks go to the next minute, from which they agree. Gives when
 /// the scene began.
 pub(crate) fn publish(s: &mut Server) -> Instant {
-    s.tick = (s.tick / 1200 + 1) * 1200;
+    let ticks = (s.tick / 1200 + 1) * 1200;
+    // A tick is counted when it begins in the game, when it ends here.
+    s.tick = ticks + 1;
     let start = CLOCK.get().map_or_else(Instant::now, |(start, _)| start);
-    CLOCK.set(Some((start, TICK * s.tick as u32)));
+    CLOCK.set(Some((start, TICK * ticks as u32)));
     start
 }
 
@@ -276,6 +278,8 @@ impl Scene {
         }
         each_level(&mut s, |_, _, mobs| mobs.halloween = Some(false));
         LEVELS.set(levels.iter().map(|n| (n.clone(), JRand::new(next_seed().unwrap_or_default()))).collect());
+        // The player of the reference has no client: no skin parts.
+        s.model = (0, 1);
         s.join();
         s.on_view_request(12);
         let now = Instant::now();

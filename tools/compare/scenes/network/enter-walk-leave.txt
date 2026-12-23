@@ -5,7 +5,7 @@ gamerule random_tick_speed 0
 gamerule spawn_wandering_traders false
 time set noon
 distance 4
-tp AgentS6 40.5 -60 40.5
+tp AgentS6 40.5 -60 40.5 0 0
 load 0 0 4 4
 region 0 -61 0 0 -61 0
 seed 1000

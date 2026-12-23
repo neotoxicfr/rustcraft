@@ -1926,6 +1926,7 @@ impl Server {
         let n = (side * side).min(1024) as i32;
         let coprime = if n <= 16 { n - 1 } else { 17 };
         // Offset drawn on a thread-local random source in the game (not reproducible): player's random source.
+        #[cfg(not(test))]
         let offset = self.life.rng.next_int_bound(n.max(1));
         for i in 0..n {
             let v = (offset + coprime * i) % n;

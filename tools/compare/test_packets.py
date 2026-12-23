@@ -8,6 +8,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import diff_packets  # noqa: E402
+import packet_light  # noqa: E402
 
 STILL = "0 b 0 0 0 minecraft:air"
 
@@ -67,6 +68,9 @@ class Packets(unittest.TestCase):
         self.assertEqual(differences([add, data, other], [other, add, data]), {})
         found = differences([add, data], [data, add])
         self.assertEqual(found, {"set_entity_data.order": (1, "entity 5", "after add_entity", "before add_entity", 1)})
+        # So does it between those about nothing in particular.
+        time, health = line(1, "set_time", "7101"), line(1, "set_health", "6605")
+        self.assertEqual(list(differences([time, health], [health, time])), ["set_health.order"])
         # Two of the same: no first.
         self.assertEqual(differences([data, data], [data, data]), {})
 
@@ -76,6 +80,52 @@ class Packets(unittest.TestCase):
         with mock.patch.object(diff_packets, "fields", told):
             found = differences([line(1, "set_objective", "6a01")], [line(1, "set_objective", "6a02")])
         self.assertEqual(found, {"set_objective.list[].x": (1, "list[1].x", "3", "4", 1)})
+
+    def test_the_elements_of_a_set_have_no_order(self):
+        def told(client, record, lines):
+            # Each byte after the type: an attribute and how many modifiers it has.
+            bodies = {n: bytes.fromhex(record.splitlines()[n - 1].split(" ")[-1])[3:] for n in lines}
+            each = lambda i, b: [(f"attributes[{i}].id", str(b >> 4))] + [(f"attributes[{i}].modifiers[{k}]", "x") for k in range(b & 15)]
+            return {n: [f for i, b in enumerate(body) for f in each(i, b)] for n, body in bodies.items()}
+
+        record = lambda tick, *attributes: [line(tick, "update_attributes", "860105" + "".join(attributes))]
+        with mock.patch.object(diff_packets, "fields", told):
+            self.assertEqual(differences(record(1, "10", "22", "31"), record(1, "31", "10", "22")), {})
+            late = differences(record(1, "10", "22"), record(2, "22", "10"))
+            self.assertEqual(late, {"update_attributes.tick": (1, "entity 5", "tick 1", "tick 2", 1)})
+            other = differences(record(1, "10", "22"), record(1, "22", "11"))
+            self.assertEqual(list(other), ["update_attributes.attributes[].modifiers[]"])
+
+    def test_the_light_is_what_a_client_makes_of_it(self):
+        dark, day, dusk = bytes(2048), b"\xff" * 2048, bytes(128) + b"\xff" * 1920
+        sheets = lambda told: {name: value.hex() for name, value in told.items()}
+
+        def chunk(sky: dict[int, bytes], block: dict[int, bytes], darkness=(0, 0), whole=True) -> str:
+            # A heightmap of one long, three bytes of sections, a sign with a line and a list of numbers.
+            tag = "0a" + "080004" + b"line".hex() + "0002" + b"up".hex() + "090004" + b"list".hex() + "0300000002" + "00000007" * 2 + "00"
+            blocks = "2e" + "00000002" + "ffffffff" + "01" + "0101" + "00" * 8 + "03aabbcc" + "01" + "11ffc4" + "8101" + tag
+            masks = (sum(1 << i for i in sky), sum(1 << i for i in block), *darkness)
+            told = "".join(f"01{m:02x}" if m else "00" for m in masks)
+            each = lambda side: f"{len(side):02x}" + "".join("8010" + side[i].hex() for i in sorted(side))
+            return (blocks if whole else "310205") + told + each(sky) + each(block)
+
+        read = packet_light.understood(True, chunk({1: dusk}, {}))
+        self.assertEqual(read, (chunk({}, {})[: -2 * 6], sheets({"light.sky[0]": dark, "light.sky[1]": dusk})))
+        # Written in full, or left to the client: the same light.
+        full = chunk({1: dusk, 2: day}, {}, darkness=(1, 7))
+        record = lambda body, tick=1: [line(tick, "level_chunk_with_light", body)]
+        self.assertEqual(differences(record(chunk({1: dusk}, {})), record(full)), {})
+        self.assertEqual(list(differences(record(chunk({1: dusk}, {})), record(full, 2))), ["level_chunk_with_light.tick"])
+        # A lamp, a hole in the ground: not the same.
+        for other, name in (chunk({1: dusk}, {1: dusk}), "block"), (chunk({1: day}, {}), "sky"):
+            self.assertEqual(list(differences(record(full), record(other))), [f"level_chunk_with_light.light.{name}[]"])
+        # An update only tells the sheets it holds.
+        self.assertEqual(packet_light.understood(False, chunk({3: day}, {}, (0, 2), whole=False))[1], sheets({"light.sky[3]": day, "light.block[1]": dark}))
+
+    def test_the_seed_of_a_sound_is_not_compared(self):
+        sound = lambda pitch, seed: [line(1, "sound", f"77fc05{pitch}{seed:016x}")]
+        self.assertEqual(differences(sound("3f80", 1), sound("3f80", 2)), {})
+        self.assertEqual(list(differences(sound("3f80", 1), sound("3f00", 1))), ["sound.bytes"])
 
     def test_what_is_not_read_is_told(self):
         one = [line(t, "set_time", f"71{t:02x}") for t in range(diff_packets.FIELDS_OF + 3)]

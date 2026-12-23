@@ -50,7 +50,14 @@ tick by tick. Our side calls it directly; the official game, in Java, talks to t
 `target/compare/packets/` receives a table a scene: a line per type of packet, with how many each side sends, how many
 are identical, and the first difference; then the types of the game the scene does not make. The names of the differences
 (top of `diff_packets.py`) say the field, as our client reads it. A packet whose bytes differ while no field does is still
-a difference, `TYPE.bytes`: our client does not read all of it, or not as finely as the game writes it.
+a difference, `TYPE.bytes`: our client does not read all of it, or not as finely as the game writes it. The lists the game
+fills from a set (tags, recipes, attributes...: `UNORDERED`) are compared without their order, which its client loses.
+`.order` tells of packets about the same entity, chunk or player, or about nothing in particular, sent in another order
+within a tick.
+
+The light of a chunk is compared as a client understands it (`packet_light.py`): a sheet which one side writes and the
+other leaves out is no difference when both light the world alike. The seed of a sound, which chooses its variant, is
+left out: the game draws it from a source of its own, which no scene seeds.
 
 What stays outside: the encryption and the account (both sides take the guest in as a server without authentication
 does), the cut of the bytes into network packets, the compression (each side's is undone before the comparison), and
