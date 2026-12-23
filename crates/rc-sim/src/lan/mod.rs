@@ -354,8 +354,6 @@ fn world_key(c: &rc_text::Component) -> bool {
             key.starts_with("multiplayer.player.")
                 || key.starts_with("chat.type.advancement.")
                 || key.starts_with("death.")
-                || key == "chat.type.announcement"
-                || key == "chat.type.emote"
         }
         _ => false,
     }

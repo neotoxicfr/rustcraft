@@ -176,11 +176,22 @@ fn a_real_guest_reads_and_hears_its_own_message() {
         assert!(left.is_none(), "the guest left: {left:?}");
         assert!(format!("{line:?}").contains(text), "{line:?}");
         // What is said comes right behind the line.
-        let Ok(Event::ChatNarration(told)) = guest.events.recv() else { panic!("{text}: nothing said") };
+        let (told, before) = wait(&guest, 20, |e| matches!(e, Event::ChatNarration(_)));
+        let Some(Event::ChatNarration(told)) = told else { panic!("{text}: nothing said") };
+        assert!(before.is_empty(), "{text}: {before:?}");
         let lang = Lang::load(br#"{"chat.type.text.narrate": "%s says %s"}"#, None, None);
         assert_eq!(plain_string(&told, &lang), format!("Guest says {text}"));
     }
     guest.link.disconnect();
     host.link.disconnect();
     handle.wait();
+}
+
+/// A `/tellraw` to one player that borrows the text of an announcement or of an emote stays with that
+/// player: these messages have their own way, only the arrivals, deaths and advancements are shared.
+#[test]
+fn a_borrowed_text_is_not_sent_to_everybody() {
+    let shared = |key: &str| super::world_key(&Component::translate(key, Vec::new()));
+    assert!(!shared("chat.type.announcement") && !shared("chat.type.emote"));
+    assert!(shared("multiplayer.player.joined") && shared("death.attack.generic") && shared("chat.type.advancement.task"));
 }
