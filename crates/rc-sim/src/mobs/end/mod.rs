@@ -543,8 +543,10 @@ impl Server {
         self.next_entity += 1;
         let id = self.next_entity;
         let mut c = crystal::Crystal::load(id, &e);
+        // Drawn even when the compound has one, as by the game.
+        let drawn = self.end_uuid();
         if e.get("UUID").is_none() {
-            c.uuid = self.end_uuid();
+            c.uuid = drawn;
         }
         self.mobs.end.crystals.push(c);
         // Seen by the commands that follow, the same tick.

@@ -2,7 +2,7 @@
 //! and hit (knockback, horns broken on blocks of the `snaps_goat_horn` tag), screaming goat,
 //! milking, babies.
 
-use super::super::jrand::JRand;
+use super::super::jrand::{JRand, NO_SEED};
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{block_of, dist2};
 use super::super::nav::DrawView;
@@ -14,10 +14,6 @@ use crate::server::Server;
 /// Interval between two long jumps (600 to 1,200 ticks).
 pub const JUMP_LO: i32 = 600;
 pub const JUMP_HI: i32 = 1200;
-/// Salt of the shuffled angles of a jump, above the 48 bits kept of a seed: no entity number, the
-/// other salts, is equal to it.
-pub(crate) const ANGLES_SALT: i64 = 1 << 48 | 0x4c4a;
-
 /// Goat brain (sensors, activities in the game's insertion order).
 pub fn brain(rng: &mut JRand) -> Brain {
     use K::*;
@@ -87,7 +83,7 @@ pub fn long_jump(lo: i32, hi: i32, height: i32, width: i32, frog: bool) -> LongJ
         chosen: None,
         tries: 0,
         prepare_start: 0,
-        angles: JRand::from_time(ANGLES_SALT),
+        angles: JRand::from_time(NO_SEED | 0x4c4a),
     }
 }
 

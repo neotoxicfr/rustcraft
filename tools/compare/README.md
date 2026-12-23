@@ -41,7 +41,7 @@ The game takes seven things from outside its world; the reference fixes each of 
 |---|---|
 | Seeds of the generators created without one | a counter, put back to a known value by `seed N` |
 | Generators of a thread | the same counter |
-| List shuffles without a generator | the same counter |
+| List shuffles without a generator | a generator of their own, which `seed N` puts back too |
 | Clock and date | 50 ms a tick from the start of the scene; 15 June 2026 |
 | Work of the other threads | one queue, run by the server thread between two ticks |
 | Hash codes Java draws for the objects which have none (order of decoration of the chunks, recipes used by a furnace...) | the same for all, by an option of Java |
@@ -60,20 +60,33 @@ created next (each entity takes one). Two sides which draw the same things in th
 write the same record. When a record differs, `random min`, `mid` and `max` tell why: they give every draw
 of the levels the same value on both sides, so what still differs is a rule, and what no longer does was
 only the order of the draws. `scenes/blocks/tnt-imposed.txt` and `wind-imposed.txt` do it for explosions and
-wind bursts; `level-draws.txt` shows that a condition read by a command, the seed of `/playsound` and what a
+wind bursts; `scenes/entities/seeds-taken.txt` shows what takes a seed of the counter
+and what does not; `level-draws.txt` shows that a condition read by a command, the seed of `/playsound` and what a
 command breaks in another dimension draw from the same generator on both sides.
 
 A difference proves nothing where our side draws from another place:
 
 - `@e[sort=random]`;
-- the player's own draws (its level's here);
+- the player's own draws (its level's here), and what the effects which break out of it set off (a wind burst
+  at its death: a generator apart here);
 - what an item or an experience orb draws after its creation (its push out of a block, an orb thrown up by
   lava, the pitch of their sounds): from its number and its age here, from its own generator in the game;
 - the draws of an armour stand or a mannequin: the generator of the entity in the game, a sequence of sounds here;
-- the angles tried for the long jump of a goat or a frog, shuffled apart on both sides, with other values.
+- the angles tried for the long jump of a goat or a frog, and the cells around a villager kept in at night:
+  shuffled apart on both sides, with other values;
+- a template placed without a seed (`/place template`, structure block): what an integrity below 1 leaves out
+  and the seeds of its chests come from the clock in the game, from a fixed value here. Give it a seed.
 
-A villager and a copper golem do not take as many seeds of the counter as in the game: put `seed N` before
-what is created after them.
+None of these takes a seed of the counter, on either side. Where the counts differ, put `seed N` before what is
+created next:
+
+- a villager and a copper golem do not take as many as in the game;
+- an entity which goes to another dimension is a new one in the game, with new seeds; here only falling
+  blocks and primed TNT are, the others keep their generator;
+- the passengers this side keeps as data (an armour stand in a boat...) take none here;
+- the entities of a chunk read during the scene: the game creates them again each time the player comes back,
+  here a chunk once read stays, and what it keeps as data (armour stands, frames, crystals, fangs) takes none;
+- each part of the End the dragon's fight builds (portal, pillar, gateway) takes one in the game, none here.
 
 Each scene has its own copy of the world and its own server, so its record does not depend on the
 scenes played before it in the same start of Java. `distance` and the size of the area loaded count,

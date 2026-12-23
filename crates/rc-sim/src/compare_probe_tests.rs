@@ -374,6 +374,84 @@ region 0 -60 0 0 -60 0
     assert_eq!(reals(&item, 3..6), spot(&mut game, [4, -60, 4]), "one long for the sound");
 }
 
+/// Seeds taken from the counter between `seed 100`, where `scene` says `SEED`, and its end: read in the
+/// generator of a pig created last.
+fn seeds_taken(w: &World, scene: &str) -> i64 {
+    let record = w.record(&format!(
+        "
+region 0 -60 0 0 -60 0
+{}
+kill @e[type=pig]
+summon minecraft:pig 12.5 -60 12.5 {{Rotation:[0f,0f]}}
+tick 1
+",
+        scene.replace("SEED", "seed 100")
+    ));
+    let (_, pig) = entities(&record, "minecraft:pig").next().expect("pig");
+    (0..50).find(|n| started_from_exactly(&pig, 100 + n)).expect("seed of the pig")
+}
+
+/// The entity's generator has started from this seed and drawn little: its identifier, its first tick.
+fn started_from_exactly(entity: &[&str], seed: i64) -> bool {
+    let state = i64::from_str_radix(entity.last().expect("rng"), 16).expect("state");
+    let mut r = JRand::new(seed);
+    (0..20).any(|_| (r.state() == state, r.next_int()).0)
+}
+
+/// What the game draws from its clock or shuffles without a generator takes no seed: a template placed
+/// without a seed (two generators below full integrity), the cells around a villager kept in at night.
+#[test]
+fn the_clock_and_the_shuffles_take_no_seed() {
+    let w = flat("no-seed");
+    let saved = "
+setblock 4 -60 5 minecraft:stone
+setblock 4 -60 4 minecraft:structure_block[mode=save]{mode:\"SAVE\",name:\"minecraft:one\",posX:0,posY:0,posZ:1,sizeX:1,sizeY:1,sizeZ:1}
+setblock 4 -60 3 minecraft:redstone_block
+settle 2
+SEED
+place template minecraft:one 8 -60 8 none none ";
+    for integrity in ["1.0", "0.5"] {
+        assert_eq!(seeds_taken(&w, &format!("{saved}{integrity} 0")), 0, "integrity {integrity}");
+    }
+    let placed = w.record(&format!("region 8 -60 8 8 -60 8\n{}1.0 0\ntick 1\n", saved.replace("SEED", "")));
+    assert!(placed.ends_with("minecraft:stone\n"), "nothing placed: {placed}");
+
+    let villager = "
+gamerule minecraft:advance_time false
+time set 14000
+fill 1 -60 1 8 -56 8 minecraft:stone hollow
+summon minecraft:villager 4.5 -59 4.5
+settle 1
+SEED
+settle 300";
+    assert_eq!(seeds_taken(&w, villager), 0, "a villager shut in");
+}
+
+/// An entity which is not summoned takes its seed too: an armour stand put by a dispenser, the knot made
+/// again for an animal tied to a fence. So does one summoned with its identifier.
+#[test]
+fn every_entity_created_takes_its_seed() {
+    let w = flat("one-each");
+    let dispensed = "
+setblock 4 -60 4 minecraft:dispenser[facing=up]{Items:[{Slot:0b,id:\"minecraft:armor_stand\",count:1}]}
+SEED
+setblock 4 -60 3 minecraft:redstone_block
+settle 6";
+    assert_eq!(seeds_taken(&w, dispensed), 1, "armour stand");
+    let tied = "
+setblock 4 -60 4 minecraft:oak_fence
+SEED
+summon minecraft:cow 6.5 -60 4.5 {leash:[I;4,-60,4]}
+settle 2";
+    assert_eq!(seeds_taken(&w, tied), 2, "cow and knot");
+    for kind in ["end_crystal", "evoker_fangs", "armor_stand", "arrow"] {
+        for uuid in ["", "{UUID:[I;1,2,3,4]}"] {
+            let summoned = format!("SEED\nsummon minecraft:{kind} 4.5 -60 4.5 {uuid}");
+            assert_eq!(seeds_taken(&w, &summoned), 1, "{kind} {uuid}");
+        }
+    }
+}
+
 /// With `block_drops` off, the spot where a block would drop is drawn all the same.
 #[test]
 fn a_drop_refused_by_the_rule_is_drawn() {

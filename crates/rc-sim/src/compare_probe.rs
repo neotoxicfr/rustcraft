@@ -31,7 +31,7 @@ use rc_proto::nbt::Nbt;
 use crate::blocks::entities::EntKind;
 use crate::blocks::level::Sim;
 use crate::mobs::Mobs;
-use crate::mobs::jrand::JRand;
+use crate::mobs::jrand::{JRand, NO_SEED};
 use crate::nbtio;
 use crate::server::Server;
 use crate::tickrate::Schedule;
@@ -85,14 +85,10 @@ pub(crate) fn next_seed() -> Option<i64> {
     Some(n)
 }
 
-/// The seed of a generator created with `salt`. What the game has not takes none: every mob here holds
-/// a copper golem's shuffle and a warden's anger, and the angles of a jump are shuffled without a
-/// generator there.
+/// The seed of a generator created with `salt`; marked [`NO_SEED`], it takes none of the counter and
+/// comes from the salt alone.
 pub(crate) fn seed_for(salt: i64) -> Option<i64> {
-    match salt {
-        0x00C0_FFEE | 0x414E_4752 | crate::mobs::brainy::goat::ANGLES_SALT => SEED.get().map(|_| salt),
-        _ => next_seed(),
-    }
+    if salt >> 48 == NO_SEED >> 48 { SEED.get().map(|_| salt.wrapping_mul(0x9E37_79B9)) } else { next_seed() }
 }
 
 /// The shared generator of the level `name`, `None` outside a scene.

@@ -7,7 +7,7 @@
 use rc_proto::nbt::Nbt;
 
 use super::super::brainy::brain::{Act, Bk, Brain, K, Sn, Spd, St, Track, act, at, core, move_sink, run_one, seq};
-use super::super::jrand::JRand;
+use super::super::jrand::{JRand, NO_SEED};
 use super::super::mob::{Ent, Mob};
 use super::super::species::Kind;
 use super::vibration::{Src, VibData, VibInfo, Who};
@@ -81,12 +81,12 @@ pub struct Anger {
 impl Default for Anger {
     fn default() -> Anger {
         // Initial conversion delay drawn on a local unseeded random (0 to 2).
-        let mut r = JRand::from_time(0x414E_4752);
+        let mut r = JRand::from_time(NO_SEED | 0x414E_4752);
         Anger { suspects: Vec::new(), by_uuid: Vec::new(), highest: 0, conversion_delay: r.next_int_bound(3) }
     }
 }
 
-/// A warden's anger takes a seed in the game (`crate::compare_probe::seed_for`).
+/// A warden's anger takes a seed in the game; here every mob holds one, which takes none.
 #[cfg(test)]
 fn seed_anger(a: &mut Anger) {
     if let Some(n) = crate::compare_probe::next_seed() {

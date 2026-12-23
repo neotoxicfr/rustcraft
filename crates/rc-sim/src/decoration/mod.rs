@@ -669,6 +669,8 @@ impl Server {
 
     /// Adds a placed decoration: identifier, announcement to the client, registry.
     pub(crate) fn deco_spawn(&mut self, n: Nbt) -> i32 {
+        #[cfg(test)]
+        crate::compare_probe::next_seed();
         self.next_entity += 1;
         let id = self.next_entity;
         let pos = nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default();

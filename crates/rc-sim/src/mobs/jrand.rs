@@ -6,6 +6,11 @@ use crate::rng::level_draw;
 const MULT: i64 = 0x5_DEEC_E66D;
 const MASK: i64 = (1 << 48) - 1;
 
+/// Mark of a salt whose draw takes no seed of the game's counter: a list the game shuffles without a
+/// generator, its clock, or what it does not have. Above the 48 bits kept of a seed: no draw changes,
+/// and no entity number, the other salts, is equal to it.
+pub(crate) const NO_SEED: i64 = 1 << 48;
+
 #[derive(Debug, Clone, Copy)]
 pub struct JRand {
     seed: i64,
