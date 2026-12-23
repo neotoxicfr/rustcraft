@@ -159,7 +159,7 @@ fn default_attrs(kind: &str) -> rc_physics::mounts::Attrs {
 
 /// Camel posture from the date of its last change (meta 20): (sitting, in
 /// transition, posture time).
-fn camel_pose(e: &Entity, game_time: i64) -> (bool, bool, i64) {
+pub(crate) fn camel_pose(e: &Entity, game_time: i64) -> (bool, bool, i64) {
     let t = match e.meta.get(&20) {
         Some(Meta::Long(t)) => *t,
         _ => 0,
@@ -169,8 +169,9 @@ fn camel_pose(e: &Entity, game_time: i64) -> (bool, bool, i64) {
     (sitting, time < if sitting { 40 } else { 52 }, time)
 }
 
-/// Camel seat height (§ 3.4): `h` current height, `s` scale, `front` driver.
-fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool, i64)) -> f64 {
+/// Camel seat height (§ 3.4): `h` current height, `s` scale, `front` driver, `pt` fraction of a tick
+/// gone since `pose`.
+pub(crate) fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool, i64), pt: f32) -> f64 {
     let (sitting, transition, time) = pose;
     let mut base = h - if baby { 0.093_75 } else { 0.375 };
     let d = s * 1.43;
@@ -183,7 +184,7 @@ fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool,
         } else {
             (if front { 24 } else { 32 }, if front { 0.6 } else { 0.35 })
         };
-        let t = (time as f32).clamp(0.0, duration as f32);
+        let t = (time as f32 + pt).clamp(0.0, duration as f32);
         let first = t < half as f32;
         let part = if first { t / half as f32 } else { (t - half as f32) / (duration - half) as f32 };
         let flex_pt = d - flex * drop;
@@ -545,16 +546,18 @@ impl App {
     }
 
     /// Clamping of the view of a boat passenger to ±105° of the boat (§ 1.4), also applied on
-    /// every mouse movement.
-    pub(crate) fn clamp_boat_view(&mut self) {
-        let Some(v) = self.riding.vehicle else { return };
-        let Some(e) = self.entities.map.get(&v) else { return };
+    /// every mouse movement. Returns the correction made.
+    pub(crate) fn clamp_boat_view(&mut self) -> f32 {
+        let Some(v) = self.riding.vehicle else { return 0.0 };
+        let Some(e) = self.entities.map.get(&v) else { return 0.0 };
         if !is_boat(&e.kind) {
-            return;
+            return 0.0;
         }
         let d = wrap(self.yaw - e.yaw);
-        self.yaw += d.clamp(-105.0, 105.0) - d;
+        let back = d.clamp(-105.0, 105.0) - d;
+        self.yaw += back;
         self.player.yaw = self.yaw;
+        back
     }
 
     /// Mounting or dismounting of the local player (§ 1.1, 1.5).
@@ -743,7 +746,7 @@ impl App {
                 let game_time = self.env.env.clocks.game_time;
                 let pose = camel_pose(v, game_time);
                 let height = if pose.0 { 0.945 } else { 2.375 } * s;
-                let y = camel_seat_height(height, s as f32, v.baby(), rank == 0, pose);
+                let y = camel_seat_height(height, s as f32, v.baby(), rank == 0, pose, 0.0);
                 let mut z = 0.5f32;
                 if count > 1 {
                     if rank != 0 {
@@ -1148,11 +1151,11 @@ mod tests {
     #[test]
     fn camel_seat() {
         // Standing outside transition: height − 0.375.
-        assert!((camel_seat_height(2.375, 1.0, false, true, (false, false, 100)) - 2.0).abs() < 1e-9);
+        assert!((camel_seat_height(2.375, 1.0, false, true, (false, false, 100), 0.0) - 2.0).abs() < 1e-9);
         // Sitting outside transition: + (1.43 − (1.43 − 0.2)) = + 0.2.
-        assert!((camel_seat_height(0.945, 1.0, false, true, (true, false, 100)) - (0.57 + 0.2)).abs() < 1e-6);
+        assert!((camel_seat_height(0.945, 1.0, false, true, (true, false, 100), 0.0) - (0.57 + 0.2)).abs() < 1e-6);
         // End of the "stands up" transition: the seat reaches the standing height from below.
-        let end = camel_seat_height(2.375, 1.0, false, true, (false, true, 51));
+        let end = camel_seat_height(2.375, 1.0, false, true, (false, true, 51), 0.0);
         assert!(end > 2.0 - 0.02 && end < 2.0);
     }
 }

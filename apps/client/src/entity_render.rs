@@ -6748,7 +6748,7 @@ impl EntityRenderer {
         let owner = (e.id, e.pos, ground_item_yaw(e.age, bob_offs));
         let pre = Mat4::from_translation(Vec3::from(rel));
         let post = Mat4::from_rotation_y(age / 20.0 + bob_offs);
-        self.push_item_cluster(models, stack, owner, pre, Some(bob), post, packed)
+        self.push_item_cluster(models, stack, Some(owner), pre, Some(bob), post, packed)
     }
 
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, _up: &mut crate::render::upload::Uploader) {

@@ -4,8 +4,10 @@
 //! skipped (failure under `RUSTCRAFT_OPT_REQUIRE=1`).
 
 use rc_assets::geom::Dir;
+use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
+use super::keyframes::testkit;
 use super::tests_g2f03::{Kit, kit};
 use super::*;
 use crate::block_entities::BlockEntities;
@@ -69,7 +71,9 @@ fn frame<'a>(visible: &'a crate::render::FrameVisibility, state: &'a dyn Fn(i32,
         render_distance: 12,
         top: 320,
         state,
+        viewer: [0.5, 64.0, 3.5],
         scoping: false,
+        scoped_view: false,
         biome_tints: &|x, _, z| biome_of(x, z),
         cracked: &[],
     }
@@ -324,4 +328,146 @@ fn a_moving_face_is_lit_per_corner_on_screen() {
         assert!((at(x, 33) - at(x, 38)).abs() <= 8, "column {x}: {} then {}", at(x, 33), at(x, 38));
         assert!(at(x, 36) < at(x + 1, 36) + 4, "darker to the right at {x}");
     }
+}
+
+/// Network number of a type of block entity.
+fn block_entity_kind(k: &Kit, name: &str) -> i32 {
+    let types = &k.r.source.registry("minecraft:block_entity_type").expect("types").entries;
+    types.iter().position(|n| *n == format!("minecraft:{name}")).expect(name) as i32
+}
+
+/// The item shown by a vault is laid out like a dropped stack: one copy for one item, two for ten.
+/// Nobody holds it: the needle of its compass stays at rest.
+#[test]
+fn vault_shows_as_many_copies_as_a_dropped_stack() {
+    let Some(mut k) = kit() else { return };
+    let vault = state_with(&k, "vault", &[("vault_state", "active")]);
+    let kind = block_entity_kind(&k, "vault");
+    let mut shown = |item: &str, count: i32, spawn: [i32; 3]| {
+        let field = |name: &str, value| (name.to_owned(), value);
+        let stack = Nbt::Compound(vec![field("id", Nbt::String(item.into())), field("count", Nbt::Int(count))]);
+        let shared = Nbt::Compound(vec![field("display_item", stack)]);
+        let mut all = BlockEntities::new(k.r.source.clone());
+        all.on_block_change([0, 64, 0], 0, vault);
+        all.on_data([0, 64, 0], kind, Some(&Nbt::Compound(vec![field("shared_data", shared)])));
+        k.r.world = crate::stack::HudEnv {
+            dimension: "minecraft:overworld".into(),
+            spawn: Some(("minecraft:overworld".into(), spawn)),
+            ..crate::stack::HudEnv::empty()
+        };
+        clear(&mut k);
+        let none = rc_assets::item::ItemModels::load(&rc_assets::Assets::new(vec![]), []);
+        let items = std::mem::replace(&mut k.items, none);
+        let everything = crate::render::FrameVisibility::everything();
+        k.r.push_block_entities(&all, &BlockFrame { items: Some(&items), ..frame(&everything, &|_, _, _| 0) });
+        k.items = items;
+        model(&placed(&k))
+    };
+    for item in ["minecraft:stone", "minecraft:diamond"] {
+        let one = shown(item, 1, [0; 3]);
+        assert!(!one.is_empty(), "{item}");
+        assert_eq!(shown(item, 10, [0; 3]).len(), 2 * one.len(), "{item}");
+        assert_eq!(shown(item, 64, [0; 3]).len(), 5 * one.len(), "{item}");
+    }
+    let south = shown("minecraft:compass", 1, [0, 64, 1000]);
+    assert!(!south.is_empty());
+    assert_eq!(south, shown("minecraft:compass", 1, [0, 64, -1000]), "needle at rest");
+}
+
+/// Glowing text is outlined within 16 blocks of the feet of whoever the camera is on, not of the
+/// eye, and at any distance through a spyglass.
+#[test]
+fn glowing_text_is_outlined_from_the_feet() {
+    let Some(mut k) = kit() else { return };
+    let mut all = BlockEntities::new(k.r.source.clone());
+    all.on_block_change([0, 64, 0], 0, state_with(&k, "oak_sign", &[]));
+    all.on_data([0, 64, 0], block_entity_kind(&k, "sign"), Some(&Nbt::Compound(vec![])));
+    let mut near = |height: f64, scoped_view: bool| {
+        // Sign centre `height` above the feet; the eye 1.62 higher than them.
+        let viewer = [0.5, 64.5 - height, 0.5];
+        clear(&mut k);
+        k.r.blocks.texts.clear();
+        let everything = crate::render::FrameVisibility::everything();
+        let cam = [0.5, viewer[1] + 1.62, 0.5];
+        k.r.push_block_entities(&all, &BlockFrame { viewer, cam, scoped_view, ..frame(&everything, &|_, _, _| 0) });
+        k.r.blocks.texts.iter().map(|t| t.near).collect::<Vec<_>>()
+    };
+    assert_eq!(near(16.5, false), [false], "14.9 from the eye only");
+    assert_eq!(near(16.5, true), [true], "spyglass");
+    assert_eq!(near(15.9, false), [true]);
+    assert_eq!(near(-15.9, false), [true], "17.5 from the eye");
+}
+
+/// Leash of a camel: 0.2 below the driver's seat, which follows it while it sits down.
+#[test]
+fn leash_of_a_camel_follows_its_seat() {
+    let table = [[1.7, 2.375, 2.275, 0.0]];
+    let height = |since: Option<i64>, baby: bool, pt: f32| {
+        let mut camel = crate::debug_render::tests::test_entity("camel");
+        if let Some(since) = since {
+            // Sitting (negative) since that many ticks.
+            camel.meta.insert(20, Meta::Long(-(1000 - since)));
+        }
+        if baby {
+            camel.meta.insert(16, Meta::Bool(true));
+        }
+        let knot = crate::debug_render::tests::test_entity("leash_knot");
+        let ctx = crate::leash::Ctx {
+            pt,
+            game_time: 1000,
+            table: &table,
+            local: 7,
+            local_left: false,
+            first_person: false,
+        };
+        let rope = crate::leash::ropes(&camel, &knot, 9, &ctx).next().expect("rope");
+        assert!(baby || (rope.start[2] - 0.56 * f64::from(1.7f32)).abs() < 1e-6, "{rope:?}");
+        rope.start[1]
+    };
+    assert!((height(None, false, 0.0) - 1.8).abs() < 1e-6, "{}", height(None, false, 0.0));
+    let steps = [0.0, 0.5, 1.0].map(|pt| height(Some(10), false, pt));
+    assert!(steps[0] > steps[1] && steps[1] > steps[2], "goes down within a tick: {steps:?}");
+    assert!((height(Some(11), false, 0.0) - steps[2]).abs() < 1e-6);
+    let small = height(None, true, 0.0);
+    assert!((small - (1.4 - 0.093_75 - 0.12)).abs() < 1e-6, "{small}");
+}
+
+/// The mouse turns the previous look of the local player with the current one: whatever the
+/// fraction of the tick, the frame reads the look as it is now, and so does the rope they hold.
+#[test]
+fn the_mouse_turns_the_look_between_two_ticks() {
+    let mut all = testkit::spawn("player");
+    all.local = 7;
+    all.me = all.map.remove(&7);
+    let at = [0.5, 64.0, 0.5];
+    all.tick_me(at, 0.0, 0.0, true, false);
+    all.tick_me(at, 0.0, 0.0, true, false);
+    all.turn_me(30.0, 20.0);
+    let table = vec![[0.6, 1.8, 1.62, 0.0]; all.type_names.len()];
+    let knot = |all: &crate::entities::Entities, pt: f32| {
+        let ctx = crate::leash::Ctx {
+            pt,
+            game_time: 0,
+            table: &table,
+            local: 7,
+            local_left: false,
+            first_person: true,
+        };
+        let held = crate::debug_render::tests::test_entity("cow");
+        crate::leash::ropes(&held, all.me.as_ref().expect("me"), 7, &ctx).next().expect("rope").end
+    };
+    let me = all.me.as_ref().expect("me");
+    for pt in [0.0, 0.5, 1.0] {
+        assert_eq!(crate::entities::rot_lerp(pt, me.yaw_o, me.yaw), 30.0);
+        assert_eq!(me.pitch_o + pt * (me.pitch - me.pitch_o), 20.0);
+        assert_eq!(knot(&all, pt), knot(&all, 0.0));
+    }
+    assert_eq!(me.head, 0.0, "the head turns at the tick");
+    // The tick that follows finds the look already there; the pitch stops at the vertical.
+    all.tick_me(at, 30.0, 20.0, true, false);
+    let me = all.me.as_ref().expect("me");
+    assert_eq!((me.yaw_o, me.yaw, me.pitch_o, me.pitch, me.head), (30.0, 30.0, 20.0, 20.0, 30.0));
+    all.turn_me(0.0, 500.0);
+    let me = all.me.as_ref().expect("me");
+    assert_eq!((me.pitch_o, me.pitch), (90.0, 90.0));
 }

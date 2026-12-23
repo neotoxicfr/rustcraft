@@ -1378,6 +1378,14 @@ impl Entities {
         e.head_o = e.head - wrap_degrees(e.head - head_before);
     }
 
+    /// The mouse turned the local player's look by these angles (degrees): the previous angles turn
+    /// with the current ones, so that a frame drawn before the next tick shows the look as it is now.
+    pub fn turn_me(&mut self, yaw: f32, pitch: f32) {
+        let Some(e) = &mut self.me else { return };
+        (e.yaw, e.yaw_o) = (e.yaw + yaw, e.yaw_o + yaw);
+        (e.pitch, e.pitch_o) = ((e.pitch + pitch).clamp(-90.0, 90.0), (e.pitch_o + pitch).clamp(-90.0, 90.0));
+    }
+
     /// Entity by id, local player included.
     fn get_mut(&mut self, id: i32) -> Option<&mut Entity> {
         if id == self.local && self.me.is_some() { self.me.as_mut() } else { self.map.get_mut(&id) }

@@ -111,7 +111,9 @@ fn draw_pushed(k: &mut Kit, moved: u32, extending: bool, source: bool) -> (Place
         render_distance: 12,
         top: 320,
         state: &|_, _, _| 0,
+        viewer: [0.5, 64.0, 3.5],
         scoping: false,
+        scoped_view: false,
         biome_tints: &biome,
         cracked: &[],
     };

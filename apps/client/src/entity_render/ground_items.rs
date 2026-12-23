@@ -78,13 +78,13 @@ impl EntityRenderer {
     /// matrix `pre`, rise `lift` (bobbing) plus lift of the bottom of the model's box (+1/16),
     /// neither for `None`, then `post`; copies depending on the quantity, offset by the game's
     /// 48-bit random (seed = item + damage). `owner`: id, position and visual rotation of the
-    /// carrier (needles).
+    /// carrier (needles, at rest without one).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push_item_cluster(
         &mut self,
         models: &rc_assets::item::ItemModels,
         stack: &ItemStack,
-        owner: (i32, [f64; 3], f32),
+        owner: Option<(i32, [f64; 3], f32)>,
         pre: Mat4,
         lift: Option<f32>,
         post: Mat4,
@@ -108,7 +108,7 @@ impl EntityRenderer {
         &mut self,
         models: &rc_assets::item::ItemModels,
         stack: &ItemStack,
-        owner: (i32, [f64; 3], f32),
+        owner: Option<(i32, [f64; 3], f32)>,
         pre: Mat4,
         lift: Option<f32>,
         post: Mat4,
@@ -154,7 +154,7 @@ impl EntityRenderer {
         &mut self,
         models: &rc_assets::item::ItemModels,
         stack: &ItemStack,
-        owner: (i32, [f64; 3], f32),
+        owner: Option<(i32, [f64; 3], f32)>,
         watched: bool,
     ) -> (Option<GroundLayout>, bool) {
         let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i));
@@ -163,13 +163,20 @@ impl EntityRenderer {
         let Some(model) = view.model() else { return (None, false) };
         let name =
             usize::try_from(stack.item).ok().and_then(|i| self.item_names()?.get(i)).cloned().unwrap_or_default();
-        let env = crate::stack::OwnerEnv::new(&self.world, "ground", owner.0, owner.1, owner.2);
         let (mut layers, mut key) = (Vec::new(), Vec::new());
-        let reads_surroundings = if watched {
-            models.layers_watched(&name, &model, &view, &env, env.seed(), &mut layers, &mut key)
-        } else {
-            models.layers(&name, &model, &view, &env, env.seed(), &mut layers, &mut key);
+        let mut read = |env: &dyn rc_assets::item::EvalEnv, seed: i32| {
+            if watched {
+                return models.layers_watched(&name, &model, &view, env, seed, &mut layers, &mut key);
+            }
+            models.layers(&name, &model, &view, env, seed, &mut layers, &mut key);
             true
+        };
+        let reads_surroundings = match owner {
+            Some((id, pos, yaw)) => {
+                let env = crate::stack::OwnerEnv::new(&self.world, "ground", id, pos, yaw);
+                read(&env, env.seed())
+            }
+            None => read(&crate::stack::NoHolder(&self.world, "ground"), 0),
         };
         if layers.is_empty() {
             return (None, reads_surroundings);

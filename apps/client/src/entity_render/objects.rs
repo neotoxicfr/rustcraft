@@ -731,7 +731,8 @@ impl EntityRenderer {
                 // Grows over 50 ticks, spins 40° per tick, full light; copies depending on the
                 // quantity like a ground item (no bobbing or lift).
                 let pre = t * ominous_spawner_pose(age);
-                self.push_item_cluster(models, stack, (e.id, e.pos, e.yaw), pre, None, Mat4::IDENTITY, 0xf0f0)
+                let owner = Some((e.id, e.pos, e.yaw));
+                self.push_item_cluster(models, stack, owner, pre, None, Mat4::IDENTITY, 0xf0f0)
             }
             "dragon_fireball" => {
                 let Some(rect) = self.atlas.rect("entity/enderdragon/dragon_fireball") else { return Some(false) };
@@ -1435,7 +1436,9 @@ impl EntityRenderer {
                     render_distance: 0,
                     top: 0,
                     state: &air,
+                    viewer: [0.0; 3],
                     scoping: false,
+                    scoped_view: false,
                     biome_tints: &plain,
                     cracked: &[],
                 };

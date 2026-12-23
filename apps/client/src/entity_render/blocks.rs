@@ -42,8 +42,12 @@ pub struct BlockFrame<'a> {
     pub top: i32,
     /// Block state of a position (gateway faces).
     pub state: &'a dyn Fn(i32, i32, i32) -> u32,
+    /// Feet of whoever the camera is on, as of the last tick: outline of glowing sign text.
+    pub viewer: [f64; 3],
     /// The player is looking through a spyglass: beams at their normal radius.
     pub scoping: bool,
+    /// The view itself is through that spyglass (first person).
+    pub scoped_view: bool,
     /// Biome colours of a block (grass, foliage, dry foliage, water; RGB), unblended:
     /// tint of moving blocks.
     pub biome_tints: &'a dyn Fn(i32, i32, i32) -> [u32; 4],
@@ -601,8 +605,8 @@ impl EntityRenderer {
             }
         };
         let c = [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.5, f64::from(pos[2]) + 0.5];
-        let d2 = (0..3).map(|i| (c[i] - f.cam[i]).powi(2)).sum();
-        self.blocks.texts.push(SignDraw { pos, faces: [face(false), face(true)], light, hanging, d2 });
+        let near = f.scoped_view || (0..3).map(|i| (f.viewer[i] - c[i]).powi(2)).sum::<f64>() < 256.0;
+        self.blocks.texts.push(SignDraw { pos, faces: [face(false), face(true)], light, hanging, near });
         true
     }
 
@@ -1051,7 +1055,9 @@ impl EntityRenderer {
         let Data::Vault(Some(s)) = &e.data else { return false };
         let spin = (e.anim.spin_o + (e.anim.spin - e.anim.spin_o) * f64::from(f.pt)) as f32;
         let m = t * Mat4::from_translation(Vec3::new(0.5, 0.4, 0.5)) * Mat4::from_rotation_y(deg(spin));
-        self.push_block_item(f, s, 1, m, light)
+        // Laid out like a dropped stack, held by nobody.
+        let Some(models) = f.items else { return false };
+        self.push_item_cluster(models, s, None, m, None, Mat4::IDENTITY, light)
     }
 
     /// Brushable block (§ 4.8): item that comes out of the struck side depending on progress,
