@@ -604,8 +604,9 @@ impl Server {
         match e.kind {
             EntKind::Falling(_) => {
                 let sand = self.default_state("minecraft:sand");
+                // Air is kept as read: such an entity is gone at its first tick.
                 let state = n.get("BlockState").and_then(|b| self.states.state_of(&self.data, b));
-                let s = state.filter(|&s| !self.view().is_air(s)).unwrap_or(sand);
+                let s = state.unwrap_or(sand);
                 e.kind = EntKind::Falling(s);
                 e.time = int(n, "Time").unwrap_or(0) as i32;
                 // Falling-block flags: the anvil hurts by default, but at 0 per block without

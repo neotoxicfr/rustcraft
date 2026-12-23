@@ -604,6 +604,8 @@ impl Server {
         let super::loose_ents::Loose::Sim(e) = l else { return None };
         let crate::blocks::entities::EntKind::Falling(s) = e.kind else { return None };
         let block = self.data.block_of(s).map_or("minecraft:air", |b| b.name.as_str());
+        // A torch, sign, head or banner on a wall has the name of the standing one; not a coral fan.
+        let block = if block.ends_with("_wall_fan") { block.to_owned() } else { block.replace("wall_", "") };
         let block = Component::translate(format!("block.{}", block.replace(':', ".")), Vec::new());
         Some(Component::translate("entity.minecraft.falling_block_type", vec![rc_text::Arg::Component(block)]))
     }

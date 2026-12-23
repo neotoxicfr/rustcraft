@@ -361,11 +361,14 @@ impl Server {
             return false;
         }
         self.load_portal_cooldown(id, n);
+        // Only the bobber of the families below burns: it goes on showing its fire.
+        let bobber = self.proj.hooks.iter().flatten().find(|h| h.p.id == id);
+        let fire = bobber.map_or(0, |h| h.p.fire);
         let Some(e) = self.loose_mut(id) else { return false };
         let kept = Kept::read(n);
         let mut values = kept.data_changes(e.kept);
-        if kept.shared_flags(0) != e.kept.shared_flags(0) {
-            values.insert(0, (0, Meta::Byte(kept.shared_flags(0))));
+        if kept.shared_flags(fire) != e.kept.shared_flags(fire) {
+            values.insert(0, (0, Meta::Byte(kept.shared_flags(fire))));
         }
         *e.kept = kept;
         let pos = nbtio::entity_pos(n);
