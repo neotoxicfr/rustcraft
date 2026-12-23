@@ -7,7 +7,6 @@
 use hashbrown::HashSet;
 use std::sync::{Mutex, OnceLock};
 
-use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 use serde_json::Value;
@@ -1196,7 +1195,7 @@ impl Server {
             .collect()
     }
 
-    /// Change of the body item: goals, archetypes, send.
+    /// Change of the body item: goals, archetypes.
     pub(crate) fn sulfur_equipment_check(&mut self, m: &mut Mob) {
         let current = m.equipment[BODY].clone();
         if current == m.cube.last_body {
