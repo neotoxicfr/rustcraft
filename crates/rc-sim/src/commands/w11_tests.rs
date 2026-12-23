@@ -384,10 +384,11 @@ fn particle_options_like_the_game() {
     assert!(run(&mut s, "particle block{block_state:\"minecraft:stone\"} ~ ~ ~ 0 0 0 0 1").0);
     let stone = s.states.state_of(&s.data, &rc_proto::nbt::Nbt::String("minecraft:stone".into())).unwrap();
     assert_eq!(part(&session).unwrap().particle.state, stone as i32);
-    assert!(
-        run(&mut s, "particle block{block_state:{Name:\"minecraft:oak_log\",Properties:{axis:\"x\"}}} ~ ~ ~ 0 0 0 0 1")
-            .0
-    );
+    assert!(run(&mut s, "particle block{block_state:stone} ~ ~ ~ 0 0 0 0 1").0);
+    assert_eq!(part(&session).unwrap().particle.state, stone as i32);
+    // The older keys of a state are not read.
+    assert!(!run(&mut s, "particle block{block_state:{Name:oak_log,Properties:{axis:x}}} ~ ~ ~ 0 0 0 0 1").0);
+    assert!(run(&mut s, "particle block{block_state:{id:oak_log,properties:{axis:x}}} ~ ~ ~ 0 0 0 0 1").0);
     // The state sent is the log lying along x, not the block's default one.
     let log = s.default_state("minecraft:oak_log");
     let log_x = s.view().set_named(log, "axis", "x");

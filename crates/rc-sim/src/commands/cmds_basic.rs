@@ -1846,7 +1846,7 @@ fn vibration_destination(v: &Nbt) -> Result<[i32; 3], String> {
 }
 
 /// Particle options decoded like the game's codecs: integer color or floats 0–1
-/// (`floor(x × 255)`), block state (compound `Name`/`Properties` or identifier), item
+/// (`floor(x × 255)`), block state (compound `id`/`properties` or identifier), item
 /// (identifier or compound `id`), bounded scale, power, delay, trail target and duration,
 /// vibration destination, geyser water and impulse. Shared by execution (`particle_options`) and
 /// parsing (`check_particle`): the game refuses at parse time.
@@ -1935,10 +1935,10 @@ pub fn check_particle(d: &rc_commands::Data, text: &str) -> Result<(), String> {
             let v = crate::nbtio::unwrap_hetero(v);
             let id = match v {
                 Nbt::String(s) => s.as_str(),
-                Nbt::Compound(_) => v.get("id").or_else(|| v.get("Name")).and_then(Nbt::as_str)?,
+                Nbt::Compound(_) => v.get("id").and_then(Nbt::as_str)?,
                 _ => return None,
             };
-            d.blocks.contains_key(id).then_some(0)
+            d.blocks.contains_key(args::id(id).as_str()).then_some(0)
         },
         &|id| {
             d.registry("minecraft:item")
