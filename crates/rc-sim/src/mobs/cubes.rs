@@ -831,6 +831,7 @@ impl Server {
             // The common conversion (the "on fire" flag of a burning slime included), the age in
             // the cube's own fields.
             Self::copy_conversion_common(m, &mut c, false);
+            self.copy_portal_cooldown(m.id, c.id);
             if m.kind == Kind::SulfurCube {
                 c.cube_set_age(m.age);
                 c.cube.forced_age = m.cube.forced_age;

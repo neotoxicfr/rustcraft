@@ -893,6 +893,15 @@ impl Server {
         }
     }
 
+    /// The portal return delay of mob `from` handed to `to`, its new form (conversion) or a cube
+    /// born of its death.
+    pub(crate) fn copy_portal_cooldown(&mut self, from: i32, to: i32) {
+        let cooldown = self.portal_cooldown(from);
+        if cooldown > 0 {
+            self.dims.ents.insert(to, EntPortal { cooldown, proc: None });
+        }
+    }
+
     /// "Portals" fields written in the player file.
     pub(crate) fn dims_player_nbt(&self, root: &mut Nbt) {
         nbtio::set(root, "PortalCooldown", Nbt::Int(self.dims.player.cooldown));

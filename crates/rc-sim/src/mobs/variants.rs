@@ -645,6 +645,7 @@ impl Server {
         // stays occupied, and a hit, its death or the end of the bed wakes it (`npc_wake`).
         n.set(14, rc_proto_v777::entity::Meta::BlockPos(self.npc_sleeping(from)));
         Self::copy_conversion_common(from, &mut n, keep_pickup);
+        self.copy_portal_cooldown(from.id, n.id);
         let team = self.team_name_of(from.uuid);
         self.conversion_join_team(team.as_deref(), from, &n);
         if n.kind.ageable() && from.kind.ageable() {
@@ -671,8 +672,8 @@ impl Server {
     /// What every conversion hands to the new mob, a single one or each cube of a split (the age
     /// aside, which the callers copy into their own fields): effects, baby, pickup, hand, AI,
     /// persistence, name, "on fire" flag, permanent and temporary invulnerability, silence,
-    /// gravity and the saved absorption, portal delay, tags and custom data. Not the delay after a
-    /// hit: the new mob starts with none, so the next hit lands in full.
+    /// gravity and the saved absorption, tags and custom data. Not the delay after a hit: the new
+    /// mob starts with none, so the next hit lands in full.
     pub(crate) fn copy_conversion_common(from: &Mob, n: &mut Mob, keep_pickup: bool) {
         // The flag of a burning mob, not its fire: the new mob shows flames until its first tick
         // (quirk of the game, reproduced).
@@ -691,15 +692,15 @@ impl Server {
         n.no_ai = from.no_ai;
         n.persistent |= from.persistent;
         n.custom_name = from.custom_name.clone();
-        // Flags, invulnerability; absorption, portal delay, tags and custom
-        // data (kept in the compound read).
+        // Flags, invulnerability; absorption, tags and custom data (kept in the compound read).
+        // The portal delay runs apart from the mobs: the callers copy it (`copy_portal_cooldown`).
         n.x.name_visible = from.x.name_visible;
         n.x.silent = from.x.silent;
         n.surf.no_gravity = from.surf.no_gravity;
         n.invulnerable = from.invulnerable;
         n.temporary_invulnerability_ticks = from.temporary_invulnerability_ticks;
         if let Some(src) = &from.nbt {
-            for key in ["AbsorptionAmount", "PortalCooldown", "Tags", "data"] {
+            for key in ["AbsorptionAmount", "Tags", "data"] {
                 if let Some(v) = src.get(key) {
                     let dst = n.nbt.get_or_insert_with(|| Nbt::Compound(Vec::new()));
                     nbtio::set(dst, key, v.clone());
