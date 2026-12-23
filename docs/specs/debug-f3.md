@@ -815,6 +815,12 @@ each at its first appearance in "opaque faces, opaque lines, opaque texts, faces
 translucent lines, texts". Lines shrunk towards the camera by (1 − 1/256)(1 − 1/4096), faces
 by (1 − 1/4096).
 
+A line is cut 0.05 block in front of the eye, then widened like the outline of the targeted block
+(`targeting.md` § 4), but its direction is given to the shader as the whole way from one end to the other,
+limited to ±1 on each axis, in 127ths cut towards zero: a slanted line longer than a block on an axis is not
+widened square to its way, and its two ends are not cut along the same direction. A line shorter than 1/127
+block on each axis does not show.
+
 Arrow: segment plus four strokes from the tip towards points moved back by
 `l = clamp(0.1 × length, 0.1, 1)` and spread by `l`, frame rotated from +X towards the direction.
 

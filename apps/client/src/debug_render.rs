@@ -34,6 +34,7 @@ pub struct Segment {
     pub b: [f32; 3],
     /// RGBA colour (bytes, gamma space).
     pub color: [u8; 4],
+    /// In pixels. Below zero, the width of a line that the game gives with a true direction (`segment_vertex`).
     pub width: f32,
 }
 
@@ -69,6 +70,9 @@ const TRANSLUCENT: usize = 1;
 const FRONT_OPAQUE: usize = 2;
 const FRONT_TRANSLUCENT: usize = 3;
 const CROSSHAIR: usize = 4;
+
+/// Nothing is drawn nearer to the eye (also in tech_cells.wgsl).
+const NEAR: f32 = 0.05;
 
 /// Floating text: default scale (block per font pixel = scale / 16).
 const TEXT_SCALE: f32 = 0.32;
@@ -505,11 +509,10 @@ impl DebugLines {
     /// Segment from `a` to `b` (frame relative to the camera's integer origin), filed according to its
     /// opacity.
     pub fn line(&mut self, layer: Layer, a: [f32; 3], b: [f32; 3], color: u32, width: f32) {
-        // Clipping at the plane in front of the camera (0.1 block): an end behind the eye would corrupt the
-        // projection of the quad.
+        // Clipping at the near plane: an end behind the eye would corrupt the projection of the quad.
         let (mut a, mut b) = (a, b);
         if let Some((eye, f)) = self.clip {
-            let d = |p: [f32; 3]| (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] - 0.1;
+            let d = |p: [f32; 3]| (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] - NEAR;
             let (da, db) = (d(a), d(b));
             if da < 0.0 && db < 0.0 {
                 return;
@@ -545,7 +548,7 @@ impl DebugLines {
     /// Point: square of `size` pixels on screen.
     pub fn point(&mut self, layer: Layer, p: [f32; 3], color: u32, size: f32) {
         if let Some((eye, f)) = self.clip
-            && (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] < 0.05
+            && (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] < NEAR
         {
             return;
         }
@@ -829,8 +832,12 @@ impl DebugLines {
         let colours = [0xFFFF_0000, 0xFF00_FF00, 0xFF7F_7FFF];
         let lines = [([0xFF00_0000; 3], 4.0), (colours, 2.0)];
         for (colours, width) in lines {
-            let axis =
-                |(axis, color)| Segment { a: centre.to_array(), b: end(axis).to_array(), color: rgba(color), width };
+            let axis = |(axis, color)| Segment {
+                a: centre.to_array(),
+                b: end(axis).to_array(),
+                color: rgba(color),
+                width: -width,
+            };
             self.lists[CROSSHAIR].extend(colours.into_iter().enumerate().map(axis));
         }
     }
