@@ -990,14 +990,19 @@ impl Server {
 
     pub(crate) fn lan_leave(&mut self, i: usize) {
         let Some(name) = self.lan.as_ref().and_then(|l| l.guests.get(i)).map(|g| g.name.clone()) else { return };
+        // Told first, before anything of the player goes away.
+        let shown = self.as_guest(i, |sv| sv.player_display_name());
+        let mut left = rc_text::Component::translate("multiplayer.player.left", vec![rc_text::Arg::Component(shown)]);
+        left.style.color = Some(0xFFFF55);
+        let _ = self.send(Event::Chat { component: Box::new(left), tag: ChatTag::System });
         // Forced wake-up of the sleeper (bed freed, list refreshed after the removal), save of the
         // player, then removal for the others.
         let left = self.as_guest(i, |sv| {
             sv.stop_sleep_in_bed(true, false);
             let written = sv.write_leaving_guest();
-            (sv.uuid, sv.player_id, sv.player_display_name(), sv.pos, sv.dim.name.clone(), written)
+            (sv.uuid, sv.player_id, sv.pos, sv.dim.name.clone(), written)
         });
-        let (uuid, id, shown, pos, world, written) = left;
+        let (uuid, id, pos, world, written) = left;
         // A test run started by them keeps laying its grid around where they were.
         self.tests_player_left(uuid, pos);
         let Some(l) = &mut self.lan else { return };
@@ -1016,9 +1021,6 @@ impl Server {
         // Its entity leaves the world it stood in: the players standing there are told.
         let _ = self.in_world(&world, |s| s.send(Event::Entity(EntityEvent::Remove(vec![id]))));
         let _ = self.send(Event::PlayersRemoved(vec![uuid]));
-        let mut left = rc_text::Component::translate("multiplayer.player.left", vec![rc_text::Arg::Component(shown)]);
-        left.style.color = Some(0xFFFF55);
-        let _ = self.send(Event::Chat { component: Box::new(left), tag: ChatTag::System });
         // One player less in the world it stood in: that world's sleepers list refreshed.
         self.in_world(&world, Server::update_sleeping_list);
         eprintln!("lan: {name} left the game");
@@ -1348,7 +1350,7 @@ impl Server {
     }
 
     /// Event to everyone except guest `skip` (host included).
-    fn send_others(&self, skip: usize, e: Event) {
+    pub(crate) fn send_others(&self, skip: usize, e: Event) {
         let Some(l) = &self.lan else { return };
         let mut out = Vec::new();
         self.encode_event(&mut encode::EncState::default(), &e, &mut out);

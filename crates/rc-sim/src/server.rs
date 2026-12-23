@@ -790,6 +790,24 @@ impl Server {
         }
     }
 
+    /// The current player's arrival as the chat tells it: game display name (team, entity hover,
+    /// insertion, "/tell" click). The name cache of the game folder records the player; another
+    /// name it held there is recalled ("formerly known as").
+    pub(crate) fn arrival_message(&mut self) -> rc_text::Component {
+        let mut joined = match self.user_cache_join() {
+            None => rc_text::Component::translate(
+                "multiplayer.player.joined",
+                vec![rc_text::Arg::Component(self.player_display_name())],
+            ),
+            Some(old) => rc_text::Component::translate(
+                "multiplayer.player.joined.renamed",
+                vec![rc_text::Arg::Component(self.player_display_name()), rc_text::Arg::Text(old)],
+            ),
+        };
+        joined.style.color = Some(0xFFFF55);
+        joined
+    }
+
     /// Entering the game (§ 2.1 to 2.4): registries, tags, `login` and world information.
     pub(crate) fn join(&mut self) {
         // The host saved asleep (a guest: `lan_join`). Its client is not in the game yet: it hears
@@ -828,7 +846,9 @@ impl Server {
                 portal_cooldown: self.dims.player.cooldown, // S6
                 sea_level: self.spawn_info_sea_level(),
             },
-            online_mode: false,
+            // The host's server checks its players' accounts (a guest's was, or not in the tests).
+            online_mode: self.installed_seat().is_none()
+                || crate::lan::auth::VERIFY.load(std::sync::atomic::Ordering::Relaxed),
             enforces_secure_chat: false,
         };
         let _ = self.send(Event::Joined {
@@ -845,21 +865,12 @@ impl Server {
         let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: crate::lan::op_event(self.cmd.op) }));
         self.send_commands(); // S5: command tree of the player's level
         self.send_scoreboard(); // S5: displayed teams and objectives
-        // Game display name: team, entity hover, insertion, "/tell" click. The name cache of the
-        // game folder records the player; another name it held there is recalled ("formerly
-        // known as").
-        let mut joined = match self.user_cache_join() {
-            None => rc_text::Component::translate(
-                "multiplayer.player.joined",
-                vec![rc_text::Arg::Component(self.player_display_name())],
-            ),
-            Some(old) => rc_text::Component::translate(
-                "multiplayer.player.joined.renamed",
-                vec![rc_text::Arg::Component(self.player_display_name()), rc_text::Arg::Text(old)],
-            ),
-        };
-        joined.style.color = Some(0xFFFF55);
-        let _ = self.send(Event::Chat { component: Box::new(joined), tag: ChatTag::System });
+        // The players already there read who arrives; the newcomer, not among them yet, does not:
+        // nobody reads the host's arrival.
+        let joined = self.arrival_message();
+        if let Some(seat) = self.installed_seat() {
+            self.send_others(seat, Event::Chat { component: Box::new(joined), tag: ChatTag::System });
+        }
         self.teleport_to(self.pos);
         use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
         let _ = self.send(Event::PlayerInfo(InfoUpdate {

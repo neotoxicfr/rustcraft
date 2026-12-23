@@ -623,3 +623,70 @@ fn impossible_movements_end_the_connection() {
     let key = b"multiplayer.disconnect.invalid_vehicle_movement";
     assert!(guest_packets(&g[0]).iter().any(|p| p.windows(key.len()).any(|w| w == key)));
 }
+
+// ---- arrival and departure ------------------------------------------------------------------
+
+/// Index of the first event `test` accepts.
+fn first(events: &[Event], test: impl Fn(&Event) -> bool) -> Option<usize> {
+    events.iter().position(test)
+}
+
+fn says(e: &Event, key: &str) -> bool {
+    matches!(e, Event::Chat { component, .. }
+        if matches!(&component.content, rc_text::Content::Translate { key: k, .. } if k == key))
+}
+
+/// The server of a world checks its players' accounts: the player list shows their heads.
+#[test]
+fn login_announces_an_online_server() {
+    let mut t = open("m10-online");
+    drain(&t);
+    t.s.join();
+    let online = drain(&t).iter().find_map(|e| if let Event::Joined { login, .. } = e { Some(login.online_mode) } else { None });
+    assert_eq!(online, Some(true));
+}
+
+/// Another version is "incompatible", "outdated" only before 1.16.5.
+#[test]
+fn a_client_of_another_version_reads_why() {
+    let read = [753, 754, 776, 778].map(crate::lan::conn::wrong_version);
+    let incompatible = "multiplayer.disconnect.incompatible";
+    assert_eq!(read, ["multiplayer.disconnect.outdated_client", incompatible, incompatible, incompatible]);
+}
+
+/// Nobody is there to read the host's arrival, and a guest does not read its own: those already in
+/// the game do.
+#[test]
+fn only_those_already_there_read_an_arrival() {
+    const JOINED: &str = "multiplayer.player.joined";
+    let mut t = open("m10-arrival-lines");
+    drain(&t);
+    t.s.join();
+    assert_eq!(first(&drain(&t), |e| says(e, JOINED)), None, "opening a world");
+    publish(&mut t, false);
+    let chat = ids(&t).system_chat;
+    let read_by = |g: &G| {
+        let told = |p: &Vec<u8>| id_of(p) == chat && p.windows(JOINED.len()).any(|w| w == JOINED.as_bytes());
+        guest_packets(g).iter().filter(|p| told(p)).count()
+    };
+    let a = join(&mut t, "Guest0", 2);
+    assert!(first(&drain(&t), |e| says(e, JOINED)).is_some(), "the host reads it");
+    assert_eq!(read_by(&a), 0, "not the newcomer");
+    let b = join(&mut t, "Guest1", 2);
+    assert_eq!((read_by(&a), read_by(&b)), (1, 0));
+}
+
+/// A departure is told before the player goes away from the world and from the list.
+#[test]
+fn a_departure_is_told_first() {
+    let (mut t, g) = with_guests("m10-departure", &[NEAR]);
+    let id = t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().player_id;
+    drop(g);
+    drain(&t);
+    t.s.lan_leave(0);
+    let events = drain(&t);
+    let told = first(&events, |e| says(e, "multiplayer.player.left")).expect("told");
+    let gone = first(&events, |e| matches!(e, Event::Entity(EntityEvent::Remove(ids)) if ids.contains(&id))).expect("removed");
+    let unlisted = first(&events, |e| matches!(e, Event::PlayersRemoved(_))).expect("unlisted");
+    assert!(told < gone && gone < unlisted, "{told} {gone} {unlisted}");
+}
