@@ -20,8 +20,25 @@ pub(crate) enum Layer {
     Solid,
     /// After it.
     Translucent,
+    /// After what [`Layer::Translucent`] draws and our own translucent items: what only hides the water.
+    Last,
     /// Over the world, whatever hides it.
     Front,
+    /// Hand of the player.
+    Hand(Phase),
+    /// Item that stands before the eyes: the totem.
+    Eyes(Phase),
+    /// Models in the screens.
+    Screen(Phase),
+    /// Shapes that the outlines of the glowing entities go around, on an image of their own.
+    Silhouettes,
+}
+
+/// Part of a place that has its own depth. Our own solid draws go between the two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Phase {
+    Solid,
+    Translucent,
 }
 
 /// Vertices of a draw. A program may count on their numbers to tell the corners apart: they are those of the game.
@@ -35,6 +52,8 @@ pub(crate) enum Vertices<'a> {
     Interface(&'a [Vertex]),
     /// In the buffer that the things of a batch share: see [`Draws::new_batch`].
     World(&'a [Vertex]),
+    /// The same, whose faces are drawn in this order: the numbers of the vertices stay what they are.
+    Sorted(&'a [Vertex], &'a [u32]),
     /// This many, without data: the program makes them from their numbers.
     Numbered(u32),
 }
@@ -75,6 +94,8 @@ pub(crate) struct Draws {
     batch: usize,
     /// By rank in [`Order::INDEXED`]: vertices to serve, then those served and their buffer.
     indices: [(u32, Option<(u32, wgpu::Buffer)>); 3],
+    /// Indices of [`Vertices::Sorted`].
+    sorted: Stream,
     samplers: HashMap<Sampling, wgpu::Sampler>,
     lists: BTreeMap<(Family, Layer), Vec<Draw>>,
     /// Bindings that the draws of the frame ask for, and the rank of each.
@@ -117,6 +138,8 @@ struct Draw {
     vertices: Option<(usize, u64)>,
     first: u32,
     count: u32,
+    /// Place of its own indices.
+    sorted: Option<u32>,
 }
 
 impl Draws {
@@ -142,6 +165,7 @@ impl Draws {
             ],
             batch: 0,
             indices: Default::default(),
+            sorted: Stream::new("shaders of packs: sorted faces", wgpu::BufferUsages::INDEX),
             samplers: HashMap::new(),
             lists: BTreeMap::new(),
             asked: Vec::new(),
@@ -155,7 +179,8 @@ impl Draws {
     pub fn begin(&mut self, values: &FrameValues) {
         self.size = values.size;
         self.lists.values_mut().for_each(Vec::clear);
-        self.vertices.iter_mut().chain([&mut self.uniforms]).for_each(|stream| stream.bytes.clear());
+        let streams = self.vertices.iter_mut().chain([&mut self.uniforms, &mut self.sorted]);
+        streams.for_each(|stream| stream.bytes.clear());
         self.batch = 0;
         self.current.clear();
         self.set(Block::Globals(values));
@@ -200,6 +225,7 @@ impl Draws {
         });
         let count = match vertices {
             Vertices::Own(v) | Vertices::From(_, v) | Vertices::Interface(v) | Vertices::World(v) => v.len() as u32,
+            Vertices::Sorted(v, _) => v.len() as u32,
             Vertices::Numbered(count) => count,
         };
         if pipeline.order.count(count) == 0 || matches!(scissor, Some([_, _, 0, _] | [_, _, _, 0])) {
@@ -219,7 +245,7 @@ impl Draws {
             Vertices::Own(data) => (0, 0, Some(0), data),
             Vertices::From(first, data) => (0, 0, Some(first), data),
             Vertices::Interface(data) => (1, 0, None, data),
-            Vertices::World(data) => (WORLD, self.batch, None, data),
+            Vertices::World(data) | Vertices::Sorted(data, _) => (WORLD, self.batch, None, data),
             Vertices::Numbered(_) => (0, 0, None, [].as_slice()),
         };
         let layout = &pipeline.vertices;
@@ -238,10 +264,16 @@ impl Draws {
             data.iter().for_each(|vertex| layout.write(bytes, vertex));
             place = Some((stream, (start - before) as u64));
         }
-        if let Some(rank) = Order::INDEXED.iter().position(|order| *order == pipeline.order) {
+        let mut sorted = None;
+        if let Vertices::Sorted(_, faces) = vertices {
+            debug_assert_eq!((pipeline.order, faces.len() as u32 * 4), (Order::Quads, count), "{family:?}");
+            sorted = Some((self.sorted.bytes.len() / size_of::<u32>()) as u32);
+            let corners = faces.iter().flat_map(|face| [0, 1, 2, 2, 3, 0].map(|corner| face * 4 + corner));
+            self.sorted.bytes.extend(corners.flat_map(u32::to_le_bytes));
+        } else if let Some(rank) = Order::INDEXED.iter().position(|order| *order == pipeline.order) {
             self.indices[rank].0 = self.indices[rank].0.max(count);
         }
-        let draw = Draw { pipeline: pipeline.clone(), group, offsets, scissor, vertices: place, first, count };
+        let draw = Draw { pipeline: pipeline.clone(), group, offsets, scissor, vertices: place, first, count, sorted };
         self.lists.entry((family, layer)).or_default().push(draw);
     }
 
@@ -266,7 +298,7 @@ impl Draws {
 
     /// Sends what was recorded: after the last [`Draws::push`], before the first [`Draws::replay`].
     pub fn upload(&mut self, queue: &wgpu::Queue, up: &mut Uploader) {
-        for Stream { bytes, buffer } in &mut self.vertices {
+        for Stream { bytes, buffer } in self.vertices.iter_mut().chain([&mut self.sorted]) {
             buffer.write(up, queue, bytes);
         }
         for ((wanted, made), order) in self.indices.iter_mut().zip(Order::INDEXED) {
@@ -338,6 +370,11 @@ impl Draws {
                 pass.set_vertex_buffer(0, buffer.slice(start..));
             }
             let (order, count) = (draw.pipeline.order, draw.count);
+            if let (Some(start), Some(buffer)) = (draw.sorted, self.sorted.buffer.buffer()) {
+                pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(start..start + order.count(count), draw.first as i32, 0..1);
+                continue;
+            }
             let indices = Order::INDEXED.iter().position(|indexed| *indexed == order);
             match indices.and_then(|rank| self.indices[rank].1.as_ref()) {
                 Some((_, buffer)) => {

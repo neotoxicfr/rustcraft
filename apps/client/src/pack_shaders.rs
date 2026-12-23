@@ -6,15 +6,13 @@
 pub(crate) mod copies;
 pub(crate) mod post_chain;
 
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
 pub(crate) mod atlas;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "not every family of shaders of packs is drawn yet"))]
 pub(crate) mod draws;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+pub(crate) mod entities;
 pub(crate) mod pipelines;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "not every family of shaders of packs is drawn yet"))]
 pub(crate) mod uniforms;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
 pub(crate) mod vertices;
 
 use std::collections::BTreeSet;
@@ -52,7 +50,7 @@ impl std::fmt::Display for PackShaderSources {
         let Replaced { programs, chains, by_pack, .. } = &self.replaced;
         let packs: Vec<_> = by_pack.iter().map(|p| p.path.file_name().unwrap_or_default().to_string_lossy()).collect();
         write!(f, "shaders of packs: {} programs and {} screen effects", programs.len(), chains.len())?;
-        write!(f, " replaced by {}, only the effects and the full-screen copies are drawn yet", packs.join(", "))?;
+        write!(f, " replaced by {}, only the effects, the full-screen copies and the entities are drawn yet", packs.join(", "))?;
         f.write_str(if self.unjudged.is_none() { "" } else { " (not judged)" })
     }
 }

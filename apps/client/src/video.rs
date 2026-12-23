@@ -699,6 +699,9 @@ impl crate::App {
         }
         let aniso = if o.i("textureFiltering") == 2 { 1u16 << o.i("maxAnisotropyBit").clamp(1, 3) } else { 1 };
         r.set_atlas_sampler(self.video.mips.unwrap_or(4), aniso);
+        if self.menus.top_id() != Some(crate::menus::Id::Video) {
+            r.follow_atlas_options(&self.assets, o);
+        }
     }
 
     /// Exclusive fullscreen: immediate toggle like the game; new mode applied on closing

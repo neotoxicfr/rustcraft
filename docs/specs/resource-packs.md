@@ -248,7 +248,7 @@ depend on the video settings: a fault that only improved transparency would show
 Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
-effects and the full-screen copies are drawn with them yet.
+effects, the full-screen copies and the entities (§ 6.3) are drawn with them yet.
 
 **Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
 loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
@@ -258,8 +258,9 @@ options, end screen, terrain loading), nor during a connection or the preparatio
 loading screen. The most serious case, of the highest pack:
 
 1. compiler of the game not found: repeated at every load, since the player can repair it;
-2. some of the shaders are not drawn with: for now every program of `shaders/core/` but `blit_screen`, `blit_depth` and
-   `integrate_depth`, and what is told apart below;
+2. some of the shaders are not drawn with: for now every program of `shaders/core/` but `blit_screen`, `blit_depth`,
+   `integrate_depth`, `entity`, `glint`, `rendertype_entity_shadow`, `rendertype_outline` and `rendertype_water_mask`, and
+   what is told apart below;
 3. the terrain is drawn the way of the pack: fewer frames, more memory;
 4. another costly family is (interface, text, entities, items...).
 
@@ -404,7 +405,7 @@ of the twelve atlases, under every setting, are those of our tests, along with 3
 Our shaders read data of their own, packed; those of a pack expect the vertices, the blocks and the images of the game. A
 pack that replaces a program sends its **family** to a second way of drawing (`pack_shaders/pipelines.rs`, `draws.rs`):
 all the pipelines of the family, touched by the pack or not, so that they keep one order. Without such a pack
-nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none yet.
+nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the entities.
 
 - **Failure**: a pipeline that cannot be translated, that the card refuses, or that reads under a name another kind of image
   than the one the game gives (the game draws something undefined) takes its two programs from the game, and so do all the
@@ -437,6 +438,21 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none
   reads zeros here. Without fog, the colour is 0 0 0 0 and the six distances are the largest number.
 - **Images**: without smaller levels, the level read stops at 0.25, which still tells an image seen smaller than it is from one
   seen larger.
+- **Entities** (`entities.rs`, `entity_render/handover.rs`): bodies, armours, special models (heads, banners, shields,
+  tridents, chests in the hand), frames and paintings, shadows, beams, eyes, swirls, the inside of the boats, silhouettes of
+  what glows; in the world, the hand and the screens. The rest of what the entities show is drawn our way among them:
+  items, blocks, maps, lightning, and the icons of the item sheet.
+  - The programs read `Sampler0` (the image of the piece, at its own size: 64 by 64 for a zombie), `Sampler1` (16 by 16: red with
+    an alpha of 178 for the 8 first rows, then white, less and less covering along the row), `Sampler2` (light levels), and
+    `GlintSampler` or `DissolveMaskSampler` when they have one. Chests, shulker boxes, banners, shields, pots, paintings, bells,
+    conduits and fires are in the atlases of the game, and the coloured trims in images of 512 by 512: `UV0` is a place in these.
+    So the glint, which is read with the same `UV0`, is larger on a shield than on a trident, on a trim than on its armour.
+  - Order: what does not blend; the patterns, the cracks of an armour and the separate glints on them; what blends, the
+    shadows first, from the farthest entity to the nearest, the faces of a piece too; the translucent items and blocks;
+    the water masks.
+  - What lies on something else is nearer to the eye by 1/4096 of its distance (armours, heads, the shulker, shadows; not
+    the box of the shulker), what hangs on a wall as much further, by the matrix `ModelViewMat`. In a screen the game moves
+    them by 1/512 in depth instead; ours stay where they are, which is not seen.
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
 
