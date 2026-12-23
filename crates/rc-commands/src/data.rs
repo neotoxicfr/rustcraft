@@ -212,6 +212,9 @@ pub struct Data {
     /// Text of a command error (key, parameters), for the messages that quote one (a selector
     /// inside a text component). `None`: the key itself.
     pub error_text: Option<fn(&str, &[String]) -> String>,
+    /// The values read come from a JSON file, its booleans kept as bytes: there a number is not a
+    /// boolean, nor the reverse.
+    pub json: bool,
     /// Objective criteria (about 10 000, one per statistic), listed at the first suggestion that
     /// needs them and kept until a registry changes: they name the entries of several registries,
     /// which the client receives from each server it joins (so never a list shared by the process).

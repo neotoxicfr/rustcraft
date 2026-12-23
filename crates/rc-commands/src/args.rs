@@ -78,7 +78,7 @@ fn slot_names() -> Cow<'static, [(String, usize)]> {
 }
 
 /// Number of slots `name` names, `None` for an unknown name.
-pub(crate) fn slot_count(name: &str) -> Option<usize> {
+pub fn slot_count(name: &str) -> Option<usize> {
     if fast_suggestions() {
         SLOT_COUNTS.get(name).copied()
     } else {
@@ -584,6 +584,12 @@ fn message(r: &mut Reader<'_>, selectors: bool, data: &Data) -> Result<(), CmdEr
         }
     }
     Ok(())
+}
+
+/// Is `text` an NBT path? Like in the game, only its start up to a space is read.
+pub fn is_nbt_path(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    nbt_path(&mut Reader::new(&chars, 0)).is_ok()
 }
 
 pub(crate) fn nbt_path(r: &mut Reader<'_>) -> Result<(), CmdError> {
@@ -1569,7 +1575,7 @@ fn suggest_coords(b: &mut Builder<'_>, n: usize, int: bool, data: &Data) {
     } else if int && let Some(p) = data.target_block {
         [p[0].to_string(), p[1].to_string(), p[2].to_string()]
     } else if !int && let Some(p) = data.target_point {
-        [format!("{:.2}", p[0]), format!("{:.2}", p[1]), format!("{:.2}", p[2])]
+        p.map(|v| crate::javafmt::fixed(v, 2))
     } else {
         ["~".into(), "~".into(), "~".into()]
     };

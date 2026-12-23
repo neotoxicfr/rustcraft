@@ -80,6 +80,7 @@ pub mod datapack;
 pub mod packs;
 mod world_presets; // world types, flat presets and biomes offered by the creation screen, data packs included
 mod pack_types; // dimension types, biomes and timelines in force, data packs included
+mod pack_check;
 pub mod drops;
 mod block_loot;
 mod display; // G5-F05: display and interaction entities
@@ -416,6 +417,8 @@ mod tests_ecarts_m26; // improved minecarts: speed rule, dips, contacts, placeme
 mod tests_ecarts_m41; // what the narrator says of the messages
 #[cfg(test)]
 mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisions
+#[cfg(test)]
+mod tests_ecarts_m19; // `/data`, text data, selector rotations, `/spectate`, `/datapack`, refused reloads
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]

@@ -575,7 +575,7 @@ impl Server {
         };
         // World data packs chosen according to level.dat and stacked on the jar; the
         // computed selection is rewritten into level.dat, like the game.
-        let (builtin_packs, packs) = crate::packs::open(&mut jar, &world, level.root.get("Data"), opts.packs);
+        let (known_packs, packs) = crate::packs::open(&mut jar, &world, level.root.get("Data"), opts.packs);
         if let Some(d) = nbtio::get_mut(&mut level.root, "Data") {
             crate::packs::write_config(d, &packs);
         }
@@ -601,7 +601,7 @@ impl Server {
         let early_generator = (types_of_the_game && crate::generation::command_generators::early_generator_start())
             .then(|| crate::generation::start_before_registries(&data, &world, &wgs, &dim_name, height));
         let mut regs = crate::registries::load_jar(&jar, &data);
-        regs.known_packs = crate::packs::known_pack_ids(&builtin_packs, &packs.enabled);
+        regs.known_packs = crate::packs::known_pack_ids(&known_packs.available, &packs.enabled);
         if !packs.vanilla_only()
             && let Err(e) =
                 crate::pack_types::check_tags(&jar, &regs).and_then(|()| crate::world_presets::check(&jar, &data))
@@ -663,7 +663,7 @@ impl Server {
             level.allow_commands,
             packs.features.iter().any(|f| f == crate::packs::MINECART_IMPROVEMENTS_FLAG),
         )); // S5
-        cmd.builtin_packs = builtin_packs;
+        cmd.packs = known_packs;
         cmd.data.dimensions = wgs.dimension_names();
         cmd.pack_rules = opts.packs;
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world

@@ -198,6 +198,33 @@ pub fn folder_packs(dir: &Path, links: &SymlinkRules) -> Vec<Pack> {
     out
 }
 
+/// The data packs a running server knows. The world's folder is read at opening, by `/reload` and
+/// by `/datapack list` only: a pack added since is unknown to every other command.
+#[derive(Default)]
+pub struct Known {
+    pub(crate) builtin: Vec<Pack>,
+    /// Available packs, sorted by id.
+    pub(crate) available: Vec<Pack>,
+    /// Ids of the chosen packs among them, in order.
+    pub(crate) selected: Vec<String>,
+}
+
+impl Known {
+    pub(crate) fn new(builtin: Vec<Pack>, available: Vec<Pack>, selected: Vec<String>) -> Known {
+        Known { builtin, available, selected }
+    }
+
+    /// Reads the world's folder again; a chosen pack that left it is forgotten.
+    pub(crate) fn refresh(&mut self, world: &Path, links: &SymlinkRules) {
+        self.available = with_world(&self.builtin, world, links);
+        self.selected.retain(|id| self.available.iter().any(|p| p.id == *id));
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Option<&Pack> {
+        self.available.iter().find(|p| p.id == id)
+    }
+}
+
 struct Meta {
     description: Value,
     compat: Compat,
@@ -426,12 +453,16 @@ impl OpenRules {
     }
 }
 
-/// Full opening of a world: built-in packs, selection, stack placed on `jar`.
-pub(crate) fn open(jar: &mut Jar, world: &Path, data: Option<&Nbt>, rules: OpenRules) -> (Vec<Pack>, Selection) {
+/// Full opening of a world: known packs, selection, stack placed on `jar`.
+pub(crate) fn open(jar: &mut Jar, world: &Path, data: Option<&Nbt>, rules: OpenRules) -> (Known, Selection) {
     let builtin = builtin(jar);
-    let (avail, sel) = opening_choice(&builtin, world, data, rules);
+    let (mut avail, sel) = opening_choice(&builtin, world, data, rules);
     stack(jar, &avail, &sel);
-    (builtin, sel)
+    if rules.safe_mode {
+        // Not chosen, but known all the same.
+        avail = with_world(&builtin, world, rules.links());
+    }
+    (Known::new(builtin, avail, sel.enabled.clone()), sel)
 }
 
 /// The packs of a world being created, chosen by the packs enabled, disabled and the feature flags
@@ -882,9 +913,8 @@ fn entry_of(v: &Value) -> Option<Entry> {
         Some(t) => (true, t),
         None => (false, s),
     };
-    let (ns, path) = id.split_once(':').unwrap_or_default();
-    let path = if id.contains(':') { path } else { id };
-    (id_characters(ns, "_.-") && id_characters(path, "_.-/")).then(|| Entry { id: id_of(id), tag, required })
+    // An id that is not one refuses the whole file, like in the game.
+    Some(Entry { id: crate::pack_check::id(id)?, tag, required })
 }
 
 /// Entries of other registries a tag file cannot do without: the optional ones and the other tags
