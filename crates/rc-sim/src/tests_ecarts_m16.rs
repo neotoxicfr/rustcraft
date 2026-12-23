@@ -1772,7 +1772,7 @@ fn riders_sit_at_the_height_of_the_game() {
     let seats = [
         ("zombie_nautilus", "", "drowned", "IsBaby:0b", 1.1375 - 0.7, 0.0),
         ("spider", "", "skeleton", "", 0.765 - 0.7, 0.0),
-        ("cave_spider", "", display, "", 0.765, 0.0),
+        ("cave_spider", "", display, "", 0.5, 0.0),
         ("chicken", "", "zombie", "IsBaby:1b", 0.7 - 0.1875, -0.1),
         ("chicken", "Age:-24000", display, "", 0.375, 0.0),
         ("cow", "", display, "", 1.36875, 0.0),

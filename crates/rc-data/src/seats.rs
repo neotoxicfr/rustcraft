@@ -43,7 +43,7 @@ fn adult_point(kind: &str) -> Option<[f64; 3]> {
         "sheep" => up(1.2375),
         "skeleton_horse" | "zombie_horse" => up(1.31875),
         "sniffer" => up(2.09375),
-        "spider" | "cave_spider" => up(0.765),
+        "spider" => up(0.765),
         "turtle" => Some([0.0, 0.55625, -0.25]),
         "vex" => up(0.7375),
         "warden" => up(3.15),

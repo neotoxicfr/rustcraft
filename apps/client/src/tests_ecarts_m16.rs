@@ -60,6 +60,14 @@ fn babies_have_their_own_seat() {
     assert_seat(seat(&camel, [1.7, 2.375, 2.275, 2.375]), [0.0, 1.4 - 0.09375, 0.3], "camel");
 }
 
+/// Of the two spiders, the large one alone declares a seat: the cave spider carries on top of its box.
+/// Before: at the height of the large one.
+#[test]
+fn a_cave_spider_carries_on_top_of_its_box() {
+    assert_seat(seat(&entity("cave_spider", Vec::new()), [0.7, 0.5, 0.45, 0.5]), [0.0, 0.5, 0.0], "cave spider");
+    assert_seat(seat(&entity("spider", Vec::new()), [1.4, 0.9, 0.65, 0.9]), [0.0, 0.765, 0.0], "spider");
+}
+
 /// The scale attribute raises the seat of the types that declare none; the size of a phantom, the pose
 /// of a sniffer and of a goat move it too. Before: none of them did.
 #[test]
