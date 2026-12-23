@@ -8,6 +8,7 @@ use super::super::mob::{Ent, Mob};
 use super::super::mth::{atan2, rotate_towards, sin};
 use super::super::species::Kind;
 use super::goals::EGoal;
+use crate::blocks::rules::BlockReader;
 use crate::blocks::Dir;
 use crate::server::Server;
 
@@ -27,29 +28,11 @@ pub fn physical_peek(a: f32) -> f32 {
 }
 
 /// Box between two openings of a shulker of side `size`.
-#[allow(clippy::needless_range_loop)]
 pub fn progress_delta_box(size: f64, dir: i32, from: f32, to: f32, pos: [f64; 3]) -> rc_physics::Aabb {
-    let s = step(dir).map(|v| f64::from(v) * size);
-    let (max, min) = (f64::from(from.max(to)), f64::from(from.min(to)));
-    let half = size * 0.5;
-    let mut b = rc_physics::Aabb { min: [-half, 0.0, -half], max: [half, size, half] };
-    for k in 0..3 {
-        let e = s[k] * max;
-        if e < 0.0 {
-            b.min[k] += e;
-        } else {
-            b.max[k] += e;
-        }
-        let c = -s[k] * (1.0 + min);
-        if c < 0.0 {
-            b.min[k] -= c;
-        } else if c > 0.0 {
-            b.max[k] -= c;
-        }
-    }
+    let b = rc_physics::lid::zone(dir as u8, from, to, [0.0; 3]);
     rc_physics::Aabb {
-        min: std::array::from_fn(|k| b.min[k] + pos[k]),
-        max: std::array::from_fn(|k| b.max[k] + pos[k]),
+        min: std::array::from_fn(|k| b.min[k] * size + pos[k]),
+        max: std::array::from_fn(|k| b.max[k] * size + pos[k]),
     }
 }
 
@@ -146,6 +129,28 @@ pub fn look_control(m: &mut Mob) {
     }
 }
 
+/// A mob that passes through everything: the lids place it as is, or leave it alone. Not the vex:
+/// it only does during its own tick.
+fn without_physics(m: &Mob) -> bool {
+    m.kind == Kind::EnderDragon
+}
+
+/// Push of a body by a lid; without physics, a shulker box (`boxed`) places it as is.
+fn shove_body(
+    b: &mut rc_physics::body::Body,
+    d: [f64; 3],
+    boxed: bool,
+    w: &dyn rc_physics::World,
+    t: &rc_physics::Tables,
+    k: rc_physics::body::Heft,
+) {
+    if b.no_physics && boxed {
+        b.pos = std::array::from_fn(|i| b.pos[i] + d[i]);
+    } else {
+        b.shove(d, w, t, k);
+    }
+}
+
 impl Server {
     /// Full face of a state in a direction (collision shape).
     fn face_full(&self, s: u32, d: Dir) -> bool {
@@ -174,7 +179,8 @@ impl Server {
         if !self.chunks.get(&(support[0] >> 4, support[2] >> 4)).is_some_and(Option::is_some) {
             return false;
         }
-        if !self.face_full(self.get(support), Dir::from_index(opposite(face) as usize)) {
+        let toward = Dir::from_index(opposite(face) as usize);
+        if !(self.face_full(self.get(support), toward) && self.lid_keeps_face(support, toward)) {
             return false;
         }
         let c = [f64::from(target[0]) + 0.5, f64::from(target[1]), f64::from(target[2]) + 0.5];
@@ -232,40 +238,47 @@ impl Server {
         }
         let area = progress_delta_box(m.scale, dir, old, now, m.pos());
         let s = step(dir).map(|v| f64::from(v as f32 * push));
-        self.shulker_shove(m, &area, s);
+        self.shulker_shove(Some(m), &area, s);
     }
 
     /// Entities whose box touches `area`, moved by `d` with their collisions (an ordinary
-    /// movement, not a piston one): mobs except shulkers, the dragon (without physics) and those
-    /// riding the same root vehicle as the shulker, dying ones included; minecarts
-    /// (their own move: stuck slowdown, collisions, block effects) except the one the shulker
-    /// rides; projectiles and fishing bobbers, except those without physics; items, orbs, primed
-    /// TNT and falling blocks; decorations (what hangs falls with its item, armor stands and
-    /// mannequins move). The player is pushed by their own client, which opens the shulker too
-    /// (`entity_motion.rs`).
-    pub(crate) fn shulker_shove(&mut self, m: &Mob, area: &rc_physics::Aabb, d: [f64; 3]) {
+    /// movement, not a piston one), dying mobs included; what hangs on a block falls with its
+    /// item. The players too, whose clients open the lid by themselves (`entity_motion.rs`).
+    ///
+    /// By the shulker `m`: not the other shulkers, nor what has no physics (dragon, shulker
+    /// bullet, weightless stand…), nor what rides the same root vehicle as it. By a shulker box
+    /// (`None`): everything but what ignores pistons; a shulker teleports instead of moving, what
+    /// has no physics is placed as is.
+    pub(crate) fn shulker_shove(&mut self, m: Option<&Mob>, area: &rc_physics::Aabb, d: [f64; 3]) {
         use rc_physics::body::Heft;
         for i in 0..self.mobs.list.len() {
             let hit = self.mobs.list.get(i).is_some_and(|o| {
                 !o.removed
-                    && o.id != m.id
-                    && o.kind != Kind::Shulker
-                    && !crate::mobs::illagers::no_physics(o)
                     && o.touches(area)
-                    && !self.same_root(m, o)
+                    && m.is_none_or(|m| {
+                        o.id != m.id && o.kind != Kind::Shulker && !without_physics(o) && !self.same_root(m, o)
+                    })
             });
             if !hit {
                 continue;
             }
             let Some(mut o) = self.mobs.list.take(i) else { continue };
-            self.mob_move(&mut o, d);
+            if o.kind == Kind::Shulker {
+                self.shulker_teleport(&mut o);
+            } else if without_physics(&o) {
+                o.add_pos(d);
+            } else {
+                self.mob_move(&mut o, d);
+            }
             self.mobs.list.put(i, o);
         }
         if !self.carts.list.is_empty() {
             // A minecart never rides: it shares the shulker's root vehicle only when it is it.
-            let root = self.root_of(m.id, m.mount.vehicle);
+            let root = m.map(|m| self.root_of(m.id, m.mount.vehicle));
             for i in 0..self.carts.list.len() {
-                let hit = self.carts.list[i].as_ref().is_some_and(|c| !c.removed && c.id != root && c.bbox().intersects(area));
+                let hit = self.carts.list[i]
+                    .as_ref()
+                    .is_some_and(|c| !c.removed && Some(c.id) != root && c.bbox().intersects(area));
                 if !hit {
                     continue;
                 }
@@ -274,20 +287,24 @@ impl Server {
                 self.carts.list[i] = Some(c);
             }
         }
-        let lid = bbox(m);
+        let boxed = m.is_none();
+        let lid = m.map(bbox);
         for i in 0..self.proj.list.len() {
-            let p = &self.proj.list[i];
-            if !p.removed && !p.without_physics() && p.bbox().intersects(area) {
-                self.with_projectile_out_of_slot(i, |s, p| s.proj_shove(p, d, &lid));
+            if self.proj.list[i].removed || !self.proj.list[i].bbox().intersects(area) {
+                continue;
             }
+            self.with_projectile_out_of_slot(i, |s, p| s.proj_shove(p, d, lid.as_ref()));
         }
         for i in 0..self.proj.hooks.len() {
             if !self.proj.hooks[i].as_ref().is_some_and(|h| !h.p.removed && h.p.bbox().intersects(area)) {
                 continue;
             }
             let Some(mut h) = self.proj.hooks[i].take() else { continue };
-            self.proj_shove(&mut h.p, d, &lid);
+            self.proj_shove(&mut h.p, d, lid.as_ref());
             self.proj.hooks[i] = Some(h);
+        }
+        for id in self.crystals_touching(area) {
+            self.crystal_move(id, d, false);
         }
         let mut ents = std::mem::take(&mut self.bs.entities.list);
         let mut drops = std::mem::take(&mut self.life.drops);
@@ -297,27 +314,28 @@ impl Server {
         for e in ents.iter_mut().filter(|e| !e.removed && Self::entity_box(e).intersects(area)) {
             let w = self.world_for_room(Self::room_for_object(e.id, e.pos));
             let mut b = self.body_of(e);
-            b.shove(d, &w, &self.phys, Heft::BLOCK);
+            shove_body(&mut b, d, boxed, &w, &self.phys, Heft::BLOCK);
             Self::put_body(e, b);
         }
         for x in drops.iter_mut().filter(|x| !x.is_removed() && x.body.bounding_box().intersects(area)) {
             let w = self.world_for_room(Self::room_for_object(x.id, x.pos));
             let b = &mut x.body;
             (b.pos, b.vel, b.on_ground) = (x.pos, x.vel, x.on_ground);
-            b.shove(d, &w, &self.phys, Heft::ITEM);
+            shove_body(b, d, boxed, &w, &self.phys, Heft::ITEM);
             (x.pos, x.vel, x.on_ground) = (b.pos, b.vel, b.on_ground);
         }
         for x in orbs.iter_mut().filter(|x| !x.is_removed() && x.body.bounding_box().intersects(area)) {
             let w = self.world_for_room(Self::room_for_object(x.id, x.pos));
             let b = &mut x.body;
             (b.pos, b.vel, b.on_ground) = (x.pos, x.vel, x.on_ground);
-            b.shove(d, &w, &self.phys, Heft::ORB);
+            shove_body(b, d, boxed, &w, &self.phys, Heft::ORB);
             (x.pos, x.vel, x.on_ground) = (b.pos, b.vel, b.on_ground);
         }
         self.bs.entities.list = ents;
         self.life.drops = drops;
         self.life.orbs = orbs;
-        self.deco_shove(area, d);
+        self.deco_shove(area, d, boxed);
+        self.shove_players(area, d);
     }
 
     /// 5 tries at ±8 on each axis (entity random); empty cell,
@@ -349,8 +367,11 @@ impl Server {
             if self.tag_id(crate::tag_bits::TagId::ShulkerDoesNotTeleportTo, self.view().block(self.get(support))) {
                 continue;
             }
+            // Off its vehicle, and its own riders off it, before it goes.
             self.eject_passengers(m);
-            self.shulker_gets_off(m);
+            if !self.mob_leave_vehicle(m) && m.mount.vehicle.take().is_some() {
+                got_off(m);
+            }
             m.end.attach = d;
             self.mob_sound(m, "minecraft:entity.shulker.teleport", 1.0, 1.0);
             m.set_pos([f64::from(t[0]) + 0.5, f64::from(t[1]), f64::from(t[2]) + 0.5]);
@@ -365,23 +386,6 @@ impl Server {
             return true;
         }
         false
-    }
-
-    /// `m` leaves what it rides, if anything (its vehicle forgets it too).
-    fn shulker_gets_off(&mut self, m: &mut Mob) {
-        let Some(vehicle) = m.mount.vehicle else { return };
-        if let Some((i, mut c)) = self.cart_take(vehicle) {
-            self.cart_mob_dismount(&mut c, m);
-            self.cart_put(i, c);
-        } else if let Some(i) = self.mob_index(vehicle)
-            && let Some(mut v) = self.mobs.list.take(i)
-        {
-            self.mob_dismount_from(m, &mut v);
-            self.mobs.list.put(i, v);
-        } else {
-            m.mount.vehicle = None;
-            got_off(m);
-        }
     }
 
     /// Before damage: closed, immune to arrows.
@@ -481,7 +485,7 @@ mod tests {
         // the one whose tick is running).
         let lid = p.s.new_mob(Kind::Shulker, [40.5, -60.0, 0.5], 0.0);
         let area = progress_delta_box(1.0, 1, 0.0, 1.0, lid.pos());
-        p.s.shulker_shove(&lid, &area, [0.0, 1.0, 0.0]);
+        p.s.shulker_shove(Some(&lid), &area, [0.0, 1.0, 0.0]);
         // The item is 0.25 high: it stops with its top at the box's floor.
         let y = p.s.life.drops[0].pos[1];
         assert!((y + 58.25).abs() < 1.0e-4, "item at {y}, not stopped under the second shulker");

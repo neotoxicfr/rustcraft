@@ -1,0 +1,16 @@
+{
+    DataVersion: 3337,
+    stats: {
+        "minecraft:used": {
+            "minecraft:archer_pottery_sherd": 1,
+            "minecraft:stone": 2,
+            "minecraft:howl_pottery_sherd": 3
+        },
+        "minecraft:picked_up": {"minecraft:skull_pottery_sherd": 5},
+        "minecraft:dropped": {"minecraft:skull_pottery_sherd": 7},
+        "minecraft:crafted": {"minecraft:prize_pottery_sherd": 8},
+        "minecraft:broken": {"minecraft:prize_pottery_sherd": 9},
+        "minecraft:mined": {"minecraft:pottery_shard_prize": 10},
+        "minecraft:custom": {"minecraft:pottery_shard_prize": 11}
+    }
+}

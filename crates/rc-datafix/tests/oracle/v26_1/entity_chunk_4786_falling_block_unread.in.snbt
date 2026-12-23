@@ -1,0 +1,1 @@
+{DataVersion: 4786, Entities: [{id: "minecraft:falling_block", TileEntityData: {id: "minecraft:bed"}, equipment: 5, CustomName: 5, BlockState: 5, components: {"minecraft:map_color": 1}, Passengers: [{id: "minecraft:pig", attributes: [{id: "minecraft:nameplate_distance"}]}]}, {id: "minecraft:falling_block", TileEntityData: {id: "minecraft:bed"}, Passengers: 5}]}

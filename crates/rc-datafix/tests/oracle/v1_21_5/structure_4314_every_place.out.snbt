@@ -1,0 +1,47 @@
+{
+    palettes: [[{id: "minecraft:iron_chain"}], [{id: "minecraft:stone"}]],
+    palette: [
+        {properties: {waterlogged: "true", axis: "x"}, id: "minecraft:iron_chain"},
+        {id: "minecraft:iron_chain"},
+        {id: "stone"},
+        {}
+    ],
+    DataVersion: 4314,
+    size: [2, 1, 1],
+    entities: [
+        {
+            blockPos: [0, 0, 0],
+            nbt: {
+                equipment: {mainhand: {count: 1, id: "minecraft:iron_chain"}},
+                id: "minecraft:villager",
+                VillagerDataFinalized: 1b
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {
+            nbt: {
+                Passengers: [
+                    {
+                        Particle: {item: "minecraft:chain", type: "minecraft:item"},
+                        custom_particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:iron_chain"}},
+                        id: "minecraft:area_effect_cloud"
+                    }
+                ],
+                id: "minecraft:pig"
+            }
+        }
+    ],
+    blocks: [
+        {
+            nbt: {Items: [{count: 1, Slot: 0b, id: "minecraft:iron_chain"}], id: "minecraft:chest"},
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {
+            nbt: {Items: [{count: 1, Slot: 0b, id: "minecraft:chain"}], id: "minecraft:unknown"},
+            pos: [1, 0, 0],
+            state: 1
+        },
+        {pos: [1, 0, 0], state: 1}
+    ]
+}

@@ -198,8 +198,8 @@ fn entity_chunks_saved_from_lent_compounds() {
 fn ground_item_and_orb_sizes() {
     // +8 each: the tracker keeps one more fingerprint, the oxygen bonus of a living entity. Then
     // +24 for an item and an orb: their own UUID (16), saved and read back, and the block of their
-    // uncommon fields (8: name, tags, silence…). Then +8 again in the tracker, the scale of a
-    // living entity, which costs an orb 16 (it is aligned on its UUID).
+    // uncommon fields (8: name, tags, thrower, silence…). Then +8 again in the tracker, the scale
+    // of a living entity, which costs an orb 16 (it is aligned on its UUID).
     let sizes = [
         ("item", std::mem::size_of::<crate::drops::ItemEnt>(), 400),
         ("orb", std::mem::size_of::<crate::drops::Orb>(), 336),

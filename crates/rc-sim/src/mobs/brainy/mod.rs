@@ -1178,7 +1178,7 @@ pub fn spawn_child(s: &mut Server, m: &mut Mob, b: &mut Brain, partner: i32) {
 }
 
 /// Breeding statistic and trigger (player who caused the love), ages, love forgotten, event 18,
-/// orbs (1 to 7).
+/// a single orb (1 to 7).
 pub fn finalize_breeding(s: &mut Server, m: &mut Mob, partner: i32, child: Option<&Mob>) {
     s.s9_bred(m, partner, child);
     m.age = 6000;
@@ -1192,7 +1192,7 @@ pub fn finalize_breeding(s: &mut Server, m: &mut Mob, partner: i32, child: Optio
     s.mob_event(m, 18);
     if s.rule("minecraft:mob_drops", true) {
         let xp = m.rng.next_int_bound(7) + 1;
-        s.spawn_orbs(m.pos(), xp);
+        s.add_orb(m.pos(), xp);
     }
 }
 
@@ -1315,9 +1315,7 @@ impl Server {
             let can_love = m.in_love <= 0 && !(m.kind == Kind::Armadillo && armadillo::is_scared(m));
             if m.age == 0 && can_love {
                 self.bz_use_player_item(m, slot, item);
-                m.in_love = 600;
-                m.love_cause = true;
-                self.mob_event(m, 18);
+                self.fall_in_love(m);
                 eating_sound(self, m);
                 return Some(true);
             }
@@ -1358,7 +1356,7 @@ impl Server {
             }
             return;
         }
-        self.consume_held(slot);
+        self.feed_from(slot);
     }
 }
 

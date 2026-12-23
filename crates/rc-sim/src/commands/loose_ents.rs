@@ -1,6 +1,6 @@
 //! Entities the commands reach by identifier (`E::Other`) though they keep no compound of their
 //! own: falling blocks, primed TNT, projectiles, fishing bobbers, effect clouds, lightning bolts,
-//! llama spits, evoker fangs and ominous item spawners. Each family lives in its own list with its
+//! evoker fangs and ominous item spawners. Each family lives in its own list with its
 //! own fields; a command reads and changes them through one view of what every entity has.
 
 use rc_client::{EntityEvent, Event};
@@ -11,8 +11,8 @@ use super::entity_worlds::WorldEntityLists;
 use crate::blocks::entities::SimEntity;
 use crate::common_fields::{Kept, OwnTick, Place};
 use crate::drops::Part;
+use crate::lan::Audience;
 use crate::mobs::illagers::spells::Fangs;
-use crate::mobs::mounts::llama::Spit;
 use crate::mobs::mounts::trap::{Bolt, LIGHTNING_BOLT};
 use crate::mobs::recent::vibration::Src;
 use crate::mobs::trial::OminousItem;
@@ -32,7 +32,6 @@ pub(crate) enum Loose<'a> {
     Hook(&'a Hook),
     Cloud(&'a Cloud),
     Bolt(&'a Bolt),
-    Spit(&'a Spit),
     Fang(&'a Fangs),
     Ominous(&'a OminousItem),
 }
@@ -45,7 +44,6 @@ impl<'a> Loose<'a> {
             Loose::Hook(h) => h.p.id,
             Loose::Cloud(c) => c.id,
             Loose::Bolt(b) => b.id,
-            Loose::Spit(s) => s.id,
             Loose::Fang(f) => f.id,
             Loose::Ominous(o) => o.id,
         }
@@ -59,7 +57,6 @@ impl<'a> Loose<'a> {
             Loose::Hook(h) => !h.p.removed,
             Loose::Cloud(c) => !c.removed,
             Loose::Bolt(b) => b.lives(),
-            Loose::Spit(s) => !s.removed,
             Loose::Fang(f) => !f.removed,
             Loose::Ominous(o) => !o.removed,
         }
@@ -72,7 +69,6 @@ impl<'a> Loose<'a> {
             Loose::Hook(h) => h.p.uuid,
             Loose::Cloud(c) => c.uuid,
             Loose::Bolt(b) => b.uuid,
-            Loose::Spit(s) => s.uuid(),
             Loose::Fang(f) => f.uuid,
             Loose::Ominous(o) => o.uuid,
         }
@@ -85,7 +81,6 @@ impl<'a> Loose<'a> {
             Loose::Hook(_) => FISHING_BOBBER,
             Loose::Cloud(_) => "minecraft:area_effect_cloud",
             Loose::Bolt(_) => LIGHTNING_BOLT,
-            Loose::Spit(_) => "minecraft:llama_spit",
             Loose::Fang(_) => "minecraft:evoker_fangs",
             Loose::Ominous(_) => "minecraft:ominous_item_spawner",
         }
@@ -98,7 +93,6 @@ impl<'a> Loose<'a> {
             Loose::Hook(h) => h.p.pos,
             Loose::Cloud(c) => c.pos,
             Loose::Bolt(b) => b.pos,
-            Loose::Spit(s) => s.pos,
             Loose::Fang(f) => f.pos,
             Loose::Ominous(o) => o.pos,
         }
@@ -112,7 +106,6 @@ impl<'a> Loose<'a> {
             Loose::Hook(h) => [h.p.yaw, h.p.pitch],
             Loose::Cloud(c) => c.rot,
             Loose::Bolt(b) => b.rot,
-            Loose::Spit(s) => [s.yaw, s.pitch],
             Loose::Fang(f) => [f.yaw, 0.0],
             Loose::Ominous(_) => [0.0; 2],
         }
@@ -125,7 +118,6 @@ impl<'a> Loose<'a> {
             Loose::Hook(h) => &h.p.kept,
             Loose::Cloud(c) => &c.kept,
             Loose::Bolt(b) => &b.kept,
-            Loose::Spit(s) => &s.kept,
             Loose::Fang(f) => &f.kept,
             Loose::Ominous(o) => &o.kept,
         }
@@ -150,7 +142,6 @@ impl<'a> WorldEntityLists<'a> {
             .chain(projs.hooks.iter().flatten().map(Loose::Hook))
             .chain(projs.clouds.iter().map(Loose::Cloud))
             .chain(mobs.mounts.bolts.iter().map(Loose::Bolt))
-            .chain(mobs.mounts.spits.iter().map(Loose::Spit))
             .chain(mobs.ill.fangs.iter().map(Loose::Fang))
             .chain(mobs.spawners.blocks.items.iter().map(Loose::Ominous))
             .filter(|l| l.lives())
@@ -264,19 +255,6 @@ impl Server {
                 own_tick: None,
             });
         }
-        if let Some(s) = mobs.mounts.spits.iter_mut().find(|s| s.id == id && !s.removed) {
-            return Some(LooseMut {
-                pos: &mut s.pos,
-                old_pos: None,
-                vel: Some(&mut s.vel),
-                yaw: Some(&mut s.yaw),
-                pitch: Some(&mut s.pitch),
-                on_ground: None,
-                kept: &mut s.kept,
-                tracked: false,
-                own_tick: None,
-            });
-        }
         if let Some(f) = mobs.ill.fangs.iter_mut().find(|f| f.id == id && !f.removed) {
             return Some(LooseMut {
                 pos: &mut f.pos,
@@ -335,17 +313,9 @@ impl Server {
             // A bobber writes nothing of its own.
             Loose::Hook(h) => self.proj_common_nbt(&h.p, FISHING_BOBBER),
             Loose::Bolt(_) => still([0.0; 3]),
-            Loose::Spit(s) => still(s.vel),
             Loose::Fang(_) | Loose::Ominous(_) => still([0.0; 3]),
         };
         match l {
-            Loose::Spit(s) => {
-                owner(&mut f);
-                if s.left_owner {
-                    f.push(("LeftOwner".into(), Nbt::Byte(1)));
-                }
-                f.push(("HasBeenShot".into(), Nbt::Byte(1)));
-            }
             Loose::Fang(x) => {
                 f.push(("Warmup".into(), Nbt::Int(x.warmup)));
                 owner(&mut f);
@@ -361,13 +331,11 @@ impl Server {
 
     /// Who threw, primed or summoned `l`, by UUID (`execute on origin`).
     pub(crate) fn loose_owner(&self, l: Loose<'_>) -> Option<u128> {
-        let mob = |id: i32| self.mobs.mob_ref_any(id).map(|m| m.uuid);
         match l {
             Loose::Sim(e) => e.owner,
             Loose::Proj(p) => p.owner,
             Loose::Hook(h) => h.p.owner,
             Loose::Cloud(c) => c.owner,
-            Loose::Spit(s) => mob(s.owner),
             Loose::Fang(f) => f.owner,
             Loose::Bolt(_) | Loose::Ominous(_) => None,
         }
@@ -454,7 +422,7 @@ impl Server {
 
     /// Moves (and turns) the entity `id` of one of these families; false when there is none.
     /// `command`: relative axes of a command's teleport. The game sends that one at once for the
-    /// types the client simulates too (TNT, falling blocks, projectiles, bobbers, spits) and for
+    /// types the client simulates too (TNT, falling blocks, projectiles, bobbers) and for
     /// those without regular updates (clouds, lightning bolts); evoker fangs and ominous item
     /// spawners follow within three ticks, here at once whatever moved them.
     pub(crate) fn loose_teleport(
@@ -482,18 +450,25 @@ impl Server {
         }
         e.note_place();
         let Some(l) = self.loose_ent(id) else { return true };
+        // The projectiles know which clients hold them.
+        let mut held_by = None;
         let (vel, on_ground, announced) = match l {
             Loose::Sim(e) => (e.vel, e.on_ground, true),
-            Loose::Proj(p) => (p.vel, p.on_ground, p.track.seen),
-            Loose::Hook(h) => (h.p.vel, h.p.on_ground, h.p.track.seen),
+            Loose::Proj(Proj { vel, on_ground, track, .. }) | Loose::Hook(Hook { p: Proj { vel, on_ground, track, .. }, .. }) => {
+                held_by = Some(Audience::of(track.observers));
+                (*vel, *on_ground, track.observers.any())
+            }
             Loose::Cloud(c) => (c.vel, c.on_ground, c.seen),
-            Loose::Spit(s) => (s.vel, false, true),
             Loose::Fang(f) => ([0.0; 3], false, f.seen),
             Loose::Bolt(_) | Loose::Ominous(_) => ([0.0; 3], false, true),
         };
-        let without_tracking = matches!(l, Loose::Spit(_) | Loose::Fang(_) | Loose::Ominous(_));
+        let without_tracking = matches!(l, Loose::Fang(_) | Loose::Ominous(_));
         if announced && (command.is_some() || without_tracking) {
-            self.announce_still_move(id, pos, vel, rot.unwrap_or_else(|| l.rot()), on_ground);
+            let tell = || self.announce_still_move(id, pos, vel, rot.unwrap_or_else(|| l.rot()), on_ground);
+            match held_by {
+                Some(players) => self.to_audience(players, tell),
+                None => tell(),
+            }
         }
         true
     }
@@ -535,7 +510,6 @@ impl Server {
             Loose::Hook(_) => |_| {},
             Loose::Cloud(_) => Self::clouds_post,
             Loose::Bolt(_) => Self::bolts_post,
-            Loose::Spit(_) => Self::spits_post,
             Loose::Fang(_) => Self::fangs_post,
             Loose::Ominous(_) => Self::ominous_items_post,
         };
@@ -543,7 +517,6 @@ impl Server {
         self.proj.list.iter_mut().filter(|p| p.id == id).for_each(|p| p.removed = true);
         self.proj.clouds.iter_mut().filter(|c| c.id == id).for_each(|c| c.removed = true);
         self.mobs.mounts.bolts.iter_mut().filter(|b| b.id == id).for_each(|b| b.removed = true);
-        self.mobs.mounts.spits.iter_mut().filter(|s| s.id == id).for_each(|s| s.removed = true);
         self.mobs.ill.fangs.iter_mut().filter(|f| f.id == id).for_each(|f| f.removed = true);
         self.mobs.spawners.blocks.items.iter_mut().filter(|o| o.id == id).for_each(|o| o.removed = true);
         self.hook_kill(id);

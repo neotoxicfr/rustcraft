@@ -8,6 +8,7 @@ use smallvec::SmallVec;
 
 use super::{CKind, Cart, SEAT};
 use crate::menus::Menu;
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::{Ent, Mob, Passenger, add_player_passenger};
 use crate::mobs::recent::vibration::Src;
 use crate::player::Stack;
@@ -41,21 +42,10 @@ impl Server {
     /// Player interaction with entity `id`; true if it is a minecart (handled here).
     pub(crate) fn cart_interact(&mut self, id: i32, hand: i32) -> bool {
         let Some((i, mut c)) = self.cart_take(id) else { return false };
-        if self.cart_in_reach(&c) {
-            self.cart_use(&mut c, hand);
-        }
+        self.cart_use(&mut c, hand);
         self.cart_put(i, c);
         self.broadcast_menus();
         true
-    }
-
-    /// Interaction range (range test on the box, margin 3).
-    fn cart_in_reach(&self, c: &Cart) -> bool {
-        let b = c.bbox();
-        let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        let p = [eye[0].clamp(b.min[0], b.max[0]), eye[1].clamp(b.min[1], b.max[1]), eye[2].clamp(b.min[2], b.max[2])];
-        let r = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        crate::mobs::mth::dist2(eye, p) < r * r
     }
 
     /// `interact` of the kind (spectator: only the menu of a container opens).
@@ -69,11 +59,12 @@ impl Server {
         match c.kind {
             CKind::Boat(_) => self.boat_use(c),
             CKind::Rideable => {
-                if !self.sneaking && !c.is_vehicle() {
-                    self.player_start_riding_cart(c);
+                if !self.sneaking && !c.is_vehicle() && self.player_start_riding_cart(c) {
+                    self.mobs.interaction_swing = InteractSwing::ServerOnly;
                 }
             }
             CKind::Chest | CKind::Hopper => {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
                 let opened = self.cart_open_menu(c);
                 if opened && c.kind == CKind::Chest {
                     self.game_event_src("minecraft:container_open", c.pos, Some(Src::Living(Ent::Player)), None);
@@ -81,6 +72,7 @@ impl Server {
                 }
             }
             CKind::Furnace => {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
                 let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
                 let fuel = self.slots[slot].as_ref().is_some_and(|s| self.item_tag(&s.id, "minecraft:furnace_minecart_fuel"));
                 if fuel && c.fuel + 3600 <= 32000 {
@@ -99,6 +91,9 @@ impl Server {
                 }
             }
             // TNT, spawner: nothing; command block: screen on the client side only.
+            CKind::Command if self.can_use_game_master_blocks() => {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
+            }
             CKind::Tnt | CKind::Spawner | CKind::Command => {}
         }
     }
@@ -109,7 +104,7 @@ impl Server {
     /// non-living entity: no critical hit, no weapon damage, knockback by push).
     pub(crate) fn cart_attacked(&mut self, id: i32) -> bool {
         let Some((i, mut c)) = self.cart_take(id) else { return false };
-        if self.game_mode != 3 && !self.life.vit.dead && self.cart_in_reach(&c) {
+        if self.game_mode != 3 && !self.life.vit.dead {
             self.player_attack_cart(&mut c);
         }
         self.cart_put(i, c);
@@ -212,7 +207,7 @@ impl Server {
             return true;
         }
         // TNT minecart hit by a flaming arrow: explosion (handled by the projectile).
-        if c.invulnerable && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
+        if (c.invulnerable || c.invulnerable_time > 0) && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
             let creative = by == Some(Ent::Player) && self.game_mode == 1;
             if !creative {
                 return false;
@@ -308,6 +303,7 @@ impl Server {
     /// Opening of the menu (spectator: refused while the loot is sealed); true if opened.
     pub(crate) fn cart_open_menu(&mut self, c: &mut Cart) -> bool {
         if c.loot.is_some() && self.game_mode == 3 {
+            self.tell_spectator_cannot_open();
             return false;
         }
         self.cart_unpack_loot(c, true);
@@ -406,15 +402,10 @@ impl Server {
         if !self.vehicle_can_add_passenger(c) {
             return false;
         }
-        if self.mobs.mounts.riding.vehicle.is_some() {
-            self.player_stop_riding();
-        }
-        if self.pcart.vehicle.is_some() {
-            self.player_stop_riding_cart();
-        }
+        self.player_gets_off_first();
         self.pcart.vehicle = Some(c.id);
         self.player_stands_up_to_ride();
-        self.prog.ride_started = true; // `started_riding`
+        self.tell_players_aboard(c.id, None);
         // The server puts a player in front of the mobs, so that it pilots a boat.
         let me = self.player_passenger();
         add_player_passenger(&mut c.passengers, me);
@@ -423,7 +414,7 @@ impl Server {
         self.teleport_to(seat);
         self.last_good = seat;
         // The vehicle's last accepted position, for the pilot's `move_vehicle`.
-        self.mobs.mounts.riding.last_good = c.pos;
+        self.mobs.mounts.riding.start_from(c.pos);
         true
     }
 
@@ -435,6 +426,7 @@ impl Server {
         if let Some((i, mut c)) = self.cart_take(id) {
             let me = self.player_passenger();
             c.passengers.retain(|p| *p != me);
+            self.tell_left_vehicle(c.id, self.cart_passenger_ids(&c));
             self.game_event_at("minecraft:entity_dismount", c.pos, Some(Ent::Player));
             self.cart_put(i, c);
         }
@@ -443,11 +435,13 @@ impl Server {
     /// The player gets off their minecart (→ dismount spot).
     pub(crate) fn player_stop_riding_cart(&mut self) {
         let Some(id) = self.pcart.vehicle.take() else { return };
-        self.mobs.mounts.riding.boarding_cooldown = 60;
+        // The delay a passenger gets on leaving is cleared at once for a player.
+        self.mobs.mounts.riding.boarding_cooldown = 0;
         let target = match self.cart_take(id) {
             Some((i, mut c)) => {
                 let me = self.player_passenger();
                 c.passengers.retain(|p| *p != me);
+                self.tell_left_vehicle(c.id, self.cart_passenger_ids(&c));
                 let t = self.player_dismount_point(&c);
                 self.game_event_at("minecraft:entity_dismount", c.pos, Some(Ent::Player));
                 self.cart_put(i, c);
@@ -455,8 +449,7 @@ impl Server {
             }
             None => self.pos,
         };
-        self.teleport_to(target);
-        self.last_good = target;
+        self.set_down_from_vehicle(target);
     }
 
     /// Where the player gets off vehicle `c`: freed around themself when the vehicle is gone or in
@@ -464,12 +457,19 @@ impl Server {
     /// crouching then swimming box.
     fn player_dismount_point(&self, c: &Cart) -> [f64; 3] {
         if self.cart_gone_or_portal(c) {
-            return self.cart_dismount_free(c, self.pos, 0.6, 1.8);
+            let (w, h, _) = self.player_dims();
+            return self.cart_dismount_free(c, self.pos, w, h);
         }
+        let sizes = self.player_dismount_sizes();
         if c.kind.is_boat() {
-            return self.boat_dismount_location(c, 0.6, self.yaw, &[(0.6, 1.8), (0.6, 1.5), (0.6, 0.6)]);
+            return self.boat_dismount_location(c, self.player_dims().0 as f32, self.yaw, &sizes);
         }
-        let poses: [(f32, f32, &[i32]); 3] = [(0.6, 1.8, &[0, 1, -1]), (0.6, 1.5, &[0, 1, -1]), (0.6, 0.6, &[0, 1])];
+        let [standing, crouching, swimming] = sizes;
+        let poses: [(f32, f32, &[i32]); 3] = [
+            (standing.0, standing.1, &[0, 1, -1]),
+            (crouching.0, crouching.1, &[0, 1, -1]),
+            (swimming.0, swimming.1, &[0, 1]),
+        ];
         self.cart_dismount_location(c, &poses)
     }
 
@@ -487,6 +487,7 @@ impl Server {
         m.set_pos(Self::cart_seat(c, Passenger::Mob(m.id), Some(m)));
         m.old = m.pos();
         self.game_event_src("minecraft:entity_mount", c.pos, Some(Src::Living(Ent::Mob(m.id))), None);
+        self.tell_players_aboard(c.id, Some(m));
         true
     }
 
@@ -501,13 +502,13 @@ impl Server {
                 }
                 self.pcart.vehicle = Some(c.id);
                 self.player_stands_up_to_ride();
-                self.prog.ride_started = true;
+                self.tell_players_aboard(c.id, None);
                 let me = self.player_passenger();
                 add_player_passenger(&mut c.passengers, me);
                 let seat = Self::cart_seat(&c, me, None);
                 self.teleport_to(seat);
                 self.last_good = seat;
-                self.mobs.mounts.riding.last_good = c.pos;
+                self.mobs.mounts.riding.start_from(c.pos);
                 true
             }
             E::Mob(r) => match self.mob_index(r).and_then(|i| self.mobs.list.take(i).map(|m| (i, m))) {
@@ -519,6 +520,7 @@ impl Server {
                     m.old = m.pos();
                     m.needs_sync = true;
                     self.mobs.list.put(i, m);
+                    self.tell_players_aboard(c.id, None);
                     true
                 }
                 None => false,
@@ -568,7 +570,13 @@ impl Server {
     /// Everyone gets off, the last passenger first (the game's order: it shows in the order of the
     /// dismount game events and of the seats freed on a two-seat boat).
     pub(crate) fn cart_eject(&mut self, c: &mut Cart) {
-        for p in c.passengers.clone().into_iter().rev() {
+        let list = c.passengers.iter().rev().copied().collect();
+        self.cart_passengers_get_off(c, list);
+    }
+
+    /// The passengers `list` of `c` get off in that order.
+    fn cart_passengers_get_off(&mut self, c: &mut Cart, list: Vec<Passenger>) {
+        for p in list {
             match p {
                 // Each player gets off in its own state; its entry goes even when no player holds
                 // it any more.
@@ -591,24 +599,26 @@ impl Server {
     }
 
     /// The installed player gets off minecart `c`, out of the list (its entry already gone):
-    /// dismount spot, game event, remount delay. Its own vehicle may already be cleared (a removed
+    /// dismount spot, game event, no remount delay. Its own vehicle may already be cleared (a removed
     /// minecart is no longer found by the player's tick); a player seated elsewhere since stays.
     fn player_leaves_removed_cart(&mut self, c: &Cart) {
         if self.pcart.vehicle.is_some_and(|v| v != c.id) {
             return;
         }
         self.pcart.vehicle = None;
-        self.mobs.mounts.riding.boarding_cooldown = 60;
+        // The delay a passenger gets on leaving is cleared at once for a player.
+        self.mobs.mounts.riding.boarding_cooldown = 0;
+        self.tell_left_vehicle(c.id, self.cart_passenger_ids(c));
         let t = self.player_dismount_point(c);
         self.game_event_at("minecraft:entity_dismount", c.pos, Some(Ent::Player));
-        self.teleport_to(t);
-        self.last_good = t;
+        self.set_down_from_vehicle(t);
     }
 
-    /// Minecart removed: its passengers get off.
+    /// Minecart or boat removed: its passengers get off, the first one first.
     pub(crate) fn cart_release_passengers(&mut self, c: &Cart) {
         let mut c = c.clone();
-        self.cart_eject(&mut c);
+        let list = c.passengers.clone();
+        self.cart_passengers_get_off(&mut c, list);
     }
 
     /// Passengers of the minecart ticked after it, then seated.
@@ -690,7 +700,7 @@ impl Server {
         }
         if boat {
             // Each tick the server takes the boat's position as the last good one of its pilot.
-            self.mobs.mounts.riding.last_good = vehicle_pos;
+            self.mobs.mounts.riding.start_from(vehicle_pos);
         }
         // Travel statistic.
         self.riding_stats(before, Some(if boat { "boat_one_cm" } else { "minecart_one_cm" }));
@@ -783,12 +793,9 @@ impl Server {
 
     // ---------- Placement ----------
 
-    /// Placement of a minecart by its item on the block `clicked`: a rail
-    /// is required; centre of the rail, + 0.5 on a slope. Returns the identifier of the placed minecart
-    /// (the caller removes the item, except in creative), `None` if refused.
-    // Called by the use of an item on a block (`item_use_on`, blocks/growth.rs).
-    pub(crate) fn place_minecart(&mut self, item: &Stack, clicked: [i32; 3]) -> Option<i32> {
-        let kind = match item.id.as_str() {
+    /// The minecart an item places.
+    pub(crate) fn cart_kind_of_item(id: &str) -> Option<CKind> {
+        Some(match id {
             "minecraft:minecart" => CKind::Rideable,
             "minecraft:chest_minecart" => CKind::Chest,
             "minecraft:furnace_minecart" => CKind::Furnace,
@@ -796,7 +803,15 @@ impl Server {
             "minecraft:hopper_minecart" => CKind::Hopper,
             "minecraft:command_block_minecart" => CKind::Command,
             _ => return None,
-        };
+        })
+    }
+
+    /// Placement of a minecart by its item on the block `clicked`: a rail
+    /// is required; centre of the rail, + 0.5 on a slope. Returns the identifier of the placed minecart
+    /// (the caller removes the item, except in creative), `None` if refused.
+    // Called by the use of an item on a block (`item_use_on`, blocks/growth.rs).
+    pub(crate) fn place_minecart(&mut self, item: &Stack, clicked: [i32; 3]) -> Option<i32> {
+        let kind = Self::cart_kind_of_item(&item.id)?;
         if !self.btag_id(clicked, crate::tag_bits::TagId::Rails) {
             return None;
         }
@@ -806,7 +821,7 @@ impl Server {
         self.next_entity += 1;
         let mut c = Cart::new(kind, self.next_entity, pos);
         // Stack components: custom name, custom data, entity data.
-        self.apply_stack_to_vehicle(&mut c, item);
+        self.apply_stack_to_vehicle(&mut c, item, self.cmd.op > 0);
         let id = c.id;
         let below = self.st([clicked[0], clicked[1] - 1, clicked[2]]);
         self.cart_add(c);

@@ -38,7 +38,7 @@ impl Side {
         }
     }
 
-    pub(super) fn connected(self) -> bool {
+    pub(crate) fn connected(self) -> bool {
         self != Side::None
     }
 }
@@ -87,27 +87,63 @@ pub(super) fn wire_update_order(p: P) -> [P; 7] {
     order
 }
 
+/// Analog signal of a block whose state alone gives it, `None` for the others.
+fn analog_of_state(v: &View<'_>, s: u32) -> Option<i32> {
+    let n = v.data.block_of(s).map_or("", |b| b.name.as_str());
+    let n = n.strip_prefix("minecraft:").unwrap_or(n);
+    let full = |key: PropKey| if v.get_bool(s, key) { 15 } else { 0 };
+    Some(match n {
+        "water_cauldron" | "powder_snow_cauldron" | "composter" => v.get_int(s, PropKey::Level),
+        "lava_cauldron" => 3,
+        "cake" => (7 - v.get_int(s, PropKey::Bites)) * 2,
+        "beehive" | "bee_nest" => v.get_int(s, PropKey::HoneyLevel),
+        "end_portal_frame" => full(PropKey::Eye),
+        "respawn_anchor" => (v.get_int(s, PropKey::Charges) as f32 / 4.0 * 15.0).floor() as i32,
+        // G6-F01: copper golem statue, pose rank + 1.
+        _ if n.ends_with("copper_golem_statue") => match v.get(s, PropKey::CopperGolemPose) {
+            Some("sitting") => 2,
+            Some("running") => 3,
+            Some("star") => 4,
+            _ => 1,
+        },
+        _ if n.ends_with("candle_cake") => 14, // colors and plain candle
+        _ if n.ends_with("copper_bulb") => full(PropKey::Lit),
+        _ => return None,
+    })
+}
+
+/// Comparator `s` at `p`, its mode just switched, lit or not by the signals the client sees:
+/// containers and sensors behind it give it none, the server alone knows them. In subtraction an
+/// output of 0 leaves it as it was, like the game's client.
+pub(crate) fn client_comparator_state<R: BlockReader + ?Sized>(r: &R, p: P, s: u32) -> u32 {
+    let v = r.view();
+    let d = v.facing(s);
+    let analog = |q: P| {
+        let state = r.get(q);
+        v.has_analog(state).then(|| analog_of_state(&v, state).unwrap_or(0))
+    };
+    let behind = rel(p, d);
+    let mut input = r.diode_input(p, s);
+    if let Some(signal) = analog(behind) {
+        input = signal;
+    } else if input < 15
+        && r.conducts(behind)
+        && let Some(signal) = r.frame_signal(rel(behind, d), d).max(analog(rel(behind, d)))
+    {
+        input = signal;
+    }
+    let side = r.diode_alternate(p, s, false);
+    let compares = v.get(s, PropKey::Mode) == Some("compare");
+    if !compares && input <= side {
+        return s;
+    }
+    v.set_bool(s, PropKey::Powered, input > 0 && input >= side)
+}
+
 impl Server {
     // --- Sources and reads (§ 3.1). ---
 
     // --- Dust (§ 3.3). ---
-
-    pub(crate) fn wire_update_shape(&self, s: u32, p: P, dir: Dir, ns: u32) -> u32 {
-        if dir == Dir::Down {
-            return if self.wire_can_survive_on(ns) { s } else { self.air() };
-        }
-        if dir == Dir::Up {
-            return self.wire_connection_state(s, p);
-        }
-        let side = self.wire_side(p, dir, !self.view().conductor(self.get(above(p))));
-        if side.connected() == self.wire_get(s, dir).connected() && !self.wire_is_cross(s) {
-            self.wire_set(s, dir, side)
-        } else {
-            let power = self.view().get_int(s, PropKey::Power);
-            let cross = self.view().set_int(self.wire_cross_state(), PropKey::Power, power);
-            self.wire_connection_state(self.wire_set(cross, dir, side), p)
-        }
-    }
 
     pub(crate) fn wire_indirect_shapes(&mut self, s: u32, p: P, flags: u32, limit: i32) {
         let wire = self.bs.t.id.wire;
@@ -147,16 +183,16 @@ impl Server {
     /// Strongest power of the neighbour dusts reaching `p` (sides, above a side block when
     /// nothing covers `p`, below a side gap) less one, each read by `power(position, state)`.
     pub(super) fn wire_incoming_read(&self, p: P, power: impl Fn(P, u32) -> i32) -> i32 {
-        let v = self.view();
-        let covered = v.conductor(self.get(above(p)));
+        let covered = self.conducts(above(p));
         let mut w = 0;
         for d in Dir::HORIZONTAL {
             let np = rel(p, d);
             let ns = self.get(np);
             w = w.max(power(np, ns));
-            let beyond = if v.conductor(ns) && !covered {
+            let conducts = self.conducts(np);
+            let beyond = if conducts && !covered {
                 Some(above(np))
-            } else if !v.conductor(ns) {
+            } else if !conducts {
                 Some(below(np))
             } else {
                 None
@@ -215,7 +251,7 @@ impl Server {
         }
         for d in Dir::HORIZONTAL {
             let t = rel(p, d);
-            if self.view().conductor(self.get(t)) {
+            if self.conducts(t) {
                 self.wire_check_corner(above(t));
             } else {
                 self.wire_check_corner(below(t));
@@ -247,7 +283,7 @@ impl Server {
         if self.redstone_experiments && from == self.bs.t.id.wire {
             return;
         }
-        if self.wire_can_survive_on(self.get(below(p))) {
+        if self.wire_can_survive_on(self.get(below(p)), below(p)) {
             self.wire_update_power_any(p, state, orientation, false);
         } else {
             // Loot dropped before removal.
@@ -278,7 +314,7 @@ impl Server {
         for d in Dir::HORIZONTAL {
             let rp = rel(p, d);
             if self.wire_get(state, d).connected() != self.wire_get(ns, d).connected()
-                && self.view().conductor(self.get(rp))
+                && self.conducts(rp)
             {
                 self.update_neighbors_except(rp, wire, d.opposite(), orientation.map(|o| o.with_front(d)));
             }
@@ -288,18 +324,6 @@ impl Server {
 
     // --- Repeaters and comparators (§ 3.4, § 3.5). ---
 
-    fn diode_input(&self, p: P, s: u32) -> i32 {
-        let d = self.view().facing(s);
-        let tp = rel(p, d);
-        let input = self.signal(tp, d);
-        if input >= 15 {
-            return input;
-        }
-        let ts = self.get(tp);
-        let wire = if self.view().kind(ts) == Kind::Wire { self.view().get_int(ts, PropKey::Power) } else { 0 };
-        input.max(wire)
-    }
-
     pub(crate) fn comparator_input(&self, p: P, s: u32) -> i32 {
         let mut r = self.diode_input(p, s);
         let d = self.view().facing(s);
@@ -307,7 +331,7 @@ impl Server {
         let ts = self.get(tp);
         if self.view().has_analog(ts) {
             r = self.analog_output(ts, tp, d.opposite());
-        } else if r < 15 && self.view().conductor(ts) {
+        } else if r < 15 && self.conducts(tp) {
             tp = rel(tp, d);
             let ts = self.get(tp);
             // The strongest of the frame turned towards the comparator and of the analog block.
@@ -372,7 +396,7 @@ impl Server {
         if self.view().block(self.get(p)) != b {
             return;
         }
-        if self.view().rigid_up(self.get(below(p))) {
+        if self.view().rigid_up(self.get(below(p))) && self.lid_bears(below(p), Dir::Up) {
             self.diode_check_tick(p, s);
         } else {
             // Loot dropped before removal (comparator block entity included).
@@ -864,7 +888,7 @@ impl Server {
                 if !hand {
                     return false;
                 }
-                let ns = v.cycle(s, PropKey::Open);
+                let ns = self.opened_by_hand(s, self.yaw);
                 self.set_block(p, ns, 10);
                 if self.view().get_bool(ns, PropKey::Waterlogged) {
                     self.schedule_fluid_tick(p, 1, 5);
@@ -874,16 +898,7 @@ impl Server {
                 true
             }
             Kind::FenceGate => {
-                let mut ns = s;
-                if v.get_bool(s, PropKey::Open) {
-                    ns = v.set_bool(ns, PropKey::Open, false);
-                } else {
-                    let look = self.look_dir();
-                    if v.facing(s) == look.opposite() {
-                        ns = v.set_dir(ns, PropKey::Facing, look);
-                    }
-                    ns = v.set_bool(ns, PropKey::Open, true);
-                }
+                let ns = self.opened_by_hand(s, self.yaw);
                 self.set_block(p, ns, 10);
                 let open = self.view().get_bool(ns, PropKey::Open);
                 self.openable_sound(p, s, open, Some(crate::mobs::mob::Ent::Player));
@@ -1034,41 +1049,16 @@ impl Server {
             Kind::Crafter => return self.crafter_comparator(p),
             _ => {}
         }
+        if let Some(signal) = analog_of_state(&v, s) {
+            return signal;
+        }
         let n = v.data.block_of(s).map_or("", |b| b.name.as_str());
         let n = n.strip_prefix("minecraft:").unwrap_or(n);
         match n {
-            "water_cauldron" | "powder_snow_cauldron" => v.get_int(s, PropKey::Level),
-            "lava_cauldron" => 3,
-            "composter" => v.get_int(s, PropKey::Level),
-            "cake" => (7 - v.get_int(s, PropKey::Bites)) * 2,
-            "beehive" | "bee_nest" => v.get_int(s, PropKey::HoneyLevel),
-            "end_portal_frame" => {
-                if v.get_bool(s, PropKey::Eye) {
-                    15
-                } else {
-                    0
-                }
-            }
-            "respawn_anchor" => (v.get_int(s, PropKey::Charges) as f32 / 4.0 * 15.0).floor() as i32,
             "creaking_heart" => self.heart_comparator(p), // F14
             "sculk_sensor" | "calibrated_sculk_sensor" => self.sensor_comparator(p, s), // G6-F10
             "detector_rail" => self.detector_analog(p, s), // G5-F06: minecart on top
-            // G6-F01: copper golem statue, pose rank + 1.
-            _ if n.ends_with("copper_golem_statue") => match v.get(s, PropKey::CopperGolemPose) {
-                Some("sitting") => 2,
-                Some("running") => 3,
-                Some("star") => 4,
-                _ => 1,
-            },
-            _ if n.ends_with("candle_cake") => 14, // colors and plain candle
             _ if n.ends_with("command_block") => self.be_int(p, "SuccessCount"), // S5
-            _ if n.ends_with("copper_bulb") => {
-                if v.get_bool(s, PropKey::Lit) {
-                    15
-                } else {
-                    0
-                }
-            }
             _ => self.container_fill(s, p),
         }
     }
@@ -1085,7 +1075,7 @@ impl Server {
 
     /// Filling of a container (double chest included): 0 empty, otherwise 1 + ⌊r × 14⌋.
     pub(crate) fn container_fill(&self, s: u32, p: P) -> i32 {
-        let Some(size) = self.container_size(s) else { return 0 };
+        let (Some(size), Some(parts)) = (self.container_size(s), self.container_at(p)) else { return 0 };
         // Blocked chest (conductor or sitting cat above a half): read as empty.
         let n = self.data.block_of(s).map_or("", |b| b.name.as_str());
         if (n == "minecraft:chest" || n == "minecraft:trapped_chest" || n.ends_with("copper_chest"))
@@ -1093,17 +1083,7 @@ impl Server {
         {
             return 0;
         }
-        let mut parts: Vec<P> = vec![p];
-        let mut total = size;
-        if let Some(other) = self.chest_other_half(s, p) {
-            // Left half first, like the game.
-            if self.view().get(s, PropKey::Type) == Some("right") {
-                parts.insert(0, other);
-            } else {
-                parts.push(other);
-            }
-            total *= 2;
-        }
+        let total = size * parts.len();
         let mut r = 0.0f32;
         for q in parts {
             for (item, count, own) in self.be_item_counts_full(q) {
@@ -1348,7 +1328,7 @@ pub(crate) trait SignalRules: BlockReader {
     fn signal(&self, q: P, d: Dir) -> i32 {
         let s = self.get(q);
         let w = self.weak(s, q, d);
-        if self.view().conductor(s) { w.max(self.direct_signal_to(q)) } else { w }
+        if self.conducts(q) { w.max(self.direct_signal_to(q)) } else { w }
     }
 
     fn has_signal(&self, q: P, d: Dir) -> bool {
@@ -1413,21 +1393,41 @@ pub(crate) trait SignalRules: BlockReader {
         }
     }
 
-    fn wire_can_survive_on(&self, s: u32) -> bool {
-        self.view().sturdy(s, Dir::Up) || self.view().block(s) == self.table().id.hopper
+    /// Dust after a change of its neighbour towards `dir`: its sides, air without support.
+    fn wire_update_shape(&self, s: u32, p: P, dir: Dir, ns: u32) -> u32 {
+        if dir == Dir::Down {
+            return if self.wire_can_survive_on(ns, below(p)) { s } else { self.air_state() };
+        }
+        if dir == Dir::Up {
+            return self.wire_connection_state(s, p);
+        }
+        let side = self.wire_side(p, dir, !self.view().conductor(self.get(above(p))));
+        if side.connected() == self.wire_get(s, dir).connected() && !self.wire_is_cross(s) {
+            self.wire_set(s, dir, side)
+        } else {
+            let power = self.view().get_int(s, PropKey::Power);
+            let cross = self.view().set_int(self.wire_cross_state(), PropKey::Power, power);
+            self.wire_connection_state(self.wire_set(cross, dir, side), p)
+        }
+    }
+
+    /// Dust holds on the block of state `s` at `q`.
+    fn wire_can_survive_on(&self, s: u32, q: P) -> bool {
+        self.view().sturdy(s, Dir::Up) && self.lid_bears(q, Dir::Up) || self.view().block(s) == self.table().id.hopper
     }
 
     fn wire_side(&self, p: P, d: Dir, can_up: bool) -> Side {
         let rp = rel(p, d);
         let rs = self.get(rp);
         if can_up {
-            let placeable = matches!(self.view().kind(rs), Kind::Trapdoor { .. }) || self.wire_can_survive_on(rs);
+            let placeable = matches!(self.view().kind(rs), Kind::Trapdoor { .. }) || self.wire_can_survive_on(rs, rp);
             if placeable && self.should_wire_connect(self.get(above(rp)), None) {
-                return if self.view().sturdy(rs, d.opposite()) { Side::Up } else { Side::Side };
+                let climbs = self.view().sturdy(rs, d.opposite()) && self.lid_bears(rp, d.opposite());
+                return if climbs { Side::Up } else { Side::Side };
             }
         }
         if !self.should_wire_connect(rs, Some(d))
-            && (self.view().conductor(rs) || !self.should_wire_connect(self.get(below(rp)), None))
+            && (self.conducts(rp) || !self.should_wire_connect(self.get(below(rp)), None))
         {
             Side::None
         } else {
@@ -1551,6 +1551,18 @@ pub(crate) trait SignalRules: BlockReader {
             return 0;
         }
         if v.kind(s) == Kind::Comparator { self.be_int(p, "OutputSignal") } else { 15 }
+    }
+
+    fn diode_input(&self, p: P, s: u32) -> i32 {
+        let d = self.view().facing(s);
+        let tp = rel(p, d);
+        let input = self.signal(tp, d);
+        if input >= 15 {
+            return input;
+        }
+        let ts = self.get(tp);
+        let wire = if self.view().kind(ts) == Kind::Wire { self.view().get_int(ts, PropKey::Power) } else { 0 };
+        input.max(wire)
     }
 
     fn diode_alternate(&self, p: P, s: u32, diodes_only: bool) -> i32 {

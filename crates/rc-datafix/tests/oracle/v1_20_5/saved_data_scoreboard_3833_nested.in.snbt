@@ -1,0 +1,5 @@
+{DataVersion: 3833, data: {
+Objectives: [{Name: "a", CriteriaName: "minecraft.mined:minecraft.chain", DisplayName: "{\"text\":\"o\"}"}, {Name: "b", CriteriaName: "minecraft.killed:minecraft.boat"}, {Name: "c", CriteriaName: "dummy"}],
+Teams: [{Name: "t", MemberNamePrefix: "{\"text\":\"p\"}", MemberNameSuffix: "{\"text\":\"s\"}", DisplayName: "{\"text\":\"d\"}"}],
+PlayerScores: [{Name: "x", Objective: "a", Score: 1, display: "{\"text\":\"y\"}"}]
+}}

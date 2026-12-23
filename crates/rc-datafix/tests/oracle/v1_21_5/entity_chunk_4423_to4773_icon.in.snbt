@@ -1,0 +1,6 @@
+{DataVersion: 4423, Entities: [
+  {id: "minecraft:zombie", Pos: [0d, 0d, 0d], Health: 5f, CustomName: "z", locator_bar_icon: {}, Passengers: [{id: "minecraft:chicken", Health: 4f}]},
+  {id: "minecraft:zombie", Health: 5f, CustomName: "z"},
+  {id: "minecraft:villager", Health: 5f, Inventory: ["minecraft:chain"], Offers: {Recipes: []}, locator_bar_icon: {color: 1, id: "x"}},
+  {id: "minecraft:donkey", Tame: 1b, Items: ["minecraft:chain"], equipment: {saddle: "minecraft:saddle"}, locator_bar_icon: {style: "a:b"}}
+]}

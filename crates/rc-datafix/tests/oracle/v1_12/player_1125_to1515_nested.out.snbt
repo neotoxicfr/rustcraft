@@ -1,0 +1,72 @@
+{
+    ShoulderEntityLeft: {
+        CustomName: "{\"text\":\"Polly\"}",
+        id: "minecraft:parrot",
+        HandItems: [{id: "minecraft:cobweb", Count: 1b}]
+    },
+    RootVehicle: {
+        Entity: {
+            Items: [{Slot: 2b, id: "minecraft:red_wool", Count: 1b}],
+            SaddleItem: {id: "minecraft:saddle", Count: 1b},
+            id: "minecraft:donkey",
+            CustomName: "{\"text\":\"Donk\"}",
+            Passengers: [
+                {
+                    DisplayTile: 1,
+                    id: "minecraft:command_block_minecart",
+                    CustomName: "{\"text\":\"@\"}",
+                    Passengers: [{id: "minecraft:experience_orb"}],
+                    LastOutput: "x",
+                    DisplayState: {Name: "minecraft:diorite"}
+                }
+            ]
+        },
+        Attach: [I; 1, 2, 3, 4]
+    },
+    recipeBook: {
+        isGuiOpen: 1b,
+        recipes: [
+            "minecraft:nether_brick",
+            "minecraft:snow",
+            "minecraft:snow_block",
+            "minecraft:oak_fence",
+            "minecraft:oak_wood",
+            "minecraft:stripped_oak_bark",
+            "mymod:boat",
+            "Bad Id"
+        ],
+        toBeDisplayed: ["minecraft:oak_boat"]
+    },
+    Pos: [0.5d, 64.0d, 0.5d],
+    Health: 20.0f,
+    ender_pearls: [{inTile: "stone", inData: 1b, id: "minecraft:ender_pearl"}],
+    EnderItems: [
+        {
+            Slot: 0b,
+            id: "minecraft:firework_rocket",
+            Count: 1b,
+            tag: {
+                ChargedProjectiles: [{id: "minecraft:cobweb", Count: 1b}],
+                Items: [{id: "minecraft:cobweb", Count: 1b}]
+            }
+        }
+    ],
+    DataVersion: 1125,
+    Dimension: 0,
+    SelectedItem: {id: "minecraft:wool", Count: 1b, Damage: 14s},
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {Items: [{Slot: 0b, id: "minecraft:yellow_bed", Count: 1b}], id: "minecraft:chest"}
+            }
+        }
+    ],
+    ShoulderEntityRight: {
+        Passengers: [{id: "minecraft:snow_golem"}],
+        ArmorItems: [{id: "minecraft:cobweb", Count: 1b}],
+        id: "minecraft:parrot"
+    }
+}

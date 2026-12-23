@@ -98,8 +98,16 @@ impl Server {
                     if !self.ent_is_living(*e) {
                         continue;
                     }
+                    // Refused while a swing keeps the arm busy (a player, a mob); the command
+                    // counts it either way.
                     let id = self.ent_id(*e);
-                    let _ = self.send(Event::Entity(EntityEvent::Swing { id, hand, kind, duration }));
+                    if let Some(i) = self.mob_index(id) {
+                        let mut m = self.mobs.list.take(i).expect("mob");
+                        self.mob_swing_arm(&mut m, hand, [kind, duration]);
+                        self.mobs.list.put(i, m);
+                    } else if self.on_player(*e, |sv| sv.swing_arm(hand, [kind, duration], true)).is_none() {
+                        let _ = self.send(Event::Entity(EntityEvent::Swing { id, hand, kind, duration }));
+                    }
                     t.track(self.touched(*e), 1);
                 }
                 self.track_feedback(
@@ -287,11 +295,13 @@ impl Server {
             // A player's last attacker may be another player (a hit, `damage … by` a player).
             E::Player => {
                 let m = &self.mobs;
-                self.remembered_attacker(m.player_hurt_by, m.player_hurt_by_player, m.player_ticks, &self.client_world)
+                let player = m.player_hurt_by_player.filter(|_| !m.player_attacker_died);
+                self.remembered_attacker(m.player_hurt_by, player, m.player_ticks, &self.client_world)
             }
             E::OtherPlayer(id) => {
                 let c = self.other_player(id)?;
-                self.remembered_attacker(c.player_hurt_by, c.player_hurt_by_player, c.player_ticks, &c.client_world)
+                let player = c.player_hurt_by_player.filter(|_| !c.player_attacker_died);
+                self.remembered_attacker(c.player_hurt_by, player, c.player_ticks, &c.client_world)
             }
             // G5-F05: interaction entity: the player of its last recorded hit.
             E::Other(i) => self.interaction_relation(i, "attack"),
@@ -671,6 +681,7 @@ impl Server {
         dir: (f64, f64),
     ) -> bool {
         let full = self.life.vit.cooldown <= 10 || self.dmg_tag(ty, "minecraft:bypasses_cooldown");
+        let at = self.pos;
         let hurt = match author {
             Some(a) if self.refuses_player_damage(&a.name) => false,
             Some(a) => {
@@ -682,7 +693,8 @@ impl Server {
             None => self.hurt(ty, amount),
         };
         if hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            self.player_knockback(0.4, dir.0, dir.1);
+            let (xd, zd) = self.knockback_once_up(Some(dir), at, false);
+            self.player_knockback(0.4, xd, zd);
         }
         hurt
     }

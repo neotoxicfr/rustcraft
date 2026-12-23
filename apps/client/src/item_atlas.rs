@@ -367,6 +367,11 @@ fn normal_matrix(m: &Mat4) -> [[f32; 3]; 3] {
 }
 
 impl ItemAtlas {
+    /// Sprite sheet of the items.
+    pub(crate) fn sheet(&self) -> &wgpu::Texture {
+        &self.sheet
+    }
+
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,

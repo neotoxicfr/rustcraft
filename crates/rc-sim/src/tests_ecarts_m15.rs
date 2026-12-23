@@ -661,7 +661,7 @@ fn a_lid_moves_a_snowball_and_a_bobber_but_no_bullet() {
     assert!(p.s.fishing_rod_use(0), "bobber not cast");
     p.s.proj.hooks[0].as_mut().expect("bobber").p.pos = [4.5, -58.9, 0.5];
     let area = rc_physics::Aabb { min: [4.0, -59.0, 0.0], max: [5.0, -58.5, 1.0] };
-    with_mob(&mut p, Kind::Shulker, |p, m| p.s.shulker_shove(m, &area, [0.0, 0.25, 0.0]));
+    with_mob(&mut p, Kind::Shulker, |p, m| p.s.shulker_shove(Some(m), &area, [0.0, 0.25, 0.0]));
     let y = |k: PKind| p.s.proj.list.iter().find(|a| a.kind == k).expect("projectile").pos[1];
     close(y(PKind::Snowball), -58.65, "snowball");
     close(y(PKind::ShulkerBullet), -58.9, "bullet");

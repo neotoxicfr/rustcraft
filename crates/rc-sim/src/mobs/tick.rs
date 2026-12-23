@@ -25,6 +25,10 @@ impl Server {
         self.riding_player_tick();
         self.mount_menu_tick();
         self.player_pushes_mobs();
+        // The host's own push comes with its world's walk (`cart_player_tick`).
+        if self.cmd.ticking.runs() && self.player_stands_here() {
+            self.player_pushes_carts();
+        }
         self.cubes_player_touch();
         self.pufferfish_player_touch();
     }
@@ -57,7 +61,7 @@ impl Server {
         self.mobs_tick();
     }
 
-    /// Mobs and the mob families (fangs, spits, bolts, crystals, ominous items) as their own walk
+    /// Mobs and the mob families (fangs, bolts, crystals, ominous items) as their own walk
     /// (tests that tick the mobs without the server tick; spawns, raids and the dragon fight
     /// come before the walk in the world tick, bells and spawner blocks after it with the block
     /// entities).
@@ -68,7 +72,7 @@ impl Server {
         let runs = self.cmd.ticking.runs();
         let mobs = bit(Fam::Mob)
             | if runs {
-                bit(Fam::Fang) | bit(Fam::Spit) | bit(Fam::Bolt) | bit(Fam::Crystal) | bit(Fam::Ominous)
+                bit(Fam::Fang) | bit(Fam::Bolt) | bit(Fam::Crystal) | bit(Fam::Ominous)
             } else {
                 0
             };
@@ -142,9 +146,8 @@ impl Server {
         self.bolts_post();
         if runs {
             // Arrows and bolts of mobs, witch potions, golem snowballs, drowned tridents,
-            // fireballs, wind charges: common projectile engine.
+            // fireballs, wind charges, llama spits: common projectile engine.
             self.fangs_post();
-            self.spits_post();
             self.end_world_post(); // Crystals
             self.ominous_items_post(); // Ominous item spawners
             if with_player {
@@ -246,6 +249,12 @@ impl Server {
         m.head_yaw_o = m.head_yaw;
         m.tick_count += 1;
         self.mob_boots_tick_effects(m); // Soul Speed particles and sound
+        // A sleeper read back, or converted in its sleep, starts on top of its bed.
+        if m.tick_count == 1
+            && let Some(bed) = m.sleeping_in()
+        {
+            self.put_on_bed(m, bed);
+        }
         // Base tick of the entity (iron golem run particles first).
         self.golem_base_tick(m);
         m.was_eyes_in_water = m.eyes_in_water;
@@ -283,8 +292,12 @@ impl Server {
         if m.alive() {
             let eye = super::mth::block_of([m.pos()[0], m.eye_y(), m.pos()[2]]);
             // The vex passes through blocks during its tick: never "in a wall". Only
-            // suffocating blocks count: a parrot against a pane does not suffocate.
-            if !super::illagers::no_physics(m) && self.in_wall([m.pos()[0], m.eye_y(), m.pos()[2]], m.width()) {
+            // suffocating blocks count: a parrot against a pane does not suffocate. A sleeper never
+            // does, under a ceiling as low as it may be.
+            if !super::illagers::no_physics(m)
+                && self.in_wall([m.pos()[0], m.eye_y(), m.pos()[2]], m.width())
+                && m.sleeping_in().is_none()
+            {
                 self.mob_hurt(m, "minecraft:in_wall", 1.0, None, None);
             }
             if m.eyes_in_water && !self.is_bubble_column(eye) {
@@ -381,19 +394,9 @@ impl Server {
         // Air of aquatic mobs out of water (after the base tick).
         super::sealife::handle_air(self, m, air_before);
         super::brainy::handle_air(self, m, air_before); // Axolotl, tadpole
-        if m.swing_time > 0 {
-            m.swing_time -= 1;
-        }
+        m.arm_swing_tick();
         // Tick of the living entity: item in use, then the AI step.
-        if m.use_ticks >= 0 {
-            // Crossbow sounds and loading.
-            if m.kind == Kind::Pillager || m.kind == Kind::Piglin {
-                self.crossbow_use_tick(m);
-            }
-            // Spear: contacts of any mob using one (piglins, zombies and their variants).
-            self.spear_use_tick(m);
-            m.use_ticks += 1;
-        }
+        self.mob_use_tick(m);
         // Equipment modifiers, then the hit list of a tamed animal (every 20 ticks).
         self.mob_gear_tick(m);
         if m.tick_count % 20 == 0
@@ -401,6 +404,7 @@ impl Server {
         {
             c.recheck(m.tick_count.max(0) as u64, m.health > 0.0 && !m.dead);
         }
+        self.wake_without_bed(m);
         if m.kind == Kind::Chicken {
             self.chicken_tick(m);
         }
@@ -413,6 +417,13 @@ impl Server {
         if m.kind == Kind::Wolf {
             super::persistent_anger::relink(self, m);
         }
+        if m.kind == Kind::Enderman {
+            // Its anger is updated before its step, on the target the last one left it.
+            let had = m.target;
+            super::persistent_anger::relink(self, m);
+            super::persistent_anger::update(self, m);
+            Self::enderman_target_changed(m, had);
+        }
         self.ai_step(m);
         if m.kind == Kind::Wolf {
             self.wolf_shake_start(m);
@@ -420,6 +431,9 @@ impl Server {
         }
         // Body.
         self.body_rotation(m);
+        if m.sleeping_in().is_some() {
+            m.pitch = 0.0;
+        }
         if m.kind.base() == Kind::Spider {
             m.climbing = m.horizontal_collision;
         }
@@ -727,9 +741,8 @@ impl Server {
         {
             self.move_control(m);
         }
-        // The steered camel does not turn its head alone; head bounded to 30°.
-        let camel = super::mounts::is_camel(m.kind);
-        if (camel && Self::mob_controller(m).is_some())
+        // The steered camel does not turn its head alone.
+        if (super::mounts::is_camel(m.kind) && Self::mob_controller(m).is_some())
             || super::sealife::look_control(m)
             || super::brainy::look_control(self, m)
             || self.wild_look_control(m)
@@ -738,9 +751,6 @@ impl Server {
         {
         } else if !self.sulfur_look_control(m) {
             self.look_control(m);
-            if camel && !m.nav.is_done() {
-                m.head_yaw = super::mth::rotate_if_necessary(m.head_yaw, m.body_yaw, 30.0);
-            }
         }
     }
 
@@ -858,9 +868,13 @@ impl Server {
     }
 
     /// Client-side body rotation (called by the end-of-tick rotation).
-    fn body_rotation(&self, m: &mut Mob) {
-        // The curled-up armadillo does not turn its body.
-        if super::brainy::freezes_body(m) || super::end::immobile(m) {
+    pub(super) fn body_rotation(&self, m: &mut Mob) {
+        // The curled-up armadillo does not turn its body, nor does a camel that sits or changes
+        // its pose.
+        if super::brainy::freezes_body(m)
+            || super::end::immobile(m)
+            || (super::mounts::is_camel(m.kind) && super::mounts::camel::refuse_to_move(self, m))
+        {
             return;
         }
         // Frozen creaking; mounted happy ghast (head and body on the yaw).

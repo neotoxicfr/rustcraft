@@ -1,0 +1,11 @@
+{
+    DataVersion: 4071,
+    size: [I; 1, 1, 1],
+    entities: [{pos: [0.0d, 0.0d, 0.0d], blockPos: [I; 0, 0, 0], nbt: {id: "minecraft:salmon"}}],
+    blocks: [{state: 0, pos: [I; 0, 0, 0], nbt: {id: "furnace", BurnTime: 164s}}],
+    palette: [{Name: "minecraft:creaking_heart", Properties: {active: "true"}}],
+    palettes: [
+        [{Name: "minecraft:creaking_heart", Properties: {active: "true"}}],
+        [{Name: "minecraft:creaking_heart", Properties: {active: "true"}}]
+    ]
+}

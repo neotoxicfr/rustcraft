@@ -1,0 +1,23 @@
+{
+    DataVersion: 4786,
+    0: [
+        {
+            id: "swamp_explorer_map",
+            count: 1,
+            components: {
+                "minecraft:map_color": 1,
+                "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}]
+            }
+        },
+        "stick",
+        {}
+    ],
+    1: [
+        {
+            id: "minecraft:red_bed",
+            count: 1,
+            components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}
+        }
+    ],
+    2: []
+}

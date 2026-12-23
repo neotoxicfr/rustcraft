@@ -1,0 +1,13 @@
+{
+    data: {
+        frames: [{entity_id: 7, pos: [I; 1, 2, 3], rotation: 90}, {Extra: 1b, pos: 5}, 5],
+        scale: 0b,
+        banners: [
+            {color: "white", name: "{\"text\":\"home\"}", pos: {X: 10, Y: 64, Z: -3}},
+            {pos: {X: 1, Y: 2}},
+            {Extra: 1b, pos: [I; 1, 2, 3]},
+            5
+        ]
+    },
+    DataVersion: 3463
+}

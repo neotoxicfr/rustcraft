@@ -133,7 +133,7 @@ impl Server {
             return;
         }
         self.contact.ticking_item = Some((d.pos, false));
-        let src = self.item_source(d);
+        let src = self.item_src(d);
         if let Some(under) = d.body.stepped_on {
             self.object_step_on(under, d.pos, || src);
         }

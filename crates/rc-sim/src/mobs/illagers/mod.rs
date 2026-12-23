@@ -288,10 +288,6 @@ pub fn define_data(m: &mut Mob) {
 }
 
 pub fn sync_data(m: &mut Mob) {
-    // Item in use (crossbow drawn, potion drunk): flag 1 of index 8, right hand.
-    // The witch never "uses" an item on the living side: her drink goes through index 17.
-    let using = m.kind != Kind::Witch && m.use_ticks >= 0;
-    m.set(8, Meta::Byte(i8::from(using)));
     // Vex: its no gravity from the first tick is a common value.
     if m.kind == Kind::Vex {
         m.set(16, Meta::Byte(i8::from(m.ill.vex_charging)));

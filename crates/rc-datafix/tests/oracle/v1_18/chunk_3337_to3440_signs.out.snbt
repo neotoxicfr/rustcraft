@@ -1,0 +1,198 @@
+{
+    block_entities: [
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            keepPacked: 0b,
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            x: 1,
+            y: 2,
+            z: 3,
+            id: "minecraft:sign",
+            front_text: {
+                color: "red",
+                messages: ["{\"text\":\"a\"}", "{\"text\":\"b\"}", "{\"text\":\"c\"}", "{\"text\":\"d\"}"],
+                has_glowing_text: 1b
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"b\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                filtered_messages: ["{\"text\":\"a\"}", "{\"text\":\"b\"}", "{\"text\":\"***\"}", "{\"text\":\"d\"}"],
+                messages: ["{\"text\":\"a\"}", "{\"text\":\"b\"}", "{\"text\":\"c\"}", "{\"text\":\"d\"}"],
+                has_glowing_text: 0b,
+                color: "black"
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:hanging_sign",
+            front_text: {
+                filtered_messages: ["{\"text\":\"a\"}", "{\"text\":\"b\"}", "{\"text\":\"***\"}", "{\"text\":\"d\"}"],
+                messages: ["{\"text\":\"a\"}", "{\"text\":\"b\"}", "{\"text\":\"c\"}", "{\"text\":\"d\"}"],
+                has_glowing_text: 0b,
+                color: "blue"
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                filtered_messages: [5, "{\"text\":\"b\"}", "{\"text\":\"c\"}", "{\"text\":\"d\"}"],
+                messages: ["{\"text\":\"a\"}", "{\"text\":\"b\"}", "{\"text\":\"c\"}", "{\"text\":\"d\"}"],
+                has_glowing_text: "x",
+                color: 5
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: [5, "{\"text\":\"b\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            }
+        },
+        {
+            Items: [
+                {
+                    Slot: 0b,
+                    id: "minecraft:oak_sign",
+                    Count: 1b,
+                    tag: {
+                        BlockEntityTag: {
+                            back_text: {
+                                color: "black",
+                                messages: [
+                                    "{\"text\":\"\"}",
+                                    "{\"text\":\"\"}",
+                                    "{\"text\":\"\"}",
+                                    "{\"text\":\"\"}"
+                                ],
+                                has_glowing_text: 0b
+                            },
+                            _filtered_correct: 1b,
+                            is_waxed: 0b,
+                            id: "minecraft:sign",
+                            front_text: {
+                                color: "black",
+                                messages: [
+                                    "{\"text\":\"a\"}",
+                                    "{\"text\":\"\"}",
+                                    "{\"text\":\"\"}",
+                                    "{\"text\":\"\"}"
+                                ],
+                                has_glowing_text: 0b
+                            }
+                        }
+                    }
+                },
+                {
+                    Slot: 1b,
+                    id: "minecraft:oak_hanging_sign",
+                    Count: 1b,
+                    tag: {BlockEntityTag: {Text1: "{\"text\":\"a\"}"}}
+                },
+                {
+                    Slot: 2b,
+                    id: "minecraft:oak_hanging_sign",
+                    Count: 1b,
+                    tag: {
+                        BlockEntityTag: {
+                            back_text: {
+                                color: "black",
+                                messages: [
+                                    "{\"text\":\"\"}",
+                                    "{\"text\":\"\"}",
+                                    "{\"text\":\"\"}",
+                                    "{\"text\":\"\"}"
+                                ],
+                                has_glowing_text: 0b
+                            },
+                            _filtered_correct: 1b,
+                            is_waxed: 0b,
+                            id: "minecraft:hanging_sign",
+                            front_text: {
+                                color: "black",
+                                messages: [
+                                    "{\"text\":\"a\"}",
+                                    "{\"text\":\"\"}",
+                                    "{\"text\":\"\"}",
+                                    "{\"text\":\"\"}"
+                                ],
+                                has_glowing_text: 0b
+                            }
+                        }
+                    }
+                },
+                {
+                    Slot: 3b,
+                    id: "minecraft:mangrove_sign",
+                    Count: 1b,
+                    tag: {BlockEntityTag: {Text1: "{\"text\":\"a\"}"}}
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 3337
+}

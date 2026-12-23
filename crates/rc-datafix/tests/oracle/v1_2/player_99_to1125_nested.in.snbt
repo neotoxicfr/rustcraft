@@ -1,0 +1,60 @@
+{
+    DataVersion: 99,
+    Inventory: [
+        {
+            id: "stone",
+            Count: 1b,
+            tag: {
+                EntityTag: {
+                    id: "Zombie",
+                    Equipment: [{id: 350s, Count: 1b}],
+                    Passengers: [{id: "Item", Item: {id: "minecraft:cooked_fished", Count: 1b}}]
+                },
+                CanDestroy: ["stone", 1b],
+                CanPlaceOn: ["dirt"],
+                Items: [{id: 350s, Count: 1b}],
+                ChargedProjectiles: [{id: 350s, Count: 1b}],
+                pages: ["a"],
+                filtered_pages: {0: "a"},
+                display: {Name: "x", Lore: ["a"]}
+            }
+        },
+        {
+            id: "chest",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {
+                    Items: [
+                        {id: "minecraft:cooked_fished", Count: 1b},
+                        {
+                            id: "dispenser",
+                            Count: 1b,
+                            tag: {BlockEntityTag: {Items: [{id: "minecraft:cooked_fished", Count: 1b}]}}
+                        }
+                    ]
+                }
+            }
+        },
+        {id: 350s, Count: 1b}
+    ],
+    EnderItems: [
+        {
+            id: "stone",
+            Count: 1b,
+            tag: {
+                EntityTag: {
+                    id: "Zombie",
+                    Equipment: [{id: 350s, Count: 1b}],
+                    Passengers: [{id: "Item", Item: {id: "minecraft:cooked_fished", Count: 1b}}]
+                },
+                CanDestroy: ["stone", 1b],
+                CanPlaceOn: ["dirt"],
+                Items: [{id: 350s, Count: 1b}],
+                ChargedProjectiles: [{id: 350s, Count: 1b}],
+                pages: ["a"],
+                filtered_pages: {0: "a"},
+                display: {Name: "x", Lore: ["a"]}
+            }
+        }
+    ]
+}

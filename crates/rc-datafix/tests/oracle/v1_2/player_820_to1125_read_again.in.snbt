@@ -1,0 +1,1 @@
+{ShoulderEntityLeft: {id: "parrot", HandItems: [{id: "bed"}, {}]}, ShoulderEntityRight: {id: "shulker"}, Inventory: [{id: "command_block", tag: {BlockEntityTag: {LastOutput: "x"}}}, {id: "bed", Damage: "x"}, {id: "bed", Damage: 0.9d}]}

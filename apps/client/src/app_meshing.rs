@@ -142,7 +142,11 @@ impl App {
                 let old = sec.blocks.get(usize::from(i));
                 self.block_entities.on_block_change(pos, old, state);
                 let block = |s: u32| self.data.states.get(s as usize).map(|s| s.block);
-                self.tech.on_block_change(pos, block(old) == block(state));
+                let same_block = block(old) == block(state);
+                self.tech.on_block_change(pos, same_block);
+                if !same_block {
+                    self.fx.jukebox_replaced(pos, &mut self.audio, &mut self.entities, &self.data.entity_dims);
+                }
             }
         }
         // Changes that touch the light: local relight before the next meshing. With the perf log,
@@ -182,6 +186,10 @@ impl App {
             col.update_heightmaps(i & 15, sy as usize * 16 + (i >> 8), (i >> 4) & 15, state, &self.world.hm_rules, height);
         }
         self.world.touch_blocks(cx, sy, cz, changed.iter().copied());
+        if counted && !changed.is_empty() {
+            let by_player = matches!(origin, ChangeOrigin::Prediction);
+            self.change_delays.changed((cx, cz), sy as usize, by_player, Instant::now());
+        }
         CHANGED_CELLS.set(changed);
         let view = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let b = weather::Blocking { data: &self.data, phys: &self.phys };
@@ -272,6 +280,10 @@ impl App {
             job.reuse = reuse;
             if live && perf_log::on() {
                 self.count_partial_reach(x, z);
+            }
+            if perf_log::on() {
+                let read = job.reuse.as_ref().map_or(Sections::ALL, |(sections, _)| *sections);
+                self.change_delays.queued((x, z), read, version, Instant::now());
             }
             self.world.meshes.note_job(&job);
             job.shade = self.shade;

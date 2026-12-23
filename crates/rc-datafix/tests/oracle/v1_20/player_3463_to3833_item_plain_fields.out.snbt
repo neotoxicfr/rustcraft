@@ -1,0 +1,181 @@
+{
+    Inventory: [
+        {
+            count: 0,
+            components: {
+                "minecraft:attribute_modifiers": {
+                    modifiers: [{name: "", amount: 2, type: "minecraft:generic.armor", operation: "add_value"}],
+                    show_in_tooltip: 0b
+                },
+                "minecraft:enchantments": {show_in_tooltip: 0b, levels: {}},
+                "minecraft:damage": 0s,
+                "minecraft:enchantment_glint_override": 1b,
+                "minecraft:can_break": {
+                    show_in_tooltip: 0b,
+                    predicates: [
+                        {nbt: "{x:{y:1}", blocks: "minecraft:stone", state: {a: "b", c: "d"}},
+                        {blocks: "#minecraft:logs"}
+                    ]
+                },
+                "minecraft:custom_data": {StoredEnchantments: [{lvl: 1s, id: "x"}]},
+                "minecraft:hide_additional_tooltip": {},
+                "minecraft:dyed_color": {rgb: 10511680, show_in_tooltip: 0b}
+            },
+            id: "minecraft:stick"
+        },
+        {count: 1, components: {"minecraft:custom_model_data": 0}, id: "minecraft:stick"},
+        {
+            count: 1,
+            components: {
+                "minecraft:custom_model_data": "x",
+                "minecraft:custom_data": {Unknown: {a: 1}},
+                "minecraft:repair_cost": 0b,
+                "minecraft:damage": 5L
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:block_state": {
+                    a: "1.0",
+                    b: "0.5",
+                    c: "1.0E-4",
+                    d: "1.2345678E7",
+                    powered: "yes",
+                    e: "0.001",
+                    level: "2",
+                    f: "9999999.0",
+                    g: "0.1",
+                    h: "0.0",
+                    i: [1],
+                    facing: "north",
+                    delay: "4",
+                    lit: "true",
+                    up: "true",
+                    open: "false",
+                    age: "3"
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {count: 1, components: {"minecraft:block_state": "x"}, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:block_state": {}}, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:entity_data": {a: 1}}, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:entity_data": 5}, id: "minecraft:stick"},
+        {
+            count: 1,
+            components: {
+                "minecraft:entity_data": {
+                    ArmorItems: [{count: 1, id: "minecraft:turtle_scute"}],
+                    id: "minecraft:armor_stand"
+                }
+            },
+            id: "minecraft:armor_stand"
+        },
+        {
+            count: 1,
+            components: {"minecraft:entity_data": {id: "minecraft:cow", leash: [I; 1, 2, 3]}},
+            id: "minecraft:pig_spawn_egg"
+        },
+        {
+            count: 1,
+            components: {"minecraft:entity_data": {Leash: {X: 1, Y: 2, Z: 3}, id: "minecraft:oak_boat"}},
+            id: "minecraft:oak_boat"
+        },
+        {
+            count: 1,
+            components: {"minecraft:entity_data": {Leash: {X: 1, Y: 2, Z: 3}, id: "minecraft:bogged"}},
+            id: "minecraft:bogged_spawn_egg"
+        },
+        {count: 1, components: {"minecraft:unbreakable": {}}, id: "minecraft:stick"},
+        {
+            count: 1,
+            components: {"minecraft:unbreakable": {show_in_tooltip: 0b}},
+            id: "minecraft:stick"
+        },
+        {count: 1, id: "minecraft:stick"},
+        {count: 1, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:enchantments": {levels: {a: 2}}}, id: "minecraft:stick"},
+        {
+            count: 1,
+            components: {"minecraft:enchantments": {show_in_tooltip: 0b, levels: {a: 1}}},
+            id: "minecraft:stick"
+        },
+        {count: 1, components: {"minecraft:enchantment_glint_override": 1b}, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:enchantment_glint_override": 1b}, id: "minecraft:stick"},
+        {
+            count: 1,
+            components: {"minecraft:enchantments": {show_in_tooltip: 0b, levels: {}}},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:hide_additional_tooltip": {},
+                "minecraft:enchantments": {show_in_tooltip: 0b, levels: {}}
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:stored_enchantments": {show_in_tooltip: 0b, levels: {a: 255}},
+                "minecraft:hide_additional_tooltip": {},
+                "minecraft:enchantments": {levels: {b: 1}}
+            },
+            id: "minecraft:enchanted_book"
+        },
+        {
+            count: 1,
+            components: {"minecraft:enchantment_glint_override": 1b},
+            id: "minecraft:enchanted_book"
+        },
+        {
+            count: 1,
+            components: {"minecraft:attribute_modifiers": {modifiers: []}},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {"minecraft:attribute_modifiers": {modifiers: [], show_in_tooltip: 0b}},
+            id: "minecraft:stick"
+        },
+        {count: 1, id: "minecraft:stick"},
+        {
+            count: 1,
+            components: {
+                "minecraft:attribute_modifiers": {
+                    modifiers: [
+                        {
+                            name: "n",
+                            amount: 1.5d,
+                            slot: "head",
+                            type: "generic.armor",
+                            operation: "add_multiplied_base",
+                            uuid: [I; 1, 2, 3, 4]
+                        },
+                        {name: "", operation: "add_multiplied_total", amount: 0.0d},
+                        {name: "", operation: "add_value", amount: 0.0d},
+                        {name: "", operation: "add_value", amount: 0.0d}
+                    ]
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {"minecraft:trim": {material: "iron", pattern: "sentry"}},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {"minecraft:trim": {material: "iron", show_in_tooltip: 0b}},
+            id: "minecraft:stick"
+        },
+        {count: 1, components: {"minecraft:trim": "x"}, id: "minecraft:stick"},
+        {count: 1, id: "minecraft:stick"},
+        {count: 1, id: "minecraft:stick"}
+    ],
+    DataVersion: 3463
+}

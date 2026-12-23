@@ -1,0 +1,22 @@
+{
+    DataVersion: 3086,
+    Inventory: [
+        {
+            id: "minecraft:chest",
+            Count: 1b,
+            Slot: 0b,
+            tag: {
+                BlockEntityTag: {
+                    Items: [
+                        {
+                            id: "minecraft:frog_spawn_egg",
+                            Count: 1b,
+                            Slot: 0b,
+                            tag: {EntityTag: {Variant: -1}}
+                        }
+                    ]
+                }
+            }
+        }
+    ]
+}

@@ -6,7 +6,7 @@ use hashbrown::HashMap;
 use serde_json::Value;
 
 use crate::Assets;
-use crate::texture::Image;
+use crate::texture::{Animation, Image};
 
 /// Slots `dyn/server_icon/<i>` (64 × 64, empty) reserved for the server icons.
 pub const SERVER_ICON_SLOTS: usize = 32;
@@ -51,8 +51,16 @@ pub const KNOWN_ATLASES: [&str; 12] = [
 /// Image (first frame of an animation) of sprite `sprite` of atlas `atlas`, from the definition
 /// of the atlas in every pack ([`crate::atlas`]).
 pub fn atlas_sprite(assets: &Assets, atlas: &str, sprite: &str) -> Option<Image> {
-    let full = |id: &str| if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
-    crate::atlas::Atlas::load(assets, atlas).sprite(assets, &full(sprite))
+    crate::atlas::Atlas::load(assets, atlas).sprite(assets, &full_id(sprite))
+}
+
+/// Like [`atlas_sprite`], every frame, with the animation of the sprite if it has one.
+pub fn atlas_frames(assets: &Assets, atlas: &str, sprite: &str) -> Option<(Vec<Image>, Option<Animation>)> {
+    crate::atlas::Atlas::load(assets, atlas).frames(assets, &full_id(sprite))
+}
+
+fn full_id(id: &str) -> String {
+    if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") }
 }
 
 /// Scaling of a sprite drawn at a size different from its own.

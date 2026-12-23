@@ -1,0 +1,4 @@
+{DataVersion: 4542, Entities: [
+  {id: "minecraft:pig", Passengers: [{id: "minecraft:mannequin", Passengers: [{id: "minecraft:villager"}]}]},
+  {id: "minecraft:pig", Passengers: [{id: "minecraft:copper_golem", Passengers: [{id: "minecraft:villager"}]}]}
+]}

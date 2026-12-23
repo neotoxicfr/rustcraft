@@ -385,7 +385,17 @@ pub(crate) fn breed_goal(speed: f64) -> Goal {
 }
 
 pub(crate) fn tempt(speed: f64, food: &'static str, scare: bool) -> Goal {
-    Goal::Tempt { speed, food: Food::Tag(food), scare, stop: 2.5, calm: 0, p: [0.0; 3], prot: [0.0; 2], on: false }
+    Goal::Tempt {
+        speed,
+        food: Food::Tag(food),
+        scare,
+        stop: 2.5,
+        calm: 0,
+        p: [0.0; 3],
+        prot: [0.0; 2],
+        on: false,
+        selected: None,
+    }
 }
 
 pub(crate) fn follow_parent(speed: f64) -> Goal {
@@ -794,29 +804,10 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
         Kind::Rabbit | Kind::Mooshroom | Kind::Ocelot | Kind::PolarBear => {
             let Some(pi) = s.mob_index(partner) else { return true };
             let pv = s.mobs.list.get(pi).map_or(0, |p| p.variant);
-            let mut baby = s.new_mob(m.kind, m.pos(), 0.0);
+            let mut baby = offspring(s, m, pv);
             baby.age = -24000;
-            match m.kind {
-                Kind::Rabbit => {
-                    let mut v = rabbit::random_variant(s, m.block_pos());
-                    if m.rng.next_int_bound(20) != 0 {
-                        v = if m.rng.next_bool() { pv } else { m.variant };
-                    }
-                    rabbit::set_variant(&mut baby, v);
-                }
-                Kind::Mooshroom => {
-                    baby.variant = if m.variant == pv && m.rng.next_int_bound(1024) == 0 {
-                        1 - m.variant
-                    } else if m.rng.next_bool() {
-                        m.variant
-                    } else {
-                        pv
-                    };
-                }
-                _ => {}
-            }
             baby.yaw = 0.0;
-            s.s9_bred(m, partner, Some(&baby)); // S9 (before love is forgotten, which erases its cause)
+            s.s9_bred(m, partner, Some(&baby)); // S9
             m.age = 6000;
             m.reset_love();
             if let Some(p) = s.mobs.list.get_mut(pi) {
@@ -826,13 +817,38 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
             s.mob_event(m, 18);
             if s.rule("minecraft:mob_drops", true) {
                 let xp = m.rng.next_int_bound(7) + 1;
-                s.spawn_orbs(m.pos(), xp);
+                s.add_orb(m.pos(), xp);
             }
             s.add_mob(baby);
             true
         }
         _ => false,
     }
+}
+
+/// The young of `m` and of a partner of variant `pv`, with the variant it takes (not yet a baby).
+pub fn offspring(s: &mut Server, m: &mut Mob, pv: i32) -> Mob {
+    let mut baby = s.new_mob(m.kind, m.pos(), 0.0);
+    match m.kind {
+        Kind::Rabbit => {
+            let mut v = rabbit::random_variant(s, m.block_pos());
+            if m.rng.next_int_bound(20) != 0 {
+                v = if m.rng.next_bool() { pv } else { m.variant };
+            }
+            rabbit::set_variant(&mut baby, v);
+        }
+        Kind::Mooshroom => {
+            baby.variant = if m.variant == pv && m.rng.next_int_bound(1024) == 0 {
+                1 - m.variant
+            } else if m.rng.next_bool() {
+                m.variant
+            } else {
+                pv
+            };
+        }
+        _ => {}
+    }
+    baby
 }
 
 /// The "can fall in love" test / usable breeding goal.
@@ -868,11 +884,14 @@ pub fn panic_tag(m: &Mob, tag: &'static str) -> &'static str {
     }
 }
 
-/// Panic in progress (tick): rabbit speed, parrot teleportation to its owner.
+/// Panic in progress (tick): rabbit speed, tamed animal's teleportation to its owner.
 pub fn panic_tick(s: &mut Server, m: &mut Mob, speed: f64) {
     match m.kind {
         Kind::Rabbit => rabbit::set_speed_modifier(m, speed),
-        Kind::Parrot => parrot::panic_tick(s, m),
+        Kind::Parrot | Kind::Wolf | Kind::Cat => match s.seat_of_owner_not_installed(m) {
+            Some(owner) => s.with_owner_installed(m, owner, parrot::panic_tick),
+            None => parrot::panic_tick(s, m),
+        },
         _ => {}
     }
 }

@@ -142,10 +142,11 @@ fn fish_swim_flop_and_bucket() {
             Event::Sound(sp) if sp.sound == SoundRef::Id(empty) => empty_snd = true,
             _ => {}
         }
-        back.is_some() && from_bucket && empty_snd
+        back.is_some() && from_bucket
     });
     eprintln!("bucket emptied: cod {back:?}, from bucket {from_bucket}, sound {empty_snd}");
-    assert!(back.is_some() && from_bucket && empty_snd, "cod bucket not emptied");
+    assert!(back.is_some() && from_bucket, "cod bucket not emptied");
+    assert!(!empty_snd, "emptying sound sent back to the player, whose client plays it");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);

@@ -22,28 +22,28 @@ pub mod info {
 
 /// Table of light properties per state.
 pub fn state_info(d: &VersionData) -> Vec<u16> {
-    d.states
-        .iter()
-        .map(|s| {
-            let mut v = u16::from(s.light_emission.min(15));
-            if s.light & light_bits::EMISSIVE != 0 {
-                v |= info::EMISSIVE;
-            }
-            if s.light & light_bits::DARK_SHADE != 0 {
-                v |= info::DARK_SHADE;
-            }
-            if s.has(flags::FULL_COLLISION) {
-                v |= info::FULL_COLLISION;
-            }
-            if s.light_dampening == 0 {
-                v |= info::NO_DAMPENING;
-            }
-            if s.has(flags::SOLID_RENDER) {
-                v |= info::SOLID_RENDER;
-            }
-            v
-        })
-        .collect()
+    d.states.iter().map(info_of).collect()
+}
+
+/// Light properties of a state (bits of [`info`]).
+pub fn info_of(s: &rc_data::StateInfo) -> u16 {
+    let mut v = u16::from(s.light_emission.min(15));
+    if s.light & light_bits::EMISSIVE != 0 {
+        v |= info::EMISSIVE;
+    }
+    if s.light & light_bits::DARK_SHADE != 0 {
+        v |= info::DARK_SHADE;
+    }
+    if s.has(flags::FULL_COLLISION) {
+        v |= info::FULL_COLLISION;
+    }
+    if s.light_dampening == 0 {
+        v |= info::NO_DAMPENING;
+    }
+    if s.has(flags::SOLID_RENDER) {
+        v |= info::SOLID_RENDER;
+    }
+    v
 }
 
 /// Reading of the light levels around the column to mesh.
@@ -1432,6 +1432,43 @@ pub fn quad_light<C: CellKind, F: Fn(i32, i32, i32) -> u32>(
             weight(sides[i], pos) * weight(sides[j], pos)
         });
         blend(&corner, &w, q.emission)
+    })
+}
+
+/// Light per vertex of a quad of a block drawn alone in a world of air (pushed by a piston,
+/// falling, transient): the rules of [`quad_light`] with every other cell taken for air, so nothing
+/// darkens a corner, but with the real light `raw` (block, sky) of the cells around `p`. `own`:
+/// properties of the block itself ([`info_of`]).
+pub fn lone_quad_light(
+    raw: &mut impl FnMut([i32; 3]) -> (u8, u8),
+    p: [i32; 3],
+    own: u16,
+    q: &QuadGeom<'_>,
+    smooth: bool,
+) -> Vertices {
+    let d = q.dir;
+    let is_stuck = stuck(q, own & info::FULL_COLLISION != 0);
+    if !smooth {
+        let at = match q.cull {
+            Some(c) => add(p, c),
+            None if is_stuck => add(p, d),
+            None => p,
+        };
+        return [(floor_emission(with_emission(pack(raw(at), 0), own), q.emission), 255); 4];
+    }
+    let mut air = |at| pack(raw(at), 0);
+    let sides = SIDES[d as usize];
+    let base = if is_stuck { add(p, d) } else { p };
+    let edges = sides.map(|c| air(add(base, c)));
+    let diags = CORNERS.map(|(i, j)| (air(add(add(base, sides[i]), sides[j])), 1.0));
+    let own_shade = if is_stuck { 1.0 } else { shade(own) };
+    let corners = mix_corners(edges, [1.0; 4], diags, air(add(p, d)), own_shade);
+    std::array::from_fn(|k| {
+        let w = std::array::from_fn(|c| {
+            let (i, j) = CORNERS[c];
+            weight(sides[i], &q.pos[k]) * weight(sides[j], &q.pos[k])
+        });
+        blend(&corners, &w, q.emission)
     })
 }
 

@@ -227,12 +227,12 @@ fn a_fox_left_with_the_bowl_of_its_stew_gives_off_a_vibration() {
 
     fox.equipment[0] = food("minecraft:sweet_berries", 2);
     p.s.mobs.rec.vib.log.clear();
-    crate::mobs::wild::fox::eat_mouth_item(&mut p.s, &mut fox);
+    p.s.mob_consume(&mut fox, 0);
     assert_eq!(fox.equipment[0].as_ref().map(|s| s.count), Some(1), "one berry left");
     assert_eq!(game_events_named_any(&mut p, &EQUIP_EVENTS), 0, "same stack");
 
     fox.equipment[0] = food("minecraft:mushroom_stew", 1);
-    crate::mobs::wild::fox::eat_mouth_item(&mut p.s, &mut fox);
+    p.s.mob_consume(&mut fox, 0);
     assert_eq!(main_hand(&fox), Some("minecraft:bowl"), "the stew's bowl");
     assert_eq!(game_events(&mut p, "minecraft:unequip"), 1, "the bowl taken in the mouth");
     p.s.mobs.list.put(at, fox);

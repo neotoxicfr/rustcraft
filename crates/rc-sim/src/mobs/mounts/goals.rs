@@ -77,6 +77,7 @@ fn register_llama(m: &mut Mob) {
             p: [0.0; 3],
             prot: [0.0; 2],
             on: false,
+            selected: None,
         },
     );
     g.add(6, follow_parent(1.0));

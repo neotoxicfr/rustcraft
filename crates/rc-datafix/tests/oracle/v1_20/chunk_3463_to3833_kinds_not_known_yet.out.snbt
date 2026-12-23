@@ -1,0 +1,39 @@
+{
+    zPos: 0,
+    block_entities: [
+        {x: 0, y: 64, z: 0, id: "minecraft:trial_spawner", total_mobs: 4.0f},
+        {
+            x: 1,
+            y: 64,
+            z: 0,
+            id: "minecraft:vault",
+            config: {key_item: {id: "minecraft:scute", Count: 1b}}
+        },
+        {x: 2, y: 64, z: 0, Items: [{Slot: 0b, id: "minecraft:scute", Count: 1b}], id: "crafter"},
+        {
+            x: 5,
+            y: 64,
+            z: 0,
+            Items: [{count: 1, Slot: 0b, id: "minecraft:turtle_scute"}],
+            id: "minecraft:chest"
+        },
+        {
+            x: 3,
+            y: 64,
+            z: 0,
+            Items: [{Slot: 0b, id: "minecraft:scute", Count: 1b}],
+            id: "othermod:box"
+        },
+        {
+            x: 4,
+            y: 64,
+            z: 0,
+            Items: [{Slot: 0b, id: "minecraft:scute", Count: 1b}, 5],
+            id: "minecraft:chest"
+        },
+        5
+    ],
+    DataVersion: 3463,
+    xPos: 0,
+    entities: [{Item: {id: "minecraft:scute", Count: 1b}, id: "minecraft:item"}, {id: "minecraft:breeze"}]
+}

@@ -115,9 +115,9 @@ impl App {
         let block_range = self.player.attribute("minecraft:block_interaction_range").unwrap_or(4.5);
         let entity_range = self.player.attribute("minecraft:entity_interaction_range").unwrap_or(3.0);
         let (data, full, held) = (&self.data, self.act.full_shape, self.aiming_item());
+        let lids = self.block_entities.raised_lids();
         let shape = |x: i32, y: i32, z: i32| -> pick::Shape<'_> {
-            aim_shape(data, full, held, view.state(x, y, z), [x, y, z])
-                .map_or_else(|| pick::plain(&[]), |(i, shift)| (data.shape(i), shift))
+            crate::grid_world::aimed_boxes(data, lids, full, held, view.state(x, y, z), [x, y, z])
         };
         // Interaction shape (cauldrons, composter, hopper, scaffolding): aimed face.
         let interaction = |x: i32, y: i32, z: i32| rc_physics::ray::interaction_shape(data, view.state(x, y, z));
@@ -212,9 +212,10 @@ impl App {
     /// outline outside the world border; in adventure, only if the held item can break
     /// the block or be placed on it.
     /// Targeted block outline: shape (boxes read by the caller with `data.shape`,
-    /// only when the outline needs them), block corner relative to the camera origin, drawn after the
+    /// only when the outline needs them), the box that replaces it for a shulker box whose lid is
+    /// raised, block corner relative to the camera origin, drawn after the
     /// translucent layer.
-    pub(crate) fn outline_target(&self, hit: pick::Hit) -> Option<(u16, [f32; 3], bool)> {
+    pub(crate) fn outline_target(&self, hit: pick::Hit) -> Option<(u16, Option<rc_data::Aabb>, [f32; 3], bool)> {
         let pick::Hit::Block { pos, .. } = hit else { return None };
         let view = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let state = view.state(pos[0], pos[1], pos[2]);
@@ -229,7 +230,9 @@ impl App {
             (None, 3) => self.hud.spectator_aim,
             _ => self.inventory.hotbar(self.hud.selected).is_some_and(|s| {
                 let v = item_use::ItemView::new(s, &self.data, &self.act.ids);
-                v.can_break(&self.data, &self.act.tags, state) || v.can_place_on(&self.data, &self.act.tags, state)
+                let block_data = |p: [i32; 3]| self.known_block_data(p);
+                let block = item_use::TestedBlock { state, pos, block_data: &block_data, memory: &self.act.adventure };
+                v.can_break(&self.data, &self.act.tags, &block) || v.can_place_on(&self.data, &self.act.tags, &block)
             }),
         };
         // Air has an empty shape: discarded with it.
@@ -250,7 +253,8 @@ impl App {
             (f64::from(pos[1]) + shift[1]) as f32,
             (f64::from(pos[2] - origin[1]) + shift[2]) as f32,
         ];
-        Some((shape, corner, translucent))
+        let lid = rc_physics::lid::raised_at(self.block_entities.raised_lids(), state, pos).map(|l| l.shape);
+        Some((shape, lid, corner, translucent))
     }
 }
 

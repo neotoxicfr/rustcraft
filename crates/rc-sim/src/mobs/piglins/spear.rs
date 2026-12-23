@@ -1,91 +1,47 @@
-//! Spear held by a mob (kinetic weapon): spear parameters, contact damage over
-//! the course of use, piglin brain behaviors (approach, charge, retreat) and zombified
-//! piglin goal. Spec: `server-mobs.md` § 4.F13.
+//! Spear held by a mob (any stack with a `kinetic_weapon` component): contact damage over the
+//! course of use, piglin brain behaviors (approach, charge, retreat) and zombified piglin goal.
+//! Spec: `server-mobs.md` § 4.F13.
 //!
-//! Known differences: no dismounting of the target, no after-hit effects of enchantments
-//! other than sharpness, smite and bane of arthropods.
+//! Known differences: the charge reaches mobs, the Ender dragon's parts and players, not the
+//! entities that are not living (boats, minecarts, end crystals, hanging decorations) nor the
+//! armor stands and mannequins, nor the projectiles a hit reaches (fireballs, wind charges, shulker
+//! bullets), which the player's spear does touch.
+
+use rc_data::KineticParams;
 
 use super::super::brainy::brain::{Brain, Track};
 use super::super::cubes::view_vector;
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{DEG, cos, dist2, reduced, sin};
+use super::super::species::Kind;
 use super::brain::{PB, PK};
+use crate::player_spear::StabEffects;
 use crate::server::Server;
 
-/// Contact condition: maximum duration, minimum attacker speed, minimum relative speed.
-#[derive(Clone, Copy)]
-struct Cond {
-    ticks: i32,
-    min_speed: f32,
-    min_rel: f32,
+/// Share of the speeds a spear asks for that is enough when a mob holds it.
+const MOB_SPEED_FACTOR: f64 = 0.2f32 as f64;
+
+/// Hand of the brain behaviors and goals that fight with a spear.
+const MAIN_HAND: usize = 0;
+
+/// Ticks a mob keeps its spear lowered: the delay, then as long as it can deal damage.
+pub(crate) fn use_duration(kin: &KineticParams) -> i32 {
+    kin.delay + kin.conditions[2].map_or(0, |(ticks, ..)| ticks)
 }
 
-impl Cond {
-    /// The test of a behavior condition (factor 0.2 for a mob).
-    fn test(self, used: i32, atk: f64, rel: f64, factor: f64) -> bool {
-        used <= self.ticks && atk >= f64::from(self.min_speed) * factor && rel >= f64::from(self.min_rel) * factor
-    }
-}
-
-/// Kinetic parameters of a spear: use delay, damage multiplier and the three contact conditions
-/// (dismount, knockback, damage), as the spear items define them.
-#[derive(Clone, Copy)]
-pub(crate) struct Kin {
-    delay: i32,
-    mult: f32,
-    dismount: Cond,
-    knock: Cond,
-    dmg: Cond,
-}
-
-impl Kin {
-    /// The computation of the use duration from the damage.
-    pub(crate) fn use_duration(&self) -> i32 {
-        self.delay + self.dmg.ticks
-    }
-}
-
-/// `spear(mult, delay, dismount (s, v), knockback (s, v), damage (s, v))`, seconds in ticks.
-fn spear(mult: f32, delay: f32, d: (f32, f32), k: (f32, f32), g: (f32, f32)) -> Kin {
-    let t = |s: f32| (s * 20.0f32) as i32;
-    Kin {
-        delay: t(delay),
-        mult,
-        dismount: Cond { ticks: t(d.0), min_speed: d.1, min_rel: 0.0 },
-        knock: Cond { ticks: t(k.0), min_speed: k.1, min_rel: 0.0 },
-        dmg: Cond { ticks: t(g.0), min_speed: 0.0, min_rel: g.1 },
-    }
-}
-
-/// Kinetic weapon component of an item (spears only).
-pub(crate) fn kinetic(id: &str) -> Option<Kin> {
-    Some(match id {
-        "minecraft:wooden_spear" => spear(0.7, 0.75, (5.0, 14.0), (10.0, 5.1), (15.0, 4.6)),
-        "minecraft:stone_spear" => spear(0.82, 0.7, (4.5, 13.0), (9.0, 5.1), (13.75, 4.6)),
-        "minecraft:copper_spear" => spear(0.82, 0.65, (4.0, 12.0), (8.25, 5.1), (12.5, 4.6)),
-        "minecraft:iron_spear" => spear(0.95, 0.6, (2.5, 11.0), (6.75, 5.1), (11.25, 4.6)),
-        "minecraft:golden_spear" => spear(0.7, 0.7, (3.5, 13.0), (8.5, 5.1), (13.75, 4.6)),
-        "minecraft:diamond_spear" => spear(1.075, 0.5, (3.0, 10.0), (6.5, 5.1), (10.0, 4.6)),
-        "minecraft:netherite_spear" => spear(1.2, 0.4, (2.5, 9.0), (5.5, 5.1), (8.75, 4.6)),
-        _ => return None,
-    })
-}
-
-/// Kinetic weapon in the main hand.
-pub(crate) fn main_kin(m: &Mob) -> Option<Kin> {
-    m.equipment[0].as_ref().and_then(|s| kinetic(&s.id))
-}
-
-/// The "holds an item" test for a spear: either hand.
-pub(crate) fn holds_kinetic(m: &Mob) -> bool {
-    m.equipment[0].as_ref().is_some_and(|s| kinetic(&s.id).is_some())
-        || m.equipment[1].as_ref().is_some_and(|s| kinetic(&s.id).is_some())
+/// One tick of a mob's lowered spear, the same for every entity it touches.
+struct Charge {
+    kin: KineticParams,
+    /// Ticks since the end of the delay.
+    used: i32,
+    look: [f64; 3],
+    /// Speed of the carrier along its gaze, blocks per second.
+    own_speed: f64,
 }
 
 /// Charge speed multiplier of a root mount: camel husk 4, zombie horse
 /// 1.4 (single precision), any other mob 1; without a mount or on a minecart: 1.
-pub(crate) fn charge_speed(root: Option<super::super::species::Kind>) -> f32 {
-    use super::super::species::Kind;
+pub(crate) fn charge_speed(root: Option<Kind>) -> f32 {
     match root {
         Some(Kind::CamelHusk) => 4.0,
         Some(Kind::ZombieHorse) => 1.4,
@@ -142,18 +98,6 @@ pub(crate) fn use_spear_search_area() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_SPEAR_SEARCH_AREA")
 }
 
-/// The start of use of an item (main hand) for a spear.
-fn begin_use(m: &mut Mob) {
-    m.use_ticks = 0;
-    m.pig.stabbed.clear();
-}
-
-/// The use stops, the memorized victims are forgotten.
-fn end_use(m: &mut Mob) {
-    m.use_ticks = -1;
-    m.pig.stabbed.clear();
-}
-
 /// Known velocity, computed at the start of the base tick.
 pub(crate) fn compute_speed(m: &mut Mob) {
     let p = m.pos();
@@ -183,15 +127,41 @@ impl Server {
     /// Known velocity of an entity in blocks per second.
     fn spear_motion(&self, e: Ent) -> [f64; 3] {
         let v = match e {
-            Ent::Player => self.mobs.cubes.player_speed,
-            Ent::Mob(id) => self.mob_ref(id).map_or([0.0; 3], |o| o.pig.known_speed),
+            Ent::Player => self.player_known_speed(),
+            Ent::Mob(id) => self.mob_ref(id).map_or([0.0; 3], |o| self.mob_known_speed(o)),
         };
         [v[0] * 20.0, v[1] * 20.0, v[2] * 20.0]
     }
 
+    /// Kinetic weapon a mob holds in `hand`.
+    pub(crate) fn mob_kinetic(&self, m: &Mob, hand: usize) -> Option<KineticParams> {
+        m.equipment[hand].as_ref().and_then(|s| self.kinetic_weapon(s))
+    }
+
+    /// Does the mob hold a kinetic weapon, in either hand?
+    pub(crate) fn mob_holds_kinetic(&self, m: &Mob) -> bool {
+        (0..2).any(|hand| self.mob_kinetic(m, hand).is_some())
+    }
+
+    /// Where the way from `from` to `to` first meets a collision shape, or the world border when
+    /// it starts inside: the border then stops it at the point brought back within its bounds.
+    fn clip_with_border(&self, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
+        let hit = self.clip_t(from, to).map(|t| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t));
+        let end = hit.unwrap_or(to);
+        let [x_min, x_max, z_min, z_max] = self.border_bounds();
+        let inside = |p: [f64; 3]| p[0] >= x_min && p[0] < x_max && p[2] >= z_min && p[2] < z_max;
+        if !inside(from) || inside(end) {
+            return hit;
+        }
+        let edge = f64::from(1.0e-5f32);
+        let within = |v: f64, min: f64, max: f64| v.min(max - edge).max(min);
+        Some([within(end[0], x_min, x_max), end[1], within(end[2], z_min, z_max)])
+    }
+
     /// The stretch of a weapon's reach that can hit, for an eye looking along `look`: from the
     /// minimum reach to the maximum one lengthened by the forward part of `movement`, cut at the
-    /// first collision block; `None` when that block stands closer than the minimum reach.
+    /// first collision block or at the world border; `None` when that stands closer than the
+    /// minimum reach.
     pub(crate) fn weapon_reach_segment(
         &self,
         eye: [f64; 3],
@@ -202,8 +172,7 @@ impl Server {
         let along = |d: f64| -> [f64; 3] { std::array::from_fn(|i| eye[i] + look[i] * d) };
         let from = along(reach.0);
         let mut to = along(reach.1 + dot(movement, look).max(0.0));
-        if let Some(t) = self.clip_t(eye, to) {
-            let hit: [f64; 3] = std::array::from_fn(|i| eye[i] + (to[i] - eye[i]) * t);
+        if let Some(hit) = self.clip_with_border(eye, to) {
             if dist2(eye, hit) < dist2(eye, from) {
                 return None;
             }
@@ -228,10 +197,7 @@ impl Server {
         let Some(t) = ray_t(&big, from, d) else { return false };
         let outside: [f64; 3] = std::array::from_fn(|i| from[i] + d[i] * t);
         let center: [f64; 3] = std::array::from_fn(|i| (bb.min[i] + bb.max[i]) / 2.0);
-        let mut toward = center;
-        if let Some(s) = self.clip_t(outside, center) {
-            toward = std::array::from_fn(|i| outside[i] + (center[i] - outside[i]) * s);
-        }
+        let toward = self.clip_with_border(outside, center).unwrap_or(center);
         let dd = [toward[0] - outside[0], toward[1] - outside[1], toward[2] - outside[2]];
         ray_t(bb, outside, dd).is_some()
     }
@@ -248,81 +214,101 @@ impl Server {
         }
     }
 
-    /// Entities hit by the tip (block: collision), into `out` (emptied first): mobs, then the
-    /// player. Never those that share the carrier's root vehicle: its mount, the other riders.
-    fn spear_hits(&self, m: &Mob, out: &mut Vec<Ent>) {
+    /// Entities hit by the tip along `seg`, into `out` (emptied first): mobs (the Ender dragon by
+    /// any of its parts), then the installed player. Never those that share the carrier's root
+    /// vehicle: its mount, the other riders.
+    fn spear_hits(&self, m: &Mob, seg: &ReachSegment, margin: f64, out: &mut Vec<Ent>) {
         out.clear();
-        let look = view_vector(m.pitch, m.head_yaw);
-        let eye = [m.pos()[0], m.pos()[1] + m.eye_height(), m.pos()[2]];
-        let (reach, margin) = self.mob_weapon_reach(m.equipment[0].as_ref());
-        let Some(seg) = self.weapon_reach_segment(eye, look, reach, m.vel) else { return };
         let area = seg.prefilter(margin, use_spear_search_area());
-        let hits = |bb: &rc_physics::Aabb| self.reach_segment_hits(&seg, bb, margin);
+        let hits = |bb: &rc_physics::Aabb| {
+            area.is_none_or(|a| a.intersects(bb)) && self.reach_segment_hits(seg, bb, margin)
+        };
         // The species bound of `touches` skips the far mobs before their box is even built.
-        out.extend(
-            self.mobs
-                .list
-                .iter()
-                .filter(|o| {
-                    o.id != m.id
-                        && o.alive()
-                        && area.is_none_or(|a| o.touches(&a))
-                        && hits(&o.bbox())
-                        && !self.same_root(m, o)
-                })
-                .map(|o| Ent::Mob(o.id)),
-        );
+        let touched = |o: &Mob| {
+            if o.kind == Kind::EnderDragon {
+                return !self.dragon_parts_hit(o, hits).is_empty();
+            }
+            area.is_none_or(|a| o.touches(&a)) && Self::spear_touches_mob(o) && hits(&o.bbox())
+        };
+        let mobs = self.mobs.list.iter().filter(|o| o.id != m.id && touched(o) && !self.same_root(m, o));
+        out.extend(mobs.map(|o| Ent::Mob(o.id)));
         let player_hit = self.ent_alive(Ent::Player)
             && self.game_mode != 3
-            && self.ent_bbox(Ent::Player).is_some_and(|bb| area.is_none_or(|a| a.intersects(&bb)) && hits(&bb))
+            && self.ent_bbox(Ent::Player).is_some_and(|bb| hits(&bb))
             && !self.player_same_root(m);
         if player_hit {
             out.push(Ent::Player);
         }
     }
 
-    /// The damage of a kinetic weapon to entities, once per tick of use (before the counter advances).
+    /// The contacts of a lowered spear, once per tick of use (before the counter advances): every
+    /// entity its tip touches, the other players of the world included.
     pub(crate) fn spear_use_tick(&mut self, m: &mut Mob) {
-        let Some(kin) = main_kin(m) else { return };
-        if m.use_ticks < kin.delay {
-            return;
-        }
-        let used = m.use_ticks - kin.delay;
+        let hand = usize::from(m.use_off_hand);
+        let Some(kin) = self.mob_kinetic(m, hand).filter(|kin| m.use_ticks >= kin.delay) else { return };
+        let gaze = view_vector(m.pitch, m.head_yaw);
+        let eye = [m.pos()[0], m.pos()[1] + m.eye_height(), m.pos()[2]];
+        let (reach, margin) = self.mob_weapon_reach(m.equipment[hand].as_ref());
+        let Some(seg) = self.weapon_reach_segment(eye, gaze, reach, m.vel) else { return };
         let look = view_vector(m.pitch, m.yaw);
-        let atk = dot(look, [m.pig.known_speed[0] * 20.0, m.pig.known_speed[1] * 20.0, m.pig.known_speed[2] * 20.0]);
-        let factor = f64::from(0.2f32);
-        let base = m.attrs.attack.base;
+        let own_speed = dot(look, self.mob_known_speed(m).map(|c| c * 20.0));
+        let charge = Charge { kin, used: m.use_ticks - kin.delay, look, own_speed };
         let mut affected = false;
         let mut hits = std::mem::take(&mut self.mobs.pig.spear_hits);
-        self.spear_hits(m, &mut hits);
+        self.spear_hits(m, &seg, margin, &mut hits);
         for &e in &hits {
-            let recent = m.pig.stabbed.iter().any(|&(o, t)| o == e && self.time - t < 10);
-            if recent {
-                continue;
-            }
-            m.pig.stabbed.retain(|&(o, _)| o != e);
-            m.pig.stabbed.push((e, self.time));
-            let rel = (atk - dot(look, self.spear_motion(e))).max(0.0);
-            let dd = kin.dmg.test(used, atk, rel, factor);
-            let dk = kin.knock.test(used, atk, rel, factor);
-            let dm = kin.dismount.test(used, atk, rel, factor);
-            if dd || dk || dm {
-                let dmg = base as f32 + (rel * f64::from(kin.mult)).floor() as f32;
-                affected |= self.spear_stab(m, e, dmg, dd, dk);
-            }
+            affected |= self.spear_contact(m, e, &charge);
         }
         hits.clear();
         self.mobs.pig.spear_hits = hits;
+        // The other players of the world, each hit on its own side.
+        for o in self.lan_peers() {
+            if o.game_mode != 3 && self.reach_segment_hits(&seg, &o.bbox, margin) {
+                affected |= self.as_player(o.who, |sv| !sv.player_same_root(m) && sv.spear_contact(m, Ent::Player, &charge));
+            }
+        }
         if affected {
             self.mob_event(m, 2);
         }
     }
 
-    /// The thrust attack (without dismounting).
-    fn spear_stab(&mut self, m: &mut Mob, e: Ent, base: f32, deals_damage: bool, deals_knockback: bool) -> bool {
-        let weapon = m.equipment[0].clone();
+    /// Contact of the tip with `e`: nothing within the weapon's cooldown since the last one,
+    /// otherwise a stab when the speeds meet one of its conditions (a condition the weapon does not
+    /// have is never met). True if the stab did something.
+    fn spear_contact(&mut self, m: &mut Mob, e: Ent, charge: &Charge) -> bool {
+        let id = match e {
+            Ent::Player => self.player_id,
+            Ent::Mob(id) => id,
+        };
+        let cooldown = i64::from(charge.kin.contact_cooldown);
+        if m.pig.stabbed.iter().any(|&(o, t)| o == id && self.time - t < cooldown) {
+            return false;
+        }
+        m.pig.stabbed.retain(|&(o, _)| o != id);
+        m.pig.stabbed.push((id, self.time));
+        let relative = (charge.own_speed - dot(charge.look, self.spear_motion(e))).max(0.0);
+        let met = |c: Option<(i32, f32, f32)>| {
+            c.is_some_and(|(ticks, speed, rel)| {
+                charge.used <= ticks
+                    && charge.own_speed >= f64::from(speed) * MOB_SPEED_FACTOR
+                    && relative >= f64::from(rel) * MOB_SPEED_FACTOR
+            })
+        };
+        let [dismounts, deals_knockback, deals_damage] = charge.kin.conditions.map(met);
+        if !(dismounts || deals_knockback || deals_damage) {
+            return false;
+        }
+        let bonus = (relative * f64::from(charge.kin.damage_multiplier)).floor() as i32;
+        let damage = m.attrs.attack.base as f32 + bonus as f32;
+        self.spear_stab(m, e, StabEffects { damage, deals_damage, deals_knockback, dismounts })
+    }
+
+    /// The stab of the weapon in use on `e`: damage, knockbacks, then the target taken off its
+    /// vehicle; true if any of them happened.
+    fn spear_stab(&mut self, m: &mut Mob, e: Ent, fx: StabEffects) -> bool {
+        let weapon = m.equipment[usize::from(m.use_off_hand)].clone();
         let wl = |s: &Self, n: &str| weapon.as_ref().map_or(0, |w| s.life.items.enchantment(w, n)) as f32;
-        let mut dmg = base;
+        let mut dmg = fx.damage;
         let sharp = wl(self, "minecraft:sharpness");
         if sharp > 0.0 {
             dmg += 0.5 * sharp + 0.5;
@@ -334,20 +320,23 @@ impl Server {
             dmg += self.kind_ench_bonus(w, o.kind);
         }
         let kb_ench = wl(self, "minecraft:knockback");
-        let ty = "minecraft:spear";
-        let mut affected = deals_knockback;
+        let ty = self.weapon_damage_type(weapon.as_ref(), false, "minecraft:mob_attack");
+        let mut affected = fx.deals_knockback;
         let mut hit = false;
-        if deals_damage {
+        let velocity_before = self.mobs.player_vel;
+        if fx.deals_damage {
             let dealt = match e {
                 Ent::Player => {
                     let kb = (m.pos()[0] - self.pos[0], m.pos()[2] - self.pos[2]);
-                    self.player_hurt_by_mob(m, ty, dmg, Some(kb))
+                    let r = self.player_hurt_by_mob(m, &ty, dmg, Some(kb));
+                    self.forgive_player_it_killed(m);
+                    r
                 }
                 Ent::Mob(id) => {
                     let Some(i) = self.mob_index(id) else { return false };
                     let mut o = self.mobs.list.take(i).expect("mob");
                     self.mobs.killer = Some(crate::mobs::Killer::of(m));
-                    let r = self.mob_hurt_by(&mut o, m, ty, dmg);
+                    let r = self.mob_hurt_by(&mut o, m, &ty, dmg);
                     if let Some(crate::mobs::Killer { rng, .. }) = self.mobs.killer.take() {
                         m.rng = rng;
                     }
@@ -358,7 +347,7 @@ impl Server {
             affected |= dealt;
             hit = dealt;
         }
-        if deals_knockback {
+        if fx.deals_knockback {
             // 0.4 then the attacker's knockback (enchantment included).
             let own = (m.attrs.attack_knockback.value() as f32 + kb_ench) / 2.0;
             for (k, power) in [0.4f32, own].into_iter().enumerate() {
@@ -384,10 +373,31 @@ impl Server {
                 m.vel[2] *= 0.6;
             }
         }
+        if fx.dismounts {
+            affected |= match e {
+                Ent::Player => {
+                    let off = self.player_dismount_by_item();
+                    // A client that ticks between the knockback and the dismount loses it, seated:
+                    // the game sends the velocity of the hit last.
+                    if off && self.mobs.player_vel != velocity_before {
+                        self.send_player_velocity();
+                    }
+                    off
+                }
+                Ent::Mob(id) => match self.mob_index(id).and_then(|i| self.mobs.list.take(i).map(|o| (i, o))) {
+                    Some((i, mut o)) => {
+                        let off = self.dismount_by_item(&mut o);
+                        self.mobs.list.put(i, o);
+                        off
+                    }
+                    None => false,
+                },
+            };
+        }
         // G5-F04: after-hit effects of a hit dealt (G5-F02d: the victim's thorns, the player's or a
         // mob's), then the weapon's (fire aspect, bane of arthropods).
         if hit {
-            self.melee_post_attack(m, e, ty, weapon.as_ref());
+            self.melee_post_attack(m, e, &ty, weapon.as_ref());
         }
         if affected {
             m.last_hurt_mob = Some(e);
@@ -397,19 +407,19 @@ impl Server {
 
     // ---------- Brain behaviors (piglin) ----------
 
-    fn spear_able(m: &Mob, b: &Brain) -> bool {
-        b.mem.attack.has() && main_kin(m).is_some()
+    fn spear_able(&self, m: &Mob, b: &Brain) -> bool {
+        b.mem.attack.has() && self.mob_kinetic(m, MAIN_HAND).is_some()
     }
 
     pub(crate) fn spear_check(&mut self, m: &mut Mob, b: &mut Brain, p: &mut PB) -> bool {
         let using = m.use_ticks >= 0;
         match p {
-            PB::SpearApproach => Self::spear_able(m, b) && !using,
+            PB::SpearApproach => self.spear_able(m, b) && !using,
             PB::SpearAttack { .. } => {
-                b.mem.pig.spear_status.get() == Some(CHARGING) && Self::spear_able(m, b) && !using
+                b.mem.pig.spear_status.get() == Some(CHARGING) && self.spear_able(m, b) && !using
             }
             PB::SpearRetreat { away, .. } => {
-                if !(Self::spear_able(m, b) && !using) || b.mem.pig.spear_status.get() != Some(RETREAT) {
+                if !(self.spear_able(m, b) && !using) || b.mem.pig.spear_status.get() != Some(RETREAT) {
                     return false;
                 }
                 let Some(tp) = b.mem.attack.get().and_then(|t| self.ent_pos(t)) else { return false };
@@ -430,9 +440,9 @@ impl Server {
             }
             PB::SpearAttack { engage, charge } => {
                 m.aggressive = true;
-                *engage = main_kin(m).map_or(0, |k| k.use_duration());
+                *engage = self.mob_kinetic(m, MAIN_HAND).map_or(0, |k| use_duration(&k));
                 *charge = None;
-                begin_use(m);
+                self.mob_start_using(m, MAIN_HAND);
             }
             PB::SpearRetreat { time, .. } => {
                 m.aggressive = true;
@@ -443,7 +453,7 @@ impl Server {
     }
 
     pub(crate) fn spear_continue(&mut self, m: &mut Mob, b: &mut Brain, p: &mut PB) -> bool {
-        let able = Self::spear_able(m, b);
+        let able = self.spear_able(m, b);
         match p {
             PB::SpearApproach => {
                 let far = b.mem.attack.get().and_then(|t| self.ent_pos(t)).is_some_and(|tp| dist2(m.pos(), tp) > 100.0);
@@ -499,7 +509,7 @@ impl Server {
             }
             PB::SpearAttack { engage, charge } => {
                 m.nav.stop();
-                end_use(m);
+                self.mob_stop_using(m);
                 *charge = None;
                 *engage = 0;
                 b.mem.pig.spear_status.set(RETREAT);
@@ -507,7 +517,7 @@ impl Server {
             PB::SpearRetreat { time, away } => {
                 m.nav.stop();
                 m.aggressive = false;
-                end_use(m);
+                self.mob_stop_using(m);
                 *time = 0;
                 *away = None;
                 b.mem.pig.erase(PK::SpearStatus);
@@ -536,16 +546,16 @@ impl SpearGoal {
 }
 
 impl Server {
-    fn spear_goal_able(m: &Mob) -> bool {
-        m.target.is_some() && main_kin(m).is_some()
+    fn spear_goal_able(&self, m: &Mob) -> bool {
+        m.target.is_some() && self.mob_kinetic(m, MAIN_HAND).is_some()
     }
 
     pub(crate) fn spear_goal_can_use(&mut self, m: &Mob) -> bool {
-        Self::spear_goal_able(m) && m.use_ticks < 0
+        self.spear_goal_able(m) && m.use_ticks < 0
     }
 
     pub(crate) fn spear_goal_can_continue(&mut self, g: &SpearGoal, m: &Mob) -> bool {
-        g.on && !g.done && Self::spear_goal_able(m)
+        g.on && !g.done && self.spear_goal_able(m)
     }
 
     pub(crate) fn spear_goal_start(&mut self, g: &mut SpearGoal, m: &mut Mob) {
@@ -557,7 +567,7 @@ impl Server {
         m.nav.stop();
         m.aggressive = false;
         *g = SpearGoal::new();
-        end_use(m);
+        self.mob_stop_using(m);
     }
 
     pub(crate) fn spear_goal_tick(&mut self, g: &mut SpearGoal, m: &mut Mob) {
@@ -569,6 +579,8 @@ impl Server {
         let d2 = dist2(m.pos(), tp);
         // Goal speeds (1.0) multiplied by that of the mount; extended retreats if passenger.
         let (sp, md) = self.spear_mount(m);
+        // The carrier turns at once, body included, then its look control follows.
+        super::super::goals::mob_look_at_direct(m, tp, eye, 30.0, 30.0);
         self.look_at(m, [tp[0], eye, tp[2]], 30.0, 30.0);
         if g.engage < 0 {
             // Approach (10 blocks) then start of use.
@@ -576,13 +588,13 @@ impl Server {
                 self.move_to_entity(m, tp, sp);
                 return;
             }
-            g.engage = reduced(main_kin(m).map_or(0, |k| k.use_duration()));
-            begin_use(m);
+            g.engage = reduced(self.mob_kinetic(m, MAIN_HAND).map_or(0, |k| use_duration(&k)));
+            self.mob_start_using(m, MAIN_HAND);
         }
         if g.engage > 0 {
             g.engage -= 1;
             if g.engage == 0 {
-                end_use(m);
+                self.mob_stop_using(m);
                 let dist = d2.sqrt();
                 g.away = self.pig_land_pos_away(m, (9.0 + md - dist).max(0.0), (11.0 + md - dist).max(1.0), 7, tp);
                 g.fleeing = 1;

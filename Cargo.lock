@@ -2564,6 +2564,7 @@ dependencies = [
  "rc-commands",
  "rc-data",
  "rc-datafix",
+ "rc-env",
  "rc-light",
  "rc-net",
  "rc-physics",

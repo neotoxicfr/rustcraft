@@ -1,0 +1,7 @@
+{
+    custom: {
+        "minecraft:looking_at_fluid_state": "inF3",
+        looking_at_block: "never",
+        "minecraft:looking_at_block_state": "inOverlay"
+    }
+}

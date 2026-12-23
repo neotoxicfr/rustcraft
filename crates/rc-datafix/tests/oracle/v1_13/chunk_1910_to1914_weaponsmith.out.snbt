@@ -1,0 +1,69 @@
+{
+    Level: {
+        Status: "features",
+        TileEntities: [
+            {
+                LootTable: "minecraft:chests/village/village_weaponsmith",
+                x: 0,
+                y: 0,
+                z: 0,
+                id: "minecraft:chest",
+                LootTableSeed: 5L
+            },
+            {LootTable: "minecraft:chests/village/village_weaponsmith", id: "minecraft:chest"},
+            {LootTable: "minecraft:chests/village_blacksmith", id: "minecraft:trapped_chest"},
+            {LootTable: "minecraft:chests/village_blacksmith", id: "minecraft:barrel"},
+            {LootTable: "chests/village_blacksmith", id: "minecraft:chest"},
+            {LootTable: "minecraft:chests/igloo_chest", id: "minecraft:chest"},
+            {LootTable: 5, id: "minecraft:chest"},
+            {
+                Items: [
+                    {
+                        id: "minecraft:trapped_chest",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                LootTable: "minecraft:chests/village/village_weaponsmith",
+                                id: "minecraft:chest"
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:furnace",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                LootTable: "minecraft:chests/village_blacksmith",
+                                id: "minecraft:furnace"
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:stick",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                LootTable: "minecraft:chests/village/village_weaponsmith",
+                                id: "minecraft:chest"
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:stick",
+                        Count: 1b,
+                        tag: {BlockEntityTag: {LootTable: "minecraft:chests/village_blacksmith"}}
+                    }
+                ],
+                id: "minecraft:chest"
+            }
+        ],
+        Entities: [
+            {
+                id: "minecraft:falling_block",
+                TileEntityData: {LootTable: "minecraft:chests/village/village_weaponsmith", id: "minecraft:chest"}
+            },
+            {LootTable: "minecraft:chests/village_blacksmith", id: "minecraft:chest_minecart"}
+        ]
+    },
+    DataVersion: 1910
+}

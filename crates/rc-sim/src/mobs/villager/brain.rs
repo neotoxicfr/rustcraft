@@ -688,7 +688,8 @@ impl Server {
                 out.push((dist2(m.pos(), o.pos()), out.len() as u32, entry));
             }
         }
-        if self.ent_alive(Ent::Player) && inside(self.pos, 0.6, 1.8) {
+        let (w, h, _) = self.player_dims();
+        if self.ent_alive(Ent::Player) && inside(self.pos, w, h) {
             out.push((dist2(m.pos(), self.pos), out.len() as u32, Sensed { ent: Ent::Player, kind: None, seen: None }));
         }
     }

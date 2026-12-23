@@ -1,0 +1,4 @@
+{
+    DataVersion: 4786,
+    Entities: [{id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]}, {id: "mymod:thing"}]
+}

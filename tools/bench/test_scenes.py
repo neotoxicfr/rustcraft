@@ -195,12 +195,15 @@ class Scenes(unittest.TestCase):
 
     def test_radius_covers_the_distance(self):
         for n, sc in scenes.SCENES.items():
+            if n == "place-blocks-generating":
+                continue  # goes past it on purpose (`test_waits.py`)
             if sc.get("world") != "fresh" and sc.get("at", sc.get("site")) != "plains":
                 self.assertGreaterEqual(16, sc["rd"] + 2, n)
 
     def test_consistent_scenes(self):
         funcs = scenes.pack_functions({"crowd": (740, 64, 200), "redstone": (740, 64, 840)})
-        views = {"plains", "forest", "village", "ocean", "cave", "nether", "crowd", "redstone", "trial", "fortress"}
+        views = {"plains", "forest", "village", "ocean", "cave", "nether", "crowd", "redstone", "trial", "fortress",
+                 "basalt", "portal"}
         steps = {"/", "o", "tab", "stab", "up", "down", "left", "right", "esc", "enter", "bs"}
         located = set(scenes.LOCATED_FRESH_BIOMES) | {"nether"}
 
@@ -529,6 +532,16 @@ class LoadingLandmarks(unittest.TestCase):
         # Without a world (title screen), every line counts.
         title = self.analysed(self.journal(world=False))
         self.assertEqual((title["light_chunks_total"], title["receive_load_ms"]), (210, 55.0))
+
+    def test_generation_request_landmarks(self):
+        m = self.analysed(self.journal() + [
+            "singleplayer: first chunk sent 150 ms after a far move",
+            "singleplayer: 3x3 around the player sent 300 ms after a far move",
+            "singleplayer: generation stopped in 41 ms, 3100 chunks left in the queue"])
+        self.assertEqual((m["far_move_first_chunk_ms"], m["far_move_around_ms"]), (150.0, 300.0))
+        self.assertEqual((m["generation_stop_ms"], m["generation_left"]), (41.0, 3100.0))
+        # The opening's own landmark is another line.
+        self.assertEqual(m["server_first_chunk_ms"], 610.0)
 
     def test_absent_landmarks_stay_empty(self):
         m = analyse("plains12-warm.log")

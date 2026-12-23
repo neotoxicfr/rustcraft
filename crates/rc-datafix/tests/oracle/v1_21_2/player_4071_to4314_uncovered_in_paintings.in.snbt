@@ -1,0 +1,12 @@
+{
+    DataVersion: 4071,
+    Inventory: [
+        {Slot: 0b, id: "minecraft:painting", count: 1, components: {"minecraft:custom_name": {text: "x", hover_event: {action: "show_item", id: "stone", components: {"minecraft:entity_data": {id: "pig", Saddle: 1b, FallDistance: 1.0f}}}}}},
+        {Slot: 1b, id: "minecraft:painting", count: 1, components: {"minecraft:custom_name": {text: "x", hover_event: {action: "show_item", id: "stone", components: {"minecraft:entity_data": {id: "camel", SaddleItem: {id: "saddle", count: 1}, HandItems: ["stick"], FallDistance: 1.0f}}}}}},
+        {Slot: 2b, id: "minecraft:painting", count: 1, components: {"minecraft:custom_name": {text: "x", hover_event: {action: "show_item", id: "stone", components: {"minecraft:entity_data": {id: "zombie", HandItems: ["stick"]}}}}}},
+        {Slot: 3b, id: "minecraft:painting", count: 1, components: {"minecraft:entity_data": {id: "pig", Saddle: 1b, CustomName: {text: "x", hover_event: {action: "show_item", id: "stone", components: {"minecraft:entity_data": {id: "strider", Saddle: 1b, HandItems: ["stick"]}}}}}}}
+    ],
+    EnderItems: [
+        {Slot: 0b, id: "minecraft:painting", count: 1, components: {"minecraft:custom_name": {text: "x", hover_event: {action: "show_item", id: "stone", components: {"minecraft:entity_data": {id: "pig", Saddle: 1b}}}}}}
+    ]
+}

@@ -1,0 +1,7 @@
+{
+    DataVersion: 2842,
+    xPos: 2,
+    zPos: -1,
+    block_ticks: [{i: "minecraft:stone", x: 33, y: 5, z: -9, t: 0, p: 0}],
+    fluid_ticks: [{i: "minecraft:stone", x: 31.9d, y: 5, z: -9L, t: 0, p: 0}]
+}

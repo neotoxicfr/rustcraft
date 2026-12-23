@@ -1,0 +1,9 @@
+{DataVersion: 3463, xPos: 0, zPos: 0, block_entities: [
+    {id: "minecraft:sign", x: 0, y: 64, z: 0, front_text: {messages: ['{"text":"a"}', '{"text":""}', '{"text":""}', '{"text":""}'], filtered_messages: ['{"text":""}', '{"text":""}', '{"text":""}', '{"text":""}'], color: "black", has_glowing_text: 0b}, Text1: '{"text":"old"}', Text4: 5, FilteredText2: '{"text":"old"}', Color: "red", GlowingText: 1b},
+    {id: "sign", x: 1, y: 64, z: 0, front_text: {messages: ['{"text":"a"}', '{"text":"b"}', '{"text":""}', '{"text":""}'], filtered_messages: ['{"text":"***"}', '{"text":""}', '{"text":""}', '{"text":""}']}, back_text: {messages: ['{"text":"a"}'], filtered_messages: ['{"text":""}', '{"text":""}', '""', '{"text": ""}']}},
+    {id: "minecraft:sign", x: 2, y: 64, z: 0, _filtered_correct: 1b, Text1: '{"text":"kept"}', front_text: {messages: [], filtered_messages: []}},
+    {id: "minecraft:sign", x: 3, y: 64, z: 0, _filtered_correct: 0b, Text1: '{"text":"gone"}', front_text: {messages: [], filtered_messages: []}, back_text: {filtered_messages: ['{"text":""}', '{"text":"x"}']}},
+    {id: "minecraft:sign", x: 4, y: 64, z: 0, _filtered_correct: "yes", front_text: "x", back_text: {messages: 5, filtered_messages: ['{"text":""}']}, is_waxed: 1b},
+    {id: "minecraft:sign", x: 5, y: 64, z: 0, front_text: {messages: ['{"text":"a"}', 7], filtered_messages: ['{"text":""}', '{"text":""}', 8]}, back_text: {messages: ['{"text":"a"}'], filtered_messages: 5}},
+    {id: "minecraft:hanging_sign", x: 6, y: 64, z: 0, front_text: {messages: ['{"text":"a"}', '{"text":"b"}', '{"text":""}', '{"text":""}'], filtered_messages: ['{"text":"***"}', '{"text":""}', '{"text":""}', '{"text":""}']}, Color: "red"},
+    {id: "minecraft:hanging_sign", x: 7, y: 64, z: 0, _filtered_correct: 2.5d, Color: "red", front_text: {messages: ['{"text":"a"}'], filtered_messages: ['{"text":""}']}}]}

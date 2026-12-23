@@ -255,3 +255,34 @@ fn motion_family_of_every_registry_type_matches_the_names() {
     let projectiles = names.iter().filter(|n| family(n.strip_prefix("minecraft:").unwrap_or(n)).is_some()).count();
     assert_eq!(projectiles, 20, "simulated projectile types");
 }
+
+/// A spit skimming the ground, or a plant, flies on: it only disappears once its box holds no air
+/// at all. Before: gone from the screen at the first block it brushed.
+#[test]
+fn a_spit_only_disappears_without_any_air() {
+    let data = data();
+    let phys = rc_physics::Tables::new(&data);
+    let floor = Floor { stone: data.blocks.iter().find(|b| b.name == "minecraft:stone").expect("stone").default_state };
+    let names = data.registry("minecraft:entity_type").expect("type registry").entries.clone();
+    let kind = names.iter().position(|n| n == "minecraft:llama_spit").expect("llama_spit") as i32;
+    let mut ents = Entities { type_names: names, dims: data.entity_dims.clone(), local: ME, ..Default::default() };
+    for (id, y) in [(1, 63.95), (2, 62.5)] {
+        let add = AddEntity {
+            id,
+            uuid: id as u128,
+            kind,
+            pos: [0.5, y, 0.5],
+            velocity: [0.5, 0.0, 0.0],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            data: 0,
+        };
+        ents.apply(EntityEvent::Add(Box::new(add)));
+    }
+    let me = Follow { id: ME, pos: [0.0, 64.0, 0.0], eye: 1.62, spectator: false, dead: false };
+    let mut ps = Particles::new(crate::particles::tests::assets(), &data);
+    tick_projectiles(&mut ents, &phys, &floor, me, 1000, false, &hashbrown::HashMap::new(), &mut ps, &mut 7, true);
+    assert!(ents.map.contains_key(&1), "gone while skimming the ground");
+    assert!(!ents.map.contains_key(&2), "still shown inside the stone");
+}

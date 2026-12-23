@@ -1,0 +1,78 @@
+{
+    Status: "minecraft:terrain",
+    zPos: 0,
+    entities: [
+        {
+            Equipment: [{id: "minecraft:stone", Count: 1b, Damage: 0s}],
+            Passengers: [
+                {
+                    Riding: {
+                        Equipment: [{id: "minecraft:stone", Count: 1b, Damage: 0s}],
+                        Pos: [1.5d, 64.0d, 1.5d],
+                        Health: 4s,
+                        id: "Chicken"
+                    },
+                    Equipment: [{id: 267s, Count: 1b, Damage: 0s}, {}, {}, {}, {}],
+                    Passengers: [
+                        {
+                            Riding: {
+                                Riding: {
+                                    Equipment: [{id: "minecraft:stone", Count: 1b, Damage: 0s}],
+                                    Pos: [1.5d, 64.0d, 1.5d],
+                                    Health: 4s,
+                                    id: "Chicken"
+                                },
+                                Equipment: [{id: 267s, Count: 1b, Damage: 0s}, {}, {}, {}, {}],
+                                Pos: [1.5d, 64.0d, 1.5d],
+                                Health: 20s,
+                                id: "Zombie"
+                            },
+                            Equipment: [
+                                {id: 261s, Count: 1b, Damage: 0s},
+                                {},
+                                {},
+                                {},
+                                {id: 298s, Count: 1b, Damage: 3s}
+                            ],
+                            Pos: [1.5d, 64.0d, 1.5d],
+                            Health: 20.0f,
+                            ArmorItems: [
+                                {},
+                                {},
+                                {},
+                                {id: "minecraft:leather_helmet", Count: 1b, tag: {Damage: 3}}
+                            ],
+                            equipment: {
+                                head: {
+                                    count: 1,
+                                    components: {"minecraft:damage": 3},
+                                    id: "minecraft:leather_helmet"
+                                },
+                                mainhand: {count: 1, id: "minecraft:bow"}
+                            },
+                            id: "minecraft:skeleton",
+                            HandItems: [{id: "minecraft:bow", Count: 1b, tag: {Damage: 0}}, {}]
+                        }
+                    ],
+                    Pos: [1.5d, 64.0d, 1.5d],
+                    Health: 20.0f,
+                    ArmorItems: [{}, {}, {}, {}],
+                    equipment: {mainhand: {count: 1, id: "minecraft:iron_sword"}},
+                    id: "minecraft:zombie",
+                    HandItems: [{id: "minecraft:iron_sword", Count: 1b, tag: {Damage: 0}}, {}]
+                }
+            ],
+            Pos: [1.5d, 64.0d, 1.5d],
+            Health: 4.0f,
+            equipment: {mainhand: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:chicken",
+            HandItems: [{id: "minecraft:stone", Count: 1b}, {}]
+        }
+    ],
+    hasLegacyStructureData: 1b,
+    block_ticks: [],
+    DataVersion: 99,
+    xPos: 0,
+    CarvingMasks: {},
+    fluid_ticks: []
+}

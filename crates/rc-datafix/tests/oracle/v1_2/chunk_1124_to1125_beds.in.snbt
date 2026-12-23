@@ -1,0 +1,27 @@
+{
+    DataVersion: 1124,
+    Level: {
+        xPos: -1,
+        zPos: 2,
+        Sections: [
+            {Y: 4b, Blocks: [B; 26, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26]},
+            {Y: 0b, Blocks: [B; 0, 26], Add: [B; 1]},
+            {Y: 1b, Blocks: [0, 282, 26.9d, -230]},
+            {Y: 2b, Blocks: [0, 26, "x"]},
+            {Y: 3b, Blocks: [I; 26]},
+            {Y: "x", Blocks: [L; 26, 0]},
+            {Blocks: "x"},
+            {Y: 5b}
+        ],
+        TileEntities: [
+            {
+                id: "minecraft:chest",
+                x: -16,
+                y: 64,
+                z: 32,
+                Items: [{id: "bed", Damage: 0s}, {id: "minecraft:bed", Damage: 5s}, {id: "minecraft:bed"}]
+            },
+            {id: "bed", x: 1, y: 2, z: 3}
+        ]
+    }
+}

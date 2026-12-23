@@ -24,7 +24,7 @@ pub(crate) fn heft(kind: &str) -> Heft {
     }
 }
 
-/// The push of one opening shulker during a tick.
+/// The push of one opening shulker or shulker box during a tick.
 pub(crate) struct LidPush {
     /// Zone its opening sweeps.
     pub area: Aabb,
@@ -131,7 +131,7 @@ pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physic
         players.push(cx.me);
         for (id, e) in &ents.map {
             if e.kind == "player" {
-                let eye = f64::from(e.dims(&ents.dims)[1]);
+                let eye = f64::from(e.size(&ents.dims).eye);
                 let (spectator, dead) = ((cx.spectator)(e.uuid), e.death_time > 0);
                 players.push(Follow { id: *id, pos: e.pos, eye, spectator, dead });
             }
@@ -245,6 +245,15 @@ pub(crate) fn colliders(ents: &Entities, exclude: Option<i32>, viewer_y: Option<
 /// when dropped, so that the calls of a tick (several, while a boat or a shulker is loaded) do
 /// not allocate once the first one has.
 pub(crate) struct Colliders(Vec<rc_physics::Aabb>);
+
+impl Colliders {
+    /// The boxes of `it`, in a spare buffer.
+    pub(crate) fn of(it: impl Iterator<Item = rc_physics::Aabb>) -> Self {
+        let mut out = Colliders(SPARE_BOXES.with_borrow_mut(Vec::pop).unwrap_or_default());
+        out.0.extend(it);
+        out
+    }
+}
 
 impl std::ops::Deref for Colliders {
     type Target = [rc_physics::Aabb];

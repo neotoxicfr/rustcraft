@@ -1,0 +1,12 @@
+{
+    SleepingX: 1,
+    SpawnZ: -3,
+    SleepingZ: 3,
+    SpawnX: 10,
+    SpawnForced: 0b,
+    equipment: {},
+    DataVersion: 4071,
+    fall_distance: 0.0d,
+    SpawnAngle: 1.0f,
+    entered_nether_pos: [0.0d, 0.0d, 0.0d]
+}

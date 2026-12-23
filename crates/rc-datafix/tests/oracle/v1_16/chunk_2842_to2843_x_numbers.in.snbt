@@ -1,0 +1,1 @@
+{xPos: 1.5d, zPos: 1L, fluid_ticks: [L; 1], block_ticks: [{i: "a", x: 1, z: 3}, {i: "b", x: 16.9d, z: 1}]}

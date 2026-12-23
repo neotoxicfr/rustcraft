@@ -1,0 +1,153 @@
+{
+    Level: {
+        Sections: [
+            {
+                Y: 0b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    data: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    palette: [{Name: "minecraft:air"}, {Name: "minecraft:air"}]
+                }
+            },
+            {
+                Y: 1b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:bedrock"}]}
+            },
+            {
+                Y: 2b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    data: [L; 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    palette: [
+                        {Name: "minecraft:bedrock"},
+                        {n: 1b, Name: "minecraft:air"},
+                        {Name: "minecraft:air"},
+                        {Name: "minecraft:air"},
+                        {Name: "minecraft:air"},
+                        {Name: "minecraft:air"},
+                        {Name: "minecraft:air"},
+                        {Name: "minecraft:air"},
+                        {Name: "minecraft:air"}
+                    ]
+                }
+            },
+            {
+                Y: 3b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    data: [L; 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    palette: [{Name: "minecraft:bedrock"}, {n: 1b, Name: "minecraft:air"}]
+                }
+            },
+            {
+                Y: 4b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    data: [L; 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    palette: [
+                        {Name: "minecraft:bedrock"},
+                        {n: 1b, Name: "minecraft:air"},
+                        {Name: "minecraft:air"}
+                    ]
+                }
+            },
+            {
+                Y: 5b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    data: [L; 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    palette: [
+                        {Name: "minecraft:bedrock"},
+                        {n: 1b, Name: "minecraft:air"},
+                        {n: 2b, Name: "minecraft:air"},
+                        {n: 3b, Name: "minecraft:air"},
+                        {Name: "minecraft:air"}
+                    ]
+                }
+            },
+            {
+                Y: 6b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    data: [L; 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    palette: [
+                        {Name: "minecraft:bedrock"},
+                        {n: 1b, Name: "minecraft:air"},
+                        {n: 2b, Name: "minecraft:air"},
+                        {n: 3b, Name: "minecraft:air"},
+                        {n: 4b, Name: "minecraft:air"}
+                    ]
+                }
+            },
+            {
+                Y: 7b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    data: [L; 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    palette: [
+                        {Name: "minecraft:bedrock"},
+                        {n: 1b, Name: "minecraft:air"},
+                        {n: 2b, Name: "minecraft:air"}
+                    ]
+                }
+            },
+            {
+                Y: 8b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    data: [I; 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    palette: [
+                        {Name: "minecraft:bedrock"},
+                        {n: 1b, Name: "minecraft:air"},
+                        {Name: "minecraft:air"}
+                    ]
+                }
+            },
+            {
+                Y: 9b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {data: "x", palette: [{Name: "minecraft:bedrock"}, {n: 1b, Name: "minecraft:air"}]}
+            },
+            {
+                Y: 10b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 11b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 12b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:bedrock"}]}
+            },
+            {
+                Y: 13b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {data: [L;], palette: []}
+            },
+            {
+                Y: 14b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    data: [],
+                    palette: [
+                        {Name: "minecraft:bedrock"},
+                        {n: 1b, Name: "minecraft:air"},
+                        {n: 2b, Name: "minecraft:air"}
+                    ]
+                }
+            },
+            {
+                Y: 15,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            }
+        ],
+        CarvingMasks: {}
+    },
+    DataVersion: 2831
+}

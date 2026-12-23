@@ -1,0 +1,24 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {drop_chances: {mainhand: 3.0f, feet: 1.0f, legs: -1.0f}, id: "minecraft:zombie"},
+        {drop_chances: {saddle: 1.0f}, id: "minecraft:pig"},
+        {
+            drop_chances: [1],
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:pig",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {ArmorItems: [I;], id: "minecraft:zombie", HandItems: [I; 1]},
+        {
+            equipment: {saddle: {count: 1, id: "a b"}, body: {id: 5}},
+            body_armor_item: {id: 5},
+            id: "minecraft:zombie",
+            saddle: "a b",
+            ArmorItems: [],
+            HandItems: []
+        },
+        {id: "minecraft:turtle", home_pos: [I; 1, 2, 3], has_egg: 0},
+        {id: "minecraft:salmon", type: "medium"}
+    ]
+}

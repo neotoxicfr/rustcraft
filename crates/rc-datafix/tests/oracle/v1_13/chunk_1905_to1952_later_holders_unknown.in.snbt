@@ -1,0 +1,47 @@
+{
+    DataVersion: 1905,
+    Level: {
+        Status: 1,
+        Entities: [
+            {
+                id: "minecraft:pillager",
+                Inventory: [{id: "minecraft:illager_beast_spawn_egg", Count: 1b}]
+            },
+            {
+                id: "minecraft:item",
+                Item: {
+                    id: "minecraft:stick",
+                    Count: 1b,
+                    tag: {
+                        EntityTag: {
+                            id: "minecraft:fox",
+                            HandItems: [{id: "minecraft:illager_beast_spawn_egg", Count: 1b}]
+                        },
+                        Items: [{id: "minecraft:illager_beast_spawn_egg", Count: 1b}]
+                    }
+                }
+            }
+        ],
+        TileEntities: [
+            {id: "minecraft:barrel", Items: [{id: "minecraft:illager_beast_spawn_egg", Count: 1b}]},
+            {id: "minecraft:lectern", Book: {id: "minecraft:illager_beast_spawn_egg", Count: 1b}},
+            {
+                id: "minecraft:campfire",
+                Items: [{id: "minecraft:illager_beast_spawn_egg", Count: 1b}]
+            },
+            {
+                id: "minecraft:chest",
+                Items: [
+                    {id: "minecraft:illager_beast_spawn_egg", Count: 1b},
+                    {
+                        id: "minecraft:barrel",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {Items: [{id: "minecraft:illager_beast_spawn_egg", Count: 1b}]}
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+}

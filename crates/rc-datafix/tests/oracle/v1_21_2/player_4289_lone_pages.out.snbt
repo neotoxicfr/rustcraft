@@ -1,0 +1,46 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:written_book_content": {
+                    title: "t",
+                    author: "a",
+                    pages: [
+                        {
+                            hover_event: {
+                                components: {
+                                    "minecraft:tooltip_display": {hide_tooltip: 0b, hidden_components: ["minecraft:dyed_color"]},
+                                    "minecraft:dyed_color": 1b
+                                },
+                                action: "show_item",
+                                id: "minecraft:chain"
+                            },
+                            text: "p"
+                        },
+                        {
+                            raw: {
+                                hover_event: {
+                                    components: {
+                                        "minecraft:tooltip_display": {
+                                            hide_tooltip: 0b,
+                                            hidden_components: ["minecraft:dyed_color"]
+                                        },
+                                        "minecraft:dyed_color": 1b
+                                    },
+                                    action: "show_item",
+                                    id: "minecraft:iron_chain"
+                                },
+                                text: "p"
+                            }
+                        }
+                    ]
+                }
+            },
+            id: "minecraft:written_book"
+        }
+    ],
+    DataVersion: 4289
+}

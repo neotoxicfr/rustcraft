@@ -1,0 +1,23 @@
+{
+    data: {
+        PlayerScores: [{Objective: "a", Score: 1, display: {text: "y"}, Name: "x"}],
+        Objectives: [
+            {
+                DisplayName: {text: "o"},
+                CriteriaName: "minecraft.mined:minecraft.iron_chain",
+                Name: "a"
+            },
+            {CriteriaName: "minecraft.killed:minecraft.boat", Name: "b"},
+            {CriteriaName: "dummy", Name: "c"}
+        ],
+        Teams: [
+            {
+                DisplayName: {text: "d"},
+                MemberNameSuffix: {text: "s"},
+                MemberNamePrefix: {text: "p"},
+                Name: "t"
+            }
+        ]
+    },
+    DataVersion: 3833
+}

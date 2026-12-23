@@ -1,0 +1,23 @@
+{
+    entities: [
+        {
+            nbt: {
+                id: "minecraft:zombie",
+                HandItems: [
+                    {
+                        Damage: 0s,
+                        id: "minecraft:spawn_egg",
+                        tag: {
+                            EntityTag: {
+                                UUIDMost: 4295098371L,
+                                UUIDLeast: 1125899906842629L,
+                                Health: 3.0f,
+                                id: "minecraft:creeper"
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

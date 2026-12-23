@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 /// Folders kept (the rest of the pack serves the registries and is not kept).
-const KEPT: [&str; 44] = [
+const KEPT: [&str; 46] = [
     // Dimensions declared by data packs, merged into the world's own at opening.
     "dimension/",
     // G6-F01: jukebox songs (duration, comparator output).
@@ -32,8 +32,10 @@ const KEPT: [&str; 44] = [
     "tags/banner_pattern/",
     "enchantment/",
     "tags/enchantment/",
-    // S6: dimension types (scale, logical height, rules).
+    // S6: dimension types (scale, logical height, rules), the timelines they name.
     "dimension_type/",
+    "timeline/",
+    "tags/timeline/",
     // F05: merchant trades.
     "trade_set/",
     "villager_trade/",
@@ -319,6 +321,20 @@ impl DataPack {
         let name = tag.strip_prefix('#').unwrap_or(tag);
         let hit = if name.contains(':') { folder.get(name) } else { folder.get(&format!("minecraft:{name}")) };
         hit.cloned().unwrap_or_else(|| Arc::from(Vec::new()))
+    }
+
+    /// Goes through the definitions a holder set names: a list, one lone definition, or the members
+    /// of a `#tag` of the folder `dir`, in order. `f` gets each one where it is written (a tag's
+    /// members where the pack keeps them); the walk stops at the first `false`, which is returned.
+    pub(crate) fn every_holder(&self, dir: &str, set: &Value, f: &mut dyn FnMut(&Value) -> bool) -> bool {
+        match set {
+            Value::Null => true,
+            Value::Array(list) => list.iter().all(f),
+            Value::String(id) if id.starts_with('#') => {
+                self.tag(dir, id).iter().all(|m| self.enter(dir, m).is_none_or(|p| f(&p)))
+            }
+            one => f(one),
+        }
     }
 
     /// Every tag of the registry folder `dir`, resolved as [`Self::tag`] says, by tag name

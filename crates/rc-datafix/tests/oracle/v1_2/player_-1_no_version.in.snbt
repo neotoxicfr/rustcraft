@@ -1,0 +1,30 @@
+{
+    Inventory: [
+        {Slot: 0b, id: 276s, Count: 1b, Damage: 12s, tag: {ench: [{id: 16s, lvl: 3s}]}},
+        {Slot: 1b, id: 355s, Count: 1b, Damage: 0s},
+        {Slot: 2b, id: 383s, Count: 1b, Damage: 54s},
+        {
+            Slot: 3b,
+            id: 54s,
+            Count: 1b,
+            Damage: 0s,
+            tag: {BlockEntityTag: {Items: [{Slot: 0b, id: 350s, Count: 1b, Damage: 1s}]}}
+        },
+        {Slot: 9b, id: 373s, Count: 1b, Damage: 16421s},
+        {Slot: 100b, id: 313s, Count: 1b, Damage: 0s}
+    ],
+    EnderItems: [{Slot: 0b, id: 35s, Count: 64b, Damage: 14s}],
+    Health: 20s,
+    HealF: 19.5f,
+    Pos: [0.5d, 64.0d, 0.5d],
+    Rotation: [0.0f, 0.0f],
+    Dimension: 0,
+    XpLevel: 3,
+    foodLevel: 20,
+    playerGameType: 0,
+    SpawnX: 1,
+    SpawnY: 64,
+    SpawnZ: 2,
+    Attributes: [{Name: "generic.maxHealth", Base: 20.0d}],
+    abilities: {mayfly: 0b, walkSpeed: 0.1f}
+}

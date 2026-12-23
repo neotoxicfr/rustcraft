@@ -1,0 +1,45 @@
+{
+    palettes: [[{id: "minecraft:short_grass"}], [{id: "minecraft:stone"}, {id: "minecraft:short_grass"}]],
+    palette: [{id: "minecraft:short_grass"}, {id: "minecraft:stone"}],
+    DataVersion: 2852,
+    size: [I; 1, 1, 1],
+    entities: [
+        {
+            blockPos: [I; 0, 0, 0],
+            nbt: {
+                Passengers: [{HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}],
+                Item: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                id: "minecraft:item_frame"
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {nbt: {id: "minecraft:frog"}}
+    ],
+    blocks: [
+        {
+            nbt: {Items: [{count: 1, id: "minecraft:archer_pottery_sherd"}], id: "minecraft:chest"},
+            pos: [I; 0, 0, 0],
+            state: 0
+        },
+        {
+            nbt: {
+                back_text: {
+                    color: "black",
+                    messages: [{text: ""}, {text: ""}, {text: ""}, {text: ""}],
+                    has_glowing_text: 0b
+                },
+                allow_op_features: 1b,
+                is_waxed: 0b,
+                id: "minecraft:sign",
+                front_text: {
+                    color: "black",
+                    messages: [{text: "x"}, {text: ""}, {text: ""}, {text: ""}],
+                    has_glowing_text: 0b
+                }
+            },
+            pos: [I; 0, 0, 1],
+            state: 0
+        },
+        {pos: [I; 0, 0, 2], state: 1}
+    ]
+}

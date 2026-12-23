@@ -1,0 +1,32 @@
+{
+    structures: {
+        starts: {
+            "minecraft:village_snowy": {id: "minecraft:village_snowy"},
+            "minecraft:ocean_ruin_warm": {id: "minecraft:ocean_ruin_warm"},
+            "minecraft:mineshaft_mesa": {id: "minecraft:mineshaft_mesa"},
+            "minecraft:ruined_portal_mountain": {id: "minecraft:ruined_portal_mountain"},
+            "minecraft:shipwreck_beached": {id: "minecraft:shipwreck_beached"}
+        },
+        References: {
+            "minecraft:village_snowy": [L; 1],
+            "minecraft:ocean_ruin_warm": [L; 1],
+            "minecraft:mineshaft_mesa": [L; 1],
+            "minecraft:ruined_portal_mountain": [L; 1],
+            "minecraft:shipwreck_beached": [L; 1]
+        }
+    },
+    sections: [
+        {
+            biomes: {
+                palette: [
+                    "minecraft:snowy_plains",
+                    "minecraft:eroded_badlands",
+                    "minecraft:snowy_beach",
+                    "minecraft:lukewarm_ocean"
+                ]
+            },
+            Y: 0b
+        }
+    ],
+    DataVersion: 2965
+}
