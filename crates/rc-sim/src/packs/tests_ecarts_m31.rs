@@ -108,6 +108,7 @@ fn unreadable_files_stop_the_load() {
     let jar = |files: &[(&str, &str, bool)]| Jar {
         files: files.iter().map(|(k, v, _)| ((*k).to_owned(), Arc::from(v.as_bytes()))).collect(),
         origins: files.iter().filter(|f| f.2).map(|(k, ..)| ((*k).to_owned(), StackedFrom::WorldPack)).collect(),
+        generation: Default::default(),
     };
     let fine = jar(&[
         ("data/x/recipe/a.json", "{}", true),
@@ -340,6 +341,7 @@ fn what_only_our_reader_refuses_does_not_stop_the_load() {
         let jar = Jar {
             files: [(key.clone(), Arc::from(text.as_bytes()))].into(),
             origins: [(key, StackedFrom::WorldPack)].into_iter().collect(),
+            generation: Default::default(),
         };
         assert_eq!(unloadable_file(&jar, false), None, "{text}");
     }

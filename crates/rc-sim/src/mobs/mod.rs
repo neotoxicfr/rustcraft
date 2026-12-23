@@ -488,8 +488,13 @@ impl Server {
         self.load_portal_cooldown(m.id, &e);
         // Illager placed by structure generation: finalised only once (the marker is never
         // rewritten).
-        if e.get("rc_finalize_structure").is_some() {
-            let mut g = spawn::Group::default();
+        if let Some(mark) = e.get("rc_finalize_structure") {
+            // Values drawn with the terrain (`None`: mob of a puzzle piece, or an older save).
+            let structure_draws = match (mark.get("bonus"), mark.get("left")) {
+                (Some(&Nbt::Double(bonus)), Some(&Nbt::Byte(left))) => Some((bonus, left != 0)),
+                _ => None,
+            };
+            let mut g = spawn::Group { structure_draws, ..Default::default() };
             self.finalize_spawn(&mut m, spawn::Reason::Structure, &mut g);
             // Marker removed from the kept compound (never rewritten on save).
             if let Some(n) = &mut m.nbt {

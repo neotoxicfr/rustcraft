@@ -415,7 +415,7 @@ impl App {
         self.clocks = vec![rc_assets::AnimationClock::default(); self.models.animations.len()];
         crate::sprite_anim::restart_clock();
         self.assets = l.assets;
-        self.palette = Arc::new(rc_mesh::blocks::biome_palette(&self.data, &self.colormaps, &self.biome_names));
+        self.palette = Arc::new(rc_mesh::blocks::biome_palette(&self.world_types, &self.colormaps, &self.biome_names));
         // Sounds: new engine on the new stack (running sounds stop). Built by
         // the "resources" thread (`RELOADAUDIO`), otherwise here; the old one released in the background or here.
         if let Some(a) = self.audio.get() {

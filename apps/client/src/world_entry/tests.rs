@@ -10,6 +10,7 @@ const COW: i32 = 40;
 
 struct Client {
     data: rc_data::VersionData,
+    types: rc_data::WorldTypes,
     biomes: Vec<String>,
     dimension: String,
     last_death: Option<(String, [i32; 3])>,
@@ -29,6 +30,7 @@ impl Client {
     fn new() -> Client {
         let data = rc_data::VersionData::default();
         Client {
+            types: Default::default(),
             biomes: vec!["minecraft:plains".into()],
             dimension: String::new(),
             last_death: None,
@@ -60,6 +62,7 @@ impl Client {
     fn entry(&mut self) -> WorldEntry<'_> {
         WorldEntry {
             data: &self.data,
+            types: &self.types,
             biomes: &self.biomes,
             dimension: &mut self.dimension,
             last_death: &mut self.last_death,
@@ -127,7 +130,6 @@ fn spawn(dimension: &str, hashed_seed: i64, game_mode: i32) -> SpawnInfo {
 }
 
 const HEIGHT: DimensionHeight = DimensionHeight { min_y: -64, height: 384, nether_light: false };
-const TYPE: &str = "minecraft:overworld";
 
 /// Two worlds of one type, as a multi-world server has them. In the same world everything stays;
 /// in the other one nothing does, and its own seed and height come with it. In both, and at the
@@ -142,19 +144,19 @@ fn a_respawn_keeps_the_world_of_the_same_name_only() {
     };
     let mut c = Client::new();
     c.fill();
-    c.entry().join(&spawn("pack:a", 11, 0), TYPE, HEIGHT);
+    c.entry().join(&spawn("pack:a", 11, 0), HEIGHT);
     assert!(!c.holds_its_world());
     assert_eq!((c.dimension.as_str(), seed(), c.world.min_y), ("pack:a", 11, -64));
     player(&c, 0);
 
     c.fill();
-    assert!(!c.entry().respawn(&spawn("pack:a", 11, 2), TYPE, HEIGHT));
+    assert!(!c.entry().respawn(&spawn("pack:a", 11, 2), HEIGHT));
     assert!(c.holds_its_world(), "same world");
     assert_eq!(c.world.held_over, [(0, 0)]);
     player(&c, 2);
 
     let other = DimensionHeight { min_y: 0, height: 256, nether_light: false };
-    assert!(c.entry().respawn(&spawn("pack:b", 22, 1), TYPE, other));
+    assert!(c.entry().respawn(&spawn("pack:b", 22, 1), other));
     assert!(!c.holds_its_world(), "another world of the same type");
     assert_eq!((c.dimension.as_str(), seed(), c.world.min_y, c.world.height), ("pack:b", 22, 0, 256));
     player(&c, 1);
@@ -166,7 +168,7 @@ fn a_respawn_keeps_the_world_of_the_same_name_only() {
 fn a_world_entered_by_another_test_keeps_its_seed_to_itself() {
     let enter = |seed: i64| {
         let mut c = Client::new();
-        c.entry().join(&spawn("pack:a", seed, 0), TYPE, HEIGHT);
+        c.entry().join(&spawn("pack:a", seed, 0), HEIGHT);
         crate::environ::biome_zoom_seed()
     };
     assert_eq!(enter(11), 11);
@@ -181,7 +183,7 @@ fn a_world_entered_by_another_test_keeps_its_seed_to_itself() {
 fn a_compass_knows_the_world_by_its_name() {
     use rc_assets::item::EvalEnv;
     let mut c = Client::new();
-    c.entry().join(&spawn("pack:a", 0, 0), TYPE, HEIGHT);
+    c.entry().join(&spawn("pack:a", 0, 0), HEIGHT);
     let points = |c: &Client| {
         let env = crate::stack::HudEnv {
             dimension: c.dimension.clone(),
@@ -191,6 +193,6 @@ fn a_compass_knows_the_world_by_its_name() {
         env.last_death().map(|(world, _)| world) == env.dimension()
     };
     assert!(points(&c), "death in this world");
-    c.entry().respawn(&spawn("pack:b", 0, 0), TYPE, HEIGHT);
+    c.entry().respawn(&spawn("pack:b", 0, 0), HEIGHT);
     assert!(!points(&c), "death in the other one");
 }

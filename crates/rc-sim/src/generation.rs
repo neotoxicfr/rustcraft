@@ -204,14 +204,32 @@ pub fn structures_enabled(world: &Path) -> bool {
         .is_some_and(|v| v != 0)
 }
 
+/// Settings written in place in the world's file, back to what a pack's file holds: a boolean is
+/// a byte there, and nothing else is.
+fn file_json(n: &Nbt) -> serde_json::Value {
+    match n {
+        Nbt::Byte(v) => (*v != 0).into(),
+        Nbt::List(l) => l.iter().map(file_json).collect(),
+        Nbt::Compound(c) => serde_json::Value::Object(c.iter().map(|(k, v)| (k.clone(), file_json(v))).collect()),
+        _ => rc_client::world_types::nbt_json(n),
+    }
+}
+
 /// Settings of a generator (`generator` compound).
 pub fn spec_from_nbt(g: &Nbt) -> Option<GenSpec> {
-    match g.get("type")?.as_str()? {
+    let json_text = |n: &Nbt| file_json(n).to_string();
+    match &*crate::commands::args::id(g.get("type")?.as_str()?) {
         "minecraft:noise" => {
-            let settings = g.get("settings")?.as_str()?.to_owned();
+            let settings = match g.get("settings")? {
+                Nbt::String(name) => name.clone(),
+                written_in_place => json_text(written_in_place),
+            };
             let bs = g.get("biome_source")?;
-            let source = match bs.get("type")?.as_str()? {
-                "minecraft:multi_noise" => SourceSpec::MultiNoise(bs.get("preset")?.as_str()?.to_owned()),
+            let source = match &*crate::commands::args::id(bs.get("type")?.as_str()?) {
+                "minecraft:multi_noise" => match (bs.get("biomes"), bs.get("preset")) {
+                    (Some(_), _) => SourceSpec::MultiNoiseList(rc_worldgen::json::parse(&json_text(bs)).ok()?),
+                    (None, preset) => SourceSpec::MultiNoise(preset?.as_str()?.to_owned()),
+                },
                 "minecraft:the_end" => SourceSpec::TheEnd,
                 "minecraft:fixed" => SourceSpec::Fixed(bs.get("biome")?.as_str()?.to_owned()),
                 "minecraft:checkerboard" => SourceSpec::Checkerboard {
@@ -262,6 +280,9 @@ enum Msg {
     Requested,
     /// Numbered block changes of the server, for the thread's copies (`generation_block_changes.rs`).
     Blocks(u64, Vec<BlockChange>),
+    /// `/reload` changed the structure templates or the block tags of the data packs: the
+    /// generator is built again under these ones and handed to the commands.
+    Packs(Arc<rc_worldgen::PackOverlay>, command_generators::ReleaseOnExit),
     /// Save: proto-chunks not yet written are returned (followed by an `Out::Batch`), then an
     /// end signal on the given channel.
     Flush(Sender<()>),
@@ -343,9 +364,86 @@ pub(crate) struct Setup {
     pub biome_registry: Vec<String>,
     pub spec: GenSpec,
     pub seed: i64,
+    /// Type of the dimension.
+    pub dimension_type: String,
+    /// Generation files of the world's data packs.
+    pub packs: Arc<rc_worldgen::PackOverlay>,
+}
+
+impl Setup {
+    /// The noise settings forbid the animals placed with the terrain, or the generator is no noise
+    /// one (it never places any).
+    fn without_animals(&self) -> bool {
+        let GenSpec::Noise { settings, .. } = &self.spec else { return true };
+        let text = if settings.starts_with('{') {
+            Some(settings.as_bytes())
+        } else {
+            let (ns, path) = settings.split_once(':').unwrap_or(("minecraft", settings));
+            self.packs.files.get(&format!("data/{ns}/worldgen/noise_settings/{path}.json")).map(|b| &**b)
+        };
+        let Some(text) = text else { return settings.trim_start_matches("minecraft:") == "end" };
+        let read: serde_json::Value = serde_json::from_slice(text).unwrap_or_default();
+        let forbidden = &read["disable_mob_generation"];
+        forbidden.as_bool().or_else(|| forbidden.as_i64().map(|n| n != 0)).unwrap_or(false)
+    }
+}
+
+/// Refuses a world one of whose dimensions has no generator, like the game, which reads them all
+/// before it opens a world. Asked only of a world its data packs changed or that has more than the
+/// game's three dimensions: the others start as before. `started`: the dimension whose generator a
+/// thread is already building, and that thread (`None`: checked elsewhere).
+pub(crate) fn check_dimensions(
+    data: &Arc<VersionData>,
+    world: &Path,
+    wgs: &crate::dims::GenSettings,
+    pack: &crate::datapack::DataPack,
+    (started, thread): (&str, Option<&Gen>),
+) -> Result<(), crate::Error> {
+    let names = wgs.dimension_names();
+    if wgs.packs.is_empty() && pack.texts("dimension").is_empty() && names.len() == crate::server::DIMENSIONS.len() {
+        return Ok(());
+    }
+    let refused = |name: &str, why: String| crate::Error::Refused(format!("dimension {name}: {why}"));
+    let mut others = Vec::new();
+    for name in &names {
+        let height = wgs.height(data, pack, name);
+        match setup_for(data, world, wgs, name, height, Vec::new()) {
+            Some(setup) if name != started => others.push(setup),
+            Some(_) => {}
+            None if pack.get("dimension", name).is_some() => {
+                let (ns, path) = name.split_once(':').unwrap_or(("minecraft", name));
+                return Err(refused(name, format!("unreadable generator (data/{ns}/dimension/{path}.json)")));
+            }
+            None => {}
+        }
+    }
+    let failures: Vec<Option<String>> = std::thread::scope(|scope| {
+        let build = |setup: &Setup| build_generator(setup, &mut SetupClock::start()).err();
+        let builds: Vec<_> = others.iter().map(|setup| scope.spawn(move || build(setup))).collect();
+        builds.into_iter().map(|b| b.join().unwrap_or_else(|_| Some("generator stopped".into()))).collect()
+    });
+    if let Some(why) = thread.and_then(Gen::failure) {
+        return Err(refused(started, why));
+    }
+    match others.iter().zip(failures).find_map(|(setup, why)| Some((setup, why?))) {
+        Some((setup, why)) => Err(refused(&setup.dimension, why)),
+        None => Ok(()),
+    }
 }
 
 impl Gen {
+    /// Why the thread has no generator (`None`: it has one). Waits until it knows.
+    fn failure(&self) -> Option<String> {
+        if self.thread_generator.wait().is_some() {
+            return None;
+        }
+        // Sent before the wait ends.
+        Some(match self.rx.try_recv() {
+            Ok(Out::Disabled(why)) => why,
+            _ => "generator stopped".into(),
+        })
+    }
+
     pub(crate) fn start(s: Setup) -> Option<Gen> {
         Self::start_with(s, None)
     }
@@ -354,8 +452,7 @@ impl Gen {
     /// server's registries are loaded; it only needs it once its generator is ready).
     fn start_with(s: Setup, late_biomes: Option<Receiver<Vec<String>>>) -> Option<Gen> {
         let seed = s.seed;
-        let mob_gen =
-            matches!(&s.spec, GenSpec::Noise { settings, .. } if settings.trim_start_matches("minecraft:") != "end");
+        let mob_gen = !s.without_animals();
         let (tx, rx_in) = crossbeam_channel::unbounded::<Msg>();
         let (tx_out, rx) = crossbeam_channel::unbounded::<Out>();
         #[cfg(test)]
@@ -377,7 +474,7 @@ impl Gen {
         let (requests, paths) = (Requests::default(), RequestPaths::from_switches());
         let list = requests.clone();
         // Taken on the server's thread (the tests force their switches there).
-        let new_world = command_generators::take_new_world(&s.world, &s.dimension, &s.spec, s.seed);
+        let new_world = command_generators::take_new_world(&s.world, &s.dimension, &s.spec, s.seed, &s.packs);
         let thread = std::thread::Builder::new()
             .name("singleplayer-generation".into())
             .spawn(move || {
@@ -444,6 +541,15 @@ impl Gen {
     pub(crate) fn built_generator(&self, dimension: &str) -> Option<&DimGen> {
         let built = self.thread_generator.get()?.as_ref()?;
         (self.dimension == dimension).then_some(&*built.dg)
+    }
+
+    /// The chunks made from now on follow `packs` (`/reload`).
+    pub(crate) fn reload_packs(&mut self, packs: Arc<rc_worldgen::PackOverlay>) {
+        let generator = ThreadGenerator::default();
+        let message = Msg::Packs(packs, command_generators::ReleaseOnExit(generator.clone()));
+        if self.tx.as_ref().is_some_and(|tx| tx.send(message).is_ok()) {
+            self.thread_generator = generator;
+        }
     }
 
     /// Asks the thread for its proto-chunks not yet written (lazy write only); returns
@@ -562,6 +668,8 @@ fn chunk_from_runs((x, z): (i32, i32), runs: &[(u32, u32)], min_y: i32, height: 
 pub(crate) struct Worker {
     data: Arc<VersionData>,
     states: States,
+    /// What the generator was built from (without the biome registry).
+    setup: Setup,
     /// Shared with the server's commands (`RUSTCRAFT_OPT_SHARE_WORKER_GENERATOR`).
     dg: Arc<DimGen>,
     /// The generator was built with the structures enabled (world setting).
@@ -651,12 +759,20 @@ pub enum DecorOrder {
     Sequential,
 }
 
+/// Generation data of a world: the game's, changed by its data packs.
+pub(crate) fn world_data(
+    data: &VersionData,
+    packs: &Arc<rc_worldgen::PackOverlay>,
+) -> Result<Arc<WorldData>, String> {
+    let jar = crate::registries::client_jar(data).ok_or("game jar not found")?;
+    let reports = reports_dir(data);
+    WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), data, packs)
+        .map_err(|e| format!("generation data: {e}"))
+}
+
 /// Generation data and generator of a dimension, as the world settings describe them.
 fn build_generator(s: &Setup, setup: &mut SetupClock) -> Result<(Arc<WorldData>, BuiltGenerator), String> {
-    let jar = crate::registries::client_jar(&s.data).ok_or("game jar not found")?;
-    let reports = reports_dir(&s.data);
-    let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &s.data)
-        .map_err(|e| format!("generation data: {e}"))?;
+    let wd = world_data(&s.data, &s.packs)?;
     setup.lap("game data");
     let mut dg = DimGen::with_height(&wd, &s.spec, &s.dimension, s.height.bottom_and_blocks(), s.seed)
         .map_err(|e| format!("generator: {e}"))?;
@@ -684,7 +800,7 @@ impl Worker {
     /// `publish`: where the generator is handed to the server's commands as soon as it is ready
     /// (before the biome registry is awaited: a command never waits on the registries).
     pub(crate) fn with_generator(
-        s: Setup,
+        mut s: Setup,
         out: Sender<Out>,
         new_world: Option<(Arc<WorldData>, Option<BuiltGenerator>)>,
         late_biomes: Option<Receiver<Vec<String>>>,
@@ -712,12 +828,12 @@ impl Worker {
             let _ = p.set(Some(built.clone()));
         }
         let BuiltGenerator { dg, structures } = built;
-        let has_sky = s.data.dimension_types.iter().find(|t| t.name == s.dimension).is_none_or(|t| t.has_skylight);
+        let has_sky = s.data.dimension_types.iter().find(|t| t.name == s.dimension_type).is_none_or(|t| t.has_skylight);
         // Unchanged reading of the bench ("generator ready"): the tables below come after it.
         eprintln!("singleplayer: generator {} ready in {:.0} ms", s.dimension, t.elapsed().as_secs_f64() * 1e3);
         let biome_registry = match late_biomes {
             Some(rx) => rx.recv().map_err(|_| "server closed before its registries were loaded")?,
-            None => s.biome_registry,
+            None => std::mem::take(&mut s.biome_registry),
         };
         let states = States::new(&s.data, biome_registry);
         setup.lap("block states, after ready");
@@ -732,7 +848,7 @@ impl Worker {
             light,
             dim: Dimension::new(&s.world, &s.dimension, s.height),
             height: s.height,
-            data: s.data,
+            data: s.data.clone(),
             dg,
             structures,
             world_data: wd,
@@ -745,7 +861,8 @@ impl Worker {
             saved_structures: HashMap::new(),
             too_old: HashMap::new(),
             keep: KEEP,
-            dim_name: s.dimension,
+            dim_name: s.dimension.clone(),
+            setup: s,
             parked: HashMap::new(),
             made: ReturnedChunks::new(rc_data::opt_switch!("RUSTCRAFT_OPT_RETURNED_CHUNKS_BITMAP")),
             seq: 0,
@@ -785,11 +902,32 @@ impl Worker {
             // It only wakes the thread, which reads the list itself.
             Msg::Requested => {}
             Msg::Blocks(number, changes) => self.apply_server_changes(number, changes),
+            Msg::Packs(packs, publish) => self.rebuild_under(packs, &publish.0),
             Msg::Flush(done) => {
                 self.flush();
                 let _ = done.send(());
             }
         }
+    }
+
+    /// The generator built again under the reloaded data packs; the old one stays if they do not
+    /// make one.
+    fn rebuild_under(&mut self, packs: Arc<rc_worldgen::PackOverlay>, publish: &ThreadGenerator) {
+        let before = std::mem::replace(&mut self.setup.packs, packs);
+        match build_generator(&self.setup, &mut SetupClock::start()) {
+            Ok((world_data, built)) => {
+                (self.world_data, self.dg, self.structures) = (world_data, built.dg, built.structures);
+                // They hold the structure starts of the old generator.
+                for slot in self.map.values_mut() {
+                    slot.terrain_references = None;
+                }
+            }
+            Err(e) => {
+                eprintln!("singleplayer: generator {} not reloaded: {e}", self.dim_name);
+                self.setup.packs = before;
+            }
+        }
+        let _ = publish.set(Some(BuiltGenerator { dg: self.dg.clone(), structures: self.structures }));
     }
 
     fn run(&mut self, rx: &Receiver<Msg>, requests: &Requests, paths: RequestPaths) {
@@ -1767,8 +1905,17 @@ pub fn generate_now(
     let (spec, seed, ty) = read_dimension(world, dimension).ok_or("world_gen_settings.dat unreadable")?;
     let height = crate::dimension_height(&data, &ty);
     let (tx, rx) = crossbeam_channel::unbounded();
-    let setup =
-        Setup { data, world: world.to_owned(), dimension: dimension.to_owned(), height, biome_registry, spec, seed };
+    let setup = Setup {
+        data,
+        world: world.to_owned(),
+        dimension: dimension.to_owned(),
+        height,
+        biome_registry,
+        spec,
+        seed,
+        dimension_type: ty,
+        packs: Default::default(),
+    };
     let mut w = Worker::new(setup, tx)?;
     w.order = order;
     w.process(targets);
@@ -1814,20 +1961,12 @@ pub(crate) fn write_placed_pieces(c: &mut Chunk, pieces: &[rc_worldgen::structur
 pub(crate) fn start_before_registries(
     data: &Arc<VersionData>,
     world: &Path,
+    wgs: &crate::dims::GenSettings,
     dimension: &str,
     height: Height,
 ) -> Option<(Gen, Sender<Vec<String>>)> {
-    let (spec, seed) = read_spec(world, dimension)?;
     let (biomes, late_biomes) = crossbeam_channel::bounded(1);
-    let setup = Setup {
-        data: data.clone(),
-        world: world.to_owned(),
-        dimension: dimension.to_owned(),
-        height,
-        biome_registry: Vec::new(),
-        spec,
-        seed,
-    };
+    let setup = setup_for(data, world, wgs, dimension, height, Vec::new())?;
     Some((Gen::start_with(setup, Some(late_biomes))?, biomes))
 }
 
@@ -1836,19 +1975,36 @@ pub(crate) fn start_before_registries(
 pub(crate) fn start_for(
     data: &Arc<VersionData>,
     world: &Path,
+    wgs: &crate::dims::GenSettings,
     dimension: &str,
     height: Height,
     regs: &crate::registries::Registries,
 ) -> Option<Gen> {
-    let (spec, seed) = read_spec(world, dimension)?;
-    Gen::start(Setup {
+    let biomes = regs.entries("minecraft:worldgen/biome").to_vec();
+    Gen::start(setup_for(data, world, wgs, dimension, height, biomes)?)
+}
+
+/// What the generation thread of `dimension` needs, from the world's settings `wgs` (its data
+/// packs included).
+pub(crate) fn setup_for(
+    data: &Arc<VersionData>,
+    world: &Path,
+    wgs: &crate::dims::GenSettings,
+    dimension: &str,
+    height: Height,
+    biome_registry: Vec<String>,
+) -> Option<Setup> {
+    let (spec, seed) = wgs.spec(dimension)?;
+    Some(Setup {
         data: data.clone(),
         world: world.to_owned(),
         dimension: dimension.to_owned(),
         height,
-        biome_registry: regs.entries("minecraft:worldgen/biome").to_vec(),
+        biome_registry,
         spec,
         seed,
+        dimension_type: wgs.dimension_type(dimension).to_owned(),
+        packs: wgs.packs.clone(),
     })
 }
 

@@ -270,7 +270,7 @@ pub(super) fn prep(k: &mut Kit, ents: &[Entity], opt: EntOpt) {
     let state = |x: i32, y: i32, z: i32| if y < 64 && (x + z) & 3 == 0 { 1u32 } else { 0 };
     let bright = |x: i32, y: i32, z: i32| (x * 3 + y + z * 5).rem_euclid(16);
     let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
-    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.1, biome_tints: &tints };
+    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.1, biome_tints: &tints, piglins_zombify: &|_| true };
     let light =
         |x: i32, y: i32, z: i32| ((x * 7 + y * 3 + z).rem_euclid(16) as u8, (x + y * 5 + z * 3).rem_euclid(16) as u8);
     k.r.prepare(
@@ -590,7 +590,7 @@ fn kind_table_matches_predicates() {
         let state = |_: i32, _: i32, _: i32| 0u32;
         let bright = |_: i32, _: i32, _: i32| 15i32;
         let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
-        let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints };
+        let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints, piglins_zombify: &|_| true };
         let drawn = k.r.push_object(&e, 0.0, [0.0; 3], e.pos, [0.5, 65.0, 0.5], &light, Some(&k.items), &world);
         assert_eq!(info.has(K_OBJECT), drawn.is_some(), "{n}: item kind");
         let mut renamed = e.clone();

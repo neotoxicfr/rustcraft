@@ -2510,7 +2510,7 @@ impl Server {
     }
 
     pub(crate) fn bright_outside(&self) -> bool {
-        !self.day_cycle().fixed_time && self.mob_sky_darken() < 4
+        !self.dim_kind().fixed_time && self.mob_sky_darken() < 4
     }
 
     /// Whether the tamed animal `m` takes on `who`, the being its owner (the installed player)

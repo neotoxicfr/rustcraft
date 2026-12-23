@@ -1193,6 +1193,7 @@ impl Server {
             crate::packs::write_config(d, &sel);
         }
         self.set_known_packs(crate::packs::known_pack_ids(repo, &sel.enabled));
+        self.reload_generation_packs(&jar.generation);
         // Registries frozen at opening, like the game: only the tags are rebuilt.
         self.set_registry_tags(crate::registries::tags_for(&jar, &self.data, &self.regs.synced));
         self.cmd.jar_tags = super::registry_tags(&self.data, &self.regs);

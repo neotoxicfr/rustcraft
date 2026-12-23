@@ -767,18 +767,13 @@ fn light_faces_in_background(
 /// Biome colours by network biome identifier: grass, foliage, dry foliage, water.
 pub type BiomePalette = Vec<[u32; 4]>;
 
-/// Biome palette in the order received from the server (`names`), from the biomes of the base
-/// pack and the colour palettes. Unknown biome: plains colours.
-pub fn biome_palette(d: &VersionData, maps: &Colormaps, names: &[String]) -> BiomePalette {
+/// Biome palette in the order received from the server (`names`), from the biomes in force in the
+/// world and the colour palettes. Unknown biome: plains colours.
+pub fn biome_palette(d: &rc_data::WorldTypes, maps: &Colormaps, names: &[String]) -> BiomePalette {
     names
         .iter()
         .map(|n| {
-            let b = d.biomes.iter().find(|b| &b.name == n).cloned().unwrap_or_else(|| rc_data::Biome {
-                temperature: 0.8,
-                downfall: 0.4,
-                water_color: 0x3f76e4,
-                ..Default::default()
-            });
+            let b = d.biomes.iter().find(|b| &b.name == n).cloned().unwrap_or_else(rc_data::Biome::unknown);
             let mut grass =
                 b.grass_color.unwrap_or_else(|| colormap(maps.grass.as_ref(), b.temperature, b.downfall, 0xff00ff));
             grass = match b.grass_modifier {

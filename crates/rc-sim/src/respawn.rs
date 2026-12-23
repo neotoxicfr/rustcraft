@@ -111,7 +111,7 @@ impl Server {
     }
 
     fn anchor_works(&self, dim: &str) -> bool {
-        self.dim_attribute(dim, "minecraft:gameplay/respawn_anchor_works").and_then(|v| v.as_bool()).unwrap_or(false)
+        self.dim_rule(dim, "minecraft:gameplay/respawn_anchor_works", false)
     }
 
     /// Block dangerous for a player.

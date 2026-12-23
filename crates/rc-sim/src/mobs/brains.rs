@@ -666,7 +666,7 @@ impl Server {
     /// light is at night.
     pub(crate) fn sun_burn(&mut self, m: &mut Mob) {
         const NIGHT: std::ops::Range<i64> = 12_542..23_460;
-        if !m.alive() || !m.kind.info().burns || !self.day_cycle().follows_day || self.day_is_within(NIGHT) {
+        if !m.alive() || !m.kind.info().burns || !self.dim_kind().day || self.day_is_within(NIGHT) {
             return;
         }
         let br = self.magic_light(m.block_pos());
@@ -1297,7 +1297,7 @@ impl Server {
     /// Gift chance (`gameplay/cat_waking_up_gift_chance`): "day" timeline, 0.7 from 23667 to 362
     /// (24000 loop), 0 elsewhere and in a world it does not apply to.
     pub(crate) fn cat_gift_chance(&self) -> f32 {
-        if self.day_cycle().follows_day && !self.day_is_within(362..23_667) { 0.7 } else { 0.0 }
+        if self.dim_kind().day && !self.day_is_within(362..23_667) { 0.7 } else { 0.0 }
     }
 
     /// Random jump within ±5/±2/±5 (no particles, outside blocks forbidden to cats) then

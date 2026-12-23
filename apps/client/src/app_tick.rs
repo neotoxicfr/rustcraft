@@ -101,6 +101,7 @@ impl App {
             self.paused_tick();
             return;
         }
+        self.player.fast_lava = self.env.fast_lava();
         // What this tick's clicks and mining aim at: taken before anything moves, where the last
         // tick left the player and the entities.
         let miss = crate::gaze::Aim { hit: crate::pick::Hit::Miss, feet: None };

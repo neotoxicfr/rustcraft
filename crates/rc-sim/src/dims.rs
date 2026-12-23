@@ -119,6 +119,38 @@ pub(crate) struct GenSettings {
     root: Option<Nbt>,
     /// Hashed seed of the biome zoom (the one the client receives), computed once.
     pub zoom_seed: i64,
+    /// Generation files of the world's data packs, as read at the opening (`/reload` changes the
+    /// structure templates and the block tags alone).
+    pub packs: std::sync::Arc<rc_worldgen::PackOverlay>,
+}
+
+/// Definition of a dimension from its file `text` (`None`: unreadable). The numbers keep the
+/// double precision the terrain is computed with.
+fn declared_dimension(text: &[u8]) -> Option<Nbt> {
+    let json = rc_worldgen::json::parse(std::str::from_utf8(text).ok()?).ok()?;
+    Some(with_full_names(crate::newworld::json_to_nbt(&json)))
+}
+
+/// Dimension `definition`, the names of its type and of its generator given the namespace a file
+/// may leave out.
+pub(crate) fn with_full_names(mut definition: Nbt) -> Nbt {
+    let complete = |n: &mut Nbt| {
+        if let Some(name) = n.get("type").and_then(Nbt::as_str).map(crate::commands::args::id) {
+            nbtio::set(n, "type", Nbt::String(name));
+        }
+    };
+    complete(&mut definition);
+    if let Some(generator) = nbtio::get_mut(&mut definition, "generator") {
+        complete(generator);
+    }
+    definition
+}
+
+/// Attribute `key` (`minecraft:<name>`) of a dimension type or biome file, whose namespace the
+/// file may leave out.
+pub(crate) fn attribute<'a>(file: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    let attributes = file.get("attributes")?;
+    attributes.get(key).or_else(|| attributes.get(key.strip_prefix("minecraft:")?))
 }
 
 impl GenSettings {
@@ -126,6 +158,7 @@ impl GenSettings {
         let mut g = GenSettings {
             root: nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok(),
             zoom_seed: 0,
+            packs: Default::default(),
         };
         g.zoom_seed = crate::server::sha256_seed(g.seed());
         g
@@ -135,7 +168,7 @@ impl GenSettings {
     /// in, as the game builds a world's dimensions when it opens: a pack's definition replaces the
     /// saved one of the same name, a new one adds a dimension.
     pub fn with_pack_dimensions(mut self, pack: &crate::datapack::DataPack) -> GenSettings {
-        let declared = pack.all("dimension");
+        let declared = pack.texts("dimension");
         if declared.is_empty() {
             return self;
         }
@@ -148,11 +181,19 @@ impl GenSettings {
             nbtio::set(data, "dimensions", Nbt::Compound(Vec::new()));
         }
         if let Some(dimensions) = nbtio::get_mut(data, "dimensions") {
-            for (name, definition) in declared {
-                nbtio::set(dimensions, &name, crate::recipes::json_to_nbt(&definition));
+            for (name, text) in declared {
+                if let Some(definition) = declared_dimension(text) {
+                    nbtio::set(dimensions, &name, definition);
+                }
             }
         }
         self
+    }
+
+    /// Generator of dimension `name` and the seed (`None`: none the settings describe).
+    pub fn spec(&self, name: &str) -> Option<(rc_worldgen::chunkgen::GenSpec, i64)> {
+        let spec = crate::generation::spec_from_nbt(self.dimension(name)?.get("generator")?)?;
+        Some((spec, self.data()?.get("seed")?.as_i64()?))
     }
 
     /// `data` compound.
@@ -668,6 +709,13 @@ impl Server {
         self.wgs.dimension_type(name).to_owned()
     }
 
+    /// Default clock of dimension `name`: its type's (`None`: a type without one).
+    pub(crate) fn default_clock_of(&self, name: &str) -> Option<&str> {
+        let kind = self.wgs.dimension_type(name);
+        let clock = self.data.dimension_types.iter().find(|t| t.name == kind)?.default_clock.as_str();
+        Some(clock).filter(|c| !c.is_empty())
+    }
+
     /// Dimension type file (jar pack).
     pub(crate) fn dim_type_json(&self, name: &str) -> Option<std::sync::Arc<serde_json::Value>> {
         self.life.pack.get("dimension_type", self.wgs.dimension_type(name))
@@ -678,49 +726,20 @@ impl Server {
         self.dim_type_json(name).and_then(|v| v.get(key).cloned())
     }
 
-    /// The day cycle of the open dimension, whatever its name: a data pack dimension of the
-    /// overworld's type has days and nights.
-    pub(crate) fn day_cycle(&self) -> crate::world::DayCycle {
-        if crate::world::dimension_flags() {
-            *self.dim.day_cycle.get_or_init(|| self.read_day_cycle())
-        } else {
-            self.read_day_cycle()
-        }
-    }
-
-    fn read_day_cycle(&self) -> crate::world::DayCycle {
-        const DAY: &str = "minecraft:day";
-        let name = &self.dim.name;
-        let Some(t) = self.dim_type_json(name) else {
-            // No type file (worlds opened without the game's pack): the overworld alone has days.
-            let overworld = name == OVERWORLD;
-            return crate::world::DayCycle { fixed_time: !overworld, follows_day: overworld, weather: overworld };
-        };
-        let flag = |key: &str, absent: bool| t.get(key).and_then(|v| v.as_bool()).unwrap_or(absent);
-        // One timeline, a list of them or a tag.
-        let names_day = |v: &serde_json::Value| {
-            v.as_str().is_some_and(|id| match id.strip_prefix('#') {
-                Some(tag) => self.life.pack.tag("timeline", tag).iter().any(|member| member == DAY),
-                None => id == DAY || id == "day",
-            })
-        };
-        let timelines = t.get("timelines");
-        crate::world::DayCycle {
-            fixed_time: flag("has_fixed_time", false),
-            follows_day: timelines
-                .is_some_and(|v| names_day(v) || v.as_array().is_some_and(|l| l.iter().any(names_day))),
-            weather: flag("has_skylight", true) && !flag("has_ceiling", false) && name != END,
-        }
-    }
-
     /// The day timeline applies here and is within `ticks` of the day.
     pub(crate) fn day_is_within(&self, ticks: std::ops::Range<i64>) -> bool {
-        self.day_cycle().follows_day && ticks.contains(&self.day_time())
+        self.dim_kind().day && ticks.contains(&self.day_time())
     }
 
     /// Game attribute of a dimension (`attributes`), e.g. `minecraft:gameplay/respawn_anchor_works`.
     pub(crate) fn dim_attribute(&self, name: &str, key: &str) -> Option<serde_json::Value> {
-        self.dim_type_json(name).and_then(|v| v.get("attributes")?.get(key).cloned())
+        self.dim_type_json(name).and_then(|v| attribute(&v, key).cloned())
+    }
+
+    /// Boolean game attribute of a dimension: `default`, then what its type makes of it.
+    pub(crate) fn dim_rule(&self, name: &str, key: &str, default: bool) -> bool {
+        let layer = crate::mobs::illagers::patrol::bool_attribute_layer;
+        self.dim_attribute(name, key).map_or(default, |v| layer(&v, default))
     }
 
     /// `coordinate_scale` of the dimension type.
@@ -751,7 +770,7 @@ impl Server {
             forced,
             forced_dirty: false,
             sleep: (0, 0),
-            generator: crate::generation::start_for(&self.data, &self.world, name, height, &self.regs),
+            generator: crate::generation::start_for(&self.data, &self.world, &self.wgs, name, height, &self.regs),
             chunks: HashMap::new(),
             entities: HashMap::new(),
             kept_index: Default::default(),

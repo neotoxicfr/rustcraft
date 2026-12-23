@@ -272,9 +272,10 @@ impl Server {
             return;
         }
         self.mobs.phantom_next += (60 + self.mobs.rng.next_int_bound(60)) * 20;
-        // The spawner exists only in the Overworld (which has sky light): the countdown
-        // continues there, but a player in the Nether or the End is never a candidate there.
-        if self.dim.name != "minecraft:overworld" || self.mob_sky_darken() < 5 {
+        // The spawner exists only in the Overworld: the countdown continues there, but a player in
+        // the Nether or the End is never a candidate there. Under a type without sky light (a
+        // pack's), neither the dark nor the open sky is asked for.
+        if self.dim.name != "minecraft:overworld" || self.dim_kind().sky && self.mob_sky_darken() < 5 {
             return;
         }
         // Every player of this world is a candidate, and no other, in list order (host, then
@@ -291,7 +292,7 @@ impl Server {
         }
         let rest = self.stat_value("minecraft:custom", "minecraft:time_since_rest");
         let pp = super::mth::block_of(self.pos);
-        if pp[1] < super::surface::sea_level(self) || !self.can_see_sky(pp) {
+        if self.dim_kind().sky && (pp[1] < super::surface::sea_level(self) || !self.can_see_sky(pp)) {
             return;
         }
         let (eff, _) = self.local_difficulty(pp);

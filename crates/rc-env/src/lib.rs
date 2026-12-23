@@ -3,7 +3,7 @@
 //! Computations in `f32` like the game (colours in raw sRGB, no linearisation).
 
 pub use rc_data::{AmbientMood, AmbientSounds, AudioAttrs, BackgroundMusic, MusicTrack};
-use rc_data::{DimensionType, Ease, EnvEntry, EnvOp, Timeline, VersionData};
+use rc_data::{DimensionType, Ease, EnvEntry, EnvOp, Timeline, WorldTypes};
 
 /// Attribute value: colour (r, g, b, a), or float in [0].
 pub type V = [f32; 4];
@@ -88,9 +88,15 @@ pub enum Attr {
     MusicVolume,
     /// `audio/firefly_bush_sounds`: boolean (0/1), day timeline.
     FireflyBushSounds,
+    /// `gameplay/water_evaporates`: boolean (0/1).
+    WaterEvaporates,
+    /// `gameplay/fast_lava`: boolean (0/1), read without a position.
+    FastLava,
+    /// `gameplay/piglins_zombify`: boolean (0/1), true by default.
+    PiglinsZombify,
 }
 
-pub const ATTRS: usize = 25;
+pub const ATTRS: usize = 28;
 
 impl Attr {
     pub const ALL: [Attr; ATTRS] = [
@@ -119,6 +125,9 @@ impl Attr {
         Attr::SkyLightLevel,
         Attr::MusicVolume,
         Attr::FireflyBushSounds,
+        Attr::WaterEvaporates,
+        Attr::FastLava,
+        Attr::PiglinsZombify,
     ];
 
     fn def(self) -> &'static Def {
@@ -178,6 +187,9 @@ const DEFS: [Def; ATTRS] = [
     Def { name: "gameplay/sky_light_level", kind: Kind::Float, default: float(15.0), min: 0.0, max: 15.0 },
     Def { name: "audio/music_volume", kind: Kind::Float, default: float(1.0), min: 0.0, max: 1.0 },
     Def { name: "audio/firefly_bush_sounds", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
+    Def { name: "gameplay/water_evaporates", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
+    Def { name: "gameplay/fast_lava", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
+    Def { name: "gameplay/piglins_zombify", kind: Kind::Step, default: float(1.0), min: 0.0, max: 1.0 },
 ];
 
 #[inline]
@@ -671,10 +683,9 @@ pub fn has_weather(dt: Option<&DimensionType>, world: &str) -> bool {
 }
 
 impl Env {
-    /// Layers of dimension `dimension` (type name) in the world named `world`, biomes in network
-    /// order.
-    pub fn new(d: &VersionData, dimension: &str, world: &str, biomes: &[String]) -> Env {
-        let dt = d.dimension_types.iter().find(|t| t.name == dimension);
+    /// Layers of the world `world`, of dimension type `dimension_type`; biomes in network order.
+    pub fn new(d: &WorldTypes, dimension_type: &str, world: &str, biomes: &[String]) -> Env {
+        let dt = d.dimension_types.iter().find(|t| t.name == dimension_type);
         let mut env = Env {
             dim: layer(dt.map_or(&[][..], |t| &t.attributes)),
             biomes: Vec::with_capacity(biomes.len()),
@@ -840,6 +851,16 @@ impl Env {
     /// containing the position, like the game's audio attributes).
     pub fn eval_in_biome(&mut self, a: Attr, biome: u32) -> V {
         self.eval(a, &[(biome, 1.0)])
+    }
+
+    /// Boolean attribute `a` in `biome` from the layers that do not move with time, without the
+    /// clocks [`Env::eval`] may have to create.
+    pub fn rule_in_biome(&self, a: Attr, biome: u32) -> bool {
+        let kind = a.def().kind;
+        let none: &[(EnvOp, V)] = &[];
+        let dimension = self.dim.get(a as usize).map_or(none, |l| l);
+        let own = self.biomes.get(biome as usize).map_or(none, |l| &l[a as usize]);
+        dimension.iter().chain(own).fold(a.def().default, |v, &(op, arg)| apply(kind, op, v, arg))[0] > 0.5
     }
 
     /// `audio/ambient_sounds` in `biome`: the biome layer replaces the dimension's.
@@ -1293,6 +1314,8 @@ impl Flicker {
 
 #[cfg(test)]
 mod equiv_tests;
+#[cfg(test)]
+mod server_types_tests;
 
 #[cfg(test)]
 mod world_weather_tests;
@@ -1398,7 +1421,7 @@ mod tests {
         let Some(d) = rc_testdata::version_data() else { return };
         let biomes: Vec<String> =
             ["plains", "crimson_forest", "pale_garden", "ocean"].iter().map(|b| format!("minecraft:{b}")).collect();
-        let mut env = Env::new(&d, "minecraft:overworld", "minecraft:overworld", &biomes);
+        let mut env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &biomes);
         // Plains: inherited from the dimension (cave mood, game music, creative).
         let a = env.ambient_sounds(0);
         assert_eq!(a.loop_sound, None);
@@ -1424,13 +1447,13 @@ mod tests {
         assert_eq!(env.eval_in_biome(Attr::MusicVolume, 0)[0], 1.0);
         assert!(env.background_music(3).underwater.is_some());
         // End: music that replaces.
-        let end = Env::new(&d, "minecraft:the_end", "minecraft:the_end", &biomes[..1]);
+        let end = Env::new(&d.world_types(), "minecraft:the_end", "minecraft:the_end", &biomes[..1]);
         let t = end.background_music(0).default.expect("End music");
         assert_eq!((t.sound.as_str(), t.min_delay, t.replace), ("minecraft:music.end", 6000, true));
         // Borrowed reads (`RUSTCRAFT_OPT_SOUNDIDS`): same values as the copies, biome layer,
         // dimension layer and biome outside the list included.
         for dim in ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"] {
-            let e = Env::new(&d, dim, dim, &biomes);
+            let e = Env::new(&d.world_types(), dim, dim, &biomes);
             for b in 0..6 {
                 assert_eq!(*e.ambient_sounds_ref(b), e.ambient_sounds(b), "{dim} biome {b}");
                 assert_eq!(*e.background_music_ref(b), e.background_music(b), "{dim} biome {b}");
@@ -1448,7 +1471,7 @@ mod tests {
     fn blindness_and_darkness_tighten_the_fog() {
         let Some(d) = rc_testdata::version_data() else { return };
         let biomes = vec!["minecraft:plains".to_owned()];
-        let mut env = Env::new(&d, "minecraft:overworld", "minecraft:overworld", &biomes);
+        let mut env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &biomes);
         env.clocks.set_time(0, &[("minecraft:overworld".into(), 6000, 0.0, 1.0)]);
         let mut probe = Probe::default();
         let mut rain = 0.0;
@@ -1494,7 +1517,7 @@ mod tests {
     fn boss_bar_darkens_and_closes_the_fog() {
         let Some(d) = rc_testdata::version_data() else { return };
         let biomes = vec!["minecraft:plains".to_owned()];
-        let mut env = Env::new(&d, "minecraft:overworld", "minecraft:overworld", &biomes);
+        let mut env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &biomes);
         env.clocks.set_time(0, &[("minecraft:overworld".into(), 6000, 0.0, 1.0)]);
         let mut probe = Probe::default();
         let mut rain = 0.0;
@@ -1566,7 +1589,7 @@ mod tests {
     fn real_overworld_noon_and_midnight() {
         let Some(d) = rc_testdata::version_data() else { return };
         let biomes = vec!["minecraft:plains".to_owned()];
-        let mut env = Env::new(&d, "minecraft:overworld", "minecraft:overworld", &biomes);
+        let mut env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &biomes);
         env.clocks.set_time(0, &[("minecraft:overworld".into(), 6000, 0.0, 1.0)]);
         let w = [(0u32, 4096.0f32)];
         let sky = env.eval(Attr::SkyColor, &w);

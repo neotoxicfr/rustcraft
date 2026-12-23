@@ -87,6 +87,7 @@ fn the_events_that_clear_the_screen() {
         login: Box::new(login),
         height,
         biomes: Vec::new(),
+        types: Default::default(),
         dimension: overworld(),
         flat: false,
     };

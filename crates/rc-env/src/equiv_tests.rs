@@ -37,10 +37,10 @@ struct Pair {
 }
 
 impl Pair {
-    fn new(d: &VersionData, dim: &str, biomes: &[String]) -> Pair {
-        let mut old = Env::new(d, dim, dim, biomes);
+    fn new(d: &rc_data::VersionData, dim: &str, biomes: &[String]) -> Pair {
+        let mut old = Env::new(&d.world_types(), dim, dim, biomes);
         old.opts = EnvOpts::OLD;
-        let mut new = Env::new(d, dim, dim, biomes);
+        let mut new = Env::new(&d.world_types(), dim, dim, biomes);
         new.opts = EnvOpts::NEW;
         Pair { old, new, po: Probe::default(), pn: Probe::default() }
     }
@@ -277,7 +277,7 @@ fn track_scan_matches_segments() {
     let mut tracks: Vec<Track> = Vec::new();
     if let Some(d) = rc_testdata::version_data() {
         for dim in DIMS {
-            let e = Env::new(&d, dim, dim, &[]);
+            let e = Env::new(&d.world_types(), dim, dim, &[]);
             tracks.extend(e.tracks.into_iter().flatten());
         }
         assert!(!tracks.is_empty(), "no real track");
