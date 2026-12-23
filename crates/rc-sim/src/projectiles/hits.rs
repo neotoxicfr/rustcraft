@@ -146,6 +146,15 @@ impl Server {
         self.player_hurt_by_mob_copy(m, ty, amount, kb)
     }
 
+    /// Damage dealt to the player by an entity of type `thing` nobody is behind (arrow of a
+    /// dispenser...): the death message names that entity.
+    fn player_hurt_by_a_thing(&mut self, thing: Option<&str>, ty: &str, amount: f32, kb: Option<(f64, f64)>) -> bool {
+        self.life.combat.direct = thing.map(crate::commands::ents::type_name);
+        let landed = self.player_hurt_kb(ty, amount, kb);
+        self.life.combat.direct = None;
+        landed
+    }
+
     /// Damage of a projectile on a living entity; `kb` = knockback direction (the game's `xd`, `zd`).
     pub(crate) fn proj_damage(&mut self, t: Ent, ty: &str, amount: f32, by: Option<Ent>, kb: (f64, f64)) -> bool {
         // W8c: direct entity = the projectile (shield: side it comes from, no retaliation).
@@ -163,9 +172,10 @@ impl Server {
                     self.player_hurt_by_mob_id(id, ty, amount, Some(kb))
                 }
                 // Another player's projectile: that player is the author.
-                _ => self
-                    .player_hurt_by_other_players_projectile(ty, amount, Some(kb))
-                    .unwrap_or_else(|| self.player_hurt_kb(ty, amount, Some(kb))),
+                _ => self.player_hurt_by_other_players_projectile(ty, amount, Some(kb)).unwrap_or_else(|| {
+                    let projectile = crate::loot::direct_of(ty).flatten();
+                    self.player_hurt_by_a_thing(projectile, ty, amount, Some(kb))
+                }),
             },
             Ent::Mob(id) => {
                 let Some(i) = self.mob_index(id) else { return false };
@@ -1428,7 +1438,9 @@ impl Server {
             if crate::lootfn::instantaneous(&eff.id) {
                 // Direct source: the potion (the enderman is only hurt by water).
                 self.proj.direct_potion = Some(splash.water);
+                self.life.combat.direct = Some(crate::commands::ents::type_name("minecraft:splash_potion"));
                 self.instant_on(e, &eff.id, eff.amp, scale, Some(by), Some(splash.origin));
+                self.life.combat.direct = None;
                 self.proj.direct_potion = None;
             } else {
                 let mut n = eff.clone();

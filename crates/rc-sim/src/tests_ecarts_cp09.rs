@@ -6,6 +6,7 @@ use rc_text::{Arg, Component, Content};
 
 use crate::blocks::probe::Probe;
 use crate::input::Input;
+use crate::mobs::mob::Ent;
 use crate::other_dimension_send_tests::{new_world, run};
 use crate::player::Stack;
 
@@ -242,6 +243,31 @@ fn a_broken_armour_stops_protecting_at_once() {
     p.s.hurt_item(6, 10_000);
     assert!(p.s.slots[6].is_none(), "setup: broken");
     assert_eq!(armor(&p), 0.0);
+}
+
+/// Killed by a thing nobody is behind, the death message names the thing: arrow of a dispenser,
+/// splash potion of a dispenser, falling dripstone. Before: "shot by" nobody.
+#[test]
+fn a_death_names_the_thing_nobody_is_behind() {
+    let (mut p, _dir) = new_world("cp09-named");
+    let mut dies = |hit: &dyn Fn(&mut Probe)| {
+        p.s.life.vit.health = 1.0;
+        p.s.life.vit.cooldown = 0;
+        hit(&mut p);
+        let died = died_of(&p.take_events());
+        p.s.perform_respawn();
+        (p.s.teleport, p.s.loaded) = (None, true);
+        let _ = p.take_events();
+        died.unwrap_or_default()
+    };
+    let shot = dies(&|p| {
+        let _ = p.s.proj_damage(Ent::Player, "minecraft:arrow", 5.0, None, (1.0, 0.0));
+    });
+    assert_eq!(shot, "death.attack.arrow(S3;entity.minecraft.arrow)");
+    let told = dies(&|p| {
+        let _ = p.s.hurt("minecraft:arrow", 5.0);
+    });
+    assert_eq!(told, "death.attack.arrow(S3)", "no thing: nothing named");
 }
 
 /// A teleport takes away the velocity the server holds for the player, but for what the client last
