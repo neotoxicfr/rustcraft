@@ -1,0 +1,157 @@
+{
+    Level: {
+        Status: "empty",
+        isLightOn: 0b,
+        Sections: [
+            {
+                Y: 0L,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    data: [
+                        286331153,
+                        286331153,
+                        286331153,
+                        286331153,
+                        286331153,
+                        286331153,
+                        286331153,
+                        286331153,
+                        1.0d,
+                        1.0d,
+                        1.0d,
+                        1.0d,
+                        1.0d,
+                        1.0d,
+                        1.0d,
+                        1.0d
+                    ],
+                    palette: [5, {Name: "minecraft:air"}, {Name: "minecraft:bedrock"}]
+                }
+            },
+            {
+                Y: -4,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: -3,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: -2,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: -1,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 1,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 2,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 3,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 4,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 5,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 6,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 7,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 8,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 9,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 10,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 11,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 12,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 13,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 14,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 15,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 16,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 17,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 18,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 19,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            }
+        ],
+        PostProcessing: [[], [], [], [], [], [], [], []],
+        CarvingMasks: {},
+        below_zero_retrogen: {
+            target_status: "noise",
+            missing_bedrock: [L; 71777214294589695, 71777214294589695, 281479271743489, 281479271743489]
+        },
+        LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
+        blending_data: {old_noise: 1b},
+        ToBeTicked: [[], [], [], [], [], [], [], []]
+    }
+}

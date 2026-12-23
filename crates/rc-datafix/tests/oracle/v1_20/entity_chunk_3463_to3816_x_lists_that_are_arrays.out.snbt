@@ -1,0 +1,37 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [
+        {active_effects: [1, 2], Attributes: [1], id: "minecraft:zombie"},
+        {active_effects: [], Attributes: [], id: "minecraft:zombie"},
+        {Attributes: {Name: "horse.jump_strength"}, id: "minecraft:zombie"},
+        {effects: [1b], id: "minecraft:area_effect_cloud"},
+        {
+            custom_potion_effects: [1L],
+            item: {id: "minecraft:arrow", Count: 1},
+            id: "minecraft:arrow"
+        },
+        {Health: 3, Attributes: [20], id: "minecraft:wolf"},
+        {Health: 3, Attributes: [], id: "minecraft:wolf"},
+        {Items: [], id: "minecraft:donkey"},
+        {Items: [I; 1], id: "minecraft:donkey"},
+        {
+            Items: [{Slot: 0b}, {Slot: -2b}, {Slot: 0b}, {Slot: -2b}, {Slot: 0b}, {}],
+            id: "minecraft:donkey"
+        },
+        {
+            ArmorDropChances: [1, 2, 0.085f, 4],
+            body_armor_item: {id: "minecraft:turtle_scute"},
+            body_armor_drop_chance: 2.0f,
+            id: "minecraft:horse",
+            ArmorItems: [1b, 2b, {}]
+        },
+        {
+            ArmorDropChances: [1L],
+            body_armor_item: {id: "minecraft:turtle_scute"},
+            body_armor_drop_chance: 2.0f,
+            id: "minecraft:horse",
+            ArmorItems: []
+        }
+    ]
+}

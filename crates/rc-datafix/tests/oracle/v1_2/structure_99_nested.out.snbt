@@ -1,0 +1,208 @@
+{
+    palette: [{id: "minecraft:stone"}],
+    DataVersion: 99,
+    size: [1, 1, 1],
+    entities: [
+        {
+            nbt: {
+                Item: {
+                    count: 1,
+                    components: {
+                        "minecraft:entity_data": {
+                            Passengers: [
+                                {
+                                    Riding: {Item: {id: 350s, Count: 1b}, id: "Item"},
+                                    equipment: {mainhand: {count: 1, id: "minecraft:cooked_cod"}},
+                                    id: "minecraft:zombie",
+                                    Equipment: [{id: 350s, Count: 1b}],
+                                    HandItems: [{count: 1, id: "minecraft:cooked_cod"}, {}]
+                                }
+                            ],
+                            Item: {count: 1, id: "minecraft:cooked_cod"},
+                            id: "minecraft:item"
+                        },
+                        "minecraft:can_place_on": [{blocks: "minecraft:dirt"}],
+                        "minecraft:custom_name": {text: "x"},
+                        "minecraft:lore": [{text: "a"}],
+                        "minecraft:can_break": [{blocks: "minecraft:stone"}, {blocks: "minecraft:air"}],
+                        "minecraft:custom_data": {
+                            ChargedProjectiles: [{count: 1, id: "minecraft:cooked_cod"}],
+                            Items: [{count: 1, id: "minecraft:cooked_cod"}],
+                            pages: ["a"],
+                            filtered_pages: {0: "a"}
+                        }
+                    },
+                    id: "minecraft:stone"
+                },
+                id: "minecraft:item"
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {
+            nbt: {
+                Item: {
+                    count: 1,
+                    components: {
+                        "minecraft:container": [
+                            {item: {count: 1, id: "minecraft:cooked_cod"}, slot: 0},
+                            {
+                                item: {
+                                    count: 1,
+                                    components: {
+                                        "minecraft:container": [{item: {count: 1, id: "minecraft:cooked_cod"}, slot: 0}]
+                                    },
+                                    id: "minecraft:dispenser"
+                                },
+                                slot: 0
+                            }
+                        ]
+                    },
+                    id: "minecraft:chest"
+                },
+                Facing: 3b,
+                id: "minecraft:item_frame"
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {
+            nbt: {
+                inBlockState: {id: "minecraft:stone"},
+                inTile: 1b,
+                item: {count: 1, id: "minecraft:arrow"},
+                pickup: 1b,
+                id: "minecraft:arrow"
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {nbt: {inTile: "stone", id: "minecraft:wither_skull"}, pos: [0.5d, 0.0d, 0.5d]},
+        {
+            nbt: {
+                BlockState: {properties: {facing: "north", type: "single"}, id: "minecraft:chest"},
+                Block: "chest",
+                id: "minecraft:falling_block",
+                TileEntityData: {Items: [{count: 1, id: "minecraft:cooked_cod"}], id: "minecraft:chest"}
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {
+            nbt: {
+                DisplayState: {id: "minecraft:spawner"},
+                DisplayTile: 52,
+                SpawnData: {entity: {Item: {count: 1, id: "minecraft:cooked_cod"}, id: "minecraft:item"}},
+                id: "minecraft:spawner_minecart",
+                SpawnPotentials: [
+                    {
+                        data: {
+                            entity: {Item: {count: 1, id: "minecraft:cooked_cod"}, id: "minecraft:item"}
+                        },
+                        weight: 1
+                    }
+                ]
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {
+            nbt: {
+                drop_chances: {saddle: 2.0f},
+                equipment: {saddle: {count: 1, id: "minecraft:cooked_cod"}},
+                Items: [{count: 1, id: "minecraft:cooked_cod"}],
+                id: "minecraft:donkey",
+                saddle: {count: 1, id: "minecraft:cooked_cod"}
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {
+            nbt: {
+                Xp: 0,
+                CanPickUpLoot: 1b,
+                VillagerData: {profession: "minecraft:farmer", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buyB: {count: 1, id: "minecraft:cooked_cod"},
+                            buy: {count: 1, id: "minecraft:cooked_cod"},
+                            sell: {count: 1, id: "minecraft:cooked_cod"}
+                        }
+                    ]
+                },
+                VillagerDataFinalized: 1b,
+                Inventory: [{count: 1, id: "minecraft:cooked_cod"}]
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {
+            nbt: {
+                Passengers: [
+                    {
+                        Riding: {Items: [{id: 350s, Count: 1b}], id: "MinecartHopper"},
+                        equipment: {
+                            head: {count: 1, id: "minecraft:cooked_cod"},
+                            mainhand: {count: 1, id: "minecraft:cooked_cod"},
+                            feet: {count: 1, id: "minecraft:cooked_cod"}
+                        },
+                        id: "minecraft:zombie",
+                        CustomName: {text: "x"},
+                        Equipment: [
+                            {id: 350s, Count: 1b},
+                            {id: 350s, Count: 1b},
+                            {},
+                            {},
+                            {id: 350s, Count: 1b}
+                        ]
+                    }
+                ],
+                Items: [{count: 1, id: "minecraft:cooked_cod"}],
+                id: "minecraft:hopper_minecart"
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        }
+    ],
+    blocks: [
+        {
+            nbt: {Items: [{count: 1, id: "minecraft:cooked_cod"}], id: "minecraft:chest"},
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {
+            nbt: {id: "minecraft:jukebox", RecordItem: {count: 1, id: "minecraft:music_disc_13"}},
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {
+            nbt: {
+                back_text: {
+                    color: "black",
+                    messages: [{text: ""}, {text: ""}, {text: ""}, {text: ""}],
+                    has_glowing_text: 0b
+                },
+                allow_op_features: 1b,
+                is_waxed: 0b,
+                id: "minecraft:sign",
+                front_text: {
+                    color: "black",
+                    messages: [{text: "a"}, {text: "b"}, {text: "c"}, {text: "d"}],
+                    has_glowing_text: 0b
+                }
+            },
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {
+            nbt: {
+                SpawnData: {entity: {Item: {count: 1, id: "minecraft:cooked_cod"}, id: "minecraft:item"}},
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [
+                    {
+                        data: {
+                            entity: {Item: {count: 1, id: "minecraft:cooked_cod"}, id: "minecraft:item"}
+                        },
+                        weight: 1
+                    }
+                ]
+            },
+            pos: [0, 0, 0],
+            state: 0
+        }
+    ]
+}

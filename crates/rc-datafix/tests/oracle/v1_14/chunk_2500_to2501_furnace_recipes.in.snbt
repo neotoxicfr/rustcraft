@@ -1,0 +1,51 @@
+{
+    DataVersion: 2500,
+    Level: {
+        TileEntities: [
+            {
+                id: "minecraft:furnace",
+                RecipesUsedSize: 2s,
+                RecipeLocation0: "minecraft:iron_ingot",
+                RecipeAmount0: 5,
+                RecipeLocation1: "glass",
+                RecipeAmount1: 0,
+                RecipeAmount7: 3
+            },
+            {id: "minecraft:smoker", Items: []},
+            {
+                id: "minecraft:blast_furnace",
+                RecipesUsedSize: 2s,
+                RecipeLocation0: "minecraft:gold_ingot",
+                RecipeAmount0: 1,
+                RecipeLocation1: "minecraft:gold_ingot",
+                RecipeAmount1: 4
+            },
+            {
+                id: "minecraft:furnace",
+                RecipesUsedSize: 5,
+                RecipeLocation0: "gold_ingot",
+                RecipeAmount0: 2b,
+                RecipeLocation1: 5,
+                RecipeAmount1: 1,
+                RecipeLocation2: "minecraft:stone",
+                RecipeLocation3: "Bad Name",
+                RecipeAmount3: 1.9d,
+                RecipeAmount4: 6
+            },
+            {
+                id: "minecraft:furnace",
+                RecipesUsedSize: -1,
+                RecipeLocation0: "minecraft:stone",
+                RecipeAmount0: 1,
+                RecipesUsed: {"minecraft:glass": 1}
+            },
+            {
+                id: "minecraft:furnace",
+                RecipesUsedSize: "1",
+                RecipeLocation0: "minecraft:stone",
+                RecipeAmount0: 1
+            },
+            {id: "minecraft:campfire", RecipesUsedSize: 1}
+        ]
+    }
+}

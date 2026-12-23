@@ -1,0 +1,49 @@
+{
+    Riding: {id: "Pig"},
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {
+                CanPlaceOn: ["minecraft:stone", "minecraft:dirt"],
+                BlockEntityTag: {
+                    Items: [{Slot: 1b, id: 350s, Count: 3b}, {id: 373s, Count: 1b, tag: {}, Damage: 5s}],
+                    id: "minecraft:chest"
+                },
+                display: {Lore: ["a", "b"], Name: "x"}
+            },
+            Damage: 0s
+        },
+        {
+            Slot: 1b,
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {
+                CanPlaceOn: ["minecraft:stone", 4],
+                BlockEntityTag: {
+                    Items: [
+                        {Slot: 1b, id: "minecraft:cooked_fish", Count: 3b},
+                        {
+                            id: "minecraft:potion",
+                            Count: 1b,
+                            tag: {Potion: "minecraft:healing"},
+                            Damage: 0s
+                        }
+                    ],
+                    id: "minecraft:chest"
+                },
+                display: {Lore: ["a", "b"], Name: "x"}
+            },
+            Damage: 0s
+        },
+        {
+            Slot: 2b,
+            id: "minecraft:spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:villager"}},
+            Damage: 0s
+        }
+    ],
+    DataVersion: 99
+}

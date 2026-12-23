@@ -1,0 +1,74 @@
+{
+    EnderItems: [
+        {
+            count: 1,
+            components: {
+                "minecraft:entity_data": {
+                    equipment: {mainhand: {count: 1, id: "minecraft:cooked_cod"}},
+                    id: "minecraft:zombie",
+                    Equipment: [{id: 350s, Count: 1b}],
+                    Passengers: [{Item: {count: 1, id: "minecraft:cooked_cod"}, id: "minecraft:item"}],
+                    HandItems: [{count: 1, id: "minecraft:cooked_cod"}, {}]
+                },
+                "minecraft:can_place_on": [{blocks: "minecraft:dirt"}],
+                "minecraft:custom_name": {text: "x"},
+                "minecraft:lore": [{text: "a"}],
+                "minecraft:can_break": [{blocks: "minecraft:stone"}, {blocks: "minecraft:air"}],
+                "minecraft:custom_data": {
+                    ChargedProjectiles: [{count: 1, id: "minecraft:cooked_cod"}],
+                    Items: [{count: 1, id: "minecraft:cooked_cod"}],
+                    pages: ["a"],
+                    filtered_pages: {0: "a"}
+                }
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    equipment: {},
+    DataVersion: 99,
+    Inventory: [
+        {
+            count: 1,
+            components: {
+                "minecraft:entity_data": {
+                    equipment: {mainhand: {count: 1, id: "minecraft:cooked_cod"}},
+                    id: "minecraft:zombie",
+                    Equipment: [{id: 350s, Count: 1b}],
+                    Passengers: [{Item: {count: 1, id: "minecraft:cooked_cod"}, id: "minecraft:item"}],
+                    HandItems: [{count: 1, id: "minecraft:cooked_cod"}, {}]
+                },
+                "minecraft:can_place_on": [{blocks: "minecraft:dirt"}],
+                "minecraft:custom_name": {text: "x"},
+                "minecraft:lore": [{text: "a"}],
+                "minecraft:can_break": [{blocks: "minecraft:stone"}, {blocks: "minecraft:air"}],
+                "minecraft:custom_data": {
+                    ChargedProjectiles: [{count: 1, id: "minecraft:cooked_cod"}],
+                    Items: [{count: 1, id: "minecraft:cooked_cod"}],
+                    pages: ["a"],
+                    filtered_pages: {0: "a"}
+                }
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:container": [
+                    {item: {count: 1, id: "minecraft:cooked_cod"}, slot: 0},
+                    {
+                        item: {
+                            count: 1,
+                            components: {
+                                "minecraft:container": [{item: {count: 1, id: "minecraft:cooked_cod"}, slot: 0}]
+                            },
+                            id: "minecraft:dispenser"
+                        },
+                        slot: 0
+                    }
+                ]
+            },
+            id: "minecraft:chest"
+        },
+        {count: 1, id: "minecraft:cooked_cod"}
+    ]
+}

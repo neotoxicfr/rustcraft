@@ -1,0 +1,44 @@
+{
+    DataVersion: 99,
+    Inventory: [
+        {Slot: 0b, id: 276s, Count: 1b, Damage: 12s},
+        {Slot: 1b, id: 26s, Count: 1b, Damage: 0s},
+        {Slot: 2b, id: "stone", Count: 64b, Damage: 1s},
+        {
+            Slot: 3b,
+            id: 54s,
+            Count: 1b,
+            Damage: 0s,
+            tag: {BlockEntityTag: {Items: [{Slot: 0b, id: 350s, Count: 1b, Damage: 0s}]}}
+        },
+        {
+            Slot: 4b,
+            id: 54s,
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "Chest", Items: [{Slot: 0b, id: 350s, Count: 1b, Damage: 0s}]}}
+        },
+        {Slot: 5b, id: 373s, Count: 1b, Damage: 16384s, tag: {Potion: "minecraft:healing"}},
+        {Slot: 6b, id: 373s, Count: 1b, Damage: 16389s, tag: {}}
+    ],
+    EnderItems: [
+        {id: 1b},
+        {id: 25},
+        {id: 422s},
+        {id: 423s},
+        {id: 2267s},
+        {id: 2268s},
+        {id: 0s},
+        {id: -1s},
+        {id: 255s},
+        {id: 54.9d},
+        {id: 4294967350L},
+        {id: "54"},
+        {id: ":stone"},
+        {id: "Bad Name"},
+        {id: ""},
+        {Count: 1b},
+        {id: [1]},
+        {id: {a: 1b}},
+        {}
+    ]
+}

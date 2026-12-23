@@ -1,0 +1,11 @@
+{
+    Level: {
+        Sections: {},
+        UpgradeData: 5,
+        TileEntities: [
+            {Items: [{id: "minecraft:cobweb", Count: 1b}], id: "minecraft:trapped_chest"},
+            {x: 0, id: "minecraft:trapped_chest"}
+        ]
+    },
+    DataVersion: 1343
+}

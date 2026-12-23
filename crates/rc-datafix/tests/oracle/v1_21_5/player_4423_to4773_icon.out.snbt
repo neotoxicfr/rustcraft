@@ -1,0 +1,7 @@
+{
+    equipment: {head: {count: 1, id: "minecraft:iron_chain"}},
+    style: "minecraft:default",
+    recipeBook: {isGuiOpen: 1b, recipes: []},
+    color: 255,
+    Inventory: [{count: 1, Slot: 0b, id: "minecraft:iron_chain"}]
+}

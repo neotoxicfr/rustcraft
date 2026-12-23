@@ -1,0 +1,72 @@
+{
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+    DataVersion: 4786,
+    Status: "minecraft:full",
+    block_ticks: [{i: "water"}, {x: 1}],
+    structures: 5,
+    sections: [
+        {Y: 0b, block_states: 5, biomes: {palette: ["plains", 5]}},
+        {Y: 1b, block_states: {palette: [5, {Name: "minecraft:sand", Properties: {a: "b"}}]}}
+    ],
+    block_entities: [
+        {id: "chest", CustomName: 5, Items: [{id: "swamp_explorer_map", count: 1}, 5]},
+        {
+            id: "chest",
+            CustomName: {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}},
+            Items: 5
+        },
+        {
+            id: "chest",
+            CustomName: {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}},
+            Items: [I; 1]
+        },
+        {id: "chest", Items: [B;]},
+        {id: "chest", components: "x", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {
+            id: "chest",
+            Items: [
+                {
+                    id: 5,
+                    components: {
+                        "minecraft:map_color": 1,
+                        "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}]
+                    }
+                },
+                {
+                    components: {
+                        "minecraft:map_color": 1,
+                        "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}]
+                    }
+                },
+                {
+                    id: "stick",
+                    components: [
+                        {
+                            "minecraft:map_color": 1,
+                            "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}]
+                        }
+                    ]
+                },
+                "stick"
+            ]
+        },
+        {id: "furnace", RecipesUsed: {stick: "x", a: 1}},
+        {id: "jigsaw", final_state: 5},
+        {id: "decorated_pot", sherds: ["brick", 5]},
+        {
+            id: "mob_spawner",
+            SpawnData: {id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]},
+            SpawnPotentials: [
+                {data: {entity: {id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]}}},
+                {weight: 1}
+            ]
+        },
+        {
+            id: "sign",
+            front_text: {
+                messages: ["", 5, {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}}]
+            },
+            back_text: "x"
+        }
+    ]
+}

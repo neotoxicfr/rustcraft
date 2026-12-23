@@ -1,0 +1,33 @@
+{
+    DataVersion: 99,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: 54s,
+            Count: 1b,
+            Damage: 0s,
+            tag: {
+                BlockEntityTag: {
+                    Items: [{id: 350s, Count: 3b, Slot: 1b}, {id: 373s, Count: 1b, Damage: 5s, tag: {}}]
+                },
+                CanPlaceOn: ["stone", "minecraft:dirt"],
+                display: {Name: "x", Lore: ["a", "b"]}
+            }
+        },
+        {
+            Slot: 1b,
+            id: "minecraft:chest",
+            Count: 1b,
+            Damage: 0s,
+            tag: {
+                BlockEntityTag: {
+                    Items: [{id: 350s, Count: 3b, Slot: 1b}, {id: 373s, Count: 1b, Damage: 5s, tag: {}}]
+                },
+                CanPlaceOn: ["stone", 4b],
+                display: {Name: "x", Lore: ["a", "b"]}
+            }
+        },
+        {Slot: 2b, id: 383s, Count: 1b, Damage: 120s}
+    ],
+    Riding: {id: "Pig"}
+}

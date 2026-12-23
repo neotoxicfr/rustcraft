@@ -1,0 +1,10 @@
+{DataVersion: 3463, Position: [I; 0, 0], Entities: [
+
+ {id: "minecraft:trident", item: {id: "scute", Count: 1b, tag: {Enchantments: [{id: "sweeping"}]}}},
+ {id: "minecraft:trident", item: 5, Trident: "x"},
+ {id: "minecraft:trident", item: 5, Trident: {id: "scute", tag: {EntityTag: {id: "tnt"}}}, inBlockState: 5},
+ {id: "minecraft:trident", Trident: {}, CustomName: 5, HandItems: 5},
+ {id: "minecraft:arrow", CustomName: 5, inBlockState: 5, HandItems: [5], ArmorItems: [{id: "scute", tag: {EntityTag: {id: "othermod:x"}, BlockEntityTag: {id: "crafter"}}}]},
+ {id: "minecraft:arrow", inBlockState: {Name: "grass"}, Potion: "", CustomPotionEffects: []},
+ {id: "minecraft:spectral_arrow", inBlockState: {Name: "grass"}, item: {id: "scute", Count: 3b, tag: {a: 1}}}
+]}

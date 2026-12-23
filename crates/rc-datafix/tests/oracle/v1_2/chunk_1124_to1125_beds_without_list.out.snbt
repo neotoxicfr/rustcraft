@@ -1,0 +1,10 @@
+{
+    Level: {
+        Sections: [{Blocks: [B; 26], Y: 15b}, {Blocks: [B; 0, 26], Y: -1b}],
+        TileEntities: [
+            {color: 14s, x: 0, y: 240, z: 0, id: "minecraft:bed"},
+            {color: 14s, x: 1, y: -16, z: 0, id: "minecraft:bed"}
+        ]
+    },
+    DataVersion: 1124
+}

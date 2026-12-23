@@ -1,0 +1,27 @@
+{
+    DataVersion: 1343,
+    data: {Objectives: [
+        {Name: "o0", CriteriaName: "dummy", RenderType: "integer"}, {Name: "o1", CriteriaName: "trigger", RenderType: "integer"},
+        {Name: "o2", CriteriaName: "deathCount", RenderType: "integer"}, {Name: "o3", CriteriaName: "playerKillCount", RenderType: "integer"},
+        {Name: "o4", CriteriaName: "totalKillCount", RenderType: "integer"}, {Name: "o5", CriteriaName: "health", RenderType: "integer"},
+        {Name: "o6", CriteriaName: "food", RenderType: "integer"}, {Name: "o7", CriteriaName: "air", RenderType: "integer"},
+        {Name: "o8", CriteriaName: "armor", RenderType: "integer"}, {Name: "o9", CriteriaName: "xp", RenderType: "integer"},
+        {Name: "o10", CriteriaName: "level", RenderType: "integer"}, {Name: "o11", CriteriaName: "killedByTeam.aqua", RenderType: "integer"},
+        {Name: "o12", CriteriaName: "killedByTeam.black", RenderType: "integer"}, {Name: "o13", CriteriaName: "killedByTeam.blue", RenderType: "integer"},
+        {Name: "o14", CriteriaName: "killedByTeam.dark_aqua", RenderType: "integer"}, {Name: "o15", CriteriaName: "killedByTeam.dark_blue", RenderType: "integer"},
+        {Name: "o16", CriteriaName: "killedByTeam.dark_gray", RenderType: "integer"}, {Name: "o17", CriteriaName: "killedByTeam.dark_green", RenderType: "integer"},
+        {Name: "o18", CriteriaName: "killedByTeam.dark_purple", RenderType: "integer"}, {Name: "o19", CriteriaName: "killedByTeam.dark_red", RenderType: "integer"},
+        {Name: "o20", CriteriaName: "killedByTeam.gold", RenderType: "integer"}, {Name: "o21", CriteriaName: "killedByTeam.gray", RenderType: "integer"},
+        {Name: "o22", CriteriaName: "killedByTeam.green", RenderType: "integer"}, {Name: "o23", CriteriaName: "killedByTeam.light_purple", RenderType: "integer"},
+        {Name: "o24", CriteriaName: "killedByTeam.red", RenderType: "integer"}, {Name: "o25", CriteriaName: "killedByTeam.white", RenderType: "integer"},
+        {Name: "o26", CriteriaName: "killedByTeam.yellow", RenderType: "integer"}, {Name: "o27", CriteriaName: "teamkill.aqua", RenderType: "integer"},
+        {Name: "o28", CriteriaName: "teamkill.black", RenderType: "integer"}, {Name: "o29", CriteriaName: "teamkill.blue", RenderType: "integer"},
+        {Name: "o30", CriteriaName: "teamkill.dark_aqua", RenderType: "integer"}, {Name: "o31", CriteriaName: "teamkill.dark_blue", RenderType: "integer"},
+        {Name: "o32", CriteriaName: "teamkill.dark_gray", RenderType: "integer"}, {Name: "o33", CriteriaName: "teamkill.dark_green", RenderType: "integer"},
+        {Name: "o34", CriteriaName: "teamkill.dark_purple", RenderType: "integer"}, {Name: "o35", CriteriaName: "teamkill.dark_red", RenderType: "integer"},
+        {Name: "o36", CriteriaName: "teamkill.gold", RenderType: "integer"}, {Name: "o37", CriteriaName: "teamkill.gray", RenderType: "integer"},
+        {Name: "o38", CriteriaName: "teamkill.green", RenderType: "integer"}, {Name: "o39", CriteriaName: "teamkill.light_purple", RenderType: "integer"},
+        {Name: "o40", CriteriaName: "teamkill.red", RenderType: "integer"}, {Name: "o41", CriteriaName: "teamkill.white", RenderType: "integer"},
+        {Name: "o42", CriteriaName: "teamkill.yellow", RenderType: "integer"}
+    ]}
+}

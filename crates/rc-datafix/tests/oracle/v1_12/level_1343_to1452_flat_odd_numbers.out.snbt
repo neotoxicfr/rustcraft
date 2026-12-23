@@ -1,0 +1,5 @@
+{
+    generatorOptions: "minecraft:air,minecraft:structure_block,minecraft:stone,minecraft:stone,minecraft:air,2*minecraft:air,minecraft:air,0*minecraft:air,3*minecraft:air,minecraft:air,minecraft:red_wool,minecraft:red_wool,minecraft:air,minecraft:air,%%FILTER_ME%%,minecraft:stone;",
+    generatorName: "flat",
+    DataVersion: 1343
+}

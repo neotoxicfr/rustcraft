@@ -1,0 +1,11 @@
+{
+    Level: {
+        Entities: [
+            {
+                Attributes: [{Base: 16.0d, Name: "minecraft:generic.follow_range"}],
+                id: "minecraft:villager"
+            }
+        ]
+    },
+    DataVersion: 2230
+}

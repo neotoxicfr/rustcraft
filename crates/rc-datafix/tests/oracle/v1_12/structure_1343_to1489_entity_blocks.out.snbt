@@ -1,0 +1,46 @@
+{
+    palette: [{Name: "minecraft:kelp_plant"}, {Name: "minecraft:kelp"}],
+    DataVersion: 1343,
+    entities: [
+        {nbt: {inBlockState: {Name: "minecraft:kelp_top"}, id: "minecraft:arrow"}},
+        {nbt: {inBlockState: {Name: "minecraft:kelp_top"}, inTile: {}, id: "minecraft:arrow"}},
+        {nbt: {inBlockState: {Name: "minecraft:stone"}, inTile: 1L, id: "minecraft:arrow"}},
+        {nbt: {DisplayState: {Name: "minecraft:kelp_top"}, id: "minecraft:minecart"}},
+        {nbt: {id: "minecraft:enderman", carriedBlockState: 5}},
+        {
+            nbt: {
+                carried: "log",
+                id: "minecraft:enderman",
+                carriedBlockState: {Name: "minecraft:jungle_bark"}
+            }
+        },
+        {nbt: {BlockState: {Name: "minecraft:red_sand"}, id: "minecraft:falling_block"}},
+        {
+            nbt: {
+                BlockState: {Properties: {type: "bottom"}, Name: "minecraft:sandstone_slab"},
+                id: "minecraft:falling_block"
+            }
+        },
+        {
+            nbt: {
+                BlockState: {Properties: {type: "bottom"}, Name: "minecraft:sandstone_slab"},
+                id: "minecraft:falling_block"
+            }
+        },
+        {
+            nbt: {BlockState: {Name: "minecraft:stone"}, Block: 268435457, id: "minecraft:falling_block"}
+        },
+        {nbt: {BlockState: {Name: "minecraft:air"}, Block: -1, id: "minecraft:falling_block"}},
+        {nbt: {BlockState: {Name: "minecraft:air"}, id: "minecraft:falling_block"}},
+        {nbt: {BlockState: {Name: "minecraft:air"}, Block: "", id: "minecraft:falling_block"}},
+        {
+            nbt: {
+                inBlockState: {Name: "minecraft:kelp"},
+                inTile: [1],
+                Potion: {id: "minecraft:potion", Count: 1b},
+                id: "minecraft:potion"
+            }
+        }
+    ],
+    blocks: [{nbt: {blockState: {Name: "minecraft:jungle_bark"}, id: "minecraft:piston"}}]
+}

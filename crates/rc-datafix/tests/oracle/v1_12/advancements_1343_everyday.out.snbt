@@ -1,0 +1,12 @@
+{
+    "minecraft:recipes/building_blocks/nether_bricks": {criteria: {has_netherbrick: "2017-01-01 00:00:00 +0000"}, done: true},
+    "minecraft:adventure/adventuring_time": {criteria: {"minecraft:plains": "2017-01-01 00:00:00 +0000"}, done: false},
+    "minecraft:adventure/kill_all_mobs": {
+        criteria: {
+            "minecraft:evoker": "2017-01-01 00:00:00 +0000",
+            "minecraft:zombified_piglin": "2017-01-01 00:00:00 +0000"
+        },
+        done: false
+    },
+    "minecraft:story/root": {criteria: {crafting_table: "2017-01-01 00:00:00 +0000"}, done: true}
+}

@@ -1,0 +1,14 @@
+{DataVersion: 3463, Position: [I; 0, 0], Entities: [
+
+ {id: "minecraft:wolf", Health: 3, Attributes: [{Name: ":generic.max_health", Base: 20L}]},
+ {id: "minecraft:wolf", Health: {a: 1}, Attributes: [{Name: "generic.max_health", Base: 20b}, {Name: "horse.jump_strength", Base: 20}, {Name: 5, Base: 20}, {Base: 20}]},
+ {id: "minecraft:wolf", Health: 3.7d, Attributes: [{Name: "minecraft:generic.max_health", Base: 20.5d}, {Name: "Generic.max_health", Base: 20.0d}]},
+ {id: "minecraft:wolf", Health: 3.7d, Attributes: [{Name: "minecraft:generic.max_health"}]},
+ {id: "minecraft:mooshroom", EffectDuration: "x"},
+ {id: "minecraft:mooshroom", EffectId: "speed", EffectDuration: {a: 1}, stew_effects: 5},
+ {id: "minecraft:mooshroom", EffectId: 4294967297L, ActiveEffects: [{Id: 1, id: "x", hidden_effect: 1, HiddenEffect: {Id: 0, id: "y"}}]},
+ {id: "minecraft:bee", HivePos: 5, flower_pos: 1, FlowerPos: {X: 1b, Y: 2s, Z: 3L}, leash: 7},
+ {id: "minecraft:item", Item: {id: "horse_spawn_egg", tag: {EntityTag: {ArmorItem: {id: "scute"}, Leash: {X: 1, Y: 2, Z: 3}, ActiveEffects: [{Id: 3}]}}}},
+ {id: "minecraft:item", Item: {id: "grass", tag: {EntityTag: {id: "wolf", Health: 2.0f, Attributes: [{Name: "generic.max_health", Base: 20.0d}]}}}},
+ {id: "minecraft:falling_block", BlockState: {Name: "grass"}, TileEntityData: {id: "end_gateway", ExitPortal: {X: 1, Y: 2, Z: 3}}}
+]}

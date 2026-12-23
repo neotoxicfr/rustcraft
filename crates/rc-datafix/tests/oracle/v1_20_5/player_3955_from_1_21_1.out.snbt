@@ -1,0 +1,85 @@
+{
+    Attributes: [{Name: "generic.luck"}],
+    equipment: {},
+    attributes: [
+        {
+            modifiers: [{amount: 0.3d, id: "minecraft:sprinting", operation: "add_multiplied_total"}],
+            id: "minecraft:movement_speed",
+            base: 0.1d
+        }
+    ],
+    RootVehicle: {
+        Entity: {
+            Type: "mangrove",
+            Items: [{count: 5, Slot: 0b, id: "minecraft:apple"}],
+            id: "minecraft:mangrove_chest_boat"
+        },
+        Attach: [I; 1, 2, 3, 4]
+    },
+    DataVersion: 3955,
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:attribute_modifiers": [
+                    {
+                        amount: 5.0d,
+                        id: "minecraft:base_attack_damage",
+                        slot: "mainhand",
+                        type: "minecraft:attack_damage",
+                        operation: "add_value"
+                    }
+                ],
+                "minecraft:custom_name": "Hammer"
+            },
+            id: "minecraft:mace"
+        },
+        {
+            count: 3,
+            Slot: 1b,
+            components: {"minecraft:damage_resistant": {types: "#minecraft:is_fire"}},
+            id: "minecraft:netherite_ingot"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {
+                "minecraft:use_remainder": {count: 1, id: "minecraft:bowl"},
+                "minecraft:food": {saturation: 7.2f, nutrition: 6, can_always_eat: 1b},
+                "minecraft:consumable": {
+                    consume_seconds: 0.8f,
+                    on_consume_effects: [
+                        {
+                            type: "minecraft:apply_effects",
+                            effects: [{duration: 40, show_icon: 1b, id: "minecraft:nausea"}],
+                            probability: 0.25f
+                        }
+                    ]
+                }
+            },
+            id: "minecraft:mushroom_stew"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {
+                "minecraft:container": [
+                    {
+                        item: {
+                            count: 1,
+                            components: {
+                                "minecraft:rarity": "uncommon",
+                                "minecraft:item_name": {translate: "block.minecraft.ominous_banner"}
+                            },
+                            id: "minecraft:white_banner"
+                        },
+                        slot: 0
+                    }
+                ],
+                "minecraft:lock": {components: {"minecraft:custom_name": "\"Bob's key\""}}
+            },
+            id: "minecraft:shulker_box"
+        }
+    ]
+}

@@ -1,0 +1,88 @@
+{
+    Level: {
+        Status: "full",
+        TileEntities: [
+            {
+                CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}",
+                id: "minecraft:banner"
+            }
+        ],
+        Entities: [
+            {
+                Xp: 50,
+                VillagerData: {profession: "minecraft:farmer", type: "minecraft:plains", level: 3},
+                id: "minecraft:villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        }
+                    ]
+                }
+            },
+            {
+                Xp: 50,
+                VillagerData: {profession: "minecraft:farmer", level: 3, type: "minecraft:plains"},
+                id: "minecraft:villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        }
+                    ]
+                }
+            },
+            {
+                Xp: 10,
+                VillagerData: {profession: "minecraft:toolsmith", level: 2, type: "minecraft:plains"},
+                id: "minecraft:zombie_villager"
+            },
+            {
+                OwnerUUID: "0f5e0000-0000-0000-0000-000000000001",
+                CatType: 3,
+                Owner: "",
+                id: "minecraft:cat"
+            },
+            {
+                Item: {
+                    id: "minecraft:white_banner",
+                    Count: 1b,
+                    tag: {
+                        BlockEntityTag: {
+                            CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}",
+                            id: "minecraft:banner"
+                        },
+                        display: {
+                            Lore: ["{\"text\":\"x\"}"],
+                            Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}"
+                        }
+                    }
+                },
+                id: "minecraft:item"
+            }
+        ]
+    },
+    DataVersion: 1631
+}

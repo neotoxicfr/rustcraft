@@ -1,0 +1,31 @@
+{
+    palettes: [[{Properties: {axis: "y"}, Name: "minecraft:chain"}]],
+    palette: [{Properties: {axis: "y"}, Name: "minecraft:chain"}],
+    DataVersion: 3833,
+    size: [1, 1, 1],
+    entities: [
+        {
+            blockPos: [0, 0, 0],
+            nbt: {Type: "birch", attributes: [{id: "minecraft:luck"}], id: "minecraft:birch_boat", n: 1},
+            pos: [0.0d, 0.0d, 0.0d]
+        }
+    ],
+    blocks: [
+        {
+            nbt: {
+                lock: {components: {"minecraft:custom_name": "\"2\""}},
+                Items: [
+                    {
+                        count: 3,
+                        Slot: 0b,
+                        components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"3\""}}},
+                        id: "minecraft:chain"
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            pos: [0, 0, 0],
+            state: 0
+        }
+    ]
+}

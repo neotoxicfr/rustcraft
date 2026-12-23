@@ -1,0 +1,40 @@
+{
+    bonus_chest: 0b,
+    seed: 0L,
+    generate_features: 1b,
+    legacy_custom_options: "{\"a\":1}",
+    dimensions: {
+        "minecraft:overworld": {
+            generator: {
+                settings: "minecraft:overworld",
+                seed: 0L,
+                biome_source: {
+                    seed: 0L,
+                    large_biomes: 0b,
+                    legacy_biome_init_layer: 1b,
+                    type: "minecraft:vanilla_layered"
+                },
+                type: "minecraft:noise"
+            },
+            type: "minecraft:overworld"
+        },
+        "minecraft:the_nether": {
+            generator: {
+                settings: "minecraft:nether",
+                seed: 0L,
+                biome_source: {seed: 0L, preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:the_nether"
+        },
+        "minecraft:the_end": {
+            generator: {
+                settings: "minecraft:end",
+                seed: 0L,
+                biome_source: {seed: 0L, type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:the_end"
+        }
+    }
+}

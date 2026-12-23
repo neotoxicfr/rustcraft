@@ -1,0 +1,187 @@
+{
+    Level: {
+        PostProcessing: [[], [], [], [], [], [], [], []],
+        CarvingMasks: {},
+        Sections: [
+            {
+                Y: -4,
+                biomes: {
+                    data: [L; -1953184666628070172, -1953184666628070172],
+                    palette: [
+                        "minecraft:ocean",
+                        "minecraft:deep_ocean",
+                        "minecraft:river",
+                        "minecraft:plains"
+                    ]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: -3,
+                biomes: {
+                    data: [L; -1953184666628070172, -1953184666628070172],
+                    palette: [
+                        "minecraft:ocean",
+                        "minecraft:deep_ocean",
+                        "minecraft:river",
+                        "minecraft:plains"
+                    ]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: -2,
+                biomes: {
+                    data: [L; -1953184666628070172, -1953184666628070172],
+                    palette: [
+                        "minecraft:ocean",
+                        "minecraft:deep_ocean",
+                        "minecraft:river",
+                        "minecraft:plains"
+                    ]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: -1,
+                biomes: {
+                    data: [L; -1953184666628070172, -1953184666628070172],
+                    palette: [
+                        "minecraft:ocean",
+                        "minecraft:deep_ocean",
+                        "minecraft:river",
+                        "minecraft:plains"
+                    ]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 0,
+                biomes: {
+                    data: [L; 5270452390953780872, 5270498306774157604, 5270498306774157604, 4],
+                    palette: [
+                        "minecraft:ocean",
+                        "minecraft:deep_ocean",
+                        "minecraft:river",
+                        "minecraft:plains",
+                        "minecraft:forest"
+                    ]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 1,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 2,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 3,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 4,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 5,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 6,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 7,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 8,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 9,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 10,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 11,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 12,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 13,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 14,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 15,
+                biomes: {
+                    data: [L; 0, -6172840432192454656],
+                    palette: ["minecraft:forest", "minecraft:mountains", "minecraft:wooded_mountains"]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 16,
+                biomes: {
+                    data: [L; -1085102592571150096],
+                    palette: ["minecraft:mountains", "minecraft:wooded_mountains"]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 17,
+                biomes: {
+                    data: [L; -1085102592571150096],
+                    palette: ["minecraft:mountains", "minecraft:wooded_mountains"]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 18,
+                biomes: {
+                    data: [L; -1085102592571150096],
+                    palette: ["minecraft:mountains", "minecraft:wooded_mountains"]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 19,
+                biomes: {
+                    data: [L; -1085102592571150096],
+                    palette: ["minecraft:mountains", "minecraft:wooded_mountains"]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            }
+        ],
+        LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
+        ToBeTicked: [[], [], [], [], [], [], [], []]
+    },
+    DataVersion: 2831
+}

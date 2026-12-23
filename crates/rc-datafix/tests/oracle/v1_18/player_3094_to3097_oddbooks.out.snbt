@@ -1,0 +1,13 @@
+{
+    Inventory: [
+        {id: "minecraft:written_book", tag: {pages: 4, display: 5}},
+        {id: "minecraft:written_book", tag: 5},
+        {id: "minecraft:book", tag: {filtered_title: "a", filtered_pages: {0: "b"}}},
+        {id: "minecraft:writable_book"},
+        {
+            id: "minecraft:writable_book",
+            tag: {EntityTag: {id: "minecraft:foo"}, pages: ["a", 3], BlockEntityTag: 4}
+        }
+    ],
+    DataVersion: 3094
+}

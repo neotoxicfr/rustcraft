@@ -1,0 +1,6 @@
+{
+    respawn: {pos: [I; 1, 2, -3]},
+    equipment: {feet: {count: 1, id: "minecraft:iron_boots"}},
+    DataVersion: 4071,
+    Inventory: [5]
+}

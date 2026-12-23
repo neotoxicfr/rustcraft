@@ -533,6 +533,16 @@ class LoadingLandmarks(unittest.TestCase):
         title = self.analysed(self.journal(world=False))
         self.assertEqual((title["light_chunks_total"], title["receive_load_ms"]), (210, 55.0))
 
+    def test_generation_request_landmarks(self):
+        m = self.analysed(self.journal() + [
+            "singleplayer: first chunk sent 150 ms after a far move",
+            "singleplayer: 3x3 around the player sent 300 ms after a far move",
+            "singleplayer: generation stopped in 41 ms, 3100 chunks left in the queue"])
+        self.assertEqual((m["far_move_first_chunk_ms"], m["far_move_around_ms"]), (150.0, 300.0))
+        self.assertEqual((m["generation_stop_ms"], m["generation_left"]), (41.0, 3100.0))
+        # The opening's own landmark is another line.
+        self.assertEqual(m["server_first_chunk_ms"], 610.0)
+
     def test_absent_landmarks_stay_empty(self):
         m = analyse("plains12-warm.log")
         for k in ("first_chunk_ms", "caught_up_ms", "meshing_after_last_column_ms", "server_first_chunk_ms"):

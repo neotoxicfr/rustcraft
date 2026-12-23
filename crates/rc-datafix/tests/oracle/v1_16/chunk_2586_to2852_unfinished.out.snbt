@@ -1,0 +1,154 @@
+{
+    Status: "empty",
+    zPos: -3,
+    xPos: 2,
+    Heightmaps: {OCEAN_FLOOR_WG: [L; 64124]},
+    blending_data: {old_noise: 1b},
+    sections: [
+        {
+            Y: 0b,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {
+                data: [L; 274960, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                palette: [
+                    {Name: "minecraft:bedrock"},
+                    {Properties: {level: "0"}, Name: "minecraft:water"},
+                    {Properties: {level: "3"}, Name: "minecraft:water"},
+                    {Name: "minecraft:dirt_path"},
+                    {Name: "minecraft:kelp"}
+                ]
+            }
+        },
+        {
+            Y: -4,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: -3,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: -2,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: -1,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 1,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 2,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 3,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 4,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 5,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 6,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 7,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 8,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 9,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 10,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 11,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 12,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 13,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 14,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 15,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 16,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 17,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 18,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 19,
+            biomes: {palette: ["minecraft:windswept_forest"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        }
+    ],
+    isLightOn: 0b,
+    block_ticks: [
+        {p: 0, x: 33, i: "minecraft:water", y: 0, z: -48, t: 0},
+        {p: 0, x: 35, i: "minecraft:dirt_path", y: 0, z: -48, t: 0},
+        {p: 0, x: 37, i: "minecraft:air", y: 16, z: -48, t: 0}
+    ],
+    PostProcessing: [[], [], [], [], [], [], [], []],
+    DataVersion: 2586,
+    CarvingMasks: {},
+    below_zero_retrogen: {target_status: "carvers", missing_bedrock: [L;]},
+    fluid_ticks: [
+        {p: 0, t: 0, x: 33, i: "minecraft:water", y: 0, z: -48},
+        {p: 0, t: 0, x: 34, i: "minecraft:water", y: 0, z: -48},
+        {p: 0, t: 0, x: 35, i: "minecraft:empty", y: 0, z: -48},
+        {p: 0, t: 0, x: 36, i: "minecraft:water", y: 0, z: -48}
+    ]
+}

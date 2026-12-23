@@ -17513,6 +17513,34 @@ task), to be confirmed on the quiet bench of the release with the other figures.
   vectors per tick and per dimension (the ticking list is 625 entries at simulation distance
   12). To be measured on the quiet bench.
 
+## Request list of the generation: withdrawn, sorted, left at closing (22/12)
+
+The generation thread kept its requests in the order received and only ended once all were made.
+The list is now shared with the server (`generation_requests.rs`), like the game's tickets:
+
+- `RUSTCRAFT_OPT_GENERATION_FOLLOWS_PLAYERS` (`=0`: every request made, in the order received): when a
+  player changes chunk, view distance, game mode or world, or a ticket ends, the requests not started
+  that no view and no ticket holds are given up. Those a ticket holds (forced chunk, portal arrival,
+  flying pearl, dragon fight) come first, in the order asked: sorted by distance with the rest, a far
+  forced chunk would wait behind every new chunk of a player who keeps moving. The dragon fight's take
+  the arena out of the view asked for at the arrival. The views' go by square rings from the nearest to
+  a player, the first request of a view too: the read used to hand the chunks back region by region.
+  The square kept loaded around each player (`RUSTCRAFT_OPT_LOADED_SQUARE`) counts as its view here.
+  `=0` is not quite the old path: a portal's or a pearl's ticket, which used to count down whatever was
+  being generated, waits there for every request within 11 chunks, those of the views included. Compare
+  in scenes without a recent portal or pearl ticket, or against the executable of before.
+- `RUSTCRAFT_OPT_GENERATION_AWAITED_FIRST` (`=0`: behind the earlier requests): what the server's tick
+  waits for (portal search, respawn, `/place`) passes ahead, in batches of its own.
+- `RUSTCRAFT_OPT_GENERATION_ABANDONED_AT_CLOSE` (`=0`: the whole list made first): the closing waits for
+  the batch under way only, all dimensions ending together.
+- `RUSTCRAFT_OPT_GENERATION_PLAYER_SQUARE_APART` (OFF; `=1`): the 3 × 3 around a player is a batch of its
+  own, handed back before the rest of a 24-chunk batch.
+
+To be measured on the quiet bench: scenes `leave-while-loading` (`generation_stop_ms`, from the new line
+`singleplayer: generation stopped in N ms, N chunks left in the queue`; `closing_total_ms` starts after
+that wait and never showed it) and `teleport-while-loading` (`far_move_first_chunk_ms`,
+`far_move_around_ms`), set `generation-requests`, with `RUSTCRAFT_THREADS` 32, 4 and 1. Computed only, for
+view 32: 3,461 chunks in the list are about 6 s of closing with 32 threads and 52 s with one.
 ## FL-M6: what the pack screens read again
 
 To be measured on the quiet bench; nothing below has been timed yet.

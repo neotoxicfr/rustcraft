@@ -1,0 +1,7 @@
+{
+    other: 5,
+    "story/upgrade_tools": {done: false},
+    "minecraft:recipes/decorations/composter": {done: true},
+    "minecraft:recipes/misc/sugar_from_sugar_cane": {criteria: {has_the_recipe: "2020-01-01 00:00:00 +0000"}, done: true},
+    "minecraft:story/root": {done: true}
+}

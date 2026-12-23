@@ -1,0 +1,10 @@
+{
+    DataVersion: 704,
+    Entities: [
+        {Potion: {id: "stone"}, id: "minecraft:splash_potion"},
+        {
+            SpawnData: {entity: {Potion: {id: "stone"}, id: "minecraft:splash_potion"}},
+            id: "minecraft:spawner_minecart"
+        }
+    ]
+}

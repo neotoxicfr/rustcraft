@@ -1,0 +1,4 @@
+{DataVersion: 4314, data: {
+  "a:b": {Name: {text: "B", hover_event: {action: "show_item", id: "chain", count: 1}}, Max: 10},
+  "a:c": {Max: 5}
+}}

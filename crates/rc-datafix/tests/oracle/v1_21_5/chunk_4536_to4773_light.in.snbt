@@ -1,0 +1,7 @@
+{
+  DataVersion: 4536, __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+  Status: "minecraft:full", isLightOn: 1b, sections: [
+    {Y: 0b, BlockLight: [B; 1b, 2b], SkyLight: [B; 3b, 4b], block_states: {palette: [{Name: "minecraft:stone"}]}, biomes: {palette: ["minecraft:plains"]}, more: 1b},
+    {Y: 1b, SkyLight: 5}, {Y: 2b, BlockLight: [B; 1b]}
+  ]
+}

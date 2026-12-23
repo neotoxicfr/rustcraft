@@ -1,0 +1,15 @@
+{
+    Health: 20s,
+    Pos: [0.5d, 64.0d, 0.5d],
+    Inventory: [
+        {Slot: 0b, id: "minecraft:diamond_sword", Count: 1b, Damage: 12s},
+        {Slot: 1b, id: "minecraft:bed", Count: 1b, Damage: 14s},
+        {
+            Slot: 2b,
+            id: "minecraft:spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:zombie"}},
+            Damage: 0s
+        }
+    ]
+}

@@ -1,0 +1,8 @@
+{
+DataVersion: 4067,
+Position: [I; 0, 0],
+Entities: [
+  {id: "birch_chest_boat", Type: "oak", Items: [{Slot: 0b, id: "stick", count: 1, components: {"minecraft:lock": "k", "minecraft:fire_resistant": {}, "minecraft:food": {eat_seconds: 1.0f}}}], Attributes: [{Name: "generic.luck"}], attributes: [{id: "generic.luck"}]},
+  {id: "pig", Passengers: [{id: "minecraft:boat", Type: "birch"}]}
+]
+}

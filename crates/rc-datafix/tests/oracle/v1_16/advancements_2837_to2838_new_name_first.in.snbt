@@ -1,0 +1,11 @@
+{
+    DataVersion: 2837,
+    "minecraft:adventure/adventuring_time": {
+        criteria: {
+            "minecraft:badlands": "a",
+            "minecraft:badlands_plateau": "b",
+            modified_badlands_plateau: "c"
+        },
+        done: false
+    }
+}

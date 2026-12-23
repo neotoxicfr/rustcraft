@@ -1,0 +1,3 @@
+{DataVersion: 4540, block_entities: [
+  {id: "minecraft:jigsaw", final_state: "chain{a:1}[b]"}, {id: "minecraft:jigsaw", final_state: ":chain[axis=x]"}
+]}

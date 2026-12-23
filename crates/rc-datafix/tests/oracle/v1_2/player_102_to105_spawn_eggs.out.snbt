@@ -1,0 +1,36 @@
+{
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "Creeper"}},
+            Damage: 0s
+        },
+        {
+            Slot: 1b,
+            id: "minecraft:spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {powered: 1b, id: "Zombie"}, display: {Name: "x"}},
+            Damage: 0s
+        },
+        {Slot: 2b, id: "minecraft:spawn_egg", Count: 1b, tag: {EntityTag: {id: "Pig"}}, Damage: 0s},
+        {Slot: 3b, id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Creeper"}}, Damage: 0s},
+        {Slot: 4b, id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Creeper"}}, Damage: 0s},
+        {Slot: 5b, id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Pig"}}, Damage: 0s},
+        {Slot: 6b, id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Pig"}}},
+        {Slot: 7b, id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Pig", Saddle: 1b}}, Damage: 0s},
+        {Slot: 8b, id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Zombie"}}, Damage: 0s},
+        {Slot: 9b, id: "minecraft:spawn_egg", tag: {x: 1, EntityTag: {id: "Zombie"}}, Damage: 0s},
+        {Slot: 10b, id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Zombie"}}, Damage: 0s},
+        {
+            Slot: 11b,
+            id: "minecraft:spawn_egg",
+            tag: {EntityTag: {Item: {id: "minecraft:stone"}, Riding: {id: "Cow"}, id: "ItemFrame"}},
+            Damage: 0s
+        },
+        {Damage: 54s, Slot: 12b, id: "minecraft:egg"},
+        {Slot: 13b, id: 383s, Damage: 54s}
+    ],
+    DataVersion: 102
+}

@@ -1,0 +1,11 @@
+{
+    Attributes: [
+        {Base: 0.5d, Name: "minecraft:generic.jump_strength"},
+        {Base: 20.0d, Name: "minecraft:generic.max_health"}
+    ],
+    EnderItems: [{count: 1, Slot: 0b, id: "minecraft:turtle_scute"}],
+    active_effects: [{duration: 5, id: "minecraft:glowing"}],
+    Leash: {X: 1, Y: 2, Z: 3},
+    DataVersion: 3463,
+    Inventory: [{Slot: 0b, id: "minecraft:scute", Count: 1b}, 5]
+}

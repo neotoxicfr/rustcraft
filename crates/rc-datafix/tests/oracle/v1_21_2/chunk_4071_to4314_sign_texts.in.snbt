@@ -1,0 +1,19 @@
+{
+    DataVersion: 4071,
+    block_entities: [
+        {
+            id: "minecraft:sign",
+            is_waxed: 0b,
+            front_text: {
+                messages: [
+                    "{\"text\":\"a\",\"hoverEvent\":{\"action\":\"show_item\",\"contents\":{\"id\":\"stone\",\"count\":2,\"components\":{\"minecraft:custom_name\":\"\\\"y\\\"\",\"minecraft:custom_model_data\":3,\"minecraft:enchantments\":{\"levels\":{\"minecraft:mending\":1},\"show_in_tooltip\":false}}}},\"extra\":[{\"text\":\"b\",\"extra\":[{\"text\":\"c\",\"hoverEvent\":{\"action\":\"show_text\",\"value\":[\"v\",{\"text\":\"w\"}]}}]}]}",
+                    "{\"translate\":\"x\",\"with\":[{\"text\":\"b\",\"bold\":\"true\",\"hoverEvent\":{\"action\":\"show_text\",\"contents\":\"z\"},\"clickEvent\":{\"action\":\"run_command\",\"value\":\"/a\"}}]}",
+                    "{\"text\":\"\",\"clickEvent\":{\"action\":\"run_command\",\"value\":\"/setblock ~ ~ ~ stone\"}}",
+                    "{\"text\":\"e\",\"hoverEvent\":{\"action\":\"show_entity\",\"contents\":{\"type\":\"minecraft:potion\",\"id\":\"00000000-0000-0000-0000-000000000001\",\"name\":{\"text\":\"n\"}}}}"
+                ],
+                color: "black",
+                has_glowing_text: 0b
+            }
+        }
+    ]
+}

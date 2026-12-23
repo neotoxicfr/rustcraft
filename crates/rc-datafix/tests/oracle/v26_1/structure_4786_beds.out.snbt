@@ -1,0 +1,11 @@
+{
+    blocks: [
+        {pos: [I; 0, 0, 0], state: 0},
+        {pos: [I; 1, 0, 0], state: 1},
+        {nbt: {id: "minecraft:chest"}, pos: [I; 2, 0, 0], state: 2},
+        {pos: [I; 3, 0, 0], state: 3},
+        {nbt: {id: "mymod:thing"}, pos: [I; 4, 0, 0], state: 4},
+        {nbt: {x: 1}, pos: [I; 5, 0, 0], state: 5}
+    ],
+    DataVersion: 4786
+}

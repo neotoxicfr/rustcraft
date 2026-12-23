@@ -1,0 +1,13 @@
+{
+    structures: {
+        starts: {"minecraft:swamp_hut": {id: "minecraft:swamp_hut"}},
+        other: 1,
+        References: {
+            "minecraft:end_city": [L; 4],
+            "minecraft:swamp_hut": [1b, 2.7d],
+            "minecraft:igloo": [1, 2],
+            "minecraft:mansion": [I; 3]
+        }
+    },
+    DataVersion: 2965
+}

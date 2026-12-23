@@ -1,0 +1,8 @@
+{
+DataVersion: 4061,
+Position: [I; 0, 0],
+Entities: [
+  {id: "minecraft:boat", Type: "birch", Passengers: [{id: "minecraft:creaking"}, {id: "minecraft:boat", Type: "birch"}]},
+  {id: "minecraft:item", Item: {id: "stick", count: 1, components: {"minecraft:entity_data": {id: "pale_oak_boat", Type: "birch"}}}}
+]
+}

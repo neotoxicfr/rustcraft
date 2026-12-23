@@ -1,0 +1,13 @@
+{
+    DataVersion: 1519,
+    data: {
+        Features: {
+            "[3,4]": {id: "new_village", ChunkX: 3, ChunkZ: 4},
+            "[5,6]": {id: "minecraft:new_village", Valid: 1b},
+            "[7,8]": {id: "New_Village"},
+            "[9,1]": {id: "Village"},
+            New_Village: {ChunkX: 1}
+        },
+        All: [L; 1]
+    }
+}

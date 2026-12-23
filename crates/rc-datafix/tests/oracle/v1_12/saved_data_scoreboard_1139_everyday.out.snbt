@@ -1,0 +1,26 @@
+{
+    data: {
+        PlayerScores: [{Objective: "a", Locked: 0b, Score: 3, Name: "Someone"}],
+        Objectives: [
+            {
+                DisplayName: {text: "Dug"},
+                RenderType: "integer",
+                CriteriaName: "minecraft.mined:minecraft.grass_block",
+                Name: "a"
+            },
+            {DisplayName: {text: "§cLife"}, RenderType: "hearts", CriteriaName: "health", Name: "p"}
+        ],
+        Teams: [
+            {
+                DisplayName: {text: "Team"},
+                MemberNameSuffix: "",
+                TeamColor: "red",
+                MemberNamePrefix: "§c",
+                Name: "t",
+                Players: ["Someone"]
+            }
+        ],
+        DisplaySlots: {list: "a"}
+    },
+    DataVersion: 1139
+}

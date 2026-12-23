@@ -1,0 +1,41 @@
+{
+    Inventory: [
+        {id: "minecraft:note_block", Count: 1b, tag: {x: 1b, BlockEntityTag: 5}},
+        {
+            id: "minecraft:note_block",
+            Count: 1b,
+            tag: {
+                EntityTag: {id: "minecraft:nope"},
+                pages: ["a", 5],
+                CanPlaceOn: ["minecraft:grass_block"],
+                CanDestroy: [{}],
+                display: {Lore: ["a"], Name: "N"}
+            }
+        },
+        {
+            id: "minecraft:note_block",
+            Count: 1b,
+            tag: {
+                Items: [
+                    {
+                        id: "minecraft:wither_spawn_egg",
+                        Count: 1b,
+                        tag: {EntityTag: {CustomName: "x"}}
+                    },
+                    {
+                        id: "minecraft:oak_boat",
+                        Count: 1b,
+                        tag: {EntityTag: {CustomName: "x", id: "minecraft:oak_boat"}}
+                    },
+                    {
+                        id: "minecraft:light_blue_bed",
+                        Count: 1b,
+                        tag: {BlockEntityTag: {color: 3, id: "minecraft:bed"}}
+                    }
+                ]
+            }
+        },
+        {id: "minecraft:flower_pot", Count: 1b, tag: {}}
+    ],
+    DataVersion: 1343
+}

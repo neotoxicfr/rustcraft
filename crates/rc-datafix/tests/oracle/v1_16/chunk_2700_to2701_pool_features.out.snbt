@@ -1,0 +1,24 @@
+{
+    Level: {
+        Structures: {
+            References: {},
+            Starts: {
+                other: 5,
+                village: {
+                    id: "village",
+                    Children: [
+                        {
+                            pool_element: {
+                                feature: "minecraft:flower_plain",
+                                element_type: "minecraft:feature_pool_element",
+                                projection: "rigid"
+                            },
+                            id: "minecraft:jigsaw"
+                        }
+                    ]
+                }
+            }
+        }
+    },
+    DataVersion: 2700
+}

@@ -485,6 +485,7 @@ impl Server {
     /// Loads what forced chunks keep loaded (`kept_by_forced`), read at once or asked of the
     /// generation.
     pub(crate) fn load_forced_chunks(&mut self, forced: &[(i32, i32)]) {
+        self.generation_follows_tickets();
         self.ensure_loaded(&kept_by_forced(forced));
     }
 
@@ -550,6 +551,7 @@ impl Server {
             Some("remove") if w.get(2) == Some(&"all") => {
                 self.cmd.forced.clear();
                 self.cmd.forced_dirty = true;
+                self.generation_follows_players();
                 self.ok_with(s, |_| tr!("commands.forceload.removed.all", dim));
                 Ok(0)
             }
@@ -589,6 +591,8 @@ impl Server {
                     // The game waits for each forced chunk, generated if new: the next command of a
                     // function already builds there.
                     self.load_now(&changed);
+                } else {
+                    self.generation_follows_players();
                 }
                 let k = if add { "added" } else { "removed" };
                 if changed.len() == 1 {
