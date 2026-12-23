@@ -10,14 +10,28 @@ use crate::render::FrameEnv;
 
 /// Hashed seed of the current world, for the biome blur zoom: sent at each change of world. The
 /// dimensions of one save share it, the worlds behind a proxy or of a multi-world server do not.
+#[cfg(not(test))]
 static BIOME_ZOOM_SEED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
+// The tests of one program run side by side, each its own client on its own thread: a seed set by
+// one must not reach the frames another compares.
+#[cfg(test)]
+thread_local! {
+    static BIOME_ZOOM_SEED: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
 pub fn set_biome_zoom_seed(seed: i64) {
+    #[cfg(not(test))]
     BIOME_ZOOM_SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    BIOME_ZOOM_SEED.set(seed);
 }
 
 pub fn biome_zoom_seed() -> i64 {
-    BIOME_ZOOM_SEED.load(std::sync::atomic::Ordering::Relaxed)
+    #[cfg(not(test))]
+    return BIOME_ZOOM_SEED.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    BIOME_ZOOM_SEED.get()
 }
 
 /// `RUSTCRAFT_OPT_BIOMEZOOMMEMO` (read once; `=0`: old path): the blur zoom of a block read

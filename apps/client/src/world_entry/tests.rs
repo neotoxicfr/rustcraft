@@ -135,7 +135,6 @@ const TYPE: &str = "minecraft:overworld";
 /// every respawn, told the worlds apart by their type, and kept the seed and the modes of the login.
 #[test]
 fn a_respawn_keeps_the_world_of_the_same_name_only() {
-    // The seed is one for the whole client: these steps stay in one test.
     let seed = crate::environ::biome_zoom_seed;
     let player = |c: &Client, mode: i32| {
         assert_eq!((c.env.game_mode, c.debug.current_mode, c.debug.previous_mode), (mode, mode, Some(mode + 1)));
@@ -159,6 +158,20 @@ fn a_respawn_keeps_the_world_of_the_same_name_only() {
     assert!(!c.holds_its_world(), "another world of the same type");
     assert_eq!((c.dimension.as_str(), seed(), c.world.min_y, c.world.height), ("pack:b", 22, 0, 256));
     player(&c, 1);
+}
+
+/// Another test entering its world at the same time leaves this one's biome seed alone. Fails with
+/// one seed for the whole test program.
+#[test]
+fn a_world_entered_by_another_test_keeps_its_seed_to_itself() {
+    let enter = |seed: i64| {
+        let mut c = Client::new();
+        c.entry().join(&spawn("pack:a", seed, 0), TYPE, HEIGHT);
+        crate::environ::biome_zoom_seed()
+    };
+    assert_eq!(enter(11), 11);
+    assert_eq!(std::thread::spawn(move || enter(22)).join().expect("the other test"), 22);
+    assert_eq!(crate::environ::biome_zoom_seed(), 11);
 }
 
 /// Compass and recovery compass read the world's name from the same place as the respawn: a target in
