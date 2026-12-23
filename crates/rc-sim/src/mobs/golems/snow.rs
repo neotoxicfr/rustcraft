@@ -43,7 +43,11 @@ pub fn post_ai_step(s: &mut Server, m: &mut Mob) {
 
 /// Shears: pumpkin removed, shearing loot dropped at eye height.
 pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
-    if item != "minecraft:shears" || !s.mob_shear(m, 7, None) {
+    if item != "minecraft:shears" {
+        return None;
+    }
+    let shears = s.slots[slot].clone();
+    if !s.mob_shear(m, 7, shears.as_ref()) {
         return None;
     }
     s.sheared_by_player(m);

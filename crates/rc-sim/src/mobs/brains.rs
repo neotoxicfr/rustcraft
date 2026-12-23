@@ -1027,7 +1027,8 @@ impl Server {
                 return true;
             }
             Kind::Sheep if item == "minecraft:shears" => {
-                self.mob_shear(m, 7, None);
+                let shears = self.slots[slot].clone();
+                self.mob_shear(m, 7, shears.as_ref());
                 self.sheared_by_player(m);
                 self.hurt_item(slot, 1);
                 // The client cannot tell the sheep was ready: the server swings the arm.
@@ -1036,7 +1037,8 @@ impl Server {
             }
             // Bogged: shearing (mushrooms dropped at box height, saved state).
             Kind::Bogged if item == "minecraft:shears" && !m.sheared => {
-                self.mob_shear(m, 7, None);
+                let shears = self.slots[slot].clone();
+                self.mob_shear(m, 7, shears.as_ref());
                 self.sheared_by_player(m);
                 self.hurt_item(slot, 1);
                 return true;

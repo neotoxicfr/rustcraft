@@ -112,7 +112,7 @@ impl Server {
                 shrink(stack)
             }
             "minecraft:brush" => {
-                let ok = self.dispense_brush(front);
+                let ok = self.dispense_brush(front, &stack);
                 self.dims.dispenser_clicks.brush_failed |= !ok;
                 let rest = if ok { self.hurt_dispensed(stack, 16) } else { Some(stack) };
                 self.dispense_sounds(p, f, click(!self.dims.dispenser_clicks.brush_failed));
@@ -295,9 +295,9 @@ impl Server {
     }
 
     /// The first adult armadillo in front brushed.
-    fn dispense_brush(&mut self, front: P) -> bool {
+    fn dispense_brush(&mut self, front: P, brush: &Stack) -> bool {
         use crate::mobs::brainy::armadillo::brush_off;
-        self.first_mob_in(&cell_box(front), |m| m.kind == MobKind::Armadillo, brush_off)
+        self.first_mob_in(&cell_box(front), |m| m.kind == MobKind::Armadillo, |s, m| brush_off(s, m, Some(brush)))
     }
 
     /// One `item` given to the first sulfur cube in front that takes it.

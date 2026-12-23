@@ -747,19 +747,42 @@ fn a_cube_that_changes_its_block_can_be_lit_at_once() {
     assert!(seen(&p, cube).is_primed(), "cube not lit");
 }
 
-/// The shears are the tool of the loot tables they draw. Before: no tool but for the mooshroom.
+/// The shears are the tool of the loot tables they draw, whoever shears; so is the brush for an
+/// armadillo. Before: no tool but for the mooshroom, then none for a player's click.
 #[test]
-fn shearing_loot_sees_the_shears() {
-    let mut p = dispenser_world("m04-shears-tool");
-    let table = r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}],
-        "condition":{"type":"minecraft:match_tool","predicate":{"items":"minecraft:shears"}}}]}"#;
-    for (kind, name) in [(Kind::Sheep, "sheep"), (Kind::SnowGolem, "snow_golem"), (Kind::Bogged, "bogged")] {
-        p.s.life.pack.insert_test_file(&format!("loot_table/shearing/{name}"), table);
+fn loot_sees_the_shears_and_the_brush() {
+    let mut p = dispenser_world("m04-tool");
+    let cases = [
+        (Kind::Sheep, "shearing/sheep", "minecraft:shears"),
+        (Kind::SnowGolem, "shearing/snow_golem", "minecraft:shears"),
+        (Kind::Bogged, "shearing/bogged", "minecraft:shears"),
+        (Kind::Armadillo, "brush/armadillo", "minecraft:brush"),
+    ];
+    let mut missed = Vec::new();
+    for (kind, table, tool) in cases {
+        let drawn = serde_json::json!({ "pools": [{
+            "rolls": 1,
+            "entries": [{ "type": "minecraft:item", "name": "minecraft:diamond" }],
+            "condition": { "type": "minecraft:match_tool", "predicate": { "items": tool } }
+        }] });
+        p.s.life.pack.insert_test_file(&format!("loot_table/{table}"), &drawn.to_string());
+        let diamond = [("minecraft:diamond".to_owned(), 1)];
         mob(&mut p, kind, IN_FRONT, |_| {});
-        let shot = shoot(&mut p, stack("minecraft:shears", 1));
-        assert_eq!(shot.thrown, [("minecraft:diamond".to_owned(), 1)], "{name}");
+        if shoot(&mut p, stack(tool, 1)).thrown != diamond {
+            missed.push((table, "dispenser"));
+        }
+        clear(&mut p);
+        let id = mob(&mut p, kind, [0.5, G, 2.5], |_| {});
+        p.s.life.drops.clear();
+        p.s.slots[36] = Some(stack(tool, 1));
+        assert!(p.s.player_interact(id, 0), "{kind:?}");
+        let fallen: Vec<_> = p.s.life.drops.iter().map(|d| (d.stack.id.clone(), d.stack.count)).collect();
+        if fallen != diamond {
+            missed.push((table, "player"));
+        }
         clear(&mut p);
     }
+    assert_eq!(missed, [], "tables that did not see the tool");
 }
 
 /// The other wearers of the dispenser rule: a villager's helmet, a happy ghast's harness, a
