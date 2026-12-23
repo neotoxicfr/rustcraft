@@ -198,10 +198,10 @@ fn profile_file_edge_cases() {
 #[test]
 fn post_line_names_the_effects_applied() {
     for effect in [Effect::Invert, Effect::Creeper, Effect::Spider, Effect::Blur] {
-        assert_eq!(Effect::from_id(effect.id()), Some(effect));
+        assert_eq!(Effect::from_id(effect.id(None)), Some(effect));
     }
-    assert_eq!(post_line(&[]), None);
-    let line = post_line(&[Effect::Creeper, Effect::Blur]);
+    assert_eq!(post_line(&[], None), None);
+    let line = post_line(&[Effect::Creeper, Effect::Blur], None);
     assert_eq!(line.as_deref(), Some("Post: minecraft:creeper, minecraft:blur"));
 }
 

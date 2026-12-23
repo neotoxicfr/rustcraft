@@ -103,18 +103,7 @@ pub(crate) fn game_under_a_copy(test: &str) -> Option<(ShaderTable, Replaced)> {
 
 /// Passes of a screen effect, with the resources the game gives them.
 pub(crate) fn passes(id: &str, chain: &Chain) -> Vec<Pipeline> {
-    let one = |(i, pass): (usize, &Pass)| {
-        let block = |name: &str| Given { name: name.to_owned(), kind: ResourceKind::UniformBlock };
-        let mut resources = vec![block("Globals"), block("SamplerInfo")];
-        resources.extend(pass.uniforms.keys().map(|name| block(name)));
-        resources.extend(
-            pass.inputs
-                .iter()
-                .map(|input| Given { name: format!("{}Sampler", input.sampler), kind: ResourceKind::Texture }),
-        );
-        let (vertex, fragment) = (pass.vertex.clone(), pass.fragment.clone());
-        Pipeline { name: format!("{id}/{i}"), vertex, fragment, resources, ..pipeline(&[], &[]) }
-    };
+    let one = |(i, pass): (usize, &Pass)| pass.pipeline(&format!("{id}/{i}"));
     chain.passes.iter().enumerate().map(one).collect()
 }
 

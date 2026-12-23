@@ -13,6 +13,7 @@ use rc_text::Component;
 
 use crate::App;
 use crate::entities::{Entities, Entity, Kind, rot_lerp};
+use crate::pack_shaders::post_chain::PackEffects;
 use crate::post_fx::Effect;
 use crate::servers::{IconUpdate, ServerList};
 
@@ -178,6 +179,9 @@ fn lerp3(t: f64, a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] + t * (b[i] - a[i]))
 }
 
+/// Screen effect applied before the others on every frame, if a resource pack brings it.
+const EVERY_FRAME: &str = "minecraft:end_of_frame";
+
 /// Flight duration of a pickup: 3 ticks; `RUSTCRAFT_PICKUPTICKS=<n>` lengthens it (check
 /// on screen of the path, too brief for a capture).
 fn pickup_life() -> u32 {
@@ -211,17 +215,26 @@ impl Misc {
         }
     }
 
-    /// Screen effects (§ 6.2) written over `out`: server list, then active entity effect. `camera`:
-    /// observed entity (other than the player), `kind`: its kind, `detached`: 3rd-person view.
-    pub fn effects(&mut self, camera: Option<i32>, kind: Option<&str>, detached: bool, out: &mut Vec<Effect>) {
+    /// Screen effects (§ 6.2) written over `out`: the one resource packs may add to every frame, the server's
+    /// list, then the active entity effect. `camera`: observed entity (other than the player), `kind`: its kind,
+    /// `detached`: 3rd-person view, `packs`: the effects the packs decide of.
+    pub fn effects(
+        &mut self,
+        camera: Option<i32>,
+        kind: Option<&str>,
+        detached: bool,
+        packs: Option<&PackEffects>,
+        out: &mut Vec<Effect>,
+    ) {
         if self.camera_seen != Some((camera, detached)) {
             self.camera_seen = Some((camera, detached));
             self.entity_effect = if detached { None } else { kind.and_then(Effect::for_camera) };
             self.effect_on = true;
         }
         out.clear();
-        out.extend(self.server_effects.iter().filter_map(|id| Effect::from_id(id)));
-        out.extend(self.entity_effect.filter(|_| self.effect_on));
+        let entity = self.entity_effect.filter(|_| self.effect_on).map(|effect| effect.id(None));
+        let ids = [EVERY_FRAME].into_iter().chain(self.server_effects.iter().map(String::as_str)).chain(entity);
+        out.extend(ids.filter_map(|id| Effect::with_packs(id, packs)));
     }
 
     /// Flying copies of the frame, moved to their interpolated position.
@@ -608,14 +621,14 @@ mod tests {
         let server = ["minecraft:spider", "unknown:effect", "invert"].map(str::to_owned).to_vec();
         let mut d = Misc { server_effects: server, ..Misc::default() };
         let mut out = Vec::new();
-        d.effects(Some(3), Some("creeper"), false, &mut out);
+        d.effects(Some(3), Some("creeper"), false, None, &mut out);
         let want = [Effect::Spider, Effect::Invert, Effect::Creeper];
         assert_eq!(out, want);
         let storage = out.as_ptr();
-        d.effects(Some(3), Some("creeper"), false, &mut out);
+        d.effects(Some(3), Some("creeper"), false, None, &mut out);
         assert_eq!((out.as_slice(), out.as_ptr()), (&want[..], storage));
         d.toggle_effect();
-        d.effects(Some(3), Some("creeper"), false, &mut out);
+        d.effects(Some(3), Some("creeper"), false, None, &mut out);
         assert_eq!(out, want[..2]);
     }
 

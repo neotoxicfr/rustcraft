@@ -9,6 +9,7 @@ use rc_text::{Arg, Component};
 
 use crate::chat::Chat;
 use crate::gui::Gui;
+use crate::pack_shaders::PackShaderSources;
 
 /// Input field key (independent of winit, for scripted tests).
 #[derive(Debug, Clone, PartialEq)]
@@ -360,6 +361,15 @@ fn last_word(s: &[char]) -> usize {
 const POST_EFFECTS: [&str; 5] = ["blur", "creeper", "entity_outline", "invert", "spider"];
 
 impl CommandUi {
+    /// Screen effects of the resources in use: the game's, or all those left and added by the packs `shaders`
+    /// comes from, unless they cannot be drawn with.
+    pub fn set_post_effects(&mut self, shaders: Option<&PackShaderSources>) {
+        self.data.post_effects = match shaders.filter(|shaders| shaders.unjudged.is_none()) {
+            Some(shaders) => shaders.replaced.sources.chains.keys().cloned().collect(),
+            None => POST_EFFECTS.map(|name| format!("minecraft:{name}")).to_vec(),
+        };
+    }
+
     /// Built-in registries and blocks known from startup (read in the version data and shared
     /// with the integrated server's command data, `RUSTCRAFT_OPT_CMDDATASHARE`).
     pub fn with_data(d: &std::sync::Arc<rc_data::VersionData>) -> Self {

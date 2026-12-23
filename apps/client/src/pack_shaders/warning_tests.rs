@@ -32,7 +32,7 @@ fn shaders(by_pack: Vec<PackShaders>, unjudged: Option<Unjudged>) -> PackShaderS
         digest: [0; 20],
         by_pack,
     };
-    PackShaderSources { replaced, unjudged }
+    PackShaderSources { replaced, unjudged, left_out: Default::default() }
 }
 
 /// The families a pack replaces, with those Rustcraft draws the way of the packs, give what to say.
@@ -51,15 +51,21 @@ fn each_family_has_its_case() {
     assert_eq!(of(&free, &["minecraft:invert", "mine:good"], None, EVERYTHING), None);
     // Not all of it is drawn.
     assert_eq!(of(&[terrain, text], &[], None, &["terrain"]), Some(Case::PartlyIgnored));
-    for (programs, chains) in
-        [(&[terrain][..], &[][..]), (&free[..2], &[]), (&[], &["mine:good"]), (&[], &["minecraft:blur"])]
-    {
+    for (programs, chains) in [
+        (&[terrain][..], &[][..]),
+        (&free[..2], &[]),
+        (&[text], &["mine:good"]),
+        (&[], &["minecraft:blur"]),
+        (&[], &["mine:good", "minecraft:entity_outline"]),
+    ] {
         assert_eq!(of(programs, chains, None, DRAWN), Some(Case::PartlyIgnored), "{programs:?} {chains:?}");
         // The compiler is there, so the player is not told to look for it.
         for (why, case) in [(Unjudged::NoCompiler, Case::NoCompiler), (Unjudged::NoPipelines, Case::PartlyIgnored)] {
             assert_eq!(of(programs, chains, Some(why), EVERYTHING), Some(case), "{programs:?} {chains:?}");
         }
     }
+    // The effects are drawn, those of the pack and those it hides from the game.
+    assert_eq!(of(&["minecraft:post/invert"], &["mine:good", "minecraft:invert"], None, DRAWN), None);
     // The game does not show these either: left from another version, own to the pack, or unreadable.
     let unused =
         ["minecraft:core/rendertype_solid", "minecraft:core/position", "minecraft:post/mine", "mine:core/terrain"];

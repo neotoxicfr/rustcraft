@@ -312,9 +312,9 @@ On each frame, requested list = `minecraft:end_of_frame` (exists only if a resou
 provides it; absent, ignored without a warning — this is the natural hook point for
 shader packs), then the server's list (§ 5.3) in order, then the entity effect if it is
 active. Applied only if there is a player, **after** all the world rendering, including the
-first-person hand, the 3D overlays (fire, block in the head) and the glow
-outlines, and **before** the interface (HUD, screens). An effect that cannot be found or that fails is set
-aside (not requested again) until the next resource reload.
+first-person hand, the 3D overlays (fire, block in the head, totem, 3D crosshair) and the glow
+outlines, after the picture for the icon of the world is taken, and **before** the interface (HUD, screens). An effect
+that cannot be found or that fails is set aside (not requested again) until the next resource reload.
 
 ### 6.3 What the three effects do (all output an alpha of 1)
 A "pass" reads one or more images (the main image or intermediate targets of
@@ -357,8 +357,9 @@ the same size) and writes into a target. Texture coordinates `u, v` ∈ [0, 1] w
 3. Final copy × (1, 0.8, 0.8): reddish tint.
 
 The effects imposed by the server follow the resources' `post_effect/*.json` files; for
-us, only these three (and `blur`, already described for the menus in `option-menus.md`) are to be
-hard-wired; an unknown id is ignored. Possible graphics setting: video menu.
+us, these three (and `blur`, already described for the menus in `option-menus.md`) are
+hard-wired as long as no resource pack touches them; those a pack replaces or adds are drawn from their files
+(`resource-packs.md` § 6.1). An unknown id is ignored.
 
 ## 7. Uncertain points
 
@@ -377,7 +378,10 @@ hard-wired; an unknown id is ignored. Possible graphics setting: video menu.
   feature → packet never received. Behaviour not verified in game.
 - `post_effects` in the configuration phase: error on the official client; our choice (ignore)
   deliberately differs.
-- Spider effect: vertical flip of the coordinates (OpenGL → wgpu) to be checked against a capture; the
-  offsets in the table assume `v = 0` at the bottom.
+- Creeper, spider: some reads fall right between two rows of the image (corner of every mosaic block; first eye of the spider
+  when the height is a multiple of 10). The rounding of the coordinate then decides, and it often gives the row below,
+  not the corner. Our work images are therefore laid out and drawn like the game's (first row at the bottom,
+  `post_fx.wgsl`), and the spider's coordinate is computed at the vertices: against the game's files, creeper and
+  invert give the same bytes, spider and blur one level at most (RTX 5080, Vulkan).
 - Observed-entity effect and server list: the same effect requested twice would be applied
   twice (no deduplication seen).

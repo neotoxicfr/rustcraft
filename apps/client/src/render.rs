@@ -447,6 +447,10 @@ pub struct Renderer {
     /// Effects applied to the last frame drawn (F3, `post_effects` entry).
     pub applied_effects: Vec<crate::post_fx::Effect>,
     pub post_blur: i32,
+    /// Age of the world and part of its current tick, for the effects of the packs.
+    pub post_time: (i64, f32),
+    /// `None`: the packs in use have no screen effect.
+    pub pack_effects: Option<crate::pack_shaders::post_chain::PackEffects>,
     /// Writes of the render buffers (shared staging, `upload.rs`).
     up: Uploader,
     /// End-of-frame `device.poll` removed (`RUSTCRAFT_OPT_NOPOLL`, default 1): the read
@@ -962,6 +966,8 @@ impl Renderer {
             post_effects: Vec::new(),
             applied_effects: Vec::new(),
             post_blur: 5,
+            post_time: (0, 0.0),
+            pack_effects: None,
             particles,
             up,
             no_poll: rc_data::env_str!("RUSTCRAFT_OPT_NOPOLL") != Some("0"),

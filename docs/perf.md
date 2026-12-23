@@ -11876,6 +11876,10 @@ one bind group made (10 + 10 for the spider); 2 + 5 frame-sized targets kept as 
 | `RUSTCRAFT_OPT_CREEPER_PASS_FUSION` | off | creeper in one pass; not bit-exact (below) |
 | `RUSTCRAFT_OPT_COMPUTE_BLUR` | off | five blur passes as compute sliding sums; loses at the menu's radii (below) |
 
+Since then (fidelity, no switch): the work images start from the bottom like the game's, which costs the creeper and
+the spider one copy pass more (3 and 11), same number of targets; to be measured on the quiet bench. The creeper in
+one pass reads the corner of each block where the game often reads the row below.
+
 The writes that remain go through `FrameBuffer` (`RUSTCRAFT_OPT_FRAME_WRITES_RING`, C3-M02). With
 the configurations skipped there is nothing left to write per frame, so the ring alone is not a
 separate combination: `…SKIP_UNCHANGED_CONFIG=0` restores the writes of before (queue, per pass).
