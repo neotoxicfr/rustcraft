@@ -125,6 +125,8 @@ pub(crate) struct Packs {
     pub load_failed: bool,
     /// Shaders and screen effects the packs of the resources in use replace.
     pub shaders: Option<Arc<PackShaderSources>>,
+    /// The player was not told of them since they were loaded (`pack_shaders/warning.rs`).
+    pub shaders_untold: bool,
 }
 
 const FADE_IN_MS: f32 = 500.0;
@@ -146,6 +148,7 @@ impl Packs {
     /// Shaders of the packs of the resources now in use.
     pub fn set_shaders(&mut self, shaders: Option<Arc<PackShaderSources>>) {
         self.shaders = shaders;
+        self.shaders_untold = self.shaders.is_some();
         if let Some(s) = &self.shaders {
             eprintln!("{s}");
         }
@@ -348,6 +351,7 @@ impl App {
             self.toasts.system(&r.gui, &title, None, 5000.0);
         }
         self.server_packs_tick();
+        self.shader_warning_tick();
         self.pack_screen_test();
         self.pack_screen_tick();
         let Some(r) = &mut self.packs.reload else { return };

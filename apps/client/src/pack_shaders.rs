@@ -8,6 +8,8 @@ use std::time::Instant;
 use rc_assets::Assets;
 use rc_pack_shaders::{Judge, Replaced, Verdict};
 
+pub(crate) mod warning;
+
 /// Shaders and effects that the packs of the loaded stack replace, none of them refused.
 pub(crate) struct PackShaderSources {
     pub replaced: Replaced,
