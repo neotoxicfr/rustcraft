@@ -8,9 +8,11 @@ use std::sync::Arc;
 use rc_client::misc::{MinecartStep, Misc};
 use rc_client::{EntityEvent, Event};
 
+use crate::blocks::Dir;
 use crate::blocks::probe::Probe;
 use crate::minecart::Cart;
 use crate::newworld::{NewWorld, Preset, create_world};
+use crate::player::Stack;
 use crate::tests_g3f13::{finish, reopen};
 
 /// Fingerprint of [`old_course`] taken on the code before the improved behaviour.
@@ -319,20 +321,149 @@ fn improved_cart_lights_every_detector_it_crosses() {
     finish(p, dir);
 }
 
-/// The item does not place a minecart on another one, and keeps the stack; elsewhere the cart is set
-/// on its rail at once, turned along it.
+fn stack(id: &str, count: i32) -> Stack {
+    Stack { id: id.into(), count, components: None }
+}
+
+fn cart_count(p: &Probe) -> usize {
+    p.s.carts.list.iter().flatten().filter(|c| !c.removed).count()
+}
+
+/// The item sets the cart on its rail at once, turned along it, and places nothing on another cart.
 #[test]
 fn improved_cart_is_not_placed_on_another() {
     let (mut p, dir) = world("place", true);
     cmd(&mut p, "setblock 2 -60 0 rail[shape=north_south]");
-    let c = Cart::new(crate::minecart::CKind::Rideable, 900_001, [2.5, -59.9375, 0.5]);
-    let mut set = c.clone();
-    p.s.improved_cart_placed(&mut set);
-    assert_eq!(set.pos, [2.5, -60.0 + 0.1, 0.5]);
-    assert_eq!(set.yaw.rem_euclid(180.0), 90.0, "along z");
-    assert!(!p.s.improved_place_taken(&set));
-    vehicle(&mut p, "minecart 2.9 -60 0.5");
-    assert!(p.s.improved_place_taken(&set));
+    let item = stack("minecraft:minecart", 1);
+    let id = p.s.place_minecart(&item, [2, -60, 0]).expect("placed on a free rail");
+    let c = cart(&p, id);
+    assert_eq!(c.pos, [2.5, -60.0 + 0.1, 0.5]);
+    assert_eq!(c.yaw.rem_euclid(180.0), 90.0, "along z");
+    assert_eq!(p.s.place_minecart(&item, [2, -60, 0]), None, "the place is taken");
+    assert_eq!(cart_count(&p), 1);
+    finish(p, dir);
+}
+
+/// Right click in survival: the first cart costs an item, the second click, refused, costs nothing.
+/// Without the experiment the second cart is placed on the first.
+#[test]
+fn a_refused_minecart_keeps_the_stack() {
+    for (improved, left, carts) in [(true, 2, 1), (false, 1, 2)] {
+        let (mut p, dir) = world(if improved { "stack" } else { "stack-old" }, improved);
+        cmd(&mut p, "setblock 2 -60 0 rail[shape=east_west]");
+        p.s.pos = [2.5, -60.0, 2.5];
+        p.s.game_mode = 0;
+        p.s.held = 0;
+        p.s.slots[36] = Some(stack("minecraft:minecart", 3));
+        for _ in 0..2 {
+            p.s.use_item_on_block([2, -60, 0], Dir::Up, [0.5, 0.1, 0.5]);
+        }
+        assert_eq!(p.s.slots[36].as_ref().map(|s| s.count), Some(left), "improved: {improved}");
+        assert_eq!(cart_count(&p), carts, "improved: {improved}");
+        finish(p, dir);
+    }
+}
+
+/// The cart of a dispenser is set on its rail too (it comes out past the middle of the block), but,
+/// unlike the item's, it is placed even where another one stands.
+#[test]
+fn a_dispenser_places_an_improved_cart_on_another() {
+    let (mut p, dir) = world("dispense", true);
+    cmd(&mut p, "setblock 2 -60 0 rail[shape=north_south]");
+    cmd(&mut p, "setblock 1 -60 0 dispenser[facing=east]");
+    let rest = p.s.dispense_item([1, -60, 0], Dir::East, 0, stack("minecraft:minecart", 2));
+    let rest = rest.expect("one left");
+    assert_eq!((rest.count, cart_count(&p)), (1, 1));
+    let c = p.s.carts.list.iter().flatten().last().expect("dispensed");
+    assert!((c.pos[0] - 2.5).abs() < 1.0e-9 && (c.pos[1] + 59.9).abs() < 1.0e-9, "on the rail: {:?}", c.pos);
+    assert_eq!(c.yaw.rem_euclid(180.0), 90.0, "along z");
+    assert!(p.s.dispense_item([1, -60, 0], Dir::East, 0, rest).is_none(), "the last one too");
+    assert_eq!(cart_count(&p), 2);
+    finish(p, dir);
+}
+
+const SPEED: &str = "minecraft:max_minecart_speed";
+
+/// The rules the server sends to the screen of the open world: how many, and the speed of the carts.
+fn rules_sent(p: &mut Probe) -> (usize, Option<String>) {
+    p.take_events();
+    p.s.send_game_rule_values();
+    let values = p.take_events().into_iter().find_map(|e| match e {
+        Event::GameRuleValues(v) => Some(v),
+        _ => None,
+    });
+    let values = values.expect("rule values");
+    (values.len(), values.into_iter().find(|(k, _)| k == SPEED).map(|(_, v)| v))
+}
+
+/// The packet of the rules screen: the speed set to `value`.
+fn set_speed_rule(p: &mut Probe, value: &str) {
+    let mut w = Vec::new();
+    rc_proto::varint::write_varint(&mut w, 1);
+    rc_proto::write_str(&mut w, SPEED);
+    rc_proto::write_str(&mut w, value);
+    let id = p.s.peer.ids().set_game_rule_out;
+    assert!(p.s.solo_packet(id, &mut rc_proto::Reader::new(&w)));
+}
+
+/// The rules screen of an open world lists the speed rule of the experiment and sets it, within its
+/// bounds.
+#[test]
+fn the_rules_screen_sets_the_speed_of_the_experiment() {
+    let (mut p, dir) = world("rules", true);
+    p.s.cmd.op = 4;
+    assert_eq!(rules_sent(&mut p), (59, Some("8".to_owned())));
+    set_speed_rule(&mut p, "20");
+    assert_eq!(rules_sent(&mut p).1.as_deref(), Some("20"));
+    assert_eq!(p.s.rule_int(SPEED, 8), 20);
+    for refused in ["0", "1001", "true"] {
+        set_speed_rule(&mut p, refused);
+        assert_eq!(rules_sent(&mut p).1.as_deref(), Some("20"), "{refused}");
+    }
+    finish(p, dir);
+}
+
+/// Without the experiment, the world has no such rule: neither sent nor set by the screen.
+#[test]
+fn the_rules_screen_has_no_speed_rule_without_the_flag() {
+    let (mut p, dir) = world("rules-old", false);
+    p.s.cmd.op = 4;
+    set_speed_rule(&mut p, "20");
+    assert_eq!(rules_sent(&mut p), (58, None));
+    assert_eq!(p.s.rule_int(SPEED, 8), 8);
+    finish(p, dir);
+}
+
+/// `/gamerule` on a world that never wrote the rule: it is 8, and setting it to 8 changes nothing.
+#[test]
+fn the_speed_rule_is_eight_until_set() {
+    let (mut p, dir) = world("rule-default", true);
+    let mut run = |text: &str| {
+        let src = p.s.server_source();
+        p.s.perform(src, text)
+    };
+    assert_eq!(run("gamerule max_minecart_speed"), (true, 8));
+    assert!(!run("gamerule max_minecart_speed 8").0, "already 8");
+    assert_eq!(run("gamerule max_minecart_speed 9"), (true, 9));
+    finish(p, dir);
+}
+
+/// A bubble column pushes the cart whose move ends in it, not the one that leaves it by a short move.
+#[test]
+fn improved_cart_leaves_a_bubble_column_without_a_push() {
+    let (mut p, dir) = world("bubbles", true);
+    cmd(&mut p, "setblock 2 -61 0 soul_sand");
+    cmd(&mut p, "setblock 2 -60 0 bubble_column[drag=false]");
+    for (x, pushed) in [(3.3, true), (3.45, false)] {
+        let id = vehicle(&mut p, &format!("minecart {x} -60 0.5 {{Motion:[0.2d,0d,0d]}}"));
+        p.s.minecarts_tick();
+        assert_eq!(p.s.view().get_named(p.s.get([2, -60, 0]), "drag"), Some("false"), "column there");
+        let c = cart(&p, id);
+        assert_eq!(c.pos[0] - 0.49 < 3.0, pushed, "{:?}", c.pos);
+        assert_eq!(c.vel[1] > 0.0, pushed, "from {x}: {:?} {:?}", c.pos, c.vel);
+        cmd(&mut p, "kill @e[type=minecart]");
+        p.s.carts.list.clear();
+    }
     finish(p, dir);
 }
 

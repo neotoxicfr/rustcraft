@@ -29,7 +29,7 @@ const fn i(name: &'static str, min: i32, max: i32) -> Rule {
     Rule { name, int: Some((min, max)) }
 }
 
-/// Rules available in a world without experimentation (26.3 registry).
+/// Rules of the 26.3 registry; [`Server::has_rule`] tells those of a world.
 const RULES: &[Rule] = &[
     b("advance_time"),
     b("advance_weather"),
@@ -58,6 +58,7 @@ const RULES: &[Rule] = &[
     i("max_command_forks", 0, i32::MAX),
     i("max_command_sequence_length", 0, i32::MAX),
     i("max_entity_cramming", 0, i32::MAX),
+    i("max_minecart_speed", 1, 1000),
     i("max_snow_accumulation_height", 0, 8),
     b("mob_drops"),
     b("mob_explosion_drop_decay"),
@@ -366,13 +367,19 @@ impl Server {
         }
     }
 
-    /// `client_command` 2: values of all rules (game master only).
+    /// The world has rule `r`: the speed of the minecarts comes with their experiment.
+    fn has_rule(&self, r: &Rule) -> bool {
+        self.minecart_improvements || r.name != "max_minecart_speed"
+    }
+
+    /// `client_command` 2: values of all rules of the world (game master only).
     pub(crate) fn send_game_rule_values(&mut self) {
         if !self.gamemaster() {
             return;
         }
         let values = RULES
             .iter()
+            .filter(|r| self.has_rule(r))
             .map(|r| {
                 let key = format!("minecraft:{}", r.name);
                 let v = self.rule_value(&key, r.int.is_none());
@@ -395,7 +402,7 @@ impl Server {
         }
         for (k, v) in entries {
             let short = k.strip_prefix("minecraft:").unwrap_or(&k);
-            let Some(rule) = RULES.iter().find(|x| x.name == short) else { continue };
+            let Some(rule) = RULES.iter().find(|x| x.name == short && self.has_rule(x)) else { continue };
             let Some(val) = parse_rule(rule, &v) else { continue };
             let key = format!("minecraft:{}", rule.name);
             let shown = match &val {

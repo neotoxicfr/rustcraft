@@ -114,6 +114,13 @@ fn crossed_cells(c: &Cart, b: &rc_physics::Aabb, path: &[Move]) -> PerCell<crate
     cells
 }
 
+/// The move of `c` between `from` and `to` reaches the bubble column cell `p`.
+fn column_reached(c: &Cart, from: [f64; 3], to: [f64; 3], p: [i32; 3]) -> bool {
+    let travel = std::array::from_fn(|i| to[i] - from[i]);
+    let there = super::bbox_of(c.kind, to).deflate(1.0e-5);
+    crate::blocks::bubble_column::column_entered_precisely(&there, travel, p)
+}
+
 impl Server {
     /// Rail (tag `rails` and shape property): its shape.
     pub(crate) fn rail_shape_at(&self, p: [i32; 3]) -> Option<Shape> {
@@ -793,6 +800,8 @@ impl Server {
                     self.cart_hurt(c, "minecraft:cactus", 1.0, None);
                 }
                 "minecraft:honey_block" => self.cart_slides_down_honey(c, p),
+                // Only touched on the way of a short move: no push, like the game.
+                "minecraft:bubble_column" if !path.is_empty() && !column_reached(c, from, to, p) => {}
                 "minecraft:bubble_column" => {
                     let drag_down = self.view().get_bool(self.st(p), rc_data::PropKey::Drag);
                     self.cart_bubble_column(c, p, drag_down);

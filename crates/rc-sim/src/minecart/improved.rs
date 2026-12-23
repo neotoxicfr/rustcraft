@@ -435,6 +435,7 @@ impl Server {
         }
         let toward = normalize(sub(exit, from));
         if hdist(toward) == 0.0 {
+            // Exactly on the exit, where the game divides by zero: the way of this tick ends here.
             return 0.0;
         }
         let v = toward.map(|k| k * (speed / hdist(toward)));
