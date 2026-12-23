@@ -17,7 +17,7 @@ use rc_proto_v777::item::ItemStack;
 
 /// Data version of 26.3.
 const DATA_VERSION: i32 = 5023;
-const RAW: &str = "rustcraft:network/";
+pub(crate) const RAW: &str = "rustcraft:network/";
 
 pub type Row = [Option<ItemStack>; 9];
 

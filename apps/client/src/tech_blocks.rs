@@ -16,6 +16,7 @@ use crate::environ::WorldView;
 mod cells;
 #[cfg(test)]
 mod cells_tests;
+pub(crate) mod client_entity;
 
 pub use cells::ShowAirCells;
 use cells::{Classifier, MARKER_LINE_WIDTH, marker_corners, marker_style};
@@ -695,12 +696,22 @@ impl crate::App {
                     let _ = self.session.link.send_entity_tag_query(t, id);
                     return;
                 }
-                // Client-side entity data not reconstructed: command without data.
-                copy_entity_command(&kind, pos, None);
+                let tag = add_nbt.then(|| self.client_entity_tag(e));
+                copy_entity_command(&kind, pos, tag.as_ref());
                 self.feedback("debug.inspect.client.entity");
             }
             crate::pick::Hit::Miss => {}
         }
+    }
+
+    /// Data of `e` as the client knows it.
+    fn client_entity_tag(&self, e: &crate::entities::Entity) -> Nbt {
+        let render = self.renderer.as_ref().and_then(|r| r.entities.as_ref());
+        client_entity::tag(e, &client_entity::Names {
+            stacks: crate::hotbars::Names::of(&self.data, &self.creative_rec, crate::item_ids::indexed_name_lookups()),
+            variant: &|registry, id| render?.variant_name(registry, id).map(str::to_owned),
+            fixed: &|registry, id| self.data.registry(registry)?.entries.get(usize::try_from(id).ok()?).cloned(),
+        })
     }
 
     fn next_query(&mut self, p: Pending) -> i32 {
@@ -738,12 +749,15 @@ impl crate::App {
 }
 
 fn copy_entity_command(id: &str, pos: [f64; 3], tag: Option<&Nbt>) {
+    crate::debug_sys::set_clipboard(&entity_command(id, pos, tag));
+}
+
+pub(crate) fn entity_command(id: &str, pos: [f64; 3], tag: Option<&Nbt>) -> String {
     let p = format!("{} {} {}", java_fixed2(pos[0]), java_fixed2(pos[1]), java_fixed2(pos[2]));
-    let cmd = match tag {
+    match tag {
         Some(t) => format!("/summon {id} {p} {}", snbt_pretty_entity(t)),
         None => format!("/summon {id} {p}"),
-    };
-    crate::debug_sys::set_clipboard(&cmd);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

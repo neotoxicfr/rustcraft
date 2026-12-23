@@ -669,6 +669,8 @@ pub fn animated_paths() -> impl Iterator<Item = (String, String)> {
 /// (paths `entity/...`), model (`normal`, `cold`, `warm`).
 #[derive(Debug, Clone, Default)]
 pub struct VariantDef {
+    /// Entry of the received registry (empty for a definition of the jar).
+    pub name: String,
     pub asset: String,
     pub baby_asset: String,
     pub model: String,
@@ -704,6 +706,7 @@ impl VariantDef {
             (a, b)
         };
         VariantDef {
+            name: String::new(),
             asset: asset_path(asset),
             baby_asset: asset_path(baby),
             model: v["model"].as_str().unwrap_or("normal").to_owned(),
@@ -725,6 +728,7 @@ impl VariantDef {
             (a, b)
         };
         VariantDef {
+            name: String::new(),
             tame: pair("tame"),
             angry: pair("angry"),
             baby_asset: s("baby_asset_id")
@@ -3626,9 +3630,12 @@ impl EntityRenderer {
     pub fn set_variants(&mut self, registry: &str, entries: &[(String, Option<rc_proto::nbt::Nbt>)]) {
         let defs = entries
             .iter()
-            .map(|(name, nbt)| match nbt {
-                Some(n) => VariantDef::from_nbt(n),
-                None => self.variant_defs.get(&(registry.to_owned(), name.clone())).cloned().unwrap_or_default(),
+            .map(|(name, nbt)| {
+                let def = match nbt {
+                    Some(n) => VariantDef::from_nbt(n),
+                    None => self.variant_defs.get(&(registry.to_owned(), name.clone())).cloned().unwrap_or_default(),
+                };
+                VariantDef { name: name.clone(), ..def }
             })
             .collect();
         self.variants.insert(registry.to_owned(), defs);
@@ -3642,6 +3649,12 @@ impl EntityRenderer {
     pub(crate) fn variant_def(&self, registry: &str, index: usize) -> Option<&VariantDef> {
         let i = if index == 255 { self.variant_default.get(registry).copied().unwrap_or(0) } else { index };
         self.variants.get(registry)?.get(i)
+    }
+
+    /// Name of the received variant `id` of the registry; without an id, the starting one.
+    pub(crate) fn variant_name(&self, registry: &str, id: Option<i32>) -> Option<&str> {
+        let index = id.map_or(Some(255), |id| usize::try_from(id).ok())?;
+        self.variant_def(registry, index).map(|def| def.name.as_str())
     }
 
     /// Size (width, height in blocks) of the received painting variant `variant`.
