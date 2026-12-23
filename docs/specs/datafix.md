@@ -61,7 +61,8 @@ world of that range becomes what the game makes of it (`crates/rc-sim/tests/orac
 
 The rules from before 1.13 need three tables taken out of the player's installed game (old block
 states, old items by damage value, item numbers: `src/tables.rs`,
-`tools/extractor/datafix_tables`). Without them, data of version 1451 or older is reported too old.
+`tools/extractor/datafix_tables`), the first time a file needs them: about 3 s, once per version of the
+game (`rc_data::datafix_tables`). Without them, data of version 1451 or older is reported too old.
 
 Rules above 4899, all written: 4996 pot decorations (list of four item ids to four sides, missing
 or non-text entry a brick, an empty id keeps the list), 4996.1 decorated pot sherds (same; a pot

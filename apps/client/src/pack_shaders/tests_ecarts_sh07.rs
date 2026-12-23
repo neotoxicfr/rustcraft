@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use super::post_chain::{PackEffects, Refusal};
+use super::post_chain::{GameImages, Moments, PackEffects, Refusal};
 use super::tests::{SmallGame, installed, over, witness_pack, write};
 use super::uniforms::{self, FrameValues};
 use super::*;
@@ -19,15 +19,15 @@ use crate::reload::{PackFailure, Packs};
 use crate::render::upload::Uploader;
 use crate::resources::Dropped;
 
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 /// A folder of a pack: paths and texts.
-type Files<'a> = &'a [(&'a str, &'a str)];
+pub(super) type Files<'a> = &'a [(&'a str, &'a str)];
 
 fn sources(replaced: Replaced, unjudged: Option<Unjudged>) -> PackShaderSources {
     PackShaderSources { replaced, unjudged, left_out: BTreeSet::new() }
 }
 
-fn effects_of(assets: Assets) -> PackEffects {
+pub(super) fn effects_of(assets: Assets) -> PackEffects {
     let replaced = rc_pack_shaders::scan(&assets).expect("something replaced");
     PackEffects::new(Arc::new(sources(replaced, None)), Arc::new(assets)).expect("effects")
 }
@@ -70,6 +70,7 @@ fn blocks_are_laid_out_like_the_game_does() {
         menu_blur: 5,
         rgss: true,
         lights: [[0.25, 0.5, 0.75], [1.0, 2.0, 3.0]],
+        fog: None,
     };
     let bits = |words: Vec<f32>| words.into_iter().map(f32::to_bits).collect::<Vec<_>>();
     let expected =
@@ -158,7 +159,7 @@ struct Rig {
     blur: Blur,
 }
 
-const VALUES: FrameValues = FrameValues {
+pub(super) const VALUES: FrameValues = FrameValues {
     camera: [0.0; 3],
     glint_strength: 0.75,
     game_time: 0,
@@ -167,6 +168,7 @@ const VALUES: FrameValues = FrameValues {
     menu_blur: 5,
     rgss: false,
     lights: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+    fog: None,
 };
 
 impl Rig {
@@ -187,13 +189,13 @@ impl Rig {
         let frame = TestFrame::new(&self.device, size, FORMAT);
         frame.fill(&self.queue, image);
         let mut list: Vec<Effect> = ids.iter().filter_map(|id| Effect::with_packs(id, packs.as_deref())).collect();
-        if let Some(packs) = &mut packs {
-            packs.prepare(&self.device, &self.queue, (FORMAT, size), &mut list);
-        }
-        let mut enc = self.device.create_command_encoder(&Default::default());
         let values = FrameValues { size, ..VALUES };
-        let packs = packs.map(|packs| (packs, &values));
         let (device, queue, up, blur) = (&self.device, &self.queue, &mut self.up, &mut self.blur);
+        if let Some(packs) = &mut packs {
+            packs.prepare(device, queue, up, FORMAT, &values, &mut list, Moments::default());
+        }
+        let mut enc = device.create_command_encoder(&Default::default());
+        let packs = packs.map(|packs| (packs, &values, GameImages::default()));
         let (texture, view) = (&frame.texture, &frame.view);
         self.ours.run(device, queue, up, &mut enc, texture, view, &list, blur, VALUES.menu_blur, packs, None);
         self.up.submit(queue, enc.finish());
@@ -234,7 +236,7 @@ void main() {
 ";
 
 /// A fragment program with these declarations and this colour, `at`: coordinates from the bottom left corner.
-fn fragment(declarations: &str, colour: &str) -> String {
+pub(super) fn fragment(declarations: &str, colour: &str) -> String {
     format!(
         "#version 450
 layout(location = 0) in vec2 at;
@@ -246,7 +248,7 @@ void main() {{ colour = {colour}; }}
 }
 
 /// A pass of `mine:v` and `mine:<fragment>`. Inputs `A=mine:x`: image, `A~mine:x`: its depth, `A:mine:x`: file.
-fn pass(fragment: &str, inputs: &[&str], output: &str, uniforms: &str) -> String {
+pub(super) fn pass(fragment: &str, inputs: &[&str], output: &str, uniforms: &str) -> String {
     let input = |text: &&str| {
         let (name, source) = text.split_at(1);
         let id = &source[1..];
@@ -263,12 +265,12 @@ fn pass(fragment: &str, inputs: &[&str], output: &str, uniforms: &str) -> String
     )
 }
 
-fn effect(targets: &str, passes: &[String]) -> String {
+pub(super) fn effect(targets: &str, passes: &[String]) -> String {
     format!(r#"{{"targets":{{{targets}}},"passes":[{}]}}"#, passes.join(","))
 }
 
 /// A pack folder of this name with `mine:v` and `files`.
-fn pack(test: &str, files: Files<'_>) -> PathBuf {
+pub(super) fn pack(test: &str, files: Files<'_>) -> PathBuf {
     let pack = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-effects-{test}")));
     write(&pack, &[("assets/mine/shaders/v.vsh", VERTEX)]);
     write(&pack, files);
@@ -276,7 +278,7 @@ fn pack(test: &str, files: Files<'_>) -> PathBuf {
 }
 
 /// Texel (x, y) of a frame, from its top left corner: red, green, blue, alpha.
-fn texel(image: &[u8], size: (u32, u32), (x, y): (u32, u32)) -> [u8; 4] {
+pub(super) fn texel(image: &[u8], size: (u32, u32), (x, y): (u32, u32)) -> [u8; 4] {
     let at = ((y * size.0 + x) * 4) as usize;
     let [b, g, r, a] = image[at..at + 4].try_into().expect("a texel");
     [r, g, b, a]
@@ -437,6 +439,7 @@ fn what_follows_an_effect_that_fails() {
     let red = fragment("", "vec4(1.0, 0.0, 0.0, 1.0)");
     let reads = fragment("layout(std140) uniform Step { float amount; };", "vec4(amount)");
     let depth = fragment("uniform sampler2D ASampler;", "texture(ASampler, at)");
+    let level = fragment("uniform sampler2D ASampler;", "vec4(textureQueryLod(ASampler, at), 0.0, 1.0)");
     let main = "minecraft:main";
     let red_pass = || pass("mine:red", &[], main, "");
     let one = |pass: String| effect("", &[pass]);
@@ -451,7 +454,7 @@ fn what_follows_an_effect_that_fails() {
     let own = Some(Effect::Pack(0));
     let (invert, invert_file) = ("minecraft:invert", "assets/minecraft/post_effect/invert.json");
     let (mine, mine_file) = ("mine:own", "assets/mine/post_effect/own.json");
-    let cases: [(&str, Case<'_>); 18] = [
+    let cases: [(&str, Case<'_>); 19] = [
         ("drawn", (mine, mine_file, one(red_pass()), None, own)),
         ("hidden by the pack", (invert, "pack.mcmeta", hidden.into(), Some(Ignored), None)),
         ("unreadable", (invert, invert_file, "{".into(), Some(Ignored), None)),
@@ -510,16 +513,17 @@ fn what_follows_an_effect_that_fails() {
             ),
         ),
         ("image too wide never used", (mine, mine_file, effect(wide, &[red_pass()]), None, own)),
+        ("depth of the frame", (mine, mine_file, one(pass("mine:depth", &["A~minecraft:main"], main, "")), None, own)),
         (
-            "depth of the frame",
-            (mine, mine_file, one(pass("mine:depth", &["A~minecraft:main"], main, "")), Some(NotOurs), None),
+            "not translated",
+            (mine, mine_file, one(pass("mine:level", &["A=minecraft:main"], main, "")), Some(NotOurs), None),
         ),
         (
-            "depth of the frame in an effect we have",
+            "not translated, an effect we have",
             (
                 invert,
                 invert_file,
-                one(pass("mine:depth", &["A~minecraft:main"], main, "")),
+                one(pass("mine:level", &["A=minecraft:main"], main, "")),
                 Some(NotOurs),
                 Some(Effect::Invert),
             ),
@@ -534,6 +538,7 @@ fn what_follows_an_effect_that_fails() {
             ("assets/mine/shaders/reads.fsh", &reads),
             ("assets/mine/shaders/block.fsh", &block),
             ("assets/mine/shaders/depth.fsh", &depth),
+            ("assets/mine/shaders/level.fsh", &level),
             ("assets/mine/shaders/faulty.fsh", mistake),
             // Fails too, to see that the packs are given up once.
             (
@@ -577,7 +582,7 @@ fn the_effects_left_out_are_told() {
     let cases = [
         ("drawn", effect("", &[red_pass()]), false),
         ("no pass", effect("", &[]), false),
-        ("depth", effect("", &[pass("mine:depth", &of_the_frame, main, "")]), true),
+        ("depth", effect("", &[pass("mine:depth", &of_the_frame, main, "")]), false),
         (
             "depth in a pass that never runs",
             effect(r#""mine:a":{}"#, &[pass("mine:depth", &of_the_frame, "mine:a", ""), red_pass()]),
