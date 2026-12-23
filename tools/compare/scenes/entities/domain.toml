@@ -1,0 +1,7 @@
+# Every kind of entity a command creates.
+
+# A cow with one point of life less.
+[fault]
+scene = "every-kind"
+replace = "summon minecraft:cow 35.5 -59 19.5"
+by = "summon minecraft:cow 35.5 -59 19.5 {Health:9f}"

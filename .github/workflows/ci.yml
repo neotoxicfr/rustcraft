@@ -146,6 +146,7 @@ jobs:
       - run: python -I tools/release/test_release.py
       - run: python -I tools/release/test_launcher.py
       - run: python -I tools/test_callers.py
+      - run: python -I tools/compare/test_compare.py
 
   # The one check dev requires. A skipped matrix job reports under its unexpanded name
   # ("Clippy and tests (${{ matrix.os }})"), never under the names a branch protection can require:
