@@ -93,11 +93,11 @@ impl Json {
         }
     }
 
-    /// Boolean: in a command, a number is one too, true unless its low byte is 0.
+    /// Boolean: in a command, a number is one too, true unless it is 0 (`256` and `0.5` are true).
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Json::Bool(b) => Some(*b),
-            Json::Tag(_) => self.as_i32().map(|v| v as u8 != 0),
+            Json::Tag(_) => self.as_f64().map(|v| v != 0.0),
             _ => None,
         }
     }

@@ -38,7 +38,7 @@ pub fn get_bool(j: &Json, k: &str) -> Result<bool, Error> {
 
 /// Optional field: its default when it is not written. Written wrong, it is refused, like by the
 /// game (never replaced by the default).
-fn optional<T>(j: &Json, k: &str, default: T, read: impl Fn(&Json) -> Option<T>) -> Result<T, Error> {
+pub(crate) fn optional<T>(j: &Json, k: &str, default: T, read: impl Fn(&Json) -> Option<T>) -> Result<T, Error> {
     match j.get(k) {
         None | Some(Json::Null) => Ok(default),
         Some(v) => read(v).ok_or_else(|| bad(format!("value of {k}"))),
@@ -974,7 +974,7 @@ impl Provider {
             },
             "dual_noise" => {
                 let n = noise_p(j, b, true)?;
-                let seed = n_seed(j)?;
+                let seed = j.get("seed").and_then(Json::as_i64).ok_or_else(|| bad("seed"))?;
                 let slow = NormalNoise::from_json(j.get("slow_noise").ok_or_else(|| bad("slow_noise"))?)?
                     .create(&mut Rng::legacy(seed));
                 let v = j.get("variety").ok_or_else(|| bad("variety"))?;
@@ -1095,15 +1095,6 @@ fn dual_pick(states: &[State], variety: (i32, i32), p: [i32; 3], slow: impl Fn([
         *c = NoiseP::pick(states, slow([p[0] + ii * 54545, p[1], p[2] + ii * 34234]));
     }
     NoiseP::pick(&cand[..k], fast)
-}
-
-fn n_seed(j: &Json) -> Result<i64, Error> {
-    j.get("seed")
-        .and_then(|v| match v {
-            Json::Num(n) => n.parse::<i64>().ok(),
-            _ => None,
-        })
-        .ok_or_else(|| bad("seed"))
 }
 
 pub fn clamped_map_d(v: f64, a: f64, b: f64, c: f64, d: f64) -> f64 {
