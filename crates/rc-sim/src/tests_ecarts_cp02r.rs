@@ -9,6 +9,8 @@ use rc_proto_v777::entity::Meta;
 use crate::blocks::JavaRandom;
 use crate::blocks::entities::EntKind;
 use crate::blocks::probe::Probe;
+use crate::mobs::cubes::CubeGoal;
+use crate::mobs::goals::Goal;
 use crate::mobs::jrand::JRand;
 use crate::mobs::mob::Mob;
 use crate::mobs::mth;
@@ -309,23 +311,88 @@ fn what_an_ominous_item_spawner_drops_hops_aside() {
     finish(p, dir);
 }
 
-/// Gone to another world, a cube turns to a new direction of its own and a rabbit to the origin of
-/// that world, as if just made. Before: they kept the last way their goals had chosen.
-#[test]
-fn cubes_and_rabbits_turn_like_new_ones_in_another_world() {
-    let mut cube = Mob::new(Kind::Slime, 7, 1, [0.5, 64.0, 0.5], 0.0, JRand::new(42));
-    let next = crate::mobs::cubes::first_direction(&mut cube.rng.clone());
-    cube.cube.dir = 1000.0;
-    cube.made_again();
-    assert_eq!(cube.cube.dir, next);
+/// The direction the goals of a cube have chosen, and how long they keep it.
+fn chosen(m: &mut Mob) -> (&mut f32, &mut i32) {
+    m.goals.goals.iter_mut().find_map(|w| direction_goal(&mut w.goal)).expect("a cube without its direction goal")
+}
 
+fn direction_goal(g: &mut Goal) -> Option<(&mut f32, &mut i32)> {
+    if let Goal::Cube(CubeGoal::RandomDir { chosen, next }) = g { Some((chosen, next)) } else { None }
+}
+
+/// Gone to another world, a cube on the ground drops the direction it had chosen, however long it
+/// was to keep it, and what it was after, and draws another; it jumps at once, not angry. Before: its
+/// goals put the old direction back at its first tick there.
+#[test]
+fn a_cube_chooses_its_way_again_in_another_world() {
+    const OLD: f32 = 1000.5; // no goal draws it
+    let (mut p, dir) = open("cp02r-cube-again");
+    p.s.game_mode = 1; // nobody to attack
+    for kind in [Kind::Slime, Kind::MagmaCube, Kind::SulfurCube] {
+        cmd(&mut p, &format!("summon {} 4.5 -60 0.5 {{PersistenceRequired:1b}}", kind.info().name));
+        game_ticks(&mut p, 4);
+        let id = the(&p, kind).id;
+        for again in [false, true] {
+            let m = p.s.mobs.get_mut(id).expect("cube");
+            m.set_pos([4.5, -60.0, 0.5]);
+            (m.on_ground, m.vel) = (true, [0.0; 3]);
+            let (way, left) = chosen(m);
+            (*way, *left) = (OLD, 1000);
+            (m.cube.dir, m.cube.aggressive, m.cube.jump_delay) = (OLD, true, 1000);
+            if again {
+                m.target = Some(crate::mobs::mob::Ent::Player);
+                m.made_again();
+                assert_eq!((m.target, m.cube.aggressive, m.cube.jump_delay), (None, false, 0), "{kind:?}");
+                assert_ne!(m.cube.dir, OLD, "{kind:?}");
+            }
+            game_ticks(&mut p, 4);
+            let m = p.s.mobs.get_mut(id).expect("cube");
+            assert_eq!(m.cube.dir == OLD, !again, "{kind:?}: wants to go to {}", m.cube.dir);
+            assert_eq!(*chosen(m).0 == OLD, !again, "{kind:?}: its goals chose {}", *chosen(m).0);
+            assert_eq!(m.cube.jump_delay > 900, !again, "{kind:?}: jumps in {}", m.cube.jump_delay);
+        }
+        p.s.mobs.get_mut(id).expect("cube").removed = true;
+        game_ticks(&mut p, 1);
+    }
+    // Holding a block, a sulfur cube has no goal, there no more than here.
+    let mut full = p.s.new_mob(Kind::SulfurCube, [4.5, -60.0, 0.5], 0.0);
+    full.goals = Default::default();
+    full.equipment[crate::mobs::mounts::BODY] =
+        Some(crate::player::Stack { id: "minecraft:stone".into(), count: 1, components: None });
+    full.made_again();
+    assert!(full.goals.goals.is_empty());
+    finish(p, dir);
+}
+
+/// In the air a cube chooses its way only when it levitates, and one that rides stops jumping.
+/// Before: a levitating cube never turned, one that rides kept asking to jump.
+#[test]
+fn a_levitating_cube_turns_and_a_riding_one_keeps_still() {
+    let (mut p, dir) = open("cp02r-cube-goals");
+    let mut m = p.s.new_mob(Kind::Slime, [4.5, -20.0, 0.5], 0.0);
+    let (mut way, mut jumps) = (CubeGoal::RandomDir { chosen: 0.0, next: 0 }, CubeGoal::KeepJumping);
+    assert!(!p.s.cube_goal_can_use(&mut way, &mut m), "in the air");
+    m.x.effects.push(crate::effects::Inst::new("minecraft:levitation", 200, 0));
+    assert!(p.s.cube_goal_can_use(&mut way, &mut m), "levitating");
+    assert!(p.s.cube_goal_can_use(&mut jumps, &mut m), "on its own");
+    m.mount.vehicle = Some(12);
+    assert!(!p.s.cube_goal_can_use(&mut jumps, &mut m), "riding");
+    finish(p, dir);
+}
+
+/// Gone to another world, a rabbit turns to the origin of that world from its first tick, as if just
+/// made, even in the air. Before: it kept the last way its goals had chosen, then waited for the
+/// ground.
+#[test]
+fn a_rabbit_turns_like_a_new_one_in_another_world() {
     let (mut p, dir) = open("cp02r-made-again");
-    cmd(&mut p, "summon minecraft:rabbit 100.5 -60 20.5 {PersistenceRequired:1b}");
+    cmd(&mut p, "summon minecraft:rabbit 100.5 -20 20.5 {Rotation:[90.0f,0.0f],PersistenceRequired:1b}");
     let id = the(&p, Kind::Rabbit).id;
     let m = p.s.mobs.get_mut(id).expect("rabbit");
+    m.move_ctl.op = crate::mobs::mob::MoveOp::Wait;
     m.move_ctl.wanted = [120.5, -60.0, 20.5];
     m.made_again();
-    game_ticks(&mut p, 4);
+    game_ticks(&mut p, 4); // still falling
     let rabbit = the(&p, Kind::Rabbit);
     let wanted = (mth::atan2(-rabbit.pos()[2], -rabbit.pos()[0]).to_degrees()) as f32 - 90.0;
     assert!(turn_between(rabbit.yaw, wanted) < 0.5, "facing {}, the origin is at {wanted}", rabbit.yaw);

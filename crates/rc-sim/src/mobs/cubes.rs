@@ -536,8 +536,14 @@ impl Server {
         match g {
             CubeGoal::Float => m.in_water || m.lava_height > 0.0,
             CubeGoal::Attack { .. } => m.target.is_some_and(|t| self.cube_can_attack(t)),
-            CubeGoal::RandomDir { .. } => m.target.is_none() && (m.on_ground || m.in_water || m.lava_height > 0.0),
-            CubeGoal::KeepJumping => true,
+            CubeGoal::RandomDir { .. } => {
+                m.target.is_none()
+                    && (m.on_ground
+                        || m.in_water
+                        || m.lava_height > 0.0
+                        || super::recent::has_effect(m, "minecraft:levitation"))
+            }
+            CubeGoal::KeepJumping => m.mount.vehicle.is_none(),
             CubeGoal::Tempt { calm } => {
                 if *calm > 0 {
                     *calm -= 1;

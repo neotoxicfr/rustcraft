@@ -1236,14 +1236,24 @@ impl Mob {
     }
 
     /// It enters another world, where the game makes it again from its compound: its first tick
-    /// there is one more first tick (`mob_refit`), and a cube or a rabbit first turns again like a
-    /// new one.
+    /// there is one more first tick (`mob_refit`), and a cube or a rabbit moves again like a new
+    /// one. The goals of a cube go too: the direction they had chosen would come back at its first
+    /// tick on the ground.
     pub(crate) fn made_again(&mut self) {
         (self.body_fx.dims, self.scale) = (None, 1.0);
         if self.kind.is_cube() {
             self.cube.dir = super::cubes::first_direction(&mut self.rng);
+            (self.cube.jump_delay, self.cube.aggressive) = (0, false);
+            (self.move_ctl.op, self.target) = (MoveOp::Wait, None);
+            (self.goals, self.targets) = Default::default();
+            // A sulfur cube holding a block has none.
+            if !(self.kind == Kind::SulfurCube && self.has_body_item()) {
+                super::cubes::register_goals(self);
+            }
         } else if self.kind == Kind::Rabbit {
-            (self.move_ctl.op, self.move_ctl.wanted, self.move_ctl.speed_mod) = (MoveOp::Wait, [0.0; 3], 0.0);
+            // Already asked to go, at no speed, like the one `surface::on_new` makes.
+            (self.move_ctl.op, self.move_ctl.wanted, self.move_ctl.speed_mod) = (MoveOp::MoveTo, [0.0; 3], 0.0);
+            (self.nav.speed_mod, self.surf.next_jump_speed) = (0.0, 0.0);
         }
     }
 
