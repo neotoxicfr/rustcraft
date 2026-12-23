@@ -402,7 +402,7 @@ pub(crate) fn load(
         [
             "entity/beacon/beacon_beam",
             "entity/end_portal/end_gateway_beam",
-            "entity/end_portal/end_sky",
+            "environment/end_sky",
             "entity/end_portal/end_portal",
         ]
         .map(tex),
