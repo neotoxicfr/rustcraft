@@ -871,7 +871,7 @@ scale `0.01 × GUI scale`, X and Z inverted. First the three axes in black thick
 `0xFF00FF00`, Z light blue `0xFF7F7FFF`, thickness 2.
 Hand projection, without fog, sway or shake, whether the hand is shown or not. Both sets of lines test and write the depth,
 in that of the hand: a nearer hand hides them, and the effects of a pack read them one block away. The bias of the second
-is 1 (constant) and 1 (slope).
+is 1 (constant) and 1 (slope). Drawn with the world only: neither out of a world nor over the panorama of a loading screen.
 
 ### 8.4 Visualisations of the F3+F6 screen
 

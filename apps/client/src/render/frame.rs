@@ -195,7 +195,7 @@ impl Renderer {
         // Screen effects of the frame, outlines of the glowing entities and menu blur: what the packs have to say about
         // them, and the depths their programs read.
         let mut effects = std::mem::take(&mut self.post_effects);
-        let glow = self.entities.as_ref().is_some_and(|e| e.has_glow());
+        let glow = self.shows_glow();
         let blur_radius = self.gui.blur_radius();
         let moments = Moments { outline: glow, menu: blur_radius.is_some(), transparency: oit_on };
         let depths_read = match self.pack_effects.as_mut().filter(|_| self.can_capture) {
@@ -446,9 +446,10 @@ impl Renderer {
         }
         if oit_on {
             self.draw_oit(&mut enc, &view);
-            // After the composition: see-through labels, then "always in front" traces. None of
-            // them tests or writes the depth, so a pass that also holds the hand clears it (the hand
-            // is in front of everything) instead of loading it.
+            // After the composition: see-through labels, then "always in front" traces. None of them
+            // tests the depth, and they only write it for an effect that reads it: the hand then has a pass
+            // of its own. One that also holds the hand clears it (the hand is in front of everything)
+            // instead of loading it.
             let holds_hand = hand_pass == HandPass::InAfterTransparencyPass;
             let (label, role) = match (holds_hand, last_pass) {
                 (true, true) => ("after transparency, hand and interface", Role::Last),
@@ -710,9 +711,15 @@ impl Renderer {
         self.encode_interface(pass);
     }
 
+    /// Glowing entities in the world shown. The panorama covers the world, and out of a world the entities of the last
+    /// one are still there.
+    fn shows_glow(&self) -> bool {
+        !self.show_panorama && self.entities.as_ref().is_some_and(|e| e.has_glow())
+    }
+
     /// Outlines of the glowing entities laid over the frame, by our program or by the one of the packs.
     fn encode_outline(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if !self.entities.as_ref().is_some_and(|e| e.has_glow()) {
+        if !self.shows_glow() {
             return;
         }
         let of_a_pack = self.pack_effects.as_ref().zip(self.entity_outline.shown()).is_some_and(|(packs, image)| {
@@ -748,8 +755,12 @@ impl Renderer {
     }
 
     /// The part of [`Self::encode_hand_and_interface`] the world image holds: hand, screen effects,
-    /// totem animation, 3D crosshair.
+    /// totem animation, 3D crosshair. Nothing under the panorama, which is already drawn and covers them all: out of a
+    /// world, those of the last one are still there.
     fn encode_hand_and_screen_effects(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.show_panorama {
+            return;
+        }
         if self.view.hand
             && let Some(e) = &self.entities
         {
@@ -782,7 +793,8 @@ impl Renderer {
     /// The interface of [`Self::encode_hand_and_interface`]: camera overlays, then the screens and
     /// the HUD with their models.
     fn encode_interface(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let overlays = self.overlays.as_ref();
+        // Like the hand, not over the panorama.
+        let overlays = self.overlays.as_ref().filter(|_| !self.show_panorama);
         let (entities, gui_bind) = (self.entities.as_ref(), &self.gui_bind);
         self.gui.draw_blur_part_models(
             pass,

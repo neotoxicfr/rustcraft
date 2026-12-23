@@ -880,3 +880,58 @@ fn the_3d_crosshair_has_neither_fog_nor_sway() {
     let drawn = &source[source.find("debug_lines.has(crate::debug_render::Layer::Crosshair)").expect("drawn")..];
     ordered(drawn, &["set_bind_group(0, &self.totem_bind,", "Layer::Crosshair);"]);
 }
+
+/// Once the world is left nothing fills the debug lines any more: they are cleared with it, and no list is drawn again. The
+/// 3D crosshair stayed in the middle of the title screen, of the list of servers and of the loading screens.
+#[test]
+fn the_3d_crosshair_leaves_with_the_world() {
+    let Some(rig) = Rig::new() else { return };
+    let (layout, camera) = view_camera(&rig);
+    let mut lines = DebugLines::new(&rig.device, &layout, FORMAT);
+    let frame_of = |lines: &mut DebugLines| {
+        lines.upload_geometry(&rig.device, &rig.queue, &mut Uploader::new(&rig.device, false), SIZE);
+        let frame = TestFrame::new(&rig.device, SIZE, FORMAT);
+        frame.fill(&rig.queue, &GREY.repeat((SIZE.0 * SIZE.1) as usize));
+        let mut enc = rig.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = frame_pass(&mut enc, &frame.view, Some(&rig.depth(&[])));
+            pass.set_bind_group(0, &camera, &[]);
+            for layer in [Layer::Depth, Layer::Front, Layer::Crosshair] {
+                lines.draw(&mut pass, layer);
+            }
+        }
+        rig.queue.submit([enc.finish()]);
+        frame.read(&rig.device, &rig.queue)
+    };
+    let grey = GREY.repeat((SIZE.0 * SIZE.1) as usize);
+    lines.add_crosshair(180.0, 0.0, 20);
+    lines.line(Layer::Front, [-1.0, 0.5, -4.0], [1.0, 0.5, -4.0], 0xffff_0000, 2.0);
+    // A menu fills nothing: the lists are drawn again as they are.
+    for _ in 0..2 {
+        assert!(lines.shows_crosshair() && frame_of(&mut lines) != grey);
+    }
+    lines.clear();
+    assert!(!lines.shows_crosshair() && frame_of(&mut lines) == grey);
+
+    // What the renderer does when the world is left.
+    let source = include_str!("../render/column_upload.rs").replace("\r\n", "\n");
+    let left = &source[source.find("    pub fn clear(&mut self) {").expect("the world is left")..];
+    ordered(&left[..left.find("\n    }\n").expect("end")], &["self.debug_lines.clear();"]);
+}
+
+/// The panorama covers the world, a server's new configuration included, during which the world is still there: neither
+/// the hand, the fire, the 3D crosshair, the pumpkin nor the outlines are drawn over it. Read in the source.
+#[test]
+fn nothing_of_the_world_is_drawn_over_the_panorama() {
+    let source = include_str!("../render/frame.rs").replace("\r\n", "\n");
+    let body = |of: &str| {
+        let start = source.find(of).unwrap_or_else(|| panic!("no longer there: {of}"));
+        &source[start..start + source[start..].find("\n    }\n").expect("end")]
+    };
+    let hand = body("    fn encode_hand_and_screen_effects(");
+    ordered(hand, &["if self.show_panorama {\n            return;", "draw_hand(", "draw_screen(", "Layer::Crosshair"]);
+    ordered(body("    fn encode_outline("), &["if !self.shows_glow() {\n            return;", "composite("]);
+    ordered(body("    fn shows_glow("), &["!self.show_panorama && ", ".has_glow()"]);
+    ordered(body("    fn encode_interface("), &["filter(|_| !self.show_panorama)", "draw_gui("]);
+    assert_eq!(source.matches(".has_glow()").count(), 1, "asked elsewhere too");
+}
