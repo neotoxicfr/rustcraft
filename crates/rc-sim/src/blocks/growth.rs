@@ -106,7 +106,8 @@ fn feature_type(feature: &Value) -> &str {
 
 /// The placed features that `feature` places or chooses among (empty for any feature but the
 /// selectors, the sequence and the overlay), in the order of its file; the default of a random
-/// selector comes last. A list given as a `#tag` comes as that one name.
+/// selector comes last. A list given as a `#tag`, or as
+/// one feature without brackets, comes as that one entry.
 fn nested_placed_features(feature: &Value) -> Vec<&Value> {
     let entries = || feature["features"].as_array().into_iter().flatten();
     match feature_type(feature) {
@@ -114,7 +115,7 @@ fn nested_placed_features(feature: &Value) -> Vec<&Value> {
         "random_boolean_selector" => vec![&feature["feature_true"], &feature["feature_false"]],
         "weighted_random_selector" => entries().map(|e| &e["data"]).collect(),
         "simple_random_selector" | "sequence" | "overlay" => match &feature["features"] {
-            one @ Value::String(_) => vec![one],
+            one @ (Value::String(_) | Value::Object(_)) => vec![one],
             _ => entries().collect(),
         },
         _ => Vec::new(),

@@ -98,6 +98,19 @@ fn flowers_are_found_through_the_tags_of_placed_features() {
     assert_eq!(flowers, ["minecraft:flower_meadow", "minecraft:flower_plain"]);
 }
 
+/// A selector's list of one placed feature, written in place without brackets, is read. Fails on the
+/// code before: ignored.
+#[test]
+fn a_selector_of_one_feature_without_brackets_is_followed() {
+    let mut w = world("m23-flower-inline");
+    let pack = &mut w.p.s.life.pack;
+    pack.insert_test_file("worldgen/biome/plains", r#"{"features":[["minecraft:m23_one"]]}"#);
+    let one = r#"{"feature":{"type":"minecraft:simple_random_selector",
+        "features":{"feature":"minecraft:flower_plain","placement":[]}},"placement":[]}"#;
+    pack.insert_test_file("worldgen/placed_feature/m23_one", one);
+    assert_eq!(w.p.s.biome_bone_meal_features([5, -61, 5]), ["minecraft:flower_plain"]);
+}
+
 /// Selectors nested through tags are followed as deep as those written in place. Fails on the code
 /// before: a tag counted as a level, the search stopped twice as early.
 #[test]
