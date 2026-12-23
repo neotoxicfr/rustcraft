@@ -352,14 +352,14 @@ fn a_family_is_whole_or_not_there() {
 }
 
 /// Shaders of `pack`, that the game accepts.
-fn accepted_pack(install: &Install, pack: &Path) -> Arc<PackShaderSources> {
+pub(crate) fn accepted_pack(install: &Install, pack: &Path) -> Arc<PackShaderSources> {
     let judge = |replaced: &_| verdict_of_the_game(install, replaced);
     let (shaders, ()) = judged_beside(&over(install, pack), judge, || Some(())).expect("accepted");
     shaders.expect("shaders of the pack")
 }
 
 /// A pack of these files of `shaders/core/`.
-fn pack(test: &str, files: &[(&str, &str)]) -> PathBuf {
+pub(super) fn pack(test: &str, files: &[(&str, &str)]) -> PathBuf {
     let pack = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-shaders-families-{test}")));
     for (name, text) in files {
         write(&pack, &[(format!("assets/minecraft/shaders/core/{name}").as_str(), *text)]);

@@ -22,9 +22,11 @@ use super::{
 use crate::entity_render::{items_3d_lights, world_lights};
 use crate::gpu_time::Role;
 use crate::pack_shaders::PackShaderSources;
+use crate::pack_shaders::atlas;
 use crate::pack_shaders::draws::Layer;
+use crate::pack_shaders::images::Maker;
 use crate::pack_shaders::pipelines::{self, Family, PackShaders};
-use crate::pack_shaders::uniforms::FrameValues;
+use crate::pack_shaders::uniforms::{Block, FrameValues};
 use crate::perf_log::ListStage;
 use crate::present_watch::Stage;
 use crate::sky::SkyOrder;
@@ -144,7 +146,9 @@ impl Renderer {
         let values = self.pack_shaders.is_some().then(|| self.frame_values(eye));
         if let (Some(packs), Some(values)) = (&mut self.pack_shaders, &values) {
             packs.begin(values, oit_on);
-            // The families drawn this way are recorded here.
+            packs.draws.set(Block::Projection(proj));
+            packs.record_sky(sky_view, env);
+            packs.record_light();
             packs.draws.upload(&self.queue, &mut self.up);
         }
         // Appearance fade: visibilities of the recent columns (0 → 1 over `fade_secs`), or
@@ -190,6 +194,9 @@ impl Renderer {
         if let Some(t) = &mut self.timer {
             t.begin(&mut enc);
         }
+        if let Some(packs) = &mut self.pack_shaders {
+            packs.encode_light(&mut enc, &self.lightmap, self.lightmap_colors.as_ref());
+        }
         // Last pass of the frame: that of the interface after the blur if there is one.
         let blur_radius = self.gui.blur_radius();
         let last_pass = blur_radius.is_none();
@@ -205,7 +212,7 @@ impl Renderer {
         let mut world_icon = self.world_icon_request.take();
         let world_icon_copied = world_icon.is_some();
         // The shaders of the packs read the depth they draw at: the whole range for the world, then for the hand.
-        let hand_pass = if world_icon_copied || self.pack_shaders.is_some() {
+        let hand_pass = if world_icon_copied || self.pack_shaders.as_ref().is_some_and(PackShaders::draw_on_the_frame) {
             HandPass::Own
         } else {
             HandPass::of_frame(PassMerges::from_switches(), oit_on, glow, post)
@@ -579,11 +586,45 @@ impl Renderer {
 
     /// Puts the shaders of the packs on the card, if they replace something that is drawn their way. Gives the programs
     /// of the packs that it does not draw with.
-    pub fn load_pack_shaders(&mut self, shaders: Option<&PackShaderSources>) -> BTreeSet<String> {
-        let made = shaders.map(|s| PackShaders::new(&self.device, s, self.config.format, pipelines::DRAWN));
-        let (packs, left_out) = made.unwrap_or_default();
-        self.pack_shaders = packs;
+    pub fn load_pack_shaders(
+        &mut self,
+        shaders: Option<&PackShaderSources>,
+        assets: &rc_assets::Assets,
+        options: &crate::options::Options,
+    ) -> BTreeSet<String> {
+        self.pack_shaders = None;
+        let Some(shaders) = shaders else { return BTreeSet::new() };
+        let (packs, mut left_out) = PackShaders::new(&self.device, shaders, self.config.format, pipelines::DRAWN);
+        if let Some(mut packs) = packs {
+            let settings = atlas::settings(options, self.device.limits().max_texture_dimension_2d);
+            let maker = Maker { device: &self.device, queue: &self.queue, assets, settings };
+            left_out.extend(packs.load_images(&maker, shaders));
+            self.pack_shaders = Some(packs);
+        }
         left_out
+    }
+
+    /// One more tick of the animated images that the shaders of the packs read.
+    pub fn tick_pack_images(&mut self) {
+        if let Some(packs) = &mut self.pack_shaders {
+            packs.tick_images(&self.device, &self.queue);
+        }
+    }
+
+    /// Light levels of a tick, 16 × 16 RGBA8 (row = sky level), and what they were computed from.
+    pub fn set_lightmap(&mut self, input: rc_env::LightmapInput, rgba: &[u8]) {
+        if self.pack_shaders.as_mut().is_some_and(|packs| packs.takes_light(input)) {
+            return;
+        }
+        self.queue.write_texture(
+            self.lightmap.as_image_copy(),
+            rgba,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: Some(16) },
+            self.lightmap.size(),
+        );
+        if let Some(colors) = &self.lightmap_colors {
+            self.queue.write_buffer(colors, 0, rgba);
+        }
     }
 
     fn improves_transparency(&self) -> bool {

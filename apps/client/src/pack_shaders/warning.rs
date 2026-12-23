@@ -30,7 +30,7 @@ pub(crate) enum Case {
 }
 
 /// Programs (names in `shaders/core/`) and [`EFFECTS`] that are drawn the way of the packs.
-const DRAWN: &[&str] = &[EFFECTS];
+const DRAWN: &[&str] = &[EFFECTS, "lightmap", "position_tex", "sky", "stars"];
 /// Stands for the screen effects in [`DRAWN`].
 const EFFECTS: &str = "post_effect";
 /// Effects with a moment of their own, always drawn our way: outlines of the glowing entities, blur behind the menus.
@@ -86,7 +86,6 @@ fn case_of(name: &str, drawn: &[&str]) -> Option<Case> {
 /// What to say of `pack`, one of those of `shaders`; `None`: nothing.
 fn case(shaders: &PackShaderSources, pack: &PackShaders, drawn: &[&str]) -> Option<Case> {
     let PackShaderSources { replaced, unjudged, left_out } = shaders;
-    let programs = pack.programs.iter().filter_map(|p| p.id.strip_prefix("minecraft:core/"));
     // One that cannot be read does not exist for the game: it only matters in place of the game's.
     let exists = |id: &String| replaced.sources.chains.contains_key(id) || EFFECTS_OF_THE_GAME.contains(&id.as_str());
     let drawn = if unjudged.is_none() { drawn } else { &[] };
@@ -94,7 +93,11 @@ fn case(shaders: &PackShaderSources, pack: &PackShaders, drawn: &[&str]) -> Opti
         let ours = ALWAYS_OURS.contains(&id.as_str()) || left_out.contains(id);
         case_of(EFFECTS, if ours { &[] } else { drawn })
     });
-    let worst = programs.filter_map(|name| case_of(name, drawn)).chain(effects).max()?;
+    let programs = pack.programs.iter().filter_map(|p| {
+        let name = p.id.strip_prefix("minecraft:core/")?;
+        case_of(name, if left_out.contains(&p.id) { &[] } else { drawn })
+    });
+    let worst = programs.chain(effects).max()?;
     Some(if *unjudged == Some(Unjudged::NoCompiler) { Case::NoCompiler } else { worst })
 }
 

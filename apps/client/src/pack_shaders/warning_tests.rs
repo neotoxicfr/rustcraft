@@ -53,7 +53,7 @@ fn each_family_has_its_case() {
     assert_eq!(of(&[terrain, text], &[], None, &["terrain"]), Some(Case::PartlyIgnored));
     for (programs, chains) in [
         (&[terrain][..], &[][..]),
-        (&free[..2], &[]),
+        (&free[2..3], &[]),
         (&[text], &["mine:good"]),
         (&[], &["minecraft:blur"]),
         (&[], &["mine:good", "minecraft:entity_outline"]),
@@ -66,6 +66,11 @@ fn each_family_has_its_case() {
     }
     // The effects are drawn, those of the pack and those it hides from the game.
     assert_eq!(of(&["minecraft:post/invert"], &["mine:good", "minecraft:invert"], None, DRAWN), None);
+    // One of those drawn, that the card refuses.
+    let mut refused = shaders(vec![pack("p", &free[..2], &[])], None);
+    assert_eq!(case(&refused, &refused.replaced.by_pack[0], DRAWN), None);
+    refused.left_out.insert(free[1].to_owned());
+    assert_eq!(case(&refused, &refused.replaced.by_pack[0], DRAWN), Some(Case::PartlyIgnored));
     // The game does not show these either: left from another version, own to the pack, or unreadable.
     let unused =
         ["minecraft:core/rendertype_solid", "minecraft:core/position", "minecraft:post/mine", "mine:core/terrain"];

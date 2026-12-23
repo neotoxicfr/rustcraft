@@ -71,7 +71,8 @@ impl FrameValues {
         })
     }
 
-    fn globals(&self) -> Vec<u8> {
+    /// Block `Globals`.
+    pub(super) fn globals(&self) -> Vec<u8> {
         let floor = self.camera.map(f64::floor);
         let day = ((self.game_time % 24000) as f32 + self.partial_tick) / 24000.0;
         block(&[

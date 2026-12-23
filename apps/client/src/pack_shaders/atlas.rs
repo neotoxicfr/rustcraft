@@ -224,6 +224,11 @@ impl SpriteAtlas {
         Ok(SpriteAtlas { places, texture, levels, blocks, stride: stride as u32, animated })
     }
 
+    /// Something changes with [`SpriteAtlas::tick`].
+    pub fn is_animated(&self) -> bool {
+        !self.animated.is_empty()
+    }
+
     /// One more tick for the animated images, those that change drawn again. The game does it once for a frame during
     /// which the level runs, however many ticks went by.
     pub fn tick(&mut self, device: &wgpu::Device, programs: &SpritePrograms, encoder: &mut wgpu::CommandEncoder) {

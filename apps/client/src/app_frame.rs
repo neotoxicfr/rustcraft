@@ -683,8 +683,8 @@ impl App {
         }
         let pt = partial;
         self.env.darkness = self.video.darkness.light(pt, self.options.f("darknessEffectScale") as f32);
-        if let Some(lm) = self.env.lightmap(pt) {
-            r.set_lightmap(lm);
+        if let Some((input, lm)) = self.env.lightmap(pt) {
+            r.set_lightmap(input, lm);
             // F3+4 (`debug_charts.rs`): copy into the buffer of the previous tick.
             let log = self.debug.logs.lightmap.get_or_insert_default();
             log.clear();
@@ -1209,6 +1209,7 @@ impl App {
             if let Some(items) = r.gui.items.as_mut() {
                 items.tick_textures(&r.queue);
             }
+            r.tick_pack_images();
             r.animate(self.clocks.iter().zip(&self.models.animations).map(|(c, a)| {
                 let (cur, next, milli) = c.frame(a);
                 (a.texture, cur, next, milli)

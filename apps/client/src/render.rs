@@ -1205,19 +1205,6 @@ impl Renderer {
 
     /// Average GPU time of a frame since the last call (ms), if measured.
     /// Average CPU duration per frame since the last call (ms).
-    /// Replaces the lightmap (16 × 16 RGBA8, row = sky level).
-    pub fn set_lightmap(&self, rgba: &[u8]) {
-        self.queue.write_texture(
-            self.lightmap.as_image_copy(),
-            rgba,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: Some(16) },
-            wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
-        );
-        if let Some(colors) = &self.lightmap_colors {
-            self.queue.write_buffer(colors, 0, rgba);
-        }
-    }
-
     /// Command queue (for sending the glyphs from the app).
     pub fn queue_handle(&self) -> wgpu::Queue {
         self.queue.clone()

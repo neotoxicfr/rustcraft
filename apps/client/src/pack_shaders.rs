@@ -2,17 +2,15 @@
 //! like in the game, one refused shader fails the whole load. Nothing runs for packs without any. The screen effects
 //! are drawn by `post_chain.rs`; the rest of the frame by families of drawings (`pipelines.rs`).
 
-pub(crate) mod post_chain;
-
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
 pub(crate) mod atlas;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "some ways of recording belong to families that are not drawn yet"))]
 pub(crate) mod draws;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+pub(crate) mod images;
 pub(crate) mod pipelines;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+pub(crate) mod post_chain;
+pub(crate) mod sky;
+#[cfg_attr(not(test), expect(dead_code, reason = "some blocks belong to families that are not drawn yet"))]
 pub(crate) mod uniforms;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
 pub(crate) mod vertices;
 
 use std::collections::BTreeSet;
@@ -49,7 +47,7 @@ impl std::fmt::Display for PackShaderSources {
         let Replaced { programs, chains, by_pack, .. } = &self.replaced;
         let packs: Vec<_> = by_pack.iter().map(|p| p.path.file_name().unwrap_or_default().to_string_lossy()).collect();
         write!(f, "shaders of packs: {} programs and {} screen effects", programs.len(), chains.len())?;
-        write!(f, " replaced by {}, only the effects are drawn yet", packs.join(", "))?;
+        write!(f, " replaced by {}, not all of them drawn yet", packs.join(", "))?;
         f.write_str(if self.unjudged.is_none() { "" } else { " (not judged)" })
     }
 }
@@ -133,6 +131,8 @@ pub(crate) mod tests;
 #[cfg(test)]
 mod tests_ecarts_sh07;
 #[cfg(test)]
-mod tests_ecarts_sh09;
+pub(crate) mod tests_ecarts_sh09;
 #[cfg(test)]
-mod tests_ecarts_sh13;
+pub(crate) mod tests_ecarts_sh12;
+#[cfg(test)]
+pub(crate) mod tests_ecarts_sh13;

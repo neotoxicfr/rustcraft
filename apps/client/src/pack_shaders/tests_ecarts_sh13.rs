@@ -15,7 +15,7 @@ use super::tests::write;
 use crate::options::Options;
 
 /// The card of this machine through each system it has (software ones do not count).
-pub(super) fn cards() -> Vec<(wgpu::Backend, wgpu::Device, wgpu::Queue)> {
+pub(crate) fn cards() -> Vec<(wgpu::Backend, wgpu::Device, wgpu::Queue)> {
     cards_within(wgpu::Limits::default())
 }
 

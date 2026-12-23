@@ -11,8 +11,11 @@ use rc_data::shader_table::{BlendEquation, BlendFactor, BlendOp, Compare, Compon
 use rc_pack_shaders::{Content, Orientation, Replaced, Slot, SlotKind, Sources, Stage, Translated};
 
 use super::PackShaderSources;
-use super::draws::Draws;
+use super::atlas::SpritePrograms;
+use super::draws::{Draws, Layer, Texture, Vertices};
+use super::images::{Images, Maker};
 use super::post_chain::{Compiler, guarded};
+use super::sky::LightImage;
 use super::uniforms::FrameValues;
 use super::vertices::{Layout, Order};
 
@@ -59,7 +62,7 @@ impl Family {
 }
 
 /// Families that the frame draws from [`PackShaders`]. Whoever adds one adds its programs to those of `warning.rs`.
-pub(crate) const DRAWN: &[Family] = &[];
+pub(crate) const DRAWN: &[Family] = &[Family::Sky, Family::Light];
 
 /// Family of a pipeline of the game; `None`: whole-screen passes, which belong to no family.
 pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
@@ -127,6 +130,10 @@ pub(crate) struct PackShaders {
     /// All those made. What a frame draws: [`PackShaders::family`].
     pub families: BTreeMap<Family, FamilyPipelines>,
     pub draws: Draws,
+    /// What they read: see [`PackShaders::load_images`].
+    pub images: Images,
+    /// With the family of the light only.
+    pub(super) light: Option<LightImage>,
     /// Those that improved transparency draws in stages. The frame does not do it their way: they are wholly ours while
     /// the option is on.
     staged: BTreeSet<Family>,
@@ -134,6 +141,7 @@ pub(crate) struct PackShaders {
     pub of_staged: BTreeSet<String>,
     /// Of the frame.
     improved_transparency: bool,
+    values: FrameValues,
 }
 
 /// Pipelines of a family, by the last part of their name.
@@ -196,15 +204,59 @@ impl PackShaders {
         let blocks = families.values().flat_map(BTreeMap::values).flat_map(|pipeline| pipeline.blocks());
         let draws = Draws::new(device, blocks);
         let of_staged = of_packs(&shaders.replaced, of_staged);
-        let packs = PackShaders { families, draws, staged, of_staged, improved_transparency: false };
+        let (images, values) = (Images::default(), FrameValues::default());
+        let packs = PackShaders {
+            families,
+            draws,
+            images,
+            light: None,
+            staged,
+            of_staged,
+            improved_transparency: false,
+            values,
+        };
         let packs = (!packs.families.is_empty()).then_some(packs);
         (packs, of_packs(&shaders.replaced, fallen))
+    }
+
+    /// Makes the images that the families read. A family that cannot have its own is left to our drawing: gives the
+    /// programs of the packs for it.
+    pub fn load_images(&mut self, maker: &Maker<'_>, shaders: &PackShaderSources) -> BTreeSet<String> {
+        let Some(table) = table() else { return BTreeSet::new() };
+        // The two programs come from the packs or, if this card cannot draw with theirs, from the game.
+        let programs_of_atlases = |globals: &wgpu::Buffer| {
+            let compiler = Compiler::open().ok_or("no compiler")?;
+            let programs = |sources| SpritePrograms::new(maker.device, &compiler.judge, &table, sources, globals);
+            programs(&shaders.replaced.sources).or_else(|why| {
+                eprintln!("shaders of packs: atlases drawn with the game's own: {why}");
+                programs(compiler.game())
+            })
+        };
+        let mut lost = BTreeSet::new();
+        for family in self.families.keys().copied().collect::<Vec<_>>() {
+            if let Err(why) = self.images.add(family, maker, &programs_of_atlases) {
+                eprintln!("shaders of packs: {family:?} drawn our way: {why}");
+                self.families.remove(&family);
+                lost.insert(family);
+            }
+        }
+        if self.families.contains_key(&Family::Light) {
+            self.light = Some(LightImage::new(maker.device, maker.queue));
+        }
+        let of_the_lost = table.pipelines.iter().filter(|p| self::family(p).is_some_and(|f| lost.contains(&f)));
+        of_packs(&shaders.replaced, of_the_lost.flat_map(programs))
     }
 
     /// Starts a frame: nothing is recorded yet.
     pub fn begin(&mut self, values: &FrameValues, improved_transparency: bool) {
         self.improved_transparency = improved_transparency;
+        self.values = *values;
         self.draws.begin(values);
+    }
+
+    /// One more tick of the animated images. Their programs read the values of the last frame, like in the game.
+    pub fn tick_images(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.images.tick(device, queue, &self.values);
     }
 
     /// Something of the world is drawn with them, whose programs do with the fog what they want.
@@ -212,10 +264,38 @@ impl PackShaders {
         self.families.keys().any(|family| family.is_in_the_world() && self.family(*family).is_some())
     }
 
+    /// Something is drawn with them on the image of the frame, whose depths they read; the light has its own image.
+    pub fn draw_on_the_frame(&self) -> bool {
+        self.families.keys().any(|family| *family != Family::Light && self.family(*family).is_some())
+    }
+
+    /// What it takes to record what a frame draws of `family`; `None`: see [`PackShaders::family`].
+    pub(super) fn pencils(&mut self, family: Family) -> Option<Pencils<'_>> {
+        let ours = self.improved_transparency && self.staged.contains(&family);
+        let pipelines = self.families.get(&family).filter(|_| !ours)?;
+        Some(Pencils { pipelines, draws: &mut self.draws, images: &self.images })
+    }
+
     /// `None`: drawn our way in this frame, and not to be recorded.
     pub fn family(&self, family: Family) -> Option<&FamilyPipelines> {
         let ours = self.improved_transparency && self.staged.contains(&family);
         self.families.get(&family).filter(|_| !ours)
+    }
+}
+
+/// What records the draws of a family.
+pub(super) struct Pencils<'a> {
+    pub pipelines: &'a FamilyPipelines,
+    pub draws: &'a mut Draws,
+    pub images: &'a Images,
+}
+
+impl Pencils<'_> {
+    /// Adds a draw; nothing for a pipeline that this card does without.
+    pub fn draw(&mut self, at: (Family, Layer), pipeline: &str, textures: &[Texture<'_>], vertices: Vertices<'_>) {
+        if let Some(pipeline) = self.pipelines.get(pipeline) {
+            self.draws.push(at, pipeline, textures, None, vertices);
+        }
     }
 }
 
