@@ -1,0 +1,156 @@
+"""Compares two records of a scene, every block and every entity at every tick (development tool,
+`tools/compare/README.md`; the lines of a record: `reference.py`).
+
+    python -I tools/compare/diff_state.py REFERENCE OURS
+
+Numbers are compared to the last bit; only 0 and -0 are the same. The number of an entity is not
+compared: the first pig met on one side is compared with the first pig met on the other, and so on.
+`-` stands for what a side does not hold, and is not compared: `not_held` lists what ours lacks.
+A line which is not understood stops the comparison: what cannot be read is never taken as equal.
+"""
+
+import collections
+import struct
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# After `TICK e KIND id N`: the word of each field and the names of its values.
+FIELDS = {"pos": ("x", "y", "z"), "mot": ("x", "y", "z"), "rot": ("yaw", "pitch"), "ground": ("",), "hp": ("",), "rng": ("",)}
+VALUES = [(name, axis) for name, axes in FIELDS.items() for axis in axes]
+FLOATS = [i for i, (name, _) in enumerate(VALUES) if name not in ("ground", "rng")]
+PLUS_ZERO = {"8000000000000000": "0" * 16, "80000000": "0" * 8}
+
+
+@dataclass
+class Difference:
+    """A field which differs: where it does first, and how many times (blocks, or ticks of an entity)."""
+
+    tick: int
+    where: str
+    reference: str
+    ours: str
+    count: int = 0
+
+
+@dataclass
+class Record:
+    # States of each block recorded, as (tick, state), one per change.
+    blocks: dict = field(default_factory=dict)
+    # Values of each entity, by (kind, rank among those of its kind), then by (tick, record of the tick).
+    entities: dict = field(default_factory=dict)
+    # What happens after the first record: blocks changed, entities which come or are not as the tick before.
+    events: int = 0
+
+
+@dataclass
+class Comparison:
+    differences: dict[str, Difference]
+    not_held: list[str]
+    events: int
+
+
+def read(text: str) -> Record:
+    record = Record()
+    ranks = collections.Counter()
+    # `region` records at once: a tick can hold two records, each its blocks, then its entities.
+    first, when, there, before = None, (-1, 0), {}, {}
+    for number, line in enumerate(text.splitlines(), 1):
+        try:
+            tick, letter, *words = line.split(" ")
+            tick = int(tick)
+            if tick < when[0]:
+                raise ValueError("goes back in time")
+            if tick > when[0] or letter == "b" and there:
+                # An entity away for a tick is another one when it is back.
+                before = there if tick <= when[0] + 1 else {}
+                when, there = (tick, when[1] + 1 if tick == when[0] else 0), {}
+                first = first or when
+            if letter == "b":
+                x, y, z, state = words
+                history = record.blocks.setdefault((int(x), int(y), int(z)), [])
+                record.events += bool(history) and history[-1][1] != state
+                history.append((tick, state))
+            elif letter == "e":
+                kind, values = entity(words)
+                key = (kind, words[2])
+                rank, last = before.get(key) or (ranks[kind], None)
+                ranks[kind] += last is None
+                record.events += values != last and when != first
+                there[key] = rank, values
+                record.entities.setdefault((kind, rank), {})[when] = values
+            else:
+                raise ValueError(f"unknown line {letter!r}")
+        except ValueError as e:
+            raise ValueError(f"line {number}, {line[:120]}: {e}") from None
+    return record
+
+
+def entity(words: list[str]) -> tuple[str, list[str]]:
+    kind, name, _, *rest = words
+    values = []
+    for expected, axes in FIELDS.items():
+        if rest[:1] != [expected] or len(rest) <= len(axes):
+            raise ValueError(f"`{expected}` and {len(axes)} values expected")
+        values += rest[1 : len(axes) + 1]
+        rest = rest[len(axes) + 1 :]
+    if name != "id" or rest:
+        raise ValueError("not the fields of an entity")
+    for i in FLOATS:
+        values[i] = PLUS_ZERO.get(values[i], values[i])
+    return kind.removeprefix("minecraft:"), values
+
+
+def compare(reference: str, ours: str) -> Comparison:
+    a, b = read(reference), read(ours)
+    found, not_held = {}, set()
+
+    def differs(name: str, tick: int, where: str, *sides: str):
+        first = found.get(name)
+        if first is None or tick < first.tick:
+            found[name] = first = Difference(tick, where, *sides, count=first.count if first else 0)
+        first.count += 1
+
+    for cell in sorted(a.blocks.keys() | b.blocks.keys()):
+        x, y = a.blocks.get(cell, []), b.blocks.get(cell, [])
+        if x != y:
+            i = next((i for i, (u, v) in enumerate(zip(x, y)) if u != v), min(len(x), len(y)))
+            tick = min(change[0] for change in x[i : i + 1] + y[i : i + 1])
+            states = [([state for at, state in h[: i + 1] if at <= tick] or ["not recorded"])[-1] for h in (x, y)]
+            differs("block", tick, "{} {} {}".format(*cell), *states)
+    for kind, rank in sorted(a.entities.keys() | b.entities.keys()):
+        x, y = a.entities.get((kind, rank), {}), b.entities.get((kind, rank), {})
+        where = f"{kind} {rank + 1}"
+        for when in sorted(x.keys() | y.keys()):
+            if when not in x or when not in y:
+                differs(f"{kind}.present", when[0], where, *(str(when in side).lower() for side in (x, y)))
+                continue
+            seen = set()
+            for (name, axis), u, v in zip(VALUES, x[when], y[when]):
+                if v == "-" != u:
+                    not_held.add(f"{kind}.{name}")
+                elif u != v and u != "-" and name not in seen:
+                    seen.add(name)
+                    differs(f"{kind}.{name}", when[0], f"{where} {axis}".strip(), shown(name, u), shown(name, v))
+    return Comparison(dict(sorted(found.items(), key=lambda f: f[1].tick)), sorted(not_held), a.events)
+
+
+def shown(name: str, value: str) -> str:
+    if name in ("ground", "rng"):
+        return value
+    form = ">d" if len(value) == 16 else ">f"
+    return repr(struct.unpack(form, bytes.fromhex(value))[0])
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    result = compare(*(Path(p).read_text(encoding="utf-8") for p in sys.argv[1:]))
+    for name, d in result.differences.items():
+        print(f"{name}: tick {d.tick}, {d.where}: {d.reference} / {d.ours} ({d.count} in all)")
+    print(f"{len(result.differences)} fields differ, {result.events} events; not held by ours: {', '.join(result.not_held) or 'nothing'}")
+    return bool(result.differences)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

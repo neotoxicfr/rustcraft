@@ -1,0 +1,9 @@
+# Redstone, pistons, rails, water, lava, falling blocks, explosions, plants: the builds of the test map.
+scenes = "../../../testmap/scenarios-blocks"
+before = "../before/builds.txt"
+
+# A repeater one step slower.
+[fault]
+scene = "clock"
+replace = "delay=1"
+by = "delay=2"
