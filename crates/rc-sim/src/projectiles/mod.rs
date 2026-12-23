@@ -751,6 +751,16 @@ impl Proj {
         self.set_meta(10, Meta::Bool(self.in_ground));
     }
 
+    /// A push (blast, stab) added to the velocity and told at the next tracking. Nothing pushes a
+    /// wind charge, nor an arrow stuck in a block.
+    pub(crate) fn push(&mut self, by: [f64; 3]) {
+        if self.kind.wind() || self.in_ground {
+            return;
+        }
+        self.vel = std::array::from_fn(|k| self.vel[k] + by[k]);
+        self.needs_sync = true;
+    }
+
     /// On fire for the game's rules: a wither skull and a shulker bullet never are, even while
     /// their fire counter runs.
     pub fn on_fire(&self) -> bool {

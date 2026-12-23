@@ -617,3 +617,62 @@ fn a_wall_covers_the_creature_that_sets_a_crystal_off() {
     assert!(p.s.is_air([0, -60, 1]), "setup: the wall broken");
     assert!(m.health < 20.0 && m.health >= 18.0, "health {}", m.health);
 }
+
+/// A projectile of `kind` 3 blocks ahead of the player, `ticks` old, moving slowly up, owned by 7.
+fn projectile_ahead(p: &mut Probe, kind: PKind, ticks: i32) -> i32 {
+    let id = p.s.proj_new_id();
+    let mut q = Proj::new(kind, id, [0.5, G + 1.0, 3.5], spear());
+    (q.vel, q.owner, q.tick_count) = ([0.0, 0.01, 0.0], Some(7), ticks);
+    p.s.proj.list.push(q);
+    id
+}
+
+fn flying(p: &Probe, id: i32) -> &Proj {
+    p.s.proj.list.iter().find(|q| q.id == id).expect("still flying")
+}
+
+/// A stab on a wind charge of a player younger than 5 ticks lands (it tires the player) but neither
+/// sends it back nor pushes it; from 5 ticks on, and at any age for the charge of a breeze, it
+/// goes where the player looks, now its owner. Fails on the code before: the young one was pushed.
+#[test]
+fn a_stab_never_pushes_a_wind_charge() {
+    let mut p = world("m43-wind-stab");
+    for (kind, ticks, back) in
+        [(PKind::WindCharge, 4, false), (PKind::WindCharge, 5, true), (PKind::BreezeWindCharge, 0, true)]
+    {
+        let id = projectile_ahead(&mut p, kind, ticks);
+        ready_to_stab(&mut p, [0.5, G + 1.0, 3.5]);
+        send_stab(&mut p);
+        let look = crate::mobs::nether::ghast::view_vector(p.s.pitch, p.s.yaw);
+        let own = p.s.uuid;
+        let q = flying(&p, id);
+        let expected = if back { (look, Some(own), true) } else { ([0.0, 0.01, 0.0], Some(7), false) };
+        assert_eq!((q.vel, q.owner, q.needs_sync), expected, "{kind:?} at {ticks} ticks");
+        // Sending it back ends the stab before the exhaustion.
+        assert_eq!(p.s.life.vit.exhaustion > 0.0, !back, "{kind:?} at {ticks} ticks");
+        p.s.proj.list.clear();
+    }
+}
+
+/// A blast gives a wind charge its author as owner without moving it, leaves an arrow stuck in a
+/// block where it is, and pushes an arrow in flight. Fails on the code before: all were pushed.
+#[test]
+fn a_blast_pushes_neither_wind_charges_nor_stuck_arrows() {
+    let mut p = world("m43-wind-blast");
+    let blast = |p: &mut Probe| p.s.explosion_projectiles([0.5, G + 1.0, 2.5], 3.0, Some(9), 1.0, true);
+    for kind in [PKind::WindCharge, PKind::BreezeWindCharge] {
+        let id = projectile_ahead(&mut p, kind, 10);
+        blast(&mut p);
+        let q = flying(&p, id);
+        assert_eq!((q.vel, q.owner, q.needs_sync), ([0.0, 0.01, 0.0], Some(9), false), "{kind:?}");
+        p.s.proj.list.clear();
+    }
+    for stuck in [true, false] {
+        let id = projectile_ahead(&mut p, PKind::Arrow, 10);
+        p.s.proj.list[0].in_ground = stuck;
+        blast(&mut p);
+        let q = flying(&p, id);
+        assert_eq!((q.vel[2] == 0.0, q.needs_sync), (stuck, !stuck), "arrow, stuck {stuck}");
+        p.s.proj.list.clear();
+    }
+}

@@ -258,8 +258,7 @@ impl Server {
             }
             ObjectKind::Redirectable | ObjectKind::ShulkerBullet => {
                 if let Some(p) = self.proj.list.iter_mut().find(|p| p.id == o.id && !p.removed) {
-                    add(&mut p.vel);
-                    p.needs_sync = true;
+                    p.push(push);
                 }
             }
         }
