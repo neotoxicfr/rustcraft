@@ -435,7 +435,7 @@ pub(crate) fn registry_tags(data: &rc_data::VersionData, regs: &crate::registrie
 /// with that registry's name. These four are world generation data, frozen when the world opens.
 const IDS_FROZEN_AT_OPENING: [(&str, &str); 4] = [
     ("worldgen/structure", "minecraft:worldgen/structure"),
-    ("worldgen/configured_feature", "minecraft:worldgen/configured_feature"),
+    ("worldgen/feature", "minecraft:worldgen/feature"),
     ("worldgen/template_pool", "minecraft:worldgen/template_pool"),
     ("worldgen/structure_set", "minecraft:worldgen/structure_set"),
 ];

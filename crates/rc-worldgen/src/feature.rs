@@ -315,7 +315,7 @@ pub enum Feature {
 }
 
 /// Registry of the features (configured and placed) read from the data.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Registry {
     pub features: Vec<Feature>,
     pub feature_names: Vec<Option<String>>,
