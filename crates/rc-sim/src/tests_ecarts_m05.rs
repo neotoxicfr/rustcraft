@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use rc_client::misc::Misc;
 use rc_client::{EntityEvent, Event};
+use rc_proto_v777::play::SoundRef;
 use serde_json::json;
 
 use crate::blocks::probe::Probe;
@@ -18,6 +19,7 @@ use crate::mobs::recent::vibration::Src;
 use crate::mobs::species::Kind;
 use crate::other_dimension_send_tests::{new_world, run};
 use crate::player::Stack;
+use crate::portal_shape::Cell;
 use crate::server::Server;
 
 /// Height of the feet on the ground of the flat world.
@@ -135,6 +137,13 @@ fn ride_events(p: &mut Probe) -> Vec<(bool, i32, [f64; 3])> {
         .collect()
 }
 
+/// Places, among `events`, of the sound `name`.
+fn heard(p: &Probe, events: &[Event], name: &str) -> Vec<usize> {
+    let id = SoundRef::Id(p.s.sound_id(name).expect("known sound"));
+    let is = |e: &Event| matches!(e, Event::Sound(s) if s.sound == id);
+    events.iter().enumerate().filter(|(_, e)| is(e)).map(|(i, _)| i).collect()
+}
+
 fn arrival(dim: &str, pos: [f64; 3]) -> Transition {
     Transition {
         dim: dim.to_owned(),
@@ -216,6 +225,67 @@ fn a_ridden_horse_goes_through_a_nether_portal_with_its_player() {
     assert_eq!(p.s.portal_cooldown(horse), 10, "delay of its rider");
     let changes = p.take_events().iter().filter(|e| matches!(e, Event::Respawn { .. })).count();
     assert_eq!(changes, 1, "one change of world");
+}
+
+/// Whatever its distance to the plane of the Nether portal it takes, a mount or a minecart arrives in
+/// the middle of the thickness of the other portal; an item keeps its distance. Before: all three
+/// kept it, a horse arriving on the edge of the frame with its rider.
+#[test]
+fn a_vehicle_arrives_in_the_middle_of_a_nether_portal() {
+    let mut p = world("m05-centered");
+    run(&mut p, "fill 3 -61 3 6 -57 3 minecraft:obsidian");
+    run(&mut p, "fill 4 -60 3 5 -58 3 minecraft:nether_portal[axis=x]");
+    let off = 0.4;
+    run(&mut p, "summon minecraft:minecart 5.0 -60 3.9 {NoGravity:1b}");
+    run(&mut p, "summon minecraft:item 5.0 -60 3.9 {NoGravity:1b,Item:{id:\"minecraft:stone\",count:1}}");
+    run(&mut p, "summon minecraft:horse 5.0 -60 3.9 {Tame:1b}");
+    let (cart, horse) = (last_vehicle(&p), last_mob(&p, Kind::Horse));
+    p.s.carts_portal_tick();
+    p.s.life.drops.iter_mut().for_each(|d| d.ticked = true);
+    p.s.drops_portal_tick();
+    let (cart_z, item_z, portal) = p.s.in_world(NETHER, |s| {
+        let cart = s.cart_ref(cart).expect("minecart in the Nether").pos;
+        let item = s.life.drops.iter().find(|d| d.stack.id == "minecraft:stone").expect("item in the Nether").pos;
+        let cell = cart.map(|v| v.floor() as i32);
+        (cart[2], item[2], s.portal_cell(cell) == Cell::Portal)
+    });
+    assert!(portal, "setup: the minecart stands in the portal");
+    let middle = cart_z.floor() + 0.5;
+    assert!((cart_z - middle).abs() < 1e-9, "minecart in the middle: {cart_z}");
+    assert!((item_z - middle - off).abs() < 1e-9, "item at its distance: {item_z}");
+
+    with_mob(&mut p.s, horse, |s, m| assert!(s.player_start_riding(m), "setup: in the saddle"));
+    p.s.mobs_portal_tick();
+    assert_eq!(p.s.dim.name, NETHER, "the player follows its horse");
+    let horse_z = at(&p.s, horse)[2];
+    assert!((horse_z - middle).abs() < 1e-9, "horse in the middle: {horse_z}");
+}
+
+/// A happy ghast that takes its player to another world feels it get off, then get on again: goggles
+/// up in the world left, down where it arrives, both heard by its rider; its home is forgotten and
+/// it can be steered at once. Before: neither sound, and the home of the other world was kept.
+#[test]
+fn a_happy_ghast_feels_its_riders_change_world() {
+    let mut p = world("m05-ghast");
+    on_portal(&mut p, "minecraft:happy_ghast", ",equipment:{body:{id:\"minecraft:white_harness\",count:1}}");
+    let ghast = last_mob(&p, Kind::HappyGhast);
+    with_mob(&mut p.s, ghast, |s, m| {
+        assert!(s.player_start_riding(m), "setup: on the ghast");
+        m.rec.restriction = Some(([3, -60, 3], 32));
+        (m.rec.still_timeout, m.rec.stays_still) = (7, true);
+    });
+    let _ = p.take_events();
+    p.s.mobs_portal_tick();
+    assert_eq!((p.s.dim.name.as_str(), p.s.mobs.mounts.riding.vehicle), (END, Some(ghast)), "setup: passed together");
+    let events = p.take_events();
+    let change = events.iter().position(|e| matches!(e, Event::Respawn { .. })).expect("change of world");
+    let up = heard(&p, &events, "minecraft:entity.happy_ghast.harness_goggles_up");
+    let down = heard(&p, &events, "minecraft:entity.happy_ghast.harness_goggles_down");
+    assert!(matches!(up[..], [i] if i < change), "goggles up in the world left: {up:?} / {change}");
+    assert!(matches!(down[..], [i] if i > change), "goggles down on arrival: {down:?} / {change}");
+    let m = p.s.mob_ref(ghast).expect("ghast in the End");
+    assert_eq!(m.rec.restriction, None, "home forgotten");
+    assert_eq!((m.rec.still_timeout, m.rec.stays_still), (0, false), "nobody stands on it");
 }
 
 /// From the End to the surface, a mount waits until the player on it has seen the credits, and then
@@ -349,7 +419,9 @@ fn the_lead_of_a_boat_pulls_then_snaps() {
         })
     };
     assert_eq!(speed_at(&mut p, 3.5), [0.0; 3], "slack");
-    assert!(speed_at(&mut p, 9.5)[0] < 0.0, "pulled towards the player");
+    // Spring of the game worked out by hand: 9 blocks away, boat 1.375 × 0.5625, player 0.6 × 1.8.
+    let pull = [-0.727_544_829_716, 0.012_504_676_278, -0.055_576_341_158];
+    assert_close(speed_at(&mut p, 9.5), pull, "pulled towards the player");
     assert_eq!(leads_dropped(&p.s), 0);
     let _ = links(&p);
     let _ = speed_at(&mut p, 13.0);
@@ -382,6 +454,85 @@ fn a_boat_holds_animals_and_gives_its_leads_back() {
         s.cart_discard(c);
     });
     assert_eq!(leads_dropped(&p.s), 2, "the lead of a broken boat");
+}
+
+/// A happy ghast holds a boat at four points: pulled without turning. Before: boats took no lead.
+#[test]
+fn a_happy_ghast_pulls_a_boat_at_four_points() {
+    let mut p = world("m05-boat-quad");
+    let boat = boat(&mut p, [3.5, G, 0.5]);
+    let ghast = spawn(&mut p, Kind::HappyGhast, [8.5, G + 6.0, 0.5]);
+    let uuid = p.s.mob_ref(ghast).expect("ghast").uuid;
+    let (vel, yaw) = with_boat(&mut p.s, boat, |s, c| {
+        c.leash = Some(Leash::new(Some(Holder::Mob(ghast)), Anchor::Uuid(uuid)));
+        s.boat_leash_tick(c);
+        (c.vel, c.yaw)
+    });
+    // The game's spring worked out by hand for each of the four points.
+    assert_close(vel, [0.441_310_977_630, 0.164_440_276_774, 0.0], "pull");
+    assert_eq!(yaw, 0.0, "no turn");
+    assert_eq!(p.s.mob_ref(ghast).expect("ghast").rec.leash_time, 5, "the ghast shows its attachments");
+}
+
+/// A fence knot stays as long as a boat hangs from it, and goes with the last one. A dispenser with
+/// shears cuts the lead of a boat in front of it.
+#[test]
+fn a_dispenser_cuts_a_boat_off_its_knot() {
+    let mut p = world("m05-boat-knot");
+    let boat = boat(&mut p, [3.5, G, 0.5]);
+    let cow = spawn(&mut p, Kind::Cow, [5.5, G, 3.5]);
+    let fence = [5, -60, 0];
+    run(&mut p, "setblock 5 -60 0 minecraft:oak_fence");
+    let shears = "{Items:[{Slot:0b,id:\"minecraft:shears\",count:1}]}";
+    run(&mut p, &format!("setblock 2 -60 0 minecraft:dispenser[facing=east]{shears}"));
+    let knot = p.s.knot_create(fence);
+    let lead = || Some(Leash::new(Some(Holder::Knot(knot)), Anchor::Pos(fence)));
+    p.s.mobs.get_mut(cow).expect("cow").leash = lead();
+    with_boat(&mut p.s, boat, |_, c| c.leash = lead());
+    with_mob(&mut p.s, cow, |s, m| s.leash_drop(m, true, true));
+    assert_eq!(p.s.knot_at(fence), Some(knot), "the boat still hangs from it");
+    p.s.mobs.rec.vib.log.clear();
+    let _ = p.take_events();
+    let dispenser = [2, -60, 0];
+    let state = p.s.get(dispenser);
+    p.s.dispense_from(state, dispenser);
+    assert_eq!(p.s.cart_ref(boat).map(|c| c.leash.is_some()), Some(false), "cut");
+    assert_eq!(leads_dropped(&p.s), 2);
+    assert_eq!(p.s.knot_at(fence), None, "nothing hangs from the knot any more");
+    let events = p.take_events();
+    assert_eq!(heard(&p, &events, "minecraft:item.shears.snip").len(), 1);
+    let cuts = p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:shear" && e.2.is_none()).count();
+    assert_eq!(cuts, 1, "event without an author");
+}
+
+/// A rocket used while gliding breaks every lead the player holds, animals and boats, with the sound
+/// of a lead that snaps, not the one of shears. Before: they stayed held.
+#[test]
+fn a_rocket_used_while_gliding_breaks_the_leads() {
+    let mut p = world("m05-rocket");
+    let boat = boat(&mut p, [3.5, G, 0.5]);
+    let cow = spawn(&mut p, Kind::Cow, [3.5, G, 3.5]);
+    let me = Anchor::Uuid(p.s.uuid);
+    let lead = || Some(Leash::new(Some(Holder::Player), me));
+    p.s.mobs.get_mut(cow).expect("cow").leash = lead();
+    with_boat(&mut p.s, boat, |_, c| c.leash = lead());
+    hold(&mut p, "minecraft:firework_rocket", 3);
+    p.s.proj_use_item(0);
+    assert_eq!((leads_dropped(&p.s), held_count(&p)), (0, 3), "on foot, a rocket is not used in the air");
+    p.s.proj_player.fall_flying = true;
+    for (broken, left) in [(1, 2), (0, 1)] {
+        p.s.mobs.rec.vib.log.clear();
+        let _ = p.take_events();
+        assert!(p.s.proj_use_item(0), "rocket used");
+        assert_eq!((leads_dropped(&p.s), held_count(&p)), (2, left));
+        let events = p.take_events();
+        assert_eq!(heard(&p, &events, "minecraft:item.lead.break").len(), broken);
+        assert!(heard(&p, &events, "minecraft:item.shears.snip").is_empty());
+        let cuts = p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:shear").map(|e| e.2.is_none());
+        assert_eq!(cuts.collect::<Vec<_>>(), vec![true; broken], "event without an author");
+    }
+    assert!(p.s.mob_ref(cow).is_some_and(|m| m.leash.is_none()));
+    assert!(p.s.cart_ref(boat).is_some_and(|c| c.leash.is_none()));
 }
 
 /// The lead of a boat is saved and found again, and the holder with it.
