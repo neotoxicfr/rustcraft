@@ -17790,7 +17790,9 @@ A cost, not a gain; nothing below has been timed yet.
   over the border of a large 26.3 world, first pass.
 - Next to old chunks: their edges are read once (about 7 KiB each, 4,096 kept); a new chunk within 7
   computes its relief again per quart and its density per cell corner, with a generator compiled at
-  the first need. To be measured: chunks per second along the border of a 26.2 world, and far from it.
+  the first need. Beyond 4,096 they are all forgotten and read again as they count. To be measured:
+  chunks per second along the border of a 26.2 world, along one long enough to go over 4,096, and far
+  from it.
 - Recorded structures (`crates/rc-worldgen/src/structure_read.rs`): the same search now runs in every
   dimension, and the saved chunks that hold a structure start are parsed, their pieces read. In
   exchange, those starts are not drawn again. Each reference walk looks 289 positions up in a table
@@ -17803,6 +17805,8 @@ A cost, not a gain; nothing below has been timed yet.
   Next to a chunk that has its light (`crates/rc-light/src/entering.rs`), it is lit alone, on the
   server's thread. To be measured: a flight along the border between the part of a world saved lit and
   the part never opened since its conversion.
+  Each relight looks whether a chunk it reaches has a neighbour absent or without light (up to 9 lookups
+  per chunk reached), and only there keeps the light from before. To be measured: many changes per tick.
 - Memory: the starts recorded by the chunks found on the disk are kept for the session, one entry per
   chunk met within 9 of new terrain (an empty list for most). To be measured: resident memory after a
   long flight along the border of an old world.
