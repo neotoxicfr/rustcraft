@@ -51,6 +51,8 @@ struct Known {
     rect: [f32; 4],
     reader: Reader,
     made: Option<Image>,
+    /// Its pixels changed in the sheet since it was made.
+    stale: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -157,7 +159,26 @@ fn of_special(kind: u16, pass: usize, light: u32, image: &str) -> Material {
     }
 }
 
+/// What reads the images of a model of the entities. `screen`: the interface does.
+fn reader_of_model(layer: &str, screen: bool) -> Reader {
+    match layer {
+        "minecraft:book#main" if screen => Reader::ScreenBook,
+        name if name.contains("shulker_box") => Reader::ShulkerBox,
+        _ => Reader::Other,
+    }
+}
+
+/// What reads the images of a special item (`kind`: see [`of_special`]).
+fn reader_of_special(kind: u16) -> Reader {
+    if kind == 6 { Reader::ShulkerBox } else { Reader::Other }
+}
+
 impl Handover {
+    /// The sheet has other pixels at the place `rect` of an image.
+    pub fn rewritten(&mut self, rect: [f32; 4]) {
+        self.images.iter_mut().filter(|known| known.rect == rect).for_each(|known| known.stale = true);
+    }
+
     pub fn clear(&mut self) {
         self.taken.iter_mut().for_each(Vec::clear);
         self.silhouettes = false;
@@ -193,11 +214,7 @@ impl Handover {
             let Some(model) = self.model(known.layers, first) else { return false };
             let layer = &known.layers[model];
             inside_out = layer.name.starts_with("minecraft:sulfur_cube");
-            reader = match layer.name.as_str() {
-                "minecraft:book#main" if part == SCREEN => Reader::ScreenBook,
-                name if name.contains("shulker_box") => Reader::ShulkerBox,
-                _ => Reader::Other,
-            };
+            reader = reader_of_model(&layer.name, part == SCREEN);
             let image = self.find(known.atlas, middle(inst.rect), reader);
             let name = image.map_or("", |image| self.images[image].name.as_str());
             let Some(found) = of_model(&layer.name, layer.equipment, pass, inst.light, name) else { return false };
@@ -214,7 +231,7 @@ impl Handover {
         } else if PAINTING.contains(&first) || known.frames.contains(&first) {
             (material, placed, reader) = (Material::SolidBehind, true, Reader::Other);
         } else if let Some(kind) = self.special(known.specials, first) {
-            reader = if kind == 6 { Reader::ShulkerBox } else { Reader::Other };
+            reader = reader_of_special(kind);
             placed = false;
             let image = self.find(known.atlas, middle(inst.rect), reader);
             let name = image.map_or("", |image| self.images[image].name.as_str());
@@ -256,7 +273,13 @@ impl Handover {
         let material = if silhouette_is_culled(pass) { Material::ShapeCulled } else { Material::Shape };
         // A face of a moving block has the light of its corners there, and its vertices their place in the sheet.
         let rect = if inst.light & LIGHT_CORNERS != 0 { PLACED_BY_FACE } else { inst.rect };
-        let image = if rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(rect), Reader::Other) };
+        let reader = if src == 0 {
+            self.model(known.layers, first).map(|model| reader_of_model(&known.layers[model].name, false))
+        } else {
+            self.special(known.specials, first).map(reader_of_special)
+        };
+        let reader = reader.unwrap_or(Reader::Other);
+        let image = if rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(rect), reader) };
         let inst = Instance { rect, light: 0xf0f0, overlay: 10 << 16, ..inst };
         self.silhouettes = true;
         self.taken[SILHOUETTES].push(Taken { src, first, count, inst, material, image, order: 0, placed: false });
@@ -292,7 +315,7 @@ impl Handover {
         let found = atlas.at(pixel).map(|(name, rect)| {
             let same = |known: &Known| known.rect == rect && known.reader == reader;
             self.images.iter().position(same).unwrap_or_else(|| {
-                self.images.push(Known { name: name.to_owned(), rect, reader, made: None });
+                self.images.push(Known { name: name.to_owned(), rect, reader, made: None, stale: false });
                 self.images.len() - 1
             })
         });
@@ -316,10 +339,11 @@ struct Source<'a> {
 }
 
 impl Handover {
-    /// Puts an image on the card, the first time.
+    /// Puts an image on the card, the first time or once its pixels changed.
     fn make(&mut self, image: usize, from: &mut Source<'_>) {
         let known = &mut self.images[image];
-        if known.made.is_some() {
+        let stale = std::mem::take(&mut known.stale);
+        if known.made.is_some() && !stale {
             return;
         }
         let of_atlas = sprite_of(&known.name, known.reader).and_then(|(atlas, sprite)| {
@@ -327,11 +351,18 @@ impl Handover {
             let place = atlas.uv(atlas.sprite(&sprite));
             Some(Image { view: view.clone(), sampling: Sampling::default(), place })
         });
+        // An atlas plays its animations itself.
+        let copied = known.made.take();
         known.made = of_atlas.or_else(|| {
-            let meta = file_of(&known.name).and_then(|file| from.atlas.assets()?.read(&format!("{file}.mcmeta")));
-            let trim = known.name.starts_with("#trim:");
             let device = from.device;
             let copies = from.copies.get_or_insert_with(|| device.create_command_encoder(&Default::default()));
+            if let Some(made) = copied {
+                // The same texture: what is bound to it stays.
+                Images::cut_again(copies, from.atlas.sheet()?, known.rect, &made);
+                return Some(made);
+            }
+            let meta = file_of(&known.name).and_then(|file| from.atlas.assets()?.read(&format!("{file}.mcmeta")));
+            let trim = known.name.starts_with("#trim:");
             let images = self.on_card.get_or_insert_with(|| Images::new(device, from.queue));
             Some(images.cut(device, copies, from.atlas.sheet()?, known.rect, (trim, sampling_of(meta.as_deref()))))
         });

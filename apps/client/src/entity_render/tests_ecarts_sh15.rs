@@ -140,6 +140,16 @@ fn trim(decal: bool) -> Vec<u8> {
     bytes
 }
 
+/// A block display that shows `state`, after its first tick.
+fn display(k: &Kit, id: i32, state: u32) -> Entity {
+    let mut all = crate::entities::Entities::default();
+    all.map.insert(id, spawn(k, "block_display", id, |_| {}));
+    let values = vec![(23, Meta::BlockState(Some(state as i32)))];
+    all.apply(rc_client::EntityEvent::Data { id, values });
+    all.tick();
+    all.map.remove(&id).expect("display")
+}
+
 /// The kit with the models of the shields and the like. The glint stays where it is from one image to the next.
 fn ready(k: &mut Kit, assets: &rc_assets::Assets) {
     k.r.special = crate::item_special::SpecialAssets::load(assets, &k.r.source);
@@ -370,6 +380,54 @@ fn shadows_silhouettes_and_screens_are_the_same_too() {
     same(&mut k, "screen", FORMAT, Part::Screen, &[Material::Cutout, Material::Worn]);
 }
 
+/// The silhouette of a block or of an item with moving holes follows them, whatever was copied for the pack before.
+#[test]
+fn silhouettes_follow_the_animated_images() {
+    let Some(install) = installed() else { return };
+    let Some(loaded) = accepted(&witness_pack(&install, "entities-animated")) else { return };
+    let Some(mut k) = kit() else { return };
+    ready(&mut k, &loaded.1);
+    let format = crate::entity_outline::TARGET_FORMAT;
+    let mut packs = on_card(&k, &loaded, FORMAT);
+    let mut glowing: Vec<_> = ["campfire", "fire", "seagrass"]
+        .map(|block| {
+            let state = k.r.source.default_state_of(&format!("minecraft:{block}")).expect(block);
+            (block, display(&k, 7, state))
+        })
+        .into();
+    // A pack animates the apple: whole, then half of it.
+    let apple = stack(&k, "minecraft:apple", &[]);
+    let apple = spawn(&k, "item", 8, |e| e.meta.insert(8, Meta::Item(apple.clone())));
+    k.draw(&apple);
+    let sprite = (0..k.items.sprites.len()).map(|i| format!("#item/{i}")).find(|name| k.r.atlas.placed(name).is_some());
+    let frame = |rows: usize| {
+        let rgba = (0..16 * 16).flat_map(|i| [if i / 16 < rows { 255 } else { 0 }; 4]).collect();
+        vec![rc_assets::texture::Image { width: 16, height: 16, rgba }]
+    };
+    let animation = rc_assets::texture::Animation { frames: vec![(0, 3), (1, 3)], interpolate: false };
+    let playback = crate::sprite_anim::SpriteAnim::new(vec![frame(16), frame(8)], &animation).expect("two steps");
+    k.r.anims.push((sprite.expect("image of the apple"), playback, false));
+    glowing.push(("apple", apple));
+
+    for (what, mut entity) in glowing {
+        (entity.pos[2], entity.pos_o[2]) = (3.0, 3.0);
+        k.r.glow.insert(entity.uuid, 0xff_8020);
+        k.draw(&entity);
+        // Drawn by the packs alone from one image to the next: ours in between would make them forget their copies.
+        let mut shapes = vec![by_the_packs(&mut k, &mut packs, format, Part::Silhouettes).0];
+        for _ in 0..3 {
+            (0..3).for_each(|_| k.r.tick_textures());
+            k.draw(&entity);
+            shapes.push(by_the_packs(&mut k, &mut packs, format, Part::Silhouettes).0);
+        }
+        let last = shapes.last().expect("four");
+        let (drawn, far) = compared(&by_us(&mut k, format, Part::Silhouettes), last);
+        assert!(drawn > 40 && far == 0, "{what}: {drawn} pixels, {far} differ");
+        let changes = shapes.windows(2).filter(|two| two[0] != two[1]).count();
+        assert!(changes > 0, "{what}: always the same");
+    }
+}
+
 /// The wind that turns around a glowing breeze, drawn like the rest, is not in its silhouette.
 #[test]
 fn the_wind_of_a_breeze_does_not_glow() {
@@ -420,7 +478,8 @@ fn shaders_read_the_images_of_the_game() {
     let shader = "#version 330\n#extension GL_ARB_separate_shader_objects : require\nuniform sampler2D Sampler0;\n\
                   layout(location = 0) out vec4 fragColor;\n\
                   void main() { fragColor = vec4(vec2(textureSize(Sampler0, 0)) / 1024.0, 0.0, 1.0); }\n";
-    write(&pack, &[("assets/minecraft/shaders/core/entity.fsh", shader)]);
+    let programs = ["entity", "rendertype_outline"].map(|name| format!("assets/minecraft/shaders/core/{name}.fsh"));
+    write(&pack, &programs.each_ref().map(|path| (path.as_str(), shader)));
     let Some(loaded) = accepted(&pack) else { return };
     let Some(mut k) = kit() else { return };
     ready(&mut k, &loaded.1);
@@ -435,13 +494,18 @@ fn shaders_read_the_images_of_the_game() {
         [size.width, size.height]
     };
     let (paintings, shields) = (size("minecraft:paintings"), size("minecraft:shield_patterns"));
-    let blocks = size("minecraft:blocks");
+    let (blocks, boxes) = (size("minecraft:blocks"), size("minecraft:shulker_boxes"));
     let mut shown = |k: &mut Kit, part: Part, expected: &[[u32; 2]]| {
+        // The first number of a pixel is the width there, its third one elsewhere.
+        let (format, across) = match part {
+            Part::Silhouettes => (crate::entity_outline::TARGET_FORMAT, 0),
+            _ => (format, 2),
+        };
         let (image, _) = by_the_packs(k, &mut packs, format, part);
         let colors: BTreeSet<[u8; 4]> = image.as_chunks::<4>().0.iter().copied().filter(|p| *p != [255; 4]).collect();
         let level = |side: u32| (side as f32 / 1024.0 * 255.0).min(255.0);
         let near = |color: &[u8; 4], [width, height]: &[u32; 2]| {
-            (f32::from(color[2]) - level(*width)).abs() < 1.0 && (f32::from(color[1]) - level(*height)).abs() < 1.0
+            (f32::from(color[across]) - level(*width)).abs() < 1.0 && (f32::from(color[1]) - level(*height)).abs() < 1.0
         };
         let all = colors.len() == expected.len() && colors.iter().zip(expected).all(|(c, size)| near(c, size));
         assert!(all, "{colors:?} instead of {expected:?}");
@@ -459,6 +523,20 @@ fn shaders_read_the_images_of_the_game() {
     k.r.push_gui_book(root, 1.0, 0.1, 0.9);
     shown(&mut k, Part::World, &[blocks]);
     shown(&mut k, Part::Screen, &[[64, 32]]);
+
+    // The silhouette of a box reads the atlas of the boxes, like the box; that of a shulker reads its file.
+    let red = k.r.source.default_state_of("minecraft:red_shulker_box").expect("box");
+    let dropped = stack(&k, "minecraft:red_shulker_box", &[]);
+    let displayed = display(&k, 7, red);
+    let on_the_ground = spawn(&k, "item", 8, |e| e.meta.insert(8, Meta::Item(dropped.clone())));
+    let shulker = spawn(&k, "shulker", 9, |_| {});
+    for (mut glowing, expected) in [(displayed, boxes), (on_the_ground, boxes), (shulker, [64, 64])] {
+        (glowing.pos[2], glowing.pos_o[2]) = (3.0, 3.0);
+        k.r.glow.insert(glowing.uuid, 0xff_8020);
+        k.draw(&glowing);
+        shown(&mut k, Part::Silhouettes, &[expected]);
+    }
+    k.r.glow.clear();
 
     let mut sizes = |k: &mut Kit, entity: &Entity, expected: &[[u32; 2]]| {
         k.draw(entity);

@@ -202,16 +202,19 @@ impl Images {
         } else {
             (texture(device, width.max(1), height.max(1)), [0, 0])
         };
-        let origin = |x, y| wgpu::Origin3d { x, y, z: 0 };
-        encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo { origin: origin(x, y), ..sheet.as_image_copy() },
-            wgpu::TexelCopyTextureInfo { origin: origin(at[0], at[1]), ..to.as_image_copy() },
-            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-        );
+        copy(encoder, (sheet, [x, y]), (&to, at), [width, height]);
         let place = [at[0], at[1], at[0] + width, at[1] + height];
         let sides = [to.width(), to.height(), to.width(), to.height()];
         let place = std::array::from_fn(|i| place[i] as f32 / sides[i] as f32);
         Image { view: to.create_view(&Default::default()), sampling, place }
+    }
+
+    /// Copies the part `rect` of `sheet` once more, over what [`Images::cut`] made of it.
+    pub fn cut_again(encoder: &mut wgpu::CommandEncoder, sheet: &wgpu::Texture, rect: [f32; 4], made: &Image) {
+        let [x, y, width, height] = rect.map(|c| c as u32);
+        let to = made.view.texture();
+        let at = [made.place[0] * to.width() as f32, made.place[1] * to.height() as f32].map(|c| c.round() as u32);
+        copy(encoder, (sheet, [x, y]), (to, at), [width, height]);
     }
 
     fn place_of_trim(&mut self, device: &wgpu::Device, width: u32, height: u32) -> (wgpu::Texture, [u32; 2]) {
@@ -227,6 +230,20 @@ impl Images {
         *next = [place[0] + width, place[1], place[2].max(height)];
         (image.clone(), [place[0], place[1]])
     }
+}
+
+fn copy(
+    encoder: &mut wgpu::CommandEncoder,
+    (from, at): (&wgpu::Texture, [u32; 2]),
+    (to, there): (&wgpu::Texture, [u32; 2]),
+    [width, height]: [u32; 2],
+) {
+    let origin = |[x, y]: [u32; 2]| wgpu::Origin3d { x, y, z: 0 };
+    encoder.copy_texture_to_texture(
+        wgpu::TexelCopyTextureInfo { origin: origin(at), ..from.as_image_copy() },
+        wgpu::TexelCopyTextureInfo { origin: origin(there), ..to.as_image_copy() },
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+    );
 }
 
 fn texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {

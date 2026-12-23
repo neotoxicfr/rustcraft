@@ -3867,6 +3867,9 @@ impl EntityRenderer {
             if let Some(frame) = anim.current_pixels(width, &mut self.blend_buffer).filter(|f| f.height == height) {
                 self.atlas.write_frame([x, y, width, height], frame.rgba);
                 *written = true;
+                if let Some(kept) = &mut self.for_packs {
+                    kept.rewritten(r);
+                }
             }
         }
     }
