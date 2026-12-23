@@ -468,8 +468,9 @@ fn save_round_trip_untouched() {
             assert_eq!(after.get("level.dat_old"), Some(v), "backup copy");
         } else if *k == player {
             let (a, b) = (dat(v), dat(new));
-            // `XpSeed` null in the file: drawn at loading like the game (S7).
-            let managed = ["abilities", "OnGround", "Inventory", "equipment", "XpSeed"];
+            // `XpSeed` null in the file: drawn at loading like the game (S7). The warden's warnings
+            // count the ticks since the last one.
+            let managed = ["abilities", "OnGround", "Inventory", "equipment", "XpSeed", "warden_spawn_tracker"];
             assert_eq!(without(&a, &managed), without(&b, &managed), "player");
         } else if k.starts_with("players/stats/") {
             // S9: play time and time counters advance during the session, as in the game.

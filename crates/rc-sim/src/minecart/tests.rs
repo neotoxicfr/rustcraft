@@ -509,7 +509,9 @@ fn boards_a_mob_and_saves() {
     let o = origin(&s);
     track(&mut s, o, 14);
     let [x0, y0, z0] = o;
-    cmd(&mut s, &format!("summon minecraft:pig {} {} {} {{NoAI:1b}}", f64::from(x0 + 4) + 0.5, y0, f64::from(z0) + 0.5));
+    // A cart stops against a creature and takes only what lies within 0.2 of it at the end of a tick:
+    // after three ticks it stands 0.11 from this pig.
+    cmd(&mut s, &format!("summon minecraft:pig {} {} {} {{NoAI:1b}}", f64::from(x0) + 2.7, y0, f64::from(z0) + 0.5));
     let cp = [f64::from(x0) + 0.5, f64::from(y0), f64::from(z0) + 0.5];
     cmd(&mut s, &format!("summon minecraft:minecart {} {} {} {{Motion:[0.4d,0.0d,0.0d]}}", cp[0], cp[1], cp[2]));
     let E::Other(id) = last_of(&s, "minecraft:minecart") else { panic!() };
