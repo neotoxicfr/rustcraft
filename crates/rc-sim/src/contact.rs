@@ -43,10 +43,10 @@ pub(crate) const WEB: u8 = 4;
 const WITHER_ROSE: u8 = 5;
 /// Big dripleaf: any entity standing on it tilts it (projectiles hit it elsewhere).
 const DRIPLEAF: u8 = 6;
-/// Fire, lava and wooden button (pressed by arrows): projectile effects only (living entities
-/// are handled elsewhere).
-pub(crate) const FIRE: u8 = 9;
-pub(crate) const LAVA: u8 = 10;
+/// Blocks the crossed-block pass (`inside_blocks`) acts with on a projectile that does not burn:
+/// fires, lava, cactus, honey, powder snow, filled cauldrons, bubble columns.
+pub(crate) const CROSSED: u8 = 9;
+/// Wooden button, pressed by arrows only.
 pub(crate) const BUTTON: u8 = 11;
 
 /// Contact family of a block (by name).
@@ -58,8 +58,8 @@ fn kind_of(name: &str) -> u8 {
         "cobweb" => WEB,
         "wither_rose" => WITHER_ROSE,
         "big_dripleaf" => DRIPLEAF,
-        "fire" | "soul_fire" => FIRE,
-        "lava" => LAVA,
+        "fire" | "soul_fire" | "lava" | "cactus" | "honey_block" | "powder_snow" | "bubble_column"
+        | "water_cauldron" | "powder_snow_cauldron" | "lava_cauldron" => CROSSED,
         _ if n.ends_with("pressure_plate") => PLATE,
         _ => NONE,
     }
@@ -380,16 +380,23 @@ impl Server {
     }
 
     /// Can one of the sections covering cells `lo..=hi` contain a block of a family of `mask`
-    /// (bit `1 << family`)? Read from their palettes (single value or list of states), without
-    /// reading their blocks; section without palette (direct ids): maybe; absent chunk or
-    /// section: no (their cells read as void air).
+    /// (bit `1 << family`)?
     pub(crate) fn contact_maybe(&mut self, lo: P, hi: P, mask: u32) -> bool {
+        self.contact_families(lo, hi, mask) != 0
+    }
+
+    /// The families of `mask` (bit `1 << family`) the sections covering cells `lo..=hi` may hold.
+    /// Read from their palettes (single value or list of states), without
+    /// reading their blocks; section without palette (direct ids): maybe all; absent chunk or
+    /// section: none (their cells read as void air).
+    pub(crate) fn contact_families(&mut self, lo: P, hi: P, mask: u32) -> u32 {
         self.contact_table();
         let (table, states) = (&self.contact.table, &self.data.states);
-        let hit = |s: u32| {
+        let family = |s: u32| {
             let b = states.get(s as usize).map_or(u16::MAX, |i| i.block);
-            table.get(usize::from(b)).is_some_and(|&k| mask >> k & 1 == 1)
+            table.get(usize::from(b)).map_or(0, |&k| 1 << k & mask)
         };
+        let mut found = 0;
         let min_y = self.dim.height.min_y;
         let (sy0, sy1) = ((lo[1] - min_y).max(0) >> 4, (hi[1] - min_y) >> 4);
         for cx in lo[0] >> 4..=hi[0] >> 4 {
@@ -397,18 +404,20 @@ impl Server {
                 let Some(Some(c)) = self.chunks.get(&(cx, cz)) else { continue };
                 for sy in sy0..=sy1 {
                     let Some(sec) = usize::try_from(sy).ok().and_then(|i| c.sections.get(i)) else { continue };
-                    let maybe = match &sec.blocks {
-                        rc_world::Container::Single(v) => hit(*v),
-                        rc_world::Container::Packed { palette: Some(p), .. } => p.iter().any(|&v| hit(v)),
-                        rc_world::Container::Packed { palette: None, .. } => true,
+                    found |= match &sec.blocks {
+                        rc_world::Container::Single(v) => family(*v),
+                        rc_world::Container::Packed { palette: Some(p), .. } => {
+                            p.iter().fold(0, |all, &v| all | family(v))
+                        }
+                        rc_world::Container::Packed { palette: None, .. } => mask,
                     };
-                    if maybe {
-                        return true;
+                    if found == mask {
+                        return found;
                     }
                 }
             }
         }
-        false
+        found
     }
 
     /// Walk over the cells of the moved box (cells kept in `self.contact.cells`, to be put back
@@ -446,18 +455,6 @@ impl Server {
         self.contact.cells = cells;
     }
 
-    /// Lava at `p` touched by the box moved from `a` to `b`: fluid box (own height, whole block
-    /// under more lava), like the game.
-    pub(crate) fn lava_touched(&self, p: P, a: [f64; 3], b: [f64; 3], half: f64, h: f64, straight: bool) -> bool {
-        let f = self.fluid_at(p);
-        if f.kind != 2 {
-            return false;
-        }
-        let top = if self.fluid_at([p[0], p[1] + 1, p[2]]).kind == 2 { 1.0 } else { f64::from(f.own_height()) };
-        let [x, y, z] = p.map(f64::from);
-        let c = Aabb { min: [x, y, z], max: [x + 1.0, y + top, z + 1.0] };
-        touches(&c, a, b, half, h, straight)
-    }
 
     /// Blocks crossed by a mob during its tick (after the movement).
     pub(crate) fn mob_contacts(&mut self, m: &mut Mob) {

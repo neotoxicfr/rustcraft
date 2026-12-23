@@ -191,6 +191,11 @@ impl PKind {
         }
     }
 
+    /// Sound category: hostile (5) for the shulker bullet, neutral (6) for the others.
+    pub fn sound_source(self) -> i32 {
+        if self == PKind::ShulkerBullet { 5 } else { 6 }
+    }
+
     /// Fireball (small, large, dragon's, wither skull,
     /// wind charge).
     pub fn hurting(self) -> bool {
@@ -303,6 +308,8 @@ pub struct Proj {
     pub needs_sync: bool,
     /// Marked hurt (explosion): velocity sent as is after the next tracking.
     pub sync_velocity: bool,
+    /// Slowdown of its next movement with collisions, in a cobweb or powder snow (zero: free).
+    pub stuck: [f64; 3],
     // --- Arrows and trident. ---
     pub in_ground: bool,
     pub in_ground_time: i32,
@@ -557,6 +564,7 @@ impl Proj {
             silent: false,
             needs_sync: false,
             sync_velocity: false,
+            stuck: [0.0; 3],
             in_ground: false,
             in_ground_time: 0,
             life: 0,
@@ -697,6 +705,12 @@ impl Proj {
         self.set_meta(10, Meta::Bool(self.in_ground));
     }
 
+    /// On fire for the game's rules: a wither skull and a shulker bullet never are, even while
+    /// their fire counter runs.
+    pub fn on_fire(&self) -> bool {
+        self.fire > 0 && !matches!(self.kind, PKind::WitherSkull | PKind::ShulkerBullet)
+    }
+
     /// Shared "on fire" flag (0, bit 0).
     pub fn sync_fire_flag(&mut self) {
         self.set_meta(0, Meta::Byte(i8::from(self.fire > 0)));
@@ -770,13 +784,14 @@ impl Server {
             .or_else(|| self.mobs.ticking.iter().rev().find(|t| t.0 == u).map(|t| Ent::Mob(t.1)))
     }
 
-    /// Whether projectile `p` may act on a block for its owner, like the game: a player owner
-    /// always (host or guest, whatever world it stands in), and an owner that no longer resolves
-    /// (gone, dead) too; a mob owner only with `mob_griefing`.
-    pub(crate) fn proj_may_interact(&self, p: &Proj) -> bool {
+    /// Whether projectile `p` may act on the block at `at` for its owner, like the game: a player
+    /// owner (host or guest, whatever world it stands in) where that player may, inside the world
+    /// border; an owner that no longer resolves (gone, dead) everywhere; a mob owner only with
+    /// `mob_griefing`.
+    pub(crate) fn proj_may_interact(&self, p: &Proj, at: [i32; 3]) -> bool {
         let Some(uuid) = p.owner else { return true };
         if self.player_with_uuid(uuid).is_some() {
-            return true;
+            return self.may_interact(at);
         }
         self.proj_owner(p).is_none() || self.rule("minecraft:mob_griefing", true)
     }

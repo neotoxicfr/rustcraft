@@ -1311,6 +1311,77 @@ impl Server {
             .count()
     }
 
+    /// Decorations a projectile or a fishing hook can touch in `area` (all but marker stands), with
+    /// their box and position; `solid_only`: without those that have no physics (weightless stand).
+    pub(crate) fn for_each_hittable_deco(
+        &self,
+        area: &Aabb,
+        solid_only: bool,
+        mut visit: impl FnMut(i32, Aabb, [f64; 3]),
+    ) {
+        // As in `deco_trigger_count`: filed farther than two chunks away, it cannot reach.
+        const REACH: i32 = 2;
+        let chunk = |v: f64| (v.floor() as i32) >> 4;
+        let (x0, x1) = (chunk(area.min[0]) - REACH, chunk(area.max[0]) + REACH);
+        let (z0, z1) = (chunk(area.min[2]) - REACH, chunk(area.max[2]) + REACH);
+        for i in 0..self.deco.live.len() {
+            let l = &self.deco.live[i];
+            if l.removed || !(x0..=x1).contains(&l.chunk.0) || !(z0..=z1).contains(&l.chunk.1) {
+                continue;
+            }
+            // A dying mannequin is no longer touched.
+            if l.kind == DKind::Mannequin && !self.deco_alive_at(i) {
+                continue;
+            }
+            let Some(e) = self.live_nbt(i) else { continue };
+            if l.kind == DKind::Stand && (flag(e, "Marker") || (solid_only && flag(e, "NoGravity"))) {
+                continue;
+            }
+            let b = self.deco_box_of(l.kind, e);
+            if b.intersects(area) {
+                visit(l.id, b, nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default());
+            }
+        }
+    }
+
+    /// Position and height of a decoration still in the world (what hangs is half a block tall for
+    /// the game, whatever its box).
+    pub(crate) fn deco_place(&self, id: i32) -> Option<([f64; 3], f64)> {
+        let i = self.deco.live.iter().position(|l| l.id == id && !l.removed)?;
+        let (kind, e) = (self.deco.live[i].kind, self.live_nbt(i)?);
+        let height = if kind.hanging() {
+            0.5
+        } else {
+            let b = self.deco_box_of(kind, e);
+            b.max[1] - b.min[1]
+        };
+        self.deco_alive_at(i).then(|| (nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(), height))
+    }
+
+    /// Damage of a projectile standing at `src` on decoration `id`; `burning`: it lights a living
+    /// one for 5 s, taken back when the hit is refused. True if the hit landed.
+    pub(crate) fn deco_hit_by_projectile(
+        &mut self,
+        id: i32,
+        ty: &str,
+        amount: f32,
+        by: Option<crate::mobs::mob::Ent>,
+        src: [f64; 3],
+        burning: bool,
+    ) -> bool {
+        let living = |l: &Live| l.id == id && !l.removed && matches!(l.kind, DKind::Stand | DKind::Mannequin);
+        let lit = self.deco.live.iter().position(living).filter(|_| burning);
+        let before = lit.map_or(0, |i| self.deco_fire_at(i));
+        if lit.is_some() {
+            self.deco_ignite(id, 100);
+        }
+        let hurt = self.deco_hurt(id, ty, amount, by, Some(src)).unwrap_or(false);
+        if !hurt && let Some(i) = lit.and_then(|_| self.deco.live.iter().position(living)) {
+            self.deco_set_fire_at(i, before);
+        }
+        hurt
+    }
+
     /// A non-zero move given to something attached to a block: it dies and drops its item
     /// (a fixed frame does not move). True if it fell.
     pub(crate) fn deco_attached_moved(&mut self, id: i32, d: [f64; 3]) -> bool {

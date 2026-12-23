@@ -132,6 +132,8 @@ mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a 
 mod tests_ecarts_m02; // clicks on a block: block then item, triggers, limits, spectators, lecterns
 #[cfg(test)]
 mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
+#[cfg(test)]
+mod tests_ecarts_m17; // projectiles in blocks, everything they hit, bobber, dragon's breath, lightning
 mod thorns; // G5-F02d: player thorns
 mod tests_g5f02d;
 mod tests_g5f05; // G5-F05: orbs, ground items, displays, interaction, marker

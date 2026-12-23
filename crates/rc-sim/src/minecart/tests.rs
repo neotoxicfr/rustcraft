@@ -656,9 +656,9 @@ fn projectile_hit() {
     cmd(&mut s, &format!("summon minecraft:minecart {} {} {}", cp[0], cp[1], cp[2]));
     let E::Other(id) = last_of(&s, "minecraft:minecart") else { panic!() };
     let t = crate::projectiles::physics::Target::Cart(id);
-    assert!(s.hurt_other(t, "minecraft:arrow", None, 3.0));
+    assert!(s.hurt_other(t, "minecraft:arrow", None, 3.0, ([0.0; 3], false)));
     assert_eq!(s.cart_ref(id).map(|c| c.damage), Some(30.0));
-    assert!(s.hurt_other(t, "minecraft:arrow", None, 2.0));
+    assert!(s.hurt_other(t, "minecraft:arrow", None, 2.0, ([0.0; 3], false)));
     assert!(s.cart_ref(id).is_none(), "broken beyond 40");
 }
 
@@ -817,12 +817,12 @@ fn tnt_and_direct_source() {
     cmd(&mut s, &format!("summon minecraft:tnt_minecart {} {} {}", cp[0], cp[1], cp[2]));
     let E::Other(a) = last_of(&s, "minecraft:tnt_minecart") else { panic!() };
     let t = crate::projectiles::physics::Target::Cart(a);
-    assert!(s.with_direct(Some(false), |s| s.hurt_other(t, "minecraft:explosion", None, 10.0)));
+    assert!(s.with_direct(Some(false), |s| s.hurt_other(t, "minecraft:explosion", None, 10.0, ([0.0; 3], false))));
     assert!(s.cart_ref(a).is_none(), "broken and dropped, not primed");
     cmd(&mut s, &format!("summon minecraft:tnt_minecart {} {} {}", cp[0] + 1.0, cp[1], cp[2]));
     let E::Other(b) = last_of(&s, "minecraft:tnt_minecart") else { panic!() };
     let t = crate::projectiles::physics::Target::Cart(b);
-    assert!(s.with_direct(Some(true), |s| s.hurt_other(t, "minecraft:arrow", None, 1.0)));
+    assert!(s.with_direct(Some(true), |s| s.hurt_other(t, "minecraft:arrow", None, 1.0, ([0.0; 3], false))));
     assert!(s.cart_ref(b).is_some_and(|c| c.fuse >= 0), "burning projectile: primed");
 }
 

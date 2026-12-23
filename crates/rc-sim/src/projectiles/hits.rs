@@ -16,6 +16,7 @@ use crate::mobs::species::Kind;
 use crate::player::Stack;
 use crate::progress::pred::Who;
 use crate::server::Server;
+use crate::blocks::entities::{EntKind, SimEntity};
 
 /// Color of a potion: own color, otherwise mix of the visible effects
 /// weighted by their level, otherwise the base color.
@@ -803,9 +804,26 @@ impl Server {
 
     /// Server-side damage computation of a non-living target; true if it lands. The crystal explodes (except fire or
     /// dragon author), the shulker bullet destroys itself (sound, 15 particles), a
-    /// deflectable projectile never takes damage.
-    pub(crate) fn hurt_other(&mut self, t: Target, ty: &str, by: Option<Ent>, amount: f32) -> bool {
+    /// deflectable projectile, a TNT or a falling block never takes damage. `from`: position of the
+    /// projectile that hits, and whether it sets a living target on fire.
+    pub(crate) fn hurt_other(
+        &mut self,
+        t: Target,
+        ty: &str,
+        by: Option<Ent>,
+        amount: f32,
+        from: ([f64; 3], bool),
+    ) -> bool {
         match t {
+            Target::Deco(id) => self.deco_hit_by_projectile(id, ty, amount, by, from.0, from.1),
+            // Marked hurt: the falling block's velocity goes out again.
+            Target::Sim(id) => {
+                let falling = |e: &&mut SimEntity| e.id == id && matches!(e.kind, EntKind::Falling(_));
+                if let Some(e) = self.bs.entities.list.iter_mut().find(falling) {
+                    e.track.sync_velocity = true;
+                }
+                false
+            }
             Target::Crystal(id) => self.crystal_hurt(id, ty, by, false),
             Target::Proj(id) => self.bullet_destroy(id),
             // G5-F06: minecart.
@@ -860,7 +878,7 @@ impl Server {
             // G5-F06: burning trident on a TNT minecart, explosion before the damage.
             self.burning_arrow_on_tnt_cart(p, t, owner);
             let burning = Some(p.fire > 0);
-            self.with_direct(burning, |s| s.hurt_other(t, "minecraft:trident", owner, 8.0));
+            self.with_direct(burning, |s| s.hurt_other(t, "minecraft:trident", owner, 8.0, (p.pos, false)));
             if !p.silent {
                 self.world_sound("minecraft:item.trident.hit", 6, p.pos, 1.0, 1.0);
             }
@@ -873,7 +891,10 @@ impl Server {
             base = f64::from(self.ench_damage(w, p.kind, None, base as f32));
         }
         let damage = (f64::from(pow) * base).clamp(0.0, 2.147_483_647e9).ceil() as i32;
-        let (Target::Crystal(tid) | Target::Proj(tid) | Target::Cart(tid)) = t else { return };
+        let (Target::Crystal(tid) | Target::Proj(tid) | Target::Cart(tid) | Target::Deco(tid) | Target::Sim(tid)) = t
+        else {
+            return;
+        };
         if p.pierce > 0 {
             p.pierce_killed.get_or_insert_with(Vec::new);
             if p.pierced.len() > usize::from(p.pierce) {
@@ -894,7 +915,8 @@ impl Server {
         // the minecart being removed).
         let exploded = self.burning_arrow_on_tnt_cart(p, t, owner);
         let burning = Some(p.fire > 0);
-        if exploded || self.with_direct(burning, |s| s.hurt_other(t, "minecraft:arrow", owner, damage as f32)) {
+        let from = (p.pos, p.on_fire());
+        if exploded || self.with_direct(burning, |s| s.hurt_other(t, "minecraft:arrow", owner, damage as f32, from)) {
             let pitch = 1.2 / (p.rng.next_float() * 0.2 + 0.9);
             if !p.silent {
                 self.world_sound(p.hit_sound, 6, p.pos, 1.0, pitch);
@@ -963,7 +985,8 @@ impl Server {
         }
         // Fireballs always burn in flight; the others only if they were lit.
         let burning = p.fire > 0 || matches!(p.kind, PKind::SmallFireball | PKind::LargeFireball);
-        self.with_direct(Some(burning), |s| s.hurt_other(t, ty, owner, amount));
+        let from = (p.pos, p.kind == PKind::SmallFireball);
+        self.with_direct(Some(burning), |s| s.hurt_other(t, ty, owner, amount, from));
         if p.kind.wind() {
             let c = p.pos;
             self.wind_explode(p, c);
@@ -1024,15 +1047,14 @@ impl Server {
             let by = Some(crate::mobs::recent::vibration::Src::Projectile(self.proj_owner(p)));
             self.destroy_block_by(q, false, 512, by, crate::block_loot::Breaker::Entity(Who::Proj(p)));
         } else if (name.ends_with("candle") || name.ends_with("candle_cake")) && self.view().get_bool(s, PropKey::Lit) {
-            let ns = self.view().set_bool(s, PropKey::Lit, false);
-            self.set_block(q, ns, flag::ALL);
-            self.level_event(1009, q, 0);
+            self.candle_extinguish(q, s, None);
         } else if name.ends_with("campfire") && self.view().get_bool(s, PropKey::Lit) {
             self.level_event(1009, q, 0);
+            let by = self.proj_owner(p);
+            self.game_event_block("minecraft:block_change", q, by, None);
             let ns = self.view().set_bool(s, PropKey::Lit, false);
             self.set_block(q, ns, flag::ALL);
         }
-        let _ = p;
     }
 
     /// Kind-specific impact (after the impact against an entity / impact against a block).
@@ -1066,9 +1088,8 @@ impl Server {
                 self.orbs_with_direction(hit.loc(), dir, n);
                 p.removed = true;
             }
-            PKind::SmallFireball | PKind::WindCharge | PKind::BreezeWindCharge | PKind::ShulkerBullet => {
-                p.removed = true
-            }
+            PKind::SmallFireball | PKind::WindCharge | PKind::BreezeWindCharge => p.removed = true,
+            PKind::ShulkerBullet => self.bullet_gone(p),
             // F15: breath cloud, except on its thrower (a dragon part is not one).
             PKind::DragonFireball => {
                 let hit_owner = match hit {
@@ -1484,9 +1505,9 @@ impl Server {
         let s = self.st(b.pos);
         let name = self.state_name(s).to_owned();
         let short = name.trim_start_matches("minecraft:");
-        let on_fire = p.fire > 0;
+        let on_fire = p.on_fire();
         let player_owned = p.owner == Some(self.uuid);
-        let griefing_ok = self.proj_may_interact(p);
+        let griefing_ok = self.proj_may_interact(p, b.pos);
         match short {
             "target" => {
                 let power = target_strength(b);
@@ -1502,10 +1523,10 @@ impl Server {
                 }
             }
             "tnt" if on_fire && griefing_ok => {
-                // Author = living owner of the projectile; a player in adventure does not prime it
-                // (the projectile has no `can_break`).
+                // Author = living owner of the projectile; an arrow or a trident shot in adventure
+                // primes it only where the `can_break` of its stack allows, the others never.
                 let owner = self.proj_owner(p);
-                if self.tnt_prime_block_with(b.pos, owner, None) {
+                if self.tnt_prime_block_with(b.pos, owner, p.kind.arrow_like().then_some(&p.item)) {
                     self.remove_block(b.pos, false);
                 }
             }
@@ -1544,6 +1565,7 @@ impl Server {
             }
             _ if short.ends_with("campfire")
                 && on_fire
+                && griefing_ok
                 && !self.view().get_bool(s, PropKey::Lit)
                 && !self.view().get_bool(s, PropKey::Waterlogged) =>
             {
