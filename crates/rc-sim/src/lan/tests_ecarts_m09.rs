@@ -630,3 +630,75 @@ fn particles_reach_the_players_near_them() {
     let _ = p.take_events();
     assert_eq!((alone(&p, 32.4), alone(&p, 32.6)), (true, false), "a closed world");
 }
+
+/// Host and guest are sent a tick in one piece: nothing leaves while it is computed, all of it
+/// after the chunks, in its order. What answers a player's packet, before the tick, leaves at once.
+/// Fails on the code before: each event was published as it came, a long tick seen half done.
+#[test]
+fn a_tick_reaches_the_players_whole() {
+    let (mut p, _dir) = open("m09-whole-tick");
+    let puff = |p: &Probe, x: f64| p.s.particles("minecraft:poof", [x, -60.0, 0.5], [0.0; 3], 0.0, 1);
+    let seen = |p: &Probe| -> Vec<f64> {
+        let at = |e: Event| if let Event::Particles(puff) = e { Some(puff.pos[0]) } else { None };
+        p.take_events().into_iter().filter_map(at).collect()
+    };
+    puff(&p, 1.0);
+    assert_eq!(seen(&p), [1.0], "outside a tick: at once");
+    p.s.hold_tick();
+    puff(&p, 2.0);
+    puff(&p, 3.0);
+    assert!(p.take_events().is_empty(), "during the tick: nothing");
+    p.s.release_tick();
+    assert_eq!(seen(&p), [2.0, 3.0], "at its end, in order");
+
+    // A whole turn of the server.
+    let g = add_guest(&mut p, "Guest", [1.5, -60.0, 1.5]);
+    let _ = g.packets.try_iter().count();
+    p.s.turn_without_sleep = true;
+    p.s.autosave = u64::MAX;
+    puff(&p, 4.0);
+    let now = std::time::Instant::now();
+    let (mut clock, mut last) = (crate::tickrate::Schedule::new(now), now);
+    assert!(p.s.run_turn(&mut clock, &mut last), "world open");
+    assert!(!p.s.peer.holding(), "let go at the end of the turn");
+    let packets: Vec<Vec<u8>> = g.packets.try_iter().collect();
+    let marks: Vec<usize> = (0..packets.len()).filter(|&i| packets[i].is_empty()).collect();
+    assert_eq!(marks.len(), 2, "start and end of the tick");
+    assert_eq!(marks[1], packets.len() - 1, "nothing of the tick after its end");
+    assert!(marks[0] > 0 && marks[1] > marks[0] + 1, "before the tick, then during it: {marks:?} of {}", packets.len());
+}
+
+/// What one guest's connection wrote, piece by piece.
+#[derive(Default)]
+struct Pieces(Vec<usize>);
+
+impl std::io::Write for Pieces {
+    fn write(&mut self, piece: &[u8]) -> std::io::Result<usize> {
+        self.0.push(piece.len());
+        Ok(piece.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The writer of a guest's connection writes the packets of a tick in one piece, once it is
+/// over, or when the guest is let go during it (the reason of a kick is not lost). Fails on the
+/// code before: a write for each packet.
+#[test]
+fn a_guests_tick_is_written_in_one_piece() {
+    let write = |packets: &[&[u8]]| {
+        let (out, queue) = crossbeam_channel::unbounded();
+        packets.iter().for_each(|b| out.send(b.to_vec()).expect("queue"));
+        drop(out);
+        let mut pieces = Pieces::default();
+        let mut encoder = rc_net::FrameEncoder::new();
+        super::conn::write_packets(&mut pieces, &mut encoder, &queue).expect("written");
+        pieces.0
+    };
+    // Each frame: its length, then the packet.
+    assert_eq!(write(&[&[1], &[], &[2, 2], &[3], &[]]), [2, 5], "the answer, then the tick");
+    assert_eq!(write(&[&[], &[2, 2], &[3]]), [5], "let go during the tick");
+    assert_eq!(write(&[&[], &[2], &[], &[], &[3], &[]]), [2, 2], "two ticks");
+}

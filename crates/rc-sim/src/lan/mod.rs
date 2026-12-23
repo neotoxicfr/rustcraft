@@ -876,7 +876,11 @@ impl Server {
             new.push(j);
         }
         for j in new {
+            // Everything of its arrival goes out in one piece.
+            let out = j.out.clone();
+            let _ = out.send(conn::MARK);
             self.lan_join(j);
+            let _ = out.send(conn::MARK);
         }
         let n = self.lan.as_ref().map_or(0, |l| l.guests.len());
         for i in 0..n {
@@ -915,6 +919,13 @@ impl Server {
             .unwrap_or_default();
         for i in gone.into_iter().rev() {
             self.lan_leave(i);
+        }
+    }
+
+    /// Start, then end, of what one tick sends the guests ([`conn::MARK`]).
+    pub(crate) fn lan_tick_mark(&self) {
+        for g in self.lan.iter().flat_map(|l| &l.guests) {
+            let _ = g.out.send(conn::MARK);
         }
     }
 

@@ -3,6 +3,7 @@
 //! `Link` as over the network, delivered to the server as "identifier + body" (no framing, no
 //! compression, no encryption: a few dozen bytes per packet).
 
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
@@ -15,13 +16,41 @@ pub struct Peer {
     events: Sender<Event>,
     link: Arc<Link>,
     uuid: u128,
+    /// Events of the tick in progress, published together at its end ([`Self::hold`]).
+    held: RefCell<Vec<Event>>,
+    holding: Cell<bool>,
     /// Client packets: VarInt identifier then body. Closed when the client quits.
     pub packets: Receiver<Vec<u8>>,
 }
 
 impl Peer {
-    /// Publishes an event; false if the client is gone.
+    /// Publishes an event, or keeps it while the events are held; false if the client is gone.
     pub fn send(&self, e: Event) -> bool {
+        if self.holding.get() {
+            self.held.borrow_mut().push(e);
+            return true;
+        }
+        self.publish(e)
+    }
+
+    /// The events are kept until [`Self::release`]: the client never draws a tick half done.
+    pub fn hold(&self) {
+        self.holding.set(true);
+    }
+
+    pub fn holding(&self) -> bool {
+        self.holding.get()
+    }
+
+    /// Publishes the events kept, in their order; the next ones go out at once again.
+    pub fn release(&self) {
+        self.holding.set(false);
+        for e in self.held.borrow_mut().drain(..) {
+            self.publish(e);
+        }
+    }
+
+    fn publish(&self, e: Event) -> bool {
         if let Event::Joined { login, .. } = &e {
             // What the network thread does on receiving `login`.
             self.link.set_player_id(login.player_id);
@@ -40,6 +69,12 @@ impl Peer {
     }
 }
 
+impl Drop for Peer {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// Opens an in-memory session for player `uuid`.
 pub fn session(data: Arc<rc_data::VersionData>, uuid: u128) -> Result<(Session, Peer), Error> {
     let ids = crate::ids::Ids::resolve(&data)?;
@@ -47,6 +82,6 @@ pub fn session(data: Arc<rc_data::VersionData>, uuid: u128) -> Result<(Session, 
     let (ptx, prx) = crossbeam_channel::unbounded();
     let names = crate::protolog::Names::new(&data);
     let link = Arc::new(Link::with_sink(Some(Sink::Memory(ptx)), ids, names, Cookies::default()));
-    let peer = Peer { events: etx, link: link.clone(), uuid, packets: prx };
+    let peer = Peer { events: etx, link: link.clone(), uuid, held: RefCell::default(), holding: Cell::new(false), packets: prx };
     Ok((Session { events: erx, data, link }, peer))
 }

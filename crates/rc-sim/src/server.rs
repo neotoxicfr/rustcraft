@@ -1660,6 +1660,7 @@ impl Server {
         } else {
             // Only this tick may send its end relight to the light thread (`light_async.rs`).
             self.light_async.in_turn = true;
+            self.hold_tick();
             self.game_tick();
             self.light_async.in_turn = false;
             if self.lan.is_some() {
@@ -1681,6 +1682,7 @@ impl Server {
         }
         self.stage_log.lap(TickStage::ChunkAdoption);
         self.send_chunks();
+        self.release_tick();
         if let Some(marks) = &mut self.send_landmarks {
             for line in marks.after_sending(self.sent.len(), self.queue.is_empty(), Instant::now()) {
                 eprintln!("{line}");
@@ -1737,6 +1739,21 @@ impl Server {
             self.cmd.ticking.end_tick_work();
         }
         true
+    }
+
+    /// From here to [`Self::release_tick`], what is sent to the players is kept: a tick reaches
+    /// each client whole, however long it takes, as in the game.
+    pub(crate) fn hold_tick(&self) {
+        self.peer.hold();
+        self.lan_tick_mark();
+    }
+
+    /// The packets of the tick go out, its chunks included. Nothing held (paused): nothing done.
+    pub(crate) fn release_tick(&self) {
+        if self.peer.holding() {
+            self.peer.release();
+            self.lan_tick_mark();
+        }
     }
 
     /// Closing (§ 8): full save waiting for the writes, then lock released.

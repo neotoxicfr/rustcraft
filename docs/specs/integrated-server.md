@@ -326,6 +326,10 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
 - **20 ticks per second** (50 ms; changeable with `/tick rate`). Next tick deadline +=
   50 ms; if the server is more than 1 s + 20 ticks behind, it skips the lag (warning at most
   every 10 s); otherwise it catches up by chaining ticks without waiting.
+- What a tick sends is kept until its chunks are sent, then reaches each player in one piece (the
+  host's client as a batch of events, a guest's in one write to its connection): no client ever
+  draws a tick half done, however long it takes. What answers a player's packet, before the tick,
+  leaves at once; the arrival of a guest is kept and sent whole too.
 - One tick: (1) process the queued messages received from the client; (2) server tick
   (`block-behaviours.md` § 1.1: functions, clocks, time sync every 20 ticks,
   each world § 1.2, network = player ticks § 4.3, player list); (3) **sending of
