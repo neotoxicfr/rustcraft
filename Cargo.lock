@@ -2326,6 +2326,7 @@ dependencies = [
  "rc-env",
  "rc-light",
  "rc-mesh",
+ "rc-pack-shaders",
  "rc-physics",
  "rc-proto",
  "rc-proto-v777",

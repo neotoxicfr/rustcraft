@@ -98,13 +98,18 @@ struct Change {
     text: Option<String>,
 }
 
-/// What the packs of the stack replace; `None` if every shader and effect is the game's. Without a pack that
-/// has shaders, effects or a filter, only the packs' file lists are read: the game's archive stays closed.
+/// A pack of the stack has shaders, effects or a filter: only then does [`scan`] have something to compare. Only the
+/// packs' file lists are read, the game's archive stays closed.
+pub fn may_replace(assets: &Assets) -> bool {
+    assets.sources().iter().any(|s| s.is_pack() && (s.has_folder(&FOLDERS) || s.has_filter()))
+}
+
+/// What the packs of the stack replace; `None` if every shader and effect is the game's.
 pub fn scan(assets: &Assets) -> Option<Replaced> {
-    let layers = assets.sources();
-    if !layers.iter().any(|s| s.is_pack() && (s.has_folder(&FOLDERS) || s.has_filter())) {
+    if !may_replace(assets) {
         return None;
     }
+    let layers = assets.sources();
     let listed: Vec<Vec<(String, File)>> = layers.iter().map(files).collect();
     // From bottom to top: the rank of the layer each file comes from, the filter of a pack before its own files.
     let mut stack: BTreeMap<String, (File, usize)> = BTreeMap::new();

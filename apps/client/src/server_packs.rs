@@ -1173,6 +1173,8 @@ impl App {
 
 #[cfg(test)]
 mod recovery_tests;
+#[cfg(test)]
+mod tests_ecarts_sh04;
 
 #[cfg(test)]
 mod tests {

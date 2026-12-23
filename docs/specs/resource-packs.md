@@ -182,8 +182,9 @@ In configuration, the vanilla server waits for a terminal response before contin
 - Everything is re-read from the new stack: block models and textures, items, entities,
   interface (sprites, fonts, language), sky, panorama, weather, particles, sounds. World
   sections are re-meshed.
-- Reload failure: player choices cleared (`resourcePacks` and `incompatibleResourcePacks`
-  too), new attempt with only the required packs, then notification `resourcePack.load_fail`.
+- Reload failure (default font, shader the game refuses: § 6.1): player choices cleared (`resourcePacks` and
+  `incompatibleResourcePacks` too), new attempt with only the required packs, then notification
+  `resourcePack.load_fail`.
 
 ### 6.1 Shaders and screen effects
 
@@ -239,7 +240,15 @@ its settings, then linked by its rules. A refused pipeline makes the whole reloa
 - A file that includes itself without end fills the memory of the game; here the program is refused (256 levels, 64 MiB
   in all). An expression of several thousand terms overflows the stack of the compiler, in the game as here.
 
-Neither the comparison nor the verdict is wired to the reload yet.
+On every load of the resources (startup, reload), a thread compares and judges while the fonts are read and the block
+models baked (`pack_shaders.rs`); without `shaders/`, `post_effect/` or a filter in any pack, there is no thread and the
+game's archive is not opened. A refusal is a failed load, like a default font that cannot be read: the player's packs go,
+the server packs being loaded are told **6**, those in use stay and are told **0** again (§ 5.3). The verdict does not
+depend on the video settings: a fault that only improved transparency would show is refused with the option off too.
+Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
+server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
+ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use, but nothing draws
+with them yet.
 
 ## 7. Known differences in Rustcraft
 

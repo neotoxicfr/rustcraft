@@ -91,6 +91,7 @@ mod options;
 mod outline;
 mod overlays;
 mod pack_screen;
+mod pack_shaders;
 mod pack_stack;
 mod panorama;
 mod particles;
