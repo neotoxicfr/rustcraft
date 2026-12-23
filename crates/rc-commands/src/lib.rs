@@ -22,6 +22,8 @@ mod data_share_equivalence_tests;
 mod suggest_bench;
 #[cfg(test)]
 mod suggest_equivalence_tests;
+#[cfg(test)]
+mod tests_ecarts_m19;
 
 pub use data::Data;
 pub use parse::{Ctx, Parse, parse};

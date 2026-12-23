@@ -1555,7 +1555,7 @@ fn suggest_coords(b: &mut Builder<'_>, n: usize, int: bool, data: &Data) {
     } else if int && let Some(p) = data.target_block {
         [p[0].to_string(), p[1].to_string(), p[2].to_string()]
     } else if !int && let Some(p) = data.target_point {
-        [format!("{:.2}", p[0]), format!("{:.2}", p[1]), format!("{:.2}", p[2])]
+        p.map(|v| crate::javafmt::fixed(v, 2))
     } else {
         ["~".into(), "~".into(), "~".into()]
     };

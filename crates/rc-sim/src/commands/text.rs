@@ -137,60 +137,11 @@ pub fn hover_text(c: &mut Component, t: Component) {
 }
 
 /// Reals written like the game (`1.0`, `0.5`, `1.0E7`, `1.0E-4`), shared with the parsing.
-pub use rc_commands::javafmt::{jd, jf};
+pub use rc_commands::javafmt::{fixed, jd, jf};
 
 /// `String.format(Locale.ROOT, "%.2f")` ([`fixed`]).
 pub fn f2(v: f64) -> String {
     fixed(v, 2)
-}
-
-/// `String.format(Locale.ROOT, "%.<decimals>f")`. Java rounds half up on the shortest decimal
-/// digits of the real (1.125 gives 1.13, and 1.005 gives 1.01), where Rust rounds the exact binary
-/// value half to even. A single is widened first, like the game's: 0.005 of a single gives 0.00.
-pub fn fixed(v: f64, decimals: usize) -> String {
-    if v.is_nan() {
-        return "NaN".into();
-    }
-    if v.is_infinite() {
-        return if v > 0.0 { "Infinity".into() } else { "-Infinity".into() };
-    }
-    // Shortest digits and decimal exponent of the magnitude: `d.ddde<x>` is 0.ddd * 10^(x + 1).
-    let sci = format!("{:e}", v.abs());
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).map(|b| b - b'0').collect();
-    let exp: i32 = exp.parse().unwrap_or(0);
-    // The value in units of the last decimal, as decimal digits: the leading `keep` digits, zeros
-    // past the last.
-    let keep = exp + 1 + decimals as i32;
-    let mut n: Vec<u8> = match usize::try_from(keep) {
-        Ok(k) if k >= digits.len() => {
-            let mut n = digits.clone();
-            n.resize(k, 0);
-            n
-        }
-        Ok(k) if k > 0 => digits[..k].to_vec(),
-        _ => vec![0],
-    };
-    // The first dropped digit decides, half up.
-    if usize::try_from(keep).ok().and_then(|k| digits.get(k)).is_some_and(|&d| d >= 5) {
-        match n.iter().rposition(|&d| d != 9) {
-            Some(i) => {
-                n[i] += 1;
-                n[i + 1..].fill(0);
-            }
-            None => {
-                n.fill(0);
-                n.insert(0, 1);
-            }
-        }
-    }
-    while n.len() <= decimals {
-        n.insert(0, 0);
-    }
-    let text: String = n.iter().map(|&d| char::from(b'0' + d)).collect();
-    let (int, frac) = text.split_at(text.len() - decimals);
-    let point = if decimals > 0 { "." } else { "" };
-    format!("{}{int}{point}{frac}", if v.is_sign_negative() { "-" } else { "" })
 }
 
 /// Component → network NBT (the game's compact form: bare string if unstyled text).
