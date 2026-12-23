@@ -234,7 +234,8 @@ impl Server {
         let outer_hit = if direct.is_none() { self.proj.direct_hit.take() } else { None };
         let me = self.proj.blast_next.take();
         let outer_ent = std::mem::replace(&mut self.proj.blast_ent, me);
-        let exploding = source.map(|m| m.uuid).or(self.proj.blast_by_next.take());
+        let by_next = self.proj.blast_by_next.take();
+        let exploding = source.map(|m| m.uuid).or(by_next);
         let outer_by = std::mem::replace(&mut self.proj.blast_by, exploding);
         // Direct source in water: the exploding mob, otherwise the value
         // set by the caller (TNT, projectile), consumed here.

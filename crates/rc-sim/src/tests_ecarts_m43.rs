@@ -188,8 +188,8 @@ enum Bomb {
     Fireball,
     WitherSkull,
     RitualCrystal,
-    EndCrystal,
-    PrimedTnt,
+    StruckCrystal,
+    LitTnt,
 }
 
 /// Blows `bomb` up at [`BLAST`], on the red team or on none.
@@ -221,17 +221,17 @@ fn blow_up(p: &mut Probe, bomb: Bomb, in_team: bool) {
             let ground = BlockHit { loc: BLAST, pos: [0, -64, 2], face: 1, inside: false, border: false };
             p.s.proj_hit(&mut ball, Hit::Block(ground));
         }
-        Bomb::RitualCrystal | Bomb::EndCrystal => {
+        Bomb::RitualCrystal | Bomb::StruckCrystal => {
             let id = p.s.spawn_crystal(BLAST, 0.0, false);
             let uuid = p.s.crystal(id).expect("crystal").uuid;
             join(p, uuid);
-            if bomb == Bomb::EndCrystal {
+            if bomb == Bomb::StruckCrystal {
                 assert!(p.s.crystal_hurt(id, "minecraft:arrow", None), "not set off");
             } else {
                 p.s.respawn_stage_tick(crate::mobs::end::fight::Stage::SummoningDragon, &[id], 100);
             }
         }
-        Bomb::PrimedTnt => {
+        Bomb::LitTnt => {
             let id = summon(p, "tnt 0.5 -59.5 2.0 {fuse:1,NoGravity:1b}");
             let uuid = p.s.bs.entities.list.iter().find(|e| e.id == id).expect("TNT").uuid;
             join(p, uuid);
@@ -268,8 +268,8 @@ fn a_blast_spares_the_team_of_what_explodes() {
         Bomb::Fireball,
         Bomb::WitherSkull,
         Bomb::RitualCrystal,
-        Bomb::EndCrystal,
-        Bomb::PrimedTnt,
+        Bomb::StruckCrystal,
+        Bomb::LitTnt,
     ];
     for open_criterion in [false, true] {
         let mut raw = std::collections::BTreeMap::new();
@@ -301,7 +301,7 @@ fn a_blast_spares_the_team_of_what_explodes() {
                     !p.s.proj.list.iter().any(|b| b.id == bullet && !b.removed),
                     !p.s.life.drops.iter().any(|d| d.id == item && !d.is_removed() && d.health == 5),
                 ];
-                let spared = in_team && !matches!(bomb, Bomb::EndCrystal | Bomb::PrimedTnt);
+                let spared = in_team && !matches!(bomb, Bomb::StruckCrystal | Bomb::LitTnt);
                 let what = format!("{bomb:?}, in the team {in_team}, open criterion {open_criterion}");
                 assert_eq!(hurt, [!spared; 8], "{what}");
                 if spared {
