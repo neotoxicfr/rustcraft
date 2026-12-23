@@ -63,6 +63,8 @@ pub struct Extra {
     pub friends: i32,
     /// Active effects.
     pub effects: Vec<Effect>,
+    /// Absorption reserve, used up before the health (`AbsorptionAmount`).
+    pub absorption: f32,
     /// Variant and sound variant re-read (identifiers), resolved in the registry by the
     /// server (`resolve_variants`).
     pub variant_names: [Option<String>; 2],
@@ -100,6 +102,7 @@ impl Default for Extra {
             fly_speed: 0.1,
             friends: 0,
             effects: Vec::new(),
+            absorption: 0.0,
             variant_names: [None, None],
             forced_age: 0,
             forced_timer: 0,
@@ -201,6 +204,7 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
     if let Some(Nbt::List(l)) = e.get("active_effects") {
         x.effects = l.iter().filter_map(Effect::from_nbt).collect();
     }
+    x.absorption = nbtio::float(e, "AbsorptionAmount").unwrap_or(0.0);
     if variant_regs(m.kind).is_some() {
         // Identifier without namespace: `minecraft:` (identifier codec).
         let id = |k: &str| {
@@ -214,6 +218,7 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
 pub fn save_extra(m: &Mob, e: &mut Nbt) {
     let set = |e: &mut Nbt, k: &str, v: Nbt| nbtio::set(e, k, v);
     let x = &m.x;
+    set(e, "AbsorptionAmount", Nbt::Float(x.absorption));
     // Written only if set (like the game).
     for (k, on) in [("CustomNameVisible", x.name_visible), ("Silent", x.silent), ("NoGravity", m.surf.no_gravity), ("Glowing", x.glowing)]
     {
@@ -635,6 +640,7 @@ impl Server {
             }
         }
         n.fall_distance = from.fall_distance;
+        // The time of the memory, not the player it names: the experience drops, nobody is credited.
         n.last_hurt_by_player = from.last_hurt_by_player;
         n.hurt_time = from.hurt_time;
         n.body_yaw = from.body_yaw;
@@ -646,6 +652,7 @@ impl Server {
         // stays occupied, and a hit, its death or the end of the bed wakes it (`npc_wake`).
         n.set(14, rc_proto_v777::entity::Meta::BlockPos(self.npc_sleeping(from)));
         Self::copy_conversion_common(from, &mut n, keep_pickup);
+        self.copy_portal_cooldown(from.id, n.id);
         let team = self.team_name_of(from.uuid);
         self.conversion_join_team(team.as_deref(), from, &n);
         if n.kind.ageable() && from.kind.ageable() {
@@ -656,8 +663,7 @@ impl Server {
         self.convert_mounts(from, &mut n);
         // G4-F07a: the new form keeps the lead's holder (link sent at spawn).
         if let Some(l) = from.leash.as_deref().filter(|l| l.holder.is_some()) {
-            n.leash =
-                Some(Box::new(super::leash::Leash { holder: l.holder, anchor: l.anchor, angular: 0.0, home: None }));
+            n.leash = Some(super::leash::Leash::new(l.holder, l.anchor));
         }
         if from.kind.zombie_like() && n.kind.zombie_like() && from.can_break_doors {
             super::brains::set_can_break_doors(&mut n, true);
@@ -673,14 +679,18 @@ impl Server {
     /// What every conversion hands to the new mob, a single one or each cube of a split (the age
     /// aside, which the callers copy into their own fields): effects, baby, pickup, hand, AI,
     /// persistence, name, "on fire" flag, permanent and temporary invulnerability, silence,
-    /// gravity and the saved absorption, portal delay, tags and custom data. Not the delay after a
-    /// hit: the new mob starts with none, so the next hit lands in full.
+    /// gravity and the saved tags and custom data. Not the delay after a hit: the new mob starts
+    /// with none, so the next hit lands in full.
     pub(crate) fn copy_conversion_common(from: &Mob, n: &mut Mob, keep_pickup: bool) {
         // The flag of a burning mob, not its fire: the new mob shows flames until its first tick
         // (quirk of the game, reproduced).
         n.fire_flag = from.fire > 0 && !crate::inside_blocks::mob_fire_immune(from);
+        // The absorption reserve first, brought down to what the new mob can hold (nothing without
+        // an effect), then the effects given anew: the absorption effect fills it again.
+        super::effects::set_absorption(n, from.x.absorption);
         for e in &from.x.effects {
             super::effects::add(&mut n.x.effects, e.clone());
+            super::effects::effect_started(n, &e.id, e.amp);
         }
         super::effects::apply_mob_modifiers(n);
         if from.is_baby() {
@@ -693,15 +703,15 @@ impl Server {
         n.no_ai = from.no_ai;
         n.persistent |= from.persistent;
         n.custom_name = from.custom_name.clone();
-        // Flags, invulnerability; absorption, portal delay, tags and custom
-        // data (kept in the compound read).
+        // Flags, invulnerability; tags and custom data (kept in the compound read). The portal delay
+        // runs apart from the mobs: the callers copy it (`copy_portal_cooldown`).
         n.x.name_visible = from.x.name_visible;
         n.x.silent = from.x.silent;
         n.surf.no_gravity = from.surf.no_gravity;
         n.invulnerable = from.invulnerable;
         n.temporary_invulnerability_ticks = from.temporary_invulnerability_ticks;
         if let Some(src) = &from.nbt {
-            for key in ["AbsorptionAmount", "PortalCooldown", "Tags", "data"] {
+            for key in ["Tags", "data"] {
                 if let Some(v) = src.get(key) {
                     let dst = n.nbt.get_or_insert_with(|| Nbt::Compound(Vec::new()));
                     nbtio::set(dst, key, v.clone());

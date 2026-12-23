@@ -8,7 +8,6 @@ use hashbrown::HashMap;
 use std::time::Instant;
 
 use rc_text::{Component, StyledChar};
-use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use crate::gui::Gui;
 use crate::kept_text::Kept;
@@ -292,13 +291,12 @@ fn listed_players(players: &PlayerList, only: Option<&[String]>) -> Vec<PlayerIt
     v.into_iter().map(|(uuid, name)| PlayerItem { uuid, name }).collect()
 }
 
-/// Teams with at least one known member excluding spectators (order of the team names).
+/// Teams with at least one known member excluding spectators (order of the scoreboard's table).
 fn team_items(players: &PlayerList, scores: &Scoreboard) -> Vec<TeamItem> {
-    let mut names: Vec<&String> = scores.teams.keys().collect();
-    names.sort();
     let mut rng = rc_audio::JavaRandom::from_entropy();
-    names
-        .into_iter()
+    scores
+        .team_order
+        .iter_stream()
         .filter_map(|team| {
             let members: Vec<String> =
                 scores.members.iter().filter(|(_, t)| *t == team).map(|(h, _)| h.clone()).collect();
@@ -379,9 +377,11 @@ impl SpectatorUi {
                 };
                 *m = Menu::new(category);
             }
-            // Members of the team in UUID order, like the player category.
+            // Members of the team in UUID order, like the player category; those who became
+            // spectators since the menu was opened are left out.
             Item::Team(t) => {
                 let mut players = t.players;
+                players.retain(|p| !self.spectators.contains(&p.uuid));
                 players.sort_by_key(|p| uuid_key(p.uuid));
                 *m = Menu::new(Category::Players(players));
             }
@@ -403,7 +403,7 @@ impl SpectatorUi {
         }
     }
 
-    /// Middle button: uses the selected slot, or opens the menu.
+    /// Key of the menu (middle button by default): uses the selected slot, or opens the menu.
     pub fn action_key(&mut self, players: &PlayerList, scores: &Scoreboard) -> Action {
         self.last_selection = Some(Instant::now());
         self.game_modes(players);
@@ -433,6 +433,11 @@ impl SpectatorUi {
     fn alpha(&self) -> f32 {
         let since = self.last_selection.map_or(f32::MAX, |t| t.elapsed().as_secs_f32() * 1000.0);
         ((FADE_DELAY_MS - since) / FADE_TIME_MS).clamp(0.0, 1.0)
+    }
+
+    /// Face of the skin received for a player.
+    pub(crate) fn face(&self, uuid: u128) -> Option<&Vec<u8>> {
+        self.faces.get(&uuid)
     }
 
     /// Skin received: face (8, 8) then hat (40, 8) blended on top.
@@ -611,21 +616,10 @@ impl crate::App {
         self.spectator_act(a);
     }
 
-    /// Spectator in-game input: middle button (selected slot).
-    pub(crate) fn spectator_event(&mut self, e: &WindowEvent) -> bool {
-        if self.env.game_mode != 3 || !self.grabbed || self.chat.input.is_some() {
-            return false;
-        }
-        match e {
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Middle, .. } => {
-                let a = self.spectator.action_key(&self.players, &self.scores);
-                self.spectator_act(a);
-                true
-            }
-            // The wheel goes through the common wheel (`game_scroll`): sensitivity, discrete mode
-            // and accumulation, then menu or flight speed.
-            _ => false,
-        }
+    /// Key of the spectator menu, at the tick (`act_tick`): selected slot, or menu opened.
+    pub(crate) fn spectator_menu_key(&mut self) {
+        let a = self.spectator.action_key(&self.players, &self.scores);
+        self.spectator_act(a);
     }
 }
 
@@ -661,6 +655,10 @@ pub fn face_of(img: &rc_assets::texture::Image) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m36_spectator.rs"]
+mod tests_ecarts_m36_spectator;
 
 #[cfg(test)]
 mod tests {
@@ -854,6 +852,7 @@ mod tests {
                 color,
                 options: 0,
             };
+            scores.team_order.insert("team");
             scores.teams.insert("team".into(), crate::scoreboard::Team { params });
             scores.members.insert("Member".into(), "team".into());
             let teams = team_items(&players, &scores);

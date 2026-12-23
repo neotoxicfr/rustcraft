@@ -340,7 +340,7 @@ pub(crate) fn group_has(group: &str, slot: &str) -> bool {
     }
 }
 
-fn op_of(s: Option<&str>) -> i32 {
+pub(crate) fn op_of(s: Option<&str>) -> i32 {
     match s {
         Some("add_multiplied_base") => 1,
         Some("add_multiplied_total") => 2,
@@ -406,12 +406,17 @@ pub struct EquipAttrs {
     /// The player's scale attribute: `None` until the first attribute pass, then the clamped
     /// scale that pass computed, the default 1 included. The boxes of its poses are scaled by it.
     scale: Option<f32>,
+    /// The body whose velocity the server simulates: it takes the attributes as they are sent.
+    pub(crate) motion: crate::mobs::player_velocity::PlayerMotion,
+    /// Enchantments of the worn items tied to where the player stands (Soul Speed, Frost Walker).
+    pub(crate) worn: crate::ench_fx::WornEffects,
 }
 
 impl EquipAttrs {
     /// The client recreated its player (respawn): everything must be sent again.
     pub fn forget_sent(&mut self) {
         self.sent.clear();
+        self.motion = Default::default();
     }
 
     /// A new player entity (after the end credits) spots its worn equipment afresh at its first
@@ -420,6 +425,7 @@ impl EquipAttrs {
         self.last = Default::default();
         self.mods.clear();
         self.frost = 0.0;
+        self.worn = Default::default();
     }
 
     /// The client starts a sprint: its speed modifier is put on again.
@@ -791,6 +797,7 @@ impl Server {
                 .map(|(mid, amount, op)| Modifier { id: mid.clone(), amount: *amount, operation: *op })
                 .collect();
             out.push(Attribute { id, base, modifiers });
+            self.life.attrs.motion.attribute(self.on_ground, d.name, base, &mods);
             self.life.attrs.sent.insert(id, (base, mods));
         }
         if !out.is_empty() {

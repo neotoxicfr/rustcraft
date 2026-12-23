@@ -2127,6 +2127,8 @@ impl App {
         self.chat.confirm = None;
         self.exact.dialog = Some(next);
         self.exact.dialog_ticks = 0;
+        // Over the loading screen, a dialog that pauses would keep it from ever closing.
+        self.front.leave_loading(true);
         self.keys.clear();
         self.grab(false);
     }
@@ -2189,6 +2191,7 @@ impl App {
         if self.exact.dialog.take().is_none() {
             return;
         }
+        self.front.back_to_loading();
         self.menus.bring_back();
         if self.chat.is_open() {
             // The chat is back as at its opening: text kept, cursor at the end, no suggestions until

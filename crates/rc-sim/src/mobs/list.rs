@@ -114,6 +114,7 @@ impl Mobs {
 
     /// Slot `slot` removed, the later ones shifted down by one (index to redo); its content is
     /// returned.
+    #[cfg(test)]
     pub(crate) fn remove_slot(&mut self, slot: usize) -> Option<Box<Mob>> {
         let m = self.list.slots.remove(slot);
         self.index.mark_stale();

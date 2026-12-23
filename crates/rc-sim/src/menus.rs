@@ -166,6 +166,10 @@ pub trait Env {
     fn items(&self) -> &Items;
     /// Infinite materials (creative).
     fn creative(&self) -> bool;
+    /// An enchantment of this armor piece keeps it on whoever wears it (curse of binding).
+    fn locks_armor(&self, _: &Stack) -> bool {
+        false
+    }
     /// Held slot of the hotbar (0..9).
     fn selected(&self) -> usize;
     /// Item thrown by the player (`thrown`: thrown in front of them).
@@ -602,7 +606,7 @@ impl Menu {
         if let Role::Armor(_) | Role::MountEquip(_) = self.slots[i].role
             && let Some(s) = self.get(inv, i)
             && !env.creative()
-            && env.items().enchantment(s, "minecraft:binding_curse") > 0
+            && env.locks_armor(s)
         {
             return false;
         }

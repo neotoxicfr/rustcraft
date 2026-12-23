@@ -751,12 +751,8 @@ impl Server {
         let v = eff * f64::from(self.mobs.rng.next_float()) * 0.5;
         match t {
             Ent::Player => {
-                let pv = self.mobs.player_vel;
-                let nv = [pv[0] + hx, pv[1] + v, pv[2] + hz];
-                self.mobs.player_vel = nv;
-                let velocity = super::super::track::lp_quantize(nv);
-                let _ = self
-                    .send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id: self.player_id, velocity }));
+                self.player_add_velocity([hx, v, hz]);
+                self.request_player_velocity();
             }
             Ent::Mob(id) => {
                 if let Some(i) = self.mob_index(id)

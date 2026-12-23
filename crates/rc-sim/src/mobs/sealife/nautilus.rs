@@ -865,6 +865,7 @@ impl Server {
                             ty: "minecraft:mob_attack",
                             victim: crate::ench_fx::Side::Mob(o.as_mut()),
                             attacker: Some(crate::ench_fx::Side::Mob(m)),
+                            proj: None,
                             direct: true,
                         };
                         self.post_attack(&mut hit, w.as_ref());

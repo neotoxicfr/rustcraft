@@ -33,6 +33,12 @@ pub struct HashOrder {
     min_n: usize,
 }
 
+impl Default for HashOrder {
+    fn default() -> HashOrder {
+        HashOrder::new(16, 0.75)
+    }
+}
+
 impl HashOrder {
     /// Empty table sized for `expected` keys at load `f` (16 and 0.75 by default in the game).
     pub fn new(expected: usize, f: f32) -> HashOrder {

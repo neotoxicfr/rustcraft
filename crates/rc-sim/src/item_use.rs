@@ -412,6 +412,7 @@ impl Server {
                         let dd = (xd * xd + zd * zd).max(0.001);
                         self.player_add_velocity([xd / dd * 4.0, 0.2, zd / dd * 4.0]);
                     }
+                    self.request_player_velocity();
                 }
             }
             _ => {
@@ -813,7 +814,7 @@ impl Server {
         }
         let worn = self.slots[target].clone();
         let creative = self.game_mode == 1;
-        let locked = worn.as_ref().is_some_and(|w| self.life.items.enchantment(w, "minecraft:binding_curse") > 0);
+        let locked = worn.as_ref().is_some_and(|w| self.ench_has(w, "minecraft:prevent_armor_change"));
         if (locked && !creative) || worn.as_ref().is_some_and(|w| crate::items::same(w, s)) {
             return true;
         }
@@ -1001,7 +1002,7 @@ impl Server {
         for i in 0..m.equipment.len() {
             let Some(worn) = m.equipment[i].clone() else { continue };
             let Some(eq) = self.comp_json(&worn, "minecraft:equippable") else { continue };
-            let locked = self.life.items.enchantment(&worn, "minecraft:binding_curse") > 0 && self.game_mode != 1;
+            let locked = self.game_mode != 1 && self.ench_has(&worn, "minecraft:prevent_armor_change");
             if !eq["can_be_sheared"].as_bool().unwrap_or(false) || locked {
                 continue;
             }

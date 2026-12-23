@@ -1547,6 +1547,7 @@ impl Server {
         // The previous tick's relight, if it went to the light thread: every light read, write
         // and broadcast of this tick comes after it.
         self.join_light(crate::light_async::Site::Tick);
+        self.run_enchantment_functions(); // of the blows received since the last tick
         // Chunks that arrived between the two ticks.
         self.wake_chunks();
         let blocks_at_tick_end = Self::blocks_sent_at_tick_end();
@@ -1606,6 +1607,9 @@ impl Server {
             self.teleport = self.teleport.map(|(n, p, _)| (n, p, self.tick));
             self.send_teleport();
         }
+        // The players' velocities their hurts asked for, with the entity tracking: before anything
+        // moves this tick, after the players' own tick of the last one.
+        self.send_requested_velocities();
         // Entity walk (`walk.rs`): every entity of the world in the order it joined the
         // world's list, every kind together, the player's world part at its rank (mining, demo,
         // menu broadcast, advancements sent); then the player's health, pushes and pickups.

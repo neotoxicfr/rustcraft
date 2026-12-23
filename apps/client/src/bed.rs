@@ -442,6 +442,7 @@ impl crate::App {
         match kind {
             0 => self.chat.add_client(Component::translate("block.minecraft.spawn.not_valid", vec![])),
             4 => self.open_win_screen(),
+            5 if param == 0.0 => self.open_demo_intro(),
             5 => {
                 let msg = self.renderer.as_ref().and_then(|r| {
                     let options = &self.options;
@@ -465,6 +466,24 @@ impl crate::App {
             12 => self.bed.limited_crafting = param == 1.0,
             _ => {}
         }
+    }
+
+    /// Welcome of the demo, in place of the open screen, the loading one included (left open under a
+    /// welcome that pauses the game, it would never close): like in the game, the server is not told
+    /// that this one closed.
+    fn open_demo_intro(&mut self) {
+        let Some(r) = &self.renderer else { return };
+        let options = &self.options;
+        self.menus.world.demo_keys = ["forward", "left", "back", "right", "jump", "inventory"]
+            .map(|k| crate::options::key_label(&r.gui.lang, options.s(&format!("key_key.{k}"))));
+        self.leave_screen();
+        self.bed.in_bed_chat = false;
+        self.front.leave_loading(false);
+        self.menus.close_all();
+        self.menus.open(crate::menus::Id::Confirm(crate::menus::Confirm::DemoIntro), false);
+        self.keys.clear();
+        self.grab(false);
+        self.debug.modifier_down = false;
     }
 
     /// Event 4: end screen (poem then credits), mouse released, chat closed.

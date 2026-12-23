@@ -2160,24 +2160,6 @@ impl Server {
     }
 
     /// Wear of an item of menu 0: Unbreaking, breaking.
-    /// Remaining wear after Unbreaking: each point is avoided with the chance of the enchantment
-    /// (armor: 2n / (5n + 5), other: n / (n + 1)), world's random draw.
-    pub(crate) fn unbreaking_kept(&mut self, s: &Stack, n: i32, armor: bool) -> i32 {
-        let unbreaking = self.life.items.enchantment(s, "minecraft:unbreaking");
-        if unbreaking <= 0 {
-            return n;
-        }
-        let u = unbreaking as f32;
-        let p = if armor { 2.0 * u / (5.0 * u + 5.0) } else { u / (u + 1.0) };
-        let mut removed = 0;
-        for _ in 0..n {
-            if self.life.rng.next_float() < p {
-                removed += 1;
-            }
-        }
-        n - removed
-    }
-
     pub(crate) fn hurt_item(&mut self, slot: usize, n: i32) {
         if self.game_mode == 1 {
             return;
@@ -2187,10 +2169,7 @@ impl Server {
         if !items.damageable(&s) {
             return;
         }
-        // Formula chosen by the item (enchantable armor tag), not by the slot: an armor piece held
-        // in hand wears like armor, elytra worn on the chest like an ordinary item.
-        let armor = items.has_tag("minecraft:enchantable/armor", &s.id);
-        let n2 = self.unbreaking_kept(&s, n, armor);
+        let n2 = self.ench_item_count(Some(&s), "minecraft:item_damage", n);
         if n2 <= 0 {
             return;
         }

@@ -793,12 +793,15 @@ impl Server {
             && let Some(m) = self.mobs.list.get_mut(i)
             && let Some(n) = m.npc.as_mut()
         {
-            n.trading = false;
-            if let Some(o) = &mut n.offers {
-                for x in o.iter_mut() {
-                    x.special = 0;
-                }
-            }
+            Self::trade_over(n);
+        }
+    }
+
+    /// The trader no longer trades: the prices made for that customer go.
+    fn trade_over(n: &mut Npc) {
+        n.trading = false;
+        for x in n.offers.iter_mut().flatten() {
+            x.special = 0;
         }
     }
 
@@ -1493,8 +1496,8 @@ impl Server {
     }
 
     pub(crate) fn npc_stop_trading(&mut self, m: &mut Mob) {
-        if let Some(n) = m.npc.as_mut() {
-            n.trading = false;
+        if let Some(n) = m.npc.as_mut().filter(|n| n.trading) {
+            Self::trade_over(n);
         }
         if self.life.menu.as_ref().and_then(|mm| mm.merchant.as_ref()).is_some_and(|t| t.mob == m.id) {
             self.close_menu(true);
