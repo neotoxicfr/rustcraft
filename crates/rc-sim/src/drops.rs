@@ -614,7 +614,11 @@ impl Server {
             eprintln!("singleplayer: ground item {} ×{} at {pos:?} (delay {pickup_delay})", stack.id, stack.count);
         }
         let id = self.new_entity_id();
+        #[cfg(test)]
+        crate::compare_probe::own_draws(5);
         let yaw = self.life.rng.next_float() * 360.0;
+        #[cfg(test)]
+        crate::compare_probe::own_draws_end(true);
         let uuid = self.entity_uuid(n);
         let body = self.new_body(pos, vel, ITEM_SIZE, 0.2125);
         self.life.drops.push(ItemEnt {
@@ -695,22 +699,30 @@ impl Server {
 
     /// Random initial velocity.
     pub(crate) fn spawn_item_random(&mut self, pos: [f64; 3], stack: Stack, delay: i32) {
+        if stack.count <= 0 {
+            return;
+        }
+        // The item's own draws in the game, after its UUID, its bobbing and its yaw.
+        #[cfg(test)]
+        crate::compare_probe::own_draws(6);
         let vx = self.life.rng.next_double() * 0.2 - 0.1;
         let vz = self.life.rng.next_double() * 0.2 - 0.1;
+        #[cfg(test)]
+        crate::compare_probe::own_draws_end(false);
         self.spawn_item(pos, [vx, 0.2, vz], stack, delay);
     }
 
-    /// Loot placed at the center of a block, if the `block_drops` rule allows it.
+    /// Loot placed at the center of a block, if the `block_drops` rule allows it. Its spot is drawn
+    /// first, as by the game: the rule changes nothing to the draws which follow.
     pub(crate) fn pop_resource(&mut self, p: [i32; 3], stack: Stack) {
-        if !self.rule("minecraft:block_drops", true) {
-            return;
-        }
         let r = &mut self.life.rng;
         let mut off = || r.next_double() * 0.5 - 0.25;
         let x = f64::from(p[0]) + 0.5 + off();
         let y = f64::from(p[1]) + 0.5 + off() - ITEM_SIZE / 2.0;
         let z = f64::from(p[2]) + 0.5 + off();
-        self.spawn_item_random([x, y, z], stack, 10);
+        if self.rule("minecraft:block_drops", true) {
+            self.spawn_item_random([x, y, z], stack, 10);
+        }
     }
 
     /// Contents of a scattered container.
@@ -809,8 +821,12 @@ impl Server {
     pub(crate) fn add_orb_dir(&mut self, pos: [f64; 3], dir: [f64; 3], v: i32) {
         let id = self.new_entity_id();
         let rr = &mut self.life.rng;
+        #[cfg(test)]
+        crate::compare_probe::own_draws(5);
         let mut vel =
             [(rr.next_double() * 0.2 - 0.1) * 2.0, rr.next_double() * 0.2 * 2.0, (rr.next_double() * 0.2 - 0.1) * 2.0];
+        #[cfg(test)]
+        crate::compare_probe::own_draws_end(true);
         let l2 = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2];
         let mut pos = pos;
         if l2 > 0.0 {
@@ -881,6 +897,8 @@ impl Server {
         let (value, count, age, health) = (get("Value", 0), get("Count", 1).max(1), get("Age", 0), get("Health", 5));
         let vel = nbt.and_then(|n| crate::nbtio::motion(n.get("Motion"))).unwrap_or_default();
         let id = self.new_entity_id();
+        #[cfg(test)]
+        crate::compare_probe::next_seed();
         let uuid = self.entity_uuid(nbt);
         let (fire, on_ground, fall, common) = nbt.map(read_common).unwrap_or_default();
         let kept = nbt.map(Kept::read).unwrap_or_default();

@@ -10,6 +10,7 @@ description = "Shaders and screen effects that resource packs replace: what chan
 [dependencies]
 hashbrown.workspace = true
 libloading.workspace = true
+naga.workspace = true
 rayon.workspace = true
 rc-assets.workspace = true
 rc-data.workspace = true
@@ -18,7 +19,11 @@ sha1.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+# What wgpu does with the modules on each system, for the tests without a card.
+naga = { workspace = true, features = ["hlsl-out", "spv-out"] }
+pollster.workspace = true
 rc-testdata.workspace = true
+wgpu = { workspace = true, features = ["naga-ir"] }
 
 [lints]
 workspace = true

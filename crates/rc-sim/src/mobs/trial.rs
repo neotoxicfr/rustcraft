@@ -43,6 +43,14 @@ pub struct SpawnerBlocks {
     pub(crate) items: Vec<OminousItem>,
 }
 
+#[cfg(test)]
+impl SpawnerBlocks {
+    /// Number and position of the ominous item spawners (record of the comparison probe).
+    pub(crate) fn ominous_items(&self) -> impl Iterator<Item = (i32, [f64; 3])> {
+        self.items.iter().filter(|o| !o.removed).map(|o| (o.id, o.pos))
+    }
+}
+
 /// Settings written in a trial spawner's block entity (normal, ominous), as last read: lent to
 /// the ticks for as long as the block entity holds the same, instead of a copy on each of them.
 type InlineConfigs = [Option<Arc<Nbt>>; 2];

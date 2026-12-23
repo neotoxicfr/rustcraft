@@ -84,21 +84,34 @@ const MOST_SLOTS: u32 = 4096;
 
 const CUT: &str = "SPIR-V cut short";
 
-/// Reads a module. `Err`: not a module, or nothing the game could link.
-pub(crate) fn read(spirv: &[u8]) -> Result<Module, String> {
+/// The words of a module. `Err`: not one.
+pub(crate) fn words(spirv: &[u8]) -> Result<Vec<u32>, String> {
     let (words, rest) = spirv.as_chunks::<4>();
     let words: Vec<u32> = words.iter().map(|w| u32::from_le_bytes(*w)).collect();
-    let [0x0723_0203, _, _, _, _, body @ ..] = words.as_slice() else { return Err("not SPIR-V".into()) };
-    if !rest.is_empty() {
-        return Err(CUT.into());
+    if !matches!(words.as_slice(), [0x0723_0203, _, _, _, _, ..]) {
+        return Err("not SPIR-V".into());
     }
-    let mut reader = Reader::default();
-    let mut body = body;
+    if rest.is_empty() { Ok(words) } else { Err(CUT.into()) }
+}
+
+/// Numbers and operands of the instructions of a module.
+pub(crate) fn instructions(words: &[u32]) -> Result<Vec<(u32, &[u32])>, String> {
+    let (mut body, mut out) = (&words[5..], Vec::new());
     while let [head, ..] = body {
         let len = (head >> 16) as usize;
         let (instruction, after) = body.split_at_checked(len).filter(|_| len > 0).ok_or(CUT)?;
-        reader.instruction(head & 0xffff, &instruction[1..])?;
+        out.push((head & 0xffff, &instruction[1..]));
         body = after;
+    }
+    Ok(out)
+}
+
+/// Reads a module. `Err`: not a module, or nothing the game could link.
+pub(crate) fn read(spirv: &[u8]) -> Result<Module, String> {
+    let words = words(spirv)?;
+    let mut reader = Reader::default();
+    for (op, operands) in instructions(&words)? {
+        reader.instruction(op, operands)?;
     }
     if reader.interface.is_none() { Err("SPIR-V without an entry point".into()) } else { Ok(reader.module) }
 }
@@ -233,7 +246,7 @@ impl Reader {
     }
 }
 
-fn text(words: &[u32]) -> String {
+pub(crate) fn text(words: &[u32]) -> String {
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).take_while(|b| *b != 0).collect();
     String::from_utf8_lossy(&bytes).into_owned()
 }

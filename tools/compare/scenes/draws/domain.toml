@@ -1,0 +1,8 @@
+# What draws from the generator of a level, and what takes a seed of the counter.
+before = "../before/builds.txt"
+
+# A sound which draws nothing: what is spread next lands elsewhere.
+[fault]
+scene = "level-draws"
+replace = "playsound minecraft:block.bell.use master @a"
+by = ""

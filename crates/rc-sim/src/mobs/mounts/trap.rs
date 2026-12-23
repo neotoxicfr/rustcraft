@@ -25,7 +25,7 @@ pub struct Bolt {
     pub uuid: u128,
     life: i32,
     flashes: i32,
-    rng: JRand,
+    pub(crate) rng: JRand,
     pub(crate) pos: [f64; 3],
     /// Yaw, pitch and kept fields (tags, name…): from the compound of `/summon` or a command.
     pub(crate) rot: [f32; 2],

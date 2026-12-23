@@ -737,7 +737,8 @@ impl Server {
             Vec::new()
         };
         let count = if teams { groups.len() } else { targets.len() };
-        let mut rng = crate::rng::Rng::from_time();
+        // A generator of its own, of the kind the game creates for each command.
+        let mut rng = crate::mobs::jrand::JRand::from_time(0x5350_5244);
         let mut pos: Vec<[f64; 2]> =
             (0..count).map(|_| [x0 + rng.next_double() * (x1 - x0), z0 + rng.next_double() * (z1 - z0)]).collect();
         let dist = |a: [f64; 2], b: [f64; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();

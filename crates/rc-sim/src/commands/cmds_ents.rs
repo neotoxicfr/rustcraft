@@ -244,6 +244,8 @@ impl Server {
     /// `vehicle_chunk`: read as the passenger of an entity of that chunk, where it is filed when its
     /// own chunk was not read yet, and announced to those who hold its chunk alone.
     pub(crate) fn place_kept(&mut self, ty: &str, pos: [f64; 3], mut n: Nbt, vehicle_chunk: Option<(i32, i32)>) -> i32 {
+        #[cfg(test)]
+        crate::compare_probe::next_seed();
         self.next_entity += 1;
         let id = self.next_entity;
         let uuid = (self.life.rng.next_long() as u128) << 64 | self.life.rng.next_long() as u64 as u128;
