@@ -422,9 +422,10 @@ impl Server {
                     let id = if rot.is_some() { ids.move_entity_pos_rot } else { ids.move_entity_pos };
                     out.push(pk(id, |w| {
                         write_varint(w, m.id);
-                        let (n, steps): (i32, Vec<(i32, [i16; 3])>) = match d {
-                            Delta::Linear(v) => (0, vec![(0, *v)]),
-                            Delta::Steps(s) => (s.len() as i32, s.clone()),
+                        let (n, steps): (i32, &[(i32, [i16; 3])]) = match d {
+                            Delta::Linear(v) => (0, &[(0, *v)]),
+                            Delta::Step(ticks, v) => (1, &[(*ticks, *v)]),
+                            Delta::Steps(s) => (s.len() as i32, s),
                         };
                         write_varint(w, (n << 1) | i32::from(m.on_ground));
                         if n == 0 {
@@ -432,7 +433,7 @@ impl Server {
                                 x.encode(w);
                             }
                         } else {
-                            for (t, v) in &steps {
+                            for (t, v) in steps {
                                 write_varint(w, *t);
                                 for x in v {
                                     x.encode(w);

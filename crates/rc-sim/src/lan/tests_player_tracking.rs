@@ -480,10 +480,15 @@ fn a_players_attributes_reach_the_other_players() {
     assert!(run(&mut t, "attribute @s minecraft:scale base set 0.5"));
     t.s.sync_attributes();
     assert!(attribute_packets(&t, &g, host, "minecraft:scale").is_empty(), "nothing before the tracking pass");
-    t.s.lan_tick();
+    // A pass every two ticks.
+    for _ in 0..2 {
+        t.s.lan_tick();
+    }
     assert_eq!(attribute_packets(&t, &g, host, "minecraft:scale"), vec![Some(0.5)], "the change, once");
     t.s.sync_attributes();
-    t.s.lan_tick();
+    for _ in 0..2 {
+        t.s.lan_tick();
+    }
     assert!(attribute_packets(&t, &g, host, "minecraft:scale").is_empty(), "unchanged: nothing more");
 }
 

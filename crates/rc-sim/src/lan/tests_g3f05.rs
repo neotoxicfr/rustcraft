@@ -84,7 +84,10 @@ pub(super) fn open(tag: &str) -> T {
 pub(super) fn drain(t: &T) -> Vec<Event> {
     let mut out = Vec::new();
     while let Ok(e) = t.session.events.try_recv() {
-        out.push(e);
+        match e {
+            Event::Bundle(all) => out.extend(all),
+            e => out.push(e),
+        }
     }
     out
 }

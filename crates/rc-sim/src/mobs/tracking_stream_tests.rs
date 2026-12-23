@@ -302,9 +302,13 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// Then ECART-M12: the server simulates the player's velocity, sent at the tracking that follows a
 /// hurt; with the former damping and sending alone put back 28d57d48…eb81, 337,239 comes back
 /// (measured).
+/// Then ECART-CP-06: a player who never had any absorption is told of none, in the data packet its
+/// effects make; with that zero sent again b5f36125…2441, 337,243 comes back (measured), without it
+/// d6b6f6eb…e193. And a mob's step says how many ticks it lasts: told straight away, without them,
+/// d6b6f6eb…e193, 337,243 comes back (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("b5f36125b6094a66152ec95faa9a78906e8518ab8da942e853b96c176d292441", 337_243);
+    ("a37f695d3e5bf8edac8191359a00479f32571ed16352d3bde9a2dcb695a21379", 337_243);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

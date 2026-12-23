@@ -120,7 +120,7 @@ fn shulker_lifts_minecarts_and_the_lifted_mannequin_is_sent() {
     close(y, -58.0, "minecart on the shulker");
     close(deco(&p, DKind::Mannequin, 0.5).1[1], -58.0, "mannequin on the shulker");
     let up = p.take_events().iter().any(|e| match e {
-        Event::Entity(EntityEvent::Move(m)) if m.id == man => matches!(m.delta, Some(Delta::Linear(d)) if d[1] > 0),
+        Event::Entity(EntityEvent::Move(m)) if m.id == man => matches!(m.delta, Some(Delta::Step(_, d)) if d[1] > 0),
         Event::Entity(EntityEvent::Sync(s)) if s.id == man => s.path.steps.first().is_some_and(|st| st.0[1] > -58.5),
         _ => false,
     });

@@ -52,11 +52,13 @@ impl PositionPath {
     }
 }
 
-/// Delta relative to a base: linear or stepwise (units of 1/4096 block).
+/// Delta relative to a base: linear or stepwise (units of 1/4096 block). `Step`: the steps of a
+/// server, one, without a list; read back as `Steps`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Delta {
     Linear([i16; 3]),
     Steps(Vec<(i32, [i16; 3])>),
+    Step(i32, [i16; 3]),
 }
 
 /// Coordinate in delta units (1/4096 block), rounded like the game: to nearest, halves
@@ -76,6 +78,7 @@ impl Delta {
     pub fn path(&self, base: [f64; 3]) -> PositionPath {
         match self {
             Delta::Linear(d) => PositionPath { linear: true, steps: vec![(apply_delta(base, *d), 0)] },
+            Delta::Step(ticks, d) => PositionPath { linear: false, steps: vec![(apply_delta(base, *d), *ticks)] },
             Delta::Steps(list) => {
                 let mut at = base;
                 let steps = list

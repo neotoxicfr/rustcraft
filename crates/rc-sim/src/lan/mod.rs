@@ -104,6 +104,7 @@ use rc_proto::varint::write_varint;
 use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
 use smallvec::SmallVec;
 
+use crate::mobs::track::{PlayerPlace, PlayerTracker};
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -323,9 +324,6 @@ impl Audience {
     }
 }
 
-/// Position broadcast for a player: place, yaw, pitch, on the ground.
-type Placed = ([f64; 3], f32, f32, bool);
-
 /// Open world.
 pub struct Lan {
     pub port: u16,
@@ -334,16 +332,15 @@ pub struct Lan {
     pub guests: Vec<Guest>,
     /// Guest whose state is installed (`None`: the host).
     pub active: Option<usize>,
-    /// Last broadcast position of each player (entity id).
-    seen: HashMap<i32, Placed>,
+    /// What the others were last told of the moves of each player (entity id).
+    trackers: HashMap<i32, PlayerTracker>,
     /// Last broadcast equipment of each player.
     equip: HashMap<i32, Vec<Option<Stack>>>,
     /// Paired players: (observer, player shown), entity ids.
     pairs: HashSet<(i32, i32)>,
     /// The tracking pass's working buffers, kept from one tick to the next (emptied, never
-    /// dropped): the pairs it finds, the positions it broadcasts.
+    /// dropped): the pairs it finds.
     pairs_next: HashSet<(i32, i32)>,
-    seen_next: Vec<(i32, Placed)>,
     /// Departed guests whose files the write thread may not have written yet: their profile, and
     /// the counter it raises to 1 once it has.
     left_saves: Vec<(u128, Arc<std::sync::atomic::AtomicU64>)>,
@@ -751,11 +748,10 @@ impl Server {
             joined,
             guests: Vec::new(),
             active: None,
-            seen: HashMap::new(),
+            trackers: HashMap::new(),
             equip: HashMap::new(),
             pairs: HashSet::new(),
             pairs_next: HashSet::new(),
-            seen_next: Vec::new(),
             left_saves: Vec::new(),
             split_worlds: false,
             commands,
@@ -1150,7 +1146,7 @@ impl Server {
         if let Ok(mut n) = l.shared.names.lock() {
             n.retain(|x| x.1 != uuid);
         }
-        l.seen.remove(&id);
+        l.trackers.remove(&id);
         l.equip.remove(&id);
         l.pairs.retain(|&(a, b)| a != id && b != id);
         self.mobs_forget_guest_seat(i);
@@ -1688,14 +1684,15 @@ impl Server {
     /// is only seen by spectators; a spectator sees every player who is not looking through
     /// another entity; a player removed from the world, dead for 20 ticks, neither is seen nor
     /// sees). Pairing: add, data that differ from the defaults, equipment (`pair_player`); then
-    /// every tick positions, the tick's changed data in one packet, and equipment, to the observers
-    /// already paired. A player entity replaced by a respawn is removed from its observers and
-    /// paired again as the new entity; as an observer, it is told every player it saw again.
+    /// the moves since the last send (`PlayerTracker::tick`), the changed data in one packet, and
+    /// equipment, to the observers already paired. A player entity replaced by a respawn is removed
+    /// from its observers and paired again as the new entity; as an observer, it is told every
+    /// player it saw again.
     pub(crate) fn lan_broadcast_players(&mut self) {
-        // The working buffers of the last pass, emptied, taken out while the players are borrowed:
-        // a pass where nothing changes allocates nothing.
-        let Some((mut pairs, mut seen)) =
-            self.lan.as_mut().map(|l| (std::mem::take(&mut l.pairs_next), std::mem::take(&mut l.seen_next)))
+        // The trackers, and the working buffer of the last pass, emptied, taken out while the players
+        // are borrowed: a pass where nothing changes allocates nothing.
+        let Some((mut pairs, mut trackers)) =
+            self.lan.as_mut().map(|l| (std::mem::take(&mut l.pairs_next), std::mem::take(&mut l.trackers)))
         else {
             return;
         };
@@ -1711,6 +1708,12 @@ impl Server {
         }
         let replaced: SmallVec<[i32; 1 + GUEST_SEATS]> =
             list.iter().filter(|t| t.entity_data.borrow_mut().take_replaced()).map(|t| t.id).collect();
+        for t in &list {
+            if replaced.contains(&t.id) {
+                trackers.remove(&t.id);
+            }
+            trackers.entry(t.id).or_insert_with(|| PlayerTracker::new(&t.place));
+        }
         let mut out: Vec<(Option<usize>, Event)> = Vec::new();
         let blocks = self.shown_blocks(PLAYER_TRACKING);
         for v in &list {
@@ -1726,7 +1729,7 @@ impl Server {
                 if v.sees(t, blocks) {
                     pairs.insert((v.id, t.id));
                     if !was || renewed {
-                        out.extend(self.pair_player(t).into_iter().map(|e| (v.who, e)));
+                        out.push((v.who, Event::Bundle(self.pair_player(t, &trackers[&t.id]))));
                     }
                 } else if was && !renewed {
                     out.push((v.who, Event::Entity(EntityEvent::Remove(vec![t.id]))));
@@ -1737,33 +1740,30 @@ impl Server {
         // were just told every value).
         let mut new_equipment: Vec<(i32, Vec<Option<Stack>>)> = Vec::new();
         for t in &list {
-            let (id, pos, yaw, pitch, ground) = (t.id, t.pos, t.yaw, t.pitch, t.ground);
-            let prev = l.seen.get(&id).copied();
+            let id = t.id;
             let mut evs = Vec::new();
-            let moved = prev.is_none_or(|p| p.0 != pos || p.1 != yaw || p.2 != pitch || p.3 != ground);
-            if moved {
-                evs.push(PlayerChange::Entity(EntityEvent::Teleport(rc_proto_v777::entity::TeleportEntity {
-                    id,
-                    pos,
-                    velocity: [0.0; 3],
-                    yaw,
-                    pitch,
-                    relative: 0,
-                    on_ground: ground,
-                })));
-            }
-            // Every value written this tick, in one packet like the game's tracker, then the
-            // attributes changed this tick.
+            // Every value written since the last send, in one packet like the game's tracker, then
+            // the attributes changed since.
             let values = t.entity_data.borrow_mut().take_unsent();
-            if !values.is_empty() {
-                evs.push(PlayerChange::Entity(EntityEvent::Data { id, values }));
-            }
-            let attributes = t.entity_data.borrow_mut().take_unsent_attributes();
-            if !attributes.is_empty() {
-                evs.push(PlayerChange::Attributes(attributes));
-            }
-            if moved {
-                evs.push(PlayerChange::Entity(EntityEvent::Head { id, yaw }));
+            let tracker = trackers.get_mut(&id).expect("made above");
+            if let Some(moves) = tracker.tick(id, &t.place, !values.is_empty()) {
+                // A new observer was given the state last told to the others: its moves too.
+                let mut tell = |e: Option<EntityEvent>| {
+                    let Some(e) = e else { return };
+                    for v in list.iter().filter(|v| pairs.contains(&(v.id, id)) && !l.pairs.contains(&(v.id, id))) {
+                        out.push((v.who, Event::Entity(e.clone())));
+                    }
+                    evs.push(PlayerChange::Entity(e));
+                };
+                moves.steps.into_iter().for_each(&mut tell);
+                tell(moves.head);
+                if !values.is_empty() {
+                    evs.push(PlayerChange::Entity(EntityEvent::Data { id, values }));
+                }
+                let attributes = t.entity_data.borrow_mut().take_unsent_attributes();
+                if !attributes.is_empty() {
+                    evs.push(PlayerChange::Attributes(attributes));
+                }
             }
             // Only the changed slots are sent; two hands simply exchanged go out as one event 55
             // (the observer swaps them itself), before the other slots.
@@ -1791,7 +1791,6 @@ impl Server {
                     out.extend(evs.iter().map(|change| (v.who, change.clone().into_event(id))));
                 }
             }
-            seen.push((id, (pos, yaw, pitch, ground)));
             // Kept only when it changed: an unchanged one is not copied again every tick.
             if equipment_changed {
                 new_equipment.push((id, t.equip.iter().map(|s| s.cloned()).collect()));
@@ -1801,10 +1800,7 @@ impl Server {
         if let Some(l) = &mut self.lan {
             l.pairs_next = std::mem::replace(&mut l.pairs, pairs);
             l.pairs_next.clear();
-            for (id, s) in seen.drain(..) {
-                l.seen.insert(id, s);
-            }
-            l.seen_next = seen;
+            l.trackers = trackers;
             for (id, e) in new_equipment {
                 l.equip.insert(id, e);
             }
@@ -1819,8 +1815,19 @@ impl Server {
     /// particles, stuck arrows, air, freezing, skin parts…), its synced attributes (scale, step
     /// height…), worn equipment. The observer was not there when those went out: each one only
     /// goes out again when it changes.
-    fn pair_player(&self, t: &Shown<'_>) -> Vec<Event> {
-        let add = add_player(self, t.id, t.uuid, t.pos, t.yaw, t.pitch);
+    fn pair_player(&self, t: &Shown<'_>, tracker: &PlayerTracker) -> Vec<Event> {
+        let (pos, yaw, pitch, head_yaw, velocity) = tracker.last_told();
+        let add = Event::Entity(EntityEvent::Add(Box::new(rc_proto_v777::entity::AddEntity {
+            id: t.id,
+            uuid: t.uuid,
+            kind: self.entity_kind_id("minecraft:player"),
+            pos,
+            velocity,
+            pitch,
+            yaw,
+            head_yaw,
+            data: 0,
+        })));
         let mut evs = vec![add];
         let values = t.entity_data.borrow().pairing_values().to_vec();
         if !values.is_empty() {
@@ -2199,10 +2206,7 @@ struct Shown<'a> {
     who: Option<usize>,
     id: i32,
     uuid: u128,
-    pos: [f64; 3],
-    yaw: f32,
-    pitch: f32,
-    ground: bool,
+    place: PlayerPlace,
     spectator: bool,
     /// Removed from the world: dead for 20 ticks, until its respawn (the game removes a dead
     /// living entity then; a removed player also stops tracking the others).
@@ -2244,10 +2248,15 @@ impl<'a> Shown<'a> {
             who: Some(k),
             id: c.player_id,
             uuid: c.uuid,
-            pos: c.pos,
-            yaw: c.yaw,
-            pitch: c.pitch,
-            ground: c.on_ground,
+            place: PlayerPlace {
+                pos: c.pos,
+                yaw: c.yaw,
+                pitch: c.pitch,
+                on_ground: c.on_ground,
+                vel: c.player_vel,
+                gliding: c.proj_player.fall_flying,
+                passenger: c.ride.vehicle.is_some() || c.pcart.vehicle.is_some() || c.seat.is_some(),
+            },
             spectator: c.game_mode == 3,
             removed: c.vit.removed_after_death(),
             own_camera: looks_through_own_eyes(c.prog.cmds.camera),
@@ -2266,8 +2275,9 @@ impl<'a> Shown<'a> {
             return false;
         }
         let shown = if self.spectator { t.own_camera } else { !t.spectator };
-        let from = crate::mobs::track::ShownFrom::new(t.pos, blocks);
-        shown && from.seen_by(&crate::mobs::track::ObserverView { pos: self.pos, view: self.view, sent: self.sent })
+        let from = crate::mobs::track::ShownFrom::new(t.place.pos, blocks);
+        shown
+            && from.seen_by(&crate::mobs::track::ObserverView { pos: self.place.pos, view: self.view, sent: self.sent })
     }
 }
 
@@ -2278,10 +2288,17 @@ impl Server {
             who: None,
             id: self.player_id,
             uuid: self.uuid,
-            pos: self.pos,
-            yaw: self.yaw,
-            pitch: self.pitch,
-            ground: self.on_ground,
+            place: PlayerPlace {
+                pos: self.pos,
+                yaw: self.yaw,
+                pitch: self.pitch,
+                on_ground: self.on_ground,
+                vel: self.mobs.player_vel,
+                gliding: self.proj_player.fall_flying,
+                passenger: self.mobs.mounts.riding.vehicle.is_some()
+                    || self.pcart.vehicle.is_some()
+                    || self.deco.seat.is_some(),
+            },
             spectator: self.game_mode == 3,
             removed: self.life.vit.removed_after_death(),
             own_camera: looks_through_own_eyes(self.prog.cmds.camera),
@@ -2293,22 +2310,6 @@ impl Server {
             world: &self.client_world,
         }
     }
-}
-
-/// "Player" entity seen by the others.
-fn add_player(sv: &Server, id: i32, uuid: u128, pos: [f64; 3], yaw: f32, pitch: f32) -> Event {
-    let kind = sv.entity_kind_id("minecraft:player");
-    Event::Entity(EntityEvent::Add(Box::new(rc_proto_v777::entity::AddEntity {
-        id,
-        uuid,
-        kind,
-        pos,
-        velocity: [0.0; 3],
-        pitch,
-        yaw,
-        head_yaw: yaw,
-        data: 0,
-    })))
 }
 
 /// Raw reply (id + body) for the tests.

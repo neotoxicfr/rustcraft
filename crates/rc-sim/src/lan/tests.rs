@@ -145,7 +145,11 @@ fn guest_joins_and_leaves() {
         match e {
             Event::Chunk(_) => chunks += 1,
             Event::PlayerInfo(u) => listed |= u.entries.iter().any(|x| x.uuid == host_uuid),
-            Event::Entity(rc_client::EntityEvent::Add(a)) => entity |= a.uuid == host_uuid,
+            // The packets of a player who comes in sight are applied together.
+            Event::Bundle(all) => {
+                let host = |e: &Event| matches!(e, Event::Entity(rc_client::EntityEvent::Add(a)) if a.uuid == host_uuid);
+                entity |= all.iter().any(host);
+            }
             Event::Disconnected(r) => panic!("guest disconnected: {r}"),
             _ => {}
         }
