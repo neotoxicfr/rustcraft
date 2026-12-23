@@ -1,0 +1,34 @@
+{
+    data: {
+        seed: 1L,
+        generate_features: 1b,
+        dimensions: {
+            "minecraft:overworld": {
+                generator: {
+                    settings: "minecraft:overworld",
+                    biome_source: {biome: "plains", type: "minecraft:fixed"},
+                    type: "minecraft:noise"
+                },
+                type: "minecraft:overworld"
+            },
+            "mymod:void": {generator: {type: "mymod:void"}, type: "mymod:void"},
+            "minecraft:the_nether": {
+                generator: {
+                    settings: "minecraft:overworld",
+                    biome_source: {biome: "plains", type: "minecraft:fixed"},
+                    type: "minecraft:noise"
+                },
+                type: "minecraft:overworld"
+            },
+            "minecraft:the_end": {
+                generator: {
+                    settings: "minecraft:overworld",
+                    biome_source: {type: "minecraft:the_end"},
+                    type: "minecraft:noise"
+                },
+                type: "minecraft:overworld"
+            }
+        }
+    },
+    DataVersion: 4786
+}

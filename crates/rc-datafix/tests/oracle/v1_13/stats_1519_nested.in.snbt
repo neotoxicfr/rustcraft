@@ -1,0 +1,15 @@
+{
+    DataVersion: 1519,
+    stats: {
+        "minecraft:mined": {"minecraft:sign": 1, wall_sign: 2, "minecraft:stone_slab": 3, "minecraft:rose_red": 4},
+        "minecraft:crafted": {"minecraft:sign": 5, "minecraft:oak_sign": 6},
+        "minecraft:used": {"minecraft:oak_sign": 7, "minecraft:sign": 8, dandelion_yellow: 9.7d},
+        "minecraft:broken": {"minecraft:cactus_green": 1},
+        "minecraft:picked_up": {"minecraft:stone_slab": 1, "minecraft:wall_sign": 2},
+        "minecraft:dropped": {"minecraft:illager_beast_spawn_egg": 1},
+        "minecraft:killed": {"minecraft:illager_beast": 2, "minecraft:ocelot": 3},
+        "minecraft:killed_by": {illager_beast: 1},
+        "minecraft:custom": {"minecraft:jump": 12},
+        "mymod:other": {"minecraft:sign": 1}
+    }
+}

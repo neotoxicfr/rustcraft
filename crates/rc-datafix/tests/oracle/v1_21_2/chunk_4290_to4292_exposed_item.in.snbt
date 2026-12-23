@@ -1,0 +1,23 @@
+{
+    DataVersion: 4290,
+    block_entities: [
+        {
+            id: "minecraft:banner",
+            CustomName: {
+                text: "root",
+                extra: [
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {
+                                text: "i",
+                                hoverEvent: {action: "show_item", contents: {id: "minecraft:stone"}}
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -39,12 +39,7 @@ fn scroll(s: &Screen) -> f64 {
 }
 
 fn wheel(s: &mut Screen, gui: &Gui, at: (f32, f32), notches: f32) {
-    let event = WindowEvent::MouseWheel {
-        device_id: winit::event::DeviceId::dummy(),
-        delta: winit::event::MouseScrollDelta::LineDelta(0.0, notches),
-        phase: winit::event::TouchPhase::Moved,
-    };
-    s.input(&event, Some(at), gui, NONE, false);
+    s.input(&crate::keys::wheel_event(notches), Some(at), gui, NONE, false);
 }
 
 /// Centre of the component `id` on the screen.

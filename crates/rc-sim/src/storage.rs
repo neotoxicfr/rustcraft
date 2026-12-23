@@ -1035,7 +1035,7 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Opti
                     let upgraded = match rc_datafix::upgrade(pass.kind, &mut root, &context) {
                         rc_datafix::Outcome::Upgraded(_) => Some(true),
                         rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) => Some(false),
-                        rc_datafix::Outcome::TooOld(_) => None,
+                        rc_datafix::Outcome::TooOld(_) | rc_datafix::Outcome::Failed(_) => None,
                     };
                     // `|` and not `||`: the cache goes from a converted chunk too.
                     let changed = upgraded.is_some_and(|u| u | (pass.erase && erase_chunk_cache(&mut root)));

@@ -137,7 +137,9 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// tick runs from that moment too (alone d03ca652…dc9f, 708);
 /// both taken out ec04ebcb…f8b7, 708 comes back (measured). Those figures are without the
 /// `SleepTimer` of ECART-M11 (eed28b32…3373, 712 for ECART-M08 whole); with it, the value below.
-const EXPECTED_NEW: (&str, usize) = ("8fc67c5cf2461a169a36d810fa1c106e368bba9b6422b1234306651707acfb44", 712);
+/// Then ECART-M09: the player file carries `warden_spawn_tracker`, like the game's, the only cause of
+/// the change (without that key 8fc67c5c…fb44, 712 comes back, measured).
+const EXPECTED_NEW: (&str, usize) = ("c9025978989339c3f90634c57ddaa8ee0064c4db72521ea3ad3487fc544e6aa4", 712);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -340,7 +342,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// 328a48e0…89c0 and bc8fdfcf…a955; both taken out dc8003eb…5729 comes back, 373 files each
 /// (measured, without the `SleepTimer` of ECART-M11: e5b4546e…6c02 for ECART-M08 whole; with it, the
 /// value below).
-const EXPECTED_MECH: (&str, usize) = ("bbf937cd77d2a43e596bbacab8c12ac359ef5839e680028fc43a01e136389a53", 373);
+/// Then ECART-M09: the `warden_spawn_tracker` key of the player file (see `EXPECTED_NEW`), the only
+/// cause of the change (without it bbf937cd…9a53, 373 comes back, measured).
+const EXPECTED_MECH: (&str, usize) = ("ef079458d6b225a402868be85e220560eda97050a5eae8258289d23a965808ee", 373);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -854,7 +858,7 @@ fn input_digest(root: &Path) -> String {
 fn run_model(model: &Path) -> Option<Vec<(String, String)>> {
     let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
     need(crate::registries::client_jar(&data), "26.3 client jar")?;
-    let dir = crate::tests::fresh_copy(model, "opt");
+    let dir = crate::tests::plain_copy(model, "opt");
     let mut s = crate::portal_tests::open_world(&dir, data);
     setup(&mut s);
     let mut out = Vec::new();
@@ -963,7 +967,7 @@ fn bench_crowd() {
         return;
     }
     for n in [100usize, 400, 1600] {
-        let dir = crate::tests::fresh_copy(&model, &format!("optcrowd{n}"));
+        let dir = crate::tests::plain_copy(&model, &format!("optcrowd{n}"));
         let mut s = crate::portal_tests::open_world(&dir, data.clone());
         setup(&mut s);
         crate::nbtio::set(&mut s.rules, "minecraft:spawn_mobs", rc_proto::nbt::Nbt::Byte(0));
@@ -1052,7 +1056,7 @@ fn bench_ticks() {
     if need(crate::registries::client_jar(&data), "26.3 client jar").is_none() {
         return;
     }
-    let dir = crate::tests::fresh_copy(&model, "optbench");
+    let dir = crate::tests::plain_copy(&model, "optbench");
     let mut s = crate::portal_tests::open_world(&dir, data);
     setup(&mut s);
     s.sim_dist = 6;
@@ -1297,7 +1301,7 @@ mod loading {
         SABOTAGE.with(|c| c.set(sabotage));
         ADOPTED.with(|a| a.borrow_mut().clear());
         let tag = TEST_SPLIT.with(std::cell::Cell::get) == Some(false);
-        let dir = crate::tests::fresh_copy(
+        let dir = crate::tests::plain_copy(
             model,
             &format!("i02-{}{}{}-{sabotage}{}", opt.0 as u8, opt.1 as u8, tag as u8, race as u8),
         );
@@ -1463,7 +1467,7 @@ mod loading {
     fn quit_case(model: &Path, data: &Arc<rc_data::VersionData>, sabotage: u8) {
         TEST_OPT.with(|c| c.set(Some((false, true))));
         SABOTAGE.with(|c| c.set(sabotage));
-        let dir = crate::tests::fresh_copy(model, &format!("i02-quit{sabotage}"));
+        let dir = crate::tests::plain_copy(model, &format!("i02-quit{sabotage}"));
         let (mut s, _session) = open(&dir, data.clone());
         s.view = 8;
         place(&mut s, SITES[0]);
@@ -1507,7 +1511,7 @@ mod loading {
             TEST_NEAR.with(|c| c.set(Some(near)));
             TEST_SPLIT.with(|c| c.set(Some(split)));
             TEST_OPT.with(|c| c.set(Some(opt)));
-            let dir = crate::tests::fresh_copy(
+            let dir = crate::tests::plain_copy(
                 &model,
                 &format!("i02-bench-{}{}{}{}", opt.0 as u8, opt.1 as u8, split as u8, near as u8),
             );

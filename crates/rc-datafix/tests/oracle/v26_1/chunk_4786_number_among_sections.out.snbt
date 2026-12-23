@@ -1,0 +1,14 @@
+{
+    Status: "minecraft:full",
+    block_entities: [1, 2],
+    DataVersion: 4786,
+    blending_data: {max_section: 20, min_section: -4},
+    sections: [
+        {
+            block_states: {palette: [{Properties: {a: "b"}, Name: "minecraft:sand"}]},
+            biomes: {palette: ["plains"]},
+            Y: 0b
+        },
+        5
+    ]
+}

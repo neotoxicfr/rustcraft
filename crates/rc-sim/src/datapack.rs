@@ -323,6 +323,20 @@ impl DataPack {
         hit.cloned().unwrap_or_else(|| Arc::from(Vec::new()))
     }
 
+    /// Goes through the definitions a holder set names: a list, one lone definition, or the members
+    /// of a `#tag` of the folder `dir`, in order. `f` gets each one where it is written (a tag's
+    /// members where the pack keeps them); the walk stops at the first `false`, which is returned.
+    pub(crate) fn every_holder(&self, dir: &str, set: &Value, f: &mut dyn FnMut(&Value) -> bool) -> bool {
+        match set {
+            Value::Null => true,
+            Value::Array(list) => list.iter().all(f),
+            Value::String(id) if id.starts_with('#') => {
+                self.tag(dir, id).iter().all(|m| self.enter(dir, m).is_none_or(|p| f(&p)))
+            }
+            one => f(one),
+        }
+    }
+
     /// Every tag of the registry folder `dir`, resolved as [`Self::tag`] says, by tag name
     /// (`ns:path`): built at the folder's first request, then kept.
     pub(crate) fn folder_tags(&self, dir: &str) -> Arc<FolderTags> {

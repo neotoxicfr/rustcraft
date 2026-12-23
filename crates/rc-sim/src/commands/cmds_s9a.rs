@@ -442,16 +442,16 @@ impl Server {
 
     /// `/waypoint modify`: like the game, the entity's waypoint ended for everyone, its icon
     /// changed and saved, then tracked again (connections made with the new icon). A living
-    /// decoration (armor stand, mannequin) is a transmitter like any living entity.
+    /// decoration (armor stand, mannequin) is a transmitter like any living entity. The world is
+    /// the one the command runs in, even for a player standing in another one.
     fn change_waypoint_icon(&mut self, e: E, icon: crate::waypoints::Icon) {
         match e {
-            E::Player => {
-                icon.save_into(&mut self.pdata.root);
-                self.waypoints.retrack(self.player_id, true);
-            }
-            E::OtherPlayer(_) => {
-                let _ = self.on_player(e, |sv| sv.change_waypoint_icon(E::Player, icon));
-                return;
+            E::Player | E::OtherPlayer(_) => {
+                let id = if let E::OtherPlayer(id) = e { id } else { self.player_id };
+                if self.on_player(e, |sv| icon.save_into(&mut sv.pdata.root)).is_none() {
+                    return;
+                }
+                self.waypoints.retrack(id, true);
             }
             E::Mob(id) => {
                 if let Some(m) = self.mobs.get_mut(id) {
@@ -468,19 +468,13 @@ impl Server {
         self.waypoints_sync();
     }
 
-    /// `/waypoint list`: every transmitter of the source's dimension, in tracking order, its
-    /// name coloured by its own icon colour (white without), a click suggesting a teleport there.
+    /// `/waypoint list`: every transmitter of the dimension the command runs in, in tracking
+    /// order, its name coloured by its own icon colour (white without), a click suggesting a
+    /// teleport there.
     fn waypoint_list(&mut self, s: &Src) -> R {
         let dim = s.dim.clone();
-        let ids: Vec<i32> = if self.muted || self.dims.home.is_some() || !self.works_in_host_world() {
-            // Another world than the host's (`execute in`, a guest's own): its transmitters are
-            // its mobs with a range.
-            let mobs = self.mobs.list.iter();
-            mobs.filter(|m| !m.removed && m.attrs.waypoint_transmit_range() > 0.0).map(|m| m.id).collect()
-        } else {
-            self.waypoints_sync();
-            self.waypoints.tracked()
-        };
+        self.waypoints_sync();
+        let ids = self.waypoints.tracked();
         let names: Vec<Component> = ids.into_iter().filter_map(|id| self.waypoint_list_entry(&dim, id)).collect();
         if names.is_empty() {
             self.ok_with(s, |_| tr!("commands.waypoint.list.empty", dim));
@@ -643,12 +637,12 @@ impl Server {
         let Some(mut veh) = self.mobs.list.take(vi) else { return false };
         self.mobs.mounts.riding.vehicle = Some(veh.id);
         self.player_stands_up_to_ride();
-        self.prog.ride_started = true; // W8c: `started_riding`
+        self.tell_players_aboard(veh.id, None);
         let me = self.player_passenger();
         crate::mobs::mob::add_player_passenger(&mut veh.mount.passengers, me);
         let rank = veh.mount.passengers.iter().position(|p| *p == me).unwrap_or(0);
         let seat = self.seat_of(&veh, rank, None);
-        self.mobs.mounts.riding.last_good = veh.pos();
+        self.mobs.mounts.riding.start_from(veh.pos());
         self.teleport_to(seat);
         self.last_good = seat;
         self.game_event_at("minecraft:entity_mount", veh.pos(), Some(crate::mobs::mob::Ent::Player));
@@ -988,23 +982,23 @@ impl Server {
         if changed == 0 {
             return Err(Fail(tr!("commands.fillbiome.no_changes")));
         }
-        // The game sends the new biomes of the changed chunks (`chunks_biomes`) to the players
-        // following them: a world event, so the guests standing here get it too. Before: a whole
-        // chunk packet to the installed player alone.
-        let followed = |p2: &(i32, i32)| {
-            (self.stands_here(&self.client_world) && self.sent.contains(p2))
-                || self.lan_others_here().any(|c| c.sent.contains(p2))
-        };
-        let biomes: Vec<(i32, i32, Vec<rc_world::Container>)> = touched
-            .into_iter()
-            .filter(followed)
-            .filter_map(|p2| match self.chunks.get(&p2) {
-                Some(Some(c)) => Some((p2.0, p2.1, c.sections.iter().map(|sec| sec.biomes.clone()).collect())),
-                _ => None,
-            })
-            .collect();
-        if !biomes.is_empty() {
-            let _ = self.send(Event::ChunkBiomes(biomes));
+        // The game sends each player the new biomes (`chunks_biomes`) of the changed chunks it
+        // follows, in one packet.
+        let holders: Vec<crate::lan::Audience> = touched.iter().map(|&p2| self.holders_of_chunk(p2)).collect();
+        let nobody = crate::lan::Audience { host: false, guests: 0 };
+        for player in holders.iter().fold(nobody, |all, &h| all.or(h)).each() {
+            let biomes: Vec<(i32, i32, Vec<rc_world::Container>)> = touched
+                .iter()
+                .zip(&holders)
+                .filter(|(_, h)| h.and(player) == player)
+                .filter_map(|(p2, _)| match self.chunks.get(p2) {
+                    Some(Some(c)) => Some((p2.0, p2.1, c.sections.iter().map(|sec| sec.biomes.clone()).collect())),
+                    _ => None,
+                })
+                .collect();
+            self.to_audience(player, || {
+                let _ = self.send(Event::ChunkBiomes(biomes));
+            });
         }
         self.ok_with(s, |_| tr!("commands.fillbiome.success.count", changed, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
         Ok(changed)

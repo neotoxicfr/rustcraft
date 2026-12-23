@@ -1,0 +1,22 @@
+{
+    Status: "minecraft:terrain",
+    zPos: 0,
+    block_entities: [],
+    yPos: 0,
+    entities: [],
+    structures: {
+        starts: {
+            "minecraft:fortress": {references: 0, ChunkZ: 0, id: "minecraft:fortress", Children: [], ChunkX: 0}
+        },
+        References: {"minecraft:fortress": [L; 0]}
+    },
+    DataVersion: 3337,
+    xPos: 0,
+    sections: [
+        {
+            Y: 0b,
+            biomes: {palette: ["minecraft:nether_wastes"]},
+            block_states: {palette: [{id: "minecraft:netherrack"}]}
+        }
+    ]
+}

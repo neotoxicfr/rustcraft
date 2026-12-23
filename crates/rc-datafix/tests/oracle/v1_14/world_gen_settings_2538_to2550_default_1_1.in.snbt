@@ -1,0 +1,6 @@
+{
+    RandomSeed: "42",
+    generatorName: "Default_1_1",
+    generatorVersion: 1,
+    legacy_custom_options: "{\"a\":1}"
+}

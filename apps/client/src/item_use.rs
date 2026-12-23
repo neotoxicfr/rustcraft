@@ -27,10 +27,8 @@ pub struct UseIds {
     can_break: Option<u16>,
     can_place_on: Option<u16>,
     use_effects: Option<u16>,
-    dyed_color: Option<u16>,
     potion_contents: Option<u16>,
     banner_patterns: Option<u16>,
-    compostable: Option<u16>,
     /// Layout of the component values: skips a block predicate that refuses the block.
     codec: ItemCodec,
 }
@@ -54,10 +52,8 @@ impl UseIds {
             can_break: id("can_break"),
             can_place_on: id("can_place_on"),
             use_effects: id("use_effects"),
-            dyed_color: id("dyed_color"),
             potion_contents: id("potion_contents"),
             banner_patterns: id("banner_patterns"),
-            compostable: id("compostable"),
             codec: ItemCodec::new(
                 names,
                 data.registry("minecraft:consume_effect_type").map_or(&[], |r| r.entries.as_slice()),
@@ -309,18 +305,8 @@ impl<'a> ItemView<'a> {
     }
 
     /// Component present (patch, otherwise list of the item's default components).
-    fn present(&self, id: Option<u16>) -> bool {
+    pub(crate) fn present(&self, id: Option<u16>) -> bool {
         self.has(id, id.is_some_and(|i| self.info.is_some_and(|inf| inf.components.contains(&i))))
-    }
-
-    /// `dyed_color` present (the water cauldron washes it).
-    pub fn dyed(&self) -> bool {
-        self.present(self.ids.dyed_color)
-    }
-
-    /// `compostable` present (the composter accepts it).
-    pub fn compostable(&self) -> bool {
-        self.present(self.ids.compostable)
     }
 
     /// `banner_patterns` with at least one layer (the water cauldron removes one).

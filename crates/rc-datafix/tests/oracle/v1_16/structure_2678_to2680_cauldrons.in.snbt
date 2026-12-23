@@ -1,0 +1,2 @@
+{DataVersion: 2678, palette: [{Name: "minecraft:cauldron", Properties: {level: ""}}, {Name: "minecraft:cauldron", Properties: {level: "0"}, extra: 1}, {Name: ":grass_path"}, {Name: "minecraft:cauldron", Properties: [{level: "2"}]}, {Name: "minecraft:cauldron", Properties: {level: "2"}, id: "minecraft:a"}],
+   blocks: [{nbt: {id: "minecraft:jigsaw", final_state: "{grass_path"}}, {nbt: {id: "minecraft:jigsaw", final_state: ":grass_path["}}, {nbt: {id: "minecraft:jigsaw", final_state: "[a{grass_path"}}]}

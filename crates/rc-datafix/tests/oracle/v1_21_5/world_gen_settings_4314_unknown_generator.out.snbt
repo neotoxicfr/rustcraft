@@ -1,0 +1,9 @@
+{
+    bonus_chest: 0b,
+    DataVersion: 4314,
+    seed: 1L,
+    dimensions: {
+        "minecraft:overworld": {generator: {settings: {layers: [{block: "minecraft:iron_chain"}]}, type: "minecraft:flat"}},
+        "mymod:void": {generator: {type: "mymod:void"}, type: "mymod:void"}
+    }
+}

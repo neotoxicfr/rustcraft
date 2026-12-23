@@ -7,6 +7,7 @@ use rc_client::Event;
 use rc_data::PropKey;
 
 use super::g6f01_tests::{W, Y, stack, world};
+use super::rules::AttachRules;
 use super::*;
 
 fn center(p: P) -> [f64; 3] {

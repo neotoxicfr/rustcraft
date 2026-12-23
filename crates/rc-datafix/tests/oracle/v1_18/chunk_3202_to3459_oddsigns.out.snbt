@@ -1,0 +1,52 @@
+{
+    block_entities: [
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:hanging_sign",
+            front_text: {
+                filtered_messages: [[1], 4, "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                messages: [[1], "b", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 3,
+                color: 7
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                filtered_messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "q"],
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "z"],
+                has_glowing_text: 0b,
+                color: "black"
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            }
+        }
+    ],
+    DataVersion: 3202
+}

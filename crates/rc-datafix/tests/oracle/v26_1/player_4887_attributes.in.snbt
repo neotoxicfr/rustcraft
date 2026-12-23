@@ -1,0 +1,4 @@
+{
+    DataVersion: 4887,
+    attributes: [{id: "minecraft:nameplate_distance", base: 32.0d}, {id: "minecraft:max_health", base: 20.0d}]
+}

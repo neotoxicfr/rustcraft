@@ -275,8 +275,36 @@ impl Server {
         self.particles_full("minecraft:large_smoke", 0, at, [1.0; 3], [0.0; 3], 8, 1);
     }
 
-    /// Empty bottle on a targeted water source: water bottle.
+    /// Empty bottle within two blocks of the first breath cloud of a living dragon: the cloud
+    /// shrinks by half a block and the bottle becomes dragon's breath. False if there is none.
+    fn bottle_dragon_breath(&mut self, slot: usize) -> bool {
+        use crate::mobs::species::Kind;
+        let near = crate::projectiles::physics::inflate(&self.player_aabb(), 2.0);
+        let of_dragon = |c: &crate::projectiles::cloud::Cloud| {
+            self.mobs.list.iter().any(|m| m.kind == Kind::EnderDragon && !m.removed && Some(m.uuid) == c.owner)
+        };
+        let breath = |c: &crate::projectiles::cloud::Cloud| !c.removed && c.bbox().intersects(&near) && of_dragon(c);
+        let Some(i) = self.proj.clouds.iter().position(breath) else { return false };
+        let cloud = &mut self.proj.clouds[i];
+        cloud.set_radius(cloud.radius - 0.5);
+        let id = cloud.id;
+        let feet = self.pos;
+        self.play_sound("minecraft:item.bottle.fill_dragonbreath", 6, feet, 1.0, 1.0);
+        self.game_event_at("minecraft:fluid_pickup", feet, Some(Ent::Player));
+        let bottle = self.slots[slot].clone();
+        let seen = crate::progress::pred::Who::E(crate::commands::ents::E::Other(id));
+        self.trig_entity_interact(bottle.as_ref(), seen);
+        self.award_stat("minecraft:used", "minecraft:glass_bottle", 1);
+        self.mobs.interaction_swing = InteractSwing::Predicted;
+        self.filled_result(slot, Stack { id: "minecraft:dragon_breath".into(), count: 1, components: None }, true);
+        true
+    }
+
+    /// Empty bottle: dragon's breath first, otherwise a targeted water source makes a water bottle.
     fn bottle_use(&mut self, slot: usize) {
+        if self.bottle_dragon_breath(slot) {
+            return;
+        }
         let hit = self.item_ray(Fluids::SourceOnly);
         if hit.miss || !self.may_interact(hit.pos) || self.fluid_at(hit.pos).kind != 1 {
             return;
@@ -392,7 +420,7 @@ mod border_and_type_tests {
         p.s.dim.rename("test:alias");
         let poured = p.s.bucket_empty_at(at, true, None, None);
         let evaporated = p.s.get(at) == air;
-        assert!(p.s.empty_water(at, None, "minecraft:item.bucket.empty_fish"), "fish bucket poured");
+        assert!(p.s.empty_water(at, None, "minecraft:item.bucket.empty_fish", true), "fish bucket poured");
         let fish = p.s.get(at);
         p.s.set_update(at, ice);
         p.s.frosted_ice_melt(at);

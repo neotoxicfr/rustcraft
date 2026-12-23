@@ -1,0 +1,67 @@
+{
+    Level: {
+        xPos: -1,
+        zPos: 2,
+        LastUpdate: 1000L,
+        TerrainPopulated: 1b,
+        Entities: [
+            {
+                id: "Villager",
+                Pos: [-8.5d, 64.0d, 40.5d],
+                Health: 20s,
+                Profession: 2,
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: 388s, Count: 3b, Damage: 0s},
+                            sell: {id: 297s, Count: 1b, Damage: 0s},
+                            uses: 0,
+                            maxUses: 7
+                        }
+                    ]
+                }
+            },
+            {
+                id: "Minecart",
+                Pos: [-8.5d, 64.0d, 40.5d],
+                Type: 1,
+                Items: [{Slot: 0b, id: 350s, Count: 1b, Damage: 1s}]
+            },
+            {id: "EntityHorse", Pos: [-8.5d, 64.0d, 40.5d], Type: 0, Saddle: 1b, Variant: 0},
+            {
+                id: "ItemFrame",
+                Pos: [-8.5d, 64.0d, 40.5d],
+                TileX: -9,
+                TileY: 64,
+                TileZ: 40,
+                Direction: 1b,
+                ItemRotation: 2b,
+                Item: {id: 264s, Count: 1b, Damage: 0s}
+            }
+        ],
+        TileEntities: [
+            {
+                id: "Chest",
+                x: -16,
+                y: 64,
+                z: 32,
+                Items: [
+                    {Slot: 0b, id: 373s, Count: 1b, Damage: 8193s, tag: {}},
+                    {Slot: 1b, id: 383s, Count: 1b, Damage: 90s}
+                ]
+            },
+            {
+                id: "Sign",
+                x: -15,
+                y: 64,
+                z: 32,
+                Text1: "Hello",
+                Text2: "[Shop]",
+                Text3: "",
+                Text4: ""
+            },
+            {id: "MobSpawner", x: -14, y: 20, z: 32, EntityId: "Skeleton", Delay: 20s}
+        ],
+        TileTicks: []
+    }
+}

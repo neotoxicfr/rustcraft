@@ -32,6 +32,16 @@ pub(crate) fn wheel_offsets(delta: &MouseScrollDelta) -> (f64, f64) {
     scale_wheel(x, y, discrete, k)
 }
 
+/// Event of a wheel turned by `notches` (up is positive), for the tests of the screens.
+#[cfg(test)]
+pub(crate) fn wheel_event(notches: f32) -> WindowEvent {
+    WindowEvent::MouseWheel {
+        device_id: winit::event::DeviceId::dummy(),
+        delta: MouseScrollDelta::LineDelta(0.0, notches),
+        phase: winit::event::TouchPhase::Moved,
+    }
+}
+
 fn scale_wheel(x: f64, y: f64, discrete: bool, k: f64) -> (f64, f64) {
     if discrete { (rc_physics::signum(x) * k, rc_physics::signum(y) * k) } else { (x * k, y * k) }
 }
@@ -627,7 +637,9 @@ impl App {
         let time = self.binds.last_turn.map_or(0.0, |t| now.duration_since(t).as_secs_f64());
         self.binds.last_turn = Some(now);
         if let Some(degrees_per_second) = bench_turn() {
-            self.yaw += (degrees_per_second * time) as f32;
+            let turn = (degrees_per_second * time) as f32;
+            self.yaw += turn;
+            self.entities.turn_me(turn, 0.0);
         }
         let (ax, ay) = std::mem::take(&mut self.binds.turn);
         if !self.grabbed || !self.binds.focused {
@@ -648,9 +660,12 @@ impl App {
         }
         let xo = if self.options.b("invertXMouse") { -xo } else { xo };
         let yo = if self.options.b("invertYMouse") { -yo } else { yo };
-        self.yaw += (xo * 0.15) as f32;
-        self.pitch = (self.pitch + (yo * 0.15) as f32).clamp(-90.0, 90.0);
-        self.clamp_boat_view();
+        let (yaw, pitch) = ((xo * 0.15) as f32, (yo * 0.15) as f32);
+        self.yaw += yaw;
+        self.pitch = (self.pitch + pitch).clamp(-90.0, 90.0);
+        self.entities.turn_me(yaw, pitch);
+        let back = self.clamp_boat_view();
+        self.entities.turn_me(back, 0.0);
     }
 }
 

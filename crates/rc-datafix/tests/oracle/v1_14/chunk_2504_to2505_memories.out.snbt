@@ -1,0 +1,23 @@
+{
+    Level: {
+        Entities: [
+            {
+                Brain: {
+                    memories: {
+                        b: {value: {value: 1}},
+                        "minecraft:home": {value: {pos: [I; 1, 2, 3], dimension: "minecraft:overworld"}},
+                        "minecraft:last_slept": {value: 12345L}
+                    }
+                },
+                id: "minecraft:villager"
+            },
+            {Brain: {memories: {}}, id: "minecraft:villager"},
+            {Brain: {memories: [1]}, id: "minecraft:villager"},
+            {Brain: 5, id: "minecraft:villager"},
+            {Brain: {a: 1}, id: "minecraft:villager"},
+            {id: "minecraft:villager"},
+            {Brain: {memories: {a: 1}}, id: "minecraft:zombie_villager"}
+        ]
+    },
+    DataVersion: 2504
+}

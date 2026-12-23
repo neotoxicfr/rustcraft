@@ -1,0 +1,30 @@
+{
+    DataVersion: 4786,
+    Inventory: [
+        {
+            components: {
+                "minecraft:entity_data": {
+                    Passengers: [
+                        {
+                            Item: {
+                                components: {
+                                    "minecraft:block_entity_data": {id: "minecraft:bed"},
+                                    "minecraft:map_color": 1
+                                },
+                                count: 1,
+                                id: "minecraft:red_bed"
+                            },
+                            id: "minecraft:item"
+                        }
+                    ],
+                    attributes: [{id: "minecraft:nameplate_distance"}],
+                    id: "minecraft:sulfur_cube"
+                },
+                "minecraft:block_entity_data": {id: "minecraft:bed"}
+            },
+            count: 1,
+            Slot: 0b,
+            id: "minecraft:red_bed"
+        }
+    ]
+}

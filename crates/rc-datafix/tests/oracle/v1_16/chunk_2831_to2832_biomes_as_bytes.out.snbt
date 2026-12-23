@@ -1,0 +1,91 @@
+{
+    Level: {
+        Sections: [
+            {
+                Y: 0,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 1,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 2,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 3,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 4,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 5,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 6,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 7,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 8,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 9,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 10,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 11,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 12,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 13,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 14,
+                biomes: {palette: ["minecraft:soul_sand_valley"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 15,
+                biomes: {
+                    data: [L; -9223372036854775808],
+                    palette: ["minecraft:soul_sand_valley", "minecraft:plains"]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            }
+        ],
+        CarvingMasks: {}
+    },
+    DataVersion: 2831
+}

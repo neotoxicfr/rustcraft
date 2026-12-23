@@ -1,0 +1,12 @@
+{
+  DataVersion: 4314, stats: {
+    "minecraft:mined": {"minecraft:chain": 1, "minecraft:stone": 2},
+    "minecraft:used": {"minecraft:chain": 3, "minecraft:iron_chain": 4},
+    "minecraft:crafted": {"minecraft:iron_chain": 5, "minecraft:chain": 6},
+    "minecraft:broken": {chain: 7},
+    "minecraft:picked_up": {"minecraft:chain": 8, "minecraft:chain_command_block": 9},
+    "minecraft:dropped": {"minecraft:chain": 10, "minecraft:stone": "11"},
+    "minecraft:killed": {zombie: 12, "minecraft:chain": 13},
+    "minecraft:custom": {"minecraft:chain": 14, play_time: 15}
+  }
+}

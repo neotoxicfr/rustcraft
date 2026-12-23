@@ -1,0 +1,13 @@
+{
+    seed: 1L,
+    bonus_chest: 0b,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {type: "minecraft:flat", settings: {biome: "nether"}}
+        },
+        "mymod:void": {generator: {type: "mymod:void"}},
+        "minecraft:the_nether": {generator: {type: "minecraft:debug"}},
+        "minecraft:the_end": {generator: {type: "minecraft:debug"}}
+    }
+}

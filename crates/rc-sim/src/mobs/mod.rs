@@ -63,6 +63,7 @@ pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf, polar 
 pub(crate) mod piglins; // F13: piglins and hoglins
 mod phantom;
 pub(crate) mod sealife;
+mod shearing; // what can be sheared, by hand or by a dispenser
 pub(crate) mod recent; // F14: warden, breeze, creaking, happy ghast
 pub(crate) mod spawn;
 pub(crate) mod species;
@@ -203,7 +204,7 @@ pub struct Mobs {
     pub shoulder_loaded: bool,
     /// F03: seed (slime chunks), known speed of the player, sulfur cube archetypes.
     pub cubes: cubes::CubesWorld,
-    /// F04: mounted player, llama spits, trap lightning.
+    /// F04: mounted player, trap lightning.
     pub mounts: mounts::World,
     /// Special generators of the cats and of the zombie siege (Overworld).
     pub spawners: spawn::CustomSpawners,

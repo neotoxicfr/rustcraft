@@ -1,0 +1,46 @@
+{
+    bonus_chest: 0b,
+    seed: 1L,
+    generate_features: 1b,
+    dimensions: {
+        "minecraft:overworld": {
+            generator: {
+                settings: {
+                    biome: "minecraft:plains",
+                    structures: {
+                        structures: {
+                            "minecraft:village": {spacing: 42, salt: 10387312, separation: 8},
+                            "minecraft:mansion": {spacing: 80, salt: 10387319, separation: 20}
+                        },
+                        stronghold: {distance: 32, count: 1, spread: 3}
+                    },
+                    layers: [
+                        {block: "minecraft:bedrock", height: 1},
+                        {block: "minecraft:dirt", height: 2},
+                        {block: "minecraft:grass_block", height: 1}
+                    ]
+                },
+                type: "minecraft:flat"
+            },
+            type: "minecraft:overworld"
+        },
+        "minecraft:the_nether": {
+            generator: {
+                settings: "minecraft:nether",
+                seed: 1L,
+                biome_source: {seed: 1L, preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:the_nether"
+        },
+        "minecraft:the_end": {
+            generator: {
+                settings: "minecraft:end",
+                seed: 1L,
+                biome_source: {seed: 1L, type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:the_end"
+        }
+    }
+}

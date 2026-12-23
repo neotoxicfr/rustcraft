@@ -1,0 +1,14 @@
+{
+    DataVersion: 2852,
+    0: [
+        {
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {BlockEntityTag: {Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}}
+        },
+        {id: "minecraft:goat_horn", Count: 1b, tag: {}},
+        {}
+    ],
+    1: [],
+    8: [{id: "minecraft:pottery_shard_archer", Count: 1b}]
+}

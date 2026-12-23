@@ -658,7 +658,7 @@ fn env_color(v: &Value) -> Option<[f32; 4]> {
 }
 
 /// Modifier argument according to the attribute type and the operation.
-fn env_arg(attr: &str, op: crate::EnvOp, v: &Value) -> Option<[f32; 4]> {
+pub fn env_arg(attr: &str, op: crate::EnvOp, v: &Value) -> Option<[f32; 4]> {
     let num = |v: &Value| v.as_f64().map(|x| x as f32);
     match op {
         crate::EnvOp::BlendToGray => Some([num(&v["brightness"])?, num(&v["factor"])?, 0.0, 0.0]),
@@ -710,7 +710,7 @@ fn env_entries(attrs: &Value) -> Vec<crate::EnvEntry> {
 
 /// Curve of a track: `constant`, a named curve, `{"cubic_bezier": [x1, y1, x2, y2]}`, otherwise
 /// linear (`linear` or absent).
-fn read_ease(v: &Value) -> crate::Ease {
+pub fn read_ease(v: &Value) -> crate::Ease {
     match v {
         Value::String(s) if s == "constant" => crate::Ease::Constant,
         Value::String(s) => {

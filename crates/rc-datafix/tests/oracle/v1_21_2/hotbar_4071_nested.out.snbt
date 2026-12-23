@@ -1,0 +1,68 @@
+{
+    0: [
+        {
+            count: 1,
+            components: {
+                "minecraft:custom_model_data": {floats: [148.0f]},
+                "minecraft:bundle_contents": [
+                    {
+                        count: 1,
+                        components: {"minecraft:custom_model_data": {floats: [150.0f]}},
+                        id: "minecraft:stone"
+                    }
+                ],
+                "minecraft:equippable": {allowed_entities: ["minecraft:pig"], slot: "head", asset_id: "a:b"},
+                "minecraft:lore": ["t156", "t157"],
+                "minecraft:bees": [{ticks_in_hive: 1, entity_data: {id: "minecraft:salmon", type: "medium"}}],
+                "minecraft:container": [
+                    {
+                        item: {
+                            count: 1,
+                            components: {"minecraft:custom_model_data": {floats: [152.0f]}},
+                            id: "minecraft:stone"
+                        },
+                        slot: 0
+                    }
+                ],
+                "minecraft:can_break": [{blocks: "minecraft:stone"}, {blocks: ["minecraft:stone", "minecraft:dirt"]}],
+                "minecraft:charged_projectiles": [
+                    {
+                        count: 1,
+                        components: {"minecraft:custom_model_data": {floats: [151.0f]}},
+                        id: "minecraft:stone"
+                    }
+                ],
+                "minecraft:entity_data": {id: "minecraft:salmon", type: "medium"},
+                "minecraft:use_remainder": {
+                    count: 1,
+                    components: {"minecraft:custom_model_data": {floats: [153.0f]}},
+                    id: "minecraft:stone"
+                },
+                "minecraft:item_name": "t155",
+                custom_name: "\"t162\"",
+                "minecraft:food": {
+                    using_converts_to: {components: {"minecraft:custom_model_data": 161}, count: 1, id: "stone"}
+                },
+                "minecraft:written_book_content": {title: {raw: "t"}, author: "a", pages: [{filtered: "t159", raw: "t158"}, "t160"]},
+                "minecraft:custom_name": "t154",
+                "minecraft:pot_decorations": {
+                    back: {id: "minecraft:brick"},
+                    front: {id: "minecraft:brick"},
+                    right: {id: "minecraft:brick"},
+                    left: {id: "minecraft:brick"}
+                },
+                "minecraft:block_entity_data": {lit_total_time: 149s, id: "minecraft:furnace", lit_time_remaining: 149s}
+            },
+            id: "minecraft:chest"
+        },
+        {}
+    ],
+    8: [
+        {
+            count: 1,
+            components: {"minecraft:custom_model_data": {floats: [163.0f]}},
+            id: "minecraft:stone"
+        }
+    ],
+    DataVersion: 4071
+}

@@ -1,0 +1,445 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3817,
+    Entities: [
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {
+                        "minecraft:custom_data": {
+                            a: 1b,
+                            b: 2s,
+                            c: 3,
+                            d: 4L,
+                            e: 5.0f,
+                            f: 6.0d,
+                            g: 7.0d,
+                            h: 0.5d,
+                            i: 1000.0d,
+                            j: 0.001f,
+                            k: 0.0d,
+                            l: 8,
+                            m: -9
+                        }
+                    },
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {
+                        "minecraft:custom_data": {a: 31, b: -1b, c: 5, d: 0b, e: 1s, f: 4091, g: 0, h: 0}
+                    },
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {
+                        "minecraft:custom_data": {a: -56b, b: -1s, c: -1, d: -1L, e: -1, f: -128b, g: -9223372036854775808L}
+                    },
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:custom_data": {a: 1000, b: 105000000000.0d}},
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:custom_data": {a: -5, b: 1.5f, c: 7b, d: [I; 1, 2]}},
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {
+                        "minecraft:custom_data": {
+                            a: [B; 1, 2, -1],
+                            b: [I; 1, 2, 3],
+                            c: [L; 1, 2, 3, 4],
+                            d: [I;],
+                            e: [],
+                            f: [1, 2b, "x", {}],
+                            g: ["B"],
+                            h: [I; -1]
+                        }
+                    },
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:custom_data": {a: "\n\t Aé😀😀'\"\\\u0008\u000c\r"}},
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {count: 1, components: {"minecraft:custom_data": {a: "\n"}}, id: "minecraft:stone"}
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:custom_data": {a: "x\"y'", b: "it's"}},
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:custom_data": {a: "raw\nline"}},
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {
+                        "minecraft:custom_data": {a: 1b, b: 0b, c: "BOOL", d: [I; 1, 131075, 262144, 5], e: 1b, f: 0b, g: 1b}
+                    },
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:custom_data": {a: [I; 1, 131075, 262144, 5]}},
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:custom_data": {a: [I; -1, 131075, 262144, 5]}},
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:custom_data": {"a b": 1, c: 2, 1d: 3, -x: 4}},
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:custom_data": {a: 2, b: 3}},
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:custom_data": {a: "b-c.d+e", b: "minecraft"}},
+                    id: "minecraft:stone"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {count: 1, components: {"minecraft:custom_data": {a: 1}}, id: "minecraft:stone"}
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:block",
+                block_state: {Properties: {c: "d\"e", "a\"b\\": "1"}, Name: "minecraft:stone"}
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:block",
+                block_state: {Properties: {a: "1", b: "2"}, Name: "minecraft:stone"}
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Properties: {a: "2"}, Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: " stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:dust", color: [-1.0f, 0.5f, -0.5f], scale: 5.0f},
+            id: "minecraft:area_effect_cloud"
+        },
+        {Particle: {type: "minecraft:dust"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:shriek", delay: -5}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:shriek"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:shriek"}, id: "minecraft:area_effect_cloud"},
+        {
+            Particle: {
+                type: "minecraft:vibration",
+                destination: {pos: [I; 2147483647, -2147483648, 0], type: "minecraft:block"},
+                arrival_in_ticks: -1
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {Particle: {type: "minecraft:dust"}, id: "minecraft:area_effect_cloud"},
+        {
+            Particle: {type: "minecraft:dust", color: [1.0f, 1.0f, 1.0f], scale: 1.0f},
+            id: "minecraft:area_effect_cloud"
+        }
+    ]
+}

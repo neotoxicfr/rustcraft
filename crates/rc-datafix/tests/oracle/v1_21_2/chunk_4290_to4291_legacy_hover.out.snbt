@@ -1,0 +1,141 @@
+{
+    block_entities: [
+        {
+            CustomName: {
+                extra: [
+                    {
+                        hoverEvent: {contents: {text: "b", bold: "TRUE"}, action: "show_text"},
+                        text: "a"
+                    },
+                    {hoverEvent: {other: 1b, contents: "d", action: "show_text"}, text: "a"},
+                    {
+                        hoverEvent: {contents: {italic: 1b, text: "kept"}, action: "show_text"},
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {
+                            contents: {
+                                text: "Legacy hoverEvent: {\"action\":\"show_item\",\"value\":\"{id:\\\"minecraft:stone\\\",Count:1b}\"}"
+                            },
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {
+                            contents: {
+                                text: "Legacy hoverEvent: {\"action\":\"show_item\",\"contents\":\"stone\",\"value\":\"old\"}"
+                            },
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {
+                            contents: {
+                                text: "Legacy hoverEvent: {\"action\":\"show_entity\",\"name\":{\"bold\":\"true\",\"text\":\"n\"},\"type\":\"pig\",\"value\":\"x\"}"
+                            },
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {name: {text: "n", bold: 1b}, action: "show_entity", type: "minecraft:pig"},
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {
+                            contents: {text: "Legacy hoverEvent: {\"action\":\"other\",\"value\":1}"},
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {
+                            contents: {text: "Legacy hoverEvent: {\"value\":\"no action\"}"},
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {
+                            contents: {text: "Legacy hoverEvent: {\"action\":5,\"value\":2}"},
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {hoverEvent: "x", text: "a"},
+                    {hoverEvent: {contents: 5, action: "show_text"}, text: "a"},
+                    {hoverEvent: {contents: 5, action: "show_text"}, text: "a"},
+                    {hoverEvent: {contents: "v", action: "show_text"}, text: "a"},
+                    {
+                        hoverEvent: {
+                            contents: {
+                                text: "Legacy hoverEvent: {\"value\":{\"\":-5,\"B\":3,\"a\":2,\"f\":0.5,\"g\":1.0E10,\"h\":0.1,\"i\":1.0E10,\"j\":100.0,\"k\":1.0E-5,\"l\":1.6777216E7,\"m\":0.0,\"n\":[1,\"x\",[],{}],\"o\":[1,2],\"p\":[1],\"q\":[3],\"r\":[],\"z\":1,\"é\":4}}"
+                            },
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {
+                            contents: {
+                                text: "Legacy hoverEvent: {\"value\":\"<&>'/ \\\"\\\\\\n\\r\\t\\b\\f\\u0001\\u001f\u007f\\u2028\\u2029é😀\"}"
+                            },
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {
+                            contents: {
+                                hoverEvent: {action: "show_text", value: {text: "inner", bold: "true"}},
+                                text: "outer"
+                            },
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {
+                            contents: {
+                                hoverEvent: {contents: {text: "inner", bold: "true"}, action: "show_text"},
+                                text: "outer"
+                            },
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {
+                        hoverEvent: {
+                            contents: {
+                                text: "Legacy hoverEvent: {\"action\":\"show_item\",\"contents\":{\"components\":{\"minecraft:custom_name\":{\"bold\":\"true\",\"text\":\"n\"}},\"count\":1,\"id\":\"stone\"},\"value\":\"v\"}"
+                            },
+                            action: "show_text"
+                        },
+                        text: "a"
+                    },
+                    {
+                        underlined: 0b,
+                        insertion: "true",
+                        text: "flags",
+                        bold: 1b,
+                        strikethrough: 0b,
+                        italic: 1b,
+                        obfuscated: 1b
+                    },
+                    {text: "numbers", bold: 1b, italic: 5, underlined: []},
+                    {
+                        with: [{text: "f", bold: "true"}],
+                        separator: {text: "s", bold: 1b},
+                        translate: "x"
+                    },
+                    ["list", {text: "l", bold: 0b}]
+                ],
+                text: "root"
+            },
+            id: "minecraft:banner"
+        }
+    ],
+    DataVersion: 4290
+}

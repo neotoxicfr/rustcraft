@@ -22,8 +22,9 @@ The game moved world files around in its versions 4772, 4773 and 4899. A world w
 older than the last move (`requires_file_fixing`: data version below 4899, every version before the
 first move counting as 0) shows "Upgrade and Play", offers a backup and shows its version in
 italics; any newer world shows "Play" and has its data converted as it opens, with editing and
-re-creation available. Rustcraft does not move files yet: such a world keeps its play, edit and
-re-create buttons off, with one extra tooltip line.
+re-creation available. The upgrade itself is written (`crates/rc-sim/src/world_upgrade`: the eight
+file rules, the new world prepared apart then swapped in) but nothing calls it yet: such a world
+keeps its play, edit and re-create buttons off, with one extra tooltip line.
 
 ## The chain
 
@@ -31,8 +32,26 @@ A rule changes one kind of data from one version (with a step number for some ve
 The chain lists the rules in the game's order: by version, then step, then the order the game gives
 them within a step. Converting a file applies, one after the other, every rule newer than the file's
 version, then writes `DataVersion` = 5023. Each rule is applied everywhere its kind of data lies in
-the file, outermost first (a rule on item stacks reaches the stacks in a shulker box item in a chest
-minecart ridden by a zombie in a chunk).
+the file, innermost first (a rule on item stacks reaches the stacks in a shulker box item in a chest
+minecart ridden by a zombie in a chunk): when a rule sees a value, those it holds are converted
+already, and what it creates or moves is not visited again by the same rule.
+
+Each rule goes over the whole file before the next one starts, but for a few neighbours that the
+game runs in one pass, value by value (4291 and 4292, for example). What the first of them uncovers
+is then not visited by the others.
+
+A rule can fail where the game's does: the conversion of the whole file stops and the file stays as
+it was (`Outcome::Failed`).
+
+The registry has 416 rules up to 4899 and 16 above. Of the first, 335 change data in a world and are
+all written, in one file per range of versions and subject (`src/ranges`); 63 only add identifiers,
+which is the map's business; 18 concern the client's options and are not written, since nothing
+imports the official client's options file. They are not in use: `OLDEST_CONVERTIBLE` goes down one
+range at a time, once its rules give the game's results on the reference conversions.
+
+The rules from before 1.13 need three tables taken out of the player's installed game (old block
+states, old items by damage value, item numbers: `src/tables.rs`,
+`tools/extractor/datafix_tables`). Without them, data of version 1451 or older is reported too old.
 
 Rules above 4899, all written: 4996 pot decorations (list of four item ids to four sides, missing
 or non-text entry a brick, an empty id keeps the list), 4996.1 decorated pot sherds (same; a pot
@@ -53,11 +72,13 @@ item key.
 For each kind (chunk, entity, block entity, item stack, data components, text, villager trade,
 particle, spawner, scoreboard objective and team, world generation settings, identifiers...), the
 map says which fields hold which other kind, with the fields an entity or block entity gets from its
-identifier. It changes with the versions; a rule reads its input with the map in force just before
-its own version. Differences in the versions covered: 4996 (pot decorations as four item stacks;
-`can_break` and `can_place_on` back to the layout with a `predicates` list: the game's own map of
-the components starts again from an older one there), 4996.1 (the pot's sherds), 4997 and 5000
-(new entities).
+identifier. It changes with the versions, and a rule reads its input with the map the data has at
+that moment: a rule that changes the layout of a kind reads it with the map in force just before its
+own step, a rule that only edits values with the map of its own step (what the step adds is visited).
+`src/tests/maps.rs` compares the map with the game's at every step. Differences above 4899: 4996
+(pot decorations as four item stacks; `can_break` and `can_place_on` back to the layout with a
+`predicates` list: the game's own map of the components starts again from an older one there),
+4996.1 (the pot's sherds), 4997 and 5000 (new entities).
 
 ## Reading as the game reads
 
@@ -77,6 +98,14 @@ Before any rule, the data is read with the map of its own version, as the game's
   a compound, even when every one of them is optional;
 - a value with several forms (one block predicate or a list of them, a book page as a compound or
   as a text) takes the first form it reads as: a list never passes for a compound without fields.
+
+What did not read stays so for the whole conversion, even when a later version would know it, unless
+a rule writes the value that holds it out and reads it again (an item stack at 3818.5, for example).
+The value must then read, or the conversion fails.
+
+A field that a rule moves to another name without its holder being read again stays under its old
+name too, as it was when last read (`Equipment` at 100, `hoverEvent` at 4292...). The old copy does no
+harm and is written like the game writes it.
 
 ## Where it is applied
 
@@ -109,7 +138,20 @@ Each older version the chain gains lowers `OLDEST_CONVERTIBLE`, with its rules a
 
 ## Known differences
 
-- A rule receives no chunk generator identifier (the game gives it; no rule above 4899 reads it).
+- The readers of chunks do not give the conversion the identifier of the chunk generator. No rule
+  above 4899 looks at it; 2832 does (only a chunk of the normal generator, `minecraft:noise`, is to be
+  completed below zero), so it must be given before `OLDEST_CONVERTIBLE` goes below that.
+- The game draws at random the profession of a zombie villager from before 1.10 that has none (502).
+  Here it comes from the entity's identifier and place, so that a file converted twice gives the same.
+- At 2967, two dimensions of a world that fall in the same place of the game's hash table come in an
+  order that changes from one run of the game to the next. It only shows when one of them does not
+  read: the one that comes after it is lost, or not. Here the order is always the same.
+- A text nested in itself some 250 times (a sign of before 1.9) overflows the game's stack, and the
+  chunk is lost; here it is converted.
+- A chunk whose conversion fails is left out and kept untouched on the disk; the game makes a new one
+  in its place. No rule above 4899 is known to fail.
+- "Optimize world" stops at the region where a conversion fails and goes on with the others; the game
+  stops there.
 - A converted chunk is written back at the next save even when nothing else changes in it (the
   game keeps the old version on the disk until something does); the data read are the same.
 
@@ -118,6 +160,7 @@ Each older version the chain gains lowers `OLDEST_CONVERTIBLE`, with its rules a
 `crates/rc-datafix/src/tests/oracle.rs`: inputs written for each kind and version, converted by the
 official game's converter (`tools/extractor/datafix_oracle`, an extractor: it calls the game's own
 conversion through its API on the player's installed jar) and stored in
-`crates/rc-datafix/tests/oracle/`; our conversion must give the same tree (compound field order
-aside, which the game does not keep). These files are the game's conversion of inputs we write
+`crates/rc-datafix/tests/oracle/`, one folder per range of versions (its README gives the format);
+our conversion must give the same tree (compound field order aside, which the game does not keep),
+or fail where the game's fails. These files are the game's conversion of inputs we write
 ourselves, kept as reference outputs for this comparison, like `tools/bench/test_data/`.

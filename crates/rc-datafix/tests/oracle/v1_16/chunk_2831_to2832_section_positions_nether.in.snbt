@@ -1,0 +1,19 @@
+{
+    DataVersion: 2831,
+    Level: {
+        Sections: [
+            {Y: -1b, SkyLight: [B; 1, 2]},
+            {Y: 16b, Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Y: 3b, Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Y: 3b, Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Y: 5, Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Y: 7.9d, Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Y: 259, Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Y: "8", Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Y: 1b, BlockLight: [B; 1], extra: 1b},
+            {}
+        ]
+    },
+    __context: {dimension: "minecraft:the_nether", generator: "minecraft:noise"}
+}

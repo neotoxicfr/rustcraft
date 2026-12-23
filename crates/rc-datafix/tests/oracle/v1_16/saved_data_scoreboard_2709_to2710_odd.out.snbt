@@ -1,0 +1,12 @@
+{
+    data: {
+        Objectives: [
+            {Name: "a", CriteriaName: "minecraft.custom:minecraft.play_time"},
+            {CriteriaName: "minecraft.custom:minecraft.play_time", Name: "b"},
+            {CriteriaName: "minecraft.custom:minecraft.play_time", Name: "c"},
+            {CriteriaName: "minecraft.used:minecraft.play_one_minute", Name: "d"},
+            {CriteriaType: {id: 5, type: "minecraft:custom"}, Name: "e"}
+        ]
+    },
+    DataVersion: 2709
+}

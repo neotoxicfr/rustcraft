@@ -1,0 +1,32 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:entity_data": {
+                    drop_chances: {saddle: 2.0f},
+                    equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+                    id: "minecraft:camel",
+                    saddle: {count: 1, id: "minecraft:saddle"}
+                }
+            },
+            id: "minecraft:painting"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:entity_data": {
+                    drop_chances: {saddle: 2.0f},
+                    equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+                    id: "minecraft:pig",
+                    saddle: {count: 1, id: "minecraft:saddle"}
+                }
+            },
+            id: "minecraft:painting"
+        }
+    ],
+    DataVersion: 4298
+}

@@ -1,0 +1,1 @@
+{DataVersion: 3837, enabled_features: ["minecraft:bundle", "minecraft:update_1_21"], CustomBossEvents: {"a:b": {Name: "{\"text\":\"n\"}"}}, Player: {Attributes: [{Name: "generic.luck"}]}}

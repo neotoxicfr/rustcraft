@@ -169,12 +169,8 @@ impl Server {
                 && sv.ent_bbox(Ent::Player).is_some_and(|b| b.intersects(&area))
                 && sv.gas_reaches(src, [sv.pos[0], sv.player_eye_y(), sv.pos[2]])
         };
-        if player_hit(self) {
-            self.add_effect(nausea());
-        }
-        let guests = self.lan.as_ref().map_or(0, |l| l.guests.len());
-        for i in 0..guests {
-            self.as_guest(i, |sv| {
+        for seat in self.seats_of_players_here() {
+            self.as_player(seat, |sv| {
                 if player_hit(sv) {
                     sv.add_effect(nausea());
                 }
@@ -284,11 +280,6 @@ impl Server {
         for pr in self.proj.list.iter_mut() {
             if !pr.removed && pr.bbox().intersects(&area) {
                 lift(&mut pr.vel);
-            }
-        }
-        for sp in self.mobs.mounts.spits.iter_mut() {
-            if !sp.removed && around(sp.pos, 0.25, 0.25).intersects(&area) {
-                lift(&mut sp.vel);
             }
         }
         for c in self.carts.list.iter_mut().flatten() {

@@ -1,0 +1,15 @@
+{
+    Level: {
+        zPos: -1,
+        xPos: 1,
+        Sections: [{Y: "x"}, {Palette: [{Name: "minecraft:stone"}], Y: 3b}, {Y: 15b}],
+        UpgradeData: {Indices: {0: [I;], 15: [I;], 3: [I;]}, Sides: 0b},
+        TileEntities: [
+            {x: 16, y: 300, z: -16, id: "minecraft:chest"},
+            {x: 17, y: -5, z: -16, id: "minecraft:chest"},
+            {x: 21, y: 1, z: -11, id: "minecraft:sign"},
+            {y: 2, id: "minecraft:hopper"}
+        ]
+    },
+    DataVersion: 1343
+}

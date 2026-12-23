@@ -1,0 +1,5 @@
+{
+    DataVersion: 1343,
+    "minecraft:adventure/kill_a_mob": {criteria: {"minecraft:snowman": "2017-01-01 00:00:00 +0000", "minecraft:xp_orb": 5}, done: true},
+    "minecraft:adventure/kill_all_mobs": {criteria: ["minecraft:snowman"]}, "minecraft:recipes/redstone/noteblock": 5
+}

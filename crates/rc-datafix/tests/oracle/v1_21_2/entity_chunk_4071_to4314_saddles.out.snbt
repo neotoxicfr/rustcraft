@@ -1,0 +1,134 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:horse",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:skeleton_horse",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:zombie_horse",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:donkey",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:mule",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:camel",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:llama",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:trader_llama",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {SaddleItem: {count: 1, id: "minecraft:saddle"}, id: "minecraft:cow"},
+        {SaddleItem: {count: 1, id: "minecraft:saddle"}, id: "minecraft:pig"},
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {
+                saddle: {count: 1, components: {"minecraft:custom_model_data": 3}, id: "minecraft:saddle"}
+            },
+            id: "minecraft:camel",
+            saddle: {components: {"minecraft:custom_model_data": 3}, count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {
+                saddle: {
+                    count: 1,
+                    components: {"minecraft:custom_model_data": {floats: [3.0f]}},
+                    id: "minecraft:saddle"
+                }
+            },
+            id: "minecraft:horse",
+            saddle: {
+                count: 1,
+                components: {"minecraft:custom_model_data": {floats: [3.0f]}},
+                id: "minecraft:saddle"
+            }
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:pig",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {id: "minecraft:pig"},
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:pig",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:pig",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:pig",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {id: "minecraft:pig"},
+        {
+            drop_chances: {body: 1.0f, saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:strider",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {id: "minecraft:strider"},
+        {id: "minecraft:horse", Saddle: 1b},
+        {
+            drop_chances: {body: 1.0f, saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            Items: [],
+            id: "minecraft:donkey",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {
+            drop_chances: 5,
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:mule",
+            saddle: {count: 1, id: "minecraft:saddle"}
+        },
+        {drop_chances: {saddle: 2.0f}, saddle: 5, id: "minecraft:horse"},
+        {drop_chances: {saddle: 2.0f}, equipment: {saddle: {}}, id: "minecraft:horse", saddle: {}},
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:camel",
+            saddle: "minecraft:saddle"
+        }
+    ]
+}

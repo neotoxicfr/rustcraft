@@ -1,0 +1,5 @@
+{
+    DataVersion: 2831,
+    Level: {Status: "structure_starts", Sections: []},
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

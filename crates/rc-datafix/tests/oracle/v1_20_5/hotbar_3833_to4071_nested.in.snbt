@@ -1,0 +1,1 @@
+{DataVersion: 3833, "0": [{id: "chain", count: 1, components: {"minecraft:lock": "1"}}, {}], "1": [{id: "stick", count: 1, components: {"minecraft:container": [{slot: 0, item: {id: "chain", count: 2, components: {"minecraft:lock": "2"}}}]}}], "2": []}

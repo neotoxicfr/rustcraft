@@ -1,0 +1,6 @@
+{
+    CustomBossEvents: {"a:b": {Name: "\"x\""}, "a:c": 5},
+    DataVersion: 4071,
+    enabled_features: ["winter_drop", 5, "minecraft:vanilla"],
+    removed_features: ["minecraft:bundle", 3, "minecraft:winter_drop", "minecraft:winter_drop"]
+}

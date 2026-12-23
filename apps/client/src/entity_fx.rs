@@ -15,10 +15,14 @@ use crate::level_events::WorldRandom;
 use crate::particles::{ItemLook, Kind as PKind, Options as POptions};
 use crate::sky_mesh::{table_cos, table_sin};
 
+mod boat_bubbles;
 mod crumbs;
 mod effect_particles;
 
 pub use crumbs::CountedUse;
+pub(crate) use crumbs::use_of_hand;
+#[cfg(test)]
+pub(crate) use crumbs::{learn_use, use_tick};
 pub(crate) use crumbs::{crumb, emits_crumbs};
 pub(crate) use effect_particles::{EFFECT_PARTICLE_LIST, effect_particle_list};
 
@@ -103,6 +107,7 @@ impl crate::App {
         };
         let me = (self.player_id, self.player.pos, self.player.dimensions().1);
         let mut sounds: Vec<Sound> = Vec::new();
+        let mut boats: Vec<i32> = Vec::new();
         let items = ItemLook::new(&self.renderer, &self.data, &self.component_ids);
         for (&id, e) in &ents.map {
             match e.kind.as_str() {
@@ -169,6 +174,7 @@ impl crate::App {
                 "nautilus" | "zombie_nautilus" => nautilus_bubbles(e, r, &mut |p, v| {
                     ps.spawn(PKind::Bubble, &POptions::default(), p, v);
                 }),
+                k if e.facts.vehicle_like && !k.ends_with("minecart") => boats.push(id),
                 _ => {}
             }
         }
@@ -188,6 +194,7 @@ impl crate::App {
             self.play_fx_sounds(&fx_sounds);
         }
         self.water_splashes();
+        self.boat_bubble_splashes(&boats);
     }
 
     /// Plays client effect sounds (hostile category); a sound that follows its entity is handed

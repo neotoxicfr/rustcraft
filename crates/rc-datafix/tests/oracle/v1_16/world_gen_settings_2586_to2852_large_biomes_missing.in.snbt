@@ -1,0 +1,16 @@
+{
+    seed: 5L,
+    generate_features: 1b,
+    bonus_chest: 0b,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:noise",
+                seed: 5L,
+                settings: {default_block: "grass_path", default_fluid: "minecraft:water", sea_level: 63},
+                biome_source: {type: "minecraft:vanilla_layered", seed: 5L, legacy_biome_init_layer: 1b}
+            }
+        }
+    }
+}

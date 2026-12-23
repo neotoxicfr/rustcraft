@@ -1,0 +1,35 @@
+{
+    Inventory: [
+        {id: "minecraft:wither_spawn_egg", Count: 1b},
+        {id: "minecraft:wither_spawn_egg", Count: 1b, tag: {}},
+        {
+            id: "minecraft:wither_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "mymod:x", HandItems: [{id: "minecraft:web", Count: 1b}]}}
+        },
+        {id: "minecraft:wither_spawn_egg", Count: 1b, tag: {EntityTag: 5}},
+        {id: "minecraft:wither_spawn_egg", Count: 1b, tag: {EntityTag: {CustomName: "x"}}},
+        {id: "minecraft:wither_spawn_egg", Count: 1b, tag: {EntityTag: {id: "Creeper"}}},
+        {
+            id: "minecraft:creeper_spawn_egg",
+            Count: 1b,
+            tag: {
+                EntityTag: {powered: 1b, id: "minecraft:creeper"},
+                display: {Name: "{\"text\":\"Boom\"}"}
+            }
+        },
+        {
+            id: "minecraft:zombie_spawn_egg",
+            Count: 1b,
+            tag: {
+                EntityTag: {
+                    id: "minecraft:zombie",
+                    CustomName: "{\"text\":\"Z\"}",
+                    Passengers: [{id: "minecraft:evoker"}],
+                    HandItems: [{id: "minecraft:cobweb", Count: 1b}, {}]
+                }
+            }
+        }
+    ],
+    DataVersion: 1343
+}

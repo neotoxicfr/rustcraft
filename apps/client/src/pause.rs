@@ -86,28 +86,35 @@ pub(crate) fn chat_drawn(hidden: bool, open: bool) -> bool {
     !hidden || open
 }
 
+/// F3 screen drawn: hidden with the HUD (F1) only while no screen is open. The resource loading
+/// overlay is not a screen; `other`: a screen that does not decide the pause (those outside a world,
+/// the server packs prompt, the game mode selector).
+pub(crate) fn f3_drawn(hidden: bool, shown: Shown, other: bool) -> bool {
+    !hidden || other || top_of(&Shown { reload: false, ..shown }) != Top::None
+}
+
 /// What is open, reduced to what decides the top screen.
 #[derive(Default)]
 pub(crate) struct Shown {
     /// Overlay of loading of resources (until the end of its exit fade).
-    reload: bool,
+    pub(crate) reload: bool,
     /// Confirmation of a link or a command (`links.rs`), drawn above everything.
-    confirm: bool,
+    pub(crate) confirm: bool,
     /// The server asks whether its resource packs may be used, over any other screen.
-    prompt: bool,
+    pub(crate) prompt: bool,
     /// F3 options, advancements, statistics, resource packs; hidden under a server dialog.
-    full: bool,
+    pub(crate) full: bool,
     /// In-game menu open: social interactions?
-    menu: Option<bool>,
+    pub(crate) menu: Option<bool>,
     /// End screen: the poem one?
-    win: Option<bool>,
+    pub(crate) win: Option<bool>,
     /// Server dialog: its `pause` field.
-    dialog: Option<bool>,
-    death: bool,
+    pub(crate) dialog: Option<bool>,
+    pub(crate) death: bool,
     /// Book, sign or technical block editor.
-    overlay: Option<Top>,
-    container: bool,
-    chat: bool,
+    pub(crate) overlay: Option<Top>,
+    pub(crate) container: bool,
+    pub(crate) chat: bool,
 }
 
 /// Top screen, from the highest to the lowest in draw order.
@@ -161,6 +168,14 @@ impl App {
         top_of(&self.shown())
     }
 
+    /// The F3 screen is drawn this frame if one of its entries is active ([`f3_drawn`]).
+    pub(crate) fn f3_drawn(&self) -> bool {
+        let other = self.front.is_open()
+            || self.menus.is_open()
+            || self.debug.switcher.is_some();
+        f3_drawn(self.hud.hidden, self.shown(), other)
+    }
+
     /// Screen shown, the reloading of the packs over it left out: it is not one.
     pub(crate) fn screen_shown(&self) -> Top {
         top_of(&Shown { reload: false, ..self.shown() })
@@ -172,7 +187,7 @@ impl App {
         top_of(&Shown { confirm: false, menu, dialog: None, ..self.shown() })
     }
 
-    fn shown(&self) -> Shown {
+    pub(crate) fn shown(&self) -> Shown {
         Shown {
             reload: self.packs.reload.is_some(),
             confirm: self.chat.confirm.is_some(),
@@ -197,7 +212,7 @@ impl App {
     /// Once per frame, before the ticks: new pause state, applied to the integrated server,
     /// the render clock and, on entering pause, the sounds (music and interface continue).
     pub(crate) fn update_pause(&mut self) {
-        let on = paused(self.solo.is_some(), self.menus.world.published.is_some(), self.pause_top());
+        let on = paused(self.solo.is_some(), self.open_to_lan(), self.pause_top());
         if self.pause.update(on, &mut self.tick_acc)
             && let Some(a) = self.audio.get()
         {
@@ -244,6 +259,7 @@ impl App {
         self.dialog_tick();
         self.special_tick();
         self.menus_tick();
+        self.debug_crash_tick();
         self.solo_pause();
     }
 }

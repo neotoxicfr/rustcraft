@@ -1,0 +1,25 @@
+{
+  DataVersion: 4314, Pos: [0.5d, 64d, 0.5d], Health: 20f, Dimension: "minecraft:overworld",
+  respawn: {pos: [I; 1, 64, 2], angle: 45f, forced: 1b},
+  Inventory: [
+    {Slot: 0b, id: "chain", count: 1},
+    {Slot: 1b, id: "minecraft:chain_command_block", count: 1},
+    "minecraft:chain",
+    {Slot: 2b, id: "minecraft:trident", count: 1, components: {"minecraft:consumable": {animation: "spear", consume_seconds: 2f}}},
+    {Slot: 3b, id: "minecraft:stone", count: 1, components: {"minecraft:consumable": {animation: "eat"}}},
+    {Slot: 4b, id: "minecraft:stone", count: 1, components: {"minecraft:consumable": {}, "!minecraft:consumable": {animation: "spear"}, consumable: {animation: "spear"}}}
+  ],
+  EnderItems: [{Slot: 0b, id: "minecraft:chain", count: 1}],
+  equipment: {
+    mainhand: {id: "minecraft:chain", count: 1}, offhand: {id: "minecraft:chain", count: 1},
+    feet: {id: "minecraft:chain", count: 1}, legs: {id: "minecraft:chain", count: 1},
+    chest: {id: "minecraft:chain", count: 1}, head: {id: "minecraft:chain", count: 1},
+    body: {id: "minecraft:chain", count: 1}, saddle: {id: "minecraft:chain", count: 1},
+    other: {id: "minecraft:chain", count: 1}
+  },
+  RootVehicle: {Attach: [I; 1, 2, 3, 4], Entity: {id: "minecraft:pig", Passengers: [{id: "villager"}]}},
+  ender_pearls: [{id: "minecraft:ender_pearl", Passengers: [{id: "minecraft:zombie_villager"}]}],
+  ShoulderEntityLeft: {id: "minecraft:parrot", equipment: {body: {id: "minecraft:chain", count: 1}}},
+  ShoulderEntityRight: {id: "minecraft:parrot", CustomName: {text: "", hover_event: {action: "show_item", id: "chain"}}},
+  recipeBook: {recipes: ["minecraft:quartz_slab_from_stonecutting"], toBeDisplayed: ["stone_brick_walls_from_stone_stonecutting"], isGuiOpen: 0b}
+}

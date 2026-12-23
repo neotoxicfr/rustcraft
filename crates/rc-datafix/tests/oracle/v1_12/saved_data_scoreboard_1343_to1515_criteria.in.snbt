@@ -1,0 +1,24 @@
+{
+    DataVersion: 1343,
+    data: {
+        Objectives: [
+            {Name: "a", CriteriaName: "stat.mineBlock.minecraft.grass", DisplayName: "Dug \"x\"", RenderType: "integer"},
+            {Name: "b", CriteriaName: "stat.mineBlock.minecraft.purple_shulker_box"},
+            {Name: "c", CriteriaName: "stat.mineBlock.mymod.ore"},
+            {Name: "d", CriteriaName: "stat.useItem.minecraft.bow"},
+            {Name: "e", CriteriaName: "stat.craftItem.minecraft.portal"},
+            {Name: "f", CriteriaName: "stat.useItem.minecraft.spawn_egg"},
+            {Name: "g", CriteriaName: "stat.killEntity.VindicationIllager"},
+            {Name: "h", CriteriaName: "stat.killEntity.VillagerGolem"},
+            {Name: "i", CriteriaName: "stat.entityKilledBy.PigZombie"},
+            {Name: "j", CriteriaName: "stat.swimOneCm"}, {Name: "k", CriteriaName: "stat.diveOneCm"}, {Name: "l", CriteriaName: "stat.deaths"},
+            {Name: "m", CriteriaName: "stat.jump"}, {Name: "n", CriteriaName: "stat.unknown.thing"}, {Name: "o", CriteriaName: "achievement.openInventory"},
+            {Name: "p", CriteriaName: "health"}, {Name: "q", CriteriaName: "Health"}, {Name: "r", CriteriaName: "teamkill.pink"}, {Name: "s", CriteriaName: ""},
+            {Name: "t"}, {Name: "u", CriteriaName: 5, CriteriaType: {type: "minecraft:mined", id: "minecraft:portal"}}, {},
+            {Name: "v", CriteriaName: "minecraft.mined:minecraft.stone"}, {Name: "w", CriteriaName: "stat.mineBlock.minecraft.stone", CriteriaType: 5}
+        ],
+        Teams: [{Name: "t", DisplayName: "Team", MemberNamePrefix: "§c", MemberNameSuffix: "", Players: ["Someone"]}],
+        PlayerScores: [{Name: "Someone", Objective: "a", Score: 3, Locked: 0b, display: "x"}],
+        DisplaySlots: {slot_0: "a"}
+    }
+}

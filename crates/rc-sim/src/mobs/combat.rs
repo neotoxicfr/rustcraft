@@ -924,8 +924,7 @@ impl Server {
         table: &str,
     ) -> Vec<Stack> {
         let table = table.to_owned();
-        let weapon = if by == Some(Ent::Player) { self.slots[36 + self.held as usize].clone() } else { None };
-        let looting = weapon.as_ref().map_or(0, |w| self.life.items.enchantment(w, "minecraft:looting"));
+
         let data = &self.data;
         let tags = &self.block_tags;
         let tag_fn = |tag: &str, name: &str| {
@@ -974,7 +973,6 @@ impl Server {
             killed_by_player: player_killed,
             on_fire: m.on_fire(),
             baby: m.is_baby(),
-            looting,
             damage_type: Some(ty.to_owned()),
             sheep: (m.kind == Kind::Sheep).then(|| (DYES[(m.wool & 15) as usize].to_owned(), m.sheared)),
             cube_size: m.kind.is_cube().then_some(m.cube.size),
@@ -1978,15 +1976,17 @@ impl Server {
         };
         let me = self.name.clone();
         // Allies are spared: the player's team looked up once, each entity's team found by its
-        // UUID (never formatted).
+        // UUID (never formatted), or by its owner's for a tamed animal.
         let own_team = self.cmd.scores.team_of(&me).map(|t| t.name.clone());
-        let ally = |s: &Self, uuid: u128| own_team.as_ref().is_some_and(|own| s.cmd.scores.uuid_in_team(uuid, own));
+        let ally = |team: Option<&crate::commands::scores::Team>| {
+            own_team.as_deref().is_some_and(|own| team.is_some_and(|t| t.name == own))
+        };
         let ids: Vec<i32> = self
             .mobs
             .list
             .iter()
             .filter(|o| Some(o.id) != target && o.touches(&area) && super::mth::dist2(o.pos(), self.pos) < 9.0)
-            .filter(|o| !ally(self, o.uuid))
+            .filter(|o| !ally(self.team_of_mob(o)))
             .map(|o| o.id)
             .collect();
         let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));
@@ -2010,7 +2010,7 @@ impl Server {
         // (wobble or broken), the mannequin as a living entity.
         let bonus = weapon.map_or(0.0, |w| self.sharpness_bonus(w));
         for d in self.deco_living() {
-            if d.marker || !d.bbox.intersects(&area) || super::mth::dist2(d.pos, self.pos) >= 9.0 || ally(self, d.uuid) {
+            if d.marker || !d.bbox.intersects(&area) || super::mth::dist2(d.pos, self.pos) >= 9.0 || ally(self.cmd.scores.team_of_uuid(d.uuid)) {
                 continue;
             }
             let Some(e) = self.deco_nbt(d.id).cloned() else { continue };

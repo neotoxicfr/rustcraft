@@ -38,7 +38,6 @@ pub enum Action {
     /// World options (`world_options.rs`): difficulty, lock, personal mode (singleplayer).
     ChangeDifficulty(i32),
     LockDifficulty,
-    ChangeGameMode(i32),
     /// Game rules: request for the values, then sending of the modified rules.
     RequestGameRules,
     SetGameRules(Vec<(String, String)>),
@@ -50,8 +49,8 @@ pub enum Action {
     OpenUrl(String),
     /// Player hidden (true) or shown again in the chat: name (chat message).
     HidePlayer(bool, String),
-    /// Opening to the local network (singleplayer): open, port, guests' commands, forced mode.
-    Publish { open: bool, port: u16, guest: bool, force: Option<i32> },
+    /// World options changed (singleplayer): rights, modes, local network.
+    ChangeWorld(rc_sim::lan::rights::WorldOptions),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -890,10 +889,17 @@ impl Menus {
         }
     }
 
-    /// Game state seen by the world options; a change rebuilds the top screen.
+    /// Game state seen by the world options; a change rebuilds the top screen. The rights lost
+    /// close the game rules, and the world options of someone else's server.
     pub fn set_world(&mut self, ctx: crate::world_options::Ctx) {
         if self.world.ctx != ctx {
-            self.world.ctx = ctx;
+            let before = std::mem::replace(&mut self.world.ctx, ctx);
+            if self.top() == Some(Id::GameRules) && before.op_level >= 2 && ctx.op_level < 2 {
+                self.stack.pop();
+            }
+            if self.top() == Some(Id::WorldOptions) && self.world.world_options_follow(&before) {
+                self.stack.pop();
+            }
             if let Some(top) = self.stack.last_mut() {
                 top.size = (-2, -2);
             }

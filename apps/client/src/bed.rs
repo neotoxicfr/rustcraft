@@ -247,6 +247,7 @@ impl crate::App {
             || self.exact.dialog.is_some()
             || self.special.overlay.is_some()
             || self.progress.screen.is_some()
+            || self.debug.options_open()
     }
 
     /// One tick: sleep counter, player placed in the bed, in-bed chat, item in use.

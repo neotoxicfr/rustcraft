@@ -1046,8 +1046,8 @@ impl Server {
         if src.silent {
             return;
         }
-        if src.entity == Some(ents::E::Player) {
-            self.system(msg);
+        if let Some(player @ (ents::E::Player | ents::E::OtherPlayer(_))) = src.entity {
+            let _ = self.on_player(player, |sv| sv.system(msg));
             return;
         }
         if cmds_ents::trace_message(&msg) {

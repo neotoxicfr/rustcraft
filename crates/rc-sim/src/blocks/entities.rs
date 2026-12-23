@@ -350,6 +350,10 @@ pub(crate) enum Cont {
     Jukebox,
     Pot,
     Crafter,
+    /// Chiseled bookshelf: one book per slot, each write told by the block's state.
+    Bookshelf,
+    /// Shelf of any wood: three ordinary slots shown to the clients.
+    Shelf,
 }
 
 /// What a hopper fills when it takes from the container above it: a hopper block, or a hopper
@@ -685,7 +689,7 @@ impl Server {
         // The movement meets the solid entities it collides with (a shulker, a still happy ghast).
         b.fall_move(&self.world_for_room(Self::room_for_object(e.id, e.pos)), &self.phys);
         let (mv, below, support) = (b.moved, b.below(&self.phys, &self.world(), 0.2), b.support());
-        let stepped_on = b.stepped_on;
+        let (stepped_on, bounced) = (b.stepped_on, std::mem::take(&mut b.bounced));
         Self::put_body(e, b);
         // Fall distance, during the move as in the game (the falling block never
         // updates its "in water" state: the fall counts in water too, except when reset
@@ -694,6 +698,9 @@ impl Server {
         if self.fall_step(&mut e.fall, from, mv, false, e.on_ground) {
             self.falling_fall_on(e);
             self.landing_effects(e.pos, below, support, Src::Other);
+        }
+        if bounced {
+            self.bounced_off(e.pos, support, self.get(below), true, Src::Other);
         }
         if e.on_ground {
             e.fall = 0.0;
@@ -962,11 +969,15 @@ impl Server {
         let alive = b.tick_tnt(&self.world_for_room(Self::room_for_object(e.id, e.pos)), &self.phys, &mut fuse);
         let (mv, below, support) = (b.moved, b.below(&self.phys, &self.world(), 0.2), b.support());
         let (stepped_on, honey_slides) = (b.stepped_on, b.honey_slides);
+        let bounced = std::mem::take(&mut b.bounced);
         Self::put_body(e, b);
         e.kind = EntKind::Tnt(fuse);
         // Fall distance and landing (inside the movement, so before the explosion).
         if self.fall_step(&mut e.fall, from, mv, wet, e.on_ground) {
             self.landing_effects(e.pos, below, support, Src::Other);
+        }
+        if bounced {
+            self.bounced_off(e.pos, support, self.get(below), false, Src::Other);
         }
         if e.on_ground {
             e.fall = 0.0;
@@ -1038,6 +1049,9 @@ impl Server {
             }
         }
         self.contact_triggers(from, pos, FALLING_SIZE / 2.0, FALLING_SIZE, on_ground, Src::Other);
+        if !tnt {
+            self.falling_block_crushes_frogspawn();
+        }
     }
 
     /// G5-F02e: plates and tripwire right after the movement from `from` (before the portal,
@@ -1046,6 +1060,9 @@ impl Server {
         self.contact.ticking_sim = Some((e.id, Self::entity_box(e)));
         self.contact_triggers(from, e.pos, FALLING_SIZE / 2.0, FALLING_SIZE, e.on_ground, Src::Other);
         self.contact.ticking_sim = None;
+        if matches!(e.kind, EntKind::Falling(_)) {
+            self.falling_block_crushes_frogspawn();
+        }
     }
 
     /// Primed TNT and falling blocks to write into the entity chunks, with the fields the game
@@ -1433,9 +1450,10 @@ impl Server {
                 .filter(|p| !p.removed && tp.is_none_or(|t| t.0 != p.id) && hit(&p.bbox()))
                 .count();
             n += usize::from(tp.is_some_and(|t| hit(&t.1)));
+            // Bobbers (the one being ticked, out of its slot, is counted just above).
+            n += self.proj.hooks.iter().flatten().filter(|h| !h.p.removed && hit(&h.p.bbox())).count();
             n += self.proj.clouds.iter().filter(|c| hit(&c.bbox())).count();
             n += self.mobs.end.crystals.iter().filter(|c| !c.removed && hit(&c.bbox())).count();
-            n += self.mobs.mounts.spits.iter().filter(|s| hit(&around(s.pos, 0.25, 0.25))).count();
             // G5-F06: minecarts and boats, the one being ticked included.
             n += self.carts.list.iter().flatten().filter(|c| !c.removed && hit(&c.bbox())).count();
             n += usize::from(self.carts.ticking.is_some_and(|(p, kind)| hit(&crate::minecart::bbox_of(kind, p))));
@@ -1460,6 +1478,8 @@ impl Server {
             "furnace" | "blast_furnace" | "smoker" => 3,
             "brewing_stand" => 5,
             "decorated_pot" | "jukebox" => 1,
+            "chiseled_bookshelf" => 6,
+            _ if n.ends_with("_shelf") => 3,
             _ if n.ends_with("shulker_box") || n.ends_with("copper_chest") => 27,
             _ => return None,
         })
@@ -1499,6 +1519,8 @@ impl Server {
             "jukebox" => Cont::Jukebox,
             "decorated_pot" => Cont::Pot,
             "crafter" => Cont::Crafter,
+            "chiseled_bookshelf" => Cont::Bookshelf,
+            n if n.ends_with("_shelf") => Cont::Shelf,
             n if n.ends_with("shulker_box") => Cont::Shulker,
             _ => Cont::Plain,
         }
@@ -1594,6 +1616,18 @@ impl Server {
             self.container_changed(p);
             return;
         }
+        // Chiseled bookshelf: a write of each slot that changed, with its state and event.
+        if kind == Cont::Bookshelf {
+            let before = self.be_get(p).map(|be| crate::containers::read_items(be, 6)).unwrap_or_default();
+            for (i, old) in before.into_iter().enumerate() {
+                let new = stack(i);
+                if new != old {
+                    self.bookshelf_set(p, i, new);
+                }
+            }
+            self.container_changed(p);
+            return;
+        }
         let live = match kind {
             Cont::Furnace if self.life.furnaces.contains_key(&p) => {
                 let input = stack(0);
@@ -1639,7 +1673,12 @@ impl Server {
                 }
             }
         }
-        self.container_changed(p);
+        if kind == Cont::Shelf {
+            // Its own mark: block event, contents sent to the clients.
+            self.shelf_changed(p, Some("minecraft:block_activate"));
+        } else {
+            self.container_changed(p);
+        }
     }
 
     /// The "to save" mark of a block entity: neighbouring comparators reread the signal.
@@ -1684,18 +1723,20 @@ impl Server {
 
     /// Sealed loot drawn the way the game's container read or write draws it (no player).
     /// The drawn stacks are slot writes, so the container is marked changed, except the
-    /// decorated pot and the hopper, whose slot writes never mark it.
-    pub(crate) fn unseal_for_access(&mut self, p: P) {
+    /// decorated pot and the hopper, whose slot writes never mark it. True if it was drawn.
+    pub(crate) fn unseal_for_access(&mut self, p: P) -> bool {
         let (randomizable, quiet) = match self.be_get(p) {
             Some(be) if be.get("LootTable").is_some() => {
                 let id = be.get("id").and_then(Nbt::as_str).unwrap_or("");
                 (crate::loot::be::randomizable(id), matches!(id, "minecraft:decorated_pot" | "minecraft:hopper"))
             }
-            _ => return,
+            _ => return false,
         };
-        if randomizable && self.unpack_loot(p, false) && !quiet {
+        let drawn = randomizable && self.unpack_loot(p, false);
+        if drawn && !quiet {
             self.container_changed(p);
         }
+        drawn
     }
 
     /// Slot `i` of the container at `p` overwritten and nothing else (the game's stack grown
@@ -1885,6 +1926,10 @@ impl Server {
                             }
                     })
             }
+            Cont::Bookshelf => {
+                slots[i].is_none() && self.life.items.has_tag("minecraft:bookshelf_books", &item.id)
+            }
+            Cont::Shelf => slots[i].is_none() || count(i) < self.life.items.max_stack(item).min(99),
             Cont::Pot | Cont::Plain => true,
         }
     }
@@ -1911,7 +1956,8 @@ impl Server {
     }
 
     /// Removal rule through a face (the removal test then the through-a-face removal test);
-    /// `into`: receiving hopper (jukebox: it needs an empty slot).
+    /// `into`: receiving hopper (jukebox: it needs an empty slot; chiseled bookshelf: an empty
+    /// slot or room on a pile of the same book).
     fn can_take(&self, kind: Cont, i: usize, it: &Nbt, face: Dir, into: &HopperReceiver) -> bool {
         let id = it.get("id").and_then(Nbt::as_str).unwrap_or("");
         match kind {
@@ -1924,6 +1970,22 @@ impl Server {
                 HopperReceiver::Block(p) => self.slots(*p).iter().any(Option::is_none),
                 HopperReceiver::Cart(c) => c.items.iter().any(Option::is_none),
             },
+            Cont::Bookshelf => {
+                let Some(book) = crate::player::Stack::from_nbt(it) else { return false };
+                let fits = |slot: Option<&crate::player::Stack>| {
+                    slot.is_none_or(|held| {
+                        crate::items::same(held, &book)
+                            && held.count + book.count <= self.life.items.max_stack(held).min(99)
+                    })
+                };
+                match into {
+                    HopperReceiver::Block(p) => {
+                        let read = |x: &Option<Nbt>| x.as_ref().and_then(crate::player::Stack::from_nbt);
+                        self.slots(*p).iter().any(|x| fits(read(x).as_ref()))
+                    }
+                    HopperReceiver::Cart(c) => c.items.iter().any(|x| fits(x.as_ref())),
+                }
+            }
             _ => true,
         }
     }
@@ -1949,7 +2011,8 @@ impl Server {
         }
         let src = self.container_at(a)?;
         self.unseal_all(&src); // S8: sealed loot drawn
-        for q in src {
+        let mut put_back = false;
+        for &q in &src {
             let kind = self.cont_kind(self.get(q));
             let mut slots = self.slots(q);
             for &i in face_slots(kind, slots.len(), Some(Dir::Down)) {
@@ -1965,22 +2028,40 @@ impl Server {
                         crate::nbtio::set(x, "count", Nbt::Int(c));
                     }
                     self.store_slots(q, &slots);
+                    self.other_half_changed(&src, q);
                     return Some(true);
                 }
+                put_back |= kind == Cont::Shelf;
             }
+        }
+        // The game takes the item out before it offers it: a hopper that has no room for what
+        // the shelf holds makes the shelf tell its change again at every try.
+        if put_back {
+            self.container_mark_changed(a);
         }
         Some(false)
     }
 
-    /// Container at the position (half of a double chest: both, left first).
+    /// Container at the position. Double chest: its two halves in slot order, the "right" one
+    /// first (the upper rows of the menu); a half whose neighbour does not match counts alone.
     pub(crate) fn container_at(&self, p: P) -> Option<Vec<P>> {
         let s = self.get(p);
         self.container_size(s)?;
-        if self.view().kind(s) == Kind::Chest && self.view().get(s, PropKey::Type) != Some("single") {
-            let other = self.chest_other_half(s, p)?;
-            return Some(if self.view().get(s, PropKey::Type) == Some("right") { vec![other, p] } else { vec![p, other] });
+        Some(match self.chest_partner(s, p) {
+            Some(other) if self.view().get(s, PropKey::Type) == Some("right") => vec![p, other],
+            Some(other) => vec![other, p],
+            None => vec![p],
+        })
+    }
+
+    /// A transfer that touched the half `touched` of the container `parts` marks the whole of it
+    /// changed: the comparators behind the other half of a double chest reread the 54 slots too.
+    fn other_half_changed(&mut self, parts: &[P], touched: P) {
+        for &q in parts {
+            if q != touched {
+                self.container_changed(q);
+            }
         }
-        Some(vec![p])
     }
 
     /// Inserts one unit of `item` into the container `dest` through
@@ -2003,12 +2084,14 @@ impl Server {
                         crate::nbtio::set(&mut it, "count", Nbt::Int(1));
                         slots[i] = Some(it);
                         self.store_slots(q, &slots);
+                        self.other_half_changed(dest, q);
                         return true;
                     }
                     Some(cur) if Self::same_item(cur, item) && Self::item_count(cur) < max => {
                         let c = Self::item_count(cur) + 1;
                         crate::nbtio::set(cur, "count", Nbt::Int(c));
                         self.store_slots(q, &slots);
+                        self.other_half_changed(dest, q);
                         return true;
                     }
                     _ => {}
@@ -2063,6 +2146,7 @@ impl Server {
             }
             if changed {
                 self.store_slots(q, &slots);
+                self.other_half_changed(dest, q);
             }
         }
         (stack.count > 0).then_some(stack)
@@ -2496,10 +2580,15 @@ impl Server {
             return false;
         }
         let mut changed = false;
-        if !self.be_item_counts(p).is_empty() {
+        let mut holds = !self.be_item_counts(p).is_empty();
+        // The game's emptiness test draws the loot of a hopper that is itself sealed.
+        if !holds && self.unseal_for_access(p) {
+            holds = !self.be_item_counts(p).is_empty();
+        }
+        if holds {
             changed = self.hopper_eject(p, s);
         }
-        if !self.container_full(&[p], None) {
+        if !holds || !self.container_full(&[p], None) {
             changed |= match item {
                 Some(d) => self.hopper_add_item(p, d),
                 None => self.hopper_suck(p),
@@ -2604,6 +2693,8 @@ impl Server {
             self.crafter_craft(s, p);
             return;
         }
+        // Choosing a slot draws the loot still sealed (traps nobody opened), without a player.
+        self.unseal_for_access(p);
         let slots = self.slots(p);
         // Uniform draw among the non-empty slots (reservoir).
         let mut chosen = None;

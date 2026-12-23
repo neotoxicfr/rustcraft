@@ -1,0 +1,1 @@
+{Inventory: [{id: "spawn_egg", Damage: 90s, tag: {EntityTag: {id: "MinecartChest", Items: [{id: "mob_spawner", tag: {BlockEntityTag: {id: "MobSpawner", EntityId: "Cow"}}}]}}}]}

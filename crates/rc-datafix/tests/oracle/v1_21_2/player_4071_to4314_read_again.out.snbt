@@ -1,0 +1,56 @@
+{
+    EnderItems: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:entity_data": {sleeping_pos: [I; 1, 2, 3], id: "minecraft:splash_potion"},
+                "minecraft:custom_name": {
+                    hover_event: {
+                        components: {"minecraft:hide_tooltip": {}},
+                        action: "show_item",
+                        id: "minecraft:stone"
+                    },
+                    text: "x"
+                }
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    equipment: {},
+    DataVersion: 4071,
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:entity_data": {sleeping_pos: [I; 1, 2, 3], id: "minecraft:splash_potion"},
+                "minecraft:custom_name": {
+                    hover_event: {
+                        components: {"minecraft:hide_tooltip": {}},
+                        action: "show_item",
+                        id: "minecraft:stone"
+                    },
+                    text: "x"
+                }
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:entity_data": {sleeping_pos: [I; 1, 2, 3], id: "minecraft:splash_potion"},
+                "minecraft:custom_name": {
+                    hover_event: {
+                        components: {"minecraft:tooltip_display": {hide_tooltip: 1b, hidden_components: []}},
+                        action: "show_item",
+                        id: "minecraft:stone"
+                    },
+                    text: "x"
+                }
+            },
+            id: "minecraft:painting"
+        }
+    ]
+}

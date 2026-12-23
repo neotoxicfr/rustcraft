@@ -12,11 +12,10 @@ fn body(id: i32, pos: [f64; 3]) -> Body {
     Body { id, uuid: 1000 + id as u128, pos, ticked: true, spectator: false, transmit_range: FAR, icon: Icon::default() }
 }
 
-/// Player `id` at `pos`, view distance 2, packets to seat `id`.
+/// Player `id` at `pos`, view distance 2.
 fn player(id: i32, pos: [f64; 3]) -> Player {
     let mut p = Player {
         body: body(id, pos),
-        seat: Some(id as usize),
         receive_range: FAR,
         view_center: (0, 0),
         view: 2,
@@ -35,7 +34,7 @@ fn move_player(p: &mut Player, pos: [f64; 3]) {
 }
 
 fn world(players: Vec<Player>, others: Vec<Body>) -> Snapshot {
-    Snapshot { locator_bar: true, players, others }
+    Snapshot { locator_bar: true, players, others, ..Default::default() }
 }
 
 fn sync(w: &mut Waypoints, snap: &Snapshot) -> Vec<Outgoing> {
@@ -44,10 +43,10 @@ fn sync(w: &mut Waypoints, snap: &Snapshot) -> Vec<Outgoing> {
     out
 }
 
-/// (operation, place) of the packets about `uuid` sent to `seat`.
-fn told(out: &[Outgoing], seat: usize, uuid: u128) -> Vec<(WaypointOp, WaypointPos)> {
+/// (operation, place) of the packets about `uuid` sent to player `to`.
+fn told(out: &[Outgoing], to: i32, uuid: u128) -> Vec<(WaypointOp, WaypointPos)> {
     out.iter()
-        .filter(|o| o.seat == Some(seat) && o.packet.id == WaypointId::Uuid(uuid))
+        .filter(|o| o.player == to && o.packet.id == WaypointId::Uuid(uuid))
         .map(|o| (o.packet.op, o.packet.pos))
         .collect()
 }
@@ -244,14 +243,14 @@ fn team_colour_copied_into_the_connection() {
     snap.others[0].icon.color = Some(0x55_55FF);
     snap.others[0].pos = [11.5, 64.0, 0.5];
     let out = sync(&mut w, &snap);
-    let update = out.iter().find(|o| o.seat == Some(1) && o.packet.id == WaypointId::Uuid(M_UUID)).unwrap();
+    let update = out.iter().find(|o| o.player == 1 && o.packet.id == WaypointId::Uuid(M_UUID)).unwrap();
     assert_eq!((update.packet.op, update.packet.color), (WaypointOp::Update, Some(0xFF_5555)), "mob keeps its old colour");
     snap.players[1].body.icon.color = Some(0x55_55FF);
     w.remake(A);
     let out = sync(&mut w, &snap);
     assert_eq!(
-        out.iter().find(|o| o.packet.id == WaypointId::Uuid(1002)).map(|o| (o.seat, o.packet.op, o.packet.color)),
-        Some((Some(1), WaypointOp::Track, Some(0x55_55FF))),
+        out.iter().find(|o| o.packet.id == WaypointId::Uuid(1002)).map(|o| (o.player, o.packet.op, o.packet.color)),
+        Some((1, WaypointOp::Track, Some(0x55_55FF))),
         "player remade with its team colour"
     );
 }
@@ -499,5 +498,6 @@ fn departures_and_respawn() {
     snap.players.truncate(1);
     let out = sync(&mut w, &snap);
     assert_eq!(told(&out, 1, 1002), vec![(WaypointOp::Untrack, WaypointPos::Empty)], "A left");
-    assert!(out.iter().all(|o| o.seat == Some(1)), "nothing sent to the one who left");
+    // Told as well: it may have left for another world only (the server finds nobody otherwise).
+    assert_eq!(told(&out, A, 1001), vec![(WaypointOp::Untrack, WaypointPos::Empty)], "the one who left");
 }

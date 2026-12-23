@@ -1,0 +1,1 @@
+{seed: 3.9f, dimensions: {"sky:b": {n: 0, generator: {type: "mymod:void", biome: "hell"}}, "a:land": {n: 1, generator: 5}, "sky:void": {n: 2, generator: {type: "mymod:void", biome: "hell"}}}}

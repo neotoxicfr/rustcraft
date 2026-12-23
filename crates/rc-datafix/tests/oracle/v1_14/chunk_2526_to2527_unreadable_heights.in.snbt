@@ -1,0 +1,13 @@
+{
+    DataVersion: 2526,
+    Level: {
+        Sections: [
+            {
+                Palette: [{}, 5, "a", {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}],
+                BlockStates: [L; -1, 5]
+            },
+            {Palette: 5, BlockStates: [L; -1, 5]}
+        ],
+        Heightmaps: 5
+    }
+}

@@ -1,0 +1,56 @@
+{
+    bonus_chest: 0b,
+    DataVersion: 4314,
+    seed: 1L,
+    generate_features: 1b,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {
+                    layers: [
+                        {block: "minecraft:iron_chain", height: 1},
+                        {block: "minecraft:iron_chain", height: 2},
+                        {height: 3}
+                    ],
+                    features: 0b,
+                    biome: "minecraft:plains"
+                },
+                type: "minecraft:flat"
+            }
+        },
+        "a:custom": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {default_fluid: "minecraft:iron_chain", default_block: {Name: "minecraft:chain"}},
+                biome_source: {biomes: ["minecraft:plains", "minecraft:desert"], type: "minecraft:checkerboard"},
+                type: "minecraft:noise"
+            }
+        },
+        "minecraft:the_nether": {
+            type: "minecraft:the_nether",
+            generator: {
+                settings: "minecraft:nether",
+                biome_source: {preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            }
+        },
+        "a:debug": {type: "minecraft:overworld", generator: {type: "minecraft:debug"}},
+        "minecraft:the_end": {
+            type: "minecraft:the_end",
+            generator: {
+                settings: "minecraft:end",
+                biome_source: {type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            }
+        },
+        "a:fixed": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {default_fluid: "minecraft:water", default_block: "minecraft:iron_chain"},
+                biome_source: {biome: "minecraft:plains", type: "minecraft:fixed"},
+                type: "minecraft:noise"
+            }
+        }
+    }
+}

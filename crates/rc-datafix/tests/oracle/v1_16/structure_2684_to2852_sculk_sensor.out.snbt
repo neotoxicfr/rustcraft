@@ -1,0 +1,16 @@
+{
+    blocks: [
+        {
+            nbt: {
+                listener: {event: {distance: 2.0f, game_event: "minecraft:step"}, range: 8},
+                id: "minecraft:sculk_sensor"
+            }
+        },
+        {nbt: {listener: {event: {game_event: "minecraft:step"}}, id: "minecraft:sculk_sensor"}},
+        {nbt: {listener: {event: {game_event: 5}}, id: "minecraft:sculk_sensor"}},
+        {nbt: {listener: {}, id: "minecraft:sculk_sensor"}},
+        {nbt: {listener: 5, id: "minecraft:sculk_sensor"}},
+        {nbt: {id: "minecraft:sculk_sensor"}}
+    ],
+    DataVersion: 2684
+}

@@ -1,0 +1,74 @@
+{
+    DataVersion: 106,
+    Level: {
+        Entities: [
+            {id: "Minecart", Type: 1, Items: [{Slot: 0b, id: "stone", Count: 1b}], DisplayTile: 5},
+            {id: "Minecart", Type: 2},
+            {id: "Minecart", Type: 3, Items: [{Slot: 0b, id: "stone", Count: 1b}]},
+            {id: "Minecart", Type: "1"},
+            {id: "Minecart"},
+            {id: "Pig", Type: 1},
+            {id: "Pig", UUID: "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"},
+            {id: "Pig", UUID: "1-2-3-4-5", UUIDMost: 9L},
+            {id: "Pig", UUID: "FFFFFFFF-ffff-ffff-ffff-ffffffffffff"},
+            {id: "Pig", UUID: "7fffffffffffffff-10002-+3-4-5"},
+            {id: "Pig", UUID: 5},
+            {id: "Cow", Health: 7s, HealF: 6.5f},
+            {id: "Cow", HealF: 6},
+            {id: "Cow", Health: 7s, HealF: "6.5"},
+            {id: "Cow", Health: "7"},
+            {id: "Item", Health: 5s, Item: {id: "minecraft:stone", Count: 1b}},
+            {id: "XPOrb", Health: 16777217},
+            {id: "EntityHorse", Type: 0, Saddle: 1b},
+            {id: "EntityHorse", Type: 0, Saddle: 300, SaddleItem: {}},
+            {id: "EntityHorse", Type: 0, Saddle: 1b, SaddleItem: 5},
+            {id: "EntityHorse", Type: 0, Saddle: 0b},
+            {id: "Pig", Saddle: 1b},
+            {
+                id: "ItemFrame",
+                TileX: 10,
+                TileY: 64,
+                TileZ: -3,
+                Direction: 1b,
+                ItemRotation: 3b,
+                Item: {id: "minecraft:stone", Count: 1b}
+            },
+            {
+                id: "ItemFrame",
+                TileX: 10,
+                TileY: 64,
+                TileZ: -3,
+                Direction: 0b,
+                ItemRotation: 100,
+                Dir: 1b
+            },
+            {id: "ItemFrame", TileX: 10s, TileZ: -3.9d, Direction: 2, ItemRotation: "x"},
+            {id: "ItemFrame", TileX: 10, Direction: 3b},
+            {id: "ItemFrame", TileX: 10, Direction: 259},
+            {id: "ItemFrame", TileX: 10, Direction: -4b, Facing: "x"},
+            {id: "ItemFrame", TileX: 10, Direction: 1b, Facing: 3b, Dir: 1b},
+            {id: "ItemFrame", Dir: -1b, ItemRotation: 1b, Direction: "x"},
+            {id: "Painting", TileX: 1, TileY: 2, TileZ: 3, Dir: 2b, Motive: "Kebab"},
+            {
+                id: "Painting",
+                TileX: 1,
+                TileY: 2,
+                TileZ: 3,
+                Direction: 5b,
+                ItemRotation: 1b,
+                Motive: "Kebab"
+            },
+            {id: "Painting", Motive: "Aztec"},
+            {id: "Pig", Direction: 1b, Dir: 1b},
+            {
+                id: "Zombie",
+                HandDropChances: [0.0f, 0.0f],
+                ArmorDropChances: [0.0f, 0.0f, 0.0f, 0.1f]
+            },
+            {id: "Zombie", HandDropChances: [0.0f], ArmorDropChances: [0.0f, 0.0f, 0.0f, 0.0f]},
+            {id: "Item", HandDropChances: [0, -0.0d], ArmorDropChances: [0, 0, 0, 0, 0]},
+            {id: "Zombie", HandDropChances: [0.0f, "0"], ArmorDropChances: [I; 0, 0, 0, 0]},
+            {id: "Zombie", HandDropChances: [1e-50d, 0.0d], ArmorDropChances: 0.0f}
+        ]
+    }
+}

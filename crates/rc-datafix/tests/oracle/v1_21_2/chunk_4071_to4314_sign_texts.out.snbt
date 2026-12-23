@@ -1,0 +1,64 @@
+{
+    block_entities: [
+        {
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: [
+                    {
+                        hover_event: {
+                            components: {
+                                "minecraft:custom_model_data": 3b,
+                                "minecraft:tooltip_display": {hide_tooltip: 0b, hidden_components: ["minecraft:enchantments"]},
+                                "minecraft:custom_name": "\"y\"",
+                                "minecraft:enchantments": {"minecraft:mending": 1b}
+                            },
+                            count: 2b,
+                            action: "show_item",
+                            id: "minecraft:stone"
+                        },
+                        extra: [
+                            {
+                                extra: [
+                                    {
+                                        hover_event: {action: "show_text", value: ["v", {text: "w"}]},
+                                        text: "c"
+                                    }
+                                ],
+                                text: "b"
+                            }
+                        ],
+                        text: "a"
+                    },
+                    {
+                        with: [
+                            {
+                                hoverEvent: {contents: "z", action: "show_text"},
+                                clickEvent: {action: "run_command", value: "/a"},
+                                text: "b",
+                                bold: "true"
+                            }
+                        ],
+                        translate: "x"
+                    },
+                    {
+                        text: "",
+                        click_event: {action: "run_command", command: "/setblock ~ ~ ~ stone"}
+                    },
+                    {
+                        hover_event: {
+                            name: {text: "n"},
+                            action: "show_entity",
+                            id: "minecraft:potion",
+                            uuid: "00000000-0000-0000-0000-000000000001"
+                        },
+                        text: "e"
+                    }
+                ],
+                has_glowing_text: 0b
+            }
+        }
+    ],
+    DataVersion: 4071
+}

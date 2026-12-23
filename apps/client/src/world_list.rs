@@ -679,6 +679,18 @@ impl Solo {
         }
     }
 
+    /// The top screen gives way to one opened over it: nothing running, neither a question nor a
+    /// wait.
+    pub(crate) fn gives_way(&self) -> bool {
+        let screen = match self.stack.last() {
+            Some(Scr::List(_) | Scr::Create(_) | Scr::Edit(_) | Scr::Recover(_) | Scr::Alert(..)) => true,
+            // The warning about a symbolic link is no question.
+            Some(Scr::Ask(_, answers)) => answers.iter().any(|(id, _)| *id == crate::symlink_notice::BACK),
+            _ => false,
+        };
+        screen && self.running.is_none() && self.pending.is_empty() && self.world_pack.is_none()
+    }
+
     pub fn panel_mut(&mut self) -> Option<&mut Panel> {
         Some(match self.stack.last_mut()? {
             Scr::List(s) => &mut s.panel,
@@ -2245,6 +2257,10 @@ fn draw_row_hover(gui: &mut Gui, s: &Summary, spot: &RowSpot) -> Tip {
     }
     icon_tip.filter(|_| over).map(|lines| (lines, (spot.x, spot.y, 32, 32)))
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m29/world_list.rs"]
+mod tests_ecarts_m29;
 
 #[cfg(test)]
 mod tests {

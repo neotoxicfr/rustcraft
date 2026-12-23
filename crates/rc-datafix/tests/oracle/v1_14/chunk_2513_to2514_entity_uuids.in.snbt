@@ -1,0 +1,116 @@
+{
+    DataVersion: 2513,
+    Level: {
+        Entities: [
+            {
+                id: "minecraft:wolf",
+                UUIDMost: 1L,
+                UUIDLeast: -1L,
+                OwnerUUID: "12345678-9abc-4def-8123-456789abcdef",
+                LoveCauseMost: 3L,
+                LoveCauseLeast: 4L,
+                Leash: {UUIDMost: 7L, UUIDLeast: 8L},
+                Attributes: [
+                    {
+                        Name: "generic.maxHealth",
+                        Base: 20.0d,
+                        Modifiers: [{UUIDMost: 5L, UUIDLeast: 6L, Amount: 1.0d}, {UUIDMost: 5L}, 7]
+                    },
+                    {Modifiers: 5},
+                    {Modifiers: {}},
+                    {Name: "a"},
+                    5
+                ]
+            },
+            {
+                id: "minecraft:wolf",
+                UUIDMost: 81985529216486895L,
+                UUIDLeast: -81985529216486896L,
+                Leash: {X: 1, Y: 2, Z: 3},
+                OwnerUUID: "12345678-9ABC-4DEF-8123-456789ABCDEF",
+                Owner: "old"
+            },
+            {id: "minecraft:wolf", UUIDMost: 1, UUIDLeast: 2.9d, OwnerUUID: "0-0-0-0-0", Leash: 5},
+            {id: "minecraft:wolf", UUIDMost: "1", UUIDLeast: 2L, OwnerUUID: "Steve"},
+            {id: "minecraft:wolf", UUIDLeast: 2L, OwnerUUID: ""},
+            {id: "minecraft:wolf", OwnerUUID: 5},
+            {id: "minecraft:wolf", OwnerUUID: "1-2-3-4"},
+            {id: "minecraft:wolf", OwnerUUID: "1-2-3-4-"},
+            {id: "minecraft:wolf", OwnerUUID: "-1-2-3-4-5"},
+            {id: "minecraft:wolf", OwnerUUID: "+1-2-3-4-5"},
+            {id: "minecraft:wolf", OwnerUUID: "7fffffffffffffff-12345-1-1-1"},
+            {id: "minecraft:wolf", OwnerUUID: "8000000000000000-1-1-1-1"},
+            {id: "minecraft:wolf", OwnerUUID: "012345678-9abc-4def-8123-456789abcdef"},
+            {id: "minecraft:wolf", OwnerUUID: "g-1-2-3-4"},
+            {id: "minecraft:bee", HurtBy: "0-0-0-0-1"},
+            {id: "minecraft:zombified_piglin", HurtBy: ""},
+            {id: "minecraft:pig", HurtBy: "0-0-0-0-1"},
+            {
+                id: "minecraft:fox",
+                UUIDMost: 0L,
+                UUIDLeast: 9L,
+                TrustedUUIDs: [{M: 1L, L: 2L}, {M: 0L, L: 0L}, 5]
+            },
+            {id: "minecraft:fox", TrustedUUIDs: 5, Trusted: "old"},
+            {id: "minecraft:fox", TrustedUUIDs: []},
+            {id: "minecraft:fox"},
+            {id: "minecraft:item", Owner: {M: 1L, L: 2L}, Thrower: {M: 3L, L: 4L}},
+            {id: "minecraft:item", Owner: {M: 1L, L: 0L}, Thrower: "a"},
+            {id: "minecraft:shulker_bullet", Owner: {M: 1L, L: 2L, X: 1}, Target: {M: 3L, L: 4L}},
+            {id: "minecraft:area_effect_cloud", OwnerUUIDMost: 1L, OwnerUUIDLeast: 2L},
+            {id: "minecraft:evoker_fangs", OwnerUUIDMost: 1L, OwnerUUIDLeast: 2L},
+            {id: "minecraft:zombie_villager", ConversionPlayerMost: 1L, ConversionPlayerLeast: 2L},
+            {id: "minecraft:zombie_villager", ConversionPlayerMost: 0L, ConversionPlayerLeast: 0L},
+            {
+                id: "minecraft:piglin",
+                Brain: {
+                    memories: {
+                        "minecraft:angry_at": {value: "0-0-0-0-1", ttl: 5L},
+                        "minecraft:other": {value: "0-0-0-0-1"}
+                    }
+                }
+            },
+            {id: "minecraft:piglin", Brain: {memories: {"minecraft:angry_at": {value: "x"}}}},
+            {id: "minecraft:piglin", Brain: {memories: {angry_at: {value: "0-0-0-0-1"}}}},
+            {id: "minecraft:arrow", OwnerUUID: [I; 1, 2, 3, 4], Owner: 5},
+            {id: "minecraft:snowball", OwnerUUID: "x"},
+            {id: "minecraft:snowball", Owner: 5}
+        ],
+        TileEntities: [
+            {id: "minecraft:conduit", target_uuid: {M: 1L, L: 2L}},
+            {id: "minecraft:conduit", target_uuid: {M: 1L}, Target: 5},
+            {
+                id: "minecraft:skull",
+                Owner: {Id: "12345678-9abc-4def-8123-456789abcdef", Name: "Steve"}
+            },
+            {id: "minecraft:skull", Owner: {Id: "not-a-uuid", Name: "Steve"}},
+            {id: "minecraft:skull", Owner: "Steve"},
+            {id: "minecraft:skull"},
+            {
+                id: "minecraft:chest",
+                Items: [
+                    {
+                        id: "minecraft:player_head",
+                        Count: 1b,
+                        tag: {SkullOwner: {Id: "0-0-0-0-1", Name: "Steve"}}
+                    },
+                    {id: "minecraft:player_head", Count: 1b, tag: {SkullOwner: "Steve"}},
+                    {
+                        id: "minecraft:skeleton_skull",
+                        Count: 1b,
+                        tag: {SkullOwner: {Id: "0-0-0-0-1"}}
+                    },
+                    {
+                        id: "minecraft:stone",
+                        Count: 1b,
+                        tag: {
+                            AttributeModifiers: [{UUIDMost: 1L, UUIDLeast: 2L}, {UUIDMost: 1L, UUIDLeast: 0L}, 5]
+                        }
+                    },
+                    {id: "minecraft:stone", Count: 1b, tag: {AttributeModifiers: {}}},
+                    {id: "minecraft:stone", Count: 1b, tag: 5}
+                ]
+            }
+        ]
+    }
+}

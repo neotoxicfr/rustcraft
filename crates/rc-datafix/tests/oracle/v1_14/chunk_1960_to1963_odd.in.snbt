@@ -1,0 +1,14 @@
+{
+    DataVersion: 1960,
+    Level: {
+        Entities: [
+            {id: "minecraft:villager", Gossips: [I; 1, 2]},
+            {id: "minecraft:villager", Gossips: [B;]},
+            {id: "minecraft:villager", Gossips: {Type: "golem"}},
+            {id: "minecraft:villager", Gossips: "golem"},
+            {id: "minecraft:villager", Gossips: [{Type: "golem"}, {Type: "minecraft:golem"}, {Type: 5}, 5, "golem", {}]},
+            {id: "minecraft:villager"},
+            {id: "minecraft:zombie_villager", Gossips: [{Type: "golem"}]}
+        ]
+    }
+}

@@ -1,0 +1,9 @@
+{
+    block_entities: [
+        {
+            CustomName: {extra: [{text: "a", click_event: {action: "change_page", page: 3}}], text: "root"},
+            id: "minecraft:banner"
+        }
+    ],
+    DataVersion: 4291
+}

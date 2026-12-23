@@ -1,0 +1,4 @@
+{
+    attributes: [{id: "minecraft:name_tag_distance", base: 32.0d}, {id: "minecraft:max_health", base: 20.0d}],
+    DataVersion: 4887
+}

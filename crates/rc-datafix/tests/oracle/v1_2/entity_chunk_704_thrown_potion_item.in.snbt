@@ -1,0 +1,4 @@
+{
+    DataVersion: 704,
+    Entities: [{id: "ThrownPotion", Potion: {id: "stone"}}, {id: "MinecartSpawner", SpawnData: {id: "ThrownPotion", Potion: {id: "stone"}}}]
+}

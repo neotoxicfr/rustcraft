@@ -1,0 +1,7 @@
+{
+    dimensions: {
+        "minecraft:the_nether": {generator: {type: "minecraft:debug"}},
+        "minecraft:overworld": {generator: {settings: {biome: "minecraft:nether_wastes"}, type: "minecraft:flat"}},
+        "mymod:void": {generator: {type: "mymod:void"}}
+    }
+}

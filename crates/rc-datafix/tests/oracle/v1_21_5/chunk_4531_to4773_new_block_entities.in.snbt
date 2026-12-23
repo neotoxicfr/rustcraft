@@ -1,0 +1,4 @@
+{DataVersion: 4531, block_entities: [
+  {id: "minecraft:copper_golem_statue", components: {"minecraft:consumable": {animation: "spear"}}},
+  {id: "minecraft:shelf", Items: ["minecraft:chain"], components: {"minecraft:consumable": {animation: "spear"}}}
+]}

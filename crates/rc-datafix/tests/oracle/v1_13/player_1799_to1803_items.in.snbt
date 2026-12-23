@@ -1,0 +1,32 @@
+{
+    DataVersion: 1799,
+    Inventory: [
+        {id: "minecraft:rose_red", Count: 3b},
+        {id: "cactus_green", Count: 1b},
+        {id: "dandelion_yellow", Count: 1b},
+        {id: ":rose_red", Count: 1b},
+        {id: "minecraft:Rose_red", Count: 1b},
+        {Count: 1b},
+        {id: 5, Count: 1b, tag: {Items: [{id: "rose_red"}]}},
+        {id: "stone", Count: 1b},
+        {id: "minecraft:sign", Count: 1b, tag: {BlockEntityTag: {Text1: "{\"text\":\"a\"}"}}},
+        {id: "minecraft:stone_slab", Count: 2b},
+        {id: "minecraft:wall_sign", Count: 1b},
+        {id: "minecraft:green_dye", Count: 1b, tag: 5},
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {
+                CanDestroy: ["sign", "minecraft:rose_red", "minecraft:wall_sign", "minecraft:stone_slab"]
+            }
+        },
+        {
+            id: "minecraft:boat",
+            Count: 1b,
+            tag: {EntityTag: {HandItems: [{id: "minecraft:rose_red"}]}}
+        }
+    ],
+    EnderItems: [{id: "minecraft:rose_red", Count: 1b}, 5],
+    SelectedItem: {id: "minecraft:rose_red", Count: 3b},
+    recipeBook: {recipes: ["minecraft:rose_red", "sign"]}
+}

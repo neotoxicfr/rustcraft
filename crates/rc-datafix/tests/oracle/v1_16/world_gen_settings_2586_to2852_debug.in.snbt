@@ -1,0 +1,6 @@
+{
+    seed: 5L,
+    generate_features: 1b,
+    bonus_chest: 0b,
+    dimensions: {overworld: {type: "minecraft:overworld", generator: {type: "minecraft:debug"}}}
+}

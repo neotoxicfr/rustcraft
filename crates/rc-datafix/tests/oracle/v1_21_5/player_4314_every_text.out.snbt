@@ -1,0 +1,62 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            components: {
+                "minecraft:custom_name": {
+                    with: [{text: "", hover_event: {action: "show_item", id: "chain"}}],
+                    text: "a",
+                    hover_event: {
+                        name: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+                        action: "show_entity",
+                        id: "minecraft:pig",
+                        uuid: "x"
+                    },
+                    separator: {
+                        hover_event: {
+                            components: {"minecraft:use_remainder": {id: "minecraft:iron_chain"}},
+                            action: "show_item",
+                            id: "minecraft:iron_chain"
+                        },
+                        text: ""
+                    },
+                    extra: [
+                        "b",
+                        [
+                            {
+                                hover_event: {
+                                    action: "show_text",
+                                    value: {
+                                        hover_event: {action: "show_item", id: "minecraft:iron_chain"},
+                                        text: ""
+                                    }
+                                },
+                                text: ""
+                            }
+                        ]
+                    ]
+                }
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:custom_name": {
+                    hover_event: {action: "minecraft:show_item", id: "chain"},
+                    extra: [{hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""}],
+                    text: ""
+                }
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:custom_name": {extra: [{text: "", hover_event: {action: "show_item", id: "chain"}}, 5], text: ""}
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    DataVersion: 4314
+}

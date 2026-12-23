@@ -263,6 +263,11 @@ fn keyboard(
 }
 
 impl PackScreen {
+    /// A question is asked over the packs, that only an answer closes.
+    pub(crate) fn asks(&self) -> bool {
+        matches!(self.confirm, Some(Confirm::Incompatible(..) | Confirm::Drop(..)))
+    }
+
     fn new(stack: &pack_stack::PackStack, watch: FolderWatch, inworld: bool) -> PackScreen {
         let mut s = PackScreen {
             available: Vec::new(),
@@ -823,8 +828,8 @@ impl App {
         self.packs.screen = Some(Box::new(PackScreen::new(&self.packs.stack, watch, self.front.in_world)));
     }
 
-    /// "Done": choices saved, reload if the list changed (§ 4).
-    fn close_pack_screen(&mut self) {
+    /// Packs screen closed, if it is open: choices saved, reload if the list changed (§ 4).
+    pub(crate) fn close_pack_screen(&mut self) {
         let Some(s) = self.packs.screen.take() else { return };
         let chosen: Vec<String> = s.selected.iter().rev().filter(|id| !id.starts_with("server/")).cloned().collect();
         // High contrast: the option follows the presence of the pack.

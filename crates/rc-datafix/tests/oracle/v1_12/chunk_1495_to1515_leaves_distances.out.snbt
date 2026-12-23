@@ -1,0 +1,103 @@
+{
+    Level: {
+        Sections: [
+            {
+                BlockStates: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6565888, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7753728, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4096, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Properties: {persistent: "false", distance: "7"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "true", distance: "7"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "1"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "true", distance: "2"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "2"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "3"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "4"}, Name: "minecraft:oak_leaves"}
+                ],
+                Y: 1b,
+                SkyLight: [B; 1]
+            },
+            {
+                BlockStates: [L; 0, 0, 0, 0, 0, 0, 0, 0, -9223372036854775808, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -9223372036854775808, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -9223372036854775808, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1944569876605566976, 831511501, 0, 0, 0, 0, -9223372036854775808, 36334296509200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18948096, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2883584, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3145728, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -9223372036854775808, 11271, 655360, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -9223372036854775808, 2205410, 0, 0, 0, 0, 0],
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Properties: {axis: "y"}, Name: "minecraft:oak_log"},
+                    {Properties: {persistent: "false", distance: "7"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "true", distance: "7"}, Name: "minecraft:oak_leaves"},
+                    {
+                        Properties: {persistent: "false", distance: "7"},
+                        Name: "minecraft:birch_leaves"
+                    },
+                    {Name: "minecraft:dark_oak_wood"},
+                    {Name: "minecraft:stone"},
+                    {Properties: {axis: "x"}, Name: "minecraft:stripped_spruce_log"},
+                    {Name: "minecraft:stripped_oak_wood"},
+                    {
+                        Properties: {persistent: "false", distance: "7"},
+                        Name: "minecraft:spruce_leaves"
+                    },
+                    {
+                        Properties: {persistent: "false", distance: "7"},
+                        Name: "minecraft:jungle_leaves"
+                    },
+                    {Name: "acacia_leaves"},
+                    {
+                        Properties: {persistent: "false", distance: "7"},
+                        Name: "minecraft:acacia_leaves"
+                    },
+                    {
+                        Properties: {persistent: "false", distance: "7"},
+                        Name: "minecraft:dark_oak_leaves"
+                    },
+                    {
+                        Properties: {persistent: "false", distance: "1"},
+                        Name: "minecraft:birch_leaves"
+                    },
+                    {
+                        Properties: {persistent: "false", distance: "1"},
+                        Name: "minecraft:dark_oak_leaves"
+                    },
+                    {Properties: {persistent: "true", distance: "1"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "1"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "true", distance: "2"}, Name: "minecraft:oak_leaves"},
+                    {
+                        Properties: {persistent: "false", distance: "2"},
+                        Name: "minecraft:birch_leaves"
+                    },
+                    {
+                        Properties: {persistent: "false", distance: "2"},
+                        Name: "minecraft:dark_oak_leaves"
+                    },
+                    {Properties: {persistent: "false", distance: "2"}, Name: "minecraft:oak_leaves"},
+                    {
+                        Properties: {persistent: "false", distance: "3"},
+                        Name: "minecraft:jungle_leaves"
+                    },
+                    {Properties: {persistent: "true", distance: "3"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "3"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "true", distance: "4"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "4"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "true", distance: "5"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "5"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "6"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "true", distance: "6"}, Name: "minecraft:oak_leaves"}
+                ],
+                Y: 0b
+            },
+            {Palette: [{Name: "minecraft:stone"}], Y: 2b},
+            {
+                BlockStates: [L; 0, 0, 0, 16384, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12288, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4096, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Properties: {axis: "y"}, Name: "minecraft:oak_log"},
+                    {Properties: {persistent: "false", distance: "7"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "1"}, Name: "minecraft:oak_leaves"},
+                    {Properties: {persistent: "false", distance: "2"}, Name: "minecraft:oak_leaves"}
+                ],
+                Y: 3b
+            },
+            {BlockStates: "y", Palette: "x", Y: 5b},
+            {Y: 6b}
+        ]
+    },
+    DataVersion: 1495
+}

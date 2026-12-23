@@ -58,21 +58,6 @@ fn lerp(t: f32, a: f32, b: f32) -> f32 {
     a + t * (b - a)
 }
 
-/// Item of slot `slot`, encoded id + 1 on 12 bits (0 = empty).
-fn item_key(e: &Entity, slot: usize) -> u32 {
-    e.equipment[slot].as_ref().and_then(|s| u32::try_from(s.item + 1).ok()).filter(|&i| i < 4096).unwrap_or(0)
-}
-
-/// Equipment textures of an item (key `item_key`) for a layer type.
-fn equip_textures(r: &EntityRenderer, key: u32, ty: &str) -> Vec<String> {
-    let Some(info) = key.checked_sub(1).and_then(|i| r.source.items.get(i as usize)) else { return Vec::new() };
-    r.equipment
-        .get(&info.equip_asset)
-        .and_then(|t| t.get(ty))
-        .map(|v| v.iter().map(|(t, _)| format!("entity/equipment/{ty}/{t}")).collect())
-        .unwrap_or_default()
-}
-
 fn layer(m: &str, t: &str, pass: Pass) -> (String, String, Pass, Wool) {
     (m.to_owned(), t.to_owned(), pass, Wool::None)
 }
@@ -149,11 +134,11 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
             if skin & 1 != 0 { "entity/ghast/ghast_shooting" } else { "entity/ghast/ghast" },
             c,
         )],
-        // `skin` = harness (item key, 12 bits) | ropes << 12; harness also drawn on the baby.
+        // `skin` = harness (look, 12 bits) | ropes << 12; harness also drawn on the baby.
         "happy_ghast" => {
             let mut v =
                 vec![layer(&format!("minecraft:happy_ghast{bb}#main"), &format!("entity/ghast/happy_ghast{bb}"), c)];
-            for t in equip_textures(r, skin & 0xfff, "happy_ghast_body") {
+            for t in r.equip_textures(skin & 0xfff, "happy_ghast_body") {
                 v.push(layer(&format!("minecraft:happy_ghast{bb}_harness#main"), &t, c));
             }
             if skin & 0x1000 != 0 {
@@ -181,10 +166,10 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
                 }
             };
             if !baby {
-                for t in equip_textures(r, skin & 0xfff, "nautilus_body") {
+                for t in r.equip_textures(skin & 0xfff, "nautilus_body") {
                     v.push(layer("minecraft:nautilus_armor#main", &t, c));
                 }
-                for t in equip_textures(r, (skin >> 12) & 0xfff, "nautilus_saddle") {
+                for t in r.equip_textures((skin >> 12) & 0xfff, "nautilus_saddle") {
                     v.push(layer("minecraft:nautilus#saddle", &t, c));
                 }
             }
@@ -222,19 +207,22 @@ pub(super) fn skin(r: &EntityRenderer, e: &Entity) -> Option<u32> {
         }
         "ghast" => u32::from(e.meta_bool(16)),
         "happy_ghast" => {
-            let harness = item_key(e, 6);
-            let is_harness = harness > 0
-                && r.source
-                    .items
-                    .get(harness as usize - 1)
-                    .and_then(|i| r.equipment.get(&i.equip_asset))
-                    .is_some_and(|t| t.contains_key("happy_ghast_body"));
-            harness | u32::from(is_harness && e.meta_bool(18)) << 12
+            let harness = r.look_key(e, 6);
+            // The ropes follow the item, not its look.
+            let is_harness = |s: &rc_proto_v777::item::ItemStack| {
+                crate::menu_special::in_tag("harnesses", s.item).unwrap_or_else(|| {
+                    items_in(&r.source, r.item_idx())
+                        .and_then(|names| names.get(usize::try_from(s.item).ok()?))
+                        .is_some_and(|name| name.ends_with("_harness"))
+                })
+            };
+            let ropes = e.meta_bool(18) && e.equipment[6].as_ref().is_some_and(is_harness);
+            harness | u32::from(ropes) << 12
         }
         "nautilus" | "zombie_nautilus" => {
             let variant =
                 if e.kind == "zombie_nautilus" { e.meta_int(21).map_or(0, |v| v.clamp(0, 255) as u32) } else { 0 };
-            item_key(e, 6) | item_key(e, 7) << 12 | variant << 24
+            r.look_key(e, 6) | r.look_key(e, 7) << 12 | variant << 24
         }
         // 1: swallowed content (block or skull), inner layer removed.
         "sulfur_cube" => u32::from(e.equipment[6].is_some()),
