@@ -33,9 +33,7 @@ impl StorageNotices {
             toasts.system_keyed(gui, Some(id), &title, Some(&message), 5000.0);
         }
         if alerts.take_low_disk() {
-            let title = Component::translate("chunk.toast.lowDiskSpace", vec![]);
-            let message = Component::translate("chunk.toast.lowDiskSpace.description", vec![]);
-            toasts.system_keyed(gui, Some(("low_disk_space", 0)), &title, Some(&message), 10_000.0);
+            crate::misc::low_disk_toast(toasts, gui);
         }
         if failures.is_empty() {
             return;
