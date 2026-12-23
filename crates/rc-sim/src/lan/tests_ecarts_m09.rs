@@ -702,3 +702,30 @@ fn a_guests_tick_is_written_in_one_piece() {
     assert_eq!(write(&[&[], &[2, 2], &[3]]), [5], "let go during the tick");
     assert_eq!(write(&[&[], &[2], &[], &[], &[3], &[]]), [2, 2], "two ticks");
 }
+
+/// A map held still at a short view distance fills beyond what is shown: the chunks it lacks are
+/// loaded, a few at a time. Fails on the code before: their pixels stayed empty for good.
+#[test]
+fn a_held_map_loads_the_chunks_it_draws() {
+    let (mut p, _dir) = open("m09-map-chunks");
+    p.s.pos = [974.0, -60.0, 0.5];
+    let map = p.s.map_create(1024.0, 0.0, 0, true, false);
+    let mut stack = crate::player::Stack { id: "minecraft:filled_map".into(), count: 1, components: None };
+    crate::items::set_component(&mut stack, "minecraft:map_id", rc_proto::nbt::Nbt::Int(map));
+    p.s.slots[36] = Some(stack);
+    p.s.held = 0;
+    // 100 blocks east of the player.
+    let (chunk, pixel) = ((67, 0), 64 + 50 + 64 * 128);
+    assert!(!p.s.chunks.contains_key(&chunk), "setup: far away");
+    let mut most = 0;
+    for _ in 0..400 {
+        let before = p.s.chunks.len();
+        p.s.maps_tick();
+        most = most.max(p.s.chunks.len() - before);
+        let waited: Vec<(i32, i32)> = p.s.generator.iter().flat_map(|g| g.pending.iter().copied()).collect();
+        p.s.load_now(&waited);
+    }
+    assert_eq!(most, 4, "chunks asked for in one tick");
+    assert!(p.s.chunks.get(&chunk).is_some_and(Option::is_some), "loaded for the map");
+    assert_ne!(p.s.maps.maps.get(&map).expect("map").colors[pixel], 0, "drawn");
+}

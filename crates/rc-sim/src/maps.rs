@@ -10,6 +10,7 @@ use hashbrown::HashMap;
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::map::{MapDecoration, MapItemData, MapPatch};
+use smallvec::SmallVec;
 
 use crate::items::{component, remove_component, set_component};
 use crate::player::Stack;
@@ -27,6 +28,9 @@ const LOW: u8 = 0;
 const NORMAL: u8 = 1;
 const HIGH: u8 = 2;
 const LOWEST: u8 = 3;
+
+/// Most chunks a held map loads in one tick: their reading stays short on the server's thread.
+const CHUNKS_ASKED_PER_TICK: usize = 4;
 
 /// Map item: the filled map and the 16 exploration maps (treasure, mansion…) are
 /// all the same kind of item in game 26.3; these are exactly the identifiers ending in
@@ -769,6 +773,7 @@ impl Server {
         };
         let water_state = self.default_state_of("minecraft:water");
         let lava_state = self.default_state_of("minecraft:lava");
+        let mut missing: SmallVec<[(i32, i32); CHUNKS_ASKED_PER_TICK]> = SmallVec::new();
         let mut consecutive = false;
         for img_x in (player_x - radius + 1)..(player_x + radius) {
             if (img_x & 15) != (step & 15) && !consecutive {
@@ -784,8 +789,15 @@ impl Server {
                 let dither_black = dist2 > (radius - 2) * (radius - 2);
                 let ax = (cx / scale + img_x - 64) * scale;
                 let az = (cz / scale + img_y - 64) * scale;
-                if !matches!(self.chunks.get(&(ax >> 4, az >> 4)), Some(Some(_))) {
-                    continue;
+                let chunk = (ax >> 4, az >> 4);
+                match self.chunks.get(&chunk) {
+                    Some(Some(_)) => {}
+                    // Never asked for: drawn when its column comes back, 16 ticks later at best.
+                    None if missing.len() < CHUNKS_ASKED_PER_TICK && !missing.contains(&chunk) => {
+                        missing.push(chunk);
+                        continue;
+                    }
+                    _ => continue,
                 }
                 let mut counts: Vec<(u8, i32)> = Vec::new();
                 let mut add = |c: u8, n: i32| match counts.iter_mut().find(|e| e.0 == c) {
@@ -887,6 +899,17 @@ impl Server {
                     consecutive |= m.update_color(img_x, img_y, packed(color, bright));
                 }
             }
+        }
+        self.map_asks_for(&missing);
+    }
+
+    /// A held map draws up to 128 blocks around its player, whatever the view distance: the chunks
+    /// it lacks are loaded, or generated. The game waits for each of them on the spot; here a few
+    /// at a time, none while many are being generated, those to show to the players among them.
+    fn map_asks_for(&mut self, missing: &[(i32, i32)]) {
+        let generating = self.generator.as_ref().map_or(0, |g| g.pending.len());
+        if !missing.is_empty() && generating < 4 * CHUNKS_ASKED_PER_TICK {
+            self.ensure_loaded(missing);
         }
     }
 

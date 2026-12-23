@@ -194,6 +194,10 @@ Each modified block is recorded per section. During the "chunk source" phase of 
   chunk to show never waits behind more than those. For a guest, "to show" counts for the chunks of
   its next batch only: its zone does not wait for its connection.
 - At 12 and 12: 637 chunks sent, 841 loaded.
+- A map in the hand draws up to 128 blocks around its player (64 under a ceiling), whatever the
+  view distance: the chunks it lacks are loaded or generated, four a tick at most and none while
+  sixteen are being generated; their pixels come when their column is drawn again, 16 ticks later at
+  best (the game waits for each chunk on the spot).
 - A batch for a guest takes the nearest chunks **among those that are ready**: a near one still
   being generated does not hold back the others. A guest who loads nothing is only sent the chunks
   another player loaded.
