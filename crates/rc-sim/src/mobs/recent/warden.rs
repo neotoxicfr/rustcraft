@@ -409,7 +409,8 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob, b: &mut Brain) {
 /// against a player.
 fn returned_player(s: &mut Server, m: &mut Mob, a: &Anger, u: u128) -> Option<Ent> {
     if u == s.uuid {
-        return Some(Ent::Player);
+        // Installed while this world ticks without it: it is in another one.
+        return s.dims.home.is_none().then_some(Ent::Player);
     }
     if a.suspects.iter().any(|x| x.0 == Ent::Player) {
         return None;

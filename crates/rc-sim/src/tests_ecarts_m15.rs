@@ -290,6 +290,30 @@ fn warden_keeps_the_anger_of_an_unloaded_suspect() {
     finish(p, dir);
 }
 
+/// The anger kept against a player who left the game and came back in another world waits until it
+/// stands in the warden's. Before: read back at once as a suspect the warden may not target, so
+/// forgotten.
+#[test]
+fn warden_keeps_the_anger_of_a_player_in_another_world() {
+    let (mut p, dir) = open("m15-warden-away");
+    cmd(&mut p, "summon minecraft:warden 8.5 -60 0.5 {PersistenceRequired:1b}");
+    let uuid = p.s.uuid;
+    for (home, suspect) in [(Some("minecraft:the_nether".to_string()), false), (None, true)] {
+        p.s.dims.home = home;
+        let anger = with_mob(&mut p, Kind::Warden, |p, w| {
+            w.rec.anger.suspects.clear();
+            w.rec.anger.by_uuid = vec![(uuid, 50)];
+            w.rec.anger.conversion_delay = 0;
+            w.tick_count = 19; // its anger is seen to every twentieth tick
+            p.s.tick_mob(w);
+            w.rec.anger.clone()
+        });
+        let is_suspect = anger.suspects.iter().any(|s| s.0 == Ent::Player);
+        assert_eq!((is_suspect, anger.by_uuid.is_empty()), (suspect, suspect), "{anger:?}");
+    }
+    finish(p, dir);
+}
+
 /// Fangs come out on a block whose top face is sturdy: soul sand (lower than a block) is, leaves
 /// (a full box) are not. Before: 2/16 too low in soul sand, and on top of the trees.
 #[test]
@@ -753,7 +777,7 @@ fn the_sonic_boom_leaves_from_the_chest_of_a_big_warden() {
         let id = cow.id;
         // What the hit alone does to its speed.
         let mut hit = cow.clone();
-        assert!(p.s.mob_hurt_by(&mut hit, &mut w, "minecraft:sonic_boom", 10.0), "setup: not hurt");
+        assert!(p.s.mob_hurt_by(&mut hit, &w, "minecraft:sonic_boom", 10.0), "setup: not hurt");
         let chest = [4.5, -60.0 + f64::from(1.6f32) * scale, 0.5];
         let to = [10.5 - chest[0], cow.eye_y() - chest[1], 0.0];
         let way = crate::mobs::mth::normalize(to);
