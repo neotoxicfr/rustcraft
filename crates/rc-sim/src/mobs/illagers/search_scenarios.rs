@@ -43,6 +43,9 @@ fn step(p: &mut Probe) {
     p.s.effects_tick();
     p.s.mobs_world_tick();
     p.s.projectiles_tick();
+    // The player's own tick: it slows the velocity that hits and pushes gave it, which the witch
+    // reads to aim ahead of it.
+    p.s.player_velocity_tick();
 }
 
 fn spawn(p: &mut Probe, k: Kind, pos: [f64; 3]) -> i32 {
@@ -258,8 +261,11 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 /// hit in the raid bar like the game: 351 ticks of its trace differ, by `bar_progress` alone
 /// (0x36de_1fe0_5c80_79a7 before). Both then followed the player's eyes in single precision, like
 /// the game (27b32dce; 0x3953_bc8c_74ae_bcde and 0x8f79_2c43_813f_2abc before, which come back with
-/// the former sizes put back).
-const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xb7a5_0bea_19eb_b48d, 0x1872_2fe4_8abd_54f1];
+/// the former sizes put back). The last one then followed eb90ba22, the player's velocity simulated
+/// by the server like the game: mobs that touch the player push it and its own tick slows it, so
+/// the witch's potions land elsewhere and poison for other durations (0x1872_2fe4_8abd_54f1
+/// before, which comes back with the former damping and without the pushes).
+const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xb7a5_0bea_19eb_b48d, 0x572d_9c0a_e08e_3e69];
 
 /// The village of an ongoing raid moves two sections east: with the new bell claimed before the
 /// raid's tick, the same raid goes on, its centre in the closest village section; claimed only

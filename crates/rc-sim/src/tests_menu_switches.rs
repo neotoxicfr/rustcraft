@@ -29,8 +29,10 @@ use crate::tests_g3f13::{finish, open};
 /// 0x17c7_a918_831c_78fb after; both traces compared). Then ECART-M04: hoppers fill a double chest
 /// from its right half, the upper rows of its screen (0x950d_15c3_fd21_5f4a; the traces differ by
 /// those slots alone, 0 and 1 for 27 and 28), so the scenario moves the stack from there and
-/// records both halves.
-const SERVER_TRACE_FINGERPRINT: u64 = 0x0e96_0298_4a1b_982f;
+/// records both halves. Then ECART-M20: the player's slots read at the very end count the body and
+/// saddle ones, two more empty slots on the last line and nothing else (0x0e96_0298_4a1b_982f
+/// before; both traces compared).
+const SERVER_TRACE_FINGERPRINT: u64 = 0x3fe6_b2f6_c3ad_3dd7;
 
 const CHEST: [i32; 3] = [2, -60, 0];
 const FEEDER: [i32; 3] = [2, -59, 0];
