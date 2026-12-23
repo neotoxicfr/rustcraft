@@ -6,12 +6,15 @@
 use crate::blocks::Dir;
 use crate::blocks::probe::{Probe, state_string};
 use crate::click_prediction::{BlockAnswer, BlockUse, BlockUseEffect, BlockUsePrediction, HeldFacts};
+use crate::item_on_block_prediction::{ItemAnswer, ItemEffect, ItemOnBlock, ItemOnBlockPrediction, Surroundings};
 use crate::mobs::brains::InteractSwing;
 use crate::other_dimension_send_tests::new_world;
 use crate::placement_prediction::PlacementPredictor;
 use crate::placement_prediction_tests::ServerWorldSeenByClient;
 use crate::player::Stack;
 use crate::server::Server;
+use rc_physics::Aabb;
+use rc_proto::nbt::Nbt;
 
 type P = [i32; 3];
 use BlockAnswer::{Item, Quiet, Swing};
@@ -57,6 +60,9 @@ impl HeldFacts for ServerHeld<'_> {
     }
     fn water(&self) -> bool {
         self.1.as_ref().is_some_and(|s| format!("{:?}", s.components).contains("minecraft:water"))
+    }
+    fn stacks(&self) -> bool {
+        self.1.as_ref().is_some_and(|s| self.0.life.items.max_stack(s) > 1)
     }
     fn banner_layers(&self) -> bool {
         self.1.as_ref().is_some_and(|s| crate::items::component(s, "minecraft:banner_patterns").is_some())
@@ -296,7 +302,7 @@ fn signs_take_the_click() {
         set(&mut p, [3, Y + 1, 3], "stone");
         set(&mut p, AT, block);
         let sign = p.s.be_get_mut(AT).expect("a sign");
-        crate::nbtio::set(sign, "is_waxed", rc_proto::nbt::Nbt::Byte(i8::from(waxed)));
+        crate::nbtio::set(sign, "is_waxed", Nbt::Byte(i8::from(waxed)));
         hold(&mut p, 0, item);
         foresee(&p, 0, face, [0.5, 0.5, 0.0]).answer
     };
@@ -337,25 +343,59 @@ fn a_comparator_is_relit_when_its_mode_changes() {
     assert!(kept.contains("mode=subtract") && kept.contains("powered=true"), "{kept}");
 }
 
+/// A change of shape: its name, the blocks set first, the cell changed, its new block, the cells
+/// around whose shape follows.
+type ShapeCase<'a> = (&'a str, &'a [(P, &'a str)], P, &'a str, &'a [P]);
+
 /// Blocks around a change take their shape at once, the same as the server gives them; a block
 /// that no longer holds stays for the server to break.
 #[test]
 fn the_blocks_around_a_change_follow_at_once() {
     let mut p = world("shapes");
     let predictor = PlacementPredictor::new(&p.s.data);
-    let cases: &[(&str, &[(P, &str)], P, &str, &[P])] = &[
+    let cases: &[ShapeCase<'_>] = &[
         ("a fence joins its neighbour", &[([2, Y, 3], "oak_fence")], AT, "oak_fence[west=true]", &[[2, Y, 3]]),
-        ("a fence left alone", &[(AT, "oak_fence[west=true]"), ([2, Y, 3], "oak_fence[east=true]")], AT, "air", &[[2, Y, 3]]),
+        (
+            "a fence left alone",
+            &[(AT, "oak_fence[west=true]"), ([2, Y, 3], "oak_fence[east=true]")],
+            AT,
+            "air",
+            &[[2, Y, 3]],
+        ),
         ("a pane against stone", &[([3, Y, 2], "glass_pane")], AT, "stone", &[[3, Y, 2]]),
         ("a wall under a block", &[([3, Y, 2], "cobblestone_wall")], AT, "cobblestone_wall[north=low]", &[[3, Y, 2]]),
         ("a stairs corner", &[([3, Y, 2], "oak_stairs[facing=north]")], AT, "oak_stairs[facing=east]", &[[3, Y, 2]]),
-        ("the upper half of a door", &[(AT, "oak_door[half=lower]"), ([3, Y + 1, 3], "oak_door[half=upper]")], AT, "oak_door[half=lower,open=true]", &[[3, Y + 1, 3]]),
+        (
+            "the upper half of a door",
+            &[(AT, "oak_door[half=lower]"), ([3, Y + 1, 3], "oak_door[half=upper]")],
+            AT,
+            "oak_door[half=lower,open=true]",
+            &[[3, Y + 1, 3]],
+        ),
         ("dust beside dust", &[([2, Y, 3], "redstone_wire")], AT, "redstone_wire[west=side]", &[[2, Y, 3]]),
-        ("dust one step down", &[([3, Y + 1, 3], "air"), (AT, "stone"), ([4, Y, 3], "redstone_wire")], [3, Y + 1, 3], "redstone_wire[east=side]", &[[4, Y, 3]]),
+        (
+            "dust one step down",
+            &[([3, Y + 1, 3], "air"), (AT, "stone"), ([4, Y, 3], "redstone_wire")],
+            [3, Y + 1, 3],
+            "redstone_wire[east=side]",
+            &[[4, Y, 3]],
+        ),
         ("grass under snow", &[], AT, "snow_block", &[[3, Y - 1, 3]]),
-        ("a chest pair undone", &[(AT, "chest[type=left,facing=north]"), ([4, Y, 3], "chest[type=right,facing=north]")], AT, "air", &[[4, Y, 3]]),
+        (
+            "a chest pair undone",
+            &[(AT, "chest[type=left,facing=north]"), ([4, Y, 3], "chest[type=right,facing=north]")],
+            AT,
+            "air",
+            &[[4, Y, 3]],
+        ),
         ("a chain of tripwires", &[([2, Y, 3], "tripwire")], AT, "tripwire[west=true]", &[[2, Y, 3]]),
-        ("a covered vine tip", &[(AT, "air"), ([3, Y + 1, 3], "cave_vines[berries=true]"), ([3, Y + 2, 3], "dirt")], AT, "cave_vines", &[[3, Y + 1, 3]]),
+        (
+            "a covered vine tip",
+            &[(AT, "air"), ([3, Y + 1, 3], "cave_vines[berries=true]"), ([3, Y + 2, 3], "dirt")],
+            AT,
+            "cave_vines",
+            &[[3, Y + 1, 3]],
+        ),
         ("a torch without support", &[(AT, "stone"), ([3, Y + 1, 3], "torch")], AT, "air", &[]),
     ];
     for (what, around, at, becomes, changed) in cases {
@@ -377,14 +417,180 @@ fn the_blocks_around_a_change_follow_at_once() {
 
 fn named(p: &Probe, block: &str) -> u32 {
     let (name, props) = block.split_once('[').map_or((block, ""), |(n, rest)| (n, rest.trim_end_matches(']')));
-    props.split(',').filter_map(|kv| kv.split_once('=')).fold(
-        p.s.default_state(&format!("minecraft:{name}")),
-        |s, (k, v)| p.s.view().set_named(s, k, v),
-    )
+    props
+        .split(',')
+        .filter_map(|kv| kv.split_once('='))
+        .fold(p.s.default_state(&format!("minecraft:{name}")), |s, (k, v)| p.s.view().set_named(s, k, v))
 }
 
 /// The state as written, without reshaping it nor its neighbours.
 fn place_raw(p: &mut Probe, at: P, block: &str) {
     let s = named(p, block);
     p.s.set_block(at, s, crate::blocks::flag::CLIENTS | crate::blocks::flag::KNOWN_SHAPE);
+}
+
+// ---------- Held item on a block that leaves it the click ----------
+
+impl Surroundings for ServerWorldSeenByClient<'_> {
+    fn entity_in(&self, min: [f64; 3], max: [f64; 3]) -> bool {
+        self.0.any_entity_in(&Aabb { min, max })
+    }
+    fn hanging_in(&self, min: [f64; 3], max: [f64; 3], stops: &dyn Fn(bool, u8) -> bool) -> bool {
+        let at = Aabb { min, max };
+        self.0.entities.values().flatten().any(|(_, e)| {
+            let painting = e.get("id").and_then(Nbt::as_str) == Some("minecraft:painting");
+            // South, west, north, east for a painting; the game's own order for a frame.
+            let face = match e.get(if painting { "facing" } else { "Facing" }) {
+                Some(Nbt::Byte(b)) if painting => [3, 4, 2, 5][*b as usize & 3],
+                Some(Nbt::Byte(b)) => *b as u8,
+                _ => return false,
+            };
+            self.0.deco_box(e).is_some_and(|b| b.intersects(&at)) && stops(painting, face)
+        })
+    }
+    fn suffocates(&self, p: P) -> bool {
+        self.0.suffocating_at(p)
+    }
+}
+
+/// What the client foresees of the item in the main hand used on `face` of the block at `AT`.
+fn foresee_item(p: &Probe, face: Dir, at: [f32; 3]) -> Option<ItemOnBlockPrediction> {
+    let stack = p.s.slots[36].clone().expect("an item in hand");
+    let transformer = p.s.transformer_of(&stack);
+    let held = ServerHeld(&p.s, Some(stack.clone()));
+    PlacementPredictor::new(&p.s.data).item_on_block(
+        &p.s.data,
+        &ServerWorldSeenByClient(&p.s),
+        &ItemOnBlock {
+            pos: AT,
+            face: face as u8,
+            at: std::array::from_fn(|i| f64::from(AT[i]) + f64::from(at[i])),
+            eye: [p.s.pos[0], p.s.player_eye_y(), p.s.pos[2]],
+            item: &stack.id,
+            held: &held,
+            transformer: transformer.as_ref(),
+            painting: None,
+            shield_ready: false,
+            sneaking: p.s.sneaking,
+            gliding: false,
+            may_spawn: true,
+        },
+    )
+}
+
+/// Item in hand, clicked block (`+` then the block above it), face, answer of the client, units
+/// it uses, state it gives the block.
+const ITEMS: &[(&str, &str, Dir, ItemAnswer, i32, &str)] = &[
+    ("armor_stand", "stone", Dir::Up, ItemAnswer::Swing, 1, ""),
+    ("armor_stand", "stone", Dir::North, ItemAnswer::Swing, 1, ""),
+    ("armor_stand", "stone", Dir::Down, ItemAnswer::Fail, 0, ""),
+    ("armor_stand", "stone+stone", Dir::Up, ItemAnswer::Fail, 0, ""),
+    ("end_crystal", "obsidian", Dir::North, ItemAnswer::Swing, 1, ""),
+    ("end_crystal", "bedrock+stone", Dir::Up, ItemAnswer::Fail, 0, ""),
+    ("end_crystal", "stone", Dir::Up, ItemAnswer::Fail, 0, ""),
+    ("painting", "stone", Dir::North, ItemAnswer::Swing, 1, ""),
+    ("painting", "stone", Dir::Up, ItemAnswer::Fail, 0, ""),
+    ("painting", "torch", Dir::North, ItemAnswer::Quiet, 0, ""),
+    ("item_frame", "stone", Dir::Up, ItemAnswer::Swing, 1, ""),
+    ("item_frame", "torch", Dir::North, ItemAnswer::Quiet, 0, ""),
+    ("glow_item_frame", "repeater", Dir::North, ItemAnswer::Swing, 1, ""),
+    ("item_frame", "repeater", Dir::Up, ItemAnswer::Quiet, 0, ""),
+    ("minecart", "rail", Dir::Up, ItemAnswer::Swing, 1, ""),
+    ("chest_minecart", "stone", Dir::Up, ItemAnswer::Fail, 0, ""),
+    ("red_cushion", "stone", Dir::Up, ItemAnswer::Swing, 0, ""),
+    ("red_cushion", "stone", Dir::North, ItemAnswer::Fail, 0, ""),
+    ("red_cushion", "stone+stone", Dir::Up, ItemAnswer::Fail, 0, ""),
+    ("cow_spawn_egg", "stone", Dir::Up, ItemAnswer::Swing, 0, ""),
+    ("firework_rocket", "stone", Dir::Up, ItemAnswer::Swing, 0, ""),
+    ("ender_eye", "end_portal_frame", Dir::Up, ItemAnswer::Swing, 0, ""),
+    ("ender_eye", "end_portal_frame[eye=true]", Dir::Up, ItemAnswer::Pass, 0, ""),
+    ("ender_eye", "stone", Dir::Up, ItemAnswer::Pass, 0, ""),
+    ("compass", "lodestone", Dir::Up, ItemAnswer::Swing, 0, ""),
+    ("lead", "oak_fence", Dir::North, ItemAnswer::Pass, 0, ""),
+    ("honeycomb", "copper_block", Dir::North, ItemAnswer::Swing, 1, "minecraft:waxed_copper_block"),
+    ("honeycomb", "weathered_cut_copper_stairs[facing=east]", Dir::Up, ItemAnswer::Swing, 1, "facing=east"),
+    ("honeycomb", "waxed_copper_block", Dir::North, ItemAnswer::Pass, 0, ""),
+    ("honeycomb", "stone", Dir::North, ItemAnswer::Pass, 0, ""),
+    ("iron_axe", "oak_log[axis=x]", Dir::North, ItemAnswer::Swing, 0, "minecraft:stripped_oak_log[axis=x]"),
+    ("iron_axe", "waxed_exposed_copper", Dir::North, ItemAnswer::Swing, 0, "minecraft:exposed_copper"),
+    (
+        "iron_axe",
+        "oxidized_copper_door[half=lower]",
+        Dir::North,
+        ItemAnswer::Swing,
+        0,
+        "minecraft:weathered_copper_door",
+    ),
+    ("iron_axe", "stone", Dir::North, ItemAnswer::Pass, 0, ""),
+    ("iron_hoe", "dirt", Dir::North, ItemAnswer::Swing, 0, "minecraft:farmland"),
+    ("iron_hoe", "coarse_dirt", Dir::Up, ItemAnswer::Swing, 0, "minecraft:dirt"),
+    ("iron_hoe", "rooted_dirt", Dir::Down, ItemAnswer::Swing, 0, "minecraft:dirt"),
+    ("iron_hoe", "dirt+stone", Dir::North, ItemAnswer::Pass, 0, ""),
+    ("iron_shovel", "podzol", Dir::North, ItemAnswer::Swing, 0, "minecraft:dirt_path"),
+    ("iron_shovel", "dirt", Dir::Down, ItemAnswer::Pass, 0, ""),
+    ("shears", "twisting_vines[age=3]", Dir::North, ItemAnswer::Swing, 0, "age=25"),
+    ("shears", "twisting_vines[age=25]", Dir::North, ItemAnswer::Pass, 0, ""),
+];
+
+#[test]
+fn the_client_foresees_what_an_item_does_to_a_block() {
+    let mut p = world("items");
+    p.s.sneaking = true; // the blocks leave the click to the item
+    for &(item, block, face, answer, used, state) in ITEMS {
+        let what = format!("{item} on {block}, {face:?}");
+        p.run("fill 0 -60 0 7 -57 7 air");
+        p.s.entities.clear();
+        let (block, above) = block.split_once('+').unwrap_or((block, ""));
+        set(&mut p, AT, block);
+        if !above.is_empty() {
+            set(&mut p, [3, Y + 1, 3], above);
+        }
+        hold(&mut p, 0, item);
+        let at = if face == Dir::Up { [0.5, 1.0, 0.5] } else { [0.5, 0.5, 0.0] };
+        // Not told here: the click goes on to the use in the air.
+        let seen = foresee_item(&p, face, at).unwrap_or_else(|| ItemAnswer::Pass.into());
+        assert_eq!(seen.answer, answer, "{what}");
+        assert_eq!(seen.effects.iter().filter(|e| **e == ItemEffect::UseOne).count() as i32, used, "{what}: units");
+        let given = seen.effects.iter().find_map(|e| match e {
+            ItemEffect::SetBlock(at, s) if *at == AT => Some(state_string(&p.s, *s)),
+            _ => None,
+        });
+        assert!(given.is_some() != state.is_empty(), "{what}: {given:?}");
+        assert!(given.as_ref().is_none_or(|s| s.contains(state)), "{what}: {state}, not {given:?}");
+        let before = state_string(&p.s, p.s.get(AT));
+        p.s.mobs.interaction_swing = InteractSwing::Predicted;
+        let taken = p.s.use_hand_on_block(0, AT, face, at);
+        let swung = taken && matches!(p.s.mobs.interaction_swing, InteractSwing::Predicted);
+        assert_eq!(swung, answer == ItemAnswer::Swing, "{what}: the server's own answer");
+        let after = state_string(&p.s, p.s.get(AT));
+        if item != "ender_eye" {
+            assert_eq!(after, given.unwrap_or(before), "{what}: the server's own state");
+        }
+    }
+}
+
+/// A shield in the other hand keeps the tool for the parry unless the player sneaks; a painting or
+/// a frame does not hang over another; the water bottle turns dirt to mud, not from below.
+#[test]
+fn a_shield_and_what_already_hangs_are_seen() {
+    let mut p = world("items-more");
+    set(&mut p, AT, "stone");
+    hold(&mut p, 0, "painting");
+    let north = [0.5, 0.5, 0.0];
+    assert_eq!(foresee_item(&p, Dir::North, north).unwrap().answer, ItemAnswer::Swing);
+    assert!(p.s.use_hand_on_block(0, AT, Dir::North, north));
+    assert_eq!(foresee_item(&p, Dir::North, north).unwrap().answer, ItemAnswer::Quiet, "a painting is there");
+    assert_eq!(foresee_item(&p, Dir::West, [0.0, 0.5, 0.5]).unwrap().answer, ItemAnswer::Swing, "another wall");
+    hold(&mut p, 0, "item_frame");
+    assert_eq!(foresee_item(&p, Dir::North, north).unwrap().answer, ItemAnswer::Quiet, "same wall");
+
+    set(&mut p, AT, "dirt");
+    let water = Nbt::Compound(vec![("minecraft:potion_contents".into(), Nbt::String("minecraft:water".into()))]);
+    p.s.slots[36] = Some(Stack { id: "minecraft:potion".into(), count: 1, components: Some(water) });
+    let mud = foresee_item(&p, Dir::North, north).unwrap();
+    let state = p.s.default_state("minecraft:mud");
+    assert_eq!(mud.effects, [ItemEffect::TurnOneInto("minecraft:glass_bottle"), ItemEffect::SetBlock(AT, state)]);
+    assert_eq!(foresee_item(&p, Dir::Down, north).unwrap().answer, ItemAnswer::Pass, "from below");
+    hold(&mut p, 0, "potion");
+    assert_eq!(foresee_item(&p, Dir::North, north).unwrap().answer, ItemAnswer::Pass, "another potion is drunk");
 }

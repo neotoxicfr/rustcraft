@@ -28,6 +28,8 @@ pub trait HeldFacts {
     fn water(&self) -> bool;
     /// The banner has at least one pattern.
     fn banner_layers(&self) -> bool;
+    /// More than one of the item fits in a slot.
+    fn stacks(&self) -> bool;
 }
 
 /// Main-hand or off-hand click on a block.
@@ -108,9 +110,7 @@ enum ToItem {
     Item,
 }
 
-use BlockUseEffect::{
-    CampfireOut, EatCake, Give, HoneySound, OreDust, SetBlock, TurnOneInto, UseOne, WicksOut,
-};
+use BlockUseEffect::{CampfireOut, EatCake, Give, HoneySound, OreDust, SetBlock, TurnOneInto, UseOne, WicksOut};
 
 impl PlacementPredictor {
     /// What the block at `click.pos` answers to the click, as the game's client works it out.
@@ -122,10 +122,10 @@ impl PlacementPredictor {
     ) -> BlockUsePrediction {
         let reader = ClientReader { world, table: self.table(), data, changed: Default::default() };
         let mut use_ = Use { s: reader.get(click.pos), r: &reader, c: click, effects: Vec::new() };
-        let answer = match use_.to_item() {
+        let answer = match use_.item_answer() {
             ToItem::Swing => BlockAnswer::Swing,
             ToItem::Quiet => BlockAnswer::Quiet,
-            ToItem::BareHand if click.hand == 0 => use_.to_bare_hand(),
+            ToItem::BareHand if click.hand == 0 => use_.bare_hand_answer(),
             ToItem::BareHand | ToItem::Item => BlockAnswer::Item,
         };
         BlockUsePrediction { answer, effects: use_.effects }
@@ -172,7 +172,7 @@ impl<R: BlockReader> Use<'_, R> {
         Dir::from_index(usize::from(self.c.face))
     }
 
-    fn to_item(&mut self) -> ToItem {
+    fn item_answer(&mut self) -> ToItem {
         let name = self.name().to_owned();
         let bare = self.c.item.is_empty();
         let igniter = matches!(self.item(), "flint_and_steel" | "fire_charge");
@@ -276,7 +276,8 @@ impl<R: BlockReader> Use<'_, R> {
     /// Cauldrons: a success for the client as soon as the item suits, the level and the stack
     /// being the server's.
     fn cauldron(&self, name: &str) -> ToItem {
-        let level = if matches!(name, "water_cauldron" | "powder_snow_cauldron") { self.int(PropKey::Level) } else { 0 };
+        let level =
+            if matches!(name, "water_cauldron" | "powder_snow_cauldron") { self.int(PropKey::Level) } else { 0 };
         let water = name == "water_cauldron";
         let held = self.c.held;
         let item = self.item();
@@ -365,17 +366,19 @@ impl<R: BlockReader> Use<'_, R> {
             } else {
                 self.face() == Dir::Down
             };
-            let front = crate::solo_packets::sign_front_towards(&self.r.view(), self.s, name, self.c.pos, self.c.player);
+            let front =
+                crate::solo_packets::sign_front_towards(&self.r.view(), self.s, name, self.c.pos, self.c.player);
             if chains && !(waxed && crate::solo_packets::sign_runs_command(sign, front)) {
                 return ToItem::Item;
             }
         }
-        let applies = matches!(self.item(), "honeycomb" | "ink_sac" | "glow_ink_sac") || self.c.held.has("minecraft:dye");
+        let applies =
+            matches!(self.item(), "honeycomb" | "ink_sac" | "glow_ink_sac") || self.c.held.has("minecraft:dye");
         if waxed || (applies && self.c.may_build) { ToItem::Swing } else { ToItem::Quiet }
     }
 
     /// Main hand on a block that did not answer to its item.
-    fn to_bare_hand(&mut self) -> BlockAnswer {
+    fn bare_hand_answer(&mut self) -> BlockAnswer {
         let v = self.r.view();
         match v.kind(self.s) {
             Kind::Door { hand } | Kind::Trapdoor { hand } => {
@@ -408,7 +411,13 @@ impl<R: BlockReader> Use<'_, R> {
                 BlockAnswer::Swing
             }
             "respawn_anchor" if self.int(PropKey::Charges) > 0 => BlockAnswer::Quiet,
-            "lectern" => if self.is(PropKey::HasBook) { BlockAnswer::Swing } else { BlockAnswer::Quiet },
+            "lectern" => {
+                if self.is(PropKey::HasBook) {
+                    BlockAnswer::Swing
+                } else {
+                    BlockAnswer::Quiet
+                }
+            }
             "jukebox" if self.is(PropKey::HasRecord) => BlockAnswer::Swing,
             "chiseled_bookshelf" => match self.shelf_slot_taken() {
                 None => BlockAnswer::Item,

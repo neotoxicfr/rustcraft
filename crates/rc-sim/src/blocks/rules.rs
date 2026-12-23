@@ -24,6 +24,7 @@ pub(crate) use super::potent_sulfur::SulfurRules;
 pub(crate) use super::redstone::SignalRules;
 pub(crate) use super::shape::ShapeRules;
 pub(crate) use super::speleothem::SpeleothemRules;
+pub(crate) use super::transform_rules::TransformRules;
 pub(crate) use crate::click_prediction::UsedStateRules;
 
 /// What the block rules read of a world: block states, the block table, tags, light, the world's

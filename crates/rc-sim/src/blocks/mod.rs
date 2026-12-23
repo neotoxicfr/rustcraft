@@ -48,6 +48,7 @@ pub(crate) mod shape;
 pub(crate) mod speleothem;
 pub(crate) mod table;
 pub(crate) mod ticks;
+pub(crate) mod transform_rules; // what a tool makes of a clicked block, server and client alike
 pub(crate) mod turtle_egg;
 
 #[cfg(test)]

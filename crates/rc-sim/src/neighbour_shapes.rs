@@ -92,7 +92,7 @@ impl<W: ClientWorld + ?Sized> ClientReader<'_, W> {
     /// New state of `s` at `p` after a change of its neighbour `np` towards `dir`, now `ns`: the
     /// server's rule without what it schedules (falls, leaf decay, flows), which the client leaves
     /// alone.
-    fn client_shape(&self, s: u32, p: P, dir: Dir, np: P, ns: u32) -> u32 {
+    pub(crate) fn client_shape(&self, s: u32, p: P, dir: Dir, np: P, ns: u32) -> u32 {
         let v = self.view();
         if let Some(snowy) = self.snowy_shape(s, dir, ns) {
             return snowy;
