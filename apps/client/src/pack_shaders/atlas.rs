@@ -15,7 +15,8 @@ use crate::options::Options;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// `limit`: longest side of an image on this card; the game stops at 16384.
+/// `limit`: longest side of an image on this card. The game also bounds it by what one allocation of the card holds at four
+/// bytes per pixel, which gives 16384 on the usual ones: we stop there.
 pub(crate) fn settings(options: &Options, limit: u32) -> AtlasSettings {
     let anisotropic = options.i("textureFiltering") == 2;
     AtlasSettings {

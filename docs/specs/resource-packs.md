@@ -297,9 +297,10 @@ it, never otherwise.
   `max(height, width left)` is at least `max(width, height left)`, otherwise to the one below. Without room, the atlas grows to
   the next power of two: along the side that has to grow if there is only one, otherwise the width as long as it is not larger
   than the height.
-- **Failures of the whole load**: an image without room in the largest atlas (16,384 on a side, or less if the card
-  does not go so far); a strip whose animation comes down to a single step; a source that makes a name with a forbidden
-  character.
+- **Failures of the whole load**: an image without room in the largest atlas (the largest power of two that fits both in the
+  longest side of an image on the card and in the square root of a quarter of its largest allocation: 16,384 on the usual ones,
+  8,192 under 1 GiB per allocation, up to 32,768 with OpenGL; we never go over 16,384);
+  a strip whose animation comes down to a single step; a source that makes a name with a forbidden character.
 - **Drawing**: the pipelines `animate_sprite_blit` and `animate_sprite_interpolate`, which a pack can change, draw every
   image and its margin on each level (nearest texel, edges repeated). Block `SpriteAnimationInfo`: projection of the
   level, place of the image, margin divided by its width and by its height, level. Six vertices; the share of the next
