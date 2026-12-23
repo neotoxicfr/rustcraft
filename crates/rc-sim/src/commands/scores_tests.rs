@@ -100,6 +100,7 @@ fn removed_entity_loses_scores_and_team_and_killed_by_team_counts() {
     assert_eq!(s.cmd.scores.get(&uuid, "k"), None, "player credit required");
     if let Some(m) = s.mobs.list.iter_mut().find(|m| m.id == id) {
         m.last_hurt_by_player = 100;
+        m.credited_player = s.uuid;
     }
     let m = s.mobs.list.iter().find(|m| m.id == id).unwrap().clone();
     s.s9_mob_died(&m, "minecraft:player_attack", None);
@@ -221,6 +222,7 @@ fn killed_by_team_copies_the_name_of_a_mob_dying_in_its_tick() {
     let i = i.expect("pig");
     let mut m = s.mobs.list.take(i).unwrap();
     m.last_hurt_by_player = 100;
+    m.credited_player = s.uuid;
     let uuid = crate::nbtio::uuid_text(m.uuid);
     s.mob_die(&mut m, "minecraft:on_fire", None);
     s.mobs.list.put(i, m);

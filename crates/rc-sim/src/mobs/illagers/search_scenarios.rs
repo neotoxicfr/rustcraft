@@ -261,8 +261,10 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 /// the former sizes put back). The last one then followed the vexes and the fangs of the evoker, like
 /// the game: a vex falls during its first tick and pushes nobody during its own, and each fang draws
 /// its own UUID, which shifts the draws of the potions thrown afterwards (0x1872_2fe4_8abd_54f1
-/// before, whose trace comes back line by line with these three undone).
-const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xb7a5_0bea_19eb_b48d, 0xa871_92be_0df8_4cc1];
+/// before, whose trace comes back line by line with these three undone), then the velocity the server
+/// simulates for the player (eb90ba22), which a witch aims with (0xa871_92be_0df8_4cc1 before; with
+/// an aim that ignores that velocity, both codes give the same trace).
+const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xb7a5_0bea_19eb_b48d, 0xc15f_ba19_1cd4_44ea];
 
 /// The village of an ongoing raid moves two sections east: with the new bell claimed before the
 /// raid's tick, the same raid goes on, its centre in the closest village section; claimed only
