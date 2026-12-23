@@ -1050,7 +1050,7 @@ impl Server {
                         self.deco_sound_at(d.index, "minecraft:entity.generic.burn", 0.4, pitch, false);
                     }
                     // Only a shulker bullet is hurt by lava.
-                    Who::Proj(p, _) if !p.silent => {
+                    Who::Proj(p, _) if !p.kept.silent => {
                         let pitch = 2.0 + p.rng.next_float() * 0.4;
                         self.world_sound("minecraft:entity.generic.burn", p.kind.sound_source(), p.pos, 0.4, pitch);
                     }
@@ -1366,7 +1366,7 @@ impl Server {
             // Fire damage on a fire-immune item: refused (resistance to "in fire").
             Who::Item(d) => {
                 let fire = self.dmg_tag(ty, "minecraft:is_fire");
-                !(fire && self.item_resists(&d.stack, "minecraft:in_fire")) && self.item_hurt_ent(d, ty, amount, false)
+                !(fire && self.item_resists(&d.stack, "minecraft:in_fire")) && self.item_hurt_ent(d, ty, amount)
             }
             Who::Orb(o) => self.orb_hurt_ent(o, ty, amount),
             Who::Proj(p, _) => self.proj_hurt(p),

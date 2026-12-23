@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn dimension_type(d: &VersionData, name: &str) -> DimensionType {
+fn dimension_type(d: &rc_data::VersionData, name: &str) -> DimensionType {
     d.dimension_types.iter().find(|t| t.name == name).cloned().expect(name)
 }
 
@@ -30,7 +30,7 @@ fn weather_follows_the_type_and_the_name_of_the_world() {
 fn it_does_not_rain_in_a_world_without_weather() {
     let Some(d) = rc_testdata::version_data() else { return };
     let storm = |dimension: &str, world: &str| {
-        let mut env = Env::new(&d, dimension, world, &[]);
+        let mut env = Env::new(&d.world_types(), dimension, world, &[]);
         env.weather.rain = 1.0;
         env.weather.thunder_raw = 1.0;
         (env.raining(), env.thundering())

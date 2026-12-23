@@ -33,7 +33,7 @@ pub(crate) fn transformers(entries: &[(String, Option<Nbt>)], read: impl Fn(&str
         serde_json::from_slice(&read(&format!("data/{ns}/block_transformer/{path}.json"))?).ok()
     };
     let contents = |(name, sent): &(String, Option<Nbt>)| match sent {
-        Some(n) => Some(crate::item_regs::nbt_json(n)),
+        Some(n) => Some(rc_client::world_types::nbt_json(n)),
         None => from_file(name),
     };
     entries.iter().map(|e| (e.0.clone(), contents(e))).collect()

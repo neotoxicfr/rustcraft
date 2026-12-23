@@ -362,7 +362,7 @@ impl Server {
                     }
                     for given in effect["effects"].as_array().into_iter().flatten() {
                         if let Some(given) = crate::effects::Inst::from_json(given) {
-                            self.give_effect(E::Other(id), given);
+                            self.give_effect(E::Other(id), given, None);
                         }
                     }
                 }

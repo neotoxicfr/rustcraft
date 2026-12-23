@@ -232,6 +232,8 @@ pub struct Ill {
     pub bound: Option<[i32; 3]>,
     pub life: Option<i32>,
     pub vex_charging: bool,
+    /// Vex: inside its own tick, the only moment it goes through blocks (`no_physics`).
+    pub in_own_tick: bool,
     /// Ravager: hit (10), stunned (40), roar (20).
     pub attack_tick: i32,
     pub stun_tick: i32,
@@ -667,9 +669,15 @@ pub fn always_idle_wear(k: Kind) -> bool {
     is_raider(k) || k == Kind::Vex
 }
 
-/// Vex: passes through blocks during its tick (entity without physics).
+/// Entity without physics at this instant: the dragon always, the vex during its own tick only.
+/// The rest of the time a vex is an ordinary body: hit by fireballs, moved by pistons, lids and
+/// boats. The blocks it crosses act on it even during its tick.
 pub fn no_physics(m: &Mob) -> bool {
-    m.kind == Kind::Vex && !m.removed
+    match m.kind {
+        Kind::Vex => m.ill.in_own_tick,
+        Kind::EnderDragon => true,
+        _ => false,
+    }
 }
 
 /// Patroller, raid pillager.

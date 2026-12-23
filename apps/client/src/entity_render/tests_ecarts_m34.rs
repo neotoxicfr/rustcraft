@@ -119,6 +119,7 @@ fn fall(k: &mut Kit, state: u32, from: [f64; 3], pos: [f64; 3], start: Option<[i
         brightness: &|_, _, _| 15,
         ambient: 0.0,
         biome_tints: &|x, _, z| biome_of(x, z),
+        piglins_zombify: &|_| true,
     };
     let everything = crate::render::FrameVisibility::everything();
     k.r.prepare(std::iter::once(&e), 0.0, [0, 0], [0.5, 65.0, 5.5], &light_of, &everything, None, &world);

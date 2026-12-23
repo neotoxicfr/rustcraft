@@ -1152,7 +1152,7 @@ fn hitbox(
     if let Some(v) = e.vehicle.and_then(|id| s.entities.map.get(&id)) {
         // Seat: vehicle attachment point = passenger position + its "vehicle" attachment.
         let w = f64::from(v.size(table).w.min(size.w) / 2.0);
-        let y = rp[1] + crate::riding::rider_attach(e, f64::from(e.attribute_scale()));
+        let y = rp[1] + crate::riding::rider_attach_on(e, f64::from(e.attribute_scale()), v, table);
         let (a, b) = rel.b(&Aabb { min: [rp[0] - w, y, rp[2] - w], max: [rp[0] + w, y + 0.0625, rp[2] + w] });
         lines.cuboid(Layer::Depth, a, b, 0xFFFF_FF00, 2.5);
     }

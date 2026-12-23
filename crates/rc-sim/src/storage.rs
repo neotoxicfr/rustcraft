@@ -1131,72 +1131,7 @@ fn erase_chunk_cache(root: &mut Nbt) -> bool {
     had
 }
 
-/// Visible flat world preset (`flat_level_generator_preset`, tag `visible`).
-#[derive(Debug, Clone)]
-pub struct FlatPreset {
-    pub id: String,
-    /// Displayed item (`minecraft:grass_block`).
-    pub display: String,
-    /// `settings` compound of the flat generator.
-    pub settings: Nbt,
-}
-
-/// Data of the creation screens read from the jar: biomes, flat presets.
-#[derive(Debug, Clone, Default)]
-pub struct CreationData {
-    pub biomes: Vec<String>,
-    pub flat_presets: Vec<FlatPreset>,
-}
-
-fn json_nbt(j: &rc_worldgen::json::Json) -> Nbt {
-    use rc_worldgen::json::Json;
-    match j {
-        Json::Null => Nbt::Compound(Vec::new()),
-        Json::Bool(b) => Nbt::Byte(i8::from(*b)),
-        Json::Num(s) => s.parse::<i32>().map(Nbt::Int).unwrap_or_else(|_| Nbt::Double(s.parse().unwrap_or(0.0))),
-        Json::Tag(n) => (**n).clone(),
-        Json::Str(s) => Nbt::String(s.clone()),
-        Json::Arr(a) => Nbt::List(a.iter().map(json_nbt).collect()),
-        Json::Obj(m) => Nbt::Compound(m.iter().map(|(k, v)| (k.to_owned(), json_nbt(v))).collect()),
-    }
-}
-
-/// Biomes and flat presets of the game (jar reading: to be done off the display thread).
-pub fn creation_data(data: &rc_data::VersionData) -> Result<CreationData, Error> {
-    let jar = crate::registries::client_jar(data).ok_or_else(|| Error::Refused("game jar not found".into()))?;
-    let pack = rc_worldgen::data::DataPack::from_jar(&jar).map_err(|e| Error::Format(e.to_string()))?;
-    let mut biomes = pack.ids("biome");
-    biomes.sort();
-    const VISIBLE: [&str; 9] = [
-        "classic_flat",
-        "tunnelers_dream",
-        "water_world",
-        "overworld",
-        "snowy_kingdom",
-        "bottomless_pit",
-        "desert",
-        "redstone_ready",
-        "the_void",
-    ];
-    let order: Vec<String> = pack
-        .json("tags/worldgen/flat_level_generator_preset", "minecraft:visible")
-        .ok()
-        .and_then(|j| j.get("values").and_then(|v| v.as_array()).map(|a| a.to_vec()))
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
-        .unwrap_or_else(|| VISIBLE.iter().map(|s| format!("minecraft:{s}")).collect());
-    let flat_presets = order
-        .into_iter()
-        .filter_map(|id| {
-            let j = pack.json("flat_level_generator_preset", &id).ok()?;
-            Some(FlatPreset {
-                display: j.get("display").and_then(|d| d.as_str()).unwrap_or("minecraft:stone").to_owned(),
-                settings: json_nbt(j.get("settings")?),
-                id,
-            })
-        })
-        .collect();
-    Ok(CreationData { biomes, flat_presets })
-}
+pub use crate::world_presets::{CreationData, FlatPreset, creation_data, load_for_creation};
 
 #[cfg(test)]
 #[path = "tests_ecarts_fl_m7.rs"]

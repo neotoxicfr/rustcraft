@@ -9,7 +9,7 @@ use std::borrow::Borrow;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::Error;
+use crate::{Error, PackOverlay};
 use crate::biome::{BiomeSource, ClimateList, quantize};
 use crate::data::{DataPack, full_id};
 use crate::decor::{DecorStats, Decorator};
@@ -33,6 +33,8 @@ pub struct WorldData {
     pub blocks: Arc<Blocks>,
     /// Structure templates (read on demand).
     pub templates: Arc<crate::template::Templates>,
+    /// The data packs these data were read under.
+    pub packs: Arc<PackOverlay>,
     /// Biome parameter lists already parsed, per preset (`RUSTCRAFT_OPT_SHARED_CLIMATE_LISTS`).
     climate_lists: std::sync::Mutex<Vec<(String, ClimateList)>>,
     /// Processor lists shared by every generator of these data (`RUSTCRAFT_OPT_SHARED_PROC_LISTS`).
@@ -49,19 +51,34 @@ impl WorldData {
     /// `jar`: client (or server) jar; `reports`: `reports/` folder of the official data
     /// generator (biome parameter lists), if it exists.
     pub fn load(jar: &Path, reports: Option<&Path>, v: &rc_data::VersionData) -> Result<Self, Error> {
+        Self::load_with_packs(jar, reports, v, &Arc::default())
+    }
+
+    /// [`WorldData::load`] under the data packs of a world.
+    pub fn load_with_packs(
+        jar: &Path,
+        reports: Option<&Path>,
+        v: &rc_data::VersionData,
+        packs: &Arc<PackOverlay>,
+    ) -> Result<Self, Error> {
         let mut pack = DataPack::from_jar(jar)?;
         if let Some(r) = reports {
             pack.add_reports(r)?;
         }
-        let decor = DecorData::from_jar(jar)?;
+        let mut decor = DecorData::from_jar(jar)?;
+        if !packs.is_empty() {
+            pack.apply(packs)?;
+            decor.apply(packs);
+        }
         let blocks = Arc::new(Blocks::new(v, &decor)?);
-        let templates =
-            Arc::new(crate::template::Templates::for_world(decor.files_of("template"), &blocks, blocks_key(jar, v)));
+        let key = blocks_key(jar, v) + &packs.digest();
+        let templates = Arc::new(crate::template::Templates::for_world(decor.files_of("template"), &blocks, key));
         Ok(WorldData {
             pack: Arc::new(pack),
             decor,
             blocks,
             templates,
+            packs: packs.clone(),
             climate_lists: Default::default(),
             proc_lists: Default::default(),
         })
@@ -70,6 +87,9 @@ impl WorldData {
     /// Biome parameter list of a preset (report of the data generator): parsed once per world
     /// data, then copied for each generator, which is far cheaper than parsing the report again.
     fn climate_list(&self, preset: &str) -> Result<ClimateList, Error> {
+        // A data pack may name one of the game's two lists otherwise.
+        let named = self.pack.json("multi_noise_biome_source_parameter_list", preset).ok();
+        let preset = named.as_ref().and_then(|j| j.get("preset")).and_then(Json::as_str).unwrap_or(preset);
         if !crate::opt::shared_climate_lists() {
             return ClimateList::from_report(&self.pack, preset);
         }
@@ -94,13 +114,18 @@ impl WorldData {
     /// Data shared by all the users of the same jar in the process (dimension generators,
     /// spawn point search, `/locate`, `/place`): built once as long as
     /// a user holds them (the cache only keeps a weak reference: nothing stays in
-    /// memory once the world is closed). The data depend only on the jar, the reports and the
-    /// version, never on the world (its data packs do not touch generation here).
+    /// memory once the world is closed). The data depend on the jar, the reports, the version and
+    /// what the world's data packs change of them (`packs`).
     /// `RUSTCRAFT_OPT_WORLDDATA_SHARE=0`: each call reloads (old path).
-    pub fn shared(jar: &Path, reports: Option<&Path>, v: &rc_data::VersionData) -> Result<Arc<Self>, Error> {
+    pub fn shared(
+        jar: &Path,
+        reports: Option<&Path>,
+        v: &rc_data::VersionData,
+        packs: &Arc<PackOverlay>,
+    ) -> Result<Arc<Self>, Error> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !*ON.get_or_init(|| rc_data::env_str!("RUSTCRAFT_OPT_WORLDDATA_SHARE") != Some("0")) {
-            return Self::load(jar, reports, v).map(Arc::new);
+            return Self::load_with_packs(jar, reports, v, packs).map(Arc::new);
         }
         type Key = (std::path::PathBuf, Option<std::path::PathBuf>, String, usize, usize);
         static CACHE: std::sync::Mutex<Vec<(Key, std::sync::Weak<WorldData>)>> = std::sync::Mutex::new(Vec::new());
@@ -115,10 +140,13 @@ impl WorldData {
         // one.
         let mut c = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         c.retain(|(_, w)| w.strong_count() > 0);
-        if let Some(wd) = c.iter().find(|(k, _)| *k == key).and_then(|(_, w)| w.upgrade()) {
+        let same = |(k, w): &(Key, std::sync::Weak<WorldData>)| {
+            if *k == key { w.upgrade().filter(|wd| wd.packs == *packs) } else { None }
+        };
+        if let Some(wd) = c.iter().find_map(same) {
             return Ok(wd);
         }
-        let wd = Arc::new(Self::load(jar, reports, v)?);
+        let wd = Arc::new(Self::load_with_packs(jar, reports, v, packs)?);
         c.push((key, Arc::downgrade(&wd)));
         Ok(wd)
     }
@@ -134,7 +162,8 @@ fn blocks_key(jar: &Path, v: &rc_data::VersionData) -> String {
 /// Generator of a dimension as described by the world settings.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GenSpec {
-    /// Noise settings (`minecraft:overworld`…) and biome source.
+    /// Noise settings (`minecraft:overworld`…, or their JSON when the world writes them in place)
+    /// and biome source.
     Noise {
         settings: String,
         source: SourceSpec,
@@ -148,6 +177,8 @@ pub enum GenSpec {
 pub enum SourceSpec {
     /// Named parameter list (`minecraft:overworld`, `minecraft:nether`).
     MultiNoise(String),
+    /// Parameter list written in place: its JSON.
+    MultiNoiseList(Json),
     TheEnd,
     Fixed(String),
     /// Checkerboard: biomes (identifiers or `#tag`, in order) and scale.
@@ -435,8 +466,16 @@ impl DimGen {
         let dimension = full_id(dimension);
         match spec {
             GenSpec::Noise { settings, source } => {
+                let (pack, settings) = if settings.starts_with('{') {
+                    let mut pack = DataPack::clone(&w.pack);
+                    pack.insert("noise_settings/minecraft:written_in_place", settings.clone());
+                    (Arc::new(pack), "minecraft:written_in_place")
+                } else {
+                    (w.pack.clone(), settings.as_str())
+                };
                 let src = match source {
                     SourceSpec::MultiNoise(p) => BiomeSource::MultiNoise(w.climate_list(p)?),
+                    SourceSpec::MultiNoiseList(j) => BiomeSource::MultiNoise(ClimateList::from_json(j, false)?),
                     SourceSpec::TheEnd => BiomeSource::TheEnd,
                     SourceSpec::Fixed(b) => BiomeSource::Fixed(full_id(b)),
                     SourceSpec::Checkerboard { biomes, scale } => {
@@ -444,8 +483,8 @@ impl DimGen {
                     }
                 };
                 let retro_parts = (min_y < crate::decor_region::RETRO_BAND.1)
-                    .then(|| Box::new((w.pack.clone(), full_id(settings), src.clone())));
-                let mut t = TerrainGenerator::new(&w.pack, &full_id(settings), src, seed, min_y, height)?;
+                    .then(|| Box::new((pack.clone(), full_id(settings), src.clone())));
+                let mut t = TerrainGenerator::new(&pack, &full_id(settings), src, seed, min_y, height)?;
                 let to_state = (0..t.blocks.len())
                     .map(|i| {
                         let name = t.blocks.name(i as u16);
@@ -453,7 +492,7 @@ impl DimGen {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let final_map_bits = to_state.iter().map(|&s| w.blocks.facts(s).hm).collect();
-                let spawn_targets = Self::spawn_targets(&w.pack, settings, &mut t)?;
+                let spawn_targets = Self::spawn_targets(&pack, settings, &mut t)?;
                 let biome_names = t.biome_names.clone();
                 let mut deco = Decorator::new(&w.decor, &w.blocks, &biome_names, seed)?;
                 deco.templates = Some(w.templates.clone());
@@ -682,6 +721,15 @@ impl DimGen {
                 ("References".into(), Nbt::Compound(Vec::new())),
                 ("starts".into(), Nbt::Compound(Vec::new())),
             ]),
+        }
+    }
+
+    /// The `starts` of [`Self::structures_nbt`] alone, as their pieces are now (empty without
+    /// structures).
+    pub fn starts_nbt(&self, cx: i32, cz: i32) -> rc_proto::nbt::Nbt {
+        match (&self.structures, self.structure_terrain()) {
+            (Some(sg), Some(t)) => crate::structure_nbt::chunk_starts(sg, cx, cz, t, &self.blocks, None),
+            _ => rc_proto::nbt::Nbt::Compound(Vec::new()),
         }
     }
 

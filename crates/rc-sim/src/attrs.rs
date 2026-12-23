@@ -252,7 +252,7 @@ pub(crate) fn kept_entry(m: &Mob, name: &str) -> Option<(f64, Mods)> {
 }
 
 /// Modifiers the worn equipment of a mob gives the attributes it keeps without simulating them
-/// (scale…). Never saved, like every modifier of an equipment.
+/// (camera distance…). Never saved, like every modifier of an equipment.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct WornOnKept(Vec<EquipMod>);
 

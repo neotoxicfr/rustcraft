@@ -33,7 +33,7 @@ fn powered_piston(p: &mut Probe, z: i32) {
 fn add_projectile(p: &mut Probe, kind: PKind, item: &str, pos: [f64; 3], stuck: bool) -> i32 {
     let id = p.s.proj_new_id();
     let mut pr = Proj::new(kind, id, pos, Stack { id: item.into(), count: 1, components: None });
-    pr.no_gravity = true;
+    pr.kept.update(|k| k.no_gravity = true);
     // Stuck in the air: its own tick sees no change of the block at its tip, it would never fall.
     pr.in_ground = stuck;
     pr.last_state = stuck.then(|| p.s.air());

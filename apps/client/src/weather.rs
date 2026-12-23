@@ -186,7 +186,7 @@ pub struct BiomeClimate {
 }
 
 impl BiomeClimate {
-    pub fn new(d: &rc_data::VersionData, biomes: &[String], sea_level: i32) -> Self {
+    pub fn new(d: &rc_data::WorldTypes, biomes: &[String], sea_level: i32) -> Self {
         let mut c = BiomeClimate { sea_level, ..Default::default() };
         for n in biomes {
             let b = d.biomes.iter().find(|b| &b.name == n);
@@ -743,7 +743,7 @@ impl WeatherState {
     /// Entering a world, whose generator's sea level the server tells.
     pub fn join(
         &mut self,
-        d: &rc_data::VersionData,
+        d: &rc_data::WorldTypes,
         biomes: &[String],
         sea_level: i32,
         min_y: i32,
@@ -842,7 +842,7 @@ mod tests {
         let data = rc_testdata::version_data().expect("version data missing (extraction)");
         let mut w = WeatherState::default();
         w.built = Some(([0, 70, 0], 5, w.rev));
-        w.join(&data, &[], 63, -64, 384);
+        w.join(&data.world_types(), &[], 63, -64, 384);
         assert_eq!(w.built, None);
     }
 
@@ -852,7 +852,7 @@ mod tests {
         let Some(data) = rc_testdata::version_data() else { return };
         let mut w = WeatherState::default();
         for sea_level in [63, 32, -63] {
-            w.join(&data, &[], sea_level, -64, 384);
+            w.join(&data.world_types(), &[], sea_level, -64, 384);
             assert_eq!(w.climate.sea_level, sea_level);
         }
     }

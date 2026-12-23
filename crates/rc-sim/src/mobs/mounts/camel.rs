@@ -216,7 +216,8 @@ pub fn can_change_pose(s: &Server, m: &Mob) -> bool {
     } else {
         (1.7, 2.375 - 1.43)
     };
-    let b = Mob::bbox_at(m.pos(), w, h);
+    let scale = m.scale as f32;
+    let b = Mob::bbox_at(m.pos(), w * scale, h * scale);
     let b = rc_physics::Aabb { min: b.min.map(|v| v + 1.0e-7), max: b.max.map(|v| v - 1.0e-7) };
     rc_physics::is_free(&s.world(), &b)
 }

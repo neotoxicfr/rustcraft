@@ -228,10 +228,7 @@ impl Vitals {
                 .get("fall_distance")
                 .and_then(|v| if let Nbt::Double(d) = v { Some(*d) } else { None })
                 .unwrap_or(0.0),
-            impulse_impact: match list(p.get("current_explosion_impact_pos")) {
-                [Nbt::Double(x), Nbt::Double(y), Nbt::Double(z)] => Some([*x, *y, *z]),
-                _ => None,
-            },
+            impulse_impact: crate::nbtio::f64s::<3>(p.get("current_explosion_impact_pos")),
             impulse_grace: int(p, "current_impulse_context_reset_grace_time").unwrap_or(0) as i32,
             piston_deltas: Default::default(),
             extra_fall_particles: int(p, "spawn_extra_particles_on_fall").is_some_and(|v| v != 0),
@@ -1894,31 +1891,6 @@ impl Server {
         }
     }
 
-    /// The two packets that announce an item on the ground to a client: the entity, at its
-    /// tracking base like the game (what the other clients hold), then its stack.
-    fn item_announcement(&self, d: &crate::drops::ItemEnt) -> [Event; 2] {
-        let kind = self
-            .data
-            .registry("minecraft:entity_type")
-            .and_then(|r| r.entries.iter().position(|e| e == "minecraft:item"))
-            .map_or(0, |i| i as i32);
-        let (pos, velocity) = d.track.announce_state(d.pos, d.vel);
-        let add = rc_proto_v777::entity::AddEntity {
-            id: d.id,
-            uuid: d.id as u128,
-            kind,
-            pos,
-            velocity,
-            pitch: 0.0,
-            yaw: d.yaw,
-            head_yaw: 0.0,
-            data: 0,
-        };
-        let net = self.net(Some(&d.stack));
-        let data = EntityEvent::Data { id: d.id, values: vec![(8, rc_proto_v777::entity::Meta::Item(net))] };
-        [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(data)]
-    }
-
     /// Respawn place (S6: bed, anchor or forced point in its dimension, otherwise world
     /// point; the destination dimension becomes active).
     fn respawn_point(&mut self) -> ([f64; 3], f32, f32, Option<&'static str>) {
@@ -1993,12 +1965,20 @@ impl Server {
         p
     }
 
-    /// Spawn point of a column: under the surface ("blocks movement" map, sea level for a
-    /// world with a ceiling), refused if the surface is above the water floor, first
+    /// Height the generator of the open world looks for a spawn point from: 64, the top of the
+    /// layers of a flat world (same rule as the generator's own, `DimGen::spawn_height`).
+    fn generator_spawn_height(&self) -> i32 {
+        let Some((rc_worldgen::chunkgen::GenSpec::Flat(flat), _)) = self.wgs.spec(&self.dim.name) else { return 64 };
+        let layers: i64 = flat.layers.iter().map(|(_, thickness)| i64::from(*thickness)).sum();
+        self.dim.height.min_y + layers.clamp(0, self.dim.height.sections as i64 * 16) as i32
+    }
+
+    /// Spawn point of a column: under the surface ("blocks movement" map, the generator's spawn
+    /// height for a world with a ceiling), refused if the surface is above the water floor, first
     /// block with a full top face going down (stop at the first liquid).
-    fn level_respawn_pos(&self, x: i32, z: i32) -> Option<[i32; 3]> {
+    pub(crate) fn level_respawn_pos(&self, x: i32, z: i32) -> Option<[i32; 3]> {
         let min = self.dim.height.min_y;
-        let top = if self.dim_kind().ceiling { crate::mobs::surface::sea_level(self) } else { self.surface_y(x, z, 4) };
+        let top = if self.dim_kind().ceiling { self.generator_spawn_height() } else { self.surface_y(x, z, 4) };
         if top < min {
             return None;
         }

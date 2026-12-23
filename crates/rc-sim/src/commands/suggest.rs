@@ -165,12 +165,17 @@ impl Server {
                 let keys: Vec<String> = self.cmd.storage.keys().cloned().collect();
                 b.suggest_resources(keys);
             }
-            ("time", "timemarker") => {
-                let v: Vec<String> = self.cmd.time_markers.iter().filter(|m| m.show).map(|m| m.id.clone()).collect();
-                b.suggest_resources(v);
-            }
-            ("time", "timeline") => {
-                let v: Vec<String> = self.data.timelines.iter().map(|t| t.name.clone()).collect();
+            // Those of the clock the command is about: `time of <clock>`, or the dimension's.
+            ("time", "timemarker" | "timeline") => {
+                let named = read.iter().find(|(n, _)| n == "clock").map(|(_, v)| super::args::id(v));
+                let own = || self.default_clock_of(&self.player_source().dim).map(str::to_owned);
+                let Some(clock) = named.or_else(own) else { return };
+                let v: Vec<String> = if name == "timeline" {
+                    self.data.timelines.iter().filter(|t| t.clock == clock).map(|t| t.name.clone()).collect()
+                } else {
+                    let shown = self.cmd.time_markers.iter().filter(|m| m.show && m.clock == clock);
+                    shown.map(|m| m.id.clone()).collect()
+                };
                 b.suggest_resources(v);
             }
             ("tick", "rate") => b.suggest_matching(["20"]),

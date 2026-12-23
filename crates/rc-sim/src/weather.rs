@@ -84,8 +84,8 @@ impl Weather {
 }
 
 impl Server {
-    fn has_weather(&self) -> bool {
-        // Dimensions with a sky (Overworld): rain exists there.
+    pub(crate) fn has_weather(&self) -> bool {
+        // Types with a sky and no ceiling: rain exists there.
         self.dim_kind().weather && self.dim.name != "minecraft:the_end"
     }
 
@@ -164,7 +164,7 @@ impl Server {
     /// It is dark outside (bed rule "when it is dark"): sky darkening of at least 4
     /// (time, rain and thunder included), never in a dimension with a fixed time.
     pub(crate) fn is_dark_outside(&self) -> bool {
-        self.mob_sky_darken() >= 4
+        !self.dim_kind().fixed_time && self.mob_sky_darken() >= 4
     }
 
     /// Clicked bed half: (head, orientation) if the other half is the same block, of the other
@@ -562,7 +562,7 @@ impl Server {
         let clock = "minecraft:overworld";
         // The wake-up marker belongs to the overworld clock's day: a world whose default clock is
         // another one (the End's) or none (the Nether's) moves no clock.
-        if self.rule("minecraft:advance_time", true) && self.default_clock_of_this_world_is(clock) {
+        if self.rule("minecraft:advance_time", true) && self.default_clock_of(&self.dim.name) == Some(clock) {
             // A move to the wake-up marker, like `time set`: the fraction of a tick restarts and
             // the overworld clock alone is sent, also when it already stands on the marker.
             let since_wake_up = self.clock_total(clock).rem_euclid(24000);
@@ -583,12 +583,6 @@ impl Server {
             w.thunder_time = 0;
             w.thundering = false;
         }
-    }
-
-    /// Whether the dimension type of the world the server works in has `clock` for default clock.
-    fn default_clock_of_this_world_is(&self, clock: &str) -> bool {
-        let kind = self.dimension_type_of(&self.dim.name);
-        self.data.dimension_types.iter().any(|t| t.name == kind && t.default_clock == clock)
     }
 
     /// The players in bed standing in the world the server works in, as `as_player` seats (`None`:

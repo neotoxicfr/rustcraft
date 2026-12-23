@@ -354,7 +354,7 @@ fn set_disturbance(s: &Server, m: &Mob, b: &mut Brain, p: [i32; 3]) {
 /// The application of darkness around the warden / the application of an effect to nearby players: darkness 13 s
 /// (without particles or icon) to players in survival or adventure within the radius, unless they already have it
 /// for more than 10 s. Every living player of the world is looked at, LAN guests included.
-pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>, radius: f64) {
+pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], source: Option<&Mob>, radius: f64) {
     for p in s.players_standing_here() {
         if !matches!(p.game_mode, 0 | 2) || crate::mobs::mth::dist2(p.pos, pos) >= radius * radius {
             continue;
@@ -368,7 +368,7 @@ pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>
                 let mut e = crate::effects::Inst::new("minecraft:darkness", 260, 0);
                 e.visible = false;
                 e.icon = false;
-                sv.add_effect(e);
+                sv.add_effect_from(e, source.map(crate::progress::pred::Who::Mob));
             }
         });
     }
@@ -395,7 +395,7 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     s.bz_brain_tick(m, b);
     m.target = b.mem.attack.get();
     if (m.tick_count + m.id) % 120 == 0 {
-        apply_darkness_around(s, m.pos(), Some(Ent::Mob(m.id)), 20.0);
+        apply_darkness_around(s, m.pos(), Some(&*m), 20.0);
     }
     if m.tick_count % 20 == 0 {
         anger_tick(s, m);
@@ -404,16 +404,39 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     b.first_valid(&[Act::Emerge, Act::Dig, Act::Roar, Act::Fight, Act::Investigate, Act::Sniff, Act::Idle]);
 }
 
+/// The player of UUID `u` standing here as a suspect. Another one than the installed player (back
+/// in the game, say) is installed and bound to the warden, unless it already holds its anger
+/// against a player.
+fn returned_player(s: &mut Server, m: &mut Mob, a: &Anger, u: u128) -> Option<Ent> {
+    if u == s.uuid {
+        // Installed while this world ticks without it: it is in another one.
+        return s.dims.home.is_none().then_some(Ent::Player);
+    }
+    if a.suspects.iter().any(|x| x.0 == Ent::Player) {
+        return None;
+    }
+    let back = s.players_standing_here().into_iter().find(|p| p.uuid == u)?;
+    s.install_player_for_mob(m, back.seat);
+    m.bind_to_player(back.id);
+    Some(Ent::Player)
+}
+
 /// UUID conversion every 2 calls, −1 everywhere, invalid suspects
 /// forgotten.
-fn anger_tick(s: &Server, m: &mut Mob) {
+fn anger_tick(s: &mut Server, m: &mut Mob) {
     let mut a = std::mem::take(&mut m.rec.anger);
+    // The game unloads the mobs of a chunk no ticket holds; here they stay in the list.
+    let centers = s.sim_centers();
+    let loaded = |s: &Server, o: &Mob| {
+        let p = o.block_pos();
+        s.entities_loaded_at((p[0] >> 4, p[2] >> 4), &centers)
+    };
     a.conversion_delay -= 1;
     if a.conversion_delay <= 0 {
         let mut kept = Vec::new();
         for (u, v) in std::mem::take(&mut a.by_uuid) {
-            let e = if u == s.uuid { Some(Ent::Player) } else { s.mobs.get_uuid(u).map(|o| Ent::Mob(o.id)) };
-            match e {
+            let mob = s.mobs.get_uuid(u).filter(|o| loaded(s, o)).map(|o| Ent::Mob(o.id));
+            match mob.or_else(|| returned_player(s, m, &a, u)) {
                 Some(e) => a.suspects.push((e, u, v)),
                 None => kept.push((u, v)),
             }
@@ -431,14 +454,21 @@ fn anger_tick(s: &Server, m: &mut Mob) {
     });
     let mut moved = Vec::new();
     a.suspects.retain_mut(|x| {
+        let mob = match x.0 {
+            Ent::Mob(id) => s.mob_ref(id).filter(|o| !o.removed),
+            Ent::Player => None,
+        };
         // Removed mob (left the list, or marked during this tick).
-        let gone = matches!(x.0, Ent::Mob(id) if s.mob_ref(id).is_none_or(|o| o.removed));
-        if x.2 > 1 && !gone && can_target(s, m, x.0) {
+        let gone = x.0 != Ent::Player && mob.is_none();
+        let unloaded = mob.is_some_and(|o| !loaded(s, o));
+        if x.2 > 1 && !gone && !unloaded && can_target(s, m, x.0) {
             x.2 -= 1;
             true
         } else {
-            // A mob gone to another dimension (alive there) keeps its anger by UUID.
-            if x.2 > 1 && gone && s.dims.parked.iter().any(|w| w.mobs.get_uuid(x.1).is_some()) {
+            // A mob unloaded with its chunk, or gone to another dimension (alive there), keeps its
+            // anger by UUID.
+            let kept = unloaded || (gone && s.dims.parked.iter().any(|w| w.mobs.get_uuid(x.1).is_some()));
+            if x.2 > 1 && kept {
                 moved.push((x.1, x.2 - 1));
             }
             false
@@ -452,6 +482,21 @@ fn anger_tick(s: &Server, m: &mut Mob) {
     }
     a.sort();
     m.rec.anger = a;
+}
+
+impl Server {
+    /// The entity `uuid` leaves the game with its player (a guest who leaves, the mobs of their
+    /// vehicle): the wardens keep their anger against it by UUID, as for an unloaded one.
+    pub(crate) fn wardens_remember(&mut self, uuid: u128) {
+        for m in self.mobs.of_kinds_mut([Kind::Warden]) {
+            let a = &mut m.rec.anger;
+            if let Some(i) = a.suspects.iter().position(|x| x.1 == uuid) {
+                let (_, _, anger) = a.suspects.remove(i);
+                a.by_uuid.push((uuid, anger));
+                a.sort();
+            }
+        }
+    }
 }
 
 /// Ambient sound by anger (none while roaring, digging or emerging).
@@ -679,7 +724,8 @@ pub fn sonic_tick(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     if !super::closer_than_xz_y(m.pos(), tp, 15.0, 20.0) {
         return;
     }
-    let src = [m.pos()[0], m.pos()[1] + f64::from(1.6f32), m.pos()[2]];
+    // From its chest, a point that follows its scale.
+    let src = [m.pos()[0], m.pos()[1] + f64::from(1.6f32) * m.scale, m.pos()[2]];
     let d = [tp[0] - src[0], eye - src[1], tp[2] - src[2]];
     let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     let n = crate::mobs::mth::normalize(d);

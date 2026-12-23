@@ -341,7 +341,7 @@ fn dimension_type_read() {
         let first = data.dimension_types.iter().find(|d| d.name == t.name).unwrap();
         assert_eq!(k.sky, first.has_skylight);
         assert_eq!(k.ceiling, first.has_ceiling);
-        assert_eq!(k.weather, first.has_skylight && !first.nether_light);
+        assert_eq!(k.weather, first.has_skylight && !first.has_ceiling);
     }
     let k = crate::world::DimKind::of(&data, "test:absent");
     assert_eq!((k.sky, k.ceiling, k.weather), (true, false, true));

@@ -24,6 +24,7 @@ pub mod session;
 pub mod signing;
 pub mod status;
 pub mod sync;
+pub mod world_types;
 
 mod seq;
 
@@ -113,6 +114,8 @@ pub enum Event {
         height: DimensionHeight,
         /// Biomes in the order of their network identifier.
         biomes: Vec<String>,
+        /// Dimension types, biomes and timelines of this server, in force until the next login.
+        types: Arc<rc_data::WorldTypes>,
         /// Dimension type (registry name; the world's name is `login.spawn.dimension`) and
         /// "flat" world.
         dimension: String,

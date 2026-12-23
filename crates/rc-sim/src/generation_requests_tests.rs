@@ -58,7 +58,7 @@ fn generator(s: &Server) -> &Gen {
 fn hold_generator(s: &mut Server) -> Release {
     s.stop_gen();
     let (mut g, release) =
-        start_before_registries(&s.data, &s.world, &s.dim.name, s.dim.height).expect("generation thread");
+        start_before_registries(&s.data, &s.world, &s.wgs, &s.dim.name, s.dim.height).expect("generation thread");
     g.paths = ALL_ON;
     s.generator = Some(g);
     release

@@ -1376,9 +1376,23 @@ impl Server {
     /// Flags of the active dimension's type (read once, see [`LightOpts::misc`]).
     pub(crate) fn dim_kind(&self) -> crate::world::DimKind {
         if self.light_opts.misc {
-            *self.dim.kind.get_or_init(|| crate::world::DimKind::of(&self.data, &self.dim.name))
+            *self.dim.kind.get_or_init(|| self.dim_kind_now())
         } else {
-            crate::world::DimKind::of(&self.data, &self.dim.name)
+            self.dim_kind_now()
+        }
+    }
+
+    fn dim_kind_now(&self) -> crate::world::DimKind {
+        let name = &self.dim.name;
+        let kind = self.wgs.dimension_type(name);
+        // Those in force, a pack's additions to the tags of the timelines included.
+        let applied = self.regs.types.dimension_types.iter().find(|t| t.name == kind).map_or(&[][..], |t| &t.timelines);
+        crate::world::DimKind {
+            day: applied.iter().any(|t| t == "minecraft:day"),
+            moon: applied.iter().any(|t| t == "minecraft:moon"),
+            fixed_time: self.dim_type_field(name, "has_fixed_time").and_then(|v| v.as_bool()).unwrap_or(false),
+            fast_lava: self.dim_rule(name, "minecraft:gameplay/fast_lava", false),
+            ..crate::world::DimKind::of(&self.data, kind)
         }
     }
 

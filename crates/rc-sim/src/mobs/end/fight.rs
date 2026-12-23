@@ -953,7 +953,7 @@ impl Server {
     }
 
     /// Tick of a respawn stage.
-    fn respawn_stage_tick(&mut self, stage: Stage, crystals: &[i32], time: i32) {
+    pub(crate) fn respawn_stage_tick(&mut self, stage: Stage, crystals: &[i32], time: i32) {
         let beam_all = |s: &mut Server, b: Option<[i32; 3]>| {
             for id in crystals {
                 if let Some(c) = s.mobs.end.crystals.iter_mut().find(|c| c.id == *id) {
@@ -1039,6 +1039,7 @@ impl Server {
                             super::super::explode::Blast::None(false),
                         );
                         self.mobs.end.crystals[i].removed = true;
+                        self.entity_scores_removed(self.mobs.end.crystals[i].uuid);
                     }
                 } else if time >= 80 {
                     self.level_event(3001, top, 0);

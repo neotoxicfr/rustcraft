@@ -79,6 +79,14 @@ impl Server {
         }
     }
 
+    /// `kill` of the bobber `id`, whoever cast it; its slot stays, emptied, until the end of the walk.
+    pub(crate) fn hook_kill(&mut self, id: i32) {
+        let mut slots = self.proj.hooks.iter_mut();
+        if let Some(h) = slots.find(|h| h.as_ref().is_some_and(|h| h.p.id == id)).and_then(Option::take) {
+            self.hook_gone(&h);
+        }
+    }
+
     /// Bobber of slot `i` at its rank in the entity walk, ticked with its owner installed (it
     /// reads its owner's position and hands). A bobber whose owner is no longer in the game
     /// disappears.
@@ -207,7 +215,8 @@ impl Server {
     }
 
     /// The clients are told the bobber `h` (already out of its slot) is gone.
-    fn hook_gone(&self, h: &Hook) {
+    fn hook_gone(&mut self, h: &Hook) {
+        self.entity_scores_removed(h.p.uuid);
         let _ = self.send(Event::Entity(EntityEvent::Remove(vec![h.p.id])));
     }
 
@@ -227,6 +236,7 @@ impl Server {
     fn bobber_tick(&mut self, h: &mut Hook) -> bool {
         // Network tracking before the tick (official server order).
         self.hook_track(h);
+        h.p.common.count_down();
         h.p.tick_count += 1;
         h.p.old_pos = h.p.pos;
         let seed = (h.p.uuid as u64 as i64) ^ self.time;
@@ -355,7 +365,7 @@ impl Server {
     fn hook_shows_fire(&self, h: &mut Hook) {
         let burns = h.p.fire > 0;
         if std::mem::replace(&mut h.shown_burning, burns) != burns {
-            let values = vec![(0, Meta::Byte(i8::from(burns)))];
+            let values = vec![(0, Meta::Byte(h.p.kept.shared_flags(h.p.fire)))];
             let _ = self.send(Event::Entity(EntityEvent::Data { id: h.p.id, values }));
         }
     }

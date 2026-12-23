@@ -7,6 +7,8 @@ use rc_proto_v777::config::{DimensionHeight, SpawnInfo};
 /// The parts of the client that belong to its world or to its player, for one spawn packet.
 pub(crate) struct WorldEntry<'a> {
     pub data: &'a rc_data::VersionData,
+    /// Dimension types of the server.
+    pub types: &'a rc_data::WorldTypes,
     /// Biomes of the server, in network order.
     pub biomes: &'a [String],
     /// Name of the current world: the one left until the end of the entry.
@@ -26,9 +28,9 @@ pub(crate) struct WorldEntry<'a> {
 }
 
 impl WorldEntry<'_> {
-    /// Login: a new world whatever the one before. `kind`: its dimension type.
-    pub(crate) fn join(mut self, spawn: &SpawnInfo, kind: &str, height: DimensionHeight) {
-        self.start_empty(spawn, kind, height);
+    /// Login: a new world whatever the one before.
+    pub(crate) fn join(mut self, spawn: &SpawnInfo, height: DimensionHeight) {
+        self.start_empty(spawn, height);
         self.player_as(spawn);
         self.sounds.join(self.audio);
         self.fx.leave_world();
@@ -38,10 +40,10 @@ impl WorldEntry<'_> {
     /// Respawn: a new client world only if the world's name changes (true). In the same one (death
     /// near the spawn point, skin refreshed by a server plugin) columns, entities, particles and
     /// weather stay: the server itself removes and sends again what it must.
-    pub(crate) fn respawn(mut self, spawn: &SpawnInfo, kind: &str, height: DimensionHeight) -> bool {
+    pub(crate) fn respawn(mut self, spawn: &SpawnInfo, height: DimensionHeight) -> bool {
         let changed = *self.dimension != spawn.dimension;
         if changed {
-            self.start_empty(spawn, kind, height);
+            self.start_empty(spawn, height);
         } else {
             self.act.reset_player();
             self.world.hold_over();
@@ -52,13 +54,13 @@ impl WorldEntry<'_> {
     }
 
     /// Nothing of the world left stays in the one entered.
-    fn start_empty(&mut self, spawn: &SpawnInfo, kind: &str, height: DimensionHeight) {
+    fn start_empty(&mut self, spawn: &SpawnInfo, height: DimensionHeight) {
         self.entities.clear();
         self.misc.reset_world();
         self.particles.clear();
         self.ev.reset_world();
         self.act.reset_world();
-        self.env.join(self.data, kind, &spawn.dimension, self.biomes, spawn.flat);
+        self.env.join(self.data, self.types, spawn.dimension_type, &spawn.dimension, self.biomes, spawn.flat);
         // Before the first column of the world, coloured with it.
         crate::environ::set_biome_zoom_seed(spawn.hashed_seed);
         self.world.replace(self.env.server_view, height.min_y, height.height);

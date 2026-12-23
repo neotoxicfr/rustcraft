@@ -103,11 +103,11 @@ pub(super) fn worker_on(dir: &std::path::Path) -> (super::Worker, crossbeam_chan
     let data = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 data"));
     let jar = crate::registries::client_jar(&data).expect("client jar");
     let regs = crate::registries::load(&jar, &data).expect("registries");
-    let (spec, seed) = super::read_spec(dir, DIM).expect("generation settings");
     let (tx, rx) = crossbeam_channel::unbounded();
     let biome_registry = regs.entries("minecraft:worldgen/biome").to_vec();
     let height = crate::dimension_height(&data, DIM);
-    let setup = super::Setup { data, world: dir.to_owned(), dimension: DIM.into(), height, biome_registry, spec, seed };
+    let wgs = crate::dims::GenSettings::read(dir);
+    let setup = super::setup_for(&data, dir, &wgs, DIM, height, biome_registry).expect("generation settings");
     (super::Worker::new(setup, tx).expect("generator"), rx)
 }
 

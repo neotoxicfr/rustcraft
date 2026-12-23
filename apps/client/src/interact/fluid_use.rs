@@ -402,7 +402,9 @@ impl crate::App {
             return retry.is_some_and(|p| self.bucket_empty(p, pour, None));
         }
         let c = pos.map(|v| f64::from(v) + 0.5);
-        if water && self.env.water_evaporates() {
+        let view =
+            crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
+        if water && self.env.water_evaporates_at(&view, c) {
             // Evaporation: sound only (the particles come from the server).
             let pitch = 2.6 + (self.act.rand() as f32 - self.act.rand() as f32) * 0.8;
             if let Some(a) = self.audio.get() {
