@@ -6,6 +6,8 @@ use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
+use crate::blocks::JavaRandom;
+use crate::blocks::entities::EntKind;
 use crate::blocks::probe::Probe;
 use crate::mobs::jrand::JRand;
 use crate::mobs::mob::Mob;
@@ -209,4 +211,21 @@ fn a_guardian_does_not_resend_what_did_not_change() {
         m.sync_data();
         assert_eq!(m.take_dirty(), Vec::new(), "{kind:?}");
     }
+}
+
+/// A TNT block blown up draws the angle it leaves at, then its fuse. Before: the other way round, so
+/// neither was the game's from the second TNT of a chain on.
+#[test]
+fn a_blown_up_tnt_draws_its_angle_then_its_fuse() {
+    let (mut p, dir) = open("cp02r-tnt");
+    p.s.bs.rng = JavaRandom::new(12);
+    let mut expected = JavaRandom::new(12);
+    let angle = expected.next_double() * f64::from(std::f32::consts::TAU);
+    let fuse = expected.next_int_bound(20) + 10;
+    p.s.tnt_was_exploded([4, -58, 0], None);
+    let tnt = p.s.bs.entities.list.last().expect("primed TNT");
+    let EntKind::Tnt(left) = tnt.kind else { panic!("not a TNT") };
+    assert_eq!(left, fuse);
+    assert_eq!(tnt.vel, [-angle.sin() * 0.02, f64::from(0.2f32), -angle.cos() * 0.02]);
+    finish(p, dir);
 }

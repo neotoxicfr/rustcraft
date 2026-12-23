@@ -555,17 +555,20 @@ impl Server {
 
     /// Priming of a TNT at `p`.
     pub(crate) fn tnt_prime(&mut self, p: P) {
-        self.spawn_tnt(p, 80, None);
+        self.spawn_tnt(p, false, None);
     }
 
     /// Priming attributed to `by` (the explosion will be attributed to them).
     pub(crate) fn tnt_prime_by(&mut self, p: P, by: Option<crate::mobs::mob::Ent>) {
-        self.spawn_tnt(p, 80, by);
+        self.spawn_tnt(p, false, by);
     }
 
-    fn spawn_tnt(&mut self, p: P, fuse: i32, owner: Option<crate::mobs::mob::Ent>) {
+    /// Primed TNT in place of the block `p`; `blown_up`: by an explosion, with a short fuse (10 to 29
+    /// ticks) drawn after the angle it leaves at.
+    fn spawn_tnt(&mut self, p: P, blown_up: bool, owner: Option<crate::mobs::mob::Ent>) {
         // A full turn as the game writes it: 2π rounded to a float, then widened.
         let rot = self.bs.rng.next_double() * f64::from(std::f32::consts::TAU);
+        let fuse = if blown_up { self.bs.rng.next_int_bound(80 / 4) + 80 / 8 } else { 80 };
         let id = self.alloc_entity();
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
         let vel = [-rot.sin() * 0.02, 0.2f32 as f64, -rot.cos() * 0.02];
@@ -1286,12 +1289,11 @@ impl Server {
         Nbt::Compound(f)
     }
 
-    /// TNT block blown up by an explosion: primed with a short fuse (10 to 29 ticks), owned by
+    /// TNT block blown up by an explosion: primed with a short fuse, owned by
     /// the explosion's author (`owner`: the living entity behind it, see `explode_with`).
     pub(crate) fn tnt_was_exploded(&mut self, p: P, owner: Option<crate::mobs::mob::Ent>) {
         if self.rule("minecraft:tnt_explodes", true) {
-            let r = self.bs.rng.next_int_bound(80 / 4) + 80 / 8;
-            self.spawn_tnt(p, r, owner);
+            self.spawn_tnt(p, true, owner);
         }
     }
 
