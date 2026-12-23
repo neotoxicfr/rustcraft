@@ -180,6 +180,8 @@ pub struct Cmds {
     pub server_regs: BTreeMap<String, Vec<String>>,
     /// Most recent suggestions request (processed at the next tick).
     pub pending_suggest: Option<(i32, String)>,
+    /// The request being answered failed in the game's code: no answer leaves.
+    pub suggestions_failed: bool,
     /// Scheduled functions (`schedule`).
     pub scheduled: schedule::ScheduledFunctions,
     /// Optimised command paths, read from their switches when the world opens.
@@ -558,6 +560,7 @@ impl Cmds {
             post_reload: true,
             server_regs,
             pending_suggest: None,
+            suggestions_failed: false,
             scheduled: schedule::ScheduledFunctions::new(paths.schedule_queue),
             paths,
             parse_cache: parse_cache::ParseCache::default(),

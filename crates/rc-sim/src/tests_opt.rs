@@ -132,7 +132,11 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// careful steps, day cycle) leave this world's files unchanged.
 /// Then ECART-M11: the player file always carries `SleepTimer`, like the game's, the only cause of the
 /// change (without that key ec04ebcb…f8b7, 708 comes back, measured).
-const EXPECTED_NEW: (&str, usize) = ("f3a1a48305ea500384d0661839d319dd0e92371a10a50f218ea982dbfdffb8da", 708);
+/// Then ECART-M08, two causes: the water and lava the generation marked flow once the neighbours of
+/// their chunk are there (alone 47cdf42c…915f, 712), and the delay of a saved
+/// tick runs from that moment too (alone d03ca652…dc9f, 708): the value
+/// below; both taken out ec04ebcb…f8b7, 708 comes back (measured).
+const EXPECTED_NEW: (&str, usize) = ("eed28b32b5aa3841be81e64c99b2e18e489bdd66efa5e70ad32c9445a52b3373", 712);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -144,7 +148,8 @@ const EXPECTED_NEW: (&str, usize) = ("f3a1a48305ea500384d0661839d319dd0e92371a10
 /// since, so an old copy would have failed anyway.
 ///
 /// Out of date since ECART-ZS-1 at the latest: this run opens with a view of 2 for a simulation
-/// distance of 4 too, and the living zone is now bounded by the view (`EXPECTED_NEW`). To be
+/// distance of 4 too, and the living zone is now bounded by the view (`EXPECTED_NEW`). ECART-M08
+/// (marked fluids, delay of the saved ticks) very likely changes it as well. To be
 /// measured again where the model world exists; it was not at hand then.
 const EXPECTED_MODEL: &[(&str, &str, usize)] = &[(
     "d49ce0cb6150573c6c6be36ed4acf7b4e63e5b9b0f30a114dd24aa870148ad24",
@@ -330,7 +335,10 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// (measured).
 /// Then ECART-M11: the `SleepTimer` key of the player file (see `EXPECTED_NEW`), the only cause of the
 /// change (without it dc8003eb…5729, 373 comes back, measured).
-const EXPECTED_MECH: (&str, usize) = ("01c7a599502404c7060fc331e47ba75c26b564986ab3a309ae204dbe7e013775", 373);
+/// Then ECART-M08, the marked fluids and the delay of the saved ticks (see `EXPECTED_NEW`): alone
+/// 328a48e0…89c0 and bc8fdfcf…a955; both taken out dc8003eb…5729 comes back, 373 files each
+/// (measured).
+const EXPECTED_MECH: (&str, usize) = ("e5b4546ed57b40af26847a829bfeccd7ce9ead5827f1ca174dd1d51b9b716c02", 373);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -537,7 +545,10 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// Then the anger saved by the enderman and its end 0 when never angry (see `EXPECTED_NEW`): the
 /// value below, the same under the six variants; with those two alone taken out 20bc1c48…8e51, 1237
 /// comes back (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("030c72a3c9f72f5251eeb01b88de64ae1e8ab7e113686a33f882c69f83bd45d4", 1237);
+/// Then ECART-M08, the marked fluids and the delay of the saved ticks (see `EXPECTED_NEW`): alone
+/// f9f4e4c8…8b20, 1238 and ed0d075a…1b40, 1237; both taken out 030c72a3…45d4, 1237 comes back
+/// (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("d290c89ee595a62e1ba2f3e92ee525765eccd8d9244b4b3263631f056e8687bf", 1238);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and

@@ -2425,9 +2425,9 @@ section too low; sections skipped by their count, which turns cave air into plai
 - Fidelity check (A3, outside the leads): the fluid marks keep the game's order inside a section
   (placement order, same lists on disk). At the pass to `full` the game walks them section by
   section from the bottom, ours walks the single list in placement order (filling, caves, then
-  decoration, sections mixed). Our pass does no fluid tick (not reproduced); reading its bubble
-  columns and shape updates, no case was found where the order changes the result (not tested);
-  to align if fluid ticks of the post-processing are added.
+  decoration, sections mixed). Our pass does no fluid tick: it leaves the fluids in the list, and
+  the server flows them in the game's order (M08, end of this file); reading its bubble
+  columns and shape updates, no case was found where the order changes the result (not tested).
 - Not done: the network states written by the filling itself (the surface and the caves read
   terrain identifiers after it); writing plain air during the filling so that the reused buffer need
   not be cleared (a few µs per chunk, couples the filling to the buffer).
@@ -3626,8 +3626,8 @@ Tracking range read by the passengers: immediate exit without a passenger (no al
 - Remaining fidelity difference: the initial chunks step is always empty. The game counts there the
   full chunks woken by the saved tickets (`minecraft:forced`, `minecraft:portal`
   in `chunk_tickets.dat`, all dimensions), so its bar starts at 10/(59 + N); ours starts
-  at 10/59. Cause: our server does not load the forced chunks at startup (only at
-  `/forceload add`); to handle with the residency of forced chunks.
+  at 10/59. Cause: our server loads the saved forced chunks while the world opens (M08), before
+  the progress is tracked.
 - Deleting a world whose folder is itself a symbolic link: only the link is removed,
   without a walk (like the game); zero extra cost, one metadata read.
 
@@ -17681,3 +17681,22 @@ corners of the square around each player were not loaded, so nothing lived there
   else for the slowest tick; the median is the price of what now lives.
 - A guest in another world than the host makes the server list the square again at each tick (one
   table lookup per chunk of it, nothing to load): only worth a memo per world if it shows.
+## M08 (fidelity): marked fluids, saved ticks and forced chunks woken with their neighbours (to be measured on the quiet bench)
+
+A chunk takes up its marked positions and its saved ticks once its 8 neighbours are there
+(`Server::wake_chunks`, `crates/rc-sim/src/blocks/wake.rs`); the marks were thrown away before.
+
+- Cost. Nothing to wake: one flag read per call (the server asks at each send and tick). A chunk
+  arriving: its saved lists read once, as before, then at most one look-up of 9 chunks per chunk
+  still waiting, on the arrivals only. A chunk waking: one fluid tick per marked fluid on the server
+  thread (the price of the game), then the ticks its flow schedules. `RUSTCRAFT_GENLOG=1` prints the
+  chunks woken, the marks taken and the time. To be measured on the quiet bench: a flight over new
+  terrain with aquifers, and the opening of a world.
+- Memory: the marks a generated chunk keeps until it wakes (2 bytes each on disk, one tag each in
+  the compound); the generation's own list is freed when the chunk leaves it.
+- Opening a world with forced chunks in the player's dimension reads them all, two rings included,
+  before the player enters, like the game.
+- Leads. Fluid ticks of several chunks in parallel: not applicable (each one writes blocks its
+  neighbours read, in the game's order). Marks on still water inside a body of water: the fluid tick
+  ends without a write, but still reads its neighbours; a skip of the marks surrounded by the same
+  source would save them, to try only if the bench shows the pass.

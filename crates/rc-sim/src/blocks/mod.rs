@@ -26,6 +26,7 @@ pub(crate) mod jukebox;
 pub(crate) mod lectern;
 pub(crate) mod shelf;
 pub(crate) mod use_block;
+pub(crate) mod wake; // marked positions and saved ticks of a chunk, once its neighbours are there
 pub(crate) mod hopper_items;
 pub(crate) mod level;
 pub(crate) mod moss_rules;

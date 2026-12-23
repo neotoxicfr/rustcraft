@@ -425,7 +425,7 @@ fn named_enchantments(v: &Value) -> impl Iterator<Item = &str> {
 
 /// Numeric tag read as the game's boxed number, integer side: reals truncated and saturated
 /// (NaN 0), a long cut to its low 32 bits; `None` if the tag is not numeric.
-fn tag_int(n: &Nbt) -> Option<i32> {
+pub(crate) fn tag_int(n: &Nbt) -> Option<i32> {
     Some(match *n {
         Nbt::Byte(x) => x.into(),
         Nbt::Short(x) => x.into(),

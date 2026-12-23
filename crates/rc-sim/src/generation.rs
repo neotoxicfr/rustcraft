@@ -936,8 +936,8 @@ impl Worker {
                 continue;
             }
             let mut c = std::mem::replace(&mut s.c, placeholder());
+            // The marks it leaves (fluids to flow, shapes only the server knows) go with the chunk.
             self.post_process_target(*p, &mut c, &mut clock);
-            c.post_process.clear();
             // Last write of its structure pieces before the chunk leaves as a full chunk.
             self.dg.refresh_placement_state(&mut c);
             if let Some(s) = self.map.get_mut(p) {
@@ -984,6 +984,12 @@ impl Worker {
             }
         }
         drop(conv);
+        // Their marks left with them.
+        for p in &targets {
+            if let Some(s) = self.map.get_mut(p) {
+                s.c.post_process = Vec::new();
+            }
+        }
         // Their evicted neighbours count as if they had stayed: overlay, then disk.
         self.load(&around(&relit));
         let (map, light) = (&self.map, &self.light);
