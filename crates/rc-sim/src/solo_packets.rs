@@ -247,9 +247,13 @@ pub(crate) fn settle_sign(n: &mut Nbt) {
         let face = n.get(face_key(front)).and_then(|f| crate::items::canonical("minecraft:sign_text_front", f));
         crate::nbtio::set(n, face_key(front), face.unwrap_or_else(|| full_text(None, messages(None))));
     }
-    // The low byte tells, like the game reads this field (256 is not waxed).
-    let waxed = n.get("is_waxed").and_then(Nbt::as_i64).is_some_and(|v| v as i8 != 0);
+    let waxed = sign_flag(n, "is_waxed");
     crate::nbtio::set(n, "is_waxed", Nbt::Byte(i8::from(waxed)));
+}
+
+/// Flag of a sign's data: the low byte tells, like the game reads it (256 is not set).
+fn sign_flag(n: &Nbt, key: &str) -> bool {
+    n.get(key).and_then(Nbt::as_i64).is_some_and(|v| v as i8 != 0)
 }
 
 /// Sign of which only some fields are held (placed, written or waxed by hand, put down from an
@@ -566,7 +570,7 @@ impl Server {
     /// no feedback), dialog opened; only if the sign allows operator features
     /// (`allow_op_features`), otherwise red message. True if there was one.
     fn sign_click_actions(&mut self, p: [i32; 3], front: bool, be: &Nbt) -> bool {
-        let allow = be.get("allow_op_features").and_then(Nbt::as_i64).unwrap_or(0) != 0;
+        let allow = sign_flag(be, "allow_op_features");
         let mut any = false;
         for m in messages(be.get(face_key(front))) {
             let Some(ev) = m.get("click_event") else { continue };
@@ -624,19 +628,33 @@ impl Server {
         }
     }
 
-    /// Texts of a sign whose data `n` has just been written in the loaded world, resolved when it
-    /// allows operator features: both faces, their filtered version included, from the centre of
-    /// the block, with game master rights and no entity. A line that fails stays as written.
-    /// Nothing at the reading of a chunk: the data then is resolved already.
+    /// Data `n` of a sign just written in the loaded world, as the game reads it. Each face is
+    /// read first, with the registries: one line that cannot be read (a wrong selector) blanks the
+    /// whole face, an unknown entity, item or dialog only leaves the style. The lines of a sign
+    /// that allows operator features are resolved next, from the centre of the block, with game
+    /// master rights and no entity; one that fails stays as written, and their filtered version is
+    /// lost: the game starts it again from the plain lines. Nothing at the reading of a chunk: the
+    /// data then is resolved already.
     pub(crate) fn resolve_sign(&mut self, p: [i32; 3], n: &mut Nbt) {
         let sign = matches!(n.get("id").and_then(Nbt::as_str), Some("minecraft:sign" | "minecraft:hanging_sign"));
         if !sign {
             return;
         }
-        if n.get("allow_op_features").and_then(Nbt::as_i64).unwrap_or(0) == 0 {
-            settle_sign(n);
+        for front in [true, false] {
+            let face = n.get(face_key(front)).and_then(|f| {
+                rc_commands::component_value::component("minecraft:sign_text_front", f, Some(&self.cmd.data))?.value
+            });
+            match face {
+                Some(face) => crate::nbtio::set(n, face_key(front), face),
+                None => crate::nbtio::remove(n, face_key(front)),
+            }
+        }
+        settle_sign(n);
+        if !sign_flag(n, "allow_op_features") {
+            crate::nbtio::remove(n, "allow_op_features");
             return;
         }
+        crate::nbtio::set(n, "allow_op_features", Nbt::Byte(1));
         let src = crate::commands::src::Src {
             entity: None,
             name: "Sign".to_owned(),
@@ -645,15 +663,18 @@ impl Server {
         };
         for front in [true, false] {
             let Some(mut face) = n.get(face_key(front)).cloned() else { continue };
-            for key in ["messages", "filtered_messages"] {
-                let Some(Nbt::List(lines)) = face.get(key).cloned() else { continue };
-                let resolved =
-                    lines.into_iter().map(|line| self.resolve_component(&src, &line, None, 0).unwrap_or(line)).collect();
-                crate::nbtio::set(&mut face, key, Nbt::List(resolved));
-            }
+            let resolved = messages(Some(&face))
+                .into_iter()
+                .map(|line| {
+                    let line = self.resolve_component(&src, &line, None, 0).unwrap_or(line);
+                    // A resolved line in the form of every text the game saves.
+                    crate::items::canonical("minecraft:custom_name", &line).unwrap_or(line)
+                })
+                .collect();
+            crate::nbtio::set(&mut face, "messages", Nbt::List(resolved));
+            crate::nbtio::remove(&mut face, "filtered_messages");
             crate::nbtio::set(n, face_key(front), face);
         }
-        settle_sign(n);
     }
 
     fn sign_applicator(&self, s: &Stack) -> Option<Applicator> {
@@ -671,6 +692,10 @@ impl Server {
         let text = be.get(key);
         let msgs = messages(text);
         let mut face = full_text(text, msgs);
+        // The filtered lines stay under a new colour or glow (they go when a hand rewrites the text).
+        if let Some(filtered) = text.and_then(|t| t.get("filtered_messages")) {
+            crate::nbtio::set(&mut face, "filtered_messages", filtered.clone());
+        }
         let (sound, changed) = match kind {
             Applicator::Wax => {
                 if be.get("is_waxed").and_then(Nbt::as_i64).unwrap_or(0) != 0 {
