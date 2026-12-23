@@ -411,16 +411,20 @@ fn a_floating_boat_keeps_its_riders_dry() {
     assert!(wet(&mut all), "sunk with it");
 }
 
-/// Fuse of a sulfur cube: counted down from the tick that reads it, nothing lit before.
+/// Fuse of a sulfur cube: shown from its reception, counted down from the next tick, nothing lit before.
 #[test]
 fn sulfur_cube_fuse_starts_with_its_first_tick() {
     let mut all = testkit::spawn("sulfur_cube");
-    all.map.get_mut(&7).unwrap().meta.insert(20, Meta::Int(40));
     assert_eq!(creatures::fuse_left(&all.map[&7], 0.0), 0.0);
+    // Shown as soon as received, before any tick reads it.
+    all.map.get_mut(&7).unwrap().meta.insert(20, Meta::Int(40));
+    assert_eq!(creatures::fuse_left(&all.map[&7], 0.0), 41.0);
     all.tick();
     assert_eq!(creatures::fuse_left(&all.map[&7], 0.0), 40.0);
     all.tick();
     assert_eq!(creatures::fuse_left(&all.map[&7], 0.5), 38.5);
+    all.map.get_mut(&7).unwrap().meta.insert(20, Meta::Int(9));
+    assert_eq!(creatures::fuse_left(&all.map[&7], 0.5), 9.5);
 }
 
 /// Dragon landing 10 blocks above the podium: the neck bends by a trifle, the height counted.

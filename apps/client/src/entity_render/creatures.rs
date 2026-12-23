@@ -884,10 +884,18 @@ fn guardian(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) {
     p.set("tail2", |x| x[4] = q * 0.15);
 }
 
-/// Remaining fuse of the sulfur cube (ticks, partial tick included); 0 not primed, or not read yet
-/// (before its first tick).
+/// Fuse the sulfur cube has received and no tick has read yet.
+fn unread_fuse(e: &Entity) -> Option<i32> {
+    // Maximum fuse: index 20 (19 = came out of a bucket, boolean).
+    let fuse = e.meta_int(20).unwrap_or(-1);
+    (e.extra[6] == 0.0 || e.extra[5].to_bits() != fuse as u32).then_some(fuse)
+}
+
+/// Remaining fuse of the sulfur cube (ticks, partial tick included), from its reception on; 0 not
+/// primed.
 pub(super) fn fuse_left(e: &Entity, pt: f32) -> f32 {
-    if e.extra[6] != 0.0 && e.extra[4] >= 0.0 { e.extra[4] - pt + 1.0 } else { 0.0 }
+    let left = unread_fuse(e).map_or(e.extra[4], |f| f as f32);
+    if left >= 0.0 { left - pt + 1.0 } else { 0.0 }
 }
 
 /// Own scale of the cube mobs (§ 13). Sulfur cube: squash cancelled if it contains a
@@ -1532,8 +1540,7 @@ fn tick_guardian(e: &mut Entity) {
 fn tick_cube(e: &mut Entity) {
     let magma = e.kind == "magma_cube";
     let sulfur = e.kind == "sulfur_cube";
-    // Maximum fuse: index 20 (19 = came out of a bucket, boolean).
-    let fuse = e.meta_int(20).unwrap_or(-1);
+    let fuse = unread_fuse(e).filter(|_| sulfur);
     let ground = e.on_ground;
     let x = &mut e.extra;
     x[1] = x[0];
@@ -1548,7 +1555,7 @@ fn tick_cube(e: &mut Entity) {
     x[2] *= if magma { 0.9 } else { 0.6 };
     x[3] = f32::from(u8::from(ground));
     if sulfur {
-        if x[6] == 0.0 || x[5].to_bits() != fuse as u32 {
+        if let Some(fuse) = fuse {
             x[6] = 1.0;
             x[5] = f32::from_bits(fuse as u32);
             x[4] = fuse as f32;
@@ -1807,6 +1814,7 @@ mod tests {
         e.extra[0] = 1.0;
         e.extra[1] = 1.0;
         e.extra[4] = -1.0;
+        e.extra[5] = f32::from_bits(-1i32 as u32);
         e.extra[6] = 1.0;
         let squished = cube_scale(e, 0.0, false);
         assert_ne!(squished.x, squished.y);
