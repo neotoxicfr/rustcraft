@@ -292,6 +292,7 @@ impl Server {
         match e {
             Passenger::Player(id) => {
                 let _ = self.on_player_by_id(id, |sv| {
+                    sv.prog.dmg_src.along_flight = true;
                     if sv.player_hurt_by_mob(&owner, "minecraft:spit", 1.0, Some(kb)) {
                         sv.player_thorns_by(Some(Ent::Mob(owner.id)), "minecraft:spit"); // G5-F02d
                     }

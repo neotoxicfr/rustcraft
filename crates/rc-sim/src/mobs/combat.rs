@@ -1272,10 +1272,12 @@ impl Server {
         let full = self.life.vit.cooldown <= 10;
         // W8c: without a source set by the caller (projectile, explosion), the mob hits
         // itself: position, weapon that disables the shield.
+        let along_flight = self.prog.dmg_src.along_flight;
         if self.prog.dmg_src.pos.is_none() {
             self.prog.dmg_src = self.melee_src(&m, ty);
         }
         let id = m.id;
+        let at = self.pos;
         // Direct attacker, named in the death message ("killed by a husk").
         self.mobs.hit_by = Some(m.kind);
         self.prog.attacker = Some(m); // S9: damage source
@@ -1288,10 +1290,21 @@ impl Server {
         self.mobs.player_hurt_by = Some((Ent::Mob(id), self.mobs.player_ticks));
         if full && !self.dmg_tag(ty, "minecraft:no_knockback") {
             // Without an origin, the game still pushes, in a randomly drawn direction.
-            let (xd, zd) = kb.unwrap_or((0.0, 0.0));
+            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
             self.player_knockback(0.4, xd, zd);
         }
         true
+    }
+
+    /// Knockback direction `kb` of a hit on the player, computed by the caller before the hit from
+    /// `at`, where the player then was: seen from where it stands now if the hit got it out of bed.
+    /// A projectile pushes along its flight, wherever the player is, but a rocket or a thrown potion
+    /// away from itself, like any other origin. No origin: (0, 0).
+    pub(crate) fn knockback_once_up(&self, kb: Option<(f64, f64)>, at: [f64; 3], along_flight: bool) -> (f64, f64) {
+        match kb {
+            Some((xd, zd)) if !along_flight && self.pos != at => (xd + at[0] - self.pos[0], zd + at[2] - self.pos[2]),
+            kb => kb.unwrap_or((0.0, 0.0)),
+        }
     }
 
     /// Damage without a responsible mob on the player, with the game's default knockback: direction
@@ -1299,9 +1312,10 @@ impl Server {
     /// at random without an origin; nothing for `no_knockback` types.
     pub(crate) fn player_hurt_kb(&mut self, ty: &str, amount: f32, kb: Option<(f64, f64)>) -> bool {
         let full = self.life.vit.cooldown <= 10;
+        let (at, along_flight) = (self.pos, self.prog.dmg_src.along_flight);
         let ok = self.hurt(ty, amount);
         if ok && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            let (xd, zd) = kb.unwrap_or((0.0, 0.0));
+            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
             self.player_knockback(0.4, xd, zd);
         }
         ok
@@ -1580,7 +1594,7 @@ impl Server {
     /// sharpness, sprint knockback, sweep), damage, knockback and fire applied on the victim's side;
     /// refused (hit without damage) if the `pvp` rule or the victim's team forbids it.
     fn player_attack_player(&mut self, id: i32, target: crate::lan::OtherPlayer) {
-        let (who, pos, b, dead, mode) = target;
+        let (who, pos, _, dead, mode) = target;
         if dead || mode == 3 {
             return;
         }
@@ -1608,6 +1622,8 @@ impl Server {
         if hit.knockback > 0.0 {
             self.life.vit.sprinting = false;
         }
+        // The hit got a sleeper up: what follows happens where it now stands.
+        let (pos, b) = self.as_player(who, |sv| (sv.pos, sv.player_aabb()));
         self.player_swing_feedback(&swing, id, &b);
         self.set_last_hurt_player(id);
         // G5-F04: the mace's smash on the other player (on the ground or not), the weapon's
@@ -1665,9 +1681,9 @@ impl Server {
         self.prog.dmg_src = crate::item_use::DmgSrc {
             pos: Some(hit.pos),
             direct_living: true,
-            piercing_arrow: false,
             disable_secs: hit.disable_secs,
             attacker_pos: Some(hit.pos),
+            ..Default::default()
         };
         self.prog.attacker_player = Some((hit.display.clone(), hit.named_item.clone()));
         self.prog.attacker_weapon = hit.weapon.clone();
@@ -1774,7 +1790,7 @@ impl Server {
     /// of them happened, the enchantment spark, the weapon's after-hit effects of a hurt, its wear,
     /// the statistics, the damage particles and the exhaustion.
     pub(crate) fn player_stab_other_player(&mut self, id: i32, hand: i32, fx: crate::player_spear::StabEffects) -> bool {
-        let Some((who, pos, b, dead, mode)) = self.lan_player(id) else { return false };
+        let Some((who, _, _, dead, mode)) = self.lan_player(id) else { return false };
         if dead || mode == 3 {
             return false;
         }
@@ -1801,6 +1817,8 @@ impl Server {
             let _ = self.send(Event::Entity(EntityEvent::Animate { id, action: 2 }));
         }
         self.set_last_hurt_player(id);
+        // Where the victim stands after the stab, which got it up if it slept.
+        let (pos, b) = self.as_player(who, |sv| (sv.pos, sv.player_aabb()));
         if r.hurt {
             self.player_weapon_post_attack(crate::commands::ents::E::Other(id), pos, &ty, weapon.as_ref());
         }
@@ -2022,7 +2040,8 @@ impl Server {
                 self.s9_player_hurt_player(ty, original, taken, blocked);
             }
             if landed.is_some() {
-                self.player_weapon_post_attack(crate::commands::ents::E::Other(o.id), o.pos, ty, weapon);
+                let pos = self.as_player(o.who, |sv| sv.pos);
+                self.player_weapon_post_attack(crate::commands::ents::E::Other(o.id), pos, ty, weapon);
             }
         }
         let (dx, dz) = (-f64::from(s), f64::from(c));

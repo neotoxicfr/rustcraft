@@ -769,6 +769,14 @@ impl Server {
 
     /// Entering the game (§ 2.1 to 2.4): registries, tags, `login` and world information.
     pub(crate) fn join(&mut self) {
+        // The host saved asleep (a guest: `lan_join`). Its client is not in the game yet: it hears
+        // nothing of the bed freed.
+        if let Some(bed) = self.life.vit.sleeping.take() {
+            self.life.vit.sleep_timer = 0;
+            let muted = std::mem::replace(&mut self.muted, true);
+            self.free_bed_of_saved_sleeper(bed, self.pos, self.yaw);
+            self.muted = muted;
+        }
         self.dims_read_player(); // S6: portal delay, credits seen
         let _ = self.send(Event::EnabledFeatures(self.features.clone()));
         self.send_registries_to_host_client();
@@ -1690,11 +1698,14 @@ impl Server {
     }
 
     /// Closing (§ 8): full save waiting for the writes, then lock released.
-    fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
+        // The host leaves its bed before anything is written (a guest in bed does not).
+        self.in_players_world(|sv| sv.stop_sleep_in_bed(true, false));
         self.join_light(crate::light_async::Site::Close);
         self.lan_close(); // S9
         self.stop_gen();
         self.stop_parked(); // S6
+        self.lan_leave_at_closing();
         self.mount_unload_with_player(); // F04: the vehicle leaves with the player
         self.award_custom("leave_game", 1); // S9: leaving statistic (like removing a player from the list)
         self.save(true);

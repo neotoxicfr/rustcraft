@@ -290,9 +290,11 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// 2cdc5ac7…d6bc, 335,293 comes back (measured).
 /// Then ECART-M38: a particle now carries a whole stack, which the trace writes differently; the
 /// packets are the same: with its item written as a number again 834d2be1…91f7 comes back (measured).
+/// Then ECART-M11: player boxes in single precision, like the game's; with the former double sizes
+/// alone c04463ec…0aee, 335,290 comes back, the value of the code before (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("c04463ec093b2898b00cf1ee96541a439b2a5fa6db8e8e19af5b510f8c150aee", 335_290);
+    ("25b2b3c17fbdaa5a1288136793a803b5d034d2aaa7849503634c6e10a7f15dac", 335_290);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

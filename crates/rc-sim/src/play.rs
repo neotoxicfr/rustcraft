@@ -655,6 +655,10 @@ impl Server {
         on_ground: bool,
         horizontal_collision: bool,
     ) {
+        if self.life.vit.sleeping.is_some() && self.teleport.is_none() {
+            self.sleeper_moves(pos, rot);
+            return;
+        }
         if let Some((y, p)) = rot
             && y.is_finite()
             && p.is_finite()
@@ -758,6 +762,20 @@ impl Server {
                 self.on_ground = was;
             }
         }
+    }
+
+    /// Movement packet of a player in bed: neither its position nor its look counts. Asking for a
+    /// place more than a block away sends it back to its bed, with the look asked for.
+    fn sleeper_moves(&mut self, pos: Option<[f64; 3]>, rot: Option<(f32, f32)>) {
+        let Some(target) = pos.filter(|p| p.iter().all(|v| v.is_finite()) && self.player_ready()) else { return };
+        if (0..3).map(|k| target[k] - self.pos[k]).map(|d| d * d).sum::<f64>() <= 1.0 {
+            return;
+        }
+        if let Some((yaw, pitch)) = rot.filter(|(y, p)| y.is_finite() && p.is_finite()) {
+            self.yaw = crate::mobs::mth::wrap(yaw);
+            self.pitch = crate::mobs::mth::wrap(pitch).clamp(-90.0, 90.0);
+        }
+        self.teleport_to(self.pos);
     }
 
     /// Player raised by `dy`: fully relative teleport (position,

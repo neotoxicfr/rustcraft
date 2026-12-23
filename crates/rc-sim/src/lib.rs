@@ -362,6 +362,8 @@ mod tests_l10ent; // L10-ENT: pistons and shulkers on stands, mannequins, mineca
 #[cfg(test)]
 mod tests_combat_and_entity_commands; // smash and wind reach, hurt trigger, stand attributes, summon, profile cache
 #[cfg(test)]
+mod tests_ecarts_m11; // hardcore death, waking of a sleeper, equip sounds of the swap key, player boxes
+#[cfg(test)]
 mod tests_ecarts_m13; // items used by creatures: start and end, food and drink, spears
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets

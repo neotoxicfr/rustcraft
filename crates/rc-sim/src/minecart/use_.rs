@@ -459,12 +459,19 @@ impl Server {
     /// crouching then swimming box.
     fn player_dismount_point(&self, c: &Cart) -> [f64; 3] {
         if self.cart_gone_or_portal(c) {
-            return self.cart_dismount_free(c, self.pos, 0.6, 1.8);
+            let (w, h, _) = self.player_dims();
+            return self.cart_dismount_free(c, self.pos, w, h);
         }
+        let sizes = self.player_dismount_sizes();
         if c.kind.is_boat() {
-            return self.boat_dismount_location(c, 0.6, self.yaw, &[(0.6, 1.8), (0.6, 1.5), (0.6, 0.6)]);
+            return self.boat_dismount_location(c, self.player_dims().0 as f32, self.yaw, &sizes);
         }
-        let poses: [(f32, f32, &[i32]); 3] = [(0.6, 1.8, &[0, 1, -1]), (0.6, 1.5, &[0, 1, -1]), (0.6, 0.6, &[0, 1])];
+        let [standing, crouching, swimming] = sizes;
+        let poses: [(f32, f32, &[i32]); 3] = [
+            (standing.0, standing.1, &[0, 1, -1]),
+            (crouching.0, crouching.1, &[0, 1, -1]),
+            (swimming.0, swimming.1, &[0, 1]),
+        ];
         self.cart_dismount_location(c, &poses)
     }
 
