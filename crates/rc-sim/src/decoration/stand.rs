@@ -288,12 +288,13 @@ impl Server {
     }
 
     /// An entity of any family (spectators excluded) whose box overlaps `b`. The entity list of the
-    /// commands leaves out the other players, and the projectiles, falling blocks and primed TNT,
-    /// which `entities_in` counts.
-    pub(super) fn any_entity_in(&self, b: &Aabb) -> bool {
+    /// commands leaves out the other players, the bobbers, and the projectiles, falling blocks and
+    /// primed TNT, which `entities_in` counts.
+    pub(crate) fn any_entity_in(&self, b: &Aabb) -> bool {
         use crate::commands::ents::E;
         self.lan_others_here().any(|c| c.game_mode != 3 && crate::mobs::guest_box(c).intersects(b))
             || self.entities_in(b, false, None, false) > 0
+            || self.proj.hooks.iter().flatten().any(|h| !h.p.removed && h.p.bbox().intersects(b))
             || self
                 .all_ents()
                 .into_iter()

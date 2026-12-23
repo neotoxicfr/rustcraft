@@ -352,8 +352,9 @@ pub struct TechBlocks {
     /// Block entity type (registry index) → type tracked.
     types: Vec<Option<TechKind>>,
     pub map: HashMap<[i32; 3], Tech>,
-    /// Raw data received (F3+I on the client side, Shift).
-    pub raw: HashMap<[i32; 3], Nbt>,
+    /// Raw data received for the block entities of every type, by chunk (F3+I on the client side,
+    /// Shift; block data an adventure predicate asks for).
+    raw: HashMap<[i32; 2], HashMap<[i32; 3], Nbt>>,
     transaction: i32,
     pending: Option<(i32, Pending)>,
     /// Tests registry (margins, required tests).
@@ -418,20 +419,37 @@ impl TechBlocks {
         };
         self.map.insert(pos, t);
         self.error_texts.remove(&pos);
-        match nbt {
-            Some(n) => self.raw.insert(pos, n.clone()),
-            // Data absent: the block is back to its defaults, nothing of the old data stays.
-            None => self.raw.remove(&pos),
-        };
     }
 
-    pub fn load_chunk(&mut self, cx: i32, cz: i32, list: &[rc_proto_v777::chunk::BlockEntity]) {
+    /// Raw data of the block entity at `pos`, as last received.
+    pub fn raw(&self, pos: [i32; 3]) -> Option<&Nbt> {
+        self.raw.get(&[pos[0] >> 4, pos[2] >> 4])?.get(&pos)
+    }
+
+    /// Data received for the block entity at `pos`. Absent: the block is back to its defaults,
+    /// nothing of the old data stays.
+    fn keep_raw(&mut self, pos: [i32; 3], nbt: Option<Nbt>) {
+        let chunk = [pos[0] >> 4, pos[2] >> 4];
+        match nbt {
+            Some(n) => {
+                self.raw.entry(chunk).or_default().insert(pos, n);
+            }
+            None => {
+                if let Some(c) = self.raw.get_mut(&chunk) {
+                    c.remove(&pos);
+                }
+            }
+        }
+    }
+
+    pub fn load_chunk(&mut self, cx: i32, cz: i32, list: Vec<rc_proto_v777::chunk::BlockEntity>) {
         self.forget_chunk(cx, cz);
         for be in list {
+            let pos = [cx * 16 + i32::from(be.x), i32::from(be.y), cz * 16 + i32::from(be.z)];
             if let Some(k) = self.kind(be.kind) {
-                let pos = [cx * 16 + i32::from(be.x), i32::from(be.y), cz * 16 + i32::from(be.z)];
                 self.put(pos, k, be.data.as_ref());
             }
+            self.keep_raw(pos, be.data);
         }
     }
 
@@ -439,12 +457,13 @@ impl TechBlocks {
         if let Some(k) = self.kind(kind) {
             self.put(pos, k, nbt);
         }
+        self.keep_raw(pos, nbt.cloned());
     }
 
     pub fn forget_chunk(&mut self, cx: i32, cz: i32) {
         let inside = |p: &[i32; 3]| p[0] >> 4 == cx && p[2] >> 4 == cz;
         self.map.retain(|p, _| !inside(p));
-        self.raw.retain(|p, _| !inside(p));
+        self.raw.remove(&[cx, cz]);
         self.error_texts.retain(|p, _| !inside(p));
     }
 
@@ -452,7 +471,7 @@ impl TechBlocks {
     pub fn on_block_change(&mut self, pos: [i32; 3], same_block: bool) {
         if !same_block {
             self.map.remove(&pos);
-            self.raw.remove(&pos);
+            self.keep_raw(pos, None);
             self.error_texts.remove(&pos);
         }
     }
@@ -683,7 +702,7 @@ impl crate::App {
                     let _ = self.session.link.send_block_entity_tag_query(t, pos);
                     return;
                 }
-                let tag = if add_nbt { self.tech.raw.get(&pos).cloned() } else { None };
+                let tag = if add_nbt { self.tech.raw(pos).cloned() } else { None };
                 self.copy_block_command(pos, &state, tag.as_ref());
                 self.feedback("debug.inspect.client.block");
             }
@@ -1126,14 +1145,24 @@ mod tests {
     fn data_update_without_nbt_drops_the_raw_data() {
         let (pos, other) = ([1, 64, 2], [3, 64, 4]);
         let data = Nbt::Compound(vec![("mode".into(), Nbt::String("log".into()))]);
-        let mut tech = TechBlocks::default();
-        tech.put(pos, TechKind::Test, Some(&data));
-        tech.put(other, TechKind::Test, Some(&data));
-        assert_eq!(tech.raw.get(&pos), Some(&data));
-        tech.put(pos, TechKind::Test, None);
+        let mut tech = TechBlocks { types: vec![Some(TechKind::Test), None], ..Default::default() };
+        tech.on_data(pos, 0, Some(&data));
+        tech.on_data(other, 0, Some(&data));
+        assert_eq!(tech.raw(pos), Some(&data));
+        tech.on_data(pos, 0, None);
         assert_eq!(tech.map.get(&pos), Some(&Tech::Test(2, String::new())));
-        assert!(!tech.raw.contains_key(&pos), "old data kept after an update without data");
-        assert_eq!(tech.raw.get(&other), Some(&data), "another block untouched");
+        assert!(tech.raw(pos).is_none(), "old data kept after an update without data");
+        assert_eq!(tech.raw(other), Some(&data), "another block untouched");
+        // A block entity that draws nothing here (a sign, a head) keeps its data too, until its
+        // block or its chunk leaves.
+        tech.on_data(pos, 1, Some(&data));
+        assert_eq!(tech.raw(pos), Some(&data), "a type without a drawing");
+        tech.on_block_change(pos, true);
+        assert_eq!(tech.raw(pos), Some(&data), "same block, another state");
+        tech.on_block_change(pos, false);
+        assert!(tech.raw(pos).is_none(), "block replaced");
+        tech.forget_chunk(0, 0);
+        assert!(tech.raw(other).is_none(), "chunk gone");
     }
 
     #[test]

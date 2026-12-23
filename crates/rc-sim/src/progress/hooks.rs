@@ -100,13 +100,6 @@ impl Server {
         }
     }
 
-    /// Block item placed: `placed_block` (placed cell) and `item_used_on_block` (clicked cell),
-    /// stack from before the placement.
-    pub(crate) fn s9_block_placed(&mut self, clicked: [i32; 3], pos: [i32; 3], s: &Stack) {
-        self.trig_location("minecraft:placed_block", pos, Some(s));
-        self.trig_location("minecraft:item_used_on_block", clicked, Some(s));
-    }
-
     /// Block used without an item (menu, bed): `default_block_use` and interaction statistic
     /// if a menu has just opened.
     pub(crate) fn s9_block_used(&mut self, pos: [i32; 3], block: &str, opened: bool) {

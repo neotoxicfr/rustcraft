@@ -12,7 +12,7 @@ use rc_proto_v777::item::ItemStack;
 
 use crate::crack::CrackedBlock;
 use crate::gaze::Aim;
-use crate::item_use::{BlockTags, ItemView, UseIds, tool_speed};
+use crate::item_use::{BlockTags, ItemView, TestedBlock, UseIds, tool_speed};
 use crate::particles::{Kind as PKind, Options as POptions};
 use crate::pick::Hit;
 
@@ -74,6 +74,8 @@ struct Script {
 pub struct Interact {
     pub ids: UseIds,
     pub tags: BlockTags,
+    /// Last blocks the adventure predicates were tested on.
+    pub adventure: std::cell::RefCell<crate::item_use::AdventureMemory>,
     /// Presses not consumed: left, right, middle; buttons held.
     presses: [u32; 3],
     held: [bool; 3],
@@ -670,6 +672,27 @@ impl crate::App {
         view.state(p[0], p[1], p[2])
     }
 
+    /// Data of the block entity at `p` as this client knows them, with its id and position; `None`
+    /// for a block without one.
+    pub(crate) fn known_block_data(&self, p: [i32; 3]) -> Option<rc_proto::nbt::Nbt> {
+        use rc_proto::nbt::Nbt;
+        let id = rc_sim::block_entity_id(&self.data.block_of(self.act_state(p))?.name)?;
+        let mut fields = match self.tech.raw(p) {
+            Some(Nbt::Compound(fields)) => fields.clone(),
+            _ => Vec::new(),
+        };
+        fields.push(("id".into(), Nbt::String(id.into())));
+        fields.extend(["x", "y", "z"].into_iter().zip(p).map(|(k, v)| (k.into(), Nbt::Int(v))));
+        Some(Nbt::Compound(fields))
+    }
+
+    /// Adventure mode: `stack` carries a `can_place_on` that accepts the block at `pos`.
+    fn adventure_can_place_on(&self, stack: &ItemStack, pos: [i32; 3], state: u32) -> bool {
+        let block_data = |p: [i32; 3]| self.known_block_data(p);
+        let block = TestedBlock { state, pos, block_data: &block_data, memory: &self.act.adventure };
+        ItemView::new(stack, &self.data, &self.act.ids).can_place_on(&self.data, &self.act.tags, &block)
+    }
+
     fn is_air(&self, state: u32) -> bool {
         self.data.state(state).is_none_or(|s| s.has(flags::AIR))
     }
@@ -807,8 +830,10 @@ impl crate::App {
             3 => true,
             2 => {
                 let state = self.act_state(pos);
+                let block_data = |p: [i32; 3]| self.known_block_data(p);
+                let block = TestedBlock { state, pos, block_data: &block_data, memory: &self.act.adventure };
                 self.main_stack().is_none_or(|s| {
-                    !ItemView::new(s, &self.data, &self.act.ids).can_break(&self.data, &self.act.tags, state)
+                    !ItemView::new(s, &self.data, &self.act.ids).can_break(&self.data, &self.act.tags, &block)
                 })
             }
             _ => false,
@@ -1333,7 +1358,7 @@ impl crate::App {
         }
         let Some(stack) = stack else { return UseRes::Pass };
         let adventure = self.env.game_mode == 2;
-        let can_place_on = || ItemView::new(&stack, &self.data, &self.act.ids).can_place_on(&self.data, &self.act.tags, clicked);
+        let can_place_on = || self.adventure_can_place_on(&stack, pos, clicked);
         if !item_may_act_on_block(self.on_cooldown(&stack), adventure, can_place_on) {
             return UseRes::Pass;
         }

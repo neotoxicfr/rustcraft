@@ -39,6 +39,8 @@ impl Server {
             Kind::Jukebox => return self.jukebox_use_item(p, s, slot),
             Kind::Lectern => return self.lectern_use_item(p, s, slot),
             Kind::Campfire => return self.campfire_use_item(p, s, slot),
+            // The off hand never uses a shelf: its item goes on to its own use.
+            Kind::Shelf if slot == crate::player::OFF_HAND_SLOT => return ItemOn::Pass,
             Kind::Shelf => return self.shelf_use_item(p, s, face, at, slot),
             Kind::ChiseledBookshelf => return self.bookshelf_use_item(p, s, face, at, slot),
             Kind::DecoratedPot => return self.pot_insert(p, s, slot),
@@ -128,6 +130,10 @@ impl Server {
                 None => ItemOn::TryEmptyHand,
             },
             _ if short.ends_with("copper_golem_statue") => self.statue_use_item(p, s, short, &id, slot),
+            // Dye, ink or honeycomb on a sign, from either hand.
+            _ if short.ends_with("_sign") && self.sign_use_item(p, slot) => ItemOn::Done,
+            // Shears or bottle on a full hive.
+            "beehive" | "bee_nest" if self.hive_use_item_on(slot, p, &id) => ItemOn::Done,
             _ => ItemOn::TryEmptyHand,
         }
     }

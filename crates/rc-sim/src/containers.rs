@@ -253,8 +253,9 @@ impl Server {
             // The spectator opens the box through its block entity, without a lid test.
             short.ends_with("shulker_box") && self.game_mode != 3 && !self.shulker_can_open(pos)
         };
-        if blocked {
-            return true;
+        // A spectator's click finds no menu there, nor in any Ender chest: nothing happens.
+        if blocked || self.game_mode == 3 && short == "ender_chest" {
+            return self.game_mode != 3;
         }
         let window = {
             self.life.counter = self.life.counter % 100 + 1;
@@ -696,6 +697,10 @@ impl Server {
         }
         // Menu change not yet copied back to the source: the menu's copy is authoritative.
         let Some(m) = self.life.menu.as_ref().filter(|m| !m.own_dirty) else { return };
+        if let (Kind::Container { menu_type: crate::blocks::lectern::MENU_TYPE, .. }, Some(p)) = (m.kind, m.block) {
+            self.lectern_pull(p);
+            return;
+        }
         let fresh: Option<Vec<Option<Stack>>> = match m.kind {
             // An Ender chest equal to the menu (or of another size, never taken) is not copied.
             Kind::Container { .. } if m.ender && in_place && !slots_differ(&self.life.vit.ender, &m.own) => None,

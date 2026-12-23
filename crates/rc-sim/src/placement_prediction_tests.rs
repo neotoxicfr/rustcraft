@@ -14,7 +14,7 @@ use crate::player::Stack;
 use crate::server::Server;
 
 /// The server's world, read like the client holds it.
-struct ServerWorldSeenByClient<'a>(&'a Server);
+pub(crate) struct ServerWorldSeenByClient<'a>(pub(crate) &'a Server);
 
 impl ClientWorld for ServerWorldSeenByClient<'_> {
     fn block_state(&self, p: [i32; 3]) -> u32 {

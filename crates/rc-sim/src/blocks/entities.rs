@@ -25,7 +25,8 @@ enum LoadedBe {
     Spawner,
     Furnace(u8),
     Brewing,
-    /// Campfire, jukebox, gateway, beacon, conduit, potent sulfur, bell: told apart by the block.
+    /// Campfire, jukebox, gateway, beacon, conduit, potent sulfur, bell, lectern: told apart by
+    /// the block.
     ByBlock,
     Other,
 }
@@ -40,6 +41,7 @@ impl LoadedBe {
             "minecraft:mob_spawner" | "minecraft:trial_spawner" | "minecraft:vault" => LoadedBe::Spawner,
             "minecraft:campfire"
             | "minecraft:jukebox"
+            | "minecraft:lectern"
             | "minecraft:end_gateway"
             | "minecraft:beacon"
             | "minecraft:conduit"
@@ -276,7 +278,7 @@ pub(crate) struct Entities {
 }
 
 /// Block-entity id of a block (those the behaviours create).
-pub(crate) fn block_entity_id(block: &str) -> Option<&'static str> {
+pub fn block_entity_id(block: &str) -> Option<&'static str> {
     let n = block.strip_prefix("minecraft:").unwrap_or(block);
     Some(match n {
         "comparator" => "minecraft:comparator",
@@ -298,7 +300,7 @@ pub(crate) fn block_entity_id(block: &str) -> Option<&'static str> {
         _ if n.ends_with("_sign") => "minecraft:sign",
         _ if n.ends_with("_bed") => "minecraft:bed",
         _ if n.ends_with("_banner") => "minecraft:banner",
-        _ if n.ends_with("_skull") || n.ends_with("_head") => "minecraft:skull",
+        _ if n.ends_with("_skull") || (n.ends_with("_head") && n != "piston_head") => "minecraft:skull",
         "campfire" | "soul_campfire" => "minecraft:campfire",
         "beehive" | "bee_nest" => "minecraft:beehive",
         "spawner" => "minecraft:mob_spawner",
@@ -2258,6 +2260,9 @@ impl Server {
     /// over the live state merged into the data (`live_block_data`), so cooking is not sent
     /// back to the last save.
     pub(crate) fn reload_live_be(&mut self, p: P) {
+        if self.view().kind(self.get(p)) == Kind::Lectern {
+            self.lectern_reloaded(p);
+        }
         match self.cont_kind(self.get(p)) {
             Cont::Furnace => {
                 self.life.furnaces.remove(&p);
@@ -2450,6 +2455,7 @@ impl Server {
                     Kind::PotentSulfur => self.potent_sulfur_ticker_sync(p, s), // G6-F09a
                     Kind::Bell => self.bell_ticker_register(p),     // G3-F13
                     Kind::Crafter => self.crafter_ticker_sync(p),
+                    Kind::Lectern => self.lectern_reloaded(p),
                     Kind::Jukebox => {
                         self.jukebox_loaded_from_save(p);
                         self.jukebox_ticker_sync(p, s);

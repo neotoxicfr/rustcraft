@@ -462,51 +462,45 @@ impl Server {
         !(waxed && commands)
     }
 
-    /// Use of a sign (applicator item first, then empty hand); true if consumed.
+    /// Applicator held in slot `slot` (dye, ink, glowing ink, honeycomb) used on a sign neither
+    /// waxed nor being edited by another; true if the sign took it (otherwise the empty hand tries).
+    pub(crate) fn sign_use_item(&mut self, p: [i32; 3], slot: usize) -> bool {
+        let Some(st) = self.slots[slot].clone().filter(|_| self.game_mode != 2 && self.game_mode != 3) else {
+            return false;
+        };
+        let (Some(kind), Some(be)) = (self.sign_applicator(&st), self.sign_be(p).cloned()) else { return false };
+        if be.get("is_waxed").and_then(Nbt::as_i64).unwrap_or(0) != 0 || self.other_editing(p) {
+            return false;
+        }
+        let front = self.sign_facing_front(p);
+        let can = kind == Applicator::Wax || has_message(be.get(face_key(front)));
+        if !can || !self.apply_to_sign(p, front, &kind, &be) {
+            return false;
+        }
+        let be = self.sign_be(p).cloned().unwrap_or(be);
+        self.sign_click_actions(p, front, &be);
+        self.award_stat("minecraft:used", &st.id, 1);
+        let state = self.get(p);
+        self.game_event_block("minecraft:block_change", p, Some(crate::mobs::mob::Ent::Player), Some(state));
+        if self.game_mode != 1
+            && let Some(s) = &mut self.slots[slot]
+        {
+            s.count -= 1;
+            if s.count <= 0 {
+                self.slots[slot] = None;
+            }
+            self.send_slot(slot);
+        }
+        true
+    }
+
+    /// Use of a sign by the empty hand (its item did nothing); true if consumed.
     pub(crate) fn sign_use(&mut self, p: [i32; 3]) -> bool {
         let Some(be) = self.sign_be(p).cloned() else { return false };
         let may_build = self.game_mode != 2 && self.game_mode != 3;
-        let waxed = be.get("is_waxed").and_then(Nbt::as_i64).unwrap_or(0) != 0;
         let front = self.sign_facing_front(p);
         let key = face_key(front);
-        let slot = 36 + self.held as usize;
-        // Applicators: dye, ink (glowing), honeycomb.
-        if let Some(st) = self.slots[slot].clone()
-            && may_build
-            && let Some(kind) = self.sign_applicator(&st)
-        {
-            if waxed || self.other_editing(p) {
-                // Empty-hand attempt next.
-            } else {
-                let text = be.get(key);
-                let can = kind == Applicator::Wax || has_message(text);
-                if can && self.apply_to_sign(p, front, &kind, &be) {
-                    let be = self.sign_be(p).cloned().unwrap_or(be);
-                    self.sign_click_actions(p, front, &be);
-                    self.award_stat("minecraft:used", &st.id, 1);
-                    let st_state = self.get(p);
-                    self.game_event_block(
-                        "minecraft:block_change",
-                        p,
-                        Some(crate::mobs::mob::Ent::Player),
-                        Some(st_state),
-                    );
-                    if self.game_mode != 1
-                        && let Some(s) = &mut self.slots[slot]
-                    {
-                        s.count -= 1;
-                        if s.count <= 0 {
-                            self.slots[slot] = None;
-                        }
-                        self.send_slot(slot);
-                    }
-                    return true;
-                }
-            }
-        }
-        // Empty hand.
         self.mobs.interaction_swing = InteractSwing::ServerOnly;
-        let be = self.sign_be(p).cloned().unwrap_or(be);
         // Click events of the targeted face first (waxed or not).
         let executed = self.sign_click_actions(p, front, &be);
         let waxed = be.get("is_waxed").and_then(Nbt::as_i64).unwrap_or(0) != 0;

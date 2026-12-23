@@ -7,7 +7,6 @@ use rc_data::flags;
 use rc_physics::ray::{FACES, Fluids, RayHit, RayWorld, item_clip};
 
 use super::UseRes;
-use crate::item_use::ItemView;
 
 /// Family of an item with its own ray.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -287,9 +286,7 @@ impl crate::App {
         let clicked = self.act_state(pos);
         if self.env.game_mode == 2 {
             // Adventure: only on a block allowed by the item.
-            let ok = self.hand_stack(hand).cloned().is_some_and(|s| {
-                ItemView::new(&s, &self.data, &self.act.ids).can_place_on(&self.data, &self.act.tags, clicked)
-            });
+            let ok = self.hand_stack(hand).is_some_and(|s| self.adventure_can_place_on(s, pos, clicked));
             if !ok {
                 return UseRes::Fail;
             }

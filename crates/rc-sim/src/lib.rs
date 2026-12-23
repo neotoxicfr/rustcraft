@@ -128,6 +128,8 @@ mod tests_g5f02e; // G5-F02e: contacts with crossed blocks, enchanted boots
 #[cfg(test)]
 mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a mount, blocks the box touches
 #[cfg(test)]
+mod tests_ecarts_m02; // clicks on a block: block then item, triggers, limits, spectators, lecterns
+#[cfg(test)]
 mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
 mod thorns; // G5-F02d: player thorns
 mod tests_g5f02d;
@@ -163,6 +165,8 @@ pub(crate) mod brush;
 pub mod minecart;
 pub mod boat; // boats and rafts, a kind of the minecarts' vehicle structure
 
+pub use blocks::adventure::value_rank;
+pub use blocks::entities::block_entity_id;
 pub use blocks::fluid::shape_face_full;
 pub use blocks::piston_plan::{MovingBlock, PistonReplay, PistonWorld, ReplayOp, ReplayWorld};
 pub use blocks::redstone::{button_sound, openable_sound_name};
