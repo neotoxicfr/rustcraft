@@ -573,7 +573,8 @@ impl Server {
     /// the next one.
     pub(crate) fn player_world_rest(&mut self) {
         let v = &mut self.life.vit;
-        if v.cooldown > 0 {
+        // The dead player removed from the world no longer ticks there.
+        if v.cooldown > 0 && !v.removed_after_death() {
             v.cooldown -= 1;
         }
         self.broadcast_menus();

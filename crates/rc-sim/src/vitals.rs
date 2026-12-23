@@ -1132,10 +1132,8 @@ impl Server {
                 }
                 self.drop_from_player_with(s, true);
             }
+            // The level itself stays on the death screen: only the new player starts without it.
             let xp = (self.life.vit.xp_level * 7).min(100);
-            self.life.vit.xp_level = 0;
-            self.life.vit.xp_progress = 0.0;
-            self.life.vit.xp_total = 0;
             // Taken by a catalyst now or earlier (a decoration the player broke): no orb.
             if xp > 0 && !self.life.vit.experience_taken {
                 self.spawn_orbs(self.pos, xp);
@@ -1143,7 +1141,10 @@ impl Server {
         }
         self.wither_rose_player(); // F16: killed by a wither
         let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: 3 }));
-        self.life.vit.fire = 0;
+        // Put out, without the grace of a fire freshly lit, and thawed.
+        self.life.vit.fire = self.life.vit.fire.min(0);
+        self.life.vit.on_fire_sent = false;
+        self.life.vit.ticks_frozen = 0;
         self.life.vit.last_death = Some((
             self.dim.name.clone(),
             [self.pos[0].floor() as i32, self.pos[1].floor() as i32, self.pos[2].floor() as i32],
@@ -1807,6 +1808,11 @@ impl Server {
         v.food_timer = 0;
         if !keep {
             v.score = 0;
+            v.xp_level = 0;
+            v.xp_progress = 0.0;
+            v.xp_total = 0;
+            self.slots.fill(None);
+            self.held = 0;
         }
         // S7: the respawned player no longer has effects or absorption.
         self.reset_effects_for_respawn();
@@ -1841,8 +1847,8 @@ impl Server {
         self.center = None;
         self.teleport_to(pos);
         self.last_good = pos;
+        // Its selected slot is not sent: the client of a new player starts from the first one.
         let _ = self.send(Event::Abilities(self.abilities()));
-        let _ = self.send(Event::HeldSlot(self.held));
         // Level info like the game (border, clocks, spawn point, rain) AND the chunk
         // wait (event 13): without it the client's "Loading terrain" screen
         // stays displayed until its maximum delay (30 s).
@@ -1885,6 +1891,8 @@ impl Server {
         v.sprinting = false;
         v.impulse_reset();
         v.cooldown = 0;
+        v.last_hurt = 0.0;
+        v.age = 0;
         v.last_damage = None;
         v.experience_taken = false;
         v.sleep_timer = 0;

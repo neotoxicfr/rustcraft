@@ -61,6 +61,74 @@ fn the_effects_of_the_dead_run_down() {
     assert_eq!(left(&p), before - 5);
 }
 
+/// Dead, the player no longer burns, but a counter under zero (before the first burn) stays; its frost is gone and its level of experience is on the death screen until it respawns, lost then
+/// unless the inventory is kept. Before: the level fell to 0 at once.
+#[test]
+fn what_death_takes_at_once_and_what_the_respawn_takes() {
+    let (mut p, _dir) = new_world("cp09-death");
+    for (keep, fire) in [("false", 100), ("true", -20)] {
+        // Not `run`: the command returns the value, 0 when it is "false".
+        let src = p.s.server_source();
+        let _ = p.s.perform(src, &format!("gamerule keep_inventory {keep}"));
+        let v = &mut p.s.life.vit;
+        (v.xp_level, v.xp_progress, v.xp_total, v.fire, v.ticks_frozen) = (7, 0.5, 80, fire, 30);
+        p.s.held = 3;
+        let _ = run(&mut p, "kill @p");
+        let v = &p.s.life.vit;
+        assert!(v.dead, "setup: dead");
+        assert_eq!((v.xp_level, v.fire, v.ticks_frozen), (7, fire.min(0), 0), "dead, keep {keep}");
+        p.s.perform_respawn();
+        let kept = keep == "true";
+        assert_eq!((p.s.life.vit.xp_level, p.s.held), if kept { (7, 3) } else { (0, 0) }, "back, keep {keep}");
+        p.s.teleport = None;
+        p.s.loaded = true;
+    }
+}
+
+/// The invulnerability left by a hit stops counting once the dead player has left the world, and
+/// the respawned one is another: no last damage, a new age.
+#[test]
+fn the_respawned_player_is_a_new_one() {
+    let (mut p, _dir) = new_world("cp09-new-player");
+    let _ = run(&mut p, "damage @p 100 minecraft:magic");
+    assert!(p.s.life.vit.dead && p.s.life.vit.cooldown == 20, "setup: just dead");
+    p.s.life.vit.cooldown = 40;
+    for _ in 0..30 {
+        p.s.player_world_rest();
+        p.s.vitals_tick();
+    }
+    assert_eq!(p.s.life.vit.cooldown, 20, "stopped with the removal, 20 ticks after the death");
+    p.s.life.vit.last_hurt = 100.0;
+    p.s.perform_respawn();
+    let v = &p.s.life.vit;
+    assert_eq!((v.last_hurt, v.age, v.cooldown), (0.0, 0, 0));
+}
+
+/// Its client keeps the first slot of a respawned player: nothing tells it another, not even with
+/// the inventory kept.
+#[test]
+fn a_respawn_does_not_send_the_selected_slot() {
+    let (mut p, _dir) = new_world("cp09-slot");
+    p.s.held = 4;
+    let _ = run(&mut p, "kill @p");
+    p.s.perform_respawn();
+    assert!(!p.take_events().iter().any(|e| matches!(e, Event::HeldSlot(_))));
+}
+
+/// A dead player gone from the world is not moved by a teleport command, which still names it.
+#[test]
+fn tp_leaves_the_dead_where_they_fell() {
+    let (mut p, _dir) = new_world("cp09-tp-dead");
+    let _ = run(&mut p, "kill @p");
+    let _ = run(&mut p, "tp @p 3.5 -60 0.5");
+    assert_eq!(p.s.pos, [3.5, G, 0.5], "dead but still in the world: moved");
+    for _ in 0..20 {
+        p.s.vitals_tick();
+    }
+    let _ = run(&mut p, "tp @p 8.5 -60 0.5");
+    assert_eq!(p.s.pos, [3.5, G, 0.5]);
+}
+
 /// Once its client has accepted a teleport, the player is in the air until its own tick finds the
 /// ground under it: a fall is over, a jump asked in between is none.
 #[test]
