@@ -150,7 +150,7 @@ impl TickRate {
         self.sprint_spent = Duration::ZERO;
         self.sprint_left = 0;
         self.frozen = self.sprint_was_frozen;
-        SprintReport { ticks_per_second, ms_per_tick: format!("{per:.2}") }
+        SprintReport { ticks_per_second, ms_per_tick: crate::commands::text::f2(per) }
     }
 
     /// Is this tick sprinted? Consumes a tick of the sprint; when exhausted, the sprint ends and its
@@ -290,6 +290,17 @@ mod tests {
         assert!(!r.sprint_this_tick(&mut rep));
         assert!(rep.is_some());
         assert!(r.frozen() && !r.sprinting());
+    }
+
+    /// The report rounds half up on the number as written. Before: on its binary value, half to
+    /// even (0.12).
+    #[test]
+    fn the_sprint_report_is_rounded_like_the_game() {
+        let mut r = TickRate::default();
+        r.request_sprint(8);
+        r.sprint_left = 0;
+        r.sprint_spent = Duration::from_millis(1);
+        assert_eq!(r.finish_sprint().ms_per_tick, "0.13");
     }
 
     /// A 1.5 s hiccup is caught up entirely (no tick skipped).

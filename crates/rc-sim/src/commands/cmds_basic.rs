@@ -1176,7 +1176,7 @@ impl Server {
             let touched = self.teleport_to_location(s, e, to);
             t.track(touched, 1);
         }
-        let f = |v: f64| format!("{v:.6}");
+        let f = |v: f64| text::fixed(v, 6);
         self.track_feedback(
             s,
             &t,

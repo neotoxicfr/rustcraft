@@ -122,6 +122,8 @@ fn numbers_shown_with_fixed_decimals_are_rounded_like_the_game() {
     assert!(sent.contains("\"0.13\""), "{sent}");
     let sent = accepted(&mut p, "tick rate 20.25");
     assert!(sent.contains("\"20.3\""), "{sent}");
+    let sent = accepted(&mut p, "tp @s 0.0000005 64.0 0.5");
+    assert!(sent.contains("\"0.000001\""), "{sent}");
 }
 
 // ---- Text data --------------------------------------------------------------------------------
