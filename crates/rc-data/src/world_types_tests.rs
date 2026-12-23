@@ -40,6 +40,34 @@ fn the_keys_of_a_track_are_checked() {
     assert!(!read(None, &[100, 100, 100]), "three keys, all on one tick");
 }
 
+/// Bounds of the numbers of a keyframe: those of the attribute for a value given as is, none for
+/// what is added to it, and 0 to 1 for the opacity and the two settings of the blend to gray.
+#[test]
+fn the_values_of_a_keyframe_stay_in_their_bounds() {
+    let read = |attr: &str, modifier: &str, value: Value| {
+        let track = json!({ "modifier": modifier, "keyframes": [{ "ticks": 0, "value": value }] });
+        timeline_from_json("t:x", &json!({ "clock": CLOCK, "tracks": { attr: track } })).is_ok()
+    };
+    for (attr, good, wrong) in [
+        ("visual/star_brightness", 1.0, 1.01),
+        ("minecraft:visual/sky_light_factor", 0.0, -0.01),
+        ("audio/music_volume", 0.5, 2.0),
+        ("gameplay/sky_light_level", 15.0, 15.5),
+        ("minecraft:gameplay/turtle_egg_hatch_chance", 1.0, 1.5),
+        ("gameplay/creature_world_gen_spawn_probability", 0.99, 1.0),
+        ("visual/fog_end_distance", 5000.0, -1.0),
+    ] {
+        assert!(read(attr, "override", json!(good)), "{attr} {good}");
+        assert!(!read(attr, "override", json!(wrong)), "{attr} {wrong}");
+        assert!(read(attr, "add", json!(wrong)), "{attr} + {wrong}");
+    }
+    assert!(read("visual/fog_start_distance", "override", json!(-8.0)), "no bound");
+    let blend = |alpha: Value| read("visual/cloud_height", "alpha_blend", json!({ "value": 300.0, "alpha": alpha }));
+    assert!(blend(json!(1.0)) && !blend(json!(1.5)) && !blend(json!("half")));
+    let gray = |b: f32, f: f32| read("visual/sky_color", "blend_to_gray", json!({ "brightness": b, "factor": f }));
+    assert!(gray(0.0, 1.0) && !gray(1.5, 0.5) && !gray(0.5, -0.5));
+}
+
 /// Curves, period and time markers.
 #[test]
 fn curves_period_and_markers_are_checked() {
@@ -203,6 +231,7 @@ fn every_name_of_a_clock_or_a_timeline_is_declared() {
         ("t:clock", json!({ "default_clock": 5 }), "t:kind", "default_clock"),
         ("t:clock", json!({ "timelines": "t:lost" }), "t:kind", "t:lost"),
         ("t:clock", json!({ "timelines": "#t:lost" }), "t:kind", "t:lost"),
+        ("t:clock", json!({ "timelines": ["#t:none"] }), "t:kind", "tag in the list"),
     ] {
         let why = entries(clock, more).resolve(&base).expect_err("accepted").to_string();
         assert!(why.contains(who) && why.contains(missing), "{why}");

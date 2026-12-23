@@ -548,6 +548,10 @@ pub fn dimension_type_from_json(
     };
     match &v["timelines"] {
         Value::String(s) => add(s),
+        // A tag stands alone: a list only holds timelines.
+        Value::Array(a) if a.iter().any(|e| e.as_str().is_some_and(|e| e.starts_with('#'))) => {
+            return Err(Error::Format(format!("{name}: tag in the list of timelines")));
+        }
         Value::Array(a) => a.iter().filter_map(Value::as_str).for_each(add),
         _ => {}
     }
@@ -768,7 +772,7 @@ pub fn env_arg(attr: &str, op: crate::EnvOp, v: &Value) -> Option<[f32; 4]> {
     match op {
         crate::EnvOp::BlendToGray => Some([num(&v["brightness"])?, num(&v["factor"])?, 0.0, 0.0]),
         crate::EnvOp::AlphaBlend if !crate::env_is_color(attr) => match v {
-            Value::Object(_) => Some([num(&v["value"])?, v.get("alpha").and_then(num).unwrap_or(1.0), 0.0, 0.0]),
+            Value::Object(_) => Some([num(&v["value"])?, v.get("alpha").map_or(Some(1.0), num)?, 0.0, 0.0]),
             _ => Some([num(v)?, 1.0, 0.0, 0.0]),
         },
         _ if crate::env_is_color(attr) => {
@@ -792,6 +796,33 @@ pub fn env_arg(attr: &str, op: crate::EnvOp, v: &Value) -> Option<[f32; 4]> {
             }
             _ => Some([num(v)?, 0.0, 0.0, 0.0]),
         },
+    }
+}
+
+/// Is the argument `arg` of a keyframe within the bounds the game sets? The range of the attribute
+/// holds for a value given as is, not for the argument of another modifier, whose result is brought
+/// back into it.
+fn in_range(attr: &str, op: crate::EnvOp, arg: [f32; 4]) -> bool {
+    let unit = |v: f32| (0.0..=1.0).contains(&v);
+    match op {
+        crate::EnvOp::BlendToGray => unit(arg[0]) && unit(arg[1]),
+        crate::EnvOp::AlphaBlend => crate::env_is_color(attr) || unit(arg[1]),
+        crate::EnvOp::Override => match attr.strip_prefix("minecraft:").unwrap_or(attr) {
+            "visual/fog_end_distance"
+            | "visual/sky_fog_end_distance"
+            | "visual/cloud_fog_end_distance"
+            | "visual/water_fog_end_distance" => arg[0] >= 0.0,
+            "visual/star_brightness"
+            | "visual/sky_light_factor"
+            | "audio/music_volume"
+            | "gameplay/turtle_egg_hatch_chance"
+            | "gameplay/surface_slime_spawn_chance"
+            | "gameplay/cat_waking_up_gift_chance" => unit(arg[0]),
+            "gameplay/creature_world_gen_spawn_probability" => (0.0..=0.9999999).contains(&arg[0]),
+            "gameplay/sky_light_level" => (0.0..=15.0).contains(&arg[0]),
+            _ => true,
+        },
+        _ => true,
     }
 }
 
@@ -880,9 +911,9 @@ pub fn timeline_from_json(name: &str, v: &Value) -> Result<crate::Timeline> {
         let Some(op) = crate::EnvOp::parse(op).filter(|_| kept.is_some() || allowed.len() > 1) else { continue };
         let values: Vec<[f32; 4]> = keys
             .iter()
-            .map(|k| env_arg(attr, op, &k["value"]))
+            .map(|k| env_arg(attr, op, &k["value"]).filter(|arg| in_range(attr, op, *arg)))
             .collect::<Option<_>>()
-            .ok_or_else(|| bad(&format!("unreadable keyframe value of {key}")))?;
+            .ok_or_else(|| bad(&format!("unreadable or out of range keyframe value of {key}")))?;
         if kept.is_none() {
             continue;
         }
