@@ -607,6 +607,7 @@ impl Server {
             &dim.dir,
             &opts.name,
             level.allow_commands,
+            packs.features.iter().any(|f| f == crate::packs::MINECART_IMPROVEMENTS_FLAG),
         )); // S5
         cmd.builtin_packs = builtin_packs;
         cmd.pack_rules = opts.packs;

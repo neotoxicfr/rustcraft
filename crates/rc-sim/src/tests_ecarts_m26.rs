@@ -307,8 +307,8 @@ fn improved_cart_picks_a_mob_up_at_any_speed() {
     }
 }
 
-/// A cart that follows several rails within its tick stops on each: a detector rail passed on the way
-/// lights up.
+/// A cart that follows several rails within its tick stops on each and plays the blocks there: a detector
+/// rail passed on the way lights up. (The blocks crossed between two stops: the cobweb test below.)
 #[test]
 fn improved_cart_lights_every_detector_it_crosses() {
     let (mut p, dir) = world("detector", true);
@@ -460,6 +460,38 @@ fn the_speed_rule_is_eight_until_set() {
     assert_eq!(run("gamerule max_minecart_speed"), (true, 8));
     assert!(!run("gamerule max_minecart_speed 8").0, "already 8");
     assert_eq!(run("gamerule max_minecart_speed 9"), (true, 9));
+    finish(p, dir);
+}
+
+/// Without the experiment `/gamerule` does not know the rule: refused, and out of the tree the client
+/// and the guests receive; nothing else leaves the tree.
+#[test]
+fn the_speed_rule_is_no_command_without_the_flag() {
+    let rules = |p: &Probe| -> Vec<String> {
+        let level = p.s.cmd.level(4).expect("command tree");
+        let sent = level.packet().expect("packet");
+        let body = crate::lan::commands_body(&p.s, 4).expect("packet of the guests");
+        let guests = rc_proto_v777::commands::read_commands(&mut rc_proto::Reader::new(&body)).expect("packet");
+        assert_eq!(sent, guests);
+        let root = &sent.nodes[sent.root as usize];
+        let named = |i: &&u32| sent.nodes[**i as usize].name == "gamerule";
+        let node = *root.children.iter().find(named).expect("gamerule");
+        sent.nodes[node as usize].children.iter().map(|&i| sent.nodes[i as usize].name.clone()).collect()
+    };
+    let (p, dir) = world("rule-tree", true);
+    let with = rules(&p);
+    finish(p, dir);
+    let (mut p, dir) = world("rule-tree-old", false);
+    let without = rules(&p);
+    let gone: Vec<&str> = with.iter().filter(|r| !without.contains(r)).map(String::as_str).collect();
+    assert_eq!((gone.len(), with.len() - without.len()), (2, 2), "{gone:?}");
+    assert!(gone.iter().all(|r| r.trim_start_matches("minecraft:") == "max_minecart_speed"), "{gone:?}");
+    for text in ["gamerule max_minecart_speed", "gamerule minecraft:max_minecart_speed 20"] {
+        let src = p.s.server_source();
+        assert!(!p.s.perform(src, text).0, "{text}");
+    }
+    cmd(&mut p, "gamerule max_entity_cramming 20");
+    assert_eq!(p.s.rule_int(SPEED, 8), 8);
     finish(p, dir);
 }
 
