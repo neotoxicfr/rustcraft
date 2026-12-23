@@ -9,7 +9,7 @@ use super::tests_g2f03::{Kit, kit};
 use super::tests_g2f05::spawn;
 use super::*;
 use crate::pack_shaders::draws::Layer;
-use crate::pack_shaders::entities::{AS_THEY_COME, Material, View};
+use crate::pack_shaders::entities::{LIKE_OURS, Material, View};
 use crate::pack_shaders::pipelines::{Family, PackShaders};
 use crate::pack_shaders::tests::{installed, over, witness_pack, write};
 use crate::pack_shaders::uniforms::FrameValues;
@@ -19,13 +19,13 @@ use rc_proto_v777::entity::Meta;
 use rc_proto_v777::item::ItemStack;
 
 /// The one that the kit makes our pipelines for.
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 
 /// Overlay of what is neither hurt nor about to blow.
 const UNHURT: u32 = 10 << 16;
 
 /// Shaders of `pack`, that the game accepts, and the resources of the game with it.
-fn accepted(pack: &std::path::Path) -> Option<(Arc<PackShaderSources>, rc_assets::Assets)> {
+pub(super) fn accepted(pack: &std::path::Path) -> Option<(Arc<PackShaderSources>, rc_assets::Assets)> {
     let install = installed()?;
     let assets = over(&install, pack);
     let judge = |replaced: &_| verdict_of_the_game(&install, replaced);
@@ -34,14 +34,20 @@ fn accepted(pack: &std::path::Path) -> Option<(Arc<PackShaderSources>, rc_assets
 }
 
 /// These shaders on the card of `k`, for images of this format.
-fn on_card(
+fn on_card(k: &Kit, loaded: &(Arc<PackShaderSources>, rc_assets::Assets), format: wgpu::TextureFormat) -> PackShaders {
+    families_on_card(k, loaded, format, &[Family::Entities])
+}
+
+/// The same for other families than the entities.
+pub(super) fn families_on_card(
     k: &Kit,
     (shaders, assets): &(Arc<PackShaderSources>, rc_assets::Assets),
     format: wgpu::TextureFormat,
+    drawn: &[Family],
 ) -> PackShaders {
     let (device, queue) = &k.gpu;
-    let (packs, left_out) = PackShaders::new(device, shaders, format, &[Family::Entities]);
-    let mut packs = packs.expect("entities");
+    let (packs, left_out) = PackShaders::new(device, shaders, format, drawn);
+    let mut packs = packs.expect("families");
     let settings = atlas::settings(&crate::options::Options::default(), 8192);
     let without_atlas = packs.load_atlases((device, queue), &shaders.replaced, assets, settings);
     assert_eq!((left_out, without_atlas), (BTreeSet::new(), BTreeSet::new()));
@@ -49,7 +55,7 @@ fn on_card(
 }
 
 /// What the kit sees the world through: its eye turned towards its entity.
-fn view() -> View<'static> {
+pub(super) fn view() -> View<'static> {
     let projection = Mat4::from_cols_array_2d(&[
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -57,26 +63,36 @@ fn view() -> View<'static> {
         [0.0, 0.0, 0.05, 0.0],
     ]);
     let lights = world_lights(false).map(|[x, y, z, _]| [x, y, z]);
-    View { projection, rotation: Mat4::IDENTITY, eye: Vec3::new(0.5, 65.0, 5.5), fog: None, lights, flat: false }
+    View {
+        projection,
+        rotation: Mat4::IDENTITY,
+        eye: Vec3::new(0.5, 65.0, 5.5),
+        fog: None,
+        lights,
+        flat: false,
+        scissor: None,
+    }
 }
 
 /// What is drawn of a frame.
 #[derive(Clone, Copy, PartialEq)]
-enum Part {
+pub(super) enum Part {
     World,
+    Hand,
     Screen,
     Silhouettes,
 }
 
 /// Image (four bytes a pixel) of the last prepared frame, by the shaders of the packs around ours. Gives what was drawn
 /// by the packs too.
-fn by_the_packs(
+pub(super) fn by_the_packs(
     k: &mut Kit,
     packs: &mut PackShaders,
     format: wgpu::TextureFormat,
     part: Part,
 ) -> (Vec<u8>, BTreeSet<Material>) {
-    k.r.hand_over(true);
+    let [entities, items] = [Family::Entities, Family::Items].map(|family| packs.families.contains_key(&family));
+    k.r.hand_over(entities, items);
     let (device, queue) = k.gpu.clone();
     let mut materials = BTreeSet::new();
     let image = pass_drawn_by(k, &[255; 64 * 64 * 4], format, |k, lightmap| {
@@ -84,11 +100,13 @@ fn by_the_packs(
         packs.begin(&FrameValues { size: (64, 64), glint_strength: k.r.glint.1, ..Default::default() }, false);
         let lights = crate::special::entity_in_ui_lights().map(|[x, y, z, _]| [x, y, z]);
         let screen = (part == Part::Screen).then_some(View { lights, flat: true, ..view() });
-        k.r.record_for_packs((&device, &queue), packs, lightmap, [Some(view()), None, None, screen]);
+        let hand = (part == Part::Hand).then(view);
+        k.r.record_for_packs((&device, &queue), packs, lightmap, [Some(view()), hand, None, screen]);
         packs.draws.upload(&queue, &mut crate::render::upload::Uploader::new(&device, false));
         let (r, packs) = (&k.r, &*packs);
         move |camera: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
             Part::World => r.draw_with_packs(packs, 0, camera, pass),
+            Part::Hand => r.draw_with_packs(packs, 1, camera, pass),
             Part::Screen => r.draw_with_packs(packs, 3, camera, pass),
             Part::Silhouettes => {
                 assert!(r.has_glow() && r.glow_batches.is_empty(), "nothing is left to ours");
@@ -99,12 +117,13 @@ fn by_the_packs(
     (image, materials)
 }
 
-fn by_us(k: &mut Kit, format: wgpu::TextureFormat, part: Part) -> Vec<u8> {
-    k.r.hand_over(false);
+pub(super) fn by_us(k: &mut Kit, format: wgpu::TextureFormat, part: Part) -> Vec<u8> {
+    k.r.hand_over(false, false);
     pass_drawn_by(k, &[255; 64 * 64 * 4], format, |k, _| {
         let r = &k.r;
         move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
             Part::World => r.draw(pass),
+            Part::Hand => r.draw_hand(pass),
             Part::Screen => r.draw_gui(pass),
             Part::Silhouettes => r.draw_glow(pass),
         }
@@ -112,7 +131,7 @@ fn by_us(k: &mut Kit, format: wgpu::TextureFormat, part: Part) -> Vec<u8> {
 }
 
 /// Pixels that are not of the background, those that differ by more than two levels between the images.
-fn compared(a: &[u8], b: &[u8]) -> (usize, usize) {
+pub(super) fn compared(a: &[u8], b: &[u8]) -> (usize, usize) {
     let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
     let drawn = a.iter().filter(|p| p[..3] != [255; 3]).count();
     let far = |(a, b): &(&[u8; 4], &[u8; 4])| (0..3).any(|i| a[i].abs_diff(b[i]) > 2);
@@ -125,7 +144,7 @@ fn text(out: &mut Vec<u8>, text: &str) {
 }
 
 /// `count` of an item with these components.
-fn stack(k: &Kit, item: &str, added: &[(&str, &[u8])]) -> Option<ItemStack> {
+pub(super) fn stack(k: &Kit, item: &str, added: &[(&str, &[u8])]) -> Option<ItemStack> {
     let added = added.iter().map(|(name, bytes)| (k.r.ids.of(name).expect("component"), Box::from(*bytes))).collect();
     Some(ItemStack { item: k.item(item), count: 1, added, removed: vec![] })
 }
@@ -141,7 +160,7 @@ fn trim(decal: bool) -> Vec<u8> {
 }
 
 /// A block display that shows `state`, after its first tick.
-fn display(k: &Kit, id: i32, state: u32) -> Entity {
+pub(super) fn display(k: &Kit, id: i32, state: u32) -> Entity {
     let mut all = crate::entities::Entities::default();
     all.map.insert(id, spawn(k, "block_display", id, |_| {}));
     let values = vec![(23, Meta::BlockState(Some(state as i32)))];
@@ -151,7 +170,7 @@ fn display(k: &Kit, id: i32, state: u32) -> Entity {
 }
 
 /// The kit with the models of the shields and the like. The glint stays where it is from one image to the next.
-fn ready(k: &mut Kit, assets: &rc_assets::Assets) {
+pub(super) fn ready(k: &mut Kit, assets: &rc_assets::Assets) {
     k.r.special = crate::item_special::SpecialAssets::load(assets, &k.r.source);
     k.r.glint.0 = 0.0;
 }
@@ -240,7 +259,7 @@ fn scenes(k: &mut Kit) -> Vec<(&'static str, Entity)> {
         e.meta.insert(16, Meta::Byte(0x7f));
         e.uuid = 1001;
     });
-    // Not with the programs of the entities: these stay ours.
+    // Not with the programs of the entities: these stay ours here.
     add("apple", "item", &mut |e| e.meta.insert(8, Meta::Item(stack(k, "minecraft:apple", &[]))));
     add("glass", "zombie", &mut |e| e.equipment[0] = stack(k, "minecraft:red_stained_glass", &[]));
     add("wolf", "wolf", &mut |e| {
@@ -269,9 +288,9 @@ fn the_shaders_of_the_game_draw_the_same_entities_as_ours() {
         k.draw(&entity);
         let ours = by_us(&mut k, FORMAT, Part::World);
         let (sorted, materials) = by_the_packs(&mut k, &mut packs, FORMAT, Part::World);
-        AS_THEY_COME.set(true);
+        LIKE_OURS.set(true);
         let (theirs, _) = by_the_packs(&mut k, &mut packs, FORMAT, Part::World);
-        AS_THEY_COME.set(false);
+        LIKE_OURS.set(false);
         let ((drawn, far), (covered, _)) = (compared(&ours, &theirs), compared(&sorted, &ours));
         eprintln!("{what}: {drawn} pixels, {far} differ, {materials:?}");
         // What adds its light to white may whiten a pixel.
@@ -407,6 +426,8 @@ fn silhouettes_follow_the_animated_images() {
     let animation = rc_assets::texture::Animation { frames: vec![(0, 3), (1, 3)], interpolate: false };
     let playback = crate::sprite_anim::SpriteAnim::new(vec![frame(16), frame(8)], &animation).expect("two steps");
     k.r.anims.push((sprite.expect("image of the apple"), playback, false));
+    // Not in the atlas of the items, where the game would play it: copied from our sheet.
+    k.r.item_sprites.clear();
     glowing.push(("apple", apple));
 
     for (what, mut entity) in glowing {
@@ -416,7 +437,10 @@ fn silhouettes_follow_the_animated_images() {
         // Drawn by the packs alone from one image to the next: ours in between would make them forget their copies.
         let mut shapes = vec![by_the_packs(&mut k, &mut packs, format, Part::Silhouettes).0];
         for _ in 0..3 {
-            (0..3).for_each(|_| k.r.tick_textures());
+            for _ in 0..3 {
+                k.r.tick_textures();
+                packs.tick(&k.gpu.0, &k.gpu.1);
+            }
             k.draw(&entity);
             shapes.push(by_the_packs(&mut k, &mut packs, format, Part::Silhouettes).0);
         }
@@ -448,7 +472,7 @@ fn a_face_goes_where_the_game_puts_it() {
     let zombie = spawn(&k, "zombie", 7, |e| e.hurt_time = 5);
     k.draw(&zombie);
     let (device, queue) = k.gpu.clone();
-    k.r.hand_over(true);
+    k.r.hand_over(true, false);
     k.r.upload(&device, &queue, &mut crate::render::upload::Uploader::new(&device, false));
     let vertices = k.r.vertices_for_packs((&device, &queue), &view());
     let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
@@ -486,8 +510,16 @@ fn shaders_read_the_images_of_the_game() {
     let format = wgpu::TextureFormat::Bgra8Unorm;
     let mut packs = on_card(&k, &loaded, format);
     let atlases = packs.atlases.as_ref().expect("atlases");
-    let expected =
-        ["banner_patterns", "blocks", "chests", "decorated_pot", "paintings", "shield_patterns", "shulker_boxes"];
+    let expected = [
+        "banner_patterns",
+        "blocks",
+        "chests",
+        "decorated_pot",
+        "items",
+        "paintings",
+        "shield_patterns",
+        "shulker_boxes",
+    ];
     assert_eq!(atlases.names(), expected.map(|name| format!("minecraft:{name}")));
     let size = |name: &str| {
         let size = atlases.get(name).expect("atlas").1.texture().size();
@@ -624,11 +656,11 @@ fn nothing_changes_without_such_a_pack() {
 
     let (device, queue) = k.gpu.clone();
     let mut up = crate::render::upload::Uploader::new(&device, false);
-    k.r.hand_over(true);
+    k.r.hand_over(true, false);
     k.draw(&zombie);
     k.r.upload(&device, &queue, &mut up);
     assert!(k.r.batches.is_empty(), "ours too: {:?}", k.r.batches);
-    k.r.hand_over(false);
+    k.r.hand_over(false, false);
     k.draw(&zombie);
     assert_eq!(by_us(&mut k, FORMAT, Part::World), before);
     assert!(k.r.for_packs.is_none() && k.r.batches == batches);
@@ -774,5 +806,5 @@ fn a_reload_without_the_pack_keeps_nothing_of_it() {
     assert_eq!(by_us(&mut k, FORMAT, Part::World), before[1]);
     let after = allocated().expect("report");
     eprintln!("{names} atlases: {bare} bytes, {with} with the pack, {after} without");
-    assert!(names == 7 && with > bare + (1 << 20) && after <= bare, "{bare} bytes, {with}, then {after}");
+    assert!(names == 8 && with > bare + (1 << 20) && after <= bare, "{bare} bytes, {with}, then {after}");
 }

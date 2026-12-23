@@ -405,7 +405,7 @@ of the twelve atlases, under every setting, are those of our tests, along with 3
 Our shaders read data of their own, packed; those of a pack expect the vertices, the blocks and the images of the game. A
 pack that replaces a program sends its **family** to a second way of drawing (`pack_shaders/pipelines.rs`, `draws.rs`):
 all the pipelines of the family, touched by the pack or not, so that they keep one order. Without such a pack
-nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the entities.
+nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the entities, the items.
 
 - **Failure**: a pipeline that cannot be translated, that the card refuses, or that reads under a name another kind of image
   than the one the game gives (the game draws something undefined) takes its two programs from the game, and so do all the
@@ -440,8 +440,7 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the 
   seen larger.
 - **Entities** (`entities.rs`, `entity_render/handover.rs`): bodies, armours, special models (heads, banners, shields,
   tridents, chests in the hand), frames and paintings, shadows, beams, eyes, swirls, the inside of the boats, silhouettes of
-  what glows; in the world, the hand and the screens. The rest of what the entities show is drawn our way among them:
-  items, blocks, maps, lightning, and the icons of the item sheet.
+  what glows; in the world, the hand, the screens and the icons. The maps and the lightning are drawn our way among them.
   - The programs read `Sampler0` (the image of the piece, at its own size: 64 by 64 for a zombie), `Sampler1` (16 by 16: red with
     an alpha of 178 for the 8 first rows, then white, less and less covering along the row), `Sampler2` (light levels), and
     `GlintSampler` or `DissolveMaskSampler` when they have one. Chests, shulker boxes, banners, shields, pots, paintings, bells,
@@ -453,6 +452,22 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the 
   - What lies on something else is nearer to the eye by 1/4096 of its distance (armours, heads, the shulker, shadows; not
     the box of the shulker), what hangs on a wall as much further, by the matrix `ModelViewMat`. In a screen the game moves
     them by 1/512 in depth instead; ours stay where they are, which is not seen.
+- **Items and blocks out of the terrain** (same files): what is held, worn, dropped, framed or displayed, the blocks that an
+  entity or a machine shows, those that fall or that a piston moves, the icons. The entities may be drawn by the pack without
+  them, and the other way round.
+  - Two pipelines of the game bear the name of another one, which hides them: the plain cutout items, and both glints that follow the image
+    (`item_cutout_glint`, `item_translucent_glint`; those of the compasses and the clock have a second place in their vertices). The
+    game makes them when an item asks for them, and never judges a pack on them. Here they are deduced from the others
+    (`pipelines::complete`): a failure there leaves the programs of the pack out like any other.
+  - An image is looked for in the atlas of the items, then in that of the blocks, whose missing texture stands in for the rest.
+  - A block shown by an entity (minecart, enderman, display, TNT) is an item for the programs. Only the falling and pushed ones have the
+    programs `block`: atlas of the blocks with its smaller levels, light at each corner, whole translucent as soon as one face
+    is, otherwise each face with or without holes by its image.
+  - Icons: each one is redrawn in the sheet of the items by itself, in the format of the frame, cut at the edges of its cell. Projection
+    without perspective over the whole sheet, 2,000 deep; lights of the flat items or of the blocks; full light, read
+    in a white image and not in that of the world, like the models of the screens; no fog. `gl_FragCoord` counts from the
+    bottom of the sheet, `ScreenSize` stays that of the frame. An icon that neither shines nor has an animated image
+    stays as it was drawn the first time, even if the program follows `GameTime`.
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
 

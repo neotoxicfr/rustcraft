@@ -113,8 +113,8 @@ fn a_missing_compiler_or_an_optional_shader_keeps_the_packs() {
     assert_eq!(shaders.unjudged, Some(Unjudged::NoCompiler));
     assert_eq!(
         shaders.to_string(),
-        "shaders of packs: 1 programs and 0 screen effects replaced by bad, only the effects, the full-screen copies and the \
-         entities are drawn yet (not judged)"
+        "shaders of packs: 1 programs and 0 screen effects replaced by bad, only the effects, the full-screen copies, the \
+         entities and the items are drawn yet (not judged)"
     );
 
     let optional = |_: &Replaced| {

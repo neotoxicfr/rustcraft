@@ -421,7 +421,7 @@ fn every_pipeline_of_the_game_is_made() {
         };
         let missing: Vec<&str> = table.pipelines.iter().filter(missing).map(short).collect();
         if device.features().contains(wgpu::Features::POLYGON_MODE_LINE | wgpu::Features::FLOAT32_BLENDABLE) {
-            assert_eq!((made, missing), (184, vec![]), "{backend:?}");
+            assert_eq!((made, missing), (187, vec![]), "{backend:?}");
         }
     }
 }

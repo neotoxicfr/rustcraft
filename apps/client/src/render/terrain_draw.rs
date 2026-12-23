@@ -363,7 +363,7 @@ impl Renderer {
         pass: &mut wgpu::RenderPass<'_>,
     ) {
         match (&self.pack_shaders, part) {
-            (Some(packs), _) if packs.family(Family::Entities).is_some() => {
+            (Some(packs), _) if [Family::Entities, Family::Items].iter().any(|f| packs.family(*f).is_some()) => {
                 e.draw_with_packs(packs, part, camera, pass)
             }
             (_, 0) => e.draw(pass),

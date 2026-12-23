@@ -30,6 +30,8 @@ pub(crate) enum Layer {
     Eyes(Phase),
     /// Models in the screens.
     Screen(Phase),
+    /// Icons of the items, on the image that holds them all: see [`Draws::aim`].
+    Icons(Phase),
     /// Shapes that the outlines of the glowing entities go around, on an image of their own.
     Silhouettes,
 }
@@ -83,8 +85,8 @@ pub(crate) struct Draws {
     device: wgpu::Device,
     /// Bytes given to each block that a pipeline reads: the most any of them declares, up to where another can start.
     rooms: BTreeMap<String, usize>,
-    /// Size of the image of the frame.
-    size: (u32, u32),
+    /// Size of the image that the draws are for: the one of the frame, unless [`Draws::aim`] said otherwise.
+    target: (u32, u32),
     uniforms: Stream,
     /// Place of the values in use of each block.
     current: BTreeMap<&'static str, u32>,
@@ -133,6 +135,8 @@ struct Draw {
     group: usize,
     /// Of its blocks, by binding.
     offsets: Vec<u32>,
+    /// Size of its image.
+    target: (u32, u32),
     scissor: Option<[u32; 4]>,
     /// Rank of the stream and place of the vertex 0 in it.
     vertices: Option<(usize, u64)>,
@@ -155,7 +159,7 @@ impl Draws {
         Draws {
             device: device.clone(),
             rooms,
-            size: (0, 0),
+            target: (0, 0),
             uniforms: Stream::new("shaders of packs: uniforms", wgpu::BufferUsages::UNIFORM),
             current: BTreeMap::new(),
             vertices: [
@@ -177,14 +181,20 @@ impl Draws {
 
     /// Forgets the frame before.
     pub fn begin(&mut self, values: &FrameValues) {
-        self.size = values.size;
         self.lists.values_mut().for_each(Vec::clear);
         let streams = self.vertices.iter_mut().chain([&mut self.uniforms, &mut self.sorted]);
         streams.for_each(|stream| stream.bytes.clear());
         self.batch = 0;
         self.current.clear();
         self.set(Block::Globals(values));
-        self.set(Block::TargetHeight(values.size.1));
+        self.aim(values.size);
+    }
+
+    /// The draws that follow are for an image of this size. Gives the size before. The programs still get the size of the
+    /// frame, like in the game.
+    pub fn aim(&mut self, size: (u32, u32)) -> (u32, u32) {
+        self.set(Block::TargetHeight(size.1));
+        std::mem::replace(&mut self.target, size)
     }
 
     /// The [`Vertices::World`] that follow are numbered from 0 again. The game empties their buffer several times in a
@@ -219,9 +229,10 @@ impl Draws {
         scissor: Option<[u32; 4]>,
         vertices: Vertices<'_>,
     ) {
+        let target = self.target;
         let scissor = scissor.map(|[x, y, w, h]| {
-            let (left, top) = (x.min(self.size.0), y.min(self.size.1));
-            [left, top, w.min(self.size.0 - left), h.min(self.size.1 - top)]
+            let (left, top) = (x.min(target.0), y.min(target.1));
+            [left, top, w.min(target.0 - left), h.min(target.1 - top)]
         });
         let count = match vertices {
             Vertices::Own(v) | Vertices::From(_, v) | Vertices::Interface(v) | Vertices::World(v) => v.len() as u32,
@@ -273,7 +284,8 @@ impl Draws {
         } else if let Some(rank) = Order::INDEXED.iter().position(|order| *order == pipeline.order) {
             self.indices[rank].0 = self.indices[rank].0.max(count);
         }
-        let draw = Draw { pipeline: pipeline.clone(), group, offsets, scissor, vertices: place, first, count, sorted };
+        let draw =
+            Draw { pipeline: pipeline.clone(), group, offsets, target, scissor, vertices: place, first, count, sorted };
         self.lists.entry((family, layer)).or_default().push(draw);
     }
 
@@ -353,9 +365,11 @@ impl Draws {
     /// Draws a list in `pass`, in the order it was recorded. Changes the pipeline, the group 0, the first vertex
     /// buffer and the index buffer: whoever draws next sets its own.
     pub fn replay(&self, family: Family, layer: Layer, pass: &mut wgpu::RenderPass<'_>) {
-        let whole = [0, 0, self.size.0, self.size.1];
+        let draws = self.lists.get(&(family, layer)).map_or(&[][..], Vec::as_slice);
+        // A list is for one image.
+        let Some(whole) = draws.first().map(|draw| [0, 0, draw.target.0, draw.target.1]) else { return };
         let mut cut = whole;
-        for draw in self.lists.get(&(family, layer)).into_iter().flatten() {
+        for draw in draws {
             let scissor = draw.scissor.unwrap_or(whole);
             if scissor != cut {
                 let [x, y, w, h] = scissor;
@@ -385,7 +399,8 @@ impl Draws {
             }
         }
         if cut != whole {
-            pass.set_scissor_rect(0, 0, self.size.0, self.size.1);
+            let [x, y, w, h] = whole;
+            pass.set_scissor_rect(x, y, w, h);
         }
     }
 

@@ -50,6 +50,8 @@ mod tests_moving_block_tints;
 mod tests_ecarts_m34;
 #[cfg(test)]
 mod tests_ecarts_sh15;
+#[cfg(test)]
+mod tests_ecarts_sh16;
 // Primed TNT and ground items in bulk: fast paths and their benches.
 #[cfg(test)]
 mod tests_mass_entities;
@@ -743,6 +745,8 @@ pub struct EntityTextures {
     /// Animated textures copied into the atlas (flames, conduit wind, `#item/<i>`,
     /// `#block/<i>`) and their playback.
     anims: Vec<(String, crate::sprite_anim::SpriteAnim)>,
+    /// Names, in the packs, of the images `#item/<i>`.
+    item_sprites: Vec<String>,
 }
 
 /// Animated atlas textures read at startup: (name in the atlas, id). The
@@ -1047,7 +1051,14 @@ impl EntityTextures {
             assets: assets.clone(),
             special: Default::default(),
             anims,
+            item_sprites: Vec::new(),
         }
+    }
+
+    /// Names of the item sprites, in their order: how the shaders of the packs find them.
+    pub fn with_item_names(mut self, names: &[String]) -> Self {
+        self.item_sprites = names.to_vec();
+        self
     }
 
     /// Animations of the item sprites (`#item/<i>`: ground, held, in a frame items), in
@@ -2846,6 +2857,10 @@ pub struct EntityRenderer {
     glow_batches: Vec<(u8, bool, std::ops::Range<u32>, u32, u32)>,
     /// What the shaders of the packs draw of the frame; `None`: everything is drawn our way.
     for_packs: Option<Box<handover::Handover>>,
+    /// The sheet became larger since our bindings were made.
+    sheet_grew: bool,
+    /// Names of the images `#item/<i>`.
+    item_sprites: Vec<String>,
     /// With the back faces, without them.
     outline: [wgpu::RenderPipeline; 2],
     cutout: wgpu::RenderPipeline,
@@ -3597,6 +3612,8 @@ impl EntityRenderer {
             glow_list: Vec::new(),
             glow_batches: Vec::new(),
             for_packs: None,
+            sheet_grew: false,
+            item_sprites: tex.item_sprites,
             outline,
             objects: objects::Objects::new(tex.blocks, tex.named_models, tex.grass_default),
             blocks: blocks::BlockCache::default(),
@@ -6891,7 +6908,7 @@ impl EntityRenderer {
         queue.write_buffer(&self.lights, 64, bytemuck::cast_slice(&[o0, o1, strength, 0.0]));
         queue.write_buffer(&self.lights_totem, 64, bytemuck::cast_slice(&[o0, o1, strength, 0.0]));
         queue.write_buffer(&self.lights_ui, 64, bytemuck::cast_slice(&[o0, o1, strength, 0.0]));
-        self.shadow_count = if self.for_packs.is_some() { 0 } else { self.shadow_verts.len() as u32 };
+        self.shadow_count = if self.entities_handed_over() { 0 } else { self.shadow_verts.len() as u32 };
         if let Some(kept) = &mut self.for_packs {
             kept.clear();
             kept.glint = [o0, o1];
@@ -6986,7 +7003,8 @@ impl EntityRenderer {
         if self.opt.instance_buckets {
             self.flat_instances = flat;
         }
-        self.bind_entity_resources(device, queue, new_mats);
+        let sheet_grew = std::mem::take(&mut self.sheet_grew);
+        self.bind_entity_resources(device, queue, new_mats || sheet_grew);
     }
 
     /// Batches of the frame, returning the instances in drawing order. Cutouts and eyes grouped
@@ -7025,6 +7043,9 @@ impl EntityRenderer {
             layers: &self.layers,
             specials: &self.special_meshes,
             frames: &frames,
+            items: &self.item_meshes,
+            meshes: &self.objects.meshes,
+            solid: &self.objects.moving_faces.solid,
         };
         // World then hand; dissolve (opaque) just after the cutouts.
         // Segments: world, hand, totem animation, interface models.
@@ -7066,7 +7087,7 @@ impl EntityRenderer {
         }
         // Silhouettes of the glowing entities: after the frame's instances.
         for &(src, first, count, inst) in &self.glow_list {
-            if let Some(kept) = &mut for_packs {
+            if let Some(kept) = for_packs.as_mut().filter(|kept| kept.entities) {
                 kept.take_silhouette(&clues, usize::from(src >> 4), (src & 15, first, count, inst));
                 continue;
             }
@@ -7201,8 +7222,9 @@ impl EntityRenderer {
         };
         let [beams, rays, gbeams] = [FREE_BEAM, FREE_RAYS, FREE_GBEAM].map(|k| self.free_verts[k].len() as u32);
         // The packs draw the beams, not the rays.
-        let ours = self.for_packs.is_none();
-        let rays_now = rays > 0 && half != Half::Solid;
+        let ours = !self.entities_handed_over() && matches!(half, Half::Both | Half::Solid);
+        let blended_now = matches!(half, Half::Both | Half::Blended);
+        let rays_now = rays > 0 && blended_now;
         let free_buf =
             self.free_buf.as_ref().map(|(b, _)| b).filter(|_| !hand && (rays_now || ours && beams + gbeams > 0));
         if batches.is_empty() && free_buf.is_none() && (hand || self.shadow_count == 0) {
@@ -7211,6 +7233,7 @@ impl EntityRenderer {
         pass.set_bind_group(1, bind, &[]);
         // Shadows first (first of the game's translucent phase).
         if !hand
+            && blended_now
             && self.shadow_count > 0
             && let Some((sb, _)) = &self.shadow_buf
         {
@@ -7223,8 +7246,12 @@ impl EntityRenderer {
         pass.set_vertex_buffer(1, inst.slice(..));
         let (mut current, mut bound) = (usize::MAX, u8::MAX);
         for (p, src, verts, first, count) in batches {
-            let blended = !matches!(*p, 0 | 5 | 6 | PASS_CUTOUT_CULL | PASS_SOLID | PASS_TRANSLUCENT_SOLID);
-            if half != Half::Both && blended != (half == Half::Blended) {
+            let of = match *p {
+                0 | 5 | 6 | PASS_CUTOUT_CULL | PASS_SOLID | PASS_TRANSLUCENT_SOLID => Half::Solid,
+                3 => Half::Last,
+                _ => Half::Blended,
+            };
+            if half != Half::Both && half != of {
                 continue;
             }
             // Beams (opaque) after the cutouts and the dissolve, in the world pass.
@@ -7291,12 +7318,13 @@ impl EntityRenderer {
 }
 
 /// Batches of a part of the frame to draw: those that blend come after the entities that the shaders
-/// of the packs blend.
+/// of the packs blend, what hides the water after their items.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Half {
     Both,
     Solid,
     Blended,
+    Last,
 }
 
 /// Distance from `eye` of the farthest point the energy swirl of an entity may cover, for an
