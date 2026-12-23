@@ -51,10 +51,25 @@ impl Skins {
         Skins { tx, rx, asked: HashMap::new() }
     }
 
-    /// Forgets the values already requested (new game: players coming back with the
-    /// same property must be requested again, the Tab list table having been emptied).
+    /// Forgets the values already requested (new game, new configuration: players coming back with
+    /// the same property must be requested again, the Tab list table having been emptied).
     pub fn forget_asked(&mut self) {
         self.asked.clear();
+    }
+
+    /// Players who left the list: it forgets their faces, they are requested again if they return.
+    pub fn forget_departed(&mut self, uuids: &[u128]) {
+        for u in uuids {
+            self.asked.remove(u);
+        }
+    }
+
+    /// Without the download thread, and the players requested since the last call.
+    #[cfg(test)]
+    pub fn recorded() -> (Self, impl FnMut() -> Vec<u128>) {
+        let (tx, jobs) = crossbeam_channel::unbounded::<Job>();
+        let (_, rx) = crossbeam_channel::unbounded();
+        (Skins { tx, rx, asked: HashMap::new() }, move || jobs.try_iter().map(|j| j.uuid).collect())
     }
 
     /// Requests the skins of players whose `textures` property is new.

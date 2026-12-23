@@ -195,7 +195,10 @@ impl App {
                 }
                 self.skins.update(&self.players, self.local_uuid);
             }
-            Event::PlayersRemoved(u) => self.players.remove(&u),
+            Event::PlayersRemoved(u) => {
+                self.players.remove(&u);
+                self.skins.forget_departed(&u);
+            }
             Event::TabList { header, footer } => (self.tab_list.header, self.tab_list.footer) = (header, footer),
             Event::Health { health, food, saturation } => self.hud.set_health(health, food, saturation),
             Event::Cooldown { group, ticks } => self.cooldowns.apply(&group, ticks),

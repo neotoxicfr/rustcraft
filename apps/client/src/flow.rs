@@ -69,14 +69,17 @@ pub(crate) fn menu_frame_order<A>(
 
 /// The server takes the session back to its configuration: nothing of the world left shows on the
 /// next one (player list and its texts, notifications, F3 graphs of the server), like the game.
+/// The faces go with the list: the skins are requested again for the players of the next server.
 fn forget_server(
     players: &mut crate::players::PlayerList,
     tab_list: &mut crate::tablist::TabList,
+    skins: &mut crate::skins::Skins,
     logs: &mut crate::debug_charts::ChartLogs,
     toasts: &mut crate::toasts::Toasts,
 ) {
     *players = Default::default();
     *tab_list = Default::default();
+    skins.forget_asked();
     logs.reset();
     toasts.clear();
 }
@@ -674,7 +677,8 @@ impl App {
                 self.menus.close_all();
                 self.front.open_reconfig();
                 self.grab(false);
-                forget_server(&mut self.players, &mut self.tab_list, &mut self.debug.logs, &mut self.toasts);
+                let (tab_list, logs) = (&mut self.tab_list, &mut self.debug.logs);
+                forget_server(&mut self.players, tab_list, &mut self.skins, logs, &mut self.toasts);
                 None
             }
             Event::GameEvent { kind: 13, .. } => {

@@ -30,8 +30,49 @@ fn a_new_configuration_forgets_the_old_server() {
     let mut tab_list = crate::tablist::TabList::default();
     (tab_list.header, tab_list.footer) = (text("Lobby"), text("Vote!"));
     let mut logs = crate::debug_charts::ChartLogs { bytes_prev: Some(1), subscribed: true, ..Default::default() };
-    forget_server(&mut players, &mut tab_list, &mut logs, &mut Default::default());
+    let (mut skins, _) = crate::skins::Skins::recorded();
+    forget_server(&mut players, &mut tab_list, &mut skins, &mut logs, &mut Default::default());
     assert!(players.map.is_empty());
     assert_eq!((tab_list.header, tab_list.footer), (None, None));
     assert_eq!((logs.bytes_prev, logs.subscribed), (None, false));
+}
+
+/// List holding one player, whose profile carries an appearance.
+fn list_with(uuid: u128) -> crate::players::PlayerList {
+    let textures =
+        rc_proto_v777::players::Property { name: "textures".into(), value: "same skin".into(), signature: None };
+    let mut players = crate::players::PlayerList::default();
+    players.map.insert(uuid, crate::players::PlayerEntry { properties: vec![textures], ..Default::default() });
+    players
+}
+
+/// A proxy changes server, and the next one lists the same player with the same appearance: it is
+/// requested again, the list having lost the face. Without that, everyone already seen, the local
+/// player included, kept the default head in the player list.
+#[test]
+fn the_faces_come_back_after_a_new_configuration() {
+    let (mut skins, mut requested) = crate::skins::Skins::recorded();
+    let mut players = list_with(7);
+    skins.update(&players, 1);
+    skins.update(&players, 1);
+    assert_eq!(requested(), [7], "one request while the list keeps the face");
+    let (mut tab_list, mut logs) = Default::default();
+    forget_server(&mut players, &mut tab_list, &mut skins, &mut logs, &mut Default::default());
+    skins.update(&list_with(7), 1);
+    assert_eq!(requested(), [7]);
+}
+
+/// Same for a player who leaves the server and comes back; the others are not requested again.
+#[test]
+fn the_face_of_a_returning_player_comes_back() {
+    let (mut skins, mut requested) = crate::skins::Skins::recorded();
+    for uuid in [7, 8] {
+        skins.update(&list_with(uuid), 1);
+    }
+    assert_eq!(requested(), [7, 8]);
+    skins.forget_departed(&[7]);
+    for uuid in [7, 8] {
+        skins.update(&list_with(uuid), 1);
+    }
+    assert_eq!(requested(), [7]);
 }
