@@ -188,10 +188,8 @@ fn generation(s: &Stack) -> i64 {
 /// Result with the original components of a stack.
 fn with_original(result: &Template, from: &Stack, extra: i32) -> Stack {
     let mut out = Stack { id: result.id.clone(), count: result.count + extra, components: from.components.clone() };
-    if let Some(Nbt::Compound(f)) = &result.components {
-        for (k, v) in f {
-            set_component(&mut out, k, v.clone());
-        }
+    if let Some(patch) = &result.components {
+        crate::items::apply_patch(&mut out, patch);
     }
     out
 }

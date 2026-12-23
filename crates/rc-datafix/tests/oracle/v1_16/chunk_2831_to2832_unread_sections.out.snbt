@@ -1,0 +1,12 @@
+{
+    Level: {
+        Status: "noise",
+        Sections: [{BlockStates: [L;], Palette: [{Name: "minecraft:oak_planks"}], Y: 0b}, 7],
+        PostProcessing: [[], [], [], [], [], [], [], []],
+        CarvingMasks: {},
+        LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
+        blending_data: {old_noise: 1b},
+        ToBeTicked: [[], [], [], [], [], [], [], []]
+    },
+    DataVersion: 2831
+}

@@ -179,7 +179,7 @@ impl Server {
         crate::items::component(egg, "minecraft:entity_data")
             .and_then(|d| d.get("id"))
             .and_then(rc_proto::nbt::Nbt::as_str)
-            .map(str::to_owned)
+            .map(|id| crate::resource_id::full_id(id).into_owned())
             .or_else(|| {
                 self.life
                     .items
@@ -504,8 +504,7 @@ impl Server {
             return true;
         }
         let (before, max) = (items.damage(&armor), items.max_damage(&armor));
-        let armor_tag = items.has_tag("minecraft:enchantable/armor", &armor.id);
-        let n = self.unbreaking_kept(&armor, dmg.ceil() as i32, armor_tag);
+        let n = self.ench_item_count(Some(&armor), "minecraft:item_damage", dmg.ceil() as i32);
         if n <= 0 {
             return true;
         }

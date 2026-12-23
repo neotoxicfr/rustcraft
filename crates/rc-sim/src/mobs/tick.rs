@@ -25,6 +25,10 @@ impl Server {
         self.riding_player_tick();
         self.mount_menu_tick();
         self.player_pushes_mobs();
+        // The host's own push comes with its world's walk (`cart_player_tick`).
+        if self.cmd.ticking.runs() && self.player_stands_here() {
+            self.player_pushes_carts();
+        }
         self.cubes_player_touch();
         self.pufferfish_player_touch();
     }
@@ -57,7 +61,7 @@ impl Server {
         self.mobs_tick();
     }
 
-    /// Mobs and the mob families (fangs, spits, bolts, crystals, ominous items) as their own walk
+    /// Mobs and the mob families (fangs, bolts, crystals, ominous items) as their own walk
     /// (tests that tick the mobs without the server tick; spawns, raids and the dragon fight
     /// come before the walk in the world tick, bells and spawner blocks after it with the block
     /// entities).
@@ -68,7 +72,7 @@ impl Server {
         let runs = self.cmd.ticking.runs();
         let mobs = bit(Fam::Mob)
             | if runs {
-                bit(Fam::Fang) | bit(Fam::Spit) | bit(Fam::Bolt) | bit(Fam::Crystal) | bit(Fam::Ominous)
+                bit(Fam::Fang) | bit(Fam::Bolt) | bit(Fam::Crystal) | bit(Fam::Ominous)
             } else {
                 0
             };
@@ -142,9 +146,8 @@ impl Server {
         self.bolts_post();
         if runs {
             // Arrows and bolts of mobs, witch potions, golem snowballs, drowned tridents,
-            // fireballs, wind charges: common projectile engine.
+            // fireballs, wind charges, llama spits: common projectile engine.
             self.fangs_post();
-            self.spits_post();
             self.end_world_post(); // Crystals
             self.ominous_items_post(); // Ominous item spawners
             if with_player {
@@ -244,7 +247,7 @@ impl Server {
         m.pitch_o = m.pitch;
         m.head_yaw_o = m.head_yaw;
         m.tick_count += 1;
-        self.mob_boots_tick_effects(m); // Soul Speed particles and sound
+        self.mob_worn_tick_effects(m); // Soul Speed particles and sound
         // A sleeper read back, or converted in its sleep, starts on top of its bed.
         if m.tick_count == 1
             && let Some(bed) = m.sleeping_in()
@@ -331,7 +334,7 @@ impl Server {
                 m.air =
                     super::brainy::max_air(m).map_or_else(|| super::sealife::increase_air(m), |x| (m.air + 4).min(x));
             }
-            self.mob_boots_location(m); // Frost Walker, Soul Speed
+            self.mob_worn_location(m); // Frost Walker, Soul Speed
         }
         if m.hurt_time > 0 {
             m.hurt_time -= 1;
@@ -471,7 +474,7 @@ impl Server {
         super::recent::ambient_interval(m).unwrap_or_else(|| m.kind.info().ambient_interval)
     }
 
-    fn ambient_sound(&mut self, m: &mut Mob) -> Option<String> {
+    pub(crate) fn ambient_sound(&mut self, m: &mut Mob) -> Option<String> {
         Some(match m.kind {
             Kind::Enderman => {
                 if m.creepy { "minecraft:entity.enderman.scream" } else { "minecraft:entity.enderman.ambient" }.into()

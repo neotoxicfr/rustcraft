@@ -1,0 +1,12 @@
+{
+    DataVersion: 1343,
+    Inventory: [
+        {id: "minecraft:filled_map", Count: 1b, Damage: 7s},
+        {id: "minecraft:filled_map", Count: 1b, Damage: 3s, tag: {display: {Name: "Home", MapColor: 5}, map: 99, Decorations: []}},
+        {id: "minecraft:filled_map", Count: 1b},
+        {id: "filled_map", Count: 1b, Damage: -1s, tag: "x"},
+        {id: "minecraft:filled_map", Count: 1b, Damage: 2.9d, tag: {}},
+        {id: "minecraft:filled_map", Count: 1b, Damage: "4"},
+        {id: "minecraft:map", Count: 1b, Damage: 4s}
+    ]
+}

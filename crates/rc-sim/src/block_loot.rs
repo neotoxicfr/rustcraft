@@ -1,30 +1,60 @@
-//! Loot of a block taken out of the world: mined by the player, by the world (a piston, a fluid,
-//! a lost support…) or blown up. The three share one draw: the block's table resolved once per
-//! block, its properties and its block entity lent to the context, the table's sequence (or the
-//! level's random) taken out for the draw and put back after.
+//! Loot of a block taken out of the world: broken by an entity (the player, a mob, an arrow), by
+//! the world (a piston, a fluid, a lost support…) or blown up. All share one draw: the block's
+//! table resolved once per block, its properties and its block entity lent to the context, the
+//! table's sequence (or the level's random) taken out for the draw and put back after.
 //!
-//! `RUSTCRAFT_OPT_LOOT_BORROWED_CONTEXT=0` keeps the three former draws (below), which copied the
+//! `RUSTCRAFT_OPT_LOOT_BORROWED_CONTEXT=0` keeps the former draw (below), which copied the
 //! properties, cloned the block entity, wrote the table's name and looked it up twice.
 
 use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::commands::ents::E;
-use crate::loot::{BlockProps, Ctx, Loot};
+use crate::loot::{BlockProps, Ctx, Loot, LootWorld};
 use crate::player::Stack;
 use crate::progress::pred::{Ctx as WorldCtx, Who};
 use crate::rng::Rng;
 use crate::server::Server;
 
+/// The entity a block leaves the world by: the `this` entity of its loot's conditions.
+#[derive(Clone, Copy)]
+pub(crate) enum Breaker<'a> {
+    /// The world itself (a fluid, a piston, a lost support, a bed blowing up…): no entity, so an
+    /// entity condition fails, even one that tests nothing about it.
+    Nobody,
+    Entity(Who<'a>),
+    /// An entity no longer held when the loot is drawn, of which only the type is known (a primed
+    /// TNT, a fireball, an end crystal…).
+    Typed(&'static str),
+}
+
+impl<'a> Breaker<'a> {
+    fn held(self) -> Option<Who<'a>> {
+        match self {
+            Breaker::Entity(who) => Some(who),
+            Breaker::Nobody | Breaker::Typed(_) => None,
+        }
+    }
+}
+
 /// How a block leaves the world, as its loot sees it.
 #[derive(Clone, Copy)]
 pub(crate) enum BlockRemoval<'a> {
-    /// Mined with `tool` (an empty hand: `None`), by the player (the `this` entity of the
-    /// conditions) or by the world.
-    Mined { tool: Option<&'a Stack>, by_player: bool },
-    /// Blown up; `radius` when the explosion's loot decays. No tool and no world are lent.
-    Blown { radius: Option<f32> },
+    /// Broken with `tool` (an empty hand: `None`).
+    Mined { tool: Option<&'a Stack>, breaker: Breaker<'a> },
+    /// Blown up by the entity `source`, with an empty tool; `radius` when the explosion's loot
+    /// decays.
+    Blown { radius: Option<f32>, source: Breaker<'a> },
+}
+
+impl<'a> BlockRemoval<'a> {
+    /// The tool, the radius of the explosion when its loot decays, and the entity behind it.
+    fn parts(self) -> (Option<&'a Stack>, Option<f32>, Breaker<'a>) {
+        match self {
+            BlockRemoval::Mined { tool, breaker } => (tool, None, breaker),
+            BlockRemoval::Blown { radius, source } => (None, radius, source),
+        }
+    }
 }
 
 impl Server {
@@ -53,6 +83,9 @@ impl Server {
     /// Loot of block `state` at `p`, removed as `how` says. The caller checks the
     /// `block_drops` rule when the removal does (a player's mining draws even without it).
     pub(crate) fn draw_block_loot(&mut self, p: [i32; 3], state: u32, how: BlockRemoval<'_>) -> Vec<Stack> {
+        if !crate::loot::loot_context_borrowed() {
+            return self.block_loot_with_owned_context(p, state, how);
+        }
         let Some(state) = self.loot_state(p, state) else { return Vec::new() };
         let Some(table) = self.block_loot_table(state) else { return Vec::new() };
         let sequence = table["random_sequence"].as_str();
@@ -71,63 +104,58 @@ impl Server {
     /// The draw itself, the world only read: the generator was taken out by the caller.
     fn draw_block_table(&self, table: &Value, p: [i32; 3], state: u32, how: BlockRemoval<'_>, rng: &mut Rng) -> Vec<Stack> {
         let block = self.data.block_of(state).map_or("", |b| b.name.as_str());
-        let block_entity = self.block_entity(p);
         let tag = |t: &str, n: &str| self.block_name_tagged(t, n);
         let loot = Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &tag };
-        match how {
-            BlockRemoval::Blown { radius } => {
-                let ctx = Ctx {
-                    block: Some((block, BlockProps::State(state))),
-                    tool: Some(None),
-                    explosion: radius,
-                    block_entity,
-                    ..Default::default()
-                };
-                loot.drops_of_table(table, &ctx, rng)
-            }
-            BlockRemoval::Mined { tool, by_player } => {
-                let world = self.loot_world(WorldCtx {
-                    this: by_player.then_some(Who::E(E::Player)),
-                    origin: Some(p.map(|c| f64::from(c) + 0.5)),
-                    block: Some(state),
-                    tool: Some(tool),
-                    ..Default::default()
-                });
-                let ctx = Ctx {
-                    block: Some((block, BlockProps::State(state))),
-                    tool: Some(tool),
-                    block_entity,
-                    world: Some(&world),
-                    ..Default::default()
-                };
-                loot.drops_of_table(table, &ctx, rng)
-            }
-        }
+        let (tool, explosion, _) = how.parts();
+        self.with_block_loot_world(p, state, how, |world| {
+            let ctx = Ctx {
+                block: Some((block, BlockProps::State(state))),
+                tool: Some(tool),
+                explosion,
+                block_entity: self.block_entity(p),
+                world: Some(world),
+                ..Default::default()
+            };
+            loot.drops_of_table(table, &ctx, rng)
+        })
     }
 
-    /// Former draw of a block removed by the world (`RUSTCRAFT_OPT_LOOT_BORROWED_CONTEXT=0`).
-    pub(crate) fn block_drops_with_owned_context(
+    /// Runs `draw` with the world as the loot of block `state`, removed from `p` as `how` says,
+    /// sees it: the centre of the block, its tool, and the entity behind the removal.
+    fn with_block_loot_world<T>(
+        &self,
+        p: [i32; 3],
+        state: u32,
+        how: BlockRemoval<'_>,
+        draw: impl FnOnce(&dyn LootWorld) -> T,
+    ) -> T {
+        let (tool, explosion, breaker) = how.parts();
+        let known_type = |predicate: &Value| match breaker {
+            Breaker::Typed(ty) => self.p_entity_of_type(predicate, ty),
+            Breaker::Nobody | Breaker::Entity(_) => false,
+        };
+        let world = self.loot_world_with_entities(WorldCtx {
+            this: breaker.held(),
+            origin: Some(p.map(|c| f64::from(c) + 0.5)),
+            block: Some(state),
+            tool: Some(tool),
+            explosion,
+            this_known_by: matches!(breaker, Breaker::Typed(_)).then_some(&known_type),
+            ..Default::default()
+        });
+        draw(&world)
+    }
+
+    /// Former draw of a removed block (`RUSTCRAFT_OPT_LOOT_BORROWED_CONTEXT=0`).
+    pub(crate) fn block_loot_with_owned_context(
         &mut self,
         p: [i32; 3],
         state: u32,
-        tool: Option<&Stack>,
+        how: BlockRemoval<'_>,
     ) -> Vec<Stack> {
         let Some(state) = self.loot_state(p, state) else { return Vec::new() };
-        let Some(block) = self.data.block_of(state).map(|b| b.name.clone()) else { return Vec::new() };
-        self.mined_block_loot_with_owned_context(p, state, &block, tool, false)
-    }
-
-    /// Former draw of a mined block (`RUSTCRAFT_OPT_LOOT_BORROWED_CONTEXT=0`): the player's and the
-    /// world's were the same code, `by_player` aside.
-    pub(crate) fn mined_block_loot_with_owned_context(
-        &mut self,
-        p: [i32; 3],
-        state: u32,
-        block: &str,
-        tool: Option<&Stack>,
-        by_player: bool,
-    ) -> Vec<Stack> {
         let Some(table_id) = self.block_loot_table_key(state).map(str::to_owned) else { return Vec::new() };
+        let block = self.state_name(state).to_owned();
         let props: Vec<(String, String)> =
             self.data.state_properties(state).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
         let be = self.block_entity(p).cloned();
@@ -143,72 +171,24 @@ impl Server {
             Some(s) => *self.life.seqs.get(s),
             None => self.life.rng,
         };
-        let drops = {
-            let world = self.loot_world(WorldCtx {
-                this: by_player.then_some(Who::E(E::Player)),
-                origin: Some([f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5]),
-                block: Some(state),
-                tool: Some(tool),
-                ..Default::default()
-            });
+        let (tool, explosion, _) = how.parts();
+        let drops = self.with_block_loot_world(p, state, how, |world| {
             let loot = Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &tag_fn };
             let ctx = Ctx {
-                block: Some((block, props.into())),
+                block: Some((block.as_str(), props.into())),
                 tool: Some(tool),
+                explosion,
                 block_entity: be.as_ref(),
-                world: Some(&world),
+                world: Some(world),
                 ..Default::default()
             };
             loot.drops(&table_id, &ctx, &mut rng)
-        };
+        });
         match &seq {
             Some(s) => *self.life.seqs.get(s) = rng,
             None => self.life.rng = rng,
         }
         drops
-    }
-
-    /// Former draw of a blown-up block (`RUSTCRAFT_OPT_LOOT_BORROWED_CONTEXT=0`).
-    pub(crate) fn explosion_drops_with_owned_context(
-        &mut self,
-        p: [i32; 3],
-        state: u32,
-        radius: Option<f32>,
-    ) -> Vec<Stack> {
-        let Some(state) = self.loot_state(p, state) else { return Vec::new() };
-        let Some(table) = self.block_loot_table_key(state).map(str::to_owned) else { return Vec::new() };
-        let name = self.state_name(state).to_owned();
-        let props: Vec<(String, String)> =
-            self.data.state_properties(state).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        let be = self.block_entity(p).cloned();
-        let tags = &self.block_tags;
-        let data = &self.data;
-        let tag_fn = |tag: &str, n: &str| {
-            let id = data.blocks.iter().position(|b| b.name == n).map(|i| i as u32);
-            id.is_some_and(|id| tags.get(tag).is_some_and(|v| v.binary_search(&id).is_ok()))
-        };
-        let loot = Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &tag_fn };
-        let ctx = Ctx {
-            block: Some((name.as_str(), props.into())),
-            tool: Some(None),
-            explosion: radius,
-            block_entity: be.as_ref(),
-            ..Default::default()
-        };
-        let seq =
-            self.life.pack.get("loot_table", &table).and_then(|t| t["random_sequence"].as_str().map(str::to_owned));
-        match seq {
-            Some(s) => {
-                let rng = self.life.seqs.get(&s);
-                loot.drops(&table, &ctx, rng)
-            }
-            None => {
-                let mut rng = self.life.rng;
-                let d = loot.drops(&table, &ctx, &mut rng);
-                self.life.rng = rng;
-                d
-            }
-        }
     }
 }
 

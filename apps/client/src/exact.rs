@@ -4,6 +4,7 @@
 use rc_client::Event;
 
 use crate::App;
+use crate::pause::Top;
 
 /// Clock in ms of the ping requests (that of `netstats`, so that the delay is right).
 fn now_ms() -> i64 {
@@ -38,6 +39,29 @@ impl App {
             self.exact.rate = Default::default();
             // A new world puts the camera back on the player (§ 6).
             self.exact.camera = None;
+        }
+        let chat = || self.screen_shown() == Top::Chat;
+        let mount = |entity, columns| {
+            self.entities.map.get(&entity).is_some_and(|e| crate::screens_mount::mount_of(e, columns).is_some())
+        };
+        if crate::dialog::screen_cleared_by(&ev, chat, mount) {
+            // The container of the player that a respawn replaces closes first.
+            if matches!(ev, Event::Respawn { .. })
+                && let Some(c) = &self.inventory.container
+            {
+                let _ = self.session.link.send_container_close(c.window);
+            }
+            let shown = self.screen_shown() != Top::None;
+            self.leave_screen();
+            if shown && matches!(ev, Event::ContainerClosed) {
+                if self.renderer.as_ref().is_some_and(|r| r.window.has_focus()) {
+                    self.mouse_to_game();
+                } else {
+                    // The player is in another window: the mouse stays there, and the pause menu that
+                    // just closed opens again.
+                    self.unfocused_at.get_or_insert_with(std::time::Instant::now);
+                }
+            }
         }
         if let Event::Joined { login, .. } = &ev {
             self.exact.simulation_distance = login.simulation_distance;
@@ -119,8 +143,11 @@ impl App {
         let cookies = self.session.link.cookies.clone();
         eprintln!("transfer to {host}:{port}");
         self.disconnect_quietly();
-        let ip = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
-        self.connect_to(crate::servers::ServerEntry::new(ip.clone(), ip), Some(cookies));
+        self.front.ensure_parent(&self.options);
+        let address = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
+        let transfer = crate::flow::Transfer { address, cookies };
+        let entry = crate::flow::transfer_entry(self.misc.server.as_ref(), &transfer);
+        self.connect_to(entry, Some(transfer));
         self.front.set_status("connect.transferring");
     }
 

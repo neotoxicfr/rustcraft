@@ -1,0 +1,21 @@
+{
+    DataVersion: 1465,
+    Level: {
+        xPos: 0, zPos: 0,
+        Sections: [{Y: 0b, Palette: [
+            {Name: "minecraft:purple_shulker_box", Properties: {facing: "up"}},
+            {Name: "minecraft:flowing_water", Properties: {level: "3"}}, {Name: "minecraft:flowing_lava", Properties: {level: "3"}},
+            {Name: "minecraft:blue_coral"}, {Name: "minecraft:pink_coral"}, {Name: "minecraft:purple_coral"}, {Name: "minecraft:red_coral"}, {Name: "minecraft:yellow_coral"},
+            {Name: "minecraft:blue_coral_plant"}, {Name: "minecraft:pink_coral_plant"}, {Name: "minecraft:purple_coral_plant"}, {Name: "minecraft:red_coral_plant"}, {Name: "minecraft:yellow_coral_plant"},
+            {Name: "minecraft:blue_coral_fan"}, {Name: "minecraft:pink_coral_fan"}, {Name: "minecraft:purple_coral_fan"}, {Name: "minecraft:red_coral_fan"}, {Name: "minecraft:yellow_coral_fan"},
+            {Name: "minecraft:blue_dead_coral"}, {Name: "minecraft:pink_dead_coral"}, {Name: "minecraft:purple_dead_coral"}, {Name: "minecraft:red_dead_coral"}, {Name: "minecraft:yellow_dead_coral"},
+            {Name: "minecraft:sea_grass"}, {Name: "minecraft:tall_sea_grass", Properties: {half: "upper"}},
+            {Name: "minecraft:prismarine_bricks_slab", Properties: {type: "top"}}, {Name: "minecraft:prismarine_bricks_stairs"},
+            {Name: "minecraft:kelp_top", Properties: {age: "5"}}, {Name: "minecraft:kelp"}, {Name: "minecraft:melon_block"}, {Name: "minecraft:melon"},
+            {Name: "minecraft:portal", Properties: {axis: "x"}}, {Name: "minecraft:mob_spawner"},
+            {Name: "minecraft:stripped_oak_bark", Properties: {axis: "y"}}, {Name: "minecraft:stripped_dark_oak_bark"},
+            {Name: "sea_grass"}, {Name: 5}, {}, {Name: "mymod:portal", Properties: {a: 1}}, {Name: "minecraft:dead_tube_coral_fan"}
+        ]}, {Y: 1b, Palette: [{Name: "minecraft:portal"}, 5]}, {Y: 2b, Palette: "x"}],
+        TileEntities: [{id: "minecraft:mob_spawner"}]
+    }
+}

@@ -467,7 +467,12 @@ impl Renderer {
                 self.timer.as_ref(),
             );
         }
-        // Consumed: the emptied list goes back for the next frame.
+        // Consumed: kept for F3 (nothing was applied without `post`), the list of the frame before
+        // goes back emptied for the next one.
+        if !post {
+            effects.clear();
+        }
+        std::mem::swap(&mut effects, &mut self.applied_effects);
         effects.clear();
         self.post_effects = effects;
         let world_icon_copied = world_icon.is_some();

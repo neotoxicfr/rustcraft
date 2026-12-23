@@ -32,11 +32,14 @@ impl Clone for Stack {
 
 impl Stack {
     pub fn from_nbt(v: &Nbt) -> Option<Stack> {
-        let id = v.get("id")?.as_str()?.to_owned();
+        let id = v.get("id")?.as_str()?;
+        let id = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
         let count = int(v, "count").unwrap_or(1) as i32;
-        // Patch reduced to the differences from the prototype, like the game on each application of a patch.
+        // Components in the form the game keeps them, one it refuses lost alone; then the patch
+        // reduced to the differences from the prototype, like the game on each application of a patch.
         (count > 0 && id != "minecraft:air").then(|| {
-            let mut s = Stack { id, count, components: v.get("components").cloned() };
+            let components = v.get("components").and_then(|c| rc_commands::component_value::patch(c, None).value);
+            let mut s = Stack { id, count, components };
             crate::items::normalize_patch(&mut s);
             s
         })
@@ -44,19 +47,19 @@ impl Stack {
 
     /// Whether `from_nbt(v)` would give exactly `held`, told without building the stack (an open
     /// menu compares its copy with the saved contents every tick). `None`: the components are
-    /// not in reduced form, only the decoding can tell.
+    /// not written like those of `held` (which are in the game's form), only the decoding can tell.
     pub fn decodes_to(v: &Nbt, held: Option<&Stack>) -> Option<bool> {
         let count = int(v, "count").unwrap_or(1) as i32;
         let id = v.get("id").and_then(Nbt::as_str).filter(|&id| count > 0 && id != "minecraft:air");
         let (Some(id), Some(held)) = (id, held) else { return Some(id.is_none() && held.is_none()) };
+        if !id.contains(':') {
+            return None;
+        }
         if held.id != id || held.count != count {
             return Some(false);
         }
-        let raw = v.get("components");
-        if raw.is_some_and(|c| !crate::items::patch_already_reduced(id, c)) {
-            return None;
-        }
-        Some(held.components.as_ref() == raw)
+        let Some(raw) = v.get("components") else { return Some(held.components.is_none()) };
+        (held.components.as_ref() == Some(raw) && crate::items::patch_already_reduced(id, raw)).then_some(true)
     }
 
     pub fn to_nbt(&self, slot: Option<i8>) -> Nbt {
@@ -80,8 +83,40 @@ pub const MENU_SLOTS: usize = 46;
 /// The off hand's slot of menu 0.
 pub const OFF_HAND_SLOT: usize = 45;
 
-/// Disk equipment → slot of menu 0.
-const EQUIPMENT: [(&str, usize); 5] = [("head", 5), ("chest", 6), ("legs", 7), ("feet", 8), ("offhand", 45)];
+/// Body armor and saddle of a player, after the slots of menu 0: no menu shows them, a command or
+/// an item equipped there fills them.
+pub const BODY_SLOT: usize = 46;
+pub const SADDLE_SLOT: usize = 47;
+
+/// Slots a player holds (`Server::slots`): those of menu 0, then the two above.
+pub const PLAYER_SLOTS: usize = 48;
+
+/// Player slot of equipment slot `k` (order of `SLOT_NAMES`), with the hotbar slot `held` selected.
+pub fn equipment_slot(held: i32, k: usize) -> usize {
+    match k {
+        0 => 36 + held as usize,
+        1 => OFF_HAND_SLOT,
+        2..=5 => 10 - k,
+        6 => BODY_SLOT,
+        _ => SADDLE_SLOT,
+    }
+}
+
+/// Player slot of the equipment slot called `name`.
+pub fn equipment_slot_named(held: i32, name: &str) -> Option<usize> {
+    crate::mobs::mob::slot_index(name).map(|k| equipment_slot(held, k))
+}
+
+/// Disk equipment → player slot.
+pub(crate) const EQUIPMENT: [(&str, usize); 7] = [
+    ("head", 5),
+    ("chest", 6),
+    ("legs", 7),
+    ("feet", 8),
+    ("offhand", OFF_HAND_SLOT),
+    ("body", BODY_SLOT),
+    ("saddle", SADDLE_SLOT),
+];
 
 /// Disk bag slot (0–35) → slot of menu 0.
 pub fn menu_slot(disk: i32) -> Option<usize> {
@@ -132,7 +167,8 @@ impl PlayerData {
         if exists {
             rc_datafix::upgrade(rc_datafix::FileKind::Player, &mut root, &rc_datafix::Context::default());
         }
-        let mut slots = vec![None; MENU_SLOTS];
+        crate::effects::take_saved_modifiers(&mut root);
+        let mut slots = vec![None; PLAYER_SLOTS];
         for s in list(root.get("Inventory")) {
             if let (Some(i), Some(st)) = (int(s, "Slot").and_then(|i| menu_slot(i as i32)), Stack::from_nbt(s)) {
                 slots[i] = Some(st);

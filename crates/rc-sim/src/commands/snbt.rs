@@ -109,10 +109,21 @@ fn java_hash(s: &str) -> i32 {
 /// Iteration order of a Java hash table filled in the given order (capacity 16,
 /// doubled beyond 3/4). Approximation: no tree in the buckets (>8 collisions).
 pub fn java_order(keys: &[&str]) -> Vec<usize> {
-    let mut cap = 16usize;
-    while keys.len() > cap * 3 / 4 {
+    java_order_in(keys, java_table_grown(16, keys.len()))
+}
+
+/// Capacity of a Java hash table of capacity `cap` once it holds `len` keys: doubled beyond 3/4,
+/// it never shrinks.
+pub(crate) fn java_table_grown(mut cap: usize, len: usize) -> usize {
+    while len > cap * 3 / 4 {
         cap *= 2;
     }
+    cap
+}
+
+/// [`java_order`] of a table whose capacity `cap` (a power of two) is known: one that lost keys,
+/// or that was not created with 16.
+pub(crate) fn java_order_in(keys: &[&str], cap: usize) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..keys.len()).collect();
     let bucket = |k: &str| {
         let h = java_hash(k);

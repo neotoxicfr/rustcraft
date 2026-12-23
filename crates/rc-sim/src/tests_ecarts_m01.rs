@@ -554,7 +554,7 @@ fn suffocation_follows_the_size_and_spares_the_sleeper() {
     assert_eq!(lost(&mut p, 5.5, true), 0.0, "in the wall, asleep");
     run(&mut p, "attribute @p minecraft:scale base set 0.5");
     p.s.vitals_tick();
-    assert_eq!(p.s.player_dims().0, 0.3, "setup: half its size");
+    assert_eq!(p.s.player_dims().0, f64::from(0.6f32 * 0.5), "setup: half its size");
     assert_eq!(lost(&mut p, 4.8, false), 0.0, "0.12 on each side");
 }
 
@@ -786,7 +786,7 @@ fn what_prevents_a_critical_hit() {
     let crit = |p: &mut Probe| {
         p.s.life.vit.fall = 1.0;
         p.s.mobs.attack_ticker = 100;
-        let mut swing = p.s.player_swing_start(|_, _| 0.0).expect("swing");
+        let mut swing = p.s.player_swing_start(crate::ench_fx::Side::Player).expect("swing");
         p.s.player_swing_aim(&mut swing);
         swing.crit
     };

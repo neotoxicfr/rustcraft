@@ -2425,9 +2425,9 @@ section too low; sections skipped by their count, which turns cave air into plai
 - Fidelity check (A3, outside the leads): the fluid marks keep the game's order inside a section
   (placement order, same lists on disk). At the pass to `full` the game walks them section by
   section from the bottom, ours walks the single list in placement order (filling, caves, then
-  decoration, sections mixed). Our pass does no fluid tick (not reproduced); reading its bubble
-  columns and shape updates, no case was found where the order changes the result (not tested);
-  to align if fluid ticks of the post-processing are added.
+  decoration, sections mixed). Our pass does no fluid tick: it leaves the fluids in the list, and
+  the server flows them in the game's order (M08, end of this file); reading its bubble
+  columns and shape updates, no case was found where the order changes the result (not tested).
 - Not done: the network states written by the filling itself (the surface and the caves read
   terrain identifiers after it); writing plain air during the filling so that the reused buffer need
   not be cleared (a few µs per chunk, couples the filling to the buffer).
@@ -3626,8 +3626,8 @@ Tracking range read by the passengers: immediate exit without a passenger (no al
 - Remaining fidelity difference: the initial chunks step is always empty. The game counts there the
   full chunks woken by the saved tickets (`minecraft:forced`, `minecraft:portal`
   in `chunk_tickets.dat`, all dimensions), so its bar starts at 10/(59 + N); ours starts
-  at 10/59. Cause: our server does not load the forced chunks at startup (only at
-  `/forceload add`); to handle with the residency of forced chunks.
+  at 10/59. Cause: our server loads the saved forced chunks while the world opens (M08), before
+  the progress is tracked.
 - Deleting a world whose folder is itself a symbolic link: only the link is removed,
   without a walk (like the game); zero extra cost, one metadata read.
 
@@ -8180,9 +8180,10 @@ creation, copied per frame into the animation paths of the thread; the two globa
   the only range animations hand over); one function kept, the game's. Riptide boxes: the game's
   fold (the old shift by 180 around a Euclidean remainder could round differently); armor stand
   poses: the game's truncated remainder (negative angles were turned positive).
-- `RUSTCRAFT_OPT_SHARED_BODY_ANGLE`: body yaw handed to the family rotations (they redid it)
-  and the cat/fox/panda base rotation built only for them (it cost a sine and a cosine per living
-  entity). `RUSTCRAFT_OPT_SKIP_IDENTITY_ROOT_FACTORS`: Ry(−0) and scales of 1 not multiplied
+- `RUSTCRAFT_OPT_SHARED_BODY_ANGLE` (switch since removed, its old path with it): body yaw handed
+  to the family rotations (they redid it) and the cat/fox/panda base rotation built only for them
+  (it cost a sine and a cosine per living entity); the body yaw is now applied once, in one place,
+  for every kind. `RUSTCRAFT_OPT_SKIP_IDENTITY_ROOT_FACTORS`: Ry(−0) and scales of 1 not multiplied
   (exact up to the sign of zeros). `RUSTCRAFT_OPT_DRAGON_EFFECTS_GATE`: dragon effects called
   for the dragon only. All three bit-identical (golden snapshot under each alone and off).
 - `RUSTCRAFT_OPT_ANIMATION_SINE_TABLE` (fidelity, A3): about 250 sites of the model animations
@@ -10319,7 +10320,7 @@ Switches (default = new, `=0` = old path, read once):
 - `RUSTCRAFT_OPT_KIND_FLAGS`: pick rule and pick radius from the facts of the type, worked out once
   at spawn (`entities/kind_facts.rs`), instead of the name comparisons.
 - `RUSTCRAFT_OPT_CACHED_ENTITY_BOXES`: the box is kept in the entity with what it was computed from
-  (position bits, write stamp of the entity data, scale bits, dimension table); every frame after
+  (position bits, write stamp of the entity data, scale bits, dimension table, framed map); every frame after
   the first of a tick reads it back. Not kept for paintings (size from the variant registry),
   shulkers (opening) and polar bears (standing animation).
 - `RUSTCRAFT_OPT_KIND_ID_FILTERS`: the per-tick walks (projectile families, Loyalty throwers and
@@ -17513,6 +17514,34 @@ task), to be confirmed on the quiet bench of the release with the other figures.
   vectors per tick and per dimension (the ticking list is 625 entries at simulation distance
   12). To be measured on the quiet bench.
 
+## Request list of the generation: withdrawn, sorted, left at closing (22/12)
+
+The generation thread kept its requests in the order received and only ended once all were made.
+The list is now shared with the server (`generation_requests.rs`), like the game's tickets:
+
+- `RUSTCRAFT_OPT_GENERATION_FOLLOWS_PLAYERS` (`=0`: every request made, in the order received): when a
+  player changes chunk, view distance, game mode or world, or a ticket ends, the requests not started
+  that no view and no ticket holds are given up. Those a ticket holds (forced chunk, portal arrival,
+  flying pearl, dragon fight) come first, in the order asked: sorted by distance with the rest, a far
+  forced chunk would wait behind every new chunk of a player who keeps moving. The dragon fight's take
+  the arena out of the view asked for at the arrival. The views' go by square rings from the nearest to
+  a player, the first request of a view too: the read used to hand the chunks back region by region.
+  The square kept loaded around each player (`RUSTCRAFT_OPT_LOADED_SQUARE`) counts as its view here.
+  `=0` is not quite the old path: a portal's or a pearl's ticket, which used to count down whatever was
+  being generated, waits there for every request within 11 chunks, those of the views included. Compare
+  in scenes without a recent portal or pearl ticket, or against the executable of before.
+- `RUSTCRAFT_OPT_GENERATION_AWAITED_FIRST` (`=0`: behind the earlier requests): what the server's tick
+  waits for (portal search, respawn, `/place`) passes ahead, in batches of its own.
+- `RUSTCRAFT_OPT_GENERATION_ABANDONED_AT_CLOSE` (`=0`: the whole list made first): the closing waits for
+  the batch under way only, all dimensions ending together.
+- `RUSTCRAFT_OPT_GENERATION_PLAYER_SQUARE_APART` (OFF; `=1`): the 3 × 3 around a player is a batch of its
+  own, handed back before the rest of a 24-chunk batch.
+
+To be measured on the quiet bench: scenes `leave-while-loading` (`generation_stop_ms`, from the new line
+`singleplayer: generation stopped in N ms, N chunks left in the queue`; `closing_total_ms` starts after
+that wait and never showed it) and `teleport-while-loading` (`far_move_first_chunk_ms`,
+`far_move_around_ms`), set `generation-requests`, with `RUSTCRAFT_THREADS` 32, 4 and 1. Computed only, for
+view 32: 3,461 chunks in the list are about 6 s of closing with 32 threads and 52 s with one.
 ## FL-M6: what the pack screens read again
 
 To be measured on the quiet bench; nothing below has been timed yet.
@@ -17529,6 +17558,27 @@ To be measured on the quiet bench; nothing below has been timed yet.
   launcher's asset index (583 KB of JSON) once per launch instead of at each reading of the pack
   list (resource pack screen opened, folder changed). To measure: `slowest frame` when that screen
   opens for the first time. The reading at startup stays; its cost is in the "options" boot mark.
+
+## FL-M3: portals that no longer read or generate their chunks one entity or one chunk at a time
+
+To be measured on the quiet bench; the only times below come from a test on the loaded machine.
+
+- `RUSTCRAFT_OPT_PORTAL_SEARCH_MEMORY` (`=0` restores the old path): the portal blocks of a chunk read
+  from disk by a portal search (17 x 17 chunks back from the Nether) are kept for the session.
+  Every item, mob or minecart that crossed read the same chunks again, all but the 7 x 7 of the
+  arrival's ticket: 20 to 45 ms per entity (computed). A chunk in memory is still read live. To
+  measure: scene `portal-items`, `tick_max_ms` over the window of the twelve items. The first
+  crossing still decodes the whole chunks; reading their palettes only is worth writing if the tick of
+  the first item stands out.
+- `RUSTCRAFT_OPT_GATEWAY_CHUNKS_TOGETHER` (`=0` restores the old path): the first entry in an End gateway
+  looks for an island chunk by chunk, each waiting for its own generation batch; they now come four
+  at a time. Over the twenty gateways of six seeds: 4.0 batches on average instead of 6.3 (7 at most
+  instead of 15), 14 chunks made instead of 12, 26 ms instead of 34 (51 at most instead of 75), the
+  same exit for all 120 (`chunks_loaded_together_lead_to_the_same_exit` keeps three). Over the void:
+  6 batches instead of 18. Far from the second supposed at first: the walk is short on real terrain.
+  To measure: scene `end-gateway`, `tick_max_ms`.
+- No switch (fidelity): a gateway's exit loads the chunks around it before the arrival is worked out,
+  at most nine of them, already loaded on an ordinary crossing.
 
 ## FL-M5: what the screens outside a world no longer wait for
 
@@ -17590,6 +17640,16 @@ been timed yet.
   for every player as long as it had none. With `RUSTCRAFT_PERFLOG`, each skin prints the time
   since its request: 30 players joining at once tell whether one thread is enough.
 
+## M32: water contact of the fish, once per tick
+
+To be measured on the quiet bench; nothing below has been timed yet.
+
+- No switch (a fidelity fix): fish, tadpoles, squids, axolotls and pandas joined the kinds that read
+  the water in their whole box before each tick (frogs, turtles, equines, guardians, dolphins,
+  nautiluses); a school of fish costs that many more box readings per tick.
+- To measure: `water_track` on 1,000 cod, then 1,000 squids, in deep water and on land, against the
+  same number of cows (which read nothing). If it shows in the tick, keep the answer of an entity
+  whose position and surrounding section have not changed.
 ## FL-M9: screenshots without waiting for the GPU, and how late the terrain shows
 
 To be measured on the quiet bench; nothing below has been timed yet.
@@ -17660,3 +17720,37 @@ corners of the square around each player were not loaded, so nothing lived there
   else for the slowest tick; the median is the price of what now lives.
 - A guest in another world than the host makes the server list the square again at each tick (one
   table lookup per chunk of it, nothing to load): only worth a memo per world if it shows.
+## M08 (fidelity): marked fluids, saved ticks and forced chunks woken with their neighbours (to be measured on the quiet bench)
+
+A chunk takes up its marked positions and its saved ticks once its 8 neighbours are there
+(`Server::wake_chunks`, `crates/rc-sim/src/blocks/wake.rs`); the marks were thrown away before.
+
+- Cost. Nothing to wake: one flag read per call (the server asks at each send and tick). A chunk
+  arriving: its saved lists read once, as before, then at most one look-up of 9 chunks per chunk
+  still waiting, on the arrivals only. A chunk waking: one fluid tick per marked fluid on the server
+  thread (the price of the game), then the ticks its flow schedules. `RUSTCRAFT_GENLOG=1` prints the
+  chunks woken, the marks taken and the time. To be measured on the quiet bench: a flight over new
+  terrain with aquifers, and the opening of a world.
+- Memory: the marks a generated chunk keeps until it wakes (2 bytes each on disk, one tag each in
+  the compound); the generation's own list is freed when the chunk leaves it.
+- Opening a world with forced chunks in the player's dimension reads them all, two rings included,
+  before the player enters, like the game.
+- Leads. Fluid ticks of several chunks in parallel: not applicable (each one writes blocks its
+  neighbours read, in the game's order). Marks on still water inside a body of water: the fluid tick
+  ends without a write, but still reads its neighbours; a skip of the marks surrounded by the same
+  source would save them, to try only if the bench shows the pass.
+## M27 (fidelity): vehicles stopped by whatever can be pushed (to be measured on the quiet bench)
+
+A cost, not a gain; nothing below has been timed yet.
+
+- Server (`Server::vehicle_obstacles`, `crates/rc-sim/src/vehicle_contacts.rs`): each movement of a
+  boat or a minecart compares the boxes of all the mobs of its world with the zone it sweeps (a
+  bounding test first), then the players, the mannequins (found by kind in the list of decorations)
+  and the vehicles; placing a boat asks once. Only a movement of zero is skipped: a minecart
+  resting off its rails still falls 0.04 against the ground each tick, and looks. To be measured
+  on the quiet bench: a hundred minecarts, rolling then resting, among a thousand mobs.
+- Client (`App::mount_colliders`, `apps/client/src/vehicle_obstacles.rs`): one pass over the loaded
+  entities per tick while the player steers a boat, and per vehicle a piston pushes; those farther
+  than four blocks and its speed are dropped on their box. Nothing on foot nor on a living mount.
+- Lead: the per-chunk lists of mobs would answer the server's question without the whole walk; only
+  worth it if the bench shows the pass.

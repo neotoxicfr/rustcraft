@@ -1404,7 +1404,7 @@ impl Check<'_> {
             }
             let valid = match removed {
                 Some(_) => object(v).map(drop),
-                None => component_data(v).and_then(|v| rc_commands::components::check(&component, &v)),
+                None => component_data(v).and_then(|v| rc_commands::components::check(&component, &v, None)),
             };
             valid.map_err(|why| format!("{key}: {why}"))?;
             if !seen.insert((removed.is_some(), component)) {

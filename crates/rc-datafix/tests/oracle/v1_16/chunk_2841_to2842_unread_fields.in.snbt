@@ -1,0 +1,13 @@
+{
+    DataVersion: 2841,
+    Level: {
+        xPos: 1,
+        Entities: [{id: "minecraft:cow"}, {id: "my:cow"}],
+        TileEntities: "x",
+        TileTicks: [{i: "minecraft:stone"}, {x: 1}],
+        Sections: [{Y: 0b}, 5],
+        Structures: {Starts: 5, References: {}},
+        entities: "new",
+        sections: "new"
+    }
+}

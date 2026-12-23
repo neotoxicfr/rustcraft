@@ -1,0 +1,3 @@
+{DataVersion: 3463, ActiveEffects: [{Id: 24, Duration: 5}], Attributes: [{Name: "horse.jump_strength", Base: 0.5d}, {Name: "minecraft:generic.max_health", Base: 20.0d}], Leash: {X: 1, Y: 2, Z: 3},
+    Inventory: [{id: "minecraft:scute", Count: 1b, Slot: 0b}, 5],
+    EnderItems: [{id: "minecraft:scute", Count: 1b, Slot: 0b}]}

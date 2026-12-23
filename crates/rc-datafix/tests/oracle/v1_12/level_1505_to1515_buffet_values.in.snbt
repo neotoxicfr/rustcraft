@@ -1,0 +1,4 @@
+{
+    DataVersion: 1505, generatorName: "Buffet",
+    generatorOptions: "{\"biome_source\":{\"type\":\"minecraft:fixed\",\"options\":{\"n\":300,\"f\":0.5,\"g\":0.1,\"b\":true,\"i\":70000,\"l\":5000000000,\"one\":1.0,\"e\":1e2,\"m\":-1,\"empty\":[],\"none\":{},\"bytes\":[1,2],\"names\":['a',\"b\"]}}, /* c */ chunk_generator:{type:surface}}"
+}

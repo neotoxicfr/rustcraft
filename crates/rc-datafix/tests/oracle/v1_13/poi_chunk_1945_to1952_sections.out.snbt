@@ -1,0 +1,12 @@
+{
+    03: [],
+    DataVersion: 1945,
+    Sections: {
+        0: {Records: 5},
+        3: {Records: [{pos: [I; 1, 50, 2], free_tickets: 1, type: "minecraft:mason"}]},
+        15: {Records: []}
+    },
+    -1: [],
+    16: [],
+    Other: "x"
+}

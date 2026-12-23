@@ -49,7 +49,7 @@ fn compound(fields: Vec<(&str, Nbt)>) -> Nbt {
 
 /// `can_break` accepting the blocks `blocks` (an id or a `#tag`).
 fn can_break(blocks: &str) -> Nbt {
-    compound(vec![("predicates", Nbt::List(vec![compound(vec![("blocks", Nbt::String(blocks.into()))])]))])
+    compound(vec![("blocks", Nbt::String(blocks.into()))])
 }
 
 /// A `tool` component with one rule for `block` (speed, right for the loot), the rest given.

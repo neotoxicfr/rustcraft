@@ -38,7 +38,6 @@ pub enum Action {
     /// World options (`world_options.rs`): difficulty, lock, personal mode (singleplayer).
     ChangeDifficulty(i32),
     LockDifficulty,
-    ChangeGameMode(i32),
     /// Game rules: request for the values, then sending of the modified rules.
     RequestGameRules,
     SetGameRules(Vec<(String, String)>),
@@ -50,13 +49,15 @@ pub enum Action {
     OpenUrl(String),
     /// Player hidden (true) or shown again in the chat: name (chat message).
     HidePlayer(bool, String),
-    /// Opening to the local network (singleplayer): open, port, guests' commands, forced mode.
-    Publish { open: bool, port: u16, guest: bool, force: Option<i32> },
+    /// World options changed (singleplayer): rights, modes, local network.
+    ChangeWorld(rc_sim::lan::rights::WorldOptions),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Id {
     Pause,
+    /// Game paused without its menu (F3 held with Escape): the title alone over the game.
+    Paused,
     Options,
     Video,
     Sounds,
@@ -88,6 +89,8 @@ pub enum Confirm {
     DiscardRules,
     /// Opening of a link (`World::url`).
     Link,
+    /// Welcome of the demo (`World::demo_keys`).
+    DemoIntro,
 }
 
 impl Id {
@@ -119,6 +122,7 @@ impl Id {
     fn title(self) -> &'static str {
         match self {
             Id::Pause => "menu.game",
+            Id::Paused => "menu.paused",
             Id::Options => "options.title",
             Id::Video => "options.videoTitle",
             Id::Sounds => "options.sounds.title",
@@ -134,6 +138,18 @@ impl Id {
             id => crate::world_options::title(id).unwrap_or(""),
         }
     }
+}
+
+/// Pause screen opened by Escape: without its menu when the debug modifier is held and the game
+/// really stops (singleplayer closed to the LAN), the full menu in every other case.
+pub(crate) fn pause_screen(debug_modifier: bool, solo: bool, published: bool) -> Id {
+    if debug_modifier && solo && !published { Id::Paused } else { Id::Pause }
+}
+
+/// Key of the social interactions: it opens the screen on a server or in a world open to the LAN;
+/// otherwise the game only says that it is for multiplayer.
+pub(crate) fn social_opens(solo: bool, published: bool) -> bool {
+    !solo || published
 }
 
 /// Setting displayed by a component.
@@ -310,7 +326,7 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
             r.push(Row::Big(Device));
             r.extend(pairs(&[
                 Bool("showSubtitles", "options.showSubtitles"),
-                Bool("directionalAudio", "options.directionalAudio"),
+                Bool(DIRECTIONAL_AUDIO, "options.directionalAudio"),
                 Choice(
                     "musicFrequency",
                     "options.music_frequency",
@@ -551,9 +567,9 @@ fn current_int(key: &str, o: &Options, k: Sk) -> i32 {
     match k {
         Sk::Int(..) => o.i(key),
         Sk::Mul(_, _, m) => o.i(key) / m,
-        Sk::Div(_, _, d) => (o.f(key) * d).round() as i32,
+        Sk::Div(_, _, d) => (o.f(key) * d) as i32,
         Sk::Fov => o.fov(),
-        Sk::Wheel => (o.f(key).log10() * 100.0).round() as i32,
+        Sk::Wheel => (o.f(key).log10() * 100.0).floor() as i32,
         Sk::Preset => PRESET_NAMES.iter().position(|p| *p == o.s(key)).unwrap_or(1) as i32,
         Sk::Modes => crate::video::mode_index(o.s(key)),
         Sk::Unit | Sk::Square => 0,
@@ -581,7 +597,6 @@ fn slider_pos(key: &str, o: &Options) -> f64 {
         Sk::Unit => o.f(key),
         Sk::Square => o.f(key).sqrt(),
         Sk::Preset => f64::from(current_int(key, o, k)) / 3.0,
-        Sk::Wheel => f64::from(current_int(key, o, k) + 200) / 300.0,
         _ => {
             let (lo, hi) = int_range(k).unwrap_or((0, 1));
             int_pos(current_int(key, o, k), lo, hi)
@@ -596,7 +611,6 @@ fn pos_value(key: &str, v: f64) -> Val {
         Sk::Unit => Val::F(v),
         Sk::Square => Val::F(v * v),
         Sk::Preset => int_value(k, ((v * 4.0).floor() as i32).clamp(0, 3)),
-        Sk::Wheel => int_value(k, (v * 300.0).round() as i32 - 200),
         _ => {
             let (lo, hi) = int_range(k).unwrap_or((0, 1));
             int_value(k, pos_int(v, lo, hi))
@@ -724,6 +738,8 @@ fn opt_label(lang: &rc_text::Lang, o: &Options, opt: &Opt, pending: Option<&Val>
         }
         Opt::Slider(key, name) => {
             let v = pending.cloned().unwrap_or_else(|| match o.ty(key) {
+                // Written from the handle, itself placed on a step of the value kept.
+                _ if matches!(slider_kind(key), Sk::Wheel) => pos_value(key, slider_pos(key, o)),
                 Some(Ty::Int(..)) => Val::I(o.i(key)),
                 Some(Ty::Enum(_) | Ty::RawStr) => Val::S(o.s(key).to_owned()),
                 _ => Val::F(o.f(key)),
@@ -751,6 +767,8 @@ fn opt_label(lang: &rc_text::Lang, o: &Options, opt: &Opt, pending: Option<&Val>
 const OPT_BASE: u32 = 100;
 const BIND: u32 = 1000;
 const RESET: u32 = 2000;
+/// Titles of the key list, one id per category (the focus is found again by its id).
+const CATEGORY: u32 = 900;
 const DONE: u32 = 50;
 const RESET_ALL: u32 = 51;
 const SEARCH: u32 = 52;
@@ -859,6 +877,8 @@ const OUTDATED: (i32, i32) = (i32::MAX, i32::MAX);
 #[derive(Default)]
 pub struct Menus {
     stack: Vec<Screen>,
+    /// Screens a server dialog took the place of: back when it closes.
+    aside: Vec<Screen>,
     /// Clicks to sound (`ui.button.click`).
     pub clicks: u32,
     pub languages: Vec<Language>,
@@ -888,23 +908,55 @@ impl Menus {
         }
     }
 
-    /// Game state seen by the world options; a change rebuilds the top screen.
+    /// Game state seen by the world options; a change rebuilds the top screen. The rights lost
+    /// close the game rules, and the world options of someone else's server.
     pub fn set_world(&mut self, ctx: crate::world_options::Ctx) {
         if self.world.ctx != ctx {
-            self.world.ctx = ctx;
-            if let Some(top) = self.stack.last_mut() {
-                top.size = (-2, -2);
+            let before = std::mem::replace(&mut self.world.ctx, ctx);
+            let mut closed = None;
+            if self.top() == Some(Id::GameRules) && before.op_level >= 2 && ctx.op_level < 2 {
+                closed = self.stack.pop();
+            }
+            if self.top() == Some(Id::WorldOptions) && self.world.world_options_follow(&before) {
+                closed = self.stack.pop();
+            }
+            match closed {
+                Some(s) => self.returned(s.panel.keyboard),
+                None => self.rebuild(),
             }
         }
+    }
+
+    /// The top screen is built again from what it shows (one already waiting for a whole new layout
+    /// still gets it).
+    pub(crate) fn rebuild(&mut self) {
+        if let Some(top) = self.stack.last_mut().filter(|s| s.size != OUTDATED) {
+            top.size = (-2, -2);
+        }
+    }
+
+    /// The screen over the top one closed, the last input being the keyboard or not: laid out again as
+    /// after a resize, without the focus it had when it was left.
+    pub(crate) fn returned(&mut self, keyboard: bool) {
+        if let Some(top) = self.stack.last_mut() {
+            top.panel.clear_focus();
+            top.panel.keyboard = keyboard;
+            top.size = OUTDATED;
+        }
+    }
+
+    /// End of the credits scroll: back to the screen that opened it.
+    fn close_roll(&mut self) {
+        self.roll = None;
+        let keyboard = self.stack.last().is_some_and(|s| s.panel.keyboard);
+        self.returned(keyboard);
     }
 
     /// Values of the game rules received (first answer only, like the game).
     pub fn game_rules(&mut self, values: Vec<(String, String)>) {
         if self.world.rules.is_none() && self.stack.iter().any(|s| s.id == Id::GameRules) {
             self.world.rules = Some(values);
-            if let Some(top) = self.stack.last_mut() {
-                top.size = (-2, -2);
-            }
+            self.rebuild();
         }
     }
 
@@ -929,10 +981,49 @@ impl Menus {
 
     pub fn close_all(&mut self) {
         self.stack.clear();
+        self.aside.clear();
+    }
+
+    /// A server dialog takes the place of the open screens. True if their last input was Tab or an
+    /// arrow.
+    pub fn set_aside(&mut self) -> bool {
+        let keyboard = self.stack.last().is_some_and(|s| s.panel.keyboard);
+        self.aside = std::mem::take(&mut self.stack);
+        keyboard
+    }
+
+    /// The dialog closed: the screens it took the place of are back.
+    pub fn bring_back(&mut self) {
+        let aside = std::mem::take(&mut self.aside);
+        if self.stack.is_empty() {
+            self.stack = aside;
+            // The window, the texts or the game may have changed since.
+            if let Some(top) = self.stack.last_mut()
+                && top.size.0 >= 0
+            {
+                top.size = OUTDATED;
+            }
+        }
+    }
+
+    pub fn is_aside(&self) -> bool {
+        !self.aside.is_empty()
+    }
+
+    /// Opens a screen over the game itself: no key pressed out of a screen counts as the last input,
+    /// Escape included, so nothing has the focus until Tab or an arrow.
+    pub(crate) fn open_over_game(&mut self, id: Id) {
+        self.open(id, false);
     }
 
     /// Opens a screen over the others; `keyboard`: opened by keyboard (initial focus).
     pub fn open(&mut self, id: Id, keyboard: bool) {
+        if id == Id::Social {
+            self.world.social_opened();
+        }
+        if let Some(left) = self.stack.last_mut() {
+            left.panel.clear_focus();
+        }
         let mut panel = Panel::default();
         panel.keyboard = keyboard;
         self.stack.push(Screen {
@@ -959,7 +1050,9 @@ impl Menus {
         if s.size == size {
             return;
         }
-        let first = s.size.0 < 0;
+        // Built again in place, a screen keeps its focus; a new one gets its initial focus, and so does
+        // the pause menu when it is laid out again (resize, return from another screen).
+        let first = s.panel.widgets.is_empty() || (s.id == Id::Pause && s.size != (-2, -2));
         let focus_id = s.panel.focus.and_then(|i| s.panel.widgets.get(i)).map(|w| w.id);
         let scroll = s.panel.list.as_ref().map(|l| l.scroll);
         let keyboard = s.panel.keyboard;
@@ -984,6 +1077,7 @@ impl Menus {
             l.set_scroll(sc);
         }
         if first {
+            s.panel.focus = None;
             s.panel.initial_focus(keyboard);
             if matches!(s.id, Id::Language | Id::GameRules | Id::Social) {
                 s.panel.focus = s.panel.widgets.iter().position(|w| w.id == SEARCH);
@@ -1002,7 +1096,7 @@ impl Menus {
             out.push(Action::Changed);
         }
         match s.id {
-            Id::Pause => out.push(Action::Resume),
+            Id::Pause | Id::Paused => {}
             Id::Language => {
                 if let Some(code) = s.chosen_language()
                     && code != o.s("lang")
@@ -1014,9 +1108,12 @@ impl Menus {
             }
             _ => out.push(Action::Save),
         }
-        // The screen below rebuilds its labels (values changed in the sub-screen).
-        if let Some(top) = self.stack.last_mut() {
-            top.size = (-2, -2);
+        // The screen below is laid out again (values changed in the sub-screen); the last screen over
+        // the world gives it back.
+        if self.is_open() {
+            self.returned(s.panel.keyboard);
+        } else if !self.outside {
+            out.push(Action::Resume);
         }
     }
 
@@ -1066,6 +1163,7 @@ impl Menus {
                         }
                         crate::world_options::Step::Pop(n) => Some(Next::PopN(n)),
                         crate::world_options::Step::Open(target) => Some(Next::Open(target, top.panel.keyboard)),
+                        crate::world_options::Step::Replace(target) => Some(Next::Replace(target, top.panel.keyboard)),
                     };
                 }
                 (Id::Pause, Event::Press(DISCONNECT)) => {
@@ -1139,7 +1237,7 @@ impl Menus {
                                 if let Some(w) = top.panel.get_mut(wid)
                                     && let Kind::Slider { value, .. } = &mut w.kind
                                 {
-                                    *value = int_pos(n, lo, hi);
+                                    *value = if let Sk::Preset = k { slider_pos(key, o) } else { int_pos(n, lo, hi) };
                                 }
                             }
                         }
@@ -1164,6 +1262,10 @@ impl Menus {
                 }
                 Some(Next::Open(target, kb)) => {
                     self.clicks += self.stack.last_mut().map_or(0, |s| std::mem::take(&mut s.panel.clicks));
+                    self.open(target, kb);
+                }
+                Some(Next::Replace(target, kb)) => {
+                    self.clicks += self.stack.pop().map_or(0, |s| s.panel.clicks);
                     self.open(target, kb);
                 }
                 Some(Next::Pop) => {
@@ -1267,7 +1369,7 @@ impl Menus {
     pub fn key(&mut self, gui: &Gui, o: &mut Options, k: KeyCode, mods: ModifiersState) -> Vec<Action> {
         if let Some(r) = &mut self.roll {
             if r.key(k, true) {
-                self.roll = None;
+                self.close_roll();
             }
             return Vec::new();
         }
@@ -1280,6 +1382,14 @@ impl Menus {
             s.size = (-2, -2);
             return vec![Action::Save];
         }
+        // Social interactions: their own key closes them, unless it goes to the search field.
+        if self.stack.last().is_some_and(|s| s.id == Id::Social && !s.panel.typing())
+            && options::key_name(k) == o.s("key_key.socialInteractions")
+        {
+            let mut out = Vec::new();
+            self.pop(o, &mut out);
+            return out;
+        }
         let mut ev = Vec::new();
         let used = match self.stack.last_mut() {
             Some(s) => s.panel.key(k, mods, &mut ev),
@@ -1287,9 +1397,10 @@ impl Menus {
         };
         let mut out = self.handle(gui, o, ev);
         if !used && k == KeyCode::Escape {
+            let keyboard = self.stack.last().is_some_and(|s| s.panel.keyboard);
             match self.stack.last().map(|s| s.id) {
                 Some(id) if crate::world_options::owns(id) => match crate::world_options::escape(id, &mut self.world) {
-                    crate::world_options::Step::Open(target) => self.open(target, true),
+                    crate::world_options::Step::Open(target) => self.open(target, keyboard),
                     crate::world_options::Step::Pop(n) => {
                         for _ in 0..n {
                             self.pop(o, &mut out);
@@ -1297,6 +1408,13 @@ impl Menus {
                     }
                     _ => {}
                 },
+                Some(Id::Language) => {
+                    // Left without confirming: the language highlighted is not applied.
+                    if let Some(l) = self.stack.last_mut().and_then(|s| s.panel.list.as_mut()) {
+                        l.selected = None;
+                    }
+                    self.pop(o, &mut out);
+                }
                 _ => self.pop(o, &mut out),
             }
         }
@@ -1313,15 +1431,29 @@ impl Menus {
     }
 
     /// Drawing of the top screen (§ 1.12): menu background, title, components, tooltip.
-    pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>, time: f64) {
+    pub fn draw(
+        &mut self,
+        gui: &mut Gui,
+        q: &wgpu::Queue,
+        o: &Options,
+        mouse: Option<(f32, f32)>,
+        time: f64,
+        heads: crate::world_options::Heads<'_>,
+    ) {
         if let Some(r) = &mut self.roll {
             r.draw(gui, q, o.i("menuBackgroundBlurriness"));
             if r.finished(gui.height) {
-                self.roll = None;
+                self.close_roll();
             }
             return;
         }
         self.layout(gui, o);
+        if let Some(s) = self.stack.last().filter(|s| s.id == Id::Paused) {
+            // Neither blur nor veil nor button: the game stays visible under the title.
+            gui.next_layer();
+            widgets::centered(gui, q, &s.title, gui.width as i32 / 2, 10, 0xffff_ffff);
+            return;
+        }
         let n = self.stack.len();
         let popup = n >= 2 && self.stack.last().is_some_and(|s| crate::world_options::is_popup(s.id));
         gui.next_layer();
@@ -1373,15 +1505,16 @@ impl Menus {
             for wd in s.panel.widgets.iter().filter(|wd| (BIND..RESET).contains(&wd.id) && !wd.tooltip.is_empty()) {
                 let (x, y, _, hh) = s.panel.rect(wd);
                 let (x, mid) = (x - 6, y + hh / 2);
-                gui.fill(x as f32, (mid - 9) as f32, (x + 3) as f32, (mid + 9) as f32, 0xffff_ff00);
+                gui.fill(x as f32, (mid - 9) as f32, (x + 3) as f32, (mid + 8) as f32, 0xffff_ff00);
             }
             gui.set_clip(None);
         }
         crate::world_options::draw(s.id, gui, q, &self.world, &s.panel, time);
         if s.id == Id::Social {
             let world = &self.world;
-            s.panel
-                .draw_with(gui, q, mouse, time, &mut |g, q, l| crate::world_options::draw_social_rows(g, q, world, l));
+            s.panel.draw_with(gui, q, mouse, time, &mut |g, q, l| {
+                crate::world_options::draw_social_rows(g, q, world, l, heads);
+            });
         } else {
             s.panel.draw(gui, q, mouse, time);
         }
@@ -1392,6 +1525,7 @@ impl Menus {
 enum Next {
     Clear,
     Open(Id, bool),
+    Replace(Id, bool),
     Pop,
     PopN(usize),
 }
@@ -1529,6 +1663,9 @@ fn refresh_labels(s: &mut Screen, gui: &Gui, o: &Options) {
         if matches!(opt, Opt::Choice(GRAPHICS_API, ..)) {
             w.set_tooltip(gui, &graphics_api_tooltip(gui, o));
         }
+        if matches!(opt, Opt::Bool(DIRECTIONAL_AUDIO, _)) {
+            w.set_tooltip(gui, &tr(&gui.lang, directional_audio_tooltip(o), &[]));
+        }
         // Maximum anisotropy: a slider showing its value, active only with the anisotropic
         // filtering (which the filtering button or the preset can change on this screen).
         if matches!(opt, Opt::Slider(MAX_ANISOTROPY, _)) {
@@ -1565,6 +1702,8 @@ fn opt_widget(gui: &Gui, o: &Options, opt: &Opt, id: u32, x: i32, y: i32, w: i32
     };
     if matches!(*opt, Opt::Choice(GRAPHICS_API, ..)) {
         wd.set_tooltip(gui, &graphics_api_tooltip(gui, o));
+    } else if matches!(*opt, Opt::Bool(DIRECTIONAL_AUDIO, _)) {
+        wd.set_tooltip(gui, &tr(&gui.lang, directional_audio_tooltip(o), &[]));
     } else if !tip.is_empty() && gui.lang.map.contains_key(&tip) {
         wd.set_tooltip(gui, &tr(&gui.lang, &tip, &[]));
     }
@@ -1598,6 +1737,12 @@ fn wheel_scale(cur: i32, max: u32, dy: f64) -> Option<i32> {
 /// Graphics API setting, applied at the next startup (`gpu_backend`).
 const GRAPHICS_API: &str = "preferredGraphicsBackend";
 const MAX_ANISOTROPY: &str = "maxAnisotropyBit";
+const DIRECTIONAL_AUDIO: &str = "directionalAudio";
+
+/// Tooltip of the directional audio switch: one per state.
+fn directional_audio_tooltip(o: &Options) -> &'static str {
+    if o.b(DIRECTIONAL_AUDIO) { "options.directionalAudio.on.tooltip" } else { "options.directionalAudio.off.tooltip" }
+}
 
 /// A value applied only at startup has changed since launch (red banner of
 /// the video screen).
@@ -1637,9 +1782,10 @@ fn row_layout(row: &Row, top: i32, first: bool) -> (i32, i32) {
     }
 }
 
-/// The friends list can be opened: neither a demo launch nor `--offlineDeveloperMode`.
+/// The friends list of the Microsoft account cannot be opened: no screen of ours shows it, so its
+/// buttons are inactive, as the game's are in a demo or with `--offlineDeveloperMode`.
 pub(crate) fn friends_available() -> bool {
-    !rc_sim::demo::launch_demo() && !rc_client::session::offline_developer_mode()
+    false
 }
 
 /// Friends button of the pause and title screens: message of the game; when the friends list is
@@ -1692,8 +1838,7 @@ fn build(
                 b(ADVANCEMENTS, 4, 74, 98, "gui.advancements"),
                 b(STATS, 110, 74, 98, "gui.stats"),
                 // Icons: report a bug and give feedback (confirmed link), friends list of the
-                // Microsoft account (active outside demo, like the game; the offline developer
-                // mode is not supported), social interactions.
+                // Microsoft account (inactive: `friends_available`), social interactions.
                 icon(REPORT_BUGS, 60, "pause_menu/bug", "menu.reportBugs"),
                 icon(FEEDBACK, 84, "pause_menu/social_interactions", "menu.sendFeedback"),
             ];
@@ -1722,6 +1867,7 @@ fn build(
                 if crate::world_list::solo_open() { "menu.returnToMenu" } else { "menu.disconnect" },
             ));
         }
+        Id::Paused => {}
         id if crate::world_options::owns(id) => {
             (widgets, list) = crate::world_options::build(id, gui, o, world, search);
         }
@@ -1774,18 +1920,10 @@ fn build(
             for &i in &order {
                 if cat != Some(KEYS[i].2) {
                     cat = Some(KEYS[i].2);
-                    let label = chars(&format!("§l§n{}", t(KEYS[i].2.key())));
-                    let mut lw = Widget::new(
-                        0,
-                        Kind::Label { color: 0xffff_ffff, centered: true },
-                        0,
-                        2 + top + 10,
-                        w,
-                        9,
-                        label,
-                    );
-                    lw.in_list = true;
-                    widgets.push(lw);
+                    let (id, text) = (CATEGORY + KEYS[i].2 as u32, chars(&t(KEYS[i].2.key())));
+                    let mut title = Widget::new(id, Kind::Title, l.x, 2 + top + 1, w, 17, text);
+                    title.in_list = true;
+                    widgets.push(title);
                     top += 20;
                 }
                 let key = bound(i);
@@ -1793,7 +1931,7 @@ fn build(
                     0,
                     Kind::Label { color: 0xffff_ffff, centered: false },
                     left + 2,
-                    2 + top + 8,
+                    2 + top + 6,
                     150,
                     9,
                     chars(&name(i)),
@@ -1843,9 +1981,7 @@ fn build(
         Id::Language => {
             // Header of 36 (title, search 200 × 15), footer of 53 (§ 3.11).
             let mut field = TextField::new(chars(&format!("§7§o{}", t("gui.language.search"))));
-            field.text = search.chars().collect();
-            field.cursor = field.text.len();
-            field.anchor = field.cursor;
+            field.replace(search.chars().collect(), usize::MAX);
             widgets.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 17, 200, 15, Vec::new()));
             let mut l = List::new(0, 36, w, h - 36 - 53, 270, 18);
             let needle = search.to_lowercase();
@@ -1925,6 +2061,10 @@ fn build(
 }
 
 #[cfg(test)]
+#[path = "tests_ecarts_m36.rs"]
+mod tests_ecarts_m36;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1945,7 +2085,7 @@ mod tests {
         assert_eq!(pos_value("maxFps", 1.0), Val::I(260));
         assert_eq!(pos_value("fov", 0.0), Val::F(-1.0));
         assert_eq!(pos_value("graphicsPreset", 0.5), Val::S("fabulous".into()));
-        assert!((slider_pos("mouseWheelSensitivity", &o) - 2.0 / 3.0).abs() < 1e-9);
+        assert_eq!(slider_pos("mouseWheelSensitivity", &o), 200.5 / 301.0);
         assert_eq!(slider_pos("gamma", &o), 0.5);
     }
 

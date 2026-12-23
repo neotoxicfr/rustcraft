@@ -1,0 +1,13 @@
+{
+    generatorOptions: {
+        biome: "minecraft:plains",
+        layers: [
+            {block: "minecraft:bedrock", height: 1},
+            {block: "minecraft:stone", height: 3},
+            {block: "minecraft:cut_sandstone", height: 52}
+        ],
+        structures: {village: {}}
+    },
+    generatorName: "flat",
+    DataVersion: 1343
+}

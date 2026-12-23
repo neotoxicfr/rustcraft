@@ -211,10 +211,10 @@ fn portal_parity_with_official_server() {
     let mut after = open_world(&refdir.join("ref-after"), data);
     s.enter_world("minecraft:overworld");
     s.load_now(&[(12, 12)]);
-    let a = s.nether_destination([201, 101, 200], [201.5, 101.2, 200.5], 0.25, 0.25, false).expect("to the Nether");
+    let a = s.nether_destination([201, 101, 200], [201.5, 101.2, 200.5], 0.25, 0.25, false, false).expect("to the Nether");
     s.enter_world("minecraft:the_nether");
     s.load_now(&[(-4, 2)]);
-    let b = s.nether_destination([-60, 71, 41], [-59.5, 71.2, 41.5], 0.25, 0.25, false).expect("to the surface");
+    let b = s.nether_destination([-60, 71, 41], [-59.5, 71.2, 41.5], 0.25, 0.25, false, false).expect("to the surface");
     eprintln!("rc-sim: Nether {:?}; surface {:?}", a.pos, b.pos);
     let mine_n = portal_blocks(&mut s, "minecraft:the_nether", -1..=3, -1..=3);
     let theirs_n = portal_blocks(&mut after, "minecraft:the_nether", -1..=3, -1..=3);
@@ -341,6 +341,7 @@ pub(crate) fn open_world_session(dir: &std::path::Path, data: Arc<rc_data::Versi
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     match Server::open(opts, uuid, data, peer, Arc::new(AtomicBool::new(false))) {
         Ok(s) => (s, session),
@@ -679,7 +680,7 @@ fn arrows_tnt_and_mobs_pass_nether_portal_but_not_wither() {
 }
 
 /// The player's pearl passes the portal, falls into the Nether and takes its player along (5 damage,
-/// return delay set: the pearl was on delay).
+/// no return delay left: the pearl's was over).
 #[test]
 fn ender_pearl_through_portal_takes_its_owner_along() {
     let Some((mut s, session, dir)) = open_new_world_session("g4f05-pearl", 1_234_567_890_123_456_789) else { return };
@@ -699,11 +700,49 @@ fn ender_pearl_through_portal_takes_its_owner_along() {
         }
     }
     assert_eq!(s.dim.name, NETHER, "player taken by their pearl");
-    assert!(s.dims.player.cooldown > 0, "return delay set");
+    // The pearl fell to the ground for longer than its own 2 ticks of delay.
+    assert_eq!(s.dims.player.cooldown, 0, "return delay passed on");
     assert!(s.life.vit.health < health, "pearl damage");
     assert!(!crate::projectiles::holds_player_pearl(&s.proj, s.uuid));
     // Teleport sound played after the passage, in the arrival dimension: heard.
     assert_eq!(sounds_heard(&s, &session, "minecraft:entity.player.teleport"), 1, "pearl sound");
+    // Landing while still on delay, a pearl hands its player the player's own delay.
+    let [x, y, z] = s.pos;
+    throw(&mut s, PKind::EnderPearl, [x, y + 0.3, z], [0.0, -0.8, 0.0], owner);
+    let pearl = s.proj.list.last().expect("pearl").id;
+    s.dims.ents.entry(pearl).or_default().cooldown = 2;
+    s.projectiles_tick();
+    assert!(!crate::projectiles::holds_player_pearl(&s.proj, s.uuid), "second pearl still flying");
+    assert_eq!(s.dims.player.cooldown, crate::portal::PLAYER_COOLDOWN, "delay of a pearl still on its own");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A projectile may use a portal again 2 ticks after a passage (300 before, as for any entity); a
+/// shulker bullet takes the portal in the very tick it enters it (one tick later before).
+#[test]
+fn projectile_return_delay_is_two_ticks() {
+    let Some((mut s, dir)) = open_new_world("m17-delay", 1_234_567_890_123_456_789) else { return };
+    ready(&mut s);
+    s.game_mode = 1;
+    let spawn = s.level.spawn_pos;
+    let base = build_lit_frame(&mut s, [spawn[0] + 6, 0, spawn[2] + 3]);
+    let (bx, by, bz) = (f64::from(base[0]), f64::from(base[1]), f64::from(base[2]));
+    s.pos = [bx, by, bz + 8.5];
+    let bullet = throw(&mut s, PKind::ShulkerBullet, [bx, by + 1.2, bz - 0.2], [0.0, 0.0, 0.3], None);
+    s.projectiles_tick();
+    let through = parked_world(&s, NETHER).proj.list.iter().any(|q| q.uuid == bullet);
+    assert!(through, "bullet still on the surface after the tick that took it into the portal");
+    let arrow = throw(&mut s, PKind::Arrow, [bx, by + 1.5, bz - 2.0], [0.0, 0.0, 0.6], None);
+    let mut left = None;
+    for _ in 0..8 {
+        ticks(&mut s, 1);
+        let nether = parked_world(&s, NETHER);
+        if let Some(p) = nether.proj.list.iter().find(|p| p.uuid == arrow) {
+            left = s.dims.ents.get(&p.id).map(|e| e.cooldown);
+            break;
+        }
+    }
+    assert!(left.is_some_and(|c| (0..=2).contains(&c)), "delay on arrival: {left:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -770,26 +809,9 @@ fn projectiles_and_dismount_respect_the_world_border() {
     assert!(a.pos[0] < 10.0 && a.vel[0] < 0.0, "arrow sent back: {:?} {:?}", a.pos, a.vel);
     assert!(!s.proj.list.iter().any(|p| p.uuid == snow), "snowball broken on the border");
     // Llama spit: its own ray also stops at the border (spit removed).
-    let spit = crate::mobs::mounts::llama::Spit {
-        id: 999_999,
-        owner: -1,
-        pos: [8.0, y, 8.5],
-        vel: [3.0, 0.0, 0.0],
-        yaw: 0.0,
-        pitch: 0.0,
-        rng: crate::mobs::jrand::JRand::new(1),
-        removed: false,
-        left_owner: true,
-        tick: 0,
-        rank: 0,
-    };
-    s.mobs.mounts.spits.push(spit);
-    s.spits_tick();
-    assert!(
-        !s.mobs.mounts.spits.iter().any(|x| x.id == 999_999 && !x.removed),
-        "spit passed through the border: {:?}",
-        s.mobs.mounts.spits.iter().map(|x| x.pos).collect::<Vec<_>>()
-    );
+    let spit = s.put_spit(-1, [8.0, y, 8.5], [3.0, 0.0, 0.0], 0, true);
+    s.projectiles_tick();
+    assert!(!s.proj.list.iter().any(|x| x.id == spit), "spit passed through the border");
     // Dismount: stone floor at x = 5 and x = 12, only the place inside the border counts.
     let stone = s.default_state("minecraft:stone");
     for x in [5, 12] {
@@ -806,8 +828,7 @@ fn anchor_deplete_sound_goes_to_the_respawning_player_only() {
     let Some((mut s, session, dir)) = open_new_world_session("g4f05-anchor", 80) else { return };
     ready(&mut s);
     crate::lan::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
-    let req = crate::lan::Publish { open: true, port: 0, guest_commands: false, force_mode: Some(0) };
-    s.lan_publish(&req).expect("opening");
+    s.lan_publish(0).expect("opening");
     let uuid = rc_client::offline_uuid("Guest");
     let mut ctx = s.new_player_ctx("Guest", uuid, 2, 0, Some(0));
     ctx.loaded = true;
@@ -927,15 +948,15 @@ fn portal_ticket_lifetime_and_levels() {
     t.apply();
     assert_eq!((t.level((0, 0)), t.level((2, -1)), t.level((3, 3))), (30, 32, 33));
     for now in 0..150 {
-        t.purge(now);
+        t.purge(now, |_| false);
     }
     t.place((0, 0));
     for now in 150..450 {
-        t.purge(now);
-        t.purge(now);
+        t.purge(now, |_| false);
+        t.purge(now, |_| false);
     }
     assert!(!t.is_empty(), "renewed ticket gone early");
-    t.purge(450);
+    t.purge(450, |_| false);
     assert!(t.is_empty(), "ticket kept past its 300 ticks");
 }
 

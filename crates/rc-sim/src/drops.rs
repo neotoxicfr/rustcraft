@@ -160,6 +160,9 @@ pub struct ItemEnt {
     /// W8c: thrower (`Owner`: the player who threw it, the allay who threw it) — triggers
     /// `thrown_item_picked_up_by_*`.
     pub thrower: Option<crate::mobs::mob::Ent>,
+    /// Profile of the player who threw it (`Thrower`), whoever is installed. Apart from the item:
+    /// few are thrown, and the entries walked every tick do not grow.
+    pub thrown_by: Option<Box<u128>>,
     /// Yaw drawn at creation (random, never changed afterwards): it rotates the velocity at the
     /// passage of an End portal.
     pub yaw: f32,
@@ -273,6 +276,7 @@ impl ItemEnt {
             health: 0,
             body: server_body([0.0; 3], [0.0; 3], ITEM_SIZE, 0.2125),
             thrower: None,
+            thrown_by: None,
             yaw: 0.0,
             fire: 0,
             fire_flag: false,
@@ -619,6 +623,7 @@ impl Server {
             health: 5,
             body,
             thrower: None,
+            thrown_by: None,
             yaw,
             fire: 0,
             fire_flag: false,
@@ -713,7 +718,18 @@ impl Server {
         self.spawn_item(pos, vel, stack, 40);
         if !randomly {
             self.set_last_thrower(crate::mobs::mob::Ent::Player); // W8c: thrown by hand
+            let me = self.uuid;
+            if let Some(d) = self.life.drops.last_mut() {
+                d.thrown_by = Some(Box::new(me));
+            }
         }
+    }
+
+    /// Item `d` as what hears it names it: with the player who threw it, if in this world (a
+    /// shrieker answers that player, the host or a guest).
+    pub(crate) fn item_src(&self, d: &ItemEnt) -> Src {
+        let player = d.thrown_by.as_deref().copied().filter(|&u| self.seat_of_profile_here(u).is_some());
+        Src::Item { player, dampens: dampens_vibrations(&d.stack.id) }
     }
 
     /// Experience orbs.
@@ -883,10 +899,10 @@ impl Server {
         [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(data)]
     }
 
-    /// Every experience orb announced again to the current player's client, which cleared its
-    /// entities (respawn). Announced at its tracking base and the base left as it is, like the
-    /// game: the other players still see the orbs from that base, and the next relative move is
-    /// coded from it for every client.
+    /// Every experience orb announced again to the current player's client, which was told they are
+    /// gone (respawn) or cleared its entities (change of world). Announced at its tracking base and
+    /// the base left as it is, like the game: the other players still see the orbs from that base,
+    /// and the next relative move is coded from it for every client.
     pub(crate) fn reannounce_orbs(&self) {
         for o in self.life.orbs.iter().filter(|o| !o.removed) {
             let (pos, vel) = o.track.announce_state(o.pos, o.vel);
@@ -906,8 +922,8 @@ impl Server {
         f.push(("Health".into(), Nbt::Short(d.health as i16)));
         f.push(("Age".into(), Nbt::Short(d.age as i16)));
         f.push(("PickupDelay".into(), Nbt::Short(d.pickup_delay as i16)));
-        if d.thrower == Some(crate::mobs::mob::Ent::Player) {
-            f.push(("Thrower".into(), crate::nbtio::uuid_nbt(self.uuid))); // W8c
+        if let Some(u) = d.thrown_by.as_deref() {
+            f.push(("Thrower".into(), crate::nbtio::uuid_nbt(*u))); // W8c
         }
         f.push(("Item".into(), d.stack.to_nbt(None)));
         Nbt::Compound(f)
@@ -972,10 +988,10 @@ impl Server {
     pub(crate) fn repair_with_xp(&mut self, mut amount: i32) -> i32 {
         const KEY: &str = "minecraft:repair_with_xp";
         loop {
-            // Equipment slots in the game's order: main hand, off hand, feet, legs, chest, head.
-            let order = [(36 + self.held as usize, "mainhand"), (45, "offhand"), (8, "feet"), (7, "legs"), (6, "chest"), (5, "head")];
             let mut found: Vec<usize> = Vec::new();
-            for (slot, name) in order {
+            // Equipment slots in the game's order.
+            for (k, name) in crate::attrs::SLOTS.into_iter().enumerate() {
+                let slot = crate::player::equipment_slot(self.held, k);
                 let Some(s) = self.slots[slot].as_ref() else { continue };
                 if !self.life.items.damageable(s) || self.life.items.damage(s) <= 0 {
                     continue;
@@ -1187,8 +1203,12 @@ impl Server {
             };
             // Fall distance then landing (`hit_ground` event, block effects).
             if self.fall_step(&mut d.body.fall, old, mv, wet, d.on_ground) {
-                let dampens = dampens_vibrations(&d.stack.id);
-                self.landing_effects(d.pos, below, support, Src::Item { owner: None, dampens });
+                let src = self.item_src(d);
+                self.landing_effects(d.pos, below, support, src);
+            }
+            if std::mem::take(&mut d.body.bounced) {
+                let src = self.item_src(d);
+                self.bounced_off(d.pos, support, self.get(below), false, src);
             }
             if d.on_ground {
                 d.body.fall = 0.0;
@@ -1196,8 +1216,8 @@ impl Server {
             // The block it rests on (step effect), before the blocks it is in, like the game: a
             // shrieker answers its thrower.
             if let Some(under) = d.body.stepped_on {
-                let src = || Src::Item { owner: d.thrower, dampens: dampens_vibrations(&d.stack.id) };
-                self.object_step_on(under, d.pos, src);
+                let src = self.item_src(d);
+                self.object_step_on(under, d.pos, || src);
             }
             // Blocks passed through (or, at rest, those it rests in): a hopper takes it at once.
             self.hopper_item_inside(old, d);
@@ -1210,7 +1230,7 @@ impl Server {
                 return;
             }
             // G5-F02e: plates and tripwire right after its movement (the following ones not moved yet).
-            let src = Src::Item { owner: d.thrower, dampens: dampens_vibrations(&d.stack.id) };
+            let src = self.item_src(d);
             self.contact_triggers(old, d.pos, ITEM_SIZE / 2.0, ITEM_SIZE, d.on_ground, src);
             // Merge with its neighbours in its own tick, before its age moves (every 2 ticks
             // when it changed block, otherwise 40).
@@ -1545,10 +1565,12 @@ impl Server {
 
     /// Storing a picked-up item: returns what did not fit.
     pub(crate) fn pickup_into_inventory(&mut self, s: Stack, creative: bool, selected: usize) -> Option<Stack> {
-        if DropSwitches::current().pickup_in_place {
-            return self.pickup_in_place(s, creative, selected);
-        }
         let items = &self.life.items;
+        // Without the trial on a copy of the slots: adding to the inventory touches no slot when
+        // nothing fits.
+        if DropSwitches::current().pickup_in_place {
+            return inventory_add(&mut self.slots, items, selected, s, creative);
+        }
         let count = s.count;
         // Adding an item to the inventory completes as best it can; the rest stays on the ground.
         let mut probe = self.slots.clone();
@@ -1560,23 +1582,6 @@ impl Server {
                 let _ = inventory_add(&mut self.slots, items, selected, s.clone(), creative);
                 let after: i32 = self.slots.iter().flatten().filter(|t| same(t, &s)).map(|t| t.count).sum();
                 let placed = if creative { count } else { after - before };
-                (placed < count).then(|| Stack { count: count - placed, ..s })
-            }
-        }
-    }
-
-    /// [`Server::pickup_into_inventory`] without the trial on a copy of the slots: adding to the
-    /// inventory touches no slot when nothing fits (its first step always stores at least one
-    /// item when it finds a slot), so the real slots answer the same question.
-    fn pickup_in_place(&mut self, s: Stack, creative: bool, selected: usize) -> Option<Stack> {
-        let count = s.count;
-        let held =
-            |slots: &[Option<Stack>]| -> i32 { slots.iter().flatten().filter(|t| same(t, &s)).map(|t| t.count).sum() };
-        let before = held(&self.slots);
-        match inventory_add(&mut self.slots, &self.life.items, selected, s.clone(), creative) {
-            Some(rest) if rest.count == count => Some(rest),
-            _ => {
-                let placed = if creative { count } else { held(&self.slots) - before };
                 (placed < count).then(|| Stack { count: count - placed, ..s })
             }
         }
@@ -1746,6 +1751,9 @@ impl Server {
         if self.fall_step(&mut o.body.fall, from, mv, wet, o.on_ground) {
             self.landing_effects(o.pos, below, support, Src::Other);
         }
+        if std::mem::take(&mut o.body.bounced) {
+            self.bounced_off(o.pos, support, self.get(below), true, Src::Other);
+        }
         if o.on_ground {
             o.body.fall = 0.0;
         }
@@ -1854,7 +1862,8 @@ impl Server {
                 let vel = crate::nbtio::motion(e.get("Motion")).unwrap_or_default();
                 let delay = crate::nbtio::int(&e, "PickupDelay").unwrap_or(0) as i32;
                 // W8c: thrower re-read (only the player is recognized).
-                let thrower = crate::nbtio::uuid(e.get("Thrower")) == Some(self.uuid);
+                let thrown_by = crate::nbtio::uuid(e.get("Thrower"));
+                let thrower = thrown_by == Some(self.uuid);
                 let before = self.life.drops.len();
                 self.spawn_item(pos, vel, stack, delay);
                 if self.life.drops.len() > before {
@@ -1863,6 +1872,7 @@ impl Server {
                     if let Some([yaw, _]) = crate::nbtio::f32s::<2>(e.get("Rotation")) {
                         d.yaw = yaw;
                     }
+                    d.thrown_by = thrown_by.map(Box::new);
                     if thrower {
                         d.thrower = Some(crate::mobs::mob::Ent::Player);
                     }
@@ -2044,8 +2054,11 @@ impl Server {
     pub(crate) fn on_block_broken(&mut self, p: [i32; 3], state: u32) {
         self.piglin_block_destroyed(p); // F13: block guarded by the piglins
         // Contents before the loot of the block, like the game (which throws them at the removal,
-        // before that loot); consumed here, the removal then finds nothing.
-        self.container_broken(p);
+        // before that loot); consumed here, the removal then finds nothing. In the debug world the
+        // block stays, with its contents.
+        if !self.debug_world {
+            self.container_broken(p);
+        }
         if self.game_mode == 1 {
             return;
         }
@@ -2069,6 +2082,10 @@ impl Server {
             self.hurt_item(held, per_block);
         }
         self.s9_tool_used(tool.as_ref()); // S9: tool wear after mining
+        // The debug world refuses the removal: the tool wears, a block that stays gives nothing.
+        if self.debug_world {
+            return;
+        }
         // Right tool (or block with no requirement): loot, exhaustion, experience.
         let needs = self.data.needs_tool.get(state as usize).copied().unwrap_or(false);
         let correct = !needs || self.tool_correct(tool.as_ref(), state);
@@ -2086,12 +2103,9 @@ impl Server {
         };
         // The loot's draw lends the world to the conditions (location offset of tall grass,
         // breaking player).
-        let drops = if crate::loot::loot_context_borrowed() {
-            let mined = crate::block_loot::BlockRemoval::Mined { tool: tool.as_ref(), by_player: true };
-            self.draw_block_loot(p, state, mined)
-        } else {
-            self.mined_block_loot_with_owned_context(p, state, block, tool.as_ref(), true)
-        };
+        let breaker = crate::block_loot::Breaker::Entity(crate::commands::ents::E::Player.into());
+        let mined = crate::block_loot::BlockRemoval::Mined { tool: tool.as_ref(), breaker };
+        let drops = self.draw_block_loot(p, state, mined);
         for d in drops {
             self.pop_resource(p, d);
         }
@@ -2152,25 +2166,7 @@ impl Server {
         }
     }
 
-    /// Wear of an item of menu 0: Unbreaking, breaking.
-    /// Remaining wear after Unbreaking: each point is avoided with the chance of the enchantment
-    /// (armor: 2n / (5n + 5), other: n / (n + 1)), world's random draw.
-    pub(crate) fn unbreaking_kept(&mut self, s: &Stack, n: i32, armor: bool) -> i32 {
-        let unbreaking = self.life.items.enchantment(s, "minecraft:unbreaking");
-        if unbreaking <= 0 {
-            return n;
-        }
-        let u = unbreaking as f32;
-        let p = if armor { 2.0 * u / (5.0 * u + 5.0) } else { u / (u + 1.0) };
-        let mut removed = 0;
-        for _ in 0..n {
-            if self.life.rng.next_float() < p {
-                removed += 1;
-            }
-        }
-        n - removed
-    }
-
+    /// Wear of the item in one of the player's slots, body and saddle included: Unbreaking, breaking.
     pub(crate) fn hurt_item(&mut self, slot: usize, n: i32) {
         if self.game_mode == 1 {
             return;
@@ -2180,10 +2176,7 @@ impl Server {
         if !items.damageable(&s) {
             return;
         }
-        // Formula chosen by the item (enchantable armor tag), not by the slot: an armor piece held
-        // in hand wears like armor, elytra worn on the chest like an ordinary item.
-        let armor = items.has_tag("minecraft:enchantable/armor", &s.id);
-        let n2 = self.unbreaking_kept(&s, n, armor);
+        let n2 = self.ench_item_count(Some(&s), "minecraft:item_damage", n);
         if n2 <= 0 {
             return;
         }
@@ -2199,16 +2192,9 @@ impl Server {
             crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(max));
             self.slots[slot] = (s.count > 0).then_some(s);
             self.use_stack_emptied(slot); // bow, brush, shield broken mid-use
-            // W8c: break event specific to the slot (47 main hand, 48 off hand, 49-52
-            // head, chest, legs, feet), like the equipment slot.
-            let event = match slot {
-                45 => 48,
-                5 => 49,
-                6 => 50,
-                7 => 51,
-                8 => 52,
-                _ => 47,
-            };
+            // W8c: break event of the equipment slot; any slot of the bag is the main hand's.
+            let k = (1..8).find(|&k| crate::player::equipment_slot(self.held, k) == slot).unwrap_or(0);
+            let event = crate::mobs::gear::BREAK_EVENTS[k];
             let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event }));
         } else {
             crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(dmg));

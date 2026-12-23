@@ -9,11 +9,10 @@ use std::time::{Duration, Instant};
 use rc_client::misc::{Misc as Packet, MinecartStep};
 use rc_mesh::wire::Sections;
 use rc_proto_v777::entity::Meta;
-use rc_text::StyledChar;
+use rc_text::Component;
 
 use crate::App;
 use crate::entities::{Entities, Entity, Kind, rot_lerp};
-use crate::kept_text::Kept;
 use crate::post_fx::Effect;
 use crate::servers::{IconUpdate, ServerList};
 
@@ -67,9 +66,6 @@ pub struct Misc {
     /// Received acceleration power of propelled projectiles.
     pub power: HashMap<i32, f64>,
     carts: HashMap<i32, Cart>,
-    /// "Low disk space" notification: last (re)launch.
-    disk_toast: Option<Instant>,
-    disk_toast_text: Kept<ToastText>,
     pub subtitles: crate::subtitles::Subtitles,
     /// Server list entry of the current connection: (name, address).
     pub server: Option<(String, String)>,
@@ -79,24 +75,11 @@ pub struct Misc {
     pub unsecure_seen: bool,
 }
 
-/// Lines of the "low disk space" notification, wrapped at 200.
-struct ToastText {
-    titles: Vec<Vec<StyledChar>>,
-    lines: Vec<Vec<StyledChar>>,
-    widest: i32,
-}
-
-impl ToastText {
-    fn new(gui: &crate::gui::Gui) -> ToastText {
-        let wrapped = |key: &str| {
-            let c = rc_text::Component::translate(key, vec![]);
-            rc_text::wrap(gui, &rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang)), 200.0)
-        };
-        let titles = wrapped("chunk.toast.lowDiskSpace");
-        let lines = wrapped("chunk.toast.lowDiskSpace.description");
-        let widest = titles.iter().chain(&lines).map(|l| rc_text::width(gui, l)).max().unwrap_or(0);
-        ToastText { titles, lines, widest }
-    }
+/// "Low disk space" notification (§ 5.7), 10 s; another alert while it shows starts its time again.
+pub(crate) fn low_disk_toast(toasts: &mut crate::toasts::Toasts, gui: &crate::gui::Gui) {
+    let text = |key: &str| Component::translate(key, vec![]);
+    let message = text("chunk.toast.lowDiskSpace.description");
+    toasts.system_keyed(gui, Some(("low_disk_space", 0)), &text("chunk.toast.lowDiskSpace"), Some(&message), 10_000.0);
 }
 
 /// Icons received in game, on their way to `servers.dat`: the last one of each server list entry
@@ -203,7 +186,7 @@ fn pickup_life() -> u32 {
 
 /// Middle of the body: (x, (y + eye y) / 2, z).
 fn mid_body(e: &Entity, table: &[[f32; 4]]) -> [f64; 3] {
-    let eye = f64::from(e.dims(table)[1]);
+    let eye = f64::from(e.size(table).eye);
     [e.pos[0], e.pos[1] + eye / 2.0, e.pos[2]]
 }
 
@@ -262,31 +245,6 @@ impl Misc {
                 || !section.is_ok_and(|s| remeshed.contains(s))
         });
     }
-
-    /// "Low disk space" notification (§ 5.7), without a notification manager: top
-    /// right, no sliding.
-    pub fn draw_toast(&mut self, gui: &mut crate::gui::Gui, queue: &wgpu::Queue, duration: f64) {
-        let Some(at) = self.disk_toast else { return };
-        if at.elapsed() > Duration::from_secs_f64(10.0 * duration) {
-            self.disk_toast = None;
-            return;
-        }
-        gui.next_layer();
-        let ToastText { titles, lines, widest } = self.disk_toast_text.get(gui, true, ToastText::new);
-        let w = ((*widest).max(160) + 30) as f32;
-        let h = (20 + 12 * (titles.len().max(1) as i32 - 1) + 12 * lines.len().max(1) as i32) as f32;
-        let x = gui.width.floor() - w;
-        gui.sprite("toast/system", x, 0.0, w, h, 0xffff_ffff);
-        let mut y = if lines.is_empty() { 12.0 } else { 7.0 };
-        for t in titles {
-            gui.text(queue, t, x + 18.0, y, 0xffff_ff00, false, 0);
-            y += 12.0;
-        }
-        for l in lines {
-            gui.text(queue, l, x + 18.0, y, 0xffff_ffff, false, 0);
-            y += 12.0;
-        }
-    }
 }
 
 impl App {
@@ -325,7 +283,11 @@ impl App {
                     self.misc.carts.entry(id).or_default().queue.extend(steps);
                 }
             }
-            Packet::LowDiskSpace => self.misc.disk_toast = Some(Instant::now()),
+            Packet::LowDiskSpace => {
+                if let Some(r) = &self.renderer {
+                    low_disk_toast(&mut self.toasts, &r.gui);
+                }
+            }
             Packet::ServerData { motd: _, icon } => {
                 // MOTD kept by the in-memory entry only (nothing in game); valid icon written
                 // to `servers.dat` in a background task.
@@ -469,7 +431,7 @@ fn lerp_step(f: f32, a: &MinecartStep, b: &MinecartStep) -> MinecartStep {
 /// uses (15 if it is burning, and the kinds that light themselves).
 fn eye_light(e: &Entity, pt: f32, table: &[[f32; 4]], light: &dyn Fn(i32, i32, i32) -> (u8, u8)) -> (u8, u8) {
     let p = e.render_pos(pt);
-    let y = p[1] + f64::from(e.dims(table)[1]);
+    let y = p[1] + f64::from(e.size(table).eye);
     let (b, s) = light(p[0].floor() as i32, y.floor() as i32, p[2].floor() as i32);
     (crate::entity_render::block_light(e, b), s)
 }

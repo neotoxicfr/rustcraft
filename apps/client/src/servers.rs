@@ -45,6 +45,8 @@ pub struct ServerEntry {
     pub pack_status: PackStatus,
     /// Fingerprint of the accepted code of conduct (0 = none).
     pub accepted_code_of_conduct: i32,
+    /// World of the local network part of the list; never written to the file.
+    pub lan: bool,
 }
 
 impl ServerEntry {
@@ -67,6 +69,7 @@ impl ServerEntry {
                 Some(Nbt::Int(v)) => *v,
                 _ => 0,
             },
+            lan: false,
         }
     }
 

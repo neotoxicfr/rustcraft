@@ -1,0 +1,23 @@
+{
+  DataVersion: 4314, seed: 1L, generate_features: 1b, bonus_chest: 0b, dimensions: {
+    "minecraft:overworld": {type: "minecraft:overworld", generator: {type: "minecraft:flat", settings: {
+      biome: "plains", layers: [{block: "minecraft:chain", height: 1}, {block: "chain", height: 2}, {height: 3}], features: 0b
+    }}},
+    the_nether: {type: "minecraft:the_nether", generator: {
+      type: "minecraft:noise", settings: "minecraft:nether",
+      biome_source: {type: "minecraft:multi_noise", preset: "nether"}
+    }},
+    "minecraft:the_end": {type: "minecraft:the_end", generator: {
+      type: "minecraft:noise", settings: "minecraft:end", biome_source: {type: "minecraft:the_end"}
+    }},
+    "a:custom": {type: "minecraft:overworld", generator: {
+      type: "minecraft:noise", settings: {default_block: {Name: "minecraft:chain"}, default_fluid: "chain"},
+      biome_source: {type: "minecraft:checkerboard", biomes: ["plains", "minecraft:desert"]}
+    }},
+    "a:fixed": {type: "minecraft:overworld", generator: {
+      type: "minecraft:noise", settings: {default_block: "minecraft:chain", default_fluid: "minecraft:water"},
+      biome_source: {type: "minecraft:fixed", biome: "plains"}
+    }},
+    "a:debug": {type: "minecraft:overworld", generator: {type: "minecraft:debug"}}
+  }
+}

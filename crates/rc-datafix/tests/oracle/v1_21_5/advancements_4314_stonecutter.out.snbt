@@ -1,0 +1,20 @@
+{
+    "minecraft:adventure/kill_a_mob": {criteria: {"minecraft:zombie": "2025-01-01 00:00:00 +0000", creeper: 5}, done: true},
+    "minecraft:recipes/building_blocks/mossy_stone_brick_slab_from_mossy_stone_bricks_stonecutting": {done: true},
+    "minecraft:recipes/building_blocks/end_stone_brick_stairs_from_end_stone_bricks_stonecutting": {done: true},
+    "minecraft:recipes/building_blocks/quartz_slab_from_quartz_block_stonecutting": {done: true},
+    "minecraft:recipes/decorations/mossy_stone_brick_wall_from_mossy_stone_bricks_stonecutting": {done: true},
+    "minecraft:adventure/kill_all_mobs": {criteria: {"minecraft:zombie": "2025-01-01 00:00:00 +0000"}, done: false},
+    "minecraft:husbandry/bred_all_animals": {criteria: {"minecraft:cow": "2025-01-01 00:00:00 +0000"}, done: false},
+    "minecraft:recipes/decorations/mossy_stone_brick_wall_from_mossy_stone_brick_stonecutting": {done: true},
+    "minecraft:recipes/building_blocks/prismarine_brick_stairs_from_prismarine_bricks_stonecutting": {done: true},
+    "minecraft:adventure/adventuring_time": {criteria: {"minecraft:plains": "2025-01-01 00:00:00 +0000"}, done: false},
+    "minecraft:recipes/building_blocks/end_stone_brick_slab_from_end_stone_bricks_stonecutting": {done: true},
+    "minecraft:recipes/decorations/chain": {done: true},
+    "minecraft:recipes/decorations/end_stone_brick_wall_from_end_stone_bricks_stonecutting": {done: true},
+    "story/root": {done: false},
+    "minecraft:recipes/building_blocks/prismarine_brick_slab_from_prismarine_bricks_stonecutting": {done: true},
+    "minecraft:recipes/building_blocks/mossy_stone_brick_stairs_from_mossy_stone_bricks_stonecutting": {done: true},
+    "minecraft:recipes/decorations/stone_brick_wall_from_stone_stonecutting": {done: true},
+    "minecraft:recipes/building_blocks/chiseled_stone_bricks_from_stone_stonecutting": {criteria: {a: "2025-01-01 00:00:00 +0000"}, done: true}
+}

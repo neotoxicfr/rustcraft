@@ -606,7 +606,7 @@ impl Multiplayer {
             return Some(Out::Join(self.rows[i].entry.clone()));
         }
         let (motd, addr) = self.lan_worlds.get(i.checked_sub(n + 1)?)?;
-        Some(Out::Join(ServerEntry::new(motd.clone(), addr.clone())))
+        Some(Out::Join(ServerEntry { lan: true, ..ServerEntry::new(motd.clone(), addr.clone()) }))
     }
 
     /// Swaps row `i` with its neighbor (`dir` = ±1) and saves; the selection follows.
@@ -836,6 +836,7 @@ fn draw_hover_icons(gui: &mut Gui, (x, y): (i32, i32), i: usize, last: bool, mou
     let right = (16..32).contains(&rx) && (0..32).contains(&ry);
     let join = if right { "server_list/join_highlighted" } else { "server_list/join" };
     gui.sprite(join, xf, yf, 32.0, 32.0, 0xffff_ffff);
+    widgets::button_cursor(right || left && (top && i > 0 || bottom && !last), true);
     if i > 0 {
         let s = if left && top { "server_list/move_up_highlighted" } else { "server_list/move_up" };
         gui.sprite(s, xf, yf, 32.0, 32.0, 0xffff_ffff);
@@ -1165,9 +1166,7 @@ pub enum EditOut {
 fn field(id: u32, x: i32, y: i32, max: usize, hint: Vec<StyledChar>, value: &str) -> Widget {
     let mut t = TextField::new(hint);
     t.max_len = max;
-    t.text = value.chars().take(max).collect();
-    t.cursor = t.text.len();
-    t.anchor = t.cursor;
+    t.replace(value.chars().take(max).collect(), usize::MAX);
     Widget::new(id, Kind::Field(Box::new(t)), x, y, 200, 20, Vec::new())
 }
 

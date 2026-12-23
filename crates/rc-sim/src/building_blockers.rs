@@ -5,10 +5,17 @@
 
 use rc_physics::Aabb;
 
+use crate::blocks::Kind;
 use crate::server::Server;
 
 /// No entity to leave out of the search (a placement is made for no entity).
 pub(crate) const NO_ENTITY: i32 = -1;
+
+/// Box of a falling block or of primed TNT at `p` (both 0.98 wide and high).
+pub(crate) fn moving_block_box(p: [f64; 3]) -> Aabb {
+    const HALF: f64 = 0.98 / 2.0;
+    Aabb { min: [p[0] - HALF, p[1], p[2] - HALF], max: [p[0] + HALF, p[1] + 0.98, p[2] + HALF] }
+}
 
 impl Server {
     /// An entity that blocks building, other than `except`, whose box overlaps `area` and passes
@@ -24,25 +31,26 @@ impl Server {
             || self.stand_blocks_building(&hit)
     }
 
-    /// The current player or another one standing in this world, not a spectator, even dead.
+    /// The current player or another one standing in this world, not a spectator, even
+    /// dead (until it is removed from the world).
     fn player_blocks_building(&self, hit: &impl Fn(&Aabb) -> bool) -> bool {
-        if self.game_mode != 3 && self.player_stands_here() && hit(&self.player_aabb()) {
+        if self.game_mode != 3 && self.player_present_here() && hit(&self.player_aabb()) {
             return true;
         }
         self.lan_others_here().any(|c| c.game_mode != 3 && hit(&crate::mobs::guest_box(c)))
     }
 
-    /// A falling block or primed TNT (both 0.98 wide and high).
+    /// A falling block or primed TNT.
     fn moving_block_blocks_building(&self, hit: &impl Fn(&Aabb) -> bool) -> bool {
-        const HALF: f64 = 0.98 / 2.0;
-        self.bs.entities.list.iter().any(|e| {
-            let p = e.pos;
-            !e.removed && hit(&Aabb { min: [p[0] - HALF, p[1], p[2] - HALF], max: [p[0] + HALF, p[1] + 0.98, p[2] + HALF] })
-        })
+        self.bs.entities.list.iter().any(|e| !e.removed && hit(&moving_block_box(e.pos)))
     }
 
-    /// An entity that blocks building stands in the collision shape of `state` placed at `p`.
+    /// An entity that blocks building stands in the collision shape of `state` placed at `p`
+    /// (never for scaffolding: whoever stands there is let through).
     pub(crate) fn placement_obstructed(&self, state: u32, p: [i32; 3]) -> bool {
+        if self.view().kind(state) == Kind::Scaffolding {
+            return false;
+        }
         let shape = self.data.shape(self.view().info(state).collision);
         let corner = p.map(f64::from);
         let at = |b: &rc_data::Aabb| Aabb {

@@ -134,7 +134,7 @@ fn root_vehicle(ents: &Entities, mut id: i32) -> i32 {
     id
 }
 
-/// Pick radius of an entity the crosshair may aim at (1 for redirectable projectiles), `None`
+/// Pick radius of an entity the crosshair may aim at (1 for projectiles), `None`
 /// for one it may not, from the facts of its type.
 fn pick_radius(e: &Entity, players: &PlayerList) -> Option<f64> {
     let pickable = match e.facts.pick {
@@ -162,12 +162,12 @@ fn pick_radius_by_name(e: &Entity, players: &PlayerList) -> Option<f64> {
         k if k.ends_with("boat") || k.ends_with("raft") || k.ends_with("minecart") => true,
         _ => e.class != Kind::Other,
     };
-    let one = matches!(e.kind.as_str(), "fireball" | "wind_charge" | "breeze_wind_charge");
+    let one = matches!(e.kind.as_str(), "shulker_bullet" | "fireball" | "wind_charge" | "breeze_wind_charge");
     pickable.then_some(if one { 1.0 } else { 0.0 })
 }
 
 /// A remote player shown in spectator mode by the player list is never aimed at.
-fn not_spectator(e: &Entity, players: &PlayerList) -> bool {
+pub(crate) fn not_spectator(e: &Entity, players: &PlayerList) -> bool {
     players.map.get(&e.uuid).is_none_or(|p| p.game_mode != 3)
 }
 

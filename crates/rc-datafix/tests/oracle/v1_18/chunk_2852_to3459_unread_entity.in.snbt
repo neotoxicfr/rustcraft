@@ -1,0 +1,10 @@
+{
+    DataVersion: 2852,
+    structures: 5,
+    entities: [
+        {id: "minecraft:goat"},
+        {id: "minecraft:frog"},
+        {id: "minecraft:item", Item: {id: "minecraft:pottery_shard_archer", Count: 1b}}
+    ],
+    block_entities: 5
+}

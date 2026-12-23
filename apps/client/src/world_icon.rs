@@ -84,15 +84,15 @@ pub(crate) fn icon_pixels(data: &[u8], row: usize, width: u32, height: u32, bgra
 pub(crate) fn save(file: PathBuf, data: Vec<u8>, row: usize, width: u32, height: u32, bgra: bool) {
     std::thread::spawn(move || {
         let pixels = icon_pixels(&data, row, width, height, bgra);
-        if let Err(e) = write_png(&file, &pixels) {
+        if let Err(e) = write_png(&file, ICON_SIDE, ICON_SIDE, &pixels) {
             eprintln!("world icon {}: {e}", file.display());
         }
     });
 }
 
-fn write_png(file: &Path, rgba: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_png(file: &Path, width: u32, height: u32, rgba: &[u8]) -> std::io::Result<()> {
     let out = std::io::BufWriter::new(std::fs::File::create(file)?);
-    let mut enc = png::Encoder::new(out, ICON_SIDE, ICON_SIDE);
+    let mut enc = png::Encoder::new(out, width, height);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     let mut wr = enc.write_header().map_err(std::io::Error::other)?;

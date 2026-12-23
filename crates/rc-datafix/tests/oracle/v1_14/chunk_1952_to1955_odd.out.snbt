@@ -1,0 +1,80 @@
+{
+    Level: {
+        TileEntities: [
+            {
+                CustomName: "{\"translate\":\"block.minecraft.ominous_banner\"}{\"translate\":\"block.minecraft.ominous_banner\"}",
+                id: "minecraft:banner"
+            },
+            {
+                CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}",
+                id: "minecraft:Banner"
+            }
+        ],
+        Entities: [
+            {
+                Xp: 150,
+                VillagerData: {level: -2147483648},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}]},
+                n: "least level"
+            },
+            {
+                Xp: 150,
+                VillagerData: {level: -2147483648},
+                id: "minecraft:zombie_villager",
+                n: "least level"
+            },
+            {
+                Xp: 0,
+                VillagerData: {level: 1},
+                id: "minecraft:villager",
+                Offers: {Recipes: [I; 1, 2, 3, 4]},
+                n: "array of offers"
+            },
+            {
+                Xp: 0,
+                VillagerData: {level: 1},
+                id: "minecraft:villager",
+                Offers: {Recipes: []},
+                n: "empty array"
+            },
+            {
+                Xp: 10,
+                VillagerData: [{level: 4}],
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}]},
+                n: "data is a list"
+            },
+            {
+                Xp: 0,
+                VillagerData: {level: 1},
+                id: "minecraft:villager",
+                Offers: [{Recipes: [{}, {}, {}, {}]}],
+                n: "offers is a list"
+            },
+            {
+                Xp: 10,
+                VillagerData: {level: 2},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}]},
+                n: "long level"
+            },
+            {
+                Xp: 10,
+                VillagerData: {level: 2},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{buy: {id: "minecraft:stone", Count: 1b}}, {buy: 5}, {}, {}]},
+                n: "trades with items"
+            },
+            {
+                Xp: 10,
+                VillagerData: {level: 2},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}]},
+                n: "short name"
+            },
+            {Xp: 10, VillagerData: {level: 2}, id: "minecraft:villager", n: "xp is a list"}
+        ]
+    },
+    DataVersion: 1952
+}

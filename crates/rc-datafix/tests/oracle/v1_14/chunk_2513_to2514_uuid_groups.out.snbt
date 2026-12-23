@@ -1,0 +1,911 @@
+{
+    Level: {
+        Entities: [
+            {
+                Owner: [I; 0, 0, 0, 7],
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:donkey",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                Owner: [I; 0, 0, 0, 7],
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:horse",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                Owner: [I; 0, 0, 0, 7],
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:llama",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                Owner: [I; 0, 0, 0, 7],
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:mule",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                Owner: [I; 0, 0, 0, 7],
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:skeleton_horse",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                Owner: [I; 0, 0, 0, 7],
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:trader_llama",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                Owner: [I; 0, 0, 0, 7],
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:zombie_horse",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                Owner: [I; 0, 0, 0, 7],
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:cat",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                Owner: [I; 0, 0, 0, 7],
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:parrot",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                Owner: [I; 0, 0, 0, 7],
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:wolf",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:bee",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:chicken",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:cow",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:fox",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:mooshroom",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:ocelot",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:panda",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:pig",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:polar_bear",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:rabbit",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:sheep",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:turtle",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:hoglin",
+                UUID: [I; 0, 1, 0, 2],
+                LoveCause: [I; 0, 5, 0, 6]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:bat",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:blaze",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:cave_spider",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:cod",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:creeper",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:dolphin",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:drowned",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:elder_guardian",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:ender_dragon",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:enderman",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:endermite",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:evoker",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:ghast",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:giant",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:guardian",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:husk",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:illusioner",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:magma_cube",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:pufferfish",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:zombified_piglin",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:salmon",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:shulker",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:silverfish",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:skeleton",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:slime",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:snow_golem",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:spider",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:squid",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:stray",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:tropical_fish",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:vex",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:villager",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:iron_golem",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:vindicator",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:pillager",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:wandering_trader",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:witch",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:wither",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:wither_skeleton",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:zombie",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:zombie_villager",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:phantom",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:ravager",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUID: [I; 0, 3, 0, 4]},
+                Attributes: [],
+                id: "minecraft:piglin",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: [],
+                id: "minecraft:armor_stand",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:arrow",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:dragon_fireball",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:firework_rocket",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:fireball",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:llama_spit",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:small_fireball",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:snowball",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:spectral_arrow",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:egg",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:ender_pearl",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:experience_bottle",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:potion",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:trident",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                Owner: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:wither_skull",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:area_effect_cloud",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:evoker_fangs",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:shulker_bullet",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:item",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:bee_stinger",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:boat",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:end_crystal",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:experience_orb",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:eye_of_ender",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:falling_block",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:item_frame",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:leash_knot",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:minecart",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:chest_minecart",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:command_block_minecart",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:furnace_minecart",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:hopper_minecart",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:spawner_minecart",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:tnt_minecart",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:painting",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            },
+            {
+                OwnerUUID: "0-0-0-0-7",
+                Leash: {UUIDMost: 3L, UUIDLeast: 4L},
+                Attributes: 5,
+                id: "minecraft:tnt",
+                LoveCauseLeast: 6L,
+                LoveCauseMost: 5L,
+                UUID: [I; 0, 1, 0, 2]
+            }
+        ]
+    },
+    DataVersion: 2513
+}

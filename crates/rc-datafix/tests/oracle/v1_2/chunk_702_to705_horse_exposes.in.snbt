@@ -1,0 +1,9 @@
+{
+    DataVersion: 702,
+    Level: {
+        Entities: [
+            {id: "EntityHorse", Type: 3, SaddleItem: {id: "chest", tag: {EntityTag: {id: "Donkey", Items: [{id: "chest", tag: {BlockEntityTag: {}}}]}}}},
+            {id: "EntityHorse", HandItems: [{id: "spawn_egg", tag: {EntityTag: {id: "Horse"}}}, {}], ArmorItem: {id: "spawn_egg", tag: {EntityTag: {id: "Horse"}}}}
+        ]
+    }
+}

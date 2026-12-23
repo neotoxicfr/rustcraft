@@ -1,0 +1,20 @@
+{
+    0: [
+        {
+            count: 1,
+            components: {
+                "minecraft:container": [{item: {count: 1, id: "minecraft:archer_pottery_sherd"}, slot: 0}]
+            },
+            id: "minecraft:chest"
+        },
+        {
+            count: 1,
+            components: {"minecraft:instrument": "minecraft:ponder_goat_horn"},
+            id: "minecraft:goat_horn"
+        },
+        {}
+    ],
+    8: [{count: 1, id: "minecraft:archer_pottery_sherd"}],
+    1: [],
+    DataVersion: 2852
+}

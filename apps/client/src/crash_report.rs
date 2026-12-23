@@ -1,7 +1,8 @@
 //! Crash reports in the game's format, written to `crash-reports/crash-<date>-client.txt` in the
-//! game folder: header and randomly drawn remark, time, description, error, then the
-//! faulty thread's section and the system details. A single formatter for the panic (any thread,
-//! integrated server included), the deliberate F3+C crash and the profiling `system.txt`.
+//! game folder (`-server.txt` for the integrated server): header and randomly drawn remark, time,
+//! description, error, then the faulty thread's section and the system details. A single formatter
+//! for the panic (any thread, integrated server included), the deliberate F3+C crash and the
+//! profiling `system.txt`.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -114,10 +115,18 @@ pub fn format(c: &Crash<'_>, system: &[(String, String)], time: &str, nanos: u12
     s
 }
 
-/// Writes the report into `crash-reports` in the game folder; returns its path.
-pub fn save(text: &str) -> Option<PathBuf> {
+/// File of the report of a crash of `thread`: the integrated server's thread has its own name, like
+/// the game's.
+fn file_name(stamp: &str, thread: &str) -> String {
+    let side = if thread == "singleplayer" { "server" } else { "client" };
+    format!("crash-{stamp}-{side}.txt")
+}
+
+/// Writes the report of a crash of `thread` into `crash-reports` in the game folder; returns its
+/// path.
+fn save(text: &str, thread: &str) -> Option<PathBuf> {
     let dir = crate::servers::game_dir().join("crash-reports");
-    let path = dir.join(format!("crash-{}-client.txt", crate::debug_keys::file_stamp()));
+    let path = dir.join(file_name(&crate::debug_keys::file_stamp(), thread));
     std::fs::create_dir_all(&dir).ok()?;
     std::fs::write(&path, text).ok()?;
     Some(path)
@@ -131,7 +140,7 @@ pub fn now_text() -> String {
 
 /// Report written now (current time and remark); returns its path.
 pub fn write(c: &Crash<'_>) -> Option<PathBuf> {
-    save(&format(c, &system(), &now_text(), nanos()))
+    save(&format(c, &system(), &now_text(), nanos()), c.thread)
 }
 
 /// Process panic hook (main thread, integrated server, background threads): the
@@ -164,6 +173,13 @@ pub fn install_hook() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The crash of the integrated server is not filed as the client's.
+    #[test]
+    fn a_server_crash_has_its_own_file_name() {
+        assert_eq!(file_name("2026-12-23_10.00.00", "singleplayer"), "crash-2026-12-23_10.00.00-server.txt");
+        assert_eq!(file_name("2026-12-23_10.00.00", "main"), "crash-2026-12-23_10.00.00-client.txt");
+    }
 
     /// Game layout: header, remark, time, description, error, 87-dash line,
     /// thread section then system details with tabs.

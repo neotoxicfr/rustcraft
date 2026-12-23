@@ -1,0 +1,79 @@
+{
+    entities: [
+        {listener: {event: {game_event: "minecraft:entity_interact"}}, id: "minecraft:warden"},
+        {listener: {event: {game_event: "minecraft:entity_die"}}, id: "minecraft:allay"},
+        {listener: {event: {game_event: "minecraft:entity_dying"}}, id: "minecraft:frog"}
+    ],
+    block_entities: [
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:block_activate"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:block_activate"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:block_deactivate"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:block_deactivate"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:drink"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:elytra_glide"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:entity_damage"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:entity_die"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:entity_die"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:entity_interact"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:entity_roar"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:block_change"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:container_close"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:container_open"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:entity_shake"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {distance: 1.0f, game_event: "minecraft:step"}},
+            id: "minecraft:sculk_sensor"
+        },
+        {listener: {event: {game_event: "minecraft:block_change"}}, id: "minecraft:sculk_shrieker"},
+        {listener: {range: 8}, id: "minecraft:sculk_sensor"},
+        {listener: {event: {game_event: 5}}, id: "minecraft:sculk_sensor"},
+        {listener: {event: {game_event: "minecraft:ring_bell"}}, id: "minecraft:sculk_catalyst"},
+        {listener: 5, id: "minecraft:sculk_sensor"}
+    ],
+    DataVersion: 3083
+}

@@ -21,6 +21,8 @@ pub struct DmgSrc {
     pub disable_secs: f32,
     /// Position of the living direct attacker (pushback of the defender on partial block).
     pub attacker_pos: Option<[f64; 3]>,
+    /// The knockback follows a projectile's flight, not the place the hit comes from.
+    pub along_flight: bool,
 }
 
 /// Use duration of an item that blocks (shield): one game hour.
@@ -122,10 +124,7 @@ impl Server {
     /// Effective component of a stack, in the reports' format: the stack's, otherwise the item's
     /// (unless it is removed from the stack).
     pub(crate) fn comp_json(&self, s: &Stack, name: &str) -> Option<Value> {
-        if let Some(n) = crate::items::component(s, name) {
-            return Some(crate::commands::cmds_s9b::nbt_to_json(n));
-        }
-        self.life.items.default_component(s, name)
+        self.life.items.stack_component(s, name)
     }
 
     /// The stack's `consumable` component: its patch when it carries one, none when the patch
@@ -413,6 +412,7 @@ impl Server {
                         let dd = (xd * xd + zd * zd).max(0.001);
                         self.player_add_velocity([xd / dd * 4.0, 0.2, zd / dd * 4.0]);
                     }
+                    self.request_player_velocity();
                 }
             }
             _ => {
@@ -453,7 +453,7 @@ impl Server {
                 .and_then(|w| w["disable_blocking_for_seconds"].as_f64())
                 .unwrap_or(0.0) as f32
         };
-        DmgSrc { pos: Some(m.pos()), direct_living, piercing_arrow: false, disable_secs, attacker_pos: Some(m.pos()) }
+        DmgSrc { pos: Some(m.pos()), direct_living, disable_secs, attacker_pos: Some(m.pos()), ..DmgSrc::default() }
     }
 
     /// Does the player parry a new ram hit (the application of the block by an item replayed by the
@@ -805,15 +805,8 @@ impl Server {
 
     /// Equipment worn by right click.
     fn swap_equipment(&mut self, hand_slot: usize, s: &Stack, eq: &Value) -> bool {
-        let target = match eq["slot"].as_str().unwrap_or("") {
-            "head" => 5,
-            "chest" => 6,
-            "legs" => 7,
-            "feet" => 8,
-            "offhand" => 45,
-            "mainhand" => 36 + self.held as usize,
-            _ => return false,
-        };
+        let target = eq["slot"].as_str().and_then(|name| crate::player::equipment_slot_named(self.held, name));
+        let Some(target) = target else { return false };
         if let Some(allowed) = eq.get("allowed_entities")
             && !self.entity_set_has(allowed, "minecraft:player")
         {
@@ -821,7 +814,7 @@ impl Server {
         }
         let worn = self.slots[target].clone();
         let creative = self.game_mode == 1;
-        let locked = worn.as_ref().is_some_and(|w| self.life.items.enchantment(w, "minecraft:binding_curse") > 0);
+        let locked = worn.as_ref().is_some_and(|w| self.ench_has(w, "minecraft:prevent_armor_change"));
         if (locked && !creative) || worn.as_ref().is_some_and(|w| crate::items::same(w, s)) {
             return true;
         }
@@ -879,6 +872,8 @@ impl Server {
             7 => "legs",
             8 => "feet",
             45 => "offhand",
+            crate::player::BODY_SLOT => "body",
+            crate::player::SADDLE_SLOT => "saddle",
             _ => "mainhand",
         };
         let eq = new.and_then(|n| self.comp_json(n, "minecraft:equippable"));
@@ -910,10 +905,7 @@ impl Server {
     /// Aim from the eyes: block outlines, plus the fluid sources
     /// if `sources`. Slot and face hit.
     pub(crate) fn pov_hit(&self, sources: bool) -> Option<([i32; 3], usize)> {
-        let from = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        let view = crate::mobs::cubes::view_vector(self.pitch, self.yaw);
-        let range = self.player_attribute("minecraft:block_interaction_range");
-        let to = [from[0] + view[0] * range, from[1] + view[1] * range, from[2] + view[2] * range];
+        let (from, to) = self.gaze_segment(self.player_attribute("minecraft:block_interaction_range"));
         if from == to {
             return None;
         }
@@ -1007,7 +999,7 @@ impl Server {
         for i in 0..m.equipment.len() {
             let Some(worn) = m.equipment[i].clone() else { continue };
             let Some(eq) = self.comp_json(&worn, "minecraft:equippable") else { continue };
-            let locked = self.life.items.enchantment(&worn, "minecraft:binding_curse") > 0 && self.game_mode != 1;
+            let locked = self.game_mode != 1 && self.ench_has(&worn, "minecraft:prevent_armor_change");
             if !eq["can_be_sheared"].as_bool().unwrap_or(false) || locked {
                 continue;
             }

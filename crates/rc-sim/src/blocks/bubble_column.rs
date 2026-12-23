@@ -14,6 +14,7 @@ use rc_physics::Aabb;
 
 use super::{Dir, Kind, P, above, below, flag};
 use crate::inside_blocks::Who;
+use crate::projectiles::{PKind, Proj};
 use crate::server::Server;
 use crate::tag_bits::TagId;
 
@@ -203,11 +204,54 @@ impl Server {
                 }
             }
             Who::Deco(d) => self.deco_bubble_column_push(d.index, |vy| pushed_speed(vy, drag_down, open), !open),
+            Who::Proj(q, _) => {
+                if !Self::projectile_pushed_by_column(q, drag_down, open) {
+                    return;
+                }
+            }
             // Their physics (`rc_physics::body`) already applied the speed and the fall.
             Who::Item(_) | Who::Orb(_) => {}
         }
         if open {
             self.column_splashes(p);
+        }
+    }
+
+    /// The push on a projectile: the common steps without a speed limit, except on an Ender pearl
+    /// (limited like any entity) and on an arrow stuck in a block (left alone, no splashes: false).
+    fn projectile_pushed_by_column(q: &mut Proj, drag_down: bool, open: bool) -> bool {
+        if q.kind.arrow_like() && q.in_ground {
+            return false;
+        }
+        q.vel[1] = match (open, drag_down) {
+            _ if q.kind == PKind::EnderPearl => pushed_speed(q.vel[1], drag_down, open),
+            (true, true) => q.vel[1] - ABOVE_DOWN_STEP,
+            (true, false) => q.vel[1] + ABOVE_UP_STEP,
+            (false, true) => q.vel[1] - INSIDE_DOWN_STEP,
+            (false, false) => q.vel[1] + INSIDE_UP_STEP,
+        };
+        true
+    }
+
+    /// First tick of a thrown item, before its gravity: every column cell its box touches pushes it,
+    /// once each.
+    pub(crate) fn thrown_in_column(&mut self, q: &mut Proj) {
+        let b = q.bbox();
+        let (lo, hi) = (b.min.map(|v| v.floor() as i32), b.max.map(|v| v.floor() as i32));
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
+                    let s = self.get([x, y, z]);
+                    if self.view().block(s) != self.bs.t.id.bubble_column {
+                        continue;
+                    }
+                    let drag_down = self.view().get_bool(s, PropKey::Drag);
+                    let open = self.column_open_above([x, y, z]);
+                    if Self::projectile_pushed_by_column(q, drag_down, open) && open {
+                        self.column_splashes([x, y, z]);
+                    }
+                }
+            }
         }
     }
 

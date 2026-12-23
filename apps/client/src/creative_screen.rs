@@ -11,7 +11,7 @@ use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
 use crate::kept_text::Kept;
 use crate::menu::{self, Kind};
-use crate::screens::{Cached, SearchIndexKey, decorate, draw_tooltip, refresh};
+use crate::screens::{Cached, ScreenButton, SearchIndexKey, decorate, draw_tooltip, refresh};
 use crate::tooltips::shared_cache::{self, ExtendedTooltip};
 use crate::widgets::TextField;
 
@@ -207,6 +207,8 @@ pub struct CreativeScreen {
     /// Scroll `s ∈ [0, 1]` (§ 6.3).
     pub scroll: f32,
     pub bar_drag: bool,
+    /// Left button held since a press in the search field: the selection follows the mouse.
+    pub search_drag: bool,
     pub lists: CreativeLists,
     /// Stacks of the current tab's grid.
     grid: Grid,
@@ -341,6 +343,7 @@ impl CreativeScreen {
             tab: 0,
             scroll: 0.0,
             bar_drag: false,
+            search_drag: false,
             lists: CreativeLists::default(),
             grid: Grid::Copies(Vec::new()),
             search,
@@ -524,6 +527,12 @@ impl CreativeScreen {
         self.reload_at(data, hotbars, row);
     }
 
+    /// Window resized: the screen is made again, its grid at the same row and its search field too.
+    pub fn laid_out_again(&mut self, data: &rc_data::VersionData, hotbars: &[Option<ItemStack>]) {
+        self.reload(data, hotbars, true);
+        self.search.made_again();
+    }
+
     /// [`Self::reload`] starting at `row` (`None`: at the top).
     fn reload_at(&mut self, data: &rc_data::VersionData, hotbars: &[Option<ItemStack>], row: Option<i32>) {
         crate::bundle::forget_grid();
@@ -568,15 +577,22 @@ impl CreativeScreen {
     /// Click of any kind on a grid slot: the whole search text is selected, the next character typed
     /// replaces it (§ 4.3). Gives the stack of the slot.
     pub fn click_grid(&mut self, i: usize) -> Option<ItemStack> {
-        (self.search.cursor, self.search.anchor) = (self.search.text.len(), 0);
+        self.search.select_all();
         self.grid_stack(i).cloned()
     }
 
+    /// Button and mode of the click of one step of a key (`ScreenKeys::steps`) over a slot: an empty
+    /// slot is only swapped. A button of the mouse held meanwhile changes nothing to it.
+    pub(crate) fn key_on(&self, inv: &PlayerInventory, hit: Hit, keys: &crate::keys::ScreenKeys) -> Option<(i8, i32)> {
+        keys.click(inv.carried.is_some()).filter(|&(_, mode)| mode == 2 || self.slot_stack(inv, hit).is_some())
+    }
+
     /// A press on the slots or around them, `quick` after another one of the same button: mode of the
-    /// click it does at once. With an item held it starts a drag instead, on a slot or outside.
+    /// click it does at once. With an item held it starts a drag instead, on a slot or outside. A
+    /// button that neither clicks nor clones starts nothing (its hotbar keys: `creative_press`).
     pub fn press_at(
         &mut self,
-        button: u8,
+        button: ScreenButton<'_>,
         (hit, outside): (Option<Hit>, bool),
         holds: bool,
         shift: bool,
@@ -585,36 +601,37 @@ impl CreativeScreen {
         self.double = quick && hit == self.last_hit;
         self.last_hit = hit;
         self.skip_release = false;
-        if self.drag.is_some() || (hit.is_none() && !outside) {
+        let acts = button.index < 2 || button.picks;
+        if !acts || self.drag.is_some() || (hit.is_none() && !outside) {
             return None;
         }
         if holds {
-            self.drag = Some((button, Vec::new()));
+            self.drag = Some((button.index, Vec::new()));
             return None;
         }
         self.skip_release = true;
-        Some(if button == 2 { 3 } else { i32::from(shift && hit.is_some()) })
+        Some(if button.picks { 3 } else { i32::from(shift && hit.is_some()) })
     }
 
     /// A button coming up on the slots or around them, by the rules of the container screens: an item
     /// held is put down there, whatever the press aimed at, unless it was dragged over slots.
     pub fn release_at(
         &mut self,
-        button: u8,
+        button: ScreenButton<'_>,
         (hit, outside): (Option<Hit>, bool),
         holds: bool,
         shift: bool,
     ) -> Release {
         // Never on the grid nor on the trash.
         if self.double
-            && button == 0
+            && button.index == 0
             && let Some(Hit::Menu(i)) = hit
         {
             self.double = false;
             self.drag = None;
             return Release::Gather(i);
         }
-        if self.drag.as_ref().is_some_and(|(b, _)| *b != button) {
+        if self.drag.as_ref().is_some_and(|(b, _)| *b != button.index) {
             self.drag = None;
             self.skip_release = true;
             return Release::Nothing;
@@ -628,22 +645,46 @@ impl CreativeScreen {
             return Release::Drag(slots);
         }
         // Shift on the background: a click on no slot, which leaves no stack to gather either.
-        if holds && shift && button != 2 && hit.is_none() && !outside {
+        if holds && shift && !button.picks && hit.is_none() && !outside {
             self.last_quick_moved = None;
         }
-        match (hit, button) {
+        match hit {
             _ if !holds => Release::Nothing,
-            (Some(_), 2) => Release::Click(3),
-            (None, 2) => Release::Nothing,
-            (None, _) if !outside => Release::Nothing,
+            None if !outside => Release::Nothing,
+            // Outside too: what it throws depends on the tab (`creative_app::thrown_outside`).
+            _ if button.picks => Release::Click(3),
             _ => Release::Click(i32::from(shift && hit.is_some())),
         }
     }
 
     fn clear_search(&mut self) {
-        self.search.text.clear();
-        self.search.cursor = 0;
-        self.search.anchor = 0;
+        self.search.replace(Vec::new(), 0);
+        self.search_drag = false;
+    }
+
+    /// Search field on the screen, for the image's corner.
+    fn search_rect((gx, gy): (i32, i32)) -> [i32; 4] {
+        [gx + 82, gy + 6, 80, 9]
+    }
+
+    /// Left press in the search tab (image's corner at `corner`), before the slots: true if it fell
+    /// in the search field, whose cursor goes there (Shift extends, `double` takes the word).
+    pub fn search_press(&mut self, corner: (i32, i32), m: (f32, f32), shift: bool, double: bool) -> bool {
+        let [x, y, w, h] = Self::search_rect(corner);
+        let (mx, my) = (m.0.floor() as i32, m.1.floor() as i32);
+        self.search_drag = (x..x + w).contains(&mx) && (y..y + h).contains(&my);
+        if self.search_drag {
+            self.search.click(mx - x, w, shift, double);
+        }
+        self.search_drag
+    }
+
+    /// Mouse moved with the button held since [`Self::search_press`].
+    pub fn search_motion(&mut self, corner: (i32, i32), m: (f32, f32)) {
+        if self.search_drag {
+            let [x, _, w, _] = Self::search_rect(corner);
+            self.search.drag(m.0.floor() as i32 - x, w);
+        }
     }
 
     /// Opening (§ 1): the remembered tab, or the default one if it can no longer be shown. The
@@ -784,6 +825,8 @@ impl CreativeScreen {
                 continue;
             }
             let (x, y) = tab_rect(t);
+            // Strictly inside, like the game: the outline of the tab does not count.
+            crate::widgets::button_cursor(crate::special::inside(mouse, x + 1, y + 1, 25, 31), true);
             tab_sprite(gui, t.row == 0, false, usize::from(t.column), f(x), f(y));
         }
         let made;
@@ -795,6 +838,8 @@ impl CreativeScreen {
             &made
         };
         gui.sprite_region(bg, 256.0, 256.0, 0.0, 0.0, f(gx), f(gy), f(W), f(H));
+        let over_bar = cur.scroll && crate::special::inside(mouse, gx + 175, gy + 18, 14, 112);
+        crate::widgets::bar_cursor(over_bar, self.can_scroll(data), self.bar_drag);
         // Inventory tab: local player following the mouse (size 20, offset 1/16).
         if kind == CreativeKind::Inventory
             && let Some(id) = self.player_model
@@ -806,7 +851,9 @@ impl CreativeScreen {
         }
         if kind == CreativeKind::Search {
             let blink = (time * 1000.0) as i64 / 300 % 2 == 0;
-            crate::widgets::draw_field_blink(gui, queue, &self.search, [gx + 82, gy + 6, 80, 9], true, blink);
+            let r @ [x, y, fw, fh] = Self::search_rect((gx, gy));
+            crate::widgets::draw_field_blink(gui, queue, &self.search, r, true, blink);
+            crate::widgets::text_cursor(crate::special::inside(mouse, x, y, fw, fh), true);
         }
         if cur.scroll {
             let name = if self.can_scroll(data) { Pre::CREATIVE_SCROLLER } else { Pre::CREATIVE_SCROLLER_DISABLED };
@@ -1299,3 +1346,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/creative_screen.rs"]
+mod tests_ecarts_m30;

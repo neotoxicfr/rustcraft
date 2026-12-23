@@ -114,11 +114,20 @@ impl Server {
         self.mobs.list.put(i, m);
     }
 
-    /// Validity of the mount menu: animal alive, within interaction range + 4,
-    /// chest unchanged; otherwise forced close.
+    /// Mount menu closed by the server once it no longer stands: animal alive, within interaction
+    /// range + 4, chest unchanged.
     pub(crate) fn mount_menu_tick(&mut self) {
-        let Some(MenuKind::Mount { entity, size }) = self.life.menu.as_ref().map(|m| m.kind) else { return };
-        let ok = self.mob_ref(entity).is_some_and(|m| {
+        if let Some(MenuKind::Mount { entity, size }) = self.life.menu.as_ref().map(|m| m.kind)
+            && !self.mount_menu_valid(entity, size)
+        {
+            self.close_menu(true);
+        }
+    }
+
+    /// Whether the menu of mount `entity` opened with `size` chest slots still stands: also asked
+    /// before each click, so that a chest a command just removed gives nothing back.
+    pub(crate) fn mount_menu_valid(&self, entity: i32, size: usize) -> bool {
+        self.mob_ref(entity).is_some_and(|m| {
             let bb = m.bbox();
             let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
             let d2: f64 = (0..3)
@@ -129,9 +138,6 @@ impl Server {
                 .sum();
             let range = self.player_attribute("minecraft:entity_interaction_range") + 4.0;
             m.alive() && !m.removed && inventory_size(m) == size && d2 < range * range
-        });
-        if !ok {
-            self.close_menu(true);
-        }
+        })
     }
 }

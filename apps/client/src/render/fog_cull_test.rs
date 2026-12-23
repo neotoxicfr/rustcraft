@@ -604,7 +604,7 @@ enum InPlainFog {
 }
 
 /// Every shader file of the client, classified for the fog cull.
-const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 43] = {
+const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 44] = {
     use InPlainFog::{Condition, Elsewhere, FogColoured};
     const STAGES: InPlainFog = Elsewhere("improved transparency stages: every section is drawn under that option");
     const SCREEN: InPlainFog = Elsewhere("interface or screen effect, drawn after the world");
@@ -650,6 +650,7 @@ const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 43] = {
         ("terrain_oit.wgsl", STAGES),
         ("text_display.wgsl", FogColoured),
         ("text_display_oit.wgsl", STAGES),
+        ("texture_dump.wgsl", Elsewhere("written to files (F3+S) from a pass and a target of its own, never on screen")),
         ("weather.wgsl", FogColoured),
         ("weather_oit.wgsl", STAGES),
     ]

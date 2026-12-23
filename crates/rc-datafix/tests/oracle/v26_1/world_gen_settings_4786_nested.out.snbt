@@ -1,0 +1,65 @@
+{
+    seed: 1L,
+    generate_features: 1b,
+    dimensions: {
+        "a:board": {
+            generator: {
+                settings: "minecraft:overworld",
+                biome_source: {biomes: ["plains", "desert"], scale: 2, type: "minecraft:checkerboard"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:overworld"
+        },
+        "a:flat": {
+            generator: {
+                settings: {
+                    biome: "plains",
+                    layers: [{block: "bedrock", height: 1}, {block: "a:b", height: 2}]
+                },
+                type: "minecraft:flat"
+            },
+            type: "minecraft:overworld"
+        },
+        overworld: {
+            generator: {
+                settings: "minecraft:overworld",
+                biome_source: {preset: "overworld", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:overworld"
+        },
+        "a:debug": {generator: {type: "minecraft:debug"}, type: "minecraft:overworld"},
+        "a:list": {
+            generator: {
+                settings: "minecraft:overworld",
+                biome_source: {biomes: [{biome: "plains", parameters: {}}], type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:overworld"
+        },
+        "minecraft:the_end": {
+            generator: {
+                settings: {default_fluid: "air", default_block: "end_stone", sea_level: 0},
+                biome_source: {type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:overworld"
+        },
+        "a:bare": {
+            generator: {
+                settings: "minecraft:overworld",
+                biome_source: {biome: "plains", type: "fixed"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:overworld"
+        },
+        "a:fixed": {
+            generator: {
+                settings: "minecraft:overworld",
+                biome_source: {biome: "plains", type: "minecraft:fixed"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:overworld"
+        }
+    }
+}

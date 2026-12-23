@@ -33,6 +33,13 @@ impl App {
             pitch: self.pitch,
             followed_fov: self.followed_fov_modifier(),
         });
+        let blocking = self.act.using.as_ref().is_some_and(|u| {
+            let delay = self.hand_stack(u.hand).and_then(|s| crate::entity_render::block_delay(&self.data, s));
+            delay.is_some_and(|d| u.duration - u.remaining >= d)
+        });
+        if let Some(me) = &mut self.entities.me {
+            me.blocking = blocking;
+        }
         self.entities.tick_me(p.pos, self.yaw, self.pitch, p.on_ground, dead);
         // Equipment of the local player: hands and armor taken from the inventory.
         if let Some(me) = &mut self.entities.me {
@@ -230,7 +237,9 @@ impl App {
             (None, 3) => self.hud.spectator_aim,
             _ => self.inventory.hotbar(self.hud.selected).is_some_and(|s| {
                 let v = item_use::ItemView::new(s, &self.data, &self.act.ids);
-                v.can_break(&self.data, &self.act.tags, state) || v.can_place_on(&self.data, &self.act.tags, state)
+                let block_data = |p: [i32; 3]| self.known_block_data(p);
+                let block = item_use::TestedBlock { state, pos, block_data: &block_data, memory: &self.act.adventure };
+                v.can_break(&self.data, &self.act.tags, &block) || v.can_place_on(&self.data, &self.act.tags, &block)
             }),
         };
         // Air has an empty shape: discarded with it.

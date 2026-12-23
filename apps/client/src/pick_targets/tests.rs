@@ -12,6 +12,8 @@ use rc_data::Aabb;
 use rc_proto_v777::entity::{AddEntity, Meta};
 use rc_proto_v777::item::ItemStack;
 
+mod ecarts_m23;
+
 /// Fixed generator (xorshift 64): the scene depends only on the seed.
 struct Rng(u64);
 
@@ -316,6 +318,47 @@ fn targets_match_the_old_code_frame_after_frame() {
         assert_eq!(differ, 0, "{paths:?}: frames that differ");
         assert!(aimed > 1_000, "{paths:?}: the scene aims at too few entities ({aimed})");
     }
+}
+
+/// The neighbours of the player, looked for every tick, and the crosshair read the same kept box: a
+/// frame holding a map (1 block wide, 0.75 without) is aimed at by its edge whichever asked first,
+/// and even when another reader says it holds none.
+#[test]
+fn neighbours_leave_the_box_of_a_framed_map_alone() {
+    let data = data();
+    let mut s = Scene::new(&data, 15, 0);
+    let map = s.map_item.clone();
+    assert!(map.is_some(), "map_id component missing");
+    for (id, kind) in [(1, "item_frame"), (2, "glow_item_frame")] {
+        let pos = [f64::from(id) * 2.0 - 2.5, 65.5, 2.96875];
+        // Hung on a wall to the south.
+        let kind = type_id(&s.ents.type_names, kind);
+        let add = AddEntity { id, uuid: id as u128, kind, pos, velocity: [0.0; 3], pitch: 0.0, yaw: 0.0, head_yaw: 0.0, data: 2 };
+        s.ents.apply(EntityEvent::Add(Box::new(add)));
+        s.ents.apply(EntityEvent::Data { id, values: vec![(9, Meta::Item(map.clone()))] });
+    }
+    let paths = TargetPaths { kind_flags: true, cached_boxes: true };
+    let scores = crate::scoreboard::Scoreboard::default();
+    let look = |s: &Scene, holds_a_map: &dyn Fn(&Entity) -> bool| -> Vec<f64> {
+        let mut out = Vec::new();
+        let teams = (&scores, &s.players, "Me");
+        crate::player_env::nearby(&s.ents, s.eye, teams, &|_| false, (&|_| None, holds_a_map), &mut out);
+        out.iter().map(|n| n.bb.max[0] - n.bb.min[0]).collect()
+    };
+    let old = s.candidates(TargetPaths::OLD);
+    assert_eq!(old.len(), 2);
+    let rule = |e: &Entity| crate::debug_render::framed_map(e, &s.ids);
+    // Neighbours first, then the crosshair, then the neighbours again.
+    assert_eq!(look(&s, &rule), [1.0, 1.0]);
+    assert_eq!(s.candidates(paths), old);
+    assert_eq!(look(&s, &|_| false), [0.75, 0.75]);
+    assert_eq!(s.candidates(paths), old, "after a reader that knows no map");
+    assert_eq!(look(&s, &rule), [1.0, 1.0]);
+    // The edge of the map, outside the box of an empty frame: 0.44 from its centre.
+    s.eye = [-0.5 + 0.44, 65.5, 0.5];
+    look(&s, &|_| false);
+    let hits = s.hits(&s.candidates(paths));
+    assert!(matches!(hits[0], Hit::Entity { id: 1, .. }), "{:?}", hits[0]);
 }
 
 /// Sabotage: a box key that forgets the scale attribute keeps a stale box; the proof sees it.

@@ -1,0 +1,14 @@
+{
+    0: [
+        {count: 1, id: "minecraft:iron_chain"},
+        {},
+        {
+            count: 1,
+            components: {"minecraft:container": [{item: {count: 2, id: "minecraft:iron_chain"}, slot: 0}]},
+            id: "minecraft:shulker_box"
+        }
+    ],
+    1: [],
+    2: [{count: 1, id: "minecraft:iron_chain"}],
+    DataVersion: 4314
+}

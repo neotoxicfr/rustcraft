@@ -86,7 +86,7 @@ impl Cloud {
         }
     }
 
-    fn set_radius(&mut self, r: f32) {
+    pub(crate) fn set_radius(&mut self, r: f32) {
         self.radius = r.clamp(0.0, 32.0);
     }
 

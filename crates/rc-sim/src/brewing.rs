@@ -105,11 +105,7 @@ impl Server {
         // Fuel.
         if b.fuel <= 0
             && let Some(fuel) = b.items[4].clone()
-            && let Some(c) = self
-                .life
-                .items
-                .default_component(&fuel, "minecraft:brewing_fuel")
-                .or_else(|| crate::items::component(&fuel, "minecraft:brewing_fuel").map(nbt_to_json))
+            && let Some(c) = self.life.items.stack_component(&fuel, "minecraft:brewing_fuel")
         {
             let (uses, speed) = self.loot_values(|loot, rng| {
                 let ctx =
@@ -256,18 +252,5 @@ impl Server {
             }
             b.dirty = true;
         }
-    }
-}
-
-/// NBT → JSON (component placed on the stack, rare).
-fn nbt_to_json(n: &Nbt) -> serde_json::Value {
-    use serde_json::Value;
-    match n {
-        Nbt::String(s) => Value::String(s.clone()),
-        Nbt::Compound(f) => Value::Object(f.iter().map(|(k, v)| (k.clone(), nbt_to_json(v))).collect()),
-        Nbt::List(l) => Value::Array(l.iter().map(nbt_to_json).collect()),
-        Nbt::Float(f) => serde_json::json!(*f),
-        Nbt::Double(d) => serde_json::json!(*d),
-        o => o.as_i64().map_or(Value::Null, |i| serde_json::json!(i)),
     }
 }

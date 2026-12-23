@@ -7,7 +7,7 @@ use rc_physics::Aabb;
 use rc_physics::body::{Body, Heft};
 use rc_physics::piston::PistonTarget;
 
-use super::{ITEM_SIZE, ItemEnt, ORB_SIZE, Orb, dampens_vibrations};
+use super::{ITEM_SIZE, ItemEnt, ORB_SIZE, Orb};
 use crate::inside_blocks::Who;
 use crate::mobs::recent::vibration::Src;
 use crate::server::Server;
@@ -133,7 +133,7 @@ impl Server {
             return;
         }
         self.contact.ticking_item = Some((d.pos, false));
-        let src = Src::Item { owner: d.thrower, dampens: dampens_vibrations(&d.stack.id) };
+        let src = self.item_src(d);
         if let Some(under) = d.body.stepped_on {
             self.object_step_on(under, d.pos, || src);
         }

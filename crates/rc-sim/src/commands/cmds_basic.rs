@@ -11,7 +11,7 @@ use super::ents::E;
 use super::src::{Fail, Src};
 use super::text::{self, GRAY, jf, lit};
 use super::{Parsed, R, Seg, args};
-use crate::player::Stack;
+use crate::player::{BODY_SLOT, SADDLE_SLOT, Stack};
 use crate::server::Server;
 use crate::tr;
 
@@ -218,14 +218,11 @@ impl Server {
             }
             "defaultgamemode" => {
                 let mode = mode_id(&a("gamemode"));
-                self.level.game_type = mode;
-                if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
-                    crate::nbtio::set(d, "GameType", Nbt::Int(mode));
-                }
+                let changed = self.command_default_mode(mode);
                 self.ok_with(s, |_| {
                     tr!("commands.defaultgamemode.success", tr!(&format!("gameMode.{}", mode_name(mode))))
                 });
-                Ok(0)
+                Ok(changed)
             }
             "difficulty" => self.cmd_difficulty(s, seg.path.get(1).map(String::as_str)),
             "seed" => {
@@ -632,6 +629,7 @@ impl Server {
     pub(crate) fn after_rule_change(&mut self, key: &str) {
         match key {
             "minecraft:advance_time" => self.send_time(true),
+            "minecraft:spectators_generate_chunks" => self.generation_follows_players_everywhere(),
             "minecraft:reduced_debug_info" => {
                 // Each player receives the event on their own entity (guests included).
                 let ev = if self.rule(key, false) { 22 } else { 23 };
@@ -866,19 +864,7 @@ impl Server {
             let mut st = proto.clone();
             st.count = size;
             let creative = self.game_mode == 1;
-            // Remainder not stored (the game drops what found no room, even after a
-            // partial store); in creative everything is absorbed.
-            let like = |sv: &Self| -> i32 {
-                sv.slots.iter().flatten().filter(|t| t.id == st.id && t.components == st.components).map(|t| t.count).sum()
-            };
-            let before = like(self);
-            let _ = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st.clone(), creative);
-            let left = if creative { 0 } else { size - (like(self) - before) };
-            let rest = (left > 0).then(|| {
-                let mut r = st.clone();
-                r.count = left;
-                r
-            });
+            let rest = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st, creative);
             // Item and sound in the player's own world, even under `execute in`.
             match rest {
                 None => self.in_players_world(|sv| {
@@ -932,10 +918,10 @@ impl Server {
     /// `clear` on the installed player: the items removed (or counted when `counting`).
     fn clear_installed_player(&mut self, pred: Option<&super::itempred::ItemPred>, max: i32, counting: bool) -> i32 {
         // Game order: inventory in its internal order (hotbar, storage, armor from the feet
-        // to the head, offhand), then crafting grid, then the item on the cursor.
+        // to the head, offhand, body, saddle), then crafting grid, then the item on the cursor.
         // The remainder to remove is `maxCount − already removed` (−1 − n stays unlimited).
         let mut n = 0;
-        let order = (36..45).chain(9..36).chain([8, 7, 6, 5, 45]).chain(1..5);
+        let order = (36..45).chain(9..36).chain([8, 7, 6, 5, 45, BODY_SLOT, SADDLE_SLOT]).chain(1..5);
         for i in order {
             let Some(st) = self.slots[i].clone() else { continue };
             let r = self.clear_stack(&st, pred, max - n, counting);
@@ -977,7 +963,7 @@ impl Server {
         if self.life.drops.len() > before
             && let Some(d) = self.life.drops.last_mut()
         {
-            d.thrower = None;
+            (d.thrower, d.thrown_by) = (None, None);
             d.pickup_delay = pickup_delay;
             if let Some(a) = age {
                 d.age = a;
@@ -1211,8 +1197,13 @@ impl Server {
         // absent from).
         if e == E::Player && s.dim != self.client_world {
             // `execute in … run tp`: change of world (S6), the player arrives in the
-            // dimension of the source.
-            let [yaw, pitch] = rot.unwrap_or([self.yaw, self.pitch]);
+            // dimension of the source. A sleeper gets up first: its turn towards the bed adds to
+            // a relative rotation, resolved while it was lying.
+            let lying = [self.yaw, self.pitch];
+            self.in_players_world(|sv| sv.stop_sleep_in_bed(true, true));
+            let up = [self.yaw, self.pitch];
+            let turned = |k: usize, v: f32| if rot_rel[k] { v + (up[k] - lying[k]) } else { v };
+            let [yaw, pitch] = rot.map_or(up, |[y, p]| [turned(0, y), turned(1, p)]);
             let transition = crate::dims::Transition {
                 dim: s.dim.clone(),
                 pos,
@@ -1447,7 +1438,7 @@ impl Server {
 
     /// Particle and its options (`name{…}`), decoded like the game's codecs (see
     /// `decode_particle`).
-    fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_proto_v777::entity::Particle, Fail> {
+    pub(crate) fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_proto_v777::entity::Particle, Fail> {
         // Registry identifiers through the name index (`RUSTCRAFT_OPT_NAMEINDEX`).
         let kind = self.data.particle_types().and_then(|r| r.id(name)).map_or(0, |i| i as i32);
         let block_state = |v: &Nbt| self.states.state_of(&self.data, v).map(|s| s as i32);
@@ -1809,7 +1800,7 @@ fn vec3_tag(v: &Nbt) -> Result<[f64; 3], String> {
 }
 
 /// Stream of `n` integers (int array, or list or array of numbers).
-fn ints_tag(v: &Nbt, n: usize) -> Result<Vec<i32>, String> {
+pub(crate) fn ints_tag(v: &Nbt, n: usize) -> Result<Vec<i32>, String> {
     let all: Option<Vec<i32>> = match v {
         Nbt::IntArray(a) => Some(a.clone()),
         Nbt::List(l) => l.iter().map(int_of).collect(),

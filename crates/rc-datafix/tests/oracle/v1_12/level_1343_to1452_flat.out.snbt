@@ -1,0 +1,5 @@
+{
+    generatorOptions: "minecraft:bedrock,2*minecraft:dirt,minecraft:grass_block;1;village",
+    generatorName: "FLAT",
+    DataVersion: 1343
+}

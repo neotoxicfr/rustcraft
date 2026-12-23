@@ -1,7 +1,8 @@
 //! Portals (S6) like the official 26.3 server: lighting the Nether portal (flint and steel, fire
 //! charge, placed fire), frame breaking, search and creation of the exit portal (radius 16
 //! towards the Nether, 128 towards the surface, coordinate scale, obsidian platform),
-//! passage of the player (delay, return), of items, falling blocks and mobs;
+//! passage of the player (delay, return), of items, falling blocks, mobs and vehicles with what
+//! they carry;
 //! End portal frame (eyes), arrival platform, exit portal and credits,
 //! End gateways. The dragon fight lives in `mobs/`; it creates the exit portal and
 //! the gateways with the game's blocks, which this module knows how to cross.
@@ -10,11 +11,14 @@ use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_physics::{Aabb, collide};
 use rc_proto::nbt::Nbt;
+use rc_proto_v777::entity::TeleportEntity;
 
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, Kind, P, flag};
 use crate::dims::{END, EntPortal, NETHER, OVERWORLD, PortalKind, Proc, TicketSpot, Transition, rel};
 use crate::mobs::brains::InteractSwing;
+use crate::mobs::mob::{Ent, Mob, Passenger};
+use crate::mobs::recent::happy_ghast;
 use crate::portal_shape::{self as ps, Axis, Cell, Rect, Shape};
 use crate::portal_site::{SitePaths, dist_sqr};
 use crate::server::Server;
@@ -24,8 +28,54 @@ pub(crate) const END_SPAWN: P = [100, 50, 0];
 /// Return delay of entities other than the player.
 pub(crate) const ENTITY_COOLDOWN: i32 = 300;
 pub(crate) const PLAYER_COOLDOWN: i32 = 10;
+/// Return delay of a projectile.
+pub(crate) const PROJECTILE_COOLDOWN: i32 = 2;
 /// Return delay of a vehicle (minecart, boat).
 const CART_COOLDOWN: i32 = 10;
+
+/// Where an entity stands and looks.
+#[derive(Clone, Copy)]
+struct Stance {
+    pos: [f64; 3],
+    yaw: f32,
+    pitch: f32,
+}
+
+impl Stance {
+    fn of(m: &Mob) -> Stance {
+        Stance { pos: m.pos(), yaw: m.yaw, pitch: m.pitch }
+    }
+}
+
+/// What a vehicle going through a portal takes along.
+#[derive(Default)]
+struct Aboard {
+    /// Its riders and theirs, each after those it carries, out of the world they leave.
+    mobs: Vec<Box<Mob>>,
+    players: Vec<PlayerAboard>,
+    /// Happy ghasts that carry someone to another world.
+    ghasts: Vec<i32>,
+}
+
+struct PlayerAboard {
+    id: i32,
+    /// What it rides, and where that arrives.
+    vehicle: i32,
+    vehicle_at: [f64; 3],
+    to: Transition,
+}
+
+/// Passage of a rider standing at `rider`, whose vehicle stands at `vehicle` and passes by `t`: its
+/// offset to it is kept, and so is the difference of their rotations when the passage sets one.
+fn rider_passage(t: &Transition, vehicle: Stance, rider: Stance) -> Transition {
+    let difference = |flag: i32, d: f32| if t.relative & flag != 0 { 0.0 } else { d };
+    Transition {
+        pos: std::array::from_fn(|k| t.pos[k] + (rider.pos[k] - vehicle.pos[k])),
+        yaw: t.yaw + difference(rel::Y_ROT, rider.yaw - vehicle.yaw),
+        pitch: t.pitch + difference(rel::X_ROT, rider.pitch - vehicle.pitch),
+        ..t.clone()
+    }
+}
 
 fn floor3(p: [f64; 3]) -> P {
     [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32]
@@ -109,6 +159,22 @@ fn block_ids_enabled() -> bool {
 /// the dimension name into its key.
 fn gateway_lookup_without_copy_enabled() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_GATEWAY_LOOKUP_WITHOUT_COPY")
+}
+
+/// `RUSTCRAFT_OPT_PORTAL_SEARCH_MEMORY=0`: every entity that crosses a portal reads again from disk
+/// the chunks of the search that are not in memory.
+fn portal_search_memory_enabled() -> bool {
+    rc_data::opt_switch!("RUSTCRAFT_OPT_PORTAL_SEARCH_MEMORY")
+}
+
+/// Chunks asked for together along the line of a gateway's exit search: made at once by the
+/// generation's threads, where one by one each chunk waited for the previous one. Up to three of
+/// them (per direction) lie past the one the search stops at.
+const GATEWAY_CHUNKS_TOGETHER: usize = 4;
+
+/// `RUSTCRAFT_OPT_GATEWAY_CHUNKS_TOGETHER=0`: that line one chunk at a time.
+fn gateway_chunks_together() -> usize {
+    if rc_data::opt_switch!("RUSTCRAFT_OPT_GATEWAY_CHUNKS_TOGETHER") { GATEWAY_CHUNKS_TOGETHER } else { 1 }
 }
 
 /// Borrowed form of a gateway cooldown key (dimension, position): hashes and compares like the
@@ -359,7 +425,8 @@ impl Server {
     /// chunk that can be neither read nor generated stays missing. Tests: 300 s, an anti-hang
     /// guard only (a loaded machine, 2 cores for 32 test threads, generates far slower).
     pub(crate) fn load_now(&mut self, list: &[(i32, i32)]) {
-        self.ensure_loaded(list);
+        // Ahead of the view's requests: the whole server waits for these.
+        self.request_ahead(list);
         let t = std::time::Instant::now();
         let budget = std::time::Duration::from_secs(if cfg!(test) { 300 } else { 60 });
         loop {
@@ -408,37 +475,58 @@ impl Server {
     }
 
     /// Nearest existing portal: square of radius 16 (towards
-    /// the Nether) or 128, present chunks read without generation; the nearest then the lowest.
+    /// the Nether) or 128, present chunks read without generation; the nearest then the lowest, then
+    /// the first in the game's walk of the chunks (row by row along z, each row along x).
     pub(crate) fn find_closest_portal(&mut self, approx: P, to_nether: bool) -> Option<P> {
+        self.find_closest_portal_with(approx, to_nether, portal_search_memory_enabled())
+    }
+
+    /// `find_closest_portal`; `remember`: the portal blocks of a chunk read from disk are kept for
+    /// the next searches (the game too checks a chunk once per session). A portal block only appears
+    /// or goes in a chunk of the table, which a chunk never leaves and where it is read live: what is
+    /// remembered of a chunk still out of it stays true.
+    pub(crate) fn find_closest_portal_with(&mut self, approx: P, to_nether: bool, remember: bool) -> Option<P> {
         let radius: i32 = if to_nether { 16 } else { 128 };
         let (cx, cz) = (approx[0] >> 4, approx[2] >> 4);
         let load_r = radius.div_euclid(16);
         let scan_r = load_r + 1;
         let mut found = Vec::new();
         let mut from_disk = Vec::new();
+        // Out of the server for the time of the reads below.
+        let mut known = self.dims.saved_portals.remove(&self.dim.name).unwrap_or_default();
         for x in cx - scan_r..=cx + scan_r {
             for z in cz - scan_r..=cz + scan_r {
                 match self.chunks.get(&(x, z)) {
                     Some(Some(c)) => self.portal_blocks_in(c, &mut found),
                     Some(None) => {}
-                    None if (x - cx).abs() <= load_r && (z - cz).abs() <= load_r => from_disk.push((x, z)),
+                    None if (x - cx).abs() <= load_r && (z - cz).abs() <= load_r => match known.get(&(x, z)) {
+                        Some(blocks) if remember => found.extend_from_slice(blocks),
+                        _ => from_disk.push((x, z)),
+                    },
                     None => {}
                 }
             }
         }
         if !from_disk.is_empty() {
-            for (_, l) in self.dim.load(&from_disk, &self.data, &self.states) {
-                if let crate::world::Load::Loaded(c) = l {
-                    self.portal_blocks_in(&c, &mut found);
+            for (p, l) in self.dim.load(&from_disk, &self.data, &self.states) {
+                let mut blocks = Vec::new();
+                match l {
+                    crate::world::Load::Loaded(c) => self.portal_blocks_in(&c, &mut blocks),
+                    // Read again next time: the error may pass.
+                    crate::world::Load::Unreadable(_) => continue,
+                    crate::world::Load::Absent | crate::world::Load::Skipped(_) => {}
                 }
+                found.extend_from_slice(&blocks);
+                known.insert(p, blocks.into_boxed_slice());
             }
         }
+        self.dims.saved_portals.insert(self.dim.name.clone(), known);
         let bounds = self.border_bounds();
         let best = found
             .into_iter()
             .filter(|p| (p[0] - approx[0]).abs() <= radius && (p[2] - approx[2]).abs() <= radius)
             .filter(|p| Self::block_in_border(bounds, *p))
-            .min_by_key(|p| (dist_sqr(*p, approx), p[1]))?;
+            .min_by_key(|p| (dist_sqr(*p, approx), p[1], p[2] >> 4, p[0] >> 4))?;
         // Block re-read in the world (loaded chunk): it must still have an axis.
         self.load_now(&Self::chunks_around(best, 21));
         let s = self.get(best);
@@ -687,7 +775,9 @@ impl Server {
     }
 
     /// Destination through a Nether portal for an
-    /// entity of size `w`×`h` at `pos`, entered at `entry`.
+    /// entity of size `w`×`h` at `pos`, entered at `entry`. `centered` (player, mob, minecart,
+    /// boat): it arrives in the middle of the portal's thickness; anything else keeps its distance
+    /// to the portal's plane.
     pub(crate) fn nether_destination(
         &mut self,
         entry: P,
@@ -695,6 +785,7 @@ impl Server {
         w: f64,
         h: f64,
         spectator: bool,
+        centered: bool,
     ) -> Option<Transition> {
         let from = self.dim.name.clone();
         let to = if from == NETHER { OVERWORLD } else { NETHER };
@@ -708,7 +799,8 @@ impl Server {
         let (entry_axis, offset) = match self.view().get(entry_state, PropKey::Axis).and_then(Axis::parse) {
             Some(axis) => {
                 let (rect, _) = self.portal_rect(entry);
-                (axis, ps::relative_position(rect, axis, pos, w, h))
+                let [right, up, forward] = ps::relative_position(rect, axis, pos, w, h);
+                (axis, [right, up, if centered { 0.0 } else { forward }])
             }
             None => (Axis::X, [0.5, 0.0, 0.0]),
         };
@@ -876,10 +968,10 @@ impl Server {
             return;
         }
         let alive = !self.life.vit.dead;
-        // Spectator: no block effects (no portal).
-        if alive && self.game_mode != 3 {
-            let h = if self.sneaking { 1.5 } else { 1.8 };
-            let b = ent_box(self.pos, 0.6, h);
+        // Spectator: no block effects (no portal). F04: a passenger player is not in a portal, it
+        // passes with what it rides (no credits either).
+        if alive && self.game_mode != 3 && !self.player_riding_any() {
+            let b = self.player_aabb();
             for t in self.portals_touched(&b) {
                 match t.kind {
                     PortalKind::End if self.dim.name == END && !self.dims.seen_credits => {
@@ -916,9 +1008,9 @@ impl Server {
         }
         self.dims.player = ep;
         let Some(pr) = go else { return };
-        let h = if self.sneaking { 1.5 } else { 1.8 };
+        let (w, h, _) = self.player_dims();
         let t = match pr.kind {
-            PortalKind::Nether => self.nether_destination(pr.entry, self.pos, 0.6, h, self.game_mode == 3),
+            PortalKind::Nether => self.nether_destination(pr.entry, self.pos, w, h, self.game_mode == 3, true),
             PortalKind::End => self.end_destination(true),
             PortalKind::Gateway => self.gateway_destination(pr.entry, false),
         };
@@ -949,8 +1041,9 @@ impl Server {
         } else {
             return false;
         };
+        let (w, h, _) = self.player_dims();
         let t = match kind {
-            PortalKind::Nether => self.nether_destination(p, self.pos, 0.6, 1.8, true),
+            PortalKind::Nether => self.nether_destination(p, self.pos, w, h, true, true),
             PortalKind::End => self.end_destination(true),
             PortalKind::Gateway => self.gateway_destination(p, false),
         };
@@ -999,7 +1092,15 @@ impl Server {
         self.life.attrs.forget_worn_equipment();
         self.carry_health_and_effects_to_new_entity();
         let t = self.respawn_transition(false);
+        // Respawn point in the End: its client keeps the world, it is told what it no longer sees.
+        if t.dim == self.dim.name {
+            self.player_leaves_the_world();
+        }
         self.change_dimension_keeping(t, crate::dims::KEEP_ATTRIBUTE_MODIFIERS);
+        // Always from the End to the surface, wherever the player reappears (quirk of the game);
+        // its entry point into the Nether is not forgotten.
+        self.s9_dimension(END, OVERWORLD);
+        self.finish_the_tick_of_the_world_left();
         self.send_model_data();
         if self.mobs.shoulder.iter().any(Option::is_some) {
             crate::mobs::surface::parrot::send_shoulders(self);
@@ -1095,12 +1196,18 @@ impl Server {
         self.dims.gateways = gateways;
     }
 
+    /// Exit recorded in the gateway at `p`, and whether the arrival is exact. An exit outside the
+    /// bounds of the world counts as unknown, as in the game.
     fn be_exit(&self, p: P) -> (Option<P>, bool) {
         let Some(be) = self.be_get(p) else { return (None, false) };
-        let exit = match be.get("exit_portal") {
-            Some(Nbt::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
-            _ => None,
-        };
+        let exit = be
+            .get("exit_portal")
+            .and_then(|v| crate::commands::cmds_basic::ints_tag(v, 3).ok())
+            .map(|a| [a[0], a[1], a[2]])
+            .filter(|e| {
+                let horizontal = -30_000_000..30_000_000;
+                horizontal.contains(&e[0]) && horizontal.contains(&e[2]) && (-20_000_000..20_000_000).contains(&e[1])
+            });
         let exact = crate::nbtio::int(be, "ExactTeleport").is_some_and(|v| v != 0);
         (exit, exact)
     }
@@ -1147,46 +1254,58 @@ impl Server {
         tallest.unwrap_or(around)
     }
 
-    fn chunk_empty(&mut self, x: f64, z: f64) -> bool {
-        let c = ((x / 16.0).floor() as i32, (z / 16.0).floor() as i32);
-        self.load_now(&[c]);
+    /// The chunk at the point (x, z) `at` of a gateway's exit search holds only air. When it is still
+    /// to load, the next ones of the walk by `step` come along, `together` chunks in all.
+    fn chunk_empty(&mut self, at: [f64; 2], step: [f64; 2], together: usize) -> bool {
+        let chunk_at = |t: [f64; 2]| ((t[0] / 16.0).floor() as i32, (t[1] / 16.0).floor() as i32);
+        let c = chunk_at(at);
+        let mut list = vec![c];
+        if !self.chunks.contains_key(&c) {
+            let mut t = at;
+            for _ in 1..together {
+                t = [t[0] + step[0], t[1] + step[1]];
+                // Two steps can fall in the same chunk.
+                if !list.contains(&chunk_at(t)) {
+                    list.push(chunk_at(t));
+                }
+            }
+        }
+        self.load_now(&list);
         match self.chunks.get(&c) {
             Some(Some(ch)) => ch.sections.iter().all(|s| s.is_empty()),
             _ => true,
         }
     }
 
-    /// The search or creation of a valid teleport position (gateway without known exit).
-    fn gateway_find_or_create(&mut self, entry: P) -> P {
+    /// Walk from `t` by `step`, sixteen steps at most, to the first chunk that is empty
+    /// (`until_empty`) or that is not.
+    fn gateway_walk(&mut self, mut t: [f64; 2], step: [f64; 2], until_empty: bool, together: usize) -> [f64; 2] {
+        for steps_left in (0..=16).rev() {
+            if self.chunk_empty(t, step, together.min(steps_left + 1)) == until_empty || steps_left == 0 {
+                break;
+            }
+            t = [t[0] + step[0], t[1] + step[1]];
+        }
+        t
+    }
+
+    /// The search or creation of a valid teleport position (gateway without known exit), the chunks
+    /// of its line loaded `together` at a time.
+    fn gateway_find_or_create(&mut self, entry: P, together: usize) -> P {
         let n = crate::mobs::mth::normalize([f64::from(entry[0]), 0.0, f64::from(entry[2])]);
         let dir = [n[0], n[2]];
-        let mut t = [dir[0] * 1024.0, dir[1] * 1024.0];
-        let mut limit = 16;
-        while !self.chunk_empty(t[0], t[1]) && {
-            let go = limit > 0;
-            limit -= 1;
-            go
-        } {
-            t = [t[0] - dir[0] * 16.0, t[1] - dir[1] * 16.0];
-        }
-        let mut limit = 16;
-        while self.chunk_empty(t[0], t[1]) && {
-            let go = limit > 0;
-            limit -= 1;
-            go
-        } {
-            t = [t[0] + dir[0] * 16.0, t[1] + dir[1] * 16.0];
-        }
+        let t = [dir[0] * 1024.0, dir[1] * 1024.0];
+        let t = self.gateway_walk(t, [dir[0] * -16.0, dir[1] * -16.0], true, together);
+        let t = self.gateway_walk(t, [dir[0] * 16.0, dir[1] * 16.0], false, together);
         let c = ((t[0] / 16.0).floor() as i32, (t[1] / 16.0).floor() as i32);
         let spot = self.valid_spawn_in_chunk(c);
-        let p = match spot {
-            Some(p) => p,
-            None => {
-                let p = [(t[0] + 0.5).floor() as i32, 75, (t[1] + 0.5).floor() as i32];
-                self.place_end_island(p);
-                p
-            }
-        };
+        let p = spot.unwrap_or_else(|| [(t[0] + 0.5).floor() as i32, 75, (t[1] + 0.5).floor() as i32]);
+        // The game loads the chunk of every block it reads or places: the island and the search of
+        // the highest block reach the neighbours of `c`.
+        self.load_now(&Self::chunks_around(p, 16));
+        if spot.is_none() {
+            self.place_end_island(p);
+        }
         self.tallest_block(p, 16, true)
     }
 
@@ -1260,9 +1379,14 @@ impl Server {
 
     /// Destination through a gateway.
     pub(crate) fn gateway_destination(&mut self, entry: P, pearl: bool) -> Option<Transition> {
+        self.gateway_destination_with(entry, pearl, gateway_chunks_together())
+    }
+
+    /// `gateway_destination`, the chunks of an exit search loaded `together` at a time.
+    pub(crate) fn gateway_destination_with(&mut self, entry: P, pearl: bool, together: usize) -> Option<Transition> {
         let (mut exit, exact) = self.be_exit(entry);
         if exit.is_none() && self.dim.name == END {
-            let mut p = self.gateway_find_or_create(entry);
+            let mut p = self.gateway_find_or_create(entry, together);
             p[1] += 10;
             self.load_now(&Self::chunks_around(p, 2));
             self.place_gateway(p, entry);
@@ -1273,6 +1397,9 @@ impl Server {
         let p = if exact {
             exit
         } else {
+            // An exit known from another session is not in memory: read as air, it would leave the
+            // traveller on the roof of its gateway instead of the ground around.
+            self.load_now(&Self::chunks_around(exit, 5));
             let t = self.tallest_block([exit[0], exit[1] + 2, exit[2]], 5, false);
             [t[0], t[1] + 1, t[2]]
         };
@@ -1457,12 +1584,10 @@ impl Server {
                 continue;
             }
             let Some(process) = self.entity_portal_step(id, &touched, ENTITY_COOLDOWN) else { continue };
-            let Some(t) = self.entity_destination(process, pos, w, h, false) else { continue };
+            let Some(t) = self.entity_destination(process, pos, w, h, false, false) else { continue };
             i -= 1;
             let mut c = self.mobs.end.crystals.remove(i);
-            if std::mem::take(&mut c.seen) {
-                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
-            }
+            self.tell_gone(&[(id, std::mem::take(&mut c.observers))]);
             c.pos = t.pos;
             (c.vel, c.yaw, _) = transition_motion(&t, c.vel, c.yaw, 0.0);
             c.track = Default::default();
@@ -1478,30 +1603,27 @@ impl Server {
         }
     }
 
-    /// Minecarts in a portal (G5-F06, return delay 10 like any vehicle): passage, the
-    /// passenger player changes dimension with it (seat offset kept) and stays seated.
-    /// A minecart carrying a mob does not pass (same difference as loaded mounts).
+    /// Minecarts and boats in a portal (return delay 10 like any vehicle): the vehicle passes with
+    /// everything it carries, mobs and players, who stay seated. Frozen (`tick freeze`), only one
+    /// that carries a player passes.
     pub(crate) fn carts_portal_tick(&mut self) {
-        use crate::mobs::mob::Passenger;
+        let runs = self.cmd.ticking.runs();
         let mut i = 0;
         while i < self.carts.list.len() {
-            let Some(c) = self.carts.list[i].as_ref() else {
+            let Some((id, at, (width, height))) = self.carts.list[i]
+                .as_ref()
+                .filter(|c| !c.removed && (runs || self.passengers_carry_player(&c.passengers, c.id)))
+                .map(|c| (c.id, Stance { pos: c.pos, yaw: c.yaw, pitch: c.pitch }, c.kind.size()))
+            else {
                 i += 1;
                 continue;
             };
-            if c.removed || c.passengers.iter().any(|p| matches!(p, Passenger::Mob(_))) {
-                i += 1;
-                continue;
-            }
-            let (id, pos) = (c.id, c.pos);
-            // Minecart or boat: its own box.
-            let (width, height) = c.kind.size();
             // Part of the minecart's tick: frozen outside the "ticking entities" chunks.
-            if !self.entity_ticks_at(pos) {
+            if !self.entity_ticks_at(at.pos) {
                 i += 1;
                 continue;
             }
-            let touched = self.portals_touched(&ent_box(pos, width, height));
+            let touched = self.portals_touched(&ent_box(at.pos, width, height));
             if touched.is_empty() && !self.dims.ents.contains_key(&id) {
                 i += 1;
                 continue;
@@ -1510,78 +1632,238 @@ impl Server {
                 i += 1;
                 continue;
             };
-            let Some(t) = self.entity_destination(pr, pos, width, height, false) else {
+            let Some(t) = self.entity_destination(pr, at.pos, width, height, false, true) else {
                 i += 1;
                 continue;
             };
-            let Some(mut c) = self.carts.list[i].take() else {
+            let may_pass = self.carts.list[i].as_ref().is_some_and(|c| self.vehicle_may_pass(&c.passengers, &t.dim));
+            let Some(mut c) = self.carts.list[i].take_if(|_| may_pass) else {
                 i += 1;
                 continue;
             };
-            if std::mem::take(&mut c.track.seen) {
-                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![c.id])));
+            let leaves = t.dim != self.dim.name;
+            let mut aboard = Aboard::default();
+            let riders = c.passengers.clone();
+            self.riders_pass(id, &riders, at, &t, leaves, &mut aboard);
+            if leaves {
+                self.tell_gone(&[(id, std::mem::take(&mut c.track.observers))]);
+                self.boat_leash_leave_world(&mut c);
             }
-            let (vel, yaw, pitch) = transition_motion(&t, c.vel, c.yaw, c.pitch);
-            c.pos = t.pos;
-            c.old_pos = t.pos;
-            c.vel = vel;
-            c.yaw = yaw;
-            c.yaw_o = yaw;
-            c.pitch = pitch;
-            let same = t.dim == self.dim.name;
-            // Every player aboard goes through with the vehicle, not only the installed one: each
-            // other player (a LAN guest) is moved first, from its own state, its offset to the
-            // vehicle kept, so its seat still names the vehicle where it arrives.
-            let me = self.player_passenger();
-            let others: Vec<i32> = c
-                .passengers
-                .iter()
-                .filter_map(|&p| match p {
-                    Passenger::Player(other) if p != me => Some(other),
-                    _ => None,
-                })
-                .collect();
-            for other in others {
-                let _ = self.on_player_by_id(other, |sv| {
-                    let mut pt = t.clone();
-                    pt.pos = std::array::from_fn(|k| t.pos[k] + (sv.pos[k] - pos[k]));
-                    sv.teleport_cart_passenger(pt);
-                });
-            }
-            if c.passengers.contains(&me) {
-                // Same offset, rotation of the passage.
-                let mut pt = t.clone();
-                pt.pos = std::array::from_fn(|k| t.pos[k] + (self.pos[k] - pos[k]));
-                if same {
-                    self.carts.list[i] = Some(c);
-                    self.teleport_cart_passenger(pt);
-                    i += 1;
-                    continue;
+            (c.vel, c.yaw, c.pitch) = transition_motion(&t, c.vel, c.yaw, c.pitch);
+            (c.pos, c.old_pos, c.yaw_o) = (t.pos, t.pos, c.yaw);
+            for p in aboard.players.iter_mut().filter(|p| p.vehicle == id) {
+                p.vehicle_at = t.pos;
+                if leaves {
+                    p.to.pos = Server::cart_seat(&c, Passenger::Player(p.id), None);
                 }
-                // The active world becomes the destination: the minecart is put back there afterwards.
-                self.carts.list.remove(i);
-                self.teleport_cart_passenger(pt);
-                self.cart_push(c);
-                return;
             }
-            if same {
-                self.carts.list[i] = Some(c);
-                i += 1;
-            } else {
+            if leaves {
                 self.carts.list.remove(i);
-                let dim = t.dim.clone();
-                self.in_world(&dim, move |s| s.cart_push(c));
+                let Aboard { mobs, players, ghasts } = aboard;
+                if !mobs.is_empty() {
+                    self.mobs.drop_empty_slots();
+                }
+                self.in_world(&t.dim, move |s| {
+                    mobs.into_iter().for_each(|m| s.mobs.push(m));
+                    s.cart_push(c);
+                });
                 self.place_transition_ticket(&t);
+                let followed = self.players_pass(players);
+                self.ghasts_boarded_again(&t.dim, ghasts);
+                if followed {
+                    return;
+                }
+                continue;
+            }
+            let seen = TeleportEntity {
+                id,
+                pos: c.pos,
+                velocity: c.vel,
+                yaw: c.yaw,
+                pitch: c.pitch,
+                relative: 0,
+                on_ground: c.on_ground,
+            };
+            let pilot = riders.first().filter(|_| crate::boat::riding::player_pilots(&c)).map(|p| p.id());
+            self.carts.list[i] = Some(c);
+            self.vehicle_passed_here(&t, aboard.players, seen, pilot);
+            i += 1;
+        }
+    }
+
+    /// From the End to the surface, a vehicle does not pass while a player riding it (it, not one
+    /// of its riders) has not seen the end credits.
+    fn vehicle_may_pass(&self, riders: &[Passenger], to: &str) -> bool {
+        let seen_credits = |id: i32| {
+            if id == self.player_id {
+                self.dims.seen_credits
+            } else {
+                self.other_player(id).is_none_or(|c| c.seen_credits)
+            }
+        };
+        self.dim.name != END
+            || to != OVERWORLD
+            || riders.iter().all(|p| !matches!(*p, Passenger::Player(id) if !seen_credits(id)))
+    }
+
+    /// The riders of vehicle `vehicle`, which stands at `at` and passes by `t`, pass before it, their
+    /// own riders with them: each keeps its offset to it. To another world (`leaves`) they get off it
+    /// first, the last one first, telling the world they leave; the mobs are then taken out of that
+    /// world (their slots stay empty) into `aboard`, and no event tells that they are seated again.
+    /// In the same world they stay seated and the mobs are moved in place. The players only are
+    /// listed in `aboard`: they follow once the vehicle has arrived.
+    fn riders_pass(
+        &mut self,
+        vehicle: i32,
+        riders: &[Passenger],
+        at: Stance,
+        t: &Transition,
+        leaves: bool,
+        aboard: &mut Aboard,
+    ) {
+        const DISMOUNT: &str = "minecraft:entity_dismount";
+        for rider in riders.iter().rev().filter(|_| leaves) {
+            match *rider {
+                Passenger::Mob(id) => self.game_event_at(DISMOUNT, at.pos, Some(Ent::Mob(id))),
+                Passenger::Player(id) => {
+                    let _ = self.on_player_by_id(id, |s| s.game_event_at(DISMOUNT, at.pos, Some(Ent::Player)));
+                }
+            }
+        }
+        for rider in riders {
+            match *rider {
+                Passenger::Mob(id) => {
+                    let Some(slot) = self.mob_index(id) else { continue };
+                    let Some(m) = self.mobs.list.take(slot) else { continue };
+                    let to = rider_passage(t, at, Stance::of(&m));
+                    let m = self.mob_passes(m, &to, leaves, aboard);
+                    if leaves {
+                        aboard.mobs.push(m);
+                    } else {
+                        self.mobs.list.put(slot, m);
+                    }
+                }
+                Passenger::Player(id) => {
+                    let from = if id == self.player_id {
+                        Stance { pos: self.pos, yaw: self.yaw, pitch: self.pitch }
+                    } else {
+                        let Some(c) = self.other_player(id) else { continue };
+                        Stance { pos: c.pos, yaw: c.yaw, pitch: c.pitch }
+                    };
+                    let to = rider_passage(t, at, from);
+                    aboard.players.push(PlayerAboard { id, vehicle, vehicle_at: t.pos, to });
+                }
             }
         }
     }
 
-    /// Passenger player of a minecart going through a portal: moved with it, they stay seated
-    /// (a vehicle's passage takes its passengers along, without the vehicle dismount).
-    fn teleport_cart_passenger(&mut self, t: Transition) {
-        let seat = self.pcart.vehicle.take();
+    /// Mob `m`, out of its slot, passes by `t` after its riders; it forgets the world it leaves.
+    fn mob_passes(&mut self, mut m: Box<Mob>, t: &Transition, leaves: bool, aboard: &mut Aboard) -> Box<Mob> {
+        // Whoever teleports stops trading: the flag would follow a trader into a world where nothing
+        // clears it, and it would refuse every trade there.
+        self.npc_stop_trading(&mut m);
+        let riders = m.mount.passengers.clone();
+        if leaves && m.kind == crate::mobs::species::Kind::HappyGhast && !riders.is_empty() {
+            // It feels its riders get off here, all of them, and get on again where it arrives.
+            m.mount.passengers.clear();
+            happy_ghast::on_passenger_removed(self, &mut m);
+            m.mount.passengers.clone_from(&riders);
+            aboard.ghasts.push(m.id);
+        }
+        self.riders_pass(m.id, &riders, Stance::of(&m), t, leaves, aboard);
+        if leaves {
+            self.unpair(&mut m);
+            self.leash_leave_world(&mut m);
+        }
+        m.set_pos(t.pos);
+        m.old = t.pos;
+        m.inside.clear();
+        let (vel, yaw, pitch) = transition_motion(t, m.vel, m.yaw, m.pitch);
+        if t.relative & rel::Y_ROT != 0 {
+            m.body_yaw += t.yaw;
+        }
+        (m.vel, m.yaw, m.head_yaw, m.pitch) = (vel, yaw, yaw, pitch);
+        for p in aboard.players.iter_mut().filter(|p| p.vehicle == m.id) {
+            p.vehicle_at = t.pos;
+            if leaves {
+                let rank = riders.iter().position(|r| r.id() == p.id).unwrap_or(0);
+                p.to.pos = self.seat_of(&m, rank, None);
+            }
+        }
+        m
+    }
+
+    /// The happy ghasts `ids`, arrived in world `dim` with their riders, feel them get on: heard by
+    /// those riders too, who are there by now.
+    fn ghasts_boarded_again(&mut self, dim: &str, ids: Vec<i32>) {
+        for id in ids {
+            self.in_world(dim, |s| {
+                let Some(slot) = s.mob_index(id) else { return };
+                let Some(mut m) = s.mobs.list.take(slot) else { return };
+                happy_ghast::on_passenger_added(s, &mut m, true);
+                s.mobs.list.put(slot, m);
+            });
+        }
+    }
+
+    /// The players aboard a vehicle that has passed follow it, each in its own state, the installed
+    /// one last. True when its passage took the server to another world.
+    fn players_pass(&mut self, players: Vec<PlayerAboard>) -> bool {
+        let me = self.player_id;
+        let from = self.dim.name.clone();
+        let (mine, others): (Vec<_>, Vec<_>) = players.into_iter().partition(|p| p.id == me);
+        for p in others {
+            let _ = self.on_player_by_id(p.id, |s| s.player_passes_aboard(p.to, p.vehicle_at));
+            // The host, moved while a guest ticks its world, took the server along.
+            self.go_back_to_world(&from);
+        }
+        for p in mine {
+            self.player_passes_aboard(p.to, p.vehicle_at);
+        }
+        self.dim.name != from
+    }
+
+    /// The installed player, aboard a vehicle that has passed to `vehicle_at`, follows it by `t`
+    /// and stays seated.
+    fn player_passes_aboard(&mut self, t: Transition, vehicle_at: [f64; 3]) {
+        // Set aside: a player who teleports gets off its vehicle.
+        let cart = self.pcart.vehicle.take();
+        let mount = self.mobs.mounts.riding.vehicle.take();
         self.teleport_player(t);
-        self.pcart.vehicle = seat;
+        self.pcart.vehicle = cart;
+        self.mobs.mounts.riding.vehicle = mount;
+        self.mobs.mounts.riding.start_from(vehicle_at);
+    }
+
+    /// End of the passage of a vehicle within one world (gateway), back in its list: its players
+    /// follow, and their clients, which would not move the vehicle they ride by themselves, are
+    /// told where it is: `pilot`, whose client is the authority, by the passage itself, the others
+    /// by its new state `seen`. Everyone else learns it from the ordinary tracking.
+    fn vehicle_passed_here(
+        &mut self,
+        t: &Transition,
+        players: Vec<PlayerAboard>,
+        seen: TeleportEntity,
+        pilot: Option<i32>,
+    ) {
+        let riders: Vec<i32> = players.iter().map(|p| p.id).collect();
+        self.players_pass(players);
+        for id in riders {
+            let told = if pilot == Some(id) {
+                TeleportEntity {
+                    pos: t.pos,
+                    velocity: [0.0; 3],
+                    yaw: t.yaw,
+                    pitch: t.pitch,
+                    relative: t.relative,
+                    ..seen.clone()
+                }
+            } else {
+                seen.clone()
+            };
+            let _ = self.on_player_by_id(id, |s| s.send_to_current(Event::Entity(EntityEvent::Teleport(told))));
+        }
+        self.place_transition_ticket(t);
     }
 
     /// Marks then handles in the same tick (items, mobs, falling block).
@@ -1600,7 +1882,8 @@ impl Server {
         self.dims.ents.get(&id).is_some_and(|e| e.cooldown > 0)
     }
 
-    /// Destination of an entity; `pearl`: Ender pearl (gateway without velocity kept).
+    /// Destination of an entity; `pearl`: Ender pearl (gateway without velocity kept); `centered`:
+    /// see `nether_destination`.
     pub(crate) fn entity_destination(
         &mut self,
         pr: Proc,
@@ -1608,9 +1891,10 @@ impl Server {
         w: f64,
         h: f64,
         pearl: bool,
+        centered: bool,
     ) -> Option<Transition> {
         let t = match pr.kind {
-            PortalKind::Nether => self.nether_destination(pr.entry, pos, w, h, false),
+            PortalKind::Nether => self.nether_destination(pr.entry, pos, w, h, false, centered),
             PortalKind::End => self.end_destination(false),
             PortalKind::Gateway => self.gateway_destination(pr.entry, pearl),
         }?;
@@ -1643,7 +1927,7 @@ impl Server {
                 i += 1;
                 continue;
             };
-            let Some(t) = self.entity_destination(pr, pos, 0.25, 0.25, false) else {
+            let Some(t) = self.entity_destination(pr, pos, 0.25, 0.25, false, false) else {
                 i += 1;
                 continue;
             };
@@ -1666,65 +1950,84 @@ impl Server {
         }
     }
 
-    /// Mobs in a portal: passage (same rules as items).
+    /// Mobs in a portal: passage (same rules as items), with everything they carry, mobs and
+    /// players, who stay seated. A mount ridden first by a player returns as soon as that player
+    /// could (10 ticks). Frozen (`tick freeze`), only a mob that carries a player passes.
     pub(crate) fn mobs_portal_tick(&mut self) {
+        let runs = self.cmd.ticking.runs();
         let mut i = 0;
         while i < self.mobs.list.len() {
-            let Some(m) = self.mobs.list.get(i) else {
+            let Some(m) =
+                self.mobs.list.get(i).filter(|m| !m.removed && !m.dead && (runs || self.carries_player(m)))
+            else {
                 i += 1;
                 continue;
             };
-            // F04: a passenger does not pass alone; a loaded vehicle neither
-            // here (passage of passengers with their mount is not simulated).
-            if m.removed || m.dead || m.mount.vehicle.is_some() || !m.mount.passengers.is_empty() {
-                i += 1;
-                continue;
-            }
-            // The portal-use test false: wither, dragon, creaking tied to its heart, sleeping villager
-            // (never marked in a portal).
-            if !self.mob_can_use_portal(m) {
-                i += 1;
-                continue;
-            }
+            // A rider passes only with what it rides, never alone. The portal-use test false:
+            // wither, dragon, creaking tied to its heart, sleeping villager. Neither is ever
+            // marked in a portal, but a return delay runs out all the same.
+            let marked = m.mount.vehicle.is_none() && self.mob_can_use_portal(m);
             let (id, pos) = (m.id, m.pos());
+            if !marked && !self.dims.ents.contains_key(&id) {
+                i += 1;
+                continue;
+            }
+            let ridden_by_player = m.mount.passengers.first().is_some_and(|p| p.is_player());
+            let cooldown = if ridden_by_player { PLAYER_COOLDOWN } else { ENTITY_COOLDOWN };
+            // Real box (babies, cube sizes, postures).
+            let (w, h) = (f64::from(m.width()), f64::from(m.height()));
             // Part of the mob's tick: frozen outside the "ticking entities" chunks.
             if !self.entity_ticks_at(pos) {
                 i += 1;
                 continue;
             }
-            // Real box (babies, cube sizes, postures).
-            let (w, h) = (f64::from(m.width()), f64::from(m.height()));
-            let touched = self.portals_touched(&ent_box(pos, w, h));
+            let touched = if marked { self.portals_touched(&ent_box(pos, w, h)) } else { Vec::new() };
             if touched.is_empty() && !self.dims.ents.contains_key(&id) {
                 i += 1;
                 continue;
             }
-            let Some(pr) = self.entity_portal_step(id, &touched, ENTITY_COOLDOWN) else {
+            let Some(pr) = self.entity_portal_step(id, &touched, cooldown).filter(|_| marked) else {
                 i += 1;
                 continue;
             };
-            let Some(t) = self.entity_destination(pr, pos, w, h, false) else {
+            let Some(t) = self.entity_destination(pr, pos, w, h, false, true) else {
                 i += 1;
                 continue;
             };
-            let Some(mut m) = self.mobs.list.take(i) else { continue };
-            self.unpair(&mut m);
-            m.set_pos(t.pos);
-            m.old = t.pos;
-            let (vel, yaw, pitch) = transition_motion(&t, m.vel, m.yaw, m.pitch);
-            if t.relative & rel::Y_ROT != 0 {
-                m.body_yaw += t.yaw;
+            if !self.mobs.list.get(i).is_some_and(|m| self.vehicle_may_pass(&m.mount.passengers, &t.dim)) {
+                i += 1;
+                continue;
             }
-            (m.vel, m.yaw, m.head_yaw, m.pitch) = (vel, yaw, yaw, pitch);
-            if t.dim == self.dim.name {
-                self.mobs.list.put(i, m);
-            } else {
-                self.mobs.remove_slot(i);
-                let dim = t.dim.clone();
-                self.in_world(&dim, move |s| s.mobs.push(m));
+            let Some(m) = self.mobs.list.take(i) else { continue };
+            let leaves = t.dim != self.dim.name;
+            let mut aboard = Aboard::default();
+            let m = self.mob_passes(m, &t, leaves, &mut aboard);
+            if leaves {
+                // Its slot and those of its riders go; the walk goes on after them.
+                i -= self.mobs.list.slots()[..i].iter().filter(|s| s.is_none()).count();
+                self.mobs.drop_empty_slots();
+                let Aboard { mobs, players, ghasts } = aboard;
+                self.in_world(&t.dim, move |s| mobs.into_iter().chain([m]).for_each(|m| s.mobs.push(m)));
                 self.place_transition_ticket(&t);
+                let followed = self.players_pass(players);
+                self.ghasts_boarded_again(&t.dim, ghasts);
+                if followed {
+                    return;
+                }
                 continue;
             }
+            let seen = TeleportEntity {
+                id,
+                pos: m.pos(),
+                velocity: m.vel,
+                yaw: m.yaw,
+                pitch: m.pitch,
+                relative: 0,
+                on_ground: m.on_ground,
+            };
+            let pilot = m.mount.passengers.first().filter(|_| Server::player_controls(&m)).map(|p| p.id());
+            self.mobs.list.put(i, m);
+            self.vehicle_passed_here(&t, aboard.players, seen, pilot);
             i += 1;
         }
     }
@@ -1764,7 +2067,7 @@ impl Server {
     /// from the End for the falling block. The passed TNT does not blow up the Nether portal.
     fn sim_entity_portal_go(&mut self, e: &mut crate::blocks::entities::SimEntity, pr: Proc) -> Option<bool> {
         use crate::blocks::entities::EntKind;
-        let t = self.entity_destination(pr, e.pos, 0.98, 0.98, false)?;
+        let t = self.entity_destination(pr, e.pos, 0.98, 0.98, false, false)?;
         let from = self.dim.name.clone();
         let tnt = matches!(e.kind, EntKind::Tnt(_));
         // Falling block and TNT: zero yaw.

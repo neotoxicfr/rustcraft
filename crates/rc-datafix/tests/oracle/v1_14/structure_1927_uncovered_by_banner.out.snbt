@@ -1,0 +1,156 @@
+{
+    palette: [],
+    DataVersion: 1927,
+    size: [1, 1, 1],
+    entities: [],
+    blocks: [
+        {
+            nbt: {
+                Items: [
+                    {
+                        count: 1,
+                        components: {
+                            "minecraft:entity_data": {
+                                equipment: {
+                                    mainhand: {
+                                        count: 1,
+                                        components: {
+                                            "minecraft:block_entity_data": {
+                                                CustomName: {translate: "block.minecraft.illager_banner"},
+                                                id: "minecraft:banner"
+                                            }
+                                        },
+                                        id: "minecraft:red_banner"
+                                    }
+                                },
+                                id: "minecraft:fox",
+                                Passengers: [
+                                    {
+                                        VillagerData: {level: 0},
+                                        Gossips: [{Type: "golem"}],
+                                        id: "minecraft:villager",
+                                        Offers: {Recipes: [{}, {}, {}, {}]},
+                                        VillagerDataFinalized: 1b
+                                    },
+                                    {id: "minecraft:zombie_villager", VillagerDataFinalized: 1b}
+                                ],
+                                HandItems: [
+                                    {
+                                        count: 1,
+                                        components: {
+                                            "minecraft:block_entity_data": {
+                                                CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}",
+                                                id: "minecraft:banner"
+                                            }
+                                        },
+                                        id: "minecraft:red_banner"
+                                    }
+                                ]
+                            }
+                        },
+                        id: "minecraft:white_banner"
+                    },
+                    {
+                        count: 1,
+                        components: {
+                            "minecraft:entity_data": {
+                                equipment: {
+                                    mainhand: {
+                                        count: 1,
+                                        components: {
+                                            "minecraft:block_entity_data": {
+                                                components: {
+                                                    "minecraft:rarity": "uncommon",
+                                                    "minecraft:item_name": {translate: "block.minecraft.ominous_banner"}
+                                                },
+                                                id: "minecraft:banner"
+                                            }
+                                        },
+                                        id: "minecraft:red_banner"
+                                    }
+                                },
+                                id: "minecraft:cow",
+                                Passengers: [
+                                    {
+                                        Xp: 10,
+                                        VillagerData: {level: 2},
+                                        Gossips: [],
+                                        id: "minecraft:villager",
+                                        Offers: {Recipes: [{}, {}, {}, {}]},
+                                        VillagerDataFinalized: 1b
+                                    },
+                                    {
+                                        Xp: 0,
+                                        id: "minecraft:zombie_villager",
+                                        VillagerDataFinalized: 1b
+                                    }
+                                ],
+                                HandItems: [
+                                    {
+                                        count: 1,
+                                        components: {
+                                            "minecraft:block_entity_data": {
+                                                components: {
+                                                    "minecraft:hide_additional_tooltip": {},
+                                                    "minecraft:rarity": "uncommon",
+                                                    "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}"
+                                                },
+                                                id: "minecraft:banner"
+                                            }
+                                        },
+                                        id: "minecraft:red_banner"
+                                    }
+                                ]
+                            }
+                        },
+                        id: "minecraft:white_banner"
+                    },
+                    {
+                        count: 1,
+                        components: {
+                            "minecraft:custom_data": {
+                                Items: [
+                                    {
+                                        count: 1,
+                                        components: {
+                                            "minecraft:entity_data": {
+                                                Passengers: [
+                                                    {
+                                                        VillagerData: {level: 0},
+                                                        Gossips: [{Type: "golem"}],
+                                                        id: "minecraft:villager",
+                                                        Offers: {Recipes: [{}, {}, {}, {}]}
+                                                    },
+                                                    {id: "minecraft:zombie_villager"}
+                                                ],
+                                                id: "minecraft:fox",
+                                                HandItems: [
+                                                    {
+                                                        count: 1,
+                                                        components: {
+                                                            "minecraft:block_entity_data": {
+                                                                CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}",
+                                                                id: "minecraft:banner"
+                                                            }
+                                                        },
+                                                        id: "minecraft:red_banner"
+                                                    }
+                                                ]
+                                            },
+                                            "minecraft:custom_name": "{\"translate\":\"block.minecraft.ominous_banner\"}"
+                                        },
+                                        id: "minecraft:white_banner"
+                                    }
+                                ]
+                            }
+                        },
+                        id: "minecraft:white_banner"
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            pos: [0, 0, 0],
+            state: 0
+        }
+    ]
+}

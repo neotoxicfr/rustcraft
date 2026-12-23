@@ -1,0 +1,20 @@
+{
+    DataVersion: 1519,
+    stats: {
+        "minecraft:mined": {
+            "minecraft:oak_sign": 1,
+            "minecraft:oak_wall_sign": 2,
+            "minecraft:smooth_stone_slab": 3,
+            "minecraft:rose_red": 4
+        },
+        "minecraft:crafted": {"minecraft:oak_sign": 6},
+        "minecraft:used": {"minecraft:oak_sign": 8, "minecraft:yellow_dye": 9},
+        "minecraft:broken": {"minecraft:green_dye": 1},
+        "minecraft:picked_up": {"minecraft:smooth_stone_slab": 1, "minecraft:wall_sign": 2},
+        "minecraft:dropped": {"minecraft:ravager_spawn_egg": 1},
+        "minecraft:killed": {"minecraft:ravager": 2, "minecraft:ocelot": 3},
+        "minecraft:killed_by": {"minecraft:ravager": 1},
+        "minecraft:custom": {"minecraft:jump": 12},
+        "mymod:other": {"minecraft:sign": 1}
+    }
+}

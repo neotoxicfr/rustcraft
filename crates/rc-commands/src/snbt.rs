@@ -43,7 +43,7 @@ impl Num {
         }
     }
 
-    fn as_i64(self) -> i64 {
+    pub(crate) fn as_i64(self) -> i64 {
         match self {
             Num::Byte(i) => i64::from(i),
             Num::Short(i) => i64::from(i),
@@ -51,6 +51,14 @@ impl Num {
             Num::Long(i) => i,
             Num::Float(f) => f as i64,
             Num::Double(f) => f as i64,
+        }
+    }
+
+    pub(crate) fn as_f64(self) -> f64 {
+        match self {
+            Num::Float(f) => f64::from(f),
+            Num::Double(f) => f,
+            n => n.as_i64() as f64,
         }
     }
 

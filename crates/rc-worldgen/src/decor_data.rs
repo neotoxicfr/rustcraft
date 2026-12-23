@@ -172,6 +172,26 @@ impl DecorData {
         self.tags("tags_fluid")
     }
 
+    /// Biomes of the tag `name` (no `#`), nested tags included; `None`: no such tag.
+    pub fn biomes_tagged(&self, name: &str) -> Option<Vec<String>> {
+        let tags = self.tags("tags_worldgen_biome");
+        let mut wanted = vec![crate::data::full_id(name)];
+        tags.get(&wanted[0])?;
+        let mut biomes = Vec::new();
+        let mut next = 0;
+        while let Some(tag) = wanted.get(next).cloned() {
+            next += 1;
+            for (entry, _) in tags.get(&tag).into_iter().flatten() {
+                match entry.strip_prefix('#') {
+                    Some(nested) if !wanted.iter().any(|w| w == nested) => wanted.push(nested.to_owned()),
+                    Some(_) => {}
+                    None => biomes.push(entry.clone()),
+                }
+            }
+        }
+        Some(biomes)
+    }
+
     fn tags(&self, kind: &str) -> HashMap<String, Vec<(String, bool)>> {
         let mut out = HashMap::new();
         for id in self.ids(kind) {

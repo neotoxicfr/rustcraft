@@ -1,0 +1,1 @@
+{DataVersion: 4306, Inventory: [{Slot: 0b, id: "stone", count: 1, components: {"minecraft:hide_additional_tooltip": {}, "minecraft:bees": 5, "minecraft:container": "x", "minecraft:block_entity_data": {id: "othermod:x"}, "minecraft:pot_decorations": [5]}}]}

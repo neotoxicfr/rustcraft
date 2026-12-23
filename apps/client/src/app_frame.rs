@@ -2,7 +2,9 @@
 
 use std::time::Instant;
 
-use crate::app_entity_sets::{fill_ghost_set, fill_glow_colors, name_tags, refresh_player_sets};
+use crate::app_entity_sets::{
+    add_player_outlines, fill_ghost_set, fill_glow_colors, fill_team_colors, name_tags, refresh_player_sets,
+};
 use crate::grid_world::{draws_local_player, hides_followed};
 use crate::{
     App, FIRST_DRAWN, alloc_trace, camera, capseq, debug_render, debug_switcher, entity_render, environ, first_frame,
@@ -47,17 +49,20 @@ fn assign_env(dst: &mut stack::HudEnv, src: &stack::HudEnv) {
         tick,
         game_time,
         sun_angle,
+        moon_phase,
         pos,
         body_yaw,
         spawn,
         last_death,
         keys,
+        shift,
         camera_elsewhere,
         ticking,
         team,
     } = dst;
     assign_text(dimension, &src.dimension);
     (*tick, *game_time, *sun_angle, *pos, *body_yaw) = (src.tick, src.game_time, src.sun_angle, src.pos, src.body_yaw);
+    (*moon_phase, *shift) = (src.moon_phase, src.shift);
     assign_place(spawn, &src.spawn);
     assign_place(last_death, &src.last_death);
     (*keys, *camera_elsewhere, *ticking, *team) = (src.keys, src.camera_elsewhere, src.ticking, src.team);
@@ -110,6 +115,12 @@ impl App {
             self.deliver(ev);
         }
         perf_log::received(t_recv.elapsed(), n_recv);
+        if self.solo.as_ref().is_some_and(rc_sim::Handle::died) {
+            // Its report is written and named by the panic hook; like the game, the client stops
+            // with it rather than going on in a world that nothing moves nor saves.
+            eprintln!("the integrated server crashed: closing the game");
+            std::process::exit(255);
+        }
         profiler::pop_push("scheduledExecutables");
         // Out of the world: title screen, servers, connection (`flow.rs`).
         if !self.front.in_world {
@@ -229,6 +240,9 @@ impl App {
         self.reload_tick();
         let (m5_hide_hand, assets) = (self.m5_hide_hand(), self.assets.clone());
         let followed_shake = self.followed_shake(self.partial() as f32);
+        // Outline of the glowing text (signs).
+        let viewer = self.camera_entity().map_or(self.player.pos, |e| e.pos);
+        let scoped_view = self.scoping_first_person();
         // Top screen (deferred subtitles or not, `pause.rs`).
         let (top, partial) = (self.pause_top(), self.partial() as f32);
         // Hands of the local player for the frame's item models (cast rod, selected slot).
@@ -339,11 +353,13 @@ impl App {
                 tick,
                 game_time,
                 sun_angle,
+                moon_phase,
                 pos,
                 body_yaw,
                 spawn,
                 last_death,
                 keys,
+                shift,
                 camera_elsewhere,
                 ticking,
                 team,
@@ -352,12 +368,14 @@ impl App {
             *tick = (self.started.elapsed().as_secs_f64() * 20.0) as i64;
             *game_time = self.env.env.clocks.game_time;
             *sun_angle = self.sun_angle;
+            *moon_phase = self.moon_phase;
             *pos = self.player.pos;
-            // Body rotation not yet tracked: that of the head.
+            // The needles of the local player follow where it looks, not its body.
             *body_yaw = self.yaw;
             assign_place(spawn, &self.spawn);
             assign_place(last_death, &self.last_death);
             *keys = self.binds.down_mask();
+            *shift = self.mods.shift_key();
             *camera_elsewhere = self.exact.camera.is_some();
             *ticking = self.exact.rate.runs;
             *team = self.scores.team_rgb(&self.local_name);
@@ -381,7 +399,7 @@ impl App {
             let entity = |uuid: u128| {
                 let e = self.entities.map.values().find(|e| e.uuid == uuid)?;
                 let feet = e.render_pos(pt);
-                Some((feet, [feet[0], feet[1] + f64::from(e.dims(dims)[1]), feet[2]]))
+                Some((feet, [feet[0], feet[1] + f64::from(e.size(dims).eye), feet[2]]))
             };
             self.hud.more.locate(&hud_more::LocateIn {
                 cam: shot.pos,
@@ -419,31 +437,36 @@ impl App {
             // HUD effects hidden when the inventory screen shows them (`inv_effects.rs`).
             if !self.hud.hidden {
                 if inv_effects::screen_column(&r.gui, self.creative_ui.open, &self.screens, &self.inventory).is_none() {
-                    self.hud_extra.draw_effects(&mut r.gui);
+                    self.hud_extra.draw_effects(&mut r.gui, rc_sim::demo::launch_demo());
                 }
                 self.hud_extra.draw_bosses(&mut r.gui, &q);
             }
             // Sleep fade (even with the HUD hidden), under the sidebar and the titles.
             self.hud.more.draw_sleep(&mut r.gui);
             if !self.hud.hidden {
+                if rc_sim::demo::launch_demo() {
+                    let bg = hud::background_color(self.hud.text_background, 0);
+                    let time = self.env.env.clocks.game_time;
+                    crate::hud_extra::draw_demo(&mut r.gui, &q, time, self.exact.rate.rate, bg);
+                }
                 self.scores.draw_sidebar(&mut r.gui, &q, &self.local_name, self.hud.text_background);
                 // Action bar then title (the title covers it), text background outside the chat.
                 let bg = hud::background_color(self.hud.text_background, 0);
                 self.chat.draw_action_bar(&mut r.gui, &q, pt, bg);
                 self.hud_extra.draw_title(&mut r.gui, &q, pt, bg);
             }
-            // Menus over the chat (restrictions screen): chat drawn closed. Closed chat
-            // hidden with the HUD (F1); open, it is a screen and stays drawn.
-            self.chat.covered = self.menus.is_open();
+            // Menus (restrictions screen) or server dialog over the chat: chat drawn closed. Closed
+            // chat hidden with the HUD (F1); open, it is a screen and stays drawn.
+            self.chat.covered = self.menus.is_open() || self.exact.dialog.is_some();
             if pause::chat_drawn(self.hud.hidden, self.chat.is_open()) {
                 self.chat.draw(&mut r.gui, &q, partial, screen_mouse);
             }
-            if self.chat.is_open() && !self.chat.covered {
-                self.cmd.draw(&mut r.gui, &q, &mut self.chat, screen_mouse);
-            }
-            // Chat in bed: "Leave Bed" button (`bed.rs`).
+            // Chat in bed: "Leave Bed" button (`bed.rs`), under the suggestion list.
             let (open, time) = (self.chat.is_open() && !self.chat.covered, self.started.elapsed().as_secs_f64());
             self.bed.draw(&mut r.gui, &q, screen_mouse, open, time);
+            if open {
+                self.cmd.draw(&mut r.gui, &q, &mut self.chat, screen_mouse);
+            }
             // Player list while Tab is held (game keys inactive during input).
             let tab = self.binds.down(keys::PLAYERLIST) || rc_data::env_flag!("RUSTCRAFT_TABTEST");
             let tab = tab && tablist::visible(self.solo.is_some(), &self.players, &self.scores);
@@ -484,8 +507,9 @@ impl App {
             if subs_at == pause::Subs::Before {
                 self.misc.subtitles.draw(&mut r.gui, &q, shot.pos, shot.yaw, shot.pitch, &subs_style);
             }
-            self.misc.draw_toast(&mut r.gui, &q, self.options.f("notificationDisplayTime"));
-            if self.screens.open {
+            // A server dialog (`dialog.rs`) takes the place of the screen that was shown.
+            let dialog_open = self.exact.dialog.is_some();
+            if self.screens.open && !dialog_open {
                 let me = self.entities.local;
                 self.screens.player_model = self.entities.me.is_some().then_some(me);
                 self.screens.draw(&mut r.gui, &q, &self.inventory, &items, screen_mouse);
@@ -494,7 +518,7 @@ impl App {
                 let link = &self.session.link;
                 self.recipe_book.draw(&mut r.gui, &q, &self.inventory, &items, ench, &ctx, screen_mouse, link);
             }
-            if self.creative_ui.open {
+            if self.creative_ui.open && !dialog_open {
                 let me = self.entities.local;
                 self.creative_ui.player_model = self.entities.me.is_some().then_some(me);
                 let t = self.started.elapsed().as_secs_f32();
@@ -503,13 +527,18 @@ impl App {
             }
             if let Some((col, top)) =
                 inv_effects::screen_column(&r.gui, self.creative_ui.open, &self.screens, &self.inventory)
+                && !dialog_open
             {
                 let (fx, names, rate) = (&self.hud_extra.effects, &self.hud_extra.effect_names, self.exact.rate.rate);
                 inv_effects::draw(&mut r.gui, &q, fx, names, rate, col, top, screen_mouse);
             }
-            self.special.draw(&mut r.gui, &q, &items, screen_mouse, self.started.elapsed().as_secs_f64());
-            op_screens::draw_suggestions(&mut self.special, &mut self.cmd, &mut r.gui, &q, screen_mouse);
-            if let Some(d) = &mut self.death {
+            if !dialog_open {
+                self.special.draw(&mut r.gui, &q, &items, screen_mouse, self.started.elapsed().as_secs_f64());
+                op_screens::draw_suggestions(&mut self.special, &mut self.cmd, &mut r.gui, &q, screen_mouse);
+            }
+            if let Some(d) = &mut self.death
+                && !dialog_open
+            {
                 let s = f64::from(r.gui.scale);
                 let mouse = self.cursor.map(|(x, y)| ((x / s) as f32, (y / s) as f32));
                 d.draw(&mut r.gui, &q, mouse);
@@ -517,14 +546,27 @@ impl App {
             // Menu background of the screens drawn over the game that are not in-game interfaces.
             let backdrop =
                 widgets::MenuBackdrop { blur: self.options.i("menuBackgroundBlurriness"), in_world: self.front.in_world };
-            // Server dialog (`dialog.rs`).
-            if let Some(d) = &mut self.exact.dialog {
+            // A confirmation takes the place of the dialog.
+            let tips = links::ItemTips {
+                items: &items,
+                enchantments: &self.screens.hasher.enchantments,
+                received: &self.creative_rec,
+            };
+            if let Some(d) = &mut self.exact.dialog
+                && self.chat.confirm.is_none()
+            {
                 let s = f64::from(r.gui.scale);
                 let mouse = self.cursor.map(|(x, y)| ((x / s) as f32, (y / s) as f32));
-                d.draw(&mut r.gui, &q, mouse, Some(&items), &self.screens.hasher.enchantments, backdrop);
+                d.draw(&mut r.gui, &q, mouse, tips, backdrop);
             }
             if self.menus.is_open() && self.packs.screen.is_none() && self.progress.screen.is_none() {
-                self.menus.draw(&mut r.gui, &q, &self.options, screen_mouse, self.started.elapsed().as_secs_f64());
+                let (faces, tab_list) = (&self.spectator, &mut self.tab_list);
+                let mut heads = |gui: &mut gui::Gui, q: &wgpu::Queue, row: (usize, u128), (x, y): (i32, i32)| {
+                    let default = |u| spectator::default_face(&assets, u);
+                    tab_list.social_head(gui, q, row, faces.face(row.1), &default, (x, y, 24));
+                };
+                let time = self.started.elapsed().as_secs_f64();
+                self.menus.draw(&mut r.gui, &q, &self.options, screen_mouse, time, &mut heads);
                 let audible = self.options.f("soundCategory_master") * self.options.f("soundCategory_music") > 0.0;
                 if self.menus.top() == Some(menus::Id::Pause) && self.options.s("musicToast") != "never" && audible {
                     self.fx.music.draw_pause(&mut r.gui, &q, self.started.elapsed().as_secs_f64() * 1000.0);
@@ -535,6 +577,7 @@ impl App {
                 assets: &self.assets,
                 blur: self.options.i("menuBackgroundBlurriness"),
                 time: self.started.elapsed().as_secs_f64(),
+                dialog: dialog_open,
             };
             self.progress.draw(&mut r.gui, &q, &items, &ctx, screen_mouse);
             // Autosave indicator (singleplayer, `world_list.rs`): above the open screen,
@@ -565,10 +608,11 @@ impl App {
                 }
             }
             // Hover tooltips and link confirmation screen (`links.rs`).
-            let (book, death) = (links::book_of(&mut self.special.overlay), self.death.as_ref());
-            let advanced = self.options.b("advancedItemTooltips");
-            links::draw_overlay(&mut r.gui, &q, &mut self.chat, book, death, screen_mouse, &self.data, advanced, backdrop);
+            let book = links::book_of(&mut self.special.overlay).filter(|_| !dialog_open);
+            let death = self.death.as_ref().filter(|_| !dialog_open);
+            links::draw_overlay(&mut r.gui, &q, &mut self.chat, book, death, screen_mouse, tips, backdrop);
             if !self.menus.is_open()
+                && !dialog_open
                 && let Some(m) = self.chat.test_mouse.or(screen_mouse)
                 && links::clickable_under(
                     &r.gui,
@@ -582,20 +626,23 @@ impl App {
                 widgets::request_cursor(widgets::Cursor::Hand);
             }
             // End screen (`win_screen.rs`): alone, on the End portal background.
-            if let Some(w) = &mut self.win {
+            if let Some(w) = &mut self.win
+                && !dialog_open
+            {
                 let (ww, wh) = r.size();
                 r.gui.begin(ww, wh);
                 w.draw(&mut r.gui, &q, self.exact.rate.tick_len());
             }
             // World loading screen (`flow.rs`): alone, on the panorama. Not drawn under the opaque
             // loading screen, like the game: the title screen's opening fade starts after it.
-            if self.front.is_open() && !self.packs.screens_hidden() {
+            // A dialog received meanwhile takes its place.
+            if self.front.is_open() && !self.packs.screens_hidden() && !dialog_open {
                 let (ww, wh) = r.size();
                 r.gui.begin(ww, wh);
                 self.front.draw(&mut r.gui, &q, &self.options, screen_mouse, self.started.elapsed().as_secs_f64());
             }
             // Server pack prompt, resource loading screen (`reload.rs`).
-            self.packs.draw(&mut r.gui, &q, &self.options, screen_mouse);
+            self.packs.draw(&mut r.gui, &q, &self.options, screen_mouse, dialog_open);
             if debug_text {
                 self.debug.draw(&mut r.gui, &q, (ww, wh), self.options.i("debugGuiScale"), self.options.i("maxFps"));
             }
@@ -623,7 +670,9 @@ impl App {
             }
             let (scale, time) = (self.options.i("debugGuiScale"), self.started.elapsed().as_secs_f64());
             self.debug.menu_blur = self.options.i("menuBackgroundBlurriness");
-            self.debug.draw_options(&mut r.gui, &q, screen_mouse, scale, time);
+            if !dialog_open {
+                self.debug.draw_options(&mut r.gui, &q, screen_mouse, scale, time, true);
+            }
             // IME composition of the focused field: over the interface, under the tooltips (`ime.rs`).
             ime::finish_frame(&mut r.gui, &q);
         }
@@ -702,6 +751,7 @@ impl App {
                 er.set_variants(&name, &entries);
             }
             er.set_camera(shot.yaw, shot.pitch);
+            er.kinetic_hits.clone_from(&self.ev.kinetic);
             // Skins of the placed player heads.
             let mut patched = Vec::new();
             for (key, value) in self
@@ -747,6 +797,17 @@ impl App {
                 }
                 er.set_skin(uuid, s.skin, s.cape, s.elytra);
             }
+            entity_render::podium_track(&mut self.entities, &|| {
+                let w = crate::particles::TickWorld {
+                    grid: &self.world.grid,
+                    min_y: self.world.min_y,
+                    height: self.world.height,
+                    phys: &self.phys,
+                    player: None,
+                    scope: None,
+                };
+                self.block_anim.no_leaves_height(&w, &self.data, 0, 0)
+            });
             let items = r.gui.items.as_ref().map(|a| &a.models);
             // Local player only in third person (no name above oneself).
             // Camera on another entity: the local player is not drawn, nor the followed
@@ -764,8 +825,21 @@ impl App {
             });
             let local_spectator = self.env.game_mode == 3;
             fill_glow_colors(&mut er.glow, &self.entities, &self.players, &self.scores);
+            if self.binds.outlines_players(self.env.game_mode) {
+                add_player_outlines(&mut er.glow, &self.entities, &self.players, &self.scores);
+            }
+            if items.is_some_and(rc_assets::item::ItemModels::uses_team_tint) {
+                fill_team_colors(&mut er.team_rgb, &self.entities, &self.players, &self.scores);
+            } else {
+                er.team_rgb.clear();
+            }
             fill_ghost_set(&mut er.ghosts, &self.entities, &self.players, (&self.scores, local_spectator));
             assign_env(&mut er.world, &env);
+            er.terrain_look = entity_render::TerrainLook {
+                shade: self.shade,
+                smooth: self.video.mesh.ao,
+                cutout_leaves: self.video.mesh.cutout_leaves,
+            };
             er.camera = self.exact.camera;
             refresh_player_sets(
                 [&mut er.spectators, &mut er.upside_down, &mut er.extra_ears],
@@ -828,7 +902,9 @@ impl App {
                     render_distance: self.options.i("renderDistance").min(self.env.server_view.max(2)),
                     top: self.world.min_y + self.world.height,
                     state: &|x, y, z| view.state(x, y, z),
+                    viewer,
                     scoping: self.hud.more.scoping,
+                    scoped_view,
                     biome_tints: &biome_tints,
                     cracked: &self.act.cracked_block_entities,
                 },
@@ -843,6 +919,7 @@ impl App {
             }
             let ctx = leash::Ctx {
                 pt,
+                game_time: self.env.env.clocks.game_time,
                 table: &er.dims,
                 local: self.player_id,
                 local_left: self.options.s("mainHand") == "left",
@@ -942,6 +1019,7 @@ impl App {
         let camera_origin = [shot.pos[0].floor() as i32, shot.pos[2].floor() as i32];
         let cracked = crate::crack::Cracked { blocks: &self.act.cracked_blocks, model_faces: &self.cracked_model_faces };
         r.cracks.set_blocks(&self.models, &self.data, cracked, camera_origin);
+        let (view_opt, view_srv) = (self.options.i("renderDistance"), self.env.server_view);
         // F3 traces (boxes, chunk borders, 3D crosshair): nothing if no entry is active.
         let scene = debug_render::Scene {
             debug: &self.debug,
@@ -957,6 +1035,8 @@ impl App {
             grid: &self.world.grid,
             min_y: self.world.min_y,
             height: self.world.height,
+            view_distance: if view_srv > 0 { view_opt.min(view_srv) } else { view_opt },
+            server_chunks: self.solo.as_ref().map(|solo| (&*solo.debug_chunks, self.dimension.as_str())),
             phys: &self.phys,
             border: &self.weather.border,
             data: &self.data,
@@ -994,12 +1074,15 @@ impl App {
             &self.entities,
             &self.players,
             &self.world,
+            &self.misc.leashes,
             shot.pos,
             (shot.yaw, shot.pitch),
             pt,
             self.hud.hidden,
             target,
+            (self.exact.camera, self.camera.view.detached()),
             (&self.scores, &self.local_name, self.env.game_mode == 3),
+            &in_view,
             &self.component_ids,
             &mut self.below_line_keys,
         );
@@ -1053,12 +1136,11 @@ impl App {
         if since < 1.0 {
             return;
         }
+        let open_to_lan = self.open_to_lan();
         let Some(r) = &mut self.renderer else { return };
         let fps = f64::from(self.fps_frames) / since;
         let stats = perf_log::SecondStats::read(r, fps, self.world.grid.len(), self.in_flight, self.block_entities.len());
-        if in_world {
-            self.debug.set_gpu(stats.gpu_ms);
-        }
+        self.debug.set_gpu(stats.gpu_ms);
         eprintln!("[{:>6.1} s] {}", self.started.elapsed().as_secs_f64(), stats.line());
         alloc_trace::per_second(since, self.fps_frames);
         let mo = |b: u64| b as f64 / 1_048_576.0;
@@ -1087,7 +1169,7 @@ impl App {
         // Title like the official one ("<name> <version>", plus " - <mode>" in a world), name
         // Rustcraft (decided on 12/10/2026); the readings stay in the log above.
         let title = if in_world {
-            let mode = front::title_mode_key(self.solo.is_some(), self.menus.world.published.is_some());
+            let mode = front::title_mode_key(self.solo.is_some(), open_to_lan, self.front.lan_guest);
             let mode = r.gui.lang.map.get(mode).map_or(mode, String::as_str);
             format!("Rustcraft {} - {mode}", front::VERSION_NAME)
         } else {
@@ -1211,11 +1293,13 @@ mod env_tests {
             tick: 5,
             game_time: 7,
             sun_angle: 0.25,
+            moon_phase: 3.0,
             pos: [1.0, 2.0, 3.0],
             body_yaw: 90.0,
             spawn: Some(("minecraft:overworld".to_owned(), [4, 5, 6])),
             last_death: Some(("minecraft:the_end".to_owned(), [7, 8, 9])),
             keys: 3,
+            shift: true,
             camera_elsewhere: true,
             ticking: false,
             team: Some(0x00_ff_00),
@@ -1236,6 +1320,7 @@ mod env_tests {
         assert_eq!((dst.dimension.as_ptr(), dst.spawn.as_ref().map(|s| s.0.as_ptr())), (dimension_at, spawn_at));
         assert_eq!(dst.last_death, src.last_death);
         assert_eq!((dst.tick, dst.keys, dst.team, dst.ticking), (src.tick, src.keys, src.team, src.ticking));
+        assert_eq!((dst.moon_phase, dst.shift), (src.moon_phase, src.shift));
         assert_eq!((dst.pos, dst.body_yaw, dst.camera_elsewhere), (src.pos, src.body_yaw, src.camera_elsewhere));
         // A place going away, then coming back.
         let mut gone = lived_in();

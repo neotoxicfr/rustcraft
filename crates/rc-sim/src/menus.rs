@@ -166,6 +166,10 @@ pub trait Env {
     fn items(&self) -> &Items;
     /// Infinite materials (creative).
     fn creative(&self) -> bool;
+    /// An enchantment of this armor piece keeps it on whoever wears it (curse of binding).
+    fn locks_armor(&self, _: &Stack) -> bool {
+        false
+    }
     /// Held slot of the hotbar (0..9).
     fn selected(&self) -> usize;
     /// Item thrown by the player (`thrown`: thrown in front of them).
@@ -300,8 +304,8 @@ fn add_resource(inv: &mut [Option<Stack>], items: &Items, slot: usize, s: &Stack
     s.count - add
 }
 
-/// Storing in the inventory. Returns the stack only if NOTHING could be
-/// stored (as in the game, a partial remainder is lost for the caller, which only throws in that case).
+/// Storing in the inventory: returns what did not fit, which the caller throws (in creative mode
+/// the rest is destroyed instead).
 pub fn inventory_add(
     inv: &mut [Option<Stack>],
     items: &Items,
@@ -322,7 +326,6 @@ pub fn inventory_add(
             None => Some(s),
         };
     }
-    let first = s.count;
     loop {
         let last = s.count;
         let rest = match slot_with_space(inv, items, selected, &s).or_else(|| free_slot(inv)) {
@@ -334,7 +337,7 @@ pub fn inventory_add(
             break;
         }
     }
-    if s.count == first && !creative { Some(s) } else { None }
+    (s.count > 0 && !creative).then_some(s)
 }
 
 /// Given back to the player: stored, otherwise thrown.
@@ -603,7 +606,7 @@ impl Menu {
         if let Role::Armor(_) | Role::MountEquip(_) = self.slots[i].role
             && let Some(s) = self.get(inv, i)
             && !env.creative()
-            && env.items().enchantment(s, "minecraft:binding_curse") > 0
+            && env.locks_armor(s)
         {
             return false;
         }

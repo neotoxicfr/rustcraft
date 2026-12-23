@@ -82,6 +82,14 @@ struct List {
     rect: (f32, f32, f32, f32),
 }
 
+impl List {
+    /// The mouse is on the list, its right and lower edges included.
+    fn contains(&self, m: (f32, f32)) -> bool {
+        let (x, y, w, h) = self.rect;
+        m.0 >= x && m.0 < x + w + 1.0 && m.1 >= y && m.1 < y + h + 1.0
+    }
+}
+
 struct Waiting {
     id: i32,
     input: Vec<char>,
@@ -196,7 +204,7 @@ impl crate::App {
                             self.confirm_press(i);
                         }
                     } else if self.chat.is_open() {
-                        self.chat_click_at(m, step == "sclick");
+                        self.chat_click_at(m, true, step == "sclick");
                     }
                 }
                 None
@@ -302,6 +310,25 @@ fn source(data: &Data) -> Source {
     Source { restricted: true, selectors: data.selectors() }
 }
 
+thread_local! {
+    /// The interface's language, for the messages that quote another command error: the reader of
+    /// a text component builds them as plain strings, already translated.
+    static LANGUAGE: std::cell::RefCell<std::sync::Arc<rc_text::Lang>> = std::cell::RefCell::default();
+}
+
+/// Called each tick with the interface's table, which a language or a resource pack replaces.
+pub fn set_language(lang: &std::sync::Arc<rc_text::Lang>) {
+    LANGUAGE.with_borrow_mut(|held| {
+        if !std::sync::Arc::ptr_eq(held, lang) {
+            held.clone_from(lang);
+        }
+    });
+}
+
+fn error_text(key: &str, args: &[String]) -> String {
+    LANGUAGE.with_borrow(|lang| rc_text::translate_plain(lang, key, args))
+}
+
 /// Error message (with `… <--[HERE]` context if the position is known).
 pub fn error_component(e: &CmdError, input: &[char]) -> Component {
     let msg = Component::translate(e.key, e.args.iter().map(|a| Arg::Text(a.clone())).collect());
@@ -325,6 +352,9 @@ fn last_word(s: &[char]) -> usize {
     r
 }
 
+/// Screen effects of the game's own shaders, offered by `/posteffect`.
+const POST_EFFECTS: [&str; 5] = ["blur", "creeper", "entity_outline", "invert", "spider"];
+
 impl CommandUi {
     /// Built-in registries and blocks known from startup (read in the version data and shared
     /// with the integrated server's command data, `RUSTCRAFT_OPT_CMDDATASHARE`).
@@ -338,6 +368,8 @@ impl CommandUi {
             .filter(|e| !matches!(e.as_str(), "minecraft:player" | "minecraft:fishing_bobber"))
             .map(|e| (e.clone(), format!("entity.{}", e.replacen(':', ".", 1))))
             .collect();
+        data.error_text = Some(error_text);
+        data.post_effects = POST_EFFECTS.map(|name| format!("minecraft:{name}")).to_vec();
         CommandUi {
             data,
             auto_suggest: true,
@@ -795,11 +827,10 @@ impl CommandUi {
     /// Click in the list: selects and applies the line.
     pub fn click(&mut self, chat: &mut Chat, m: (f32, f32)) -> bool {
         let Some(l) = &self.list else { return false };
-        let (x, y, w, h) = l.rect;
-        if !(m.0 >= x && m.0 < x + w && m.1 >= y && m.1 < y + h) {
+        if !l.contains(m) {
             return false;
         }
-        let line = ((m.1 - y) / 12.0).floor() as usize + l.offset;
+        let line = ((m.1 - l.rect.1) / 12.0).floor() as usize + l.offset;
         if line < l.items.len() {
             self.select(chat, line as i64);
             self.use_suggestion(chat);
@@ -811,8 +842,7 @@ impl CommandUi {
     pub fn wheel(&mut self, m: (f32, f32), d: f64) -> bool {
         let lines = self.lines();
         let Some(l) = &mut self.list else { return false };
-        let (x, y, w, h) = l.rect;
-        if !(m.0 >= x && m.0 < x + w && m.1 >= y && m.1 < y + h) {
+        if !l.contains(m) {
             return false;
         }
         let max = l.items.len().saturating_sub(lines) as i64;
@@ -919,6 +949,7 @@ impl CommandUi {
                     crate::widgets::draw_tooltip(gui, q, &[chars], (m.0 as i32, m.1 as i32, 0, 0), Some(m));
                 }
             }
+            crate::widgets::button_cursor(mouse.is_some_and(|m| l.contains(m)), true);
             return;
         }
         if self.usage.is_empty() {
@@ -1010,4 +1041,34 @@ fn empty_enter_is_not_escape() {
     assert_eq!(ui.key(&mut chat, Key::Escape), Outcome::Close);
     chat.open("hello");
     assert_eq!(ui.key(&mut chat, Key::Enter), Outcome::Send { command: false, text: "hello".into() });
+}
+
+/// `/posteffect <players> add ` offers the screen effects of the game's shaders: the server knows
+/// none, only the client can name them.
+#[test]
+fn screen_effects_are_offered() {
+    let data = std::sync::Arc::new(rc_data::VersionData::default());
+    let ui = CommandUi::with_data(&data);
+    let offered = |typed: &str| -> Vec<String> {
+        let typed: Vec<char> = typed.chars().collect();
+        let mut b = rc_commands::suggest::Builder::new(&typed, 0);
+        assert!(!rc_commands::args::custom_suggestions("minecraft:post_effects", &mut b, &ui.data), "asked of the server");
+        b.build().list.into_iter().map(|s| s.text).collect()
+    };
+    assert_eq!(offered("cr"), ["minecraft:creeper"]);
+    assert_eq!(offered("").len(), 5);
+}
+
+/// An error quoted inside another one (a selector, a data path or free data written as text) is
+/// told in the interface's language while typing, not as its raw key.
+#[test]
+fn quoted_errors_are_translated() {
+    let texts = r#"{"argument.entity.options.unknown":"Option « %s » inconnue","argument.nbt.expected.compound":"x"}"#;
+    set_language(&std::sync::Arc::new(rc_text::Lang::load(texts.as_bytes(), None, None)));
+    let ui = CommandUi::with_data(&std::sync::Arc::new(rc_data::VersionData::default()));
+    let text = |v: &str| rc_proto::nbt::Nbt::String(v.to_owned());
+    let bad = [("type".to_owned(), text("selector")), ("selector".to_owned(), text("@e[bad]"))];
+    let bad = rc_proto::nbt::Nbt::Compound(bad.to_vec());
+    let told = rc_commands::text_schema::read(&bad, Some(&ui.data)).error.expect("refused");
+    assert!(told.contains("Invalid selector component: @e[bad]: Option « bad » inconnue at position 3"), "{told}");
 }

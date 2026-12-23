@@ -87,10 +87,11 @@ impl NewWorld {
     }
 }
 
-/// Seed from the screen field, like the game: empty → random; 64-bit integer →
-/// itself; otherwise the Java string hash of the text (31·h + c, on 32 bits, extended).
+/// Seed from the screen field, like the game: empty → random; 64-bit integer, in the decimal
+/// digits of any script → itself; otherwise the Java string hash of the text (31·h + c, on 32
+/// bits, extended).
 pub fn seed_from_text(text: &str) -> i64 {
-    let t = text.trim();
+    let t = rc_text::java_trim(text);
     if t.is_empty() {
         let n = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
         let mut x = (n as u64) ^ 0x9e37_79b9_7f4a_7c15;
@@ -99,7 +100,8 @@ pub fn seed_from_text(text: &str) -> i64 {
         x ^= x >> 33;
         return x as i64;
     }
-    if let Ok(v) = t.parse::<i64>() {
+    let ascii_digit = |c| rc_text::decimal_digit(c).and_then(|d| char::from_digit(d, 10)).unwrap_or(c);
+    if let Ok(v) = t.chars().map(ascii_digit).collect::<String>().parse::<i64>() {
         return v;
     }
     let mut h: i32 = 0;
@@ -117,6 +119,7 @@ fn json_to_nbt(j: &Json) -> Nbt {
             Ok(v) => Nbt::Int(v),
             Err(_) => s.parse::<i64>().map(Nbt::Long).unwrap_or_else(|_| Nbt::Double(s.parse().unwrap_or(0.0))),
         },
+        Json::Tag(n) => (**n).clone(),
         Json::Str(s) => Nbt::String(s.clone()),
         Json::Arr(a) => Nbt::List(a.iter().map(json_to_nbt).collect()),
         Json::Obj(m) => Nbt::Compound(m.iter().map(|(k, v)| (k.to_owned(), json_to_nbt(v))).collect()),
@@ -591,7 +594,7 @@ impl Sink {
 }
 
 /// Structure entities of the full chunks: `entities/` files of the dimension.
-fn write_entities(dir: &Path, dimension: &str, ents: &[((i32, i32), Vec<rc_proto::nbt::Nbt>)]) -> Result<(), Error> {
+pub(crate) fn write_entities(dir: &Path, dimension: &str, ents: &[((i32, i32), Vec<rc_proto::nbt::Nbt>)]) -> Result<(), Error> {
     use rc_proto::nbt::Nbt;
     if ents.is_empty() {
         return Ok(());

@@ -1,0 +1,19 @@
+{
+    DataVersion: 2841,
+    Status: "root",
+    rootOnly: 1b,
+    Entities: "root",
+    sections: "root",
+    structures: "root",
+    Level: {
+        xPos: 1,
+        Status: "full",
+        unknown: {a: 1b},
+        Entities: [{id: "cow"}],
+        block_entities: "new",
+        TileEntities: [{id: "chest"}, 5, {}],
+        TileTicks: [{i: "stone", x: 1}],
+        Structures: {Starts: {village: {id: "INVALID"}}, References: {village: [L; 1]}, starts: "new"},
+        Sections: [{Y: 0b}]
+    }
+}

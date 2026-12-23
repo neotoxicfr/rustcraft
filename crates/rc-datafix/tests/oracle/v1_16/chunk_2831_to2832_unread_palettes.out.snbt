@@ -1,0 +1,84 @@
+{
+    Level: {
+        Sections: [
+            {
+                Y: 0b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {data: [L;], palette: [{Name: "minecraft:stone"}, 5]}
+            },
+            {
+                Y: 1b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {data: "y", palette: "x"}
+            },
+            {
+                Y: 2b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {Y: 3b, biomes: {palette: ["minecraft:plains"]}, block_states: {palette: [1]}},
+            {
+                Y: 4b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: ["minecraft:stone"]}
+            },
+            {
+                Y: 5b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {data: [L;], palette: {a: 1b}}
+            },
+            {
+                Y: 6,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 7,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 8,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 9,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 10,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 11,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 12,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 13,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 14,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 15,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            }
+        ],
+        CarvingMasks: {}
+    },
+    DataVersion: 2831
+}

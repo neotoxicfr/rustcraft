@@ -101,7 +101,7 @@ fn push_contact_storage() -> PushContactStorage {
 
 /// Team filter of a push as seen from the pushing entity (`Server::push_team`): its team rank and
 /// collision rule, `None` when no team restricts collisions.
-type PushTeamFilter = Option<(Option<u32>, u8)>;
+pub(crate) type PushTeamFilter = Option<(Option<u32>, u8)>;
 
 /// `RUSTCRAFT_OPT_SUPPORTSHARE` (default on): the support search after a mob's movement filters the
 /// block boxes the movement collected instead of walking the same cells again.
@@ -265,28 +265,23 @@ impl PlayerPose {
         }
     }
 
-    /// Box of the pose: width, height, eye height.
-    pub(crate) fn dims(self) -> (f64, f64, f64) {
+    /// Box of the pose: width, height, eye height, in single precision like the game's (a standing
+    /// player is 1.7999999523162842 high).
+    pub(crate) fn dims(self) -> (f32, f32, f32) {
         match self {
-            PlayerPose::Asleep => {
-                let s = f64::from(0.2f32);
-                (s, s, s)
-            }
-            PlayerPose::FallFlying | PlayerPose::Swimming | PlayerPose::SpinAttack => (0.6, 0.6, f64::from(0.4f32)),
+            PlayerPose::Asleep => (0.2, 0.2, 0.2),
+            PlayerPose::FallFlying | PlayerPose::Swimming | PlayerPose::SpinAttack => (0.6, 0.6, 0.4),
             PlayerPose::Crouching => (0.6, 1.5, 1.27),
             PlayerPose::Standing => (0.6, 1.8, 1.62),
         }
     }
 
     /// Box of the pose for a player of scale `scale` (its scale attribute): every box but the
-    /// sleeping one grows with it, like the game's.
+    /// sleeping one grows with it, like the game's: multiplied in single precision, then widened.
     pub(crate) fn scaled_dims(self, scale: f32) -> (f64, f64, f64) {
         let (w, h, eye) = self.dims();
-        if self == PlayerPose::Asleep || scale == 1.0 {
-            return (w, h, eye);
-        }
-        let s = f64::from(scale);
-        (w * s, h * s, eye * s)
+        let s = if self == PlayerPose::Asleep { 1.0 } else { scale };
+        (f64::from(w * s), f64::from(h * s), f64::from(eye * s))
     }
 
     /// Box of the pose for feet at `pos`, for a player of scale `scale`.
@@ -453,8 +448,9 @@ impl Server {
         let w = self.world();
         let eye = m.eye_y();
         let mut flow = m.vel;
-        let (water, lava, eyes) =
-            rc_physics::scan_fluids_entity(&w, &self.phys, &m.bbox(), m.pos(), eye, true, self.fast_lava(), &mut flow);
+        let (water, lava, eyes) = self.part_in_fluids(m.bbox(), m.mount.vehicle).map_or((0.0, 0.0, false), |b| {
+            rc_physics::scan_fluids_entity(&w, &self.phys, &b, m.pos(), eye, true, self.fast_lava(), &mut flow)
+        });
         // Aquatic fauna and nautiluses are not pushed by currents.
         if super::surface::pushed_by_fluid(m.kind)
             && super::aquatic::pushed_by_fluid(m)
@@ -472,9 +468,28 @@ impl Server {
         }
     }
 
+    /// The part of box `b` of a rider of `vehicle` that meets the fluids. In a boat that is not under
+    /// water, only what is above the top of the boat (nothing when the boat is as high): seated in
+    /// a floating boat, a rider is out of the water. The whole box otherwise.
+    fn part_in_fluids(&self, mut b: rc_physics::Aabb, vehicle: Option<i32>) -> Option<rc_physics::Aabb> {
+        if let Some(boat) = vehicle.and_then(|id| self.cart_ref(id))
+            && boat.kind.is_boat()
+            && !boat.boat.float.is_under_water()
+        {
+            let top = boat.bbox().max[1];
+            // The scans shrink the box by 0.001.
+            if top >= b.max[1] - 0.001 {
+                return None;
+            }
+            b.min[1] = b.min[1].max(top - 0.001);
+        }
+        Some(b)
+    }
+
     /// The mob touches water where it is now (nothing recorded, no current).
     fn touches_water(&self, m: &Mob) -> bool {
-        let (w, b, pos) = (self.world(), m.bbox(), m.pos());
+        let Some(b) = self.part_in_fluids(m.bbox(), m.mount.vehicle) else { return false };
+        let (w, pos) = (self.world(), m.pos());
         rc_physics::scan_fluids_entity(&w, &self.phys, &b, pos, pos[1], false, false, &mut [0.0; 3]).0 > 0.0
     }
 
@@ -520,10 +535,16 @@ impl Server {
     }
 
     fn speed_factor(&self, m: &Mob) -> f32 {
-        // Soul Speed active, movement efficiency 1: no slowdown.
-        if m.boots.soul_active {
-            return 1.0;
+        let factor = self.block_speed_factor(m);
+        if factor == 1.0 {
+            return factor;
         }
+        // Movement efficiency (Soul Speed: 1, no slowdown).
+        let efficiency = m.worn.unmodeled_attribute("minecraft:movement_efficiency", 0.0).clamp(0.0, 1.0) as f32;
+        factor + efficiency * (1.0 - factor)
+    }
+
+    fn block_speed_factor(&self, m: &Mob) -> f32 {
         let here = m.block_pos();
         let s = self.st(here);
         let f = self.phys.speed_factor.get(s as usize).copied().unwrap_or(1.0);
@@ -565,7 +586,7 @@ impl Server {
 
     /// Feet in the block `p` climb: tag `climbable`, or an open trapdoor over a ladder of the same
     /// orientation.
-    fn climbs_at(&self, p: [i32; 3]) -> bool {
+    pub(crate) fn climbs_at(&self, p: [i32; 3]) -> bool {
         self.phys.climbed(self.st(p), || self.st([p[0], p[1] - 1, p[2]]))
     }
 
@@ -1523,6 +1544,17 @@ impl Server {
         self.cmd.scores.collision_rule_by_uuid(uuid).map_or((None, 0), |(t, r)| (Some(t), r))
     }
 
+    /// `team_rule` of mob `m`: a tamed animal in no team has its owner's.
+    fn mob_team_rule(&self, m: &Mob) -> (Option<u32>, u8) {
+        let own = self.team_rule(Some(m.uuid));
+        if own.0.is_some() {
+            return own;
+        }
+        let Some(team) = self.team_of_owner(m) else { return own };
+        let rank = self.cmd.scores.teams.iter().position(|t| t.name == team.name);
+        (rank.map(|r| r as u32), crate::commands::scores::collision_code(&team.collision))
+    }
+
     /// `team_rule` of the player named `name`.
     fn player_team_rule(&self, name: &str) -> (Option<u32>, u8) {
         if !push_uses_team_index() {
@@ -1541,13 +1573,21 @@ impl Server {
 
     /// Team filter of the push as seen from `who` (`team_rule`): `None` when no team has a rule
     /// other than "always" (the filter then lets everything through, nothing is looked up).
-    pub(super) fn push_team(&self, who: Option<u128>) -> PushTeamFilter {
-        let active = if push_uses_team_index() {
+    pub(crate) fn push_team(&self, who: Option<u128>) -> PushTeamFilter {
+        self.collision_rules_apply().then(|| self.team_rule(who))
+    }
+
+    /// [`Server::push_team`] of mob `m`.
+    pub(super) fn push_team_of_mob(&self, m: &Mob) -> PushTeamFilter {
+        self.collision_rules_apply().then(|| self.mob_team_rule(m))
+    }
+
+    fn collision_rules_apply(&self) -> bool {
+        if push_uses_team_index() {
             self.cmd.scores.collision_rules_active()
         } else {
             self.cmd.scores.teams.iter().any(|t| t.collision != "always")
-        };
-        active.then(|| self.team_rule(who))
+        }
     }
 
     /// The team collision rules let entity `pusher` push `pushed` (UUIDs; `None`: the player).
@@ -1555,15 +1595,32 @@ impl Server {
         self.push_team_allows(self.push_team(pusher), pushed)
     }
 
+    /// [`Server::teams_allow_push`] of the player named `name`, installed or not.
+    pub(crate) fn teams_allow_pushing_player(&self, pusher: Option<u128>, name: &str) -> bool {
+        self.push_team_allows_player(self.push_team(pusher), name)
+    }
+
     /// Can `who` be pushed by the filter entity `own` (`push_team`)?
-    fn push_team_allows(&self, own: PushTeamFilter, who: Option<u128>) -> bool {
+    pub(crate) fn push_team_allows(&self, own: PushTeamFilter, who: Option<u128>) -> bool {
         let Some((own_team, own_rule)) = own else { return true };
         let (their_team, their_rule) = self.team_rule(who);
         team_allows(own_rule, own_team, their_rule, their_team)
     }
 
+    /// `push_team_allows` for mob `m`.
+    pub(crate) fn push_team_allows_mob(&self, own: PushTeamFilter, m: &Mob) -> bool {
+        let Some((own_team, own_rule)) = own else { return true };
+        let (their_team, their_rule) = self.mob_team_rule(m);
+        team_allows(own_rule, own_team, their_rule, their_team)
+    }
+
+    /// The team collision rules let the vehicle of UUID `pusher` push mob `m`.
+    pub(crate) fn teams_allow_push_of_mob(&self, pusher: u128, m: &Mob) -> bool {
+        self.push_team_allows_mob(self.push_team(Some(pusher)), m)
+    }
+
     /// `push_team_allows` for the player named `name`.
-    fn push_team_allows_player(&self, own: PushTeamFilter, name: &str) -> bool {
+    pub(crate) fn push_team_allows_player(&self, own: PushTeamFilter, name: &str) -> bool {
         let Some((own_team, own_rule)) = own else { return true };
         let (their_team, their_rule) = self.player_team_rule(name);
         team_allows(own_rule, own_team, their_rule, their_team)
@@ -1611,14 +1668,14 @@ impl Server {
 
     /// Collects in `contacts` (empty on entry) the mobs and the player that `m` touches, then
     /// applies the crowding damage and the pushes, the other players of its world (local
-    /// network) and minecarts included.
+    /// network), the minecarts and the mannequins included.
     fn push_touched_entities<Contacts>(&mut self, m: &mut Mob, contacts: &mut Contacts)
     where
         Contacts: Extend<PushContact> + std::ops::Deref<Target = [PushContact]>,
     {
         let bb = m.bbox();
         // Team collision rules (only if some team has a rule other than "always").
-        let team = self.push_team(Some(m.uuid));
+        let team = self.push_team_of_mob(m);
         // Pushed entities that ride something: pushed, but the cramming only counts the others.
         let mut riders = self.collect_pushed_mobs(m, &bb, team, push_scan(), contacts);
         #[cfg(test)]
@@ -1633,7 +1690,8 @@ impl Server {
         }
         let (others, others_riding) = self.other_players_pushed(m, &bb, team);
         riders += others_riding;
-        let touched = contacts.len() + others.len() + carts.len();
+        let mannequins = self.mannequins_pushed_in(&bb, team, None);
+        let touched = contacts.len() + others.len() + carts.len() + mannequins.len();
         if touched > 0 {
             self.cramming_hurt(m, touched as i32, riders);
             for &(entity, recorded_slot) in contacts.iter() {
@@ -1648,6 +1706,7 @@ impl Server {
             }
             self.push_against_other_players(m, &others);
             self.push_carts(m, &carts);
+            self.push_mannequins(m, &mannequins);
         }
         carts.clear();
         self.mobs.push_slots = carts;
@@ -1714,7 +1773,7 @@ impl Server {
         other.bbox().intersects(bb)
             && self.mob_pushable(other)
             && !self.same_root(m, other)
-            && self.push_team_allows(team, Some(other.uuid))
+            && self.push_team_allows_mob(team, other)
     }
 
     /// Tests: the mobs just collected in `contacts` are those of each scan run alone.
@@ -1737,7 +1796,7 @@ impl Server {
     /// Minecarts touched, appended to `carts` (slots of the minecart list): always pushable, the
     /// one the mob rides included (only the minecart's own push skips its passenger); counted for
     /// the cramming like the game.
-    fn carts_touching(&self, bb: &rc_physics::Aabb, team: PushTeamFilter, carts: &mut Vec<usize>) {
+    pub(crate) fn carts_touching(&self, bb: &rc_physics::Aabb, team: PushTeamFilter, carts: &mut Vec<usize>) {
         for (i, c) in self.carts.list.iter().enumerate() {
             if let Some(c) = c
                 && !c.removed
@@ -1828,15 +1887,16 @@ impl Server {
         self.mobs.list.put(slot, other);
     }
 
-    /// `m` touches the player: the player's push on the server side has no visible effect (the
-    /// client pushes itself); the mob, on the other hand, is pushed.
+    /// `m` touches the player: each moves aside, the player in the velocity the server keeps for it
+    /// (its client pushes itself).
     fn push_against_player(&mut self, m: &mut Mob) {
-        if let Some((xa, za)) = Self::entity_push_amount(self.pos, m.pos())
-            && self.mob_pushable(m)
-        {
-            m.vel[0] += xa;
-            m.vel[2] += za;
-            m.needs_sync = true;
+        if let Some((xa, za)) = Self::entity_push_amount(self.pos, m.pos()) {
+            self.player_pushed_apart(-xa, -za);
+            if self.mob_pushable(m) {
+                m.vel[0] += xa;
+                m.vel[2] += za;
+                m.needs_sync = true;
+            }
         }
         if m.kind == Kind::SulfurCube && !m.cube.contacts.is_empty() {
             self.sulfur_contact_damage(m);
@@ -1904,6 +1964,29 @@ impl Server {
         }
     }
 
+    /// Mutual push of `m` and each mannequin of `mannequins` (registry entries).
+    fn push_mannequins(&mut self, m: &mut Mob, mannequins: &[usize]) {
+        for &i in mannequins {
+            let (at, id) = self.mannequin_place(i);
+            if m.kind == Kind::Warden {
+                // Touch cooldown and disturbance; a mannequin is never a target here (no anger).
+                super::recent::warden::on_push_at(self, m, None, Some(at));
+            }
+            if !super::illagers::no_physics(m)
+                && let Some((xa, za)) = self.mannequin_pushed_by(i, m.pos())
+                && m.mount.passengers.is_empty()
+                && self.mob_pushable(m)
+            {
+                m.vel[0] += xa;
+                m.vel[2] += za;
+                m.needs_sync = true;
+            }
+            if m.kind == Kind::SulfurCube && !m.cube.contacts.is_empty() {
+                self.sulfur_contact_mannequin(m, id);
+            }
+        }
+    }
+
     /// Mutual push of two mobs: `e` is the other, `src` the one who pushes.
     fn push_pair(e: &mut Mob, src: &mut Mob, e_pushable: bool, src_pushable: bool) {
         let Some((xa, za)) = Self::entity_push_amount(e.pos(), src.pos()) else { return };
@@ -1919,7 +2002,7 @@ impl Server {
         }
     }
 
-    /// The player pushes the mobs they touch (in the AI step on the server side).
+    /// The player pushes the mobs and the mannequins they touch (in the AI step on the server side).
     pub(crate) fn player_pushes_mobs(&mut self) {
         if self.game_mode == 3 || self.life.vit.dead {
             return;
@@ -1935,24 +2018,31 @@ impl Server {
                 && o.may_touch(&pb)
                 && o.bbox().intersects(&pb)
                 && !self.player_same_root(o)
-                && self.push_team_allows(team, Some(o.uuid))
+                && self.push_team_allows_mob(team, o)
             {
                 touched.push(i);
             }
         }
         for i in touched.drain(..) {
             let Some(mut o) = self.mobs.list.take(i) else { continue };
-            if let Some((xa, za)) = Self::entity_push_amount(o.pos(), ppos)
-                && self.mob_pushable(&o)
-                && o.sleeping_in().is_none()
+            if o.sleeping_in().is_none()
+                && let Some((xa, za)) = Self::entity_push_amount(o.pos(), ppos)
             {
-                o.vel[0] -= xa;
-                o.vel[2] -= za;
-                o.needs_sync = true;
+                self.player_pushed_apart(xa, za);
+                if self.mob_pushable(&o) {
+                    o.vel[0] -= xa;
+                    o.vel[2] -= za;
+                    o.needs_sync = true;
+                }
             }
             self.mobs.list.put(i, o);
         }
         self.mobs.push_slots = touched;
+        for i in self.mannequins_pushed_in(&pb, team, None) {
+            if let Some((xa, za)) = self.mannequin_pushed_by(i, ppos) {
+                self.player_pushed_apart(xa, za);
+            }
+        }
     }
 
     /// The installed player's pose ([`PoseRoom::last`]), the one its boxes and its eyes follow. On
@@ -2028,6 +2118,16 @@ impl Server {
         self.player_pose().scaled_dims(self.life.attrs.scale())
     }
 
+    /// Width and height of the poses a player gets off a vehicle in, tried in this order, at its
+    /// scale: standing, crouching, swimming.
+    pub(crate) fn player_dismount_sizes(&self) -> [(f32, f32); 3] {
+        let scale = self.life.attrs.scale();
+        [PlayerPose::Standing, PlayerPose::Crouching, PlayerPose::Swimming].map(|pose| {
+            let (w, h, _) = pose.dims();
+            (w * scale, h * scale)
+        })
+    }
+
     pub(crate) fn player_aabb(&self) -> rc_physics::Aabb {
         self.player_pose().bbox_at(self.pos, self.life.attrs.scale())
     }
@@ -2042,10 +2142,15 @@ impl Server {
         self.pos[1] + self.player_eye_h()
     }
 
-    /// Current player in water (box shrunk by 0.001 touching water) or in the rain
-    /// (at the feet block, or at the top block of their box in the same column).
+    /// Current player crouching: its pose, not the key held.
+    pub(crate) fn player_crouches(&self) -> bool {
+        self.player_pose() == PlayerPose::Crouching
+    }
+
+    /// Current player in water or in the rain (at the feet block, or at the top block of their box
+    /// in the same column).
     pub(crate) fn player_in_water_or_rain(&self) -> bool {
-        if self.player_fluids().0 > 0.0 {
+        if self.player_in_water() {
             return true;
         }
         let feet = super::mth::block_of(self.pos);
@@ -2054,10 +2159,19 @@ impl Server {
 
     /// Fluids the player's box (shrunk by 0.001) touches: heights of water and of lava above its
     /// feet (0: none), eyes in water. Whatever holds the fluid: kelp, sea grass, a bubble column,
-    /// a waterlogged block.
+    /// a waterlogged block. In a boat: only above it (`part_in_fluids`).
     pub(crate) fn player_fluids(&self) -> (f64, f64, bool) {
-        let (b, eye) = (self.player_aabb(), self.player_eye_y());
-        rc_physics::scan_fluids(&self.world(), &self.phys, &b, self.pos, eye, false, self.fast_lava(), &mut [0.0; 3])
+        self.fluids_around(self.player_aabb(), self.pos, self.player_eye_y(), self.pcart.vehicle)
+    }
+
+    /// Another player in water, from its kept state: same rule as `player_in_water`.
+    pub(crate) fn guest_in_water(&self, c: &crate::lan::ctx::PlayerCtx) -> bool {
+        self.fluids_around(guest_box(c), c.pos, c.pos[1] + guest_dims(c).2, c.pcart.vehicle).0 > 0.0
+    }
+
+    fn fluids_around(&self, b: rc_physics::Aabb, pos: [f64; 3], eye: f64, vehicle: Option<i32>) -> (f64, f64, bool) {
+        let Some(b) = self.part_in_fluids(b, vehicle) else { return (0.0, 0.0, false) };
+        rc_physics::scan_fluids(&self.world(), &self.phys, &b, pos, eye, false, self.fast_lava(), &mut [0.0; 3])
     }
 
     pub(crate) fn player_eye_h(&self) -> f64 {

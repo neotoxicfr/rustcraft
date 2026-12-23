@@ -32,6 +32,8 @@ rc-proto-v777.workspace = true
 rc-text.workspace = true
 ring.workspace = true
 rc-physics.workspace = true
+# Timeline curves and weather of the environment attributes (`env_attr.rs`).
+rc-env.workspace = true
 rc-light = { path = "../rc-light" }
 rc-worldgen = { path = "../rc-worldgen" }
 rc-commands.workspace = true

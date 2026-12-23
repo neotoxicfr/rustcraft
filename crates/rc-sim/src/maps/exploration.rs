@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::items::{component, remove_component, set_component};
 use crate::mobs::structure_spawn::full_box_of;
 use crate::player::Stack;
-use crate::progress::pred::{box_holds, referenced_start_chunks};
+use crate::progress::pred::{box_holds, flag, referenced_start_chunks, whole};
 use crate::server::Server;
 
 /// The `custom_data` entry a loot table's function leaves on its stack.
@@ -42,9 +42,9 @@ impl ExplorationSettings {
         ExplorationSettings {
             destination,
             decoration: f["decoration"].as_str().unwrap_or("minecraft:mansion").to_owned(),
-            zoom: f["zoom"].as_i64().unwrap_or(2).clamp(0, 4) as u8,
-            search_radius: f["search_radius"].as_i64().unwrap_or(50) as i32,
-            skip_known_structures: f["skip_existing_chunks"].as_bool().unwrap_or(true),
+            zoom: whole(&f["zoom"]).unwrap_or(2).clamp(0, 4) as u8,
+            search_radius: whole(&f["search_radius"]).unwrap_or(50) as i32,
+            skip_known_structures: flag(&f["skip_existing_chunks"]).unwrap_or(true),
         }
     }
 
@@ -69,6 +69,11 @@ impl ExplorationSettings {
         data.retain(|(k, _)| k != MARKER);
         data.push((MARKER.to_owned(), marker));
         set_component(s, "minecraft:custom_data", Nbt::Compound(data));
+    }
+
+    /// `s` carries the settings of a map still to make.
+    pub(crate) fn marked(s: &Stack) -> bool {
+        component(s, "minecraft:custom_data").is_some_and(|c| c.get(MARKER).is_some())
     }
 
     /// The settings `mark` left on `s`, taken off it (the stack's other custom data stays).

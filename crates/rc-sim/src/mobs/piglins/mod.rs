@@ -188,7 +188,8 @@ pub struct Pig {
     pub xp_reward: i32,
     /// Hoglin: "baby" state at the last age threshold applied (adult at construction).
     pub boundary_baby: bool,
-    pub inventory: Vec<Stack>,
+    /// Bag, a slot emptied by a command staying in its place (`gear::bag_mut`).
+    pub inventory: Vec<Option<Stack>>,
     /// Activity at the previous tick (sound on change).
     pub last_act: Option<Act>,
     /// Zombified piglin: deferred anger sound, next call to the others.
@@ -283,7 +284,7 @@ pub fn load(m: &mut Mob, e: &Nbt) {
             set_piglin_baby(m, m.baby);
             m.pig.cannot_hunt = flag("CannotHunt");
             m.pig.inventory = match e.get("Inventory") {
-                Some(Nbt::List(l)) => l.iter().filter_map(Stack::from_nbt).take(INVENTORY_SIZE).collect(),
+                Some(Nbt::List(l)) => l.iter().filter_map(Stack::from_nbt).map(Some).collect(),
                 _ => Vec::new(),
             };
         }
@@ -370,7 +371,7 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         Kind::Piglin => {
             set(e, "IsBaby", Nbt::Byte(i8::from(m.baby)));
             set(e, "CannotHunt", Nbt::Byte(i8::from(m.pig.cannot_hunt)));
-            let inv: Vec<Nbt> = m.pig.inventory.iter().map(|s| s.to_nbt(None)).collect();
+            let inv: Vec<Nbt> = m.pig.inventory.iter().flatten().map(|s| s.to_nbt(None)).collect();
             if inv.is_empty() {
                 nbtio::remove(e, "Inventory");
             } else {
@@ -794,7 +795,7 @@ fn react_to_hurt(s: &mut Server, m: &mut Mob, by: Ent) {
 /// Death: piglin inventory dropped (rule `mob_drops`).
 pub fn on_death(s: &mut Server, m: &mut Mob) {
     if m.kind == Kind::Piglin && s.rule("minecraft:mob_drops", true) {
-        for st in std::mem::take(&mut m.pig.inventory) {
+        for st in std::mem::take(&mut m.pig.inventory).into_iter().flatten() {
             s.drop_at_height(m, st, 0.0);
         }
     }
@@ -818,7 +819,7 @@ impl Server {
                 }
                 if m.kind == Kind::Piglin {
                     self.piglin_cancel_admiring(m);
-                    for st in std::mem::take(&mut m.pig.inventory) {
+                    for st in std::mem::take(&mut m.pig.inventory).into_iter().flatten() {
                         self.drop_at_height(m, st, 0.0);
                     }
                 }

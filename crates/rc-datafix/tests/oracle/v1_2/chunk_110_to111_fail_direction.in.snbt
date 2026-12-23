@@ -1,0 +1,4 @@
+{
+    DataVersion: 110,
+    Level: {Entities: [{id: "ItemFrame", TileX: 1, TileY: 2, TileZ: 3, Direction: -1b}]}
+}

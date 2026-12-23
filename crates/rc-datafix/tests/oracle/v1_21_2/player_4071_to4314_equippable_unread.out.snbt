@@ -1,0 +1,15 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:lock": {components: {x: 1, "minecraft:custom_name": "\"\""}},
+                "minecraft:equippable": {allowed_entities: 5, asset_id: 5}
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    DataVersion: 4071
+}

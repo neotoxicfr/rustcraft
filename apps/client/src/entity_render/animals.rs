@@ -5,7 +5,7 @@
 //! - `skin`: 32-bit resolution key drawn from the metadata (variant, colours, saddle…);
 //!   the layers are resolved once per (kind, baby, key);
 //! - `animate`: animation of the parts (true = kind handled here);
-//! - `rotations`: render rotations in place of "Y(180 − body)" (true = replaced);
+//! - `extra_rotations`: render rotations added after the body yaw and the death tilt;
 //! - `scale`: kind-specific scale (after the flip);
 //! - `shadow`: shadow radius and intensity;
 //! - `tick`: client state per tick (`Entity::extra`, `Entity::history`).
@@ -45,7 +45,6 @@ fn equine(k: &str) -> bool {
     matches!(k, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse")
 }
 
-const SADDLE: u32 = 1 << 12;
 const HORSE_COLORS: [&str; 7] = ["white", "creamy", "chestnut", "brown", "black", "gray", "darkbrown"];
 const HORSE_MARKINGS: [&str; 5] = ["", "white", "whitefield", "whitedots", "blackdots"];
 const LLAMAS: [&str; 4] = ["creamy", "white", "brown", "gray"];
@@ -66,14 +65,14 @@ fn equipment_textures(r: &EntityRenderer, asset: &str, ty: &str) -> Vec<String> 
         .unwrap_or_default()
 }
 
-/// Equipment asset of the `body` item encoded in the key.
+/// Look of the `body` item encoded in the key.
 fn body_asset(r: &EntityRenderer, skin: u32) -> Option<&str> {
-    let id = (skin & 0xfff) as usize;
-    if id == 0 {
-        return None;
-    }
-    let info = r.source.items.get(id)?;
-    (!info.equip_asset.is_empty()).then_some(info.equip_asset.as_str())
+    r.looks.name(skin & 0xfff)
+}
+
+/// Look of the saddle encoded in the key ([`saddle_bits`]).
+fn saddle_asset(r: &EntityRenderer, skin: u32) -> Option<&str> {
+    r.looks.name(skin >> 12 & 0xf | skin >> 20 & 0xff0)
 }
 
 pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Option<Vec<(String, String, Pass, Wool)>> {
@@ -84,7 +83,6 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
     let mut v: Vec<(String, String, Pass, Wool)> = Vec::new();
     let mut push = |m: String, t: String, pass: Pass| v.push((m, t, pass, Wool::None));
     let var = (skin >> 16) & 0xff;
-    let saddled = skin & SADDLE != 0 && !baby;
     match k {
         "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" => {
             let tex = match k {
@@ -115,13 +113,8 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
                     }
                 }
             }
-            if saddled {
-                let ty = format!("{k}_saddle");
-                let mut tex = equipment_textures(r, "minecraft:saddle", &ty);
-                if tex.is_empty() {
-                    tex.push(format!("entity/equipment/{ty}/saddle"));
-                }
-                for t in tex {
+            if !baby && let Some(asset) = saddle_asset(r, skin) {
+                for t in equipment_textures(r, asset, &format!("{k}_saddle")) {
                     push(format!("minecraft:{k}#saddle"), t, Pass::Cutout);
                 }
             }
@@ -134,13 +127,10 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
                 (false, false) => ("minecraft:camel#main", "entity/camel/camel"),
             };
             push(m.into(), t.into(), Pass::Cutout);
-            if skin & SADDLE != 0 && (husk || !baby) {
-                let ty = format!("{k}_saddle");
-                let mut tex = equipment_textures(r, "minecraft:saddle", &ty);
-                if tex.is_empty() {
-                    tex.push(format!("entity/equipment/{ty}/saddle"));
-                }
-                for t in tex {
+            if (husk || !baby)
+                && let Some(asset) = saddle_asset(r, skin)
+            {
+                for t in equipment_textures(r, asset, &format!("{k}_saddle")) {
                     push(format!("minecraft:{k}#saddle"), t, Pass::Cutout);
                 }
             }
@@ -204,18 +194,15 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
     Some(v)
 }
 
-/// Item of the `body` slot if it is equipped on the body with an asset (0 otherwise).
+/// Look of the item in the `body` slot, in bits 0 to 11 of the key.
 fn body_item(r: &EntityRenderer, e: &Entity) -> u32 {
-    let Some(stack) = &e.equipment[6] else { return 0 };
-    let Ok(id) = usize::try_from(stack.item) else { return 0 };
-    match r.source.items.get(id) {
-        Some(info) if info.equip_slot == 7 && !info.equip_asset.is_empty() && id < 0x1000 => id as u32,
-        _ => 0,
-    }
+    r.look_key(e, 6)
 }
 
-fn saddle_bit(e: &Entity) -> u32 {
-    if e.equipment[7].is_some() { SADDLE } else { 0 }
+/// Look of the saddle, in bits 12 to 15 and 24 to 31 of the key.
+fn saddle_bits(r: &EntityRenderer, e: &Entity) -> u32 {
+    let look = r.look_key(e, 7);
+    (look & 0xf) << 12 | (look >> 4) << 24
 }
 
 /// Rabbit texture: 7 when the whole displayed text of its custom name is "Toast" (text kept on
@@ -243,10 +230,10 @@ pub(super) fn skin(r: &EntityRenderer, e: &Entity) -> Option<u32> {
             let color = (v & 0xff).rem_euclid(7) as u32;
             let marking = ((v >> 8) & 0xff) as u32;
             let marking = if marking < 5 { marking } else { 0 };
-            body_item(r, e) | saddle_bit(e) | (color | marking << 3) << 16
+            body_item(r, e) | saddle_bits(r, e) | (color | marking << 3) << 16
         }
-        "donkey" | "mule" | "camel" | "camel_husk" => saddle_bit(e),
-        "skeleton_horse" | "zombie_horse" => body_item(r, e) | saddle_bit(e),
+        "donkey" | "mule" | "camel" | "camel_husk" => saddle_bits(r, e),
+        "skeleton_horse" | "zombie_horse" => body_item(r, e) | saddle_bits(r, e),
         "llama" | "trader_llama" => body_item(r, e) | (int(21).clamp(0, 3) as u32) << 16,
         "mooshroom" => u32::from(int(18) == 1) << 16,
         "rabbit" => rabbit_skin(e) << 16,
@@ -272,38 +259,25 @@ pub(super) fn animate(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) -> b
             });
             // Walk, sit, stand up, rest, dash through keyframes, in the model's order.
             let anim = |names| camel_animation(s.baby, names);
-            let sitting = matches!(e.meta.get(&20), Some(rc_proto_v777::entity::Meta::Long(t)) if *t < 0);
-            let since = s.age - e.extra[7];
             // Walk always applied, including sitting or dashing (its speed drops by itself).
             if let Some(a) = anim(CAMEL_WALK) {
                 keyframes::apply_walk(p, a, s, 2.0, 2.5);
             }
-            if e.extra[5] != 0.0 {
-                if sitting && since < 40.0 {
-                    if let Some(a) = anim(CAMEL_SIT) {
-                        keyframes::apply_since(p, a, e.extra[7], s.age, 1.0);
-                    }
-                } else if sitting {
-                    if let Some(a) = anim(CAMEL_SIT_POSE) {
-                        keyframes::apply_since(p, a, e.extra[7] + 40.0, s.age, 1.0);
-                    }
-                } else if since < 52.0
-                    && let Some(a) = anim(CAMEL_STANDUP)
+            let started = |slot: usize| State::start_of(e.extra[slot]);
+            let idle = (e.extra[2] != 0.0).then_some(e.extra[4]);
+            for (start, names) in [
+                (started(5), CAMEL_SIT),
+                (started(6), CAMEL_SIT_POSE),
+                (started(7), CAMEL_STANDUP),
+                (idle, CAMEL_IDLE),
+                (started(8), CAMEL_DASH),
+            ] {
+                // The state tested before the lookup: no search for a stopped one.
+                if let Some(start) = start
+                    && let Some(a) = anim(names)
                 {
-                    keyframes::apply_since(p, a, e.extra[7], s.age, 1.0);
+                    keyframes::apply_since(p, a, start, s.age, 1.0);
                 }
-            }
-            // The idle state tested before the lookup (same result, no search when idle is off).
-            if e.extra[2] != 0.0
-                && let Some(a) = anim(CAMEL_IDLE)
-            {
-                keyframes::apply_since(p, a, e.extra[4], s.age, 1.0);
-            }
-            if !sitting
-                && e.extra[8] >= 0.0
-                && let Some(a) = anim(CAMEL_DASH)
-            {
-                keyframes::apply_since(p, a, e.extra[8], s.age, 1.0);
             }
             // Reins: only when mounted (at least one passenger).
             if e.passengers.is_empty() {
@@ -714,7 +688,7 @@ fn camel_animation(
 pub(super) fn walk_target(e: &Entity, d: f32) -> (f32, f32) {
     match e.kind.as_str() {
         "camel" | "camel_husk" => {
-            let walking = e.pose() == 0 && e.extra[8] < 0.0;
+            let walking = e.pose() == 0 && !State::started(e.extra[8]);
             (if walking { (d * 6.0).min(1.0) } else { 0.0 }, 0.2)
         }
         "frog" => (if State::started(e.extra[1]) { 0.0 } else { (d * 25.0).min(1.0) }, 0.4),
@@ -723,11 +697,85 @@ pub(super) fn walk_target(e: &Entity, d: f32) -> (f32, f32) {
     }
 }
 
-/// World time (ticks) received from the server, for anger with a deadline (wolf, bee).
+/// World time (ticks) received from the server, for anger with a deadline (wolf, bee) and the
+/// posture of the camels.
 static GAME_TIME: AtomicI64 = AtomicI64::new(0);
 
 pub(super) fn set_game_time(t: i64) {
     GAME_TIME.store(t, Ordering::Relaxed);
+}
+
+/// Camel posture from the date of its last change (data 20) at world time `now`: (sitting, in
+/// transition, posture time).
+pub(crate) fn camel_pose(e: &Entity, now: i64) -> (bool, bool, i64) {
+    let t = match e.meta.get(&20) {
+        Some(Meta::Long(t)) => *t,
+        _ => 0,
+    };
+    let sitting = t < 0;
+    let time = now - t.abs();
+    (sitting, time < if sitting { 40 } else { 52 }, time)
+}
+
+/// Posture and dash animations of a camel at world time `now` (extra 5 sitting down, 6 sitting,
+/// 7 standing up, 8 dash): the date of the last change says how far the change is, so a camel met
+/// sitting, or that water stood up at once, plays no transition. A date still ahead of the clock
+/// shows the posture before the change.
+pub(super) fn camel_postures(e: &mut Entity, now: i64) {
+    let (sitting, transition, time) = camel_pose(e, now);
+    let (dash, age) = (e.meta_bool(19), e.age as f32);
+    let x = &mut e.extra;
+    if (time < 0) != sitting {
+        State::stop(&mut x[7]);
+        State::stop(&mut x[8]);
+        let going_down = sitting && transition;
+        State::animate_when(&mut x[5], going_down, age);
+        State::animate_when(&mut x[6], !going_down, age);
+    } else {
+        State::stop(&mut x[5]);
+        State::stop(&mut x[6]);
+        State::animate_when(&mut x[8], dash, age);
+        State::animate_when(&mut x[7], transition && time >= 0, age);
+    }
+}
+
+/// What turns the body of a mob on a tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BodyTurn {
+    /// The common rule: movement, otherwise the head.
+    Common,
+    /// Nothing.
+    Frozen,
+    /// Nothing, and at the end of the tick the head comes back within this many degrees of the
+    /// body.
+    FrozenWithHead(f32),
+    /// The head takes the yaw the body leaves, the body the entity's.
+    LaggingHead,
+    /// Body and head on the entity's yaw, then the common rule.
+    FaceYaw,
+}
+
+/// What turns the body of `e` this tick, from its kind and its state.
+pub(crate) fn body_turn(e: &Entity) -> BodyTurn {
+    body_turn_at(e, GAME_TIME.load(Ordering::Relaxed))
+}
+
+/// [`body_turn`] at world time `now`.
+pub(super) fn body_turn_at(e: &Entity, now: i64) -> BodyTurn {
+    use crate::entities::BodyRule;
+    match e.facts.body_rule {
+        BodyRule::Still => BodyTurn::Frozen,
+        // Watched: it may not move (data 16, true by default).
+        BodyRule::Creaking if matches!(e.meta.get(&16), Some(Meta::Bool(false))) => BodyTurn::Frozen,
+        BodyRule::Armadillo if e.head_limit() == 0.0 => BodyTurn::FrozenWithHead(0.0),
+        BodyRule::Camel => match camel_pose(e, now) {
+            (false, false, _) => BodyTurn::Common,
+            _ => BodyTurn::FrozenWithHead(f32::from(e.facts.head_limit)),
+        },
+        BodyRule::HappyGhast if !e.passengers.is_empty() => BodyTurn::FaceYaw,
+        BodyRule::Phantom => BodyTurn::LaggingHead,
+        _ => BodyTurn::Common,
+    }
 }
 
 /// Lying cats (value 21): a sleeping player (bed position, value 14) whose box
@@ -1353,9 +1401,22 @@ fn frog(p: &mut Pose<'_>, e: &Entity, s: &AnimState) {
     }
 }
 
-/// Kinds whose pose depends on contact with water (`water_track`): frog, turtle, equines.
+/// Kinds whose pose depends on contact with water (`water_track`).
 pub(super) fn water_posed(k: &str) -> bool {
-    k == "frog" || k == "turtle" || equine(k)
+    matches!(
+        k,
+        "frog"
+            | "turtle"
+            | "panda"
+            | "axolotl"
+            | "tadpole"
+            | "cod"
+            | "salmon"
+            | "tropical_fish"
+            | "pufferfish"
+            | "squid"
+            | "glow_squid"
+    ) || equine(k)
 }
 
 /// Bee: extra 0-1 roll (ramp). Flags in 18 (2 rolls, 4 has stung), anger in 19.
@@ -1523,22 +1584,12 @@ fn parrot(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) {
     p.set("right_wing", |w| w[5] = 0.0873 + f);
 }
 
-/// Own render rotations, after "Y(180 − body)" (the death tilt, placed afterwards by the
-/// engine, precedes these additions in the game: difference limited to dying mobs in these poses).
-/// Body rotations of the felines and the panda; `body`: interpolated body yaw (degrees).
-/// `lazy_base`: the base rotation is built only for these three kinds (it cost a sine and a
-/// cosine for every living entity); otherwise built first, the old path.
-pub(super) fn rotations(e: &Entity, pt: f32, body: f32, m: &mut Mat4, lazy_base: bool) -> bool {
-    let has_family_rotation = matches!(e.kind.as_str(), "cat" | "fox" | "panda");
-    if lazy_base && !has_family_rotation {
-        return false;
-    }
-    let x_rot = e.pitch_o + pt * (e.pitch - e.pitch_o);
-    let base = rotation_y_degrees(180.0 - body);
+/// Rotations of the lying cat, the pouncing fox and the panda, after the body yaw and the death
+/// tilt (or the bed, the upside-down turn…). `x_rot`: pitch drawn (degrees, inverted upside down).
+pub(super) fn extra_rotations(e: &Entity, pt: f32, x_rot: f32, m: &mut Mat4) {
     match e.kind.as_str() {
         "cat" => {
             let lie = lerp(pt, e.extra[1], e.extra[0]);
-            *m *= base;
             if lie > 0.0 {
                 *m *= Mat4::from_translation(Vec3::new(0.4 * lie, 0.15 * lie, 0.1 * lie))
                     * rotation_z_degrees(rot_lerp_deg(lie, 0.0, 90.0));
@@ -1547,21 +1598,14 @@ pub(super) fn rotations(e: &Entity, pt: f32, body: f32, m: &mut Mat4, lazy_base:
                     *m *= Mat4::from_translation(Vec3::new(0.15 * lie, 0.0, 0.0));
                 }
             }
-            true
         }
         "fox" => {
-            *m *= base;
             if e.meta_byte(19) & (16 | 64) != 0 {
                 *m *= rotation_x_degrees(-x_rot);
             }
-            true
         }
-        "panda" => {
-            *m *= base;
-            panda_rotations(e, pt, x_rot, m);
-            true
-        }
-        _ => false,
+        "panda" => panda_rotations(e, pt, x_rot, m),
+        _ => {}
     }
 }
 
@@ -1723,29 +1767,7 @@ pub(super) fn tick(e: &mut Entity) {
             }
             x[1] = dash;
             x[2] = 1.0;
-            // F04: posture (index 20, tick of the last change, negative = sitting): age of the
-            // change seen (5 initialised, 6 key of the value, 7 age of the change); dash (8).
-            let t = match e.meta.get(&20) {
-                Some(rc_proto_v777::entity::Meta::Long(t)) => *t,
-                _ => 0,
-            };
-            let key = (t.rem_euclid(1 << 22) as f32 + 1.0) * if t < 0 { -1.0 } else { 1.0 };
-            if x[5] == 0.0 {
-                x[5] = 1.0;
-                x[6] = key;
-                x[7] = age as f32 - 1000.0;
-                x[8] = -1.0;
-            } else if x[6] != key {
-                x[6] = key;
-                x[7] = age as f32;
-            }
-            if dash > 0.0 {
-                if x[8] < 0.0 {
-                    x[8] = age as f32;
-                }
-            } else {
-                x[8] = -1.0;
-            }
+            camel_postures(e, GAME_TIME.load(Ordering::Relaxed));
         }
         "rabbit" => {
             // extra: jump ticks (0), jump duration (1, set by event 1), wait before
@@ -1955,11 +1977,21 @@ pub(super) fn tick(e: &mut Entity) {
 fn tick_panda(e: &mut Entity) {
     e.extra[7] = 0.0;
     e.extra[8] = 0.0;
-    let flags = e.meta_byte(23);
     let set_flag = |e: &mut Entity, bit: i8, on: bool| {
         let f = e.meta_byte(23);
         e.meta.insert(23, Meta::Byte(if on { f | bit } else { f & !bit }));
     };
+    // A worried panda sits down by itself as soon as it thunders (unless in water), dropping its
+    // meal, and stands up after the storm.
+    if e.meta_byte(21) == 2 {
+        if panda_scared(e) && !e.in_water {
+            set_flag(e, 8, true);
+            e.meta.insert(20, Meta::Int(0));
+        } else if e.meta_int(20).unwrap_or(0) == 0 {
+            set_flag(e, 8, false);
+        }
+    }
+    let flags = e.meta_byte(23);
     let unhappy = e.meta_int(18).unwrap_or(0);
     if unhappy > 0 {
         e.meta.insert(18, Meta::Int(unhappy - 1));
@@ -1987,7 +2019,7 @@ fn tick_panda(e: &mut Entity) {
     // Meal: starts 1 time in 80 when sitting with an item, stops without an item or standing.
     let eating = e.meta_int(20).unwrap_or(0) > 0;
     let held = e.equipment[0].is_some();
-    if !eating && sitting && held && one_in(e, 23, 80) {
+    if !eating && sitting && !panda_scared(e) && held && one_in(e, 23, 80) {
         e.meta.insert(20, Meta::Int(1));
     } else if !held || !sitting {
         e.meta.insert(20, Meta::Int(0));
@@ -2228,7 +2260,6 @@ mod tests {
     fn redo_walk_uses_kind_target() {
         let mut all = spawn("camel");
         let e = all.map.get_mut(&7).unwrap();
-        e.extra[8] = -1.0;
         e.pos_o = e.pos;
         e.pos[0] += 0.1;
         e.walk_speed_o = 0.0;
@@ -2386,7 +2417,7 @@ mod tests {
         e.age = 10;
         let calm = part(&posed(&l, e, 0.0), "head")[3];
         let mut calm_m = Mat4::IDENTITY;
-        rotations(e, 0.0, rot_lerp(0.0, e.body_o, e.body), &mut calm_m, true);
+        extra_rotations(e, 0.0, 0.0, &mut calm_m);
         e.meta.insert(21, Meta::Byte(2));
         assert!(panda_scared(e));
         let p = posed(&l, e, 0.0);
@@ -2395,10 +2426,43 @@ mod tests {
         assert_eq!(part(&p, "right_front_leg")[3], -0.9);
         assert_eq!(part(&p, "left_front_leg")[3], -0.9);
         let mut m = Mat4::IDENTITY;
-        rotations(e, 0.0, rot_lerp(0.0, e.body_o, e.body), &mut m, true);
+        extra_rotations(e, 0.0, 0.0, &mut m);
         let shake = (f64::from(10.0f32 * 1.25).cos() * std::f64::consts::PI * 0.05) as f32;
         let want = calm_m * Mat4::from_rotation_y(deg(shake));
         assert!(m.abs_diff_eq(want, 1e-6), "{m:?}");
+
+        // On the tick: it sits down by itself and never starts a meal; in water it does not mind;
+        // after the storm it stands up. A calm panda left sitting with its bamboo does eat.
+        let sits = |all: &crate::entities::Entities| all.map[&7].meta_byte(23) & 8 != 0;
+        let eats = |all: &crate::entities::Entities| all.map[&7].meta_int(20).unwrap_or(0) > 0;
+        let meals = |gene: i8| {
+            let mut all = spawn("panda");
+            let e = all.map.get_mut(&7).unwrap();
+            e.equipment[0] = Some(rc_proto_v777::item::ItemStack { item: 1, count: 1, added: vec![], removed: vec![] });
+            e.meta.insert(21, Meta::Byte(gene));
+            e.meta.insert(23, Meta::Byte(8));
+            (0..2_000)
+                .filter(|_| {
+                    all.tick();
+                    eats(&all)
+                })
+                .count()
+        };
+        assert_eq!(meals(2), 0);
+        assert!(meals(0) > 0);
+        let mut all = spawn("panda");
+        let e = all.map.get_mut(&7).unwrap();
+        e.meta.insert(21, Meta::Byte(2));
+        e.meta.insert(20, Meta::Int(3));
+        e.in_water = true;
+        all.tick();
+        assert!(!sits(&all));
+        all.map.get_mut(&7).unwrap().in_water = false;
+        all.tick();
+        assert!(sits(&all) && !eats(&all));
+        set_thundering(false);
+        all.tick();
+        assert!(!sits(&all));
     }
 
     /// Cat lying (21) near a sleeping player (bed position, 14): offset by 0.15 × lying
@@ -2418,12 +2482,12 @@ mod tests {
         all.map.insert(8, player);
         let mut alone = Mat4::IDENTITY;
         let cat = &all.map[&7];
-        rotations(cat, 0.0, rot_lerp(0.0, cat.body_o, cat.body), &mut alone, true);
+        extra_rotations(cat, 0.0, 0.0, &mut alone);
         cat_track(&mut all);
         assert_eq!(all.map[&7].extra[6], 1.0);
         let mut m = Mat4::IDENTITY;
         let cat = &all.map[&7];
-        rotations(cat, 0.0, rot_lerp(0.0, cat.body_o, cat.body), &mut m, true);
+        extra_rotations(cat, 0.0, 0.0, &mut m);
         assert!(m.abs_diff_eq(alone * Mat4::from_translation(Vec3::new(0.15, 0.0, 0.0)), 1e-6));
         // Outside the block widened by 2 (x ≥ 3 + 0.1): nothing.
         all.map.get_mut(&8).unwrap().pos[0] = 3.11;

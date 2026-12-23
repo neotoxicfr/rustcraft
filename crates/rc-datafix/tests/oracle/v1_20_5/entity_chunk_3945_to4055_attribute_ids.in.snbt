@@ -1,0 +1,12 @@
+{
+DataVersion: 3945,
+Position: [I; 0, 0],
+Entities: [
+  {id: "minecraft:horse", attributes: [{id: "horse.jump_strength", base: 0.7d}, {id: "minecraft:generic.max_health", base: 20.0d}, {id: "mod:generic.x", base: 1.0d}, {id: "armor", base: 1.0d}]},
+  {id: "minecraft:zombie", attributes: [{id: "zombie.spawn_reinforcements"}, {id: "player.sneaking_speed"}, {id: "generic.generic.luck"}, {id: "minecraft:generic."}, {id: ":generic.armor"}, {id: "generic.maxHealth"}, {id: "minecraft:generic.maxHealth"}, {id: "Generic.armor"}, {id: 5}, {}, 5, "generic.armor"]},
+  {id: "minecraft:pig", attributes: {id: "generic.armor"}, Attributes: [{Name: "too late", id: "generic.armor"}], Passengers: [{id: "bat", attributes: [{id: "generic.armor"}]}]},
+  {id: "minecraft:cow", attributes: [I; 1, 2]},
+  {id: "minecraft:item", Item: {id: "stick", count: 1, components: {"minecraft:attribute_modifiers": {modifiers: [{type: "player.block_break_speed", id: "generic.kept", amount: 1.0d, operation: "add_value"}, {type: 5}, 5], show_in_tooltip: 0b}, "minecraft:block_entity_data": {id: "chest", components: {"minecraft:attribute_modifiers": {modifiers: [{type: "generic.armor"}]}}}}}},
+  {id: "minecraft:item", Item: {id: "stick", count: 1, components: {"minecraft:attribute_modifiers": [{type: "generic.armor"}]}}}
+]
+}

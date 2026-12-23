@@ -1,0 +1,52 @@
+{
+    DataVersion: 2965,
+    Status: "full",
+    structures: {
+        starts: {
+            mineshaft: {
+                id: "mineshaft",
+                ChunkX: 1,
+                ChunkZ: 2,
+                references: 0,
+                Children: [{id: "MSCorridor", GD: 0}]
+            },
+            shipwreck: {id: "shipwreck"},
+            ocean_ruin: {id: "ocean_ruin"},
+            village: {id: "village"},
+            ruined_portal: {id: "ruined_portal"},
+            Pillager_Outpost: {id: "x"},
+            mansion: {id: "mansion"},
+            jungle_pyramid: {id: "jungle_pyramid"},
+            desert_pyramid: {id: "desert_pyramid"},
+            igloo: {id: "igloo"},
+            swamp_hut: {id: "swamp_hut"},
+            stronghold: {id: "stronghold"},
+            monument: {id: "monument"},
+            fortress: {id: "fortress"},
+            endcity: {id: "endcity"},
+            buried_treasure: {id: "buried_treasure"},
+            nether_fossil: {id: "nether_fossil"},
+            bastion_remnant: {id: "bastion_remnant"}
+        },
+        References: {
+            mineshaft: [L; 1],
+            shipwreck: [L; 1],
+            ocean_ruin: [L; 1],
+            Village: [L; 1, 2],
+            ruined_portal: [L; 1],
+            pillager_outpost: [L; 1],
+            mansion: [L; 1],
+            jungle_pyramid: [L; 1],
+            desert_pyramid: [L; 1],
+            igloo: [L; 1],
+            swamp_hut: [L; 1],
+            stronghold: [L; 1],
+            monument: [L; 1],
+            fortress: [L; 1],
+            endcity: [L; 1],
+            buried_treasure: [L; 1],
+            nether_fossil: [L; 1],
+            bastion_remnant: [L; 1]
+        }
+    }
+}

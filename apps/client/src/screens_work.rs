@@ -254,8 +254,10 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container, s: Sp) {
         Sp::Beacon => draw_beacon(cx, c),
         Sp::Crafter => {
             for i in 0..9 {
+                let d = crate::menu_special::slot_def(s, i, c.slots.len());
+                // Every cell, switched off or holding an item included.
+                crate::widgets::button_cursor(inside(cx.mouse, gx + d.x - 1, gy + d.y - 1, 18, 18), true);
                 if c.props[i] == 1 {
-                    let d = crate::menu_special::slot_def(s, i, c.slots.len());
                     cx.gui.sprite(
                         "container/crafter/disabled_slot",
                         f(gx + d.x - 1),
@@ -413,6 +415,7 @@ fn draw_stonecutter(cx: &mut Ctx<'_, '_>, c: &Container) {
     let n = w.recipes.len();
     let sprite = if n > 12 { "container/stonecutter/scroller" } else { "container/stonecutter/scroller_disabled" };
     cx.gui.sprite(sprite, f(gx + 119), f(gy + 15 + (41.0 * w.scroll) as i32), 12.0, 15.0, 0xffff_ffff);
+    crate::widgets::bar_cursor(inside(cx.mouse, gx + 119, gy + 15, 12, 54), n > 12, w.dragging);
     if c.slots.first().is_none_or(Option::is_none) {
         return;
     }
@@ -431,6 +434,8 @@ fn draw_stonecutter(cx: &mut Ctx<'_, '_>, c: &Container) {
             "container/stonecutter/recipe"
         };
         cx.gui.sprite(bg, f(x), f(y - 1), 16.0, 18.0, 0xffff_ffff);
+        // Even on the recipe already chosen.
+        crate::widgets::button_cursor(inside(cx.mouse, x, y - 1, 16, 18), true);
         if let Some(st) = &w.recipes[i] {
             crate::special::item(cx.gui, cx.it, st, f(x), f(y));
         }
@@ -523,6 +528,8 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
     let n = w.patterns.len();
     let sprite = if w.show_patterns && n > 16 { "container/loom/scroller" } else { "container/loom/scroller_disabled" };
     cx.gui.sprite(sprite, f(gx + 119), f(gy + 13 + (41.0 * w.scroll) as i32), 12.0, 15.0, 0xffff_ffff);
+    let over_bar = inside(cx.mouse, gx + 119, gy + 13, 12, 56);
+    crate::widgets::bar_cursor(over_bar, w.show_patterns && n > 16, w.dragging);
     let banner = c.slots.first().and_then(Option::as_ref);
     let layers = banner.map_or(0, |b| banner_layer_count(cx.it, b));
     // Preview (flattened: flag seen from the front) or error with 6 layers.
@@ -561,6 +568,7 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
         let bg = if i as i32 == c.props[0] {
             "container/loom/pattern_selected"
         } else if inside(cx.mouse, x, y, 14, 14) {
+            crate::widgets::button_cursor(true, true);
             "container/loom/pattern_highlighted"
         } else {
             "container/loom/pattern"
@@ -810,7 +818,8 @@ fn draw_smithing(cx: &mut Ctx<'_, '_>, c: &Container) {
     // Mannequin: equipment from the result (§ 3.6).
     let mut equipment = Vec::new();
     if let Some(r) = c.slots.get(3).and_then(Option::as_ref) {
-        let e = usize::try_from(r.item).ok().and_then(|i| cx.it.infos.get(i)).map_or(0, |i| i.equip_slot);
+        let info = usize::try_from(r.item).ok().and_then(|i| cx.it.infos.get(i));
+        let e = crate::stack::equip_code(r, info, cx.it.ids.equippable);
         let slot = match e {
             2..=5 => usize::from(e),
             _ => 1,
@@ -985,6 +994,7 @@ fn draw_enchant(cx: &mut Ctx<'_, '_>, c: &Container) {
         let (bg, icon, name_color, cost_color) = if !enchant_available(c, i) {
             ("container/enchanting_table/enchantment_slot_disabled", icon_disabled, 0xff34_2f25u32, 0xff40_7f10u32)
         } else if inside(cx.mouse, x, y, 108, 19) {
+            crate::widgets::button_cursor(true, true);
             ("container/enchanting_table/enchantment_slot_highlighted", icon, 0xffff_ff80, 0xff80_ff20)
         } else {
             ("container/enchanting_table/enchantment_slot", icon, 0xff68_5e4a, 0xff80_ff20)
@@ -1048,6 +1058,24 @@ fn enchant_tooltip(cx: &mut Ctx<'_, '_>, c: &Container, m: (f32, f32)) {
 // ---------------------------------------------------------------------------------------------
 // Anvil (`inventories.md` § 5.9).
 
+/// Name field for the image's corner.
+fn anvil_field((gx, gy): (i32, i32)) -> [i32; 4] {
+    [gx + 62, gy + 24, 103, 12]
+}
+
+/// Press of button `b`: true if it is a left one in the name field, an item in the anvil or not. The
+/// cursor goes there (Shift extends, `double` takes the word), then the selection follows the mouse.
+pub(crate) fn anvil_press(w: &mut Work, corner: (i32, i32), m: (f32, f32), b: u8, shift: bool, double: bool) -> bool {
+    let [x, y, fw, fh] = anvil_field(corner);
+    w.dragging = b == 0 && w.name.is_some() && inside(Some(m), x, y, fw, fh);
+    if w.dragging
+        && let Some(t) = &mut w.name
+    {
+        t.click(m.0.floor() as i32 - x, fw, shift, double);
+    }
+    w.dragging
+}
+
 fn draw_anvil(cx: &mut Ctx<'_, '_>, c: &Container) {
     let (gx, gy) = (cx.gx, cx.gy);
     let f = |v: i32| v as f32;
@@ -1057,7 +1085,9 @@ fn draw_anvil(cx: &mut Ctx<'_, '_>, c: &Container) {
     cx.gui.sprite(bg, f(gx + 59), f(gy + 20), 110.0, 16.0, 0xffff_ffff);
     if let Some(t) = &w.name {
         let blink = has && (cx.it.env.tick / 6) % 2 == 0;
-        crate::widgets::draw_field_blink(cx.gui, cx.queue, t, [gx + 62, gy + 24, 103, 12], has, blink);
+        let r @ [x, y, fw, fh] = anvil_field((gx, gy));
+        crate::widgets::draw_field_blink(cx.gui, cx.queue, t, r, has, blink);
+        crate::widgets::text_cursor(inside(cx.mouse, x, y, fw, fh), has);
     }
     // Cost.
     let cost = c.props[0];
@@ -1224,8 +1254,9 @@ fn draw_beacon(cx: &mut Ctx<'_, '_>, c: &Container) {
     };
     for (i, b) in beacon_buttons(w, gx, gy).enumerate() {
         let (active, selected) = beacon_state(w, levels, &b, beacon_rank(i));
-        let lit = inside(cx.mouse, b.x, b.y, 22, 22) || w.beacon_focus == Some(i);
-        frame(cx.gui, b.x, b.y, active, selected, lit);
+        let hovered = inside(cx.mouse, b.x, b.y, 22, 22);
+        frame(cx.gui, b.x, b.y, active, selected, hovered || w.beacon_focus == Some(i));
+        crate::widgets::button_cursor(hovered, active);
         let name = if b.upgrade { b.effect.map_or("", |e| effect_name(w, e)) } else { b.name };
         cx.gui.sprite(&effect_sprite(name), f(b.x + 2), f(b.y + 2), 18.0, 18.0, 0xffff_ffff);
     }
@@ -1233,9 +1264,11 @@ fn draw_beacon(cx: &mut Ctx<'_, '_>, c: &Container) {
     let confirm = pay && w.primary.is_some();
     let (x, y) = (gx + 164, gy + 107);
     frame(cx.gui, x, y, confirm, false, inside(cx.mouse, x, y, 22, 22));
+    crate::widgets::button_cursor(inside(cx.mouse, x, y, 22, 22), confirm);
     cx.gui.sprite("container/beacon/confirm", f(x + 2), f(y + 2), 18.0, 18.0, 0xffff_ffff);
     let (x, y) = (gx + 190, gy + 107);
     frame(cx.gui, x, y, true, false, inside(cx.mouse, x, y, 22, 22));
+    crate::widgets::button_cursor(inside(cx.mouse, x, y, 22, 22), true);
     cx.gui.sprite("container/beacon/cancel", f(x + 2), f(y + 2), 18.0, 18.0, 0xffff_ffff);
 }
 
@@ -1390,6 +1423,10 @@ impl crate::App {
     pub(crate) fn work_press(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
         let Some(corner) = self.work_origin(s) else { return false };
         let Some(c) = &mut self.inventory.container else { return false };
+        if s == Sp::Anvil {
+            let (shift, double) = (self.mods.shift_key(), self.screens.clicks.quick);
+            return anvil_press(&mut c.extra.work, corner, m, b, shift, double);
+        }
         match press_at(c, s, corner, m, b) {
             Pressed::Nothing => false,
             Pressed::Button(i, sound) => {
@@ -1429,10 +1466,22 @@ impl crate::App {
     }
 
     pub(crate) fn work_motion(&mut self, s: Sp, m: (f32, f32)) {
-        let Some((_, gy)) = self.work_origin(s) else { return };
+        let Some((gx, gy)) = self.work_origin(s) else { return };
+        // Over a slot or with a stack on the cursor, the motion is the slots', not the anvil field's.
+        let of_slots = s == Sp::Anvil
+            && (self.inventory.carried.is_some()
+                || (self.renderer.as_ref())
+                    .is_some_and(|r| self.screens.hovered_slot(&r.gui, &self.inventory, m).is_some()));
         let Some(c) = &mut self.inventory.container else { return };
         let w = &mut c.extra.work;
-        if !w.dragging {
+        if !w.dragging || of_slots {
+            return;
+        }
+        if s == Sp::Anvil {
+            let [x, _, fw, _] = anvil_field((gx, gy));
+            if let Some(t) = &mut w.name {
+                t.drag(m.0.floor() as i32 - x, fw);
+            }
             return;
         }
         // The bar follows the mouse only if it is active (more elements than slots).
@@ -1564,24 +1613,40 @@ impl crate::App {
         }
         let w = &mut c.extra.work;
         let Some(t) = &mut w.name else { return false };
-        let (used, mut edited) = t.key(k, mods);
+        let (used, edited) = t.key(k, mods);
+        let mut values = if edited { vec![t.value()] } else { Vec::new() };
         if !used && let Some(s) = text {
-            let before = t.value();
-            t.insert(s);
-            edited |= t.value() != before;
+            values.extend(anvil_typed(t, s));
         }
-        if edited {
-            let v = t.value();
+        if !values.is_empty() {
             let Some(st) = &c.slots[0] else { return true };
             let naming = AnvilNaming::new(&self.data, &self.component_ids, &self.renderer);
             let (display, custom) = naming.name_of(st);
-            if let Some(name) = anvil_rename(&v, &display, custom, &mut w.sent_name) {
-                send_anvil_rename(&self.session.link, &name);
+            for v in values {
+                if let Some(name) = anvil_rename(&v, &display, custom, &mut w.sent_name) {
+                    send_anvil_rename(&self.session.link, &name);
+                }
             }
         }
         // As long as slot 0 is filled, the field keeps all the keys except Escape.
         true
     }
+}
+
+/// Types `text` in the anvil's name field and gives each value the field takes. Text committed at
+/// once by an input method is so many keystrokes for the game: each character renames the item.
+pub(crate) fn anvil_typed(field: &mut crate::widgets::TextField, text: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut before = field.value();
+    for c in text.chars() {
+        field.insert(c.encode_utf8(&mut [0; 4]));
+        let now = field.value();
+        if now != before {
+            values.push(now.clone());
+            before = now;
+        }
+    }
+    values
 }
 
 /// What naming the item of the anvil's slot 0 reads.
@@ -1713,7 +1778,7 @@ fn crafter_click_switches(mode: i32, occupied: bool, disabled: bool, carried: bo
 #[cfg(test)]
 mod click_tests;
 #[cfg(test)]
-mod drawing_tests;
+pub(crate) mod drawing_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1945,3 +2010,7 @@ mod tests {
         assert_eq!((m[4], m[5]), (12.0, 21.0));
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/screens_work.rs"]
+mod tests_ecarts_m30;

@@ -80,6 +80,8 @@ impl Removal {
 
 #[derive(Debug, Clone)]
 struct Pack {
+    /// Tells this pack from another one pushed under the same id, which may be on its way out.
+    key: u64,
     id: u128,
     url: String,
     /// Valid SHA-1 fingerprint (40 hexadecimal digits, lowercase), otherwise `None`.
@@ -121,12 +123,12 @@ struct RunningBatch {
 /// Download asked for: id, URL, fingerprint.
 type Request = (u128, String, Option<String>);
 
-/// Reload requested for the server's packs: packs to load and to unload, expected reload
-/// number.
+/// Reload requested for the server's packs: packs to load and to unload (their keys), expected
+/// reload number.
 struct Waiting {
     generation: u64,
-    load: Vec<u128>,
-    unload: Vec<u128>,
+    load: Vec<u64>,
+    unload: Vec<u64>,
 }
 
 /// Prompt open: pending requests (id, URL, fingerprint), screen.
@@ -144,6 +146,8 @@ const NO: u32 = 2;
 #[derive(Default)]
 pub(crate) struct ServerPacks {
     packs: Vec<Pack>,
+    /// Key of the last pack pushed.
+    last_key: u64,
     status: Prompt,
     /// Entry of the server list (name, address) whose preference is tracked.
     entry: Option<(String, String)>,
@@ -161,6 +165,13 @@ pub(crate) struct ServerPacks {
     serial: u64,
     /// World pack of the singleplayer world being loaded: expected reload number.
     world: Option<u64>,
+}
+
+impl ServerPacks {
+    /// The server packs prompt is open.
+    pub(crate) fn prompt_open(&self) -> bool {
+        self.prompt.is_some()
+    }
 }
 
 /// Does the world pack load? Readable `pack.mcmeta` meta (otherwise immediate failure, like the game
@@ -552,9 +563,105 @@ fn vacuum(dir: &Path) {
 }
 
 impl ServerPacks {
-    /// Active packs of the server, in order of arrival (resource stack).
-    fn active_paths(&self, ids: &[u128]) -> Vec<PathBuf> {
-        ids.iter().filter_map(|id| self.packs.iter().find(|p| p.id == *id)?.path.clone()).collect()
+    /// Files of the packs `keys`, in order of arrival (resource stack).
+    fn paths(&self, keys: &[u64]) -> Vec<PathBuf> {
+        self.packs.iter().filter(|p| keys.contains(&p.key)).filter_map(|p| p.path.clone()).collect()
+    }
+
+    /// Files of the packs in use, in order of arrival.
+    fn in_use(&self) -> Vec<PathBuf> {
+        self.packs.iter().filter(|p| p.activation == Activation::Active).filter_map(|p| p.path.clone()).collect()
+    }
+
+    /// If a pack must enter or leave the stack: the server's packs of the resources to load, by the
+    /// reload `generation`, awaited from now on. `None`: nothing to load.
+    fn plan_reload(&mut self, generation: u64) -> Option<Vec<PathBuf>> {
+        let (mut load, mut unload, mut need) = (Vec::new(), Vec::new(), false);
+        for p in &self.packs {
+            let should = p.accepted && p.download == Download::Done && !p.removed();
+            match p.activation {
+                Activation::Pending => return None,
+                Activation::Inactive | Activation::Active if should => load.push(p.key),
+                Activation::Inactive => continue,
+                Activation::Active => unload.push(p.key),
+            }
+            need |= should != (p.activation == Activation::Active);
+        }
+        if !need {
+            return None;
+        }
+        for p in self.packs.iter_mut() {
+            if load.contains(&p.key) && p.activation != Activation::Active || unload.contains(&p.key) {
+                p.activation = Activation::Pending;
+            }
+        }
+        let paths = self.paths(&load);
+        self.waiting = Some(Waiting { generation, load, unload });
+        // Meta of each pack read first: an unreadable one fails the change like a load that fails,
+        // and the packs in use are loaded alone.
+        let meta = |p: &PathBuf| rc_assets::packs::parse_meta(&rc_assets::packs::read_root(p, "pack.mcmeta")?);
+        if paths.iter().all(|p| meta(p).is_some()) {
+            return Some(paths);
+        }
+        eprintln!("server packs: invalid meta, the packs already in use are kept");
+        self.fail_loading()
+    }
+
+    /// The awaited reload failed: the packs being loaded fail (reply 6; none for a pack on its way
+    /// out), those not loaded yet are discarded (reply 7), and the reload goes on with the packs in
+    /// use, returned (told again they are loaded at its end). `None`: no reload awaited, a failure
+    /// is then none of the server's business.
+    fn fail_loading(&mut self) -> Option<Vec<PathBuf>> {
+        let w = self.waiting.as_mut()?;
+        w.load.clear();
+        w.unload.clear();
+        for p in &mut self.packs {
+            match p.activation {
+                Activation::Inactive => p.remove(Removal::Discarded),
+                Activation::Pending => {
+                    p.activation = Activation::Inactive;
+                    p.remove(Removal::ActivationFailed);
+                }
+                Activation::Active => w.load.push(p.key),
+            }
+        }
+        Some(self.in_use())
+    }
+
+    /// The awaited reload is over: its packs are in use, those it took out are not. Returns the ids
+    /// to announce as loaded.
+    fn loaded(&mut self) -> Vec<u128> {
+        let Some(w) = self.waiting.take() else { return Vec::new() };
+        let mut announced = Vec::new();
+        for p in self.packs.iter_mut() {
+            if w.load.contains(&p.key) {
+                p.activation = Activation::Active;
+                if !p.removed() {
+                    announced.push(p.id);
+                }
+            } else if w.unload.contains(&p.key) {
+                p.activation = Activation::Inactive;
+            }
+        }
+        announced
+    }
+
+    /// Removed packs that are not in use leave the list; returns the final reply of each.
+    fn forget_removed(&mut self) -> Vec<(u128, i32)> {
+        let mut replies = Vec::new();
+        self.packs.retain(|p| {
+            let gone = p.activation == Activation::Inactive && p.removed();
+            if gone && let Some(s) = p.removal.and_then(Removal::response) {
+                replies.push((p.id, s));
+            }
+            !gone
+        });
+        replies
+    }
+
+    /// The prompt is shown.
+    pub fn prompting(&self) -> bool {
+        self.prompt.is_some()
     }
 
     /// Drawing of the prompt (on top of the current screen).
@@ -584,7 +691,9 @@ impl ServerPacks {
         for p in self.packs.iter_mut().filter(|p| p.id == id) {
             p.remove(Removal::Server);
         }
+        self.last_key += 1;
         let mut p = Pack {
+            key: self.last_key,
             id,
             url,
             hash: parse_hash(hash),
@@ -742,8 +851,8 @@ impl App {
         eprintln!("world pack: {}", path.display());
         self.packs.stack.server = vec![path];
         self.packs.stack.world = true;
-        self.reload_resources();
         self.packs.server.world = Some(self.packs.generation + 1);
+        self.reload_resources();
     }
 
     /// Opening abandoned: world pack removed (resources reloaded if it was loaded).
@@ -772,16 +881,33 @@ impl App {
         }
     }
 
-    /// Fallback reload without the server's packs (default font failing even without the
-    /// player's packs): those pending or active are no longer loaded, their failure is replied.
-    pub(crate) fn server_packs_dropped(&mut self) {
-        let sp = &mut self.packs.server;
-        sp.waiting = None;
-        for p in sp.packs.iter_mut() {
-            if p.activation != Activation::Inactive {
-                p.activation = Activation::Inactive;
-                p.remove(Removal::ActivationFailed);
-            }
+    /// Server packs (or world pack) in use, decreasing priority: resources that fail to load are
+    /// tried again with them alone.
+    pub(crate) fn server_packs_in_use(&self) -> Vec<PathBuf> {
+        let mut packs = match (self.packs.stack.world, self.packs.server.world) {
+            (false, _) => self.packs.server.in_use(),
+            (true, None) => self.packs.stack.server.clone(),
+            (true, Some(_)) => Vec::new(), // still being loaded
+        };
+        packs.reverse();
+        packs
+    }
+
+    /// Resources loaded with the server packs in use alone, after a failure with all the packs.
+    pub(crate) fn server_packs_failed(&mut self) {
+        if self.packs.server.world.is_some() {
+            self.packs.stack.server.clear(); // `world_pack_tick` tells the failure
+            return;
+        }
+        let Some(kept) = self.packs.server.fail_loading() else { return };
+        self.packs.stack.server = kept;
+        self.reply_to_removed();
+    }
+
+    /// Final replies of the packs that leave the list.
+    fn reply_to_removed(&mut self) {
+        for (id, s) in self.packs.server.forget_removed() {
+            ServerPacks::send(&self.session.link, id, s);
         }
     }
 
@@ -877,9 +1003,7 @@ impl App {
                 eprintln!("servers.dat : {e}");
             }
         }
-        if self.front.in_world && !self.menus.is_open() {
-            self.grab(true);
-        }
+        self.mouse_to_game();
     }
 
     /// Input taken by the prompt; true if consumed.
@@ -950,16 +1074,8 @@ impl App {
             && self.packs.generation >= w.generation
             && !self.packs.reloading_pending()
         {
-            let w = self.packs.server.waiting.take().expect("wait");
-            for p in self.packs.server.packs.iter_mut() {
-                if w.load.contains(&p.id) {
-                    p.activation = Activation::Active;
-                    if !p.removed() {
-                        ServerPacks::send(&link, p.id, status::LOADED);
-                    }
-                } else if w.unload.contains(&p.id) {
-                    p.activation = Activation::Inactive;
-                }
+            for id in self.packs.server.loaded() {
+                ServerPacks::send(&link, id, status::LOADED);
             }
         }
         if self.packs.server.waiting.is_none() {
@@ -968,21 +1084,7 @@ impl App {
                 self.server_reload_if_needed();
             }
         }
-        // Removals: terminal reply, pack forgotten.
-        self.packs.server.packs.retain(|p| {
-            if p.activation != Activation::Inactive {
-                return true;
-            }
-            match p.removal {
-                Some(r) => {
-                    if let Some(s) = r.response() {
-                        ServerPacks::send(&link, p.id, s);
-                    }
-                    false
-                }
-                None => true,
-            }
-        });
+        self.reply_to_removed();
     }
 
     /// Notifications of the batches: events received applied, notification updated once
@@ -1054,59 +1156,16 @@ impl App {
 
     /// No more download in progress: reload if a pack must enter or leave.
     fn server_reload_if_needed(&mut self) {
-        let sp = &mut self.packs.server;
-        if sp.packs.iter().any(|p| p.activation == Activation::Pending) {
-            return;
+        if let Some(paths) = self.packs.server.plan_reload(self.packs.generation + 1) {
+            self.packs.stack.server = paths;
+            self.packs.stack.world = false;
+            self.reload_resources();
         }
-        let mut need = false;
-        let (mut load, mut unload) = (Vec::new(), Vec::new());
-        for p in &sp.packs {
-            let should = p.accepted && p.download == Download::Done && !p.removed();
-            match p.activation {
-                Activation::Inactive if should => {
-                    load.push(p.id);
-                    need = true;
-                }
-                Activation::Active if should => load.push(p.id),
-                Activation::Active => {
-                    unload.push(p.id);
-                    need = true;
-                }
-                _ => {}
-            }
-        }
-        if !need {
-            return;
-        }
-        // Meta of each pack to load read first: an unreadable pack makes the
-        // reload fail (pending → 6, inactive → 7, active kept).
-        let bad = sp.active_paths(&load).iter().any(|p| {
-            rc_assets::packs::read_root(p, "pack.mcmeta").and_then(|b| rc_assets::packs::parse_meta(&b)).is_none()
-        });
-        if bad {
-            eprintln!("server packs: invalid meta, reload cancelled");
-            for p in sp.packs.iter_mut() {
-                match p.activation {
-                    Activation::Inactive if load.contains(&p.id) => p.remove(Removal::ActivationFailed),
-                    Activation::Inactive => p.remove(Removal::Discarded),
-                    _ => {}
-                }
-            }
-            return;
-        }
-        for p in sp.packs.iter_mut() {
-            if load.contains(&p.id) && p.activation != Activation::Active || unload.contains(&p.id) {
-                p.activation = Activation::Pending;
-            }
-        }
-        let paths = sp.active_paths(&load);
-        self.packs.stack.server = paths;
-        self.packs.stack.world = false;
-        self.reload_resources();
-        let generation = self.packs.generation + 1;
-        self.packs.server.waiting = Some(Waiting { generation, load, unload });
     }
 }
+
+#[cfg(test)]
+mod recovery_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1114,6 +1173,7 @@ mod tests {
 
     fn accepted_pack(id: u128, url: &str) -> Pack {
         Pack {
+            key: 0,
             id,
             url: url.into(),
             hash: None,

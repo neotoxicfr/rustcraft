@@ -584,7 +584,7 @@ impl Server {
     /// Every living entity for an `@e`-like search, in the game's order: the host first, then
     /// the others by identifier, the other players among them (they entered the world after the
     /// host). Without other players: [`Server::all_ents`].
-    pub(super) fn entities_with_players(&self) -> Vec<E> {
+    pub(crate) fn entities_with_players(&self) -> Vec<E> {
         let mut list = self.all_ents();
         if !self.has_other_players() {
             return list;

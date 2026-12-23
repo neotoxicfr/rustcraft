@@ -1,0 +1,11 @@
+{
+    Level: {
+        PostProcessing: [[], [], [], [], [], [], [], []],
+        CarvingMasks: {},
+        Heightmaps: "x",
+        LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
+        UpgradeData: "x",
+        ToBeTicked: [[], [], [], [], [], [], [], []]
+    },
+    DataVersion: 2831
+}

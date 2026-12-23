@@ -37,6 +37,13 @@ impl StatsOpts {
 const DONE: u32 = 1;
 const HEADER: i32 = 24;
 const FOOTER: i32 = 33;
+
+/// Backgrounds of the screen, one above the other over the blurred game: the header on its own texture,
+/// the menu background from under it (texture, size of its tile, rectangle).
+pub(crate) fn background_rects(w: i32, h: i32) -> [(&'static str, f32, [i32; 4]); 2] {
+    [("bg/tab_header_background", 16.0, [0, 0, w, HEADER]), ("bg/inworld_menu_background", 32.0, [0, HEADER, w, h])]
+}
+
 const ROW_WIDTH: i32 = 280;
 const GRAY: u32 = 0xffba_baba;
 
@@ -319,7 +326,7 @@ pub struct StatsScreen {
     tab: usize,
     /// Active tabs (General always).
     active: [bool; 3],
-    panel: Panel,
+    pub(crate) panel: Panel,
     size: (i32, i32),
     /// Custom statistics sorted by translated name: (network id, name).
     general: Vec<(usize, Vec<StyledChar>)>,
@@ -635,8 +642,10 @@ impl StatsScreen {
         let f = |v: i32| v as f32;
         let (w, h) = (gui.width as i32, gui.height as i32);
         gui.next_layer();
-        widgets::menu_background(gui, blur, true);
-        gui.sprite_tiled("bg/tab_header_background", 0.0, 0.0, f(w), f(HEADER), 16.0, 16.0, 0.0, 0.0);
+        gui.blur(blur);
+        for (texture, tile, [x0, y0, x1, y1]) in background_rects(w, h) {
+            gui.sprite_tiled(texture, f(x0), f(y0), f(x1), f(y1), tile, tile, 0.0, 0.0);
+        }
         gui.sprite_tiled("bg/footer_separator", 0.0, f(h - FOOTER), f(w), f(h - FOOTER + 2), 32.0, 2.0, 0.0, 0.0);
         gui.next_layer();
         self.draw_tabs(gui, q, mouse, time);
@@ -702,6 +711,7 @@ impl StatsScreen {
                             gui.sprite(bg, f(bx), f(by), 18.0, 18.0, 0xffff_ffff);
                             gui.sprite(icon, f(bx), f(by), 18.0, 18.0, 0xffff_ffff);
                             if over {
+                                widgets::request_cursor(widgets::Cursor::Hand);
                                 header_tip = Some((c, (bx, by)));
                             }
                             if let Some(so) = sort.filter(|so| so.col == c) {
@@ -805,6 +815,7 @@ impl StatsScreen {
                 (false, false) => "widget/tab",
             };
             gui.sprite(s, f(x), 0.0, f(tw), f(HEADER), 0xffff_ffff);
+            widgets::button_cursor(hovered == Some(i), active);
             let color = if active { 0xffff_ffff } else { 0xffa0_a0a0 };
             if selected {
                 // Background of the chosen tab: always that of the out-of-world menus, like the game.

@@ -1,0 +1,43 @@
+{
+    DataVersion: 4786,
+    Entities: [
+        {
+            Passengers: [
+                {attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"},
+                {id: "mymod:thing"}
+            ],
+            id: "minecraft:pig"
+        },
+        {
+            Passengers: [{attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"}, 5],
+            id: "minecraft:pig"
+        },
+        {
+            Passengers: [{attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"}, {}],
+            id: "minecraft:pig"
+        },
+        {
+            Passengers: {attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"},
+            id: "minecraft:pig"
+        },
+        {Passengers: [], id: "minecraft:pig"},
+        {CustomName: 5, equipment: 5, id: "minecraft:pig"},
+        {
+            equipment: {
+                mainhand: 5,
+                head: {count: 1, id: "minecraft:stick"},
+                offhand: {count: 1, id: "minecraft:swamp_hut_map"}
+            },
+            id: "minecraft:pig"
+        },
+        {
+            id: "minecraft:villager",
+            Offers: {Recipes: [{buy: {count: 1, id: "swamp_explorer_map"}}, 5]}
+        },
+        {
+            id: "minecraft:villager",
+            Offers: {Recipes: [{buy: {count: 1, id: "minecraft:swamp_hut_map"}, sell: 5}]}
+        },
+        {BlockState: "minecraft:sand", id: "minecraft:falling_block"}
+    ]
+}

@@ -1,0 +1,5 @@
+{
+  DataVersion: 4768,
+  "minecraft:recipes/building_blocks/quartz_slab_from_stonecutting": {done: true},
+  "recipes/building_blocks/quartz_slab_from_stonecutting": {done: false}
+}

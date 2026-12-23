@@ -187,6 +187,13 @@ impl ChunkGrid {
         self.center = (x, z);
     }
 
+    /// Is column (x, z) within the grid's reach of the view centre? The columns that are never share
+    /// a cell.
+    pub fn reaches(&self, x: i32, z: i32) -> bool {
+        let reach = (self.size / 2) as u32;
+        x.abs_diff(self.center.0) <= reach && z.abs_diff(self.center.1) <= reach
+    }
+
     /// Changes the view distance, keeping the columns within the new grid's reach of the view
     /// centre, like the game: no two of them share a cell. The server then says which of them
     /// leave the view, but never sends the kept ones again.
@@ -201,9 +208,8 @@ impl ChunkGrid {
         self.epoch = stamp();
         self.stamps = vec![self.epoch; (size * size) as usize];
         self.loaded = 0;
-        let reach = (size / 2) as u32;
         for c in old.into_iter().flatten() {
-            if c.x.abs_diff(self.center.0) <= reach && c.z.abs_diff(self.center.1) <= reach {
+            if self.reaches(c.x, c.z) {
                 let i = self.slot(c.x, c.z);
                 self.slots[i] = Some(c);
                 self.loaded += 1;

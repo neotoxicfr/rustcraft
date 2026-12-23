@@ -340,10 +340,10 @@ Inputs are translated into (slot, button, mode) as in `inventories.md` § 2.9; t
   item; button 1 → removes 1 from the carried item and drops it (packet −1).
 - Slot refusing pickup (locked paper, non-enabled item) → nothing.
 - **Creative grid slot** (outside a drag) — local prediction, no packet except drops:
-  - swap (keys 1–9, F): if the slot is not empty, the inventory slot `button` (0..8 hotbar, 40
+  - swap (keys 1–9, F, or the mouse button assigned to them): if the slot is not empty, the inventory slot `button` (0..8 hotbar, 40
     off-hand) receives a copy at **max size**; broadcast → packet for the corresponding slot of
     menu 0 (36 + n, or 45);
-  - clone (middle click): if carried is empty and the slot not empty → carried = copy at max
+  - clone ("pick block" mouse button or key): if carried is empty and the slot not empty → carried = copy at max
     size;
   - drop (Q / Ctrl+Q on hover): copy of 1 (Q) or of the max size (Ctrl+Q) dropped (packet −1);
   - pickup, carried and slot of the same stack (item + components): button 0 → carried +1

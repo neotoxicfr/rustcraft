@@ -1,0 +1,46 @@
+{
+    DataVersion: 2528,
+    Level: {
+        Entities: [
+            {id: "minecraft:strider", NoGravity: 1b},
+            {id: "minecraft:strider", NoGravity: 1},
+            {id: "minecraft:strider", NoGravity: 0},
+            {id: "minecraft:strider", NoGravity: 0.5d},
+            {id: "minecraft:strider", NoGravity: "x"},
+            {id: "minecraft:strider"},
+            {id: "minecraft:pig", NoGravity: 1b}
+        ],
+        Sections: [
+            {
+                Palette: [
+                    {
+                        Name: "minecraft:redstone_wire",
+                        Properties: {east: "none", west: "none", north: "none", south: "none", power: "0"}
+                    },
+                    {
+                        Name: "minecraft:redstone_wire",
+                        Properties: {east: "side", west: "none", north: "none", south: "none"}
+                    },
+                    {
+                        Name: "minecraft:redstone_wire",
+                        Properties: {east: "none", west: "none", north: "up", south: "none"}
+                    },
+                    {
+                        Name: "minecraft:redstone_wire",
+                        Properties: {east: "side", west: "none", north: "side", south: "none"}
+                    },
+                    {Name: "minecraft:redstone_wire", Properties: {east: "side"}},
+                    {Name: "minecraft:redstone_wire", Properties: {west: "none"}},
+                    {Name: "minecraft:redstone_wire", Properties: {power: "0"}},
+                    {Name: "minecraft:redstone_wire", Properties: {east: 5, west: "x", north: 5}},
+                    {Name: "minecraft:redstone_wire"},
+                    {Name: "minecraft:redstone_wire", Properties: 5},
+                    {
+                        Name: "redstone_wire",
+                        Properties: {east: "none", west: "none", north: "none", south: "none"}
+                    }
+                ]
+            }
+        ]
+    }
+}

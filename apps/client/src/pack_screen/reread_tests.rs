@@ -12,6 +12,8 @@ fn entry(id: &str, description: &str, compat: Compat) -> PackEntry {
         compat,
         path: PathBuf::from(id),
         required: false,
+        source: None,
+        bottom: false,
     }
 }
 
@@ -28,7 +30,7 @@ fn root(name: &str) -> PathBuf {
 }
 
 fn screen(stack: &PackStack, folder: PathBuf, now: Instant) -> PackScreen {
-    PackScreen::new(stack, FolderWatch::new(folder, now), false)
+    PackScreen::new(stack, FolderWatch::new(folder, now), "resourcePack.title", false)
 }
 
 /// What the screen shows of `a` then `b`: gray description and whether the pack is compatible.
@@ -95,11 +97,36 @@ fn accepted_drop_is_read_at_once() {
     let t = Instant::now();
     let mut s = screen(&stack("old", Compat::Compatible), folder.clone(), t);
     let lang = rc_text::Lang::default();
-    s.accept_drop(&lang, &folder, &[root.join("notes.txt")], t);
+    s.accept_drop(&lang, &[root.join("notes.txt")], t);
     assert!(!s.watch.due(t), "nothing copied");
     assert!(matches!(s.confirm, Some(Confirm::Notice(_))));
-    s.accept_drop(&lang, &folder, &[root.join("alpha")], t);
+    s.accept_drop(&lang, &[root.join("alpha")], t);
     assert!(folder.join("alpha").join("pack.mcmeta").is_file());
     assert!(s.confirm.is_none());
     assert!(s.watch.due(t), "waits for the watch");
+}
+
+/// The scroll bar of a long list is taken by the mouse: the list gets the focus, no pack is chosen, and
+/// it scrolls until the release.
+#[test]
+fn scroll_bar_is_dragged() {
+    let st = PackStack {
+        known: (0..20).map(|i| entry(&format!("file/p{i:02}"), "", Compat::Compatible)).collect(),
+        ..Default::default()
+    };
+    let lang = rc_text::Lang::default();
+    let mut s = screen(&st, PathBuf::from("no-such-folder"), Instant::now());
+    s.size = (854, 480);
+    s.panel = Panel::new(components(s.size, TextField::new(Vec::new()), "", ""));
+    let x = (s.list_x(Side::Available) + LIST_W - 3) as f32;
+    let y = (HEADER + 20) as f32;
+    assert!(!s.hold_bar((x - 10.0, y), &lang), "beside the bar");
+    assert!(!s.hold_bar(((s.list_x(Side::Selected) + LIST_W - 3) as f32, y), &lang), "nothing to scroll");
+    assert!(s.hit((x, y), &lang).is_none(), "no pack under the bar");
+    assert!(s.hold_bar((x, y), &lang));
+    assert_eq!((list_focus(&s.panel), &s.rows), (Some(Side::Available), &[None, None]));
+    s.drag_bar(y + 10.0, &lang);
+    assert!(s.scroll[0] > 10.0, "{}", s.scroll[0]);
+    s.drag_bar(480.0, &lang);
+    assert_eq!(s.scroll, [s.max_scroll(20), 0.0]);
 }

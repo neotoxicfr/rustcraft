@@ -32,8 +32,6 @@ pub(crate) enum Fam {
     Mob,
     /// Evoker fangs.
     Fang,
-    /// Llama spits.
-    Spit,
     /// Lightning bolts.
     Bolt,
     /// End crystals.
@@ -51,14 +49,13 @@ pub(crate) enum Fam {
     Hook,
 }
 
-pub(crate) const FAMS: [Fam; 15] = [
+pub(crate) const FAMS: [Fam; 14] = [
     Fam::Sim,
     Fam::Player,
     Fam::Item,
     Fam::Orb,
     Fam::Mob,
     Fam::Fang,
-    Fam::Spit,
     Fam::Bolt,
     Fam::Crystal,
     Fam::Ominous,
@@ -296,7 +293,6 @@ impl Server {
             Fam::Orb => self.life.orbs.get(i)?.pos,
             Fam::Mob => self.mobs.list.get(i)?.pos(),
             Fam::Fang => self.mobs.ill.fangs.get(i)?.pos,
-            Fam::Spit => self.mobs.mounts.spits.get(i)?.pos,
             Fam::Bolt => self.mobs.mounts.bolts.get(i)?.pos,
             Fam::Crystal => self.mobs.end.crystals.get(i)?.pos,
             Fam::Ominous => self.ominous_pos(i)?,
@@ -356,7 +352,6 @@ impl Server {
             Fam::Orb => &mut self.life.orbs.get_mut(i)?.rank,
             Fam::Mob => &mut self.mobs.list.get_mut(i)?.rank,
             Fam::Fang => &mut self.mobs.ill.fangs.get_mut(i)?.rank,
-            Fam::Spit => &mut self.mobs.mounts.spits.get_mut(i)?.rank,
             Fam::Bolt => &mut self.mobs.mounts.bolts.get_mut(i)?.rank,
             Fam::Crystal => &mut self.mobs.end.crystals.get_mut(i)?.rank,
             Fam::Ominous => self.ominous_rank_mut(i)?,
@@ -410,6 +405,7 @@ impl Server {
                     let mut i = start;
                     loop {
                         self.fam_visit(f, i as usize);
+                        self.run_enchantment_functions();
                         i += 1;
                         let ahead = |s: &Server, i: u32| s.fam_rank(f, i as usize).is_some_and(|r| r < limit);
                         if i >= end || self.dim.name.as_ptr() != world || !ahead(self, i) {
@@ -452,7 +448,6 @@ impl Server {
             Fam::Orb => self.life.orbs.len(),
             Fam::Mob => self.mobs.list.len(),
             Fam::Fang => self.mobs.ill.fangs.len(),
-            Fam::Spit => self.mobs.mounts.spits.len(),
             Fam::Bolt => self.mobs.mounts.bolts.len(),
             Fam::Crystal => self.mobs.end.crystals.len(),
             Fam::Ominous => self.ominous_len(),
@@ -475,7 +470,6 @@ impl Server {
             Fam::Orb => self.life.orbs.get(i)?.rank,
             Fam::Mob => self.mobs.list.get(i).map_or(0, |m| m.rank),
             Fam::Fang => self.mobs.ill.fangs.get(i)?.rank,
-            Fam::Spit => self.mobs.mounts.spits.get(i)?.rank,
             Fam::Bolt => self.mobs.mounts.bolts.get(i)?.rank,
             Fam::Crystal => self.mobs.end.crystals.get(i)?.rank,
             Fam::Ominous => self.ominous_rank(i)?,
@@ -505,7 +499,6 @@ impl Server {
             Fam::Orb => self.orb_visit(i),
             Fam::Mob => self.mob_visit(i),
             Fam::Fang => self.fang_visit(i),
-            Fam::Spit => self.spit_visit(i),
             Fam::Bolt => self.bolt_visit(i),
             Fam::Crystal => self.crystal_visit(i),
             Fam::Ominous => self.ominous_visit(i),
@@ -536,9 +529,6 @@ impl Server {
         }
         if has(Fam::Fang) {
             sort_by_rank(&mut self.mobs.ill.fangs, |f| f.rank);
-        }
-        if has(Fam::Spit) {
-            sort_by_rank(&mut self.mobs.mounts.spits, |s| s.rank);
         }
         if has(Fam::Bolt) {
             sort_by_rank(&mut self.mobs.mounts.bolts, |b| b.rank);
@@ -571,9 +561,7 @@ impl Server {
         trace(Fam::Player);
         self.tick_mining();
         self.demo_tick();
-        if self.lan.as_ref().is_none_or(|l| l.active.is_none()) {
-            self.mobs.rec.warden_tracker.tick(); // F14: the host's (a LAN guest has none)
-        }
+        self.life.vit.warden_tracker.tick(); // F14
         self.player_world_rest();
     }
 
@@ -654,6 +642,7 @@ impl Server {
         if runs {
             self.sim_post();
             self.drops_post();
+            self.forget_taken_modifiers();
         }
         if with_player {
             self.life_player_tick();

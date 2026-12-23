@@ -665,6 +665,26 @@ fn blindness_prevents_sprinting() {
     assert!(p.sprinting);
 }
 
+/// The server ends the sprint of a player that hits while sprinting. With the key held the client
+/// starts it again at once, its speed modifier with it, and has nothing new to tell the server;
+/// with the key released it stops and says so.
+#[test]
+fn a_sprint_ended_by_the_server_starts_again_without_news() {
+    let t = tables();
+    let w = Flat { t: &t, floor: STONE, extra: vec![] };
+    let run = |p: &mut Player, sprint| p.tick(Input { forward: true, sprint, ..Default::default() }, &w, &t).sprinting;
+    let mut p = Player::new([0.5, 0.0, 0.5], 0.0, 0.0);
+    settle(&mut p, &w, &t);
+    assert_eq!((run(&mut p, true), run(&mut p, false)), (Some(true), None));
+    for (key, still, news) in [(true, true, None), (false, false, Some(false))] {
+        p.sprinting = false;
+        p.set_attribute("minecraft:movement_speed", 0.1, Vec::new());
+        assert_eq!(run(&mut p, key), news, "key {key}");
+        let speed = if still { 0.1 * (1.0 + f64::from(0.3f32)) } else { 0.1 };
+        assert_eq!((p.sprinting, p.attribute("minecraft:movement_speed")), (still, Some(speed)), "key {key}");
+    }
+}
+
 /// Under a one-block ceiling: crawling posture (0.6 × 0.6, eyes at 0.4), no sprint.
 #[test]
 fn crawls_under_a_one_block_ceiling() {
@@ -786,6 +806,28 @@ fn server_sprint_modifier_replaces_local_one() {
     p.tick(Input::default(), &w, &t);
     assert!(!p.sprinting);
     assert_eq!(p.attribute("minecraft:movement_speed"), Some(0.1));
+}
+
+/// The client's entity replaced after a death keeps the base of its attributes and none of their
+/// modifiers, and no longer sprints: the server, which starts from the same new entity, sends
+/// nothing back for what is at its default. After a dimension change everything stays; after the
+/// end credits the modifiers only. Before: a speed effect had at death lasted for good.
+#[test]
+fn a_new_entity_of_the_player_drops_its_modifiers_and_its_sprint() {
+    let speed = "minecraft:movement_speed";
+    let runner = || {
+        let mut p = Player::new([0.5, 0.0, 0.5], 0.0, 0.0);
+        p.set_attribute(speed, 0.2, vec![("minecraft:effect.speed".to_owned(), 0.5, 2)]);
+        p.sprint(true);
+        p
+    };
+    let (mut dead, mut traveller, mut credits) = (runner(), runner(), runner());
+    dead.respawn(0);
+    assert_eq!((dead.sprinting, dead.attribute(speed)), (false, Some(0.2)));
+    traveller.respawn(3);
+    assert_eq!((traveller.sprinting, traveller.attribute(speed)), (true, runner().attribute(speed)));
+    credits.respawn(1);
+    assert_eq!((credits.sprinting, credits.attribute(speed)), (false, runner().attribute(speed)));
 }
 
 /// Knockback sent by the server: the velocity is replaced as is, the next tick takes over.
@@ -1090,8 +1132,8 @@ fn neighbours_push_the_player() {
     assert_eq!(p.vel, [0.0; 3]);
 }
 
-/// Impulse: momentum along the look axis, 20 ticks of spin attack, + 1.2 on the ground;
-/// posture 0.6 × 0.6.
+/// Impulse: momentum along the look axis, 20 ticks of spin attack, + 1.2 on the ground; posture
+/// 0.6 × 0.6 once the server has flagged the attack.
 #[test]
 fn riptide_launch() {
     let t = tables();
@@ -1103,7 +1145,8 @@ fn riptide_launch() {
     p.riptide(3.0, false, &w, &t);
     assert!((p.pos[1] - y0 - f64::from(1.199_999_9f32)).abs() < 1.0e-9, "rise {}", p.pos[1] - y0);
     assert!((p.vel[1] - 3.0).abs() < 1.0e-6, "momentum {:?}", p.vel);
-    assert_eq!(p.spin_attack_ticks, 20);
+    assert_eq!((p.spin_attack_ticks, p.spin_attack), (20, false));
+    p.spin_attack = true;
     p.tick(Input::default(), &w, &t);
     assert_eq!(p.pose, Pose::SpinAttack);
     assert_eq!(p.spin_attack_ticks, 19);

@@ -1,0 +1,9 @@
+{
+    DataVersion: 1519,
+    entities: [],
+    blocks: [],
+    palettes: [
+        [{Name: "minecraft:sign"}, {Name: "minecraft:air"}],
+        [{Name: "minecraft:wall_sign"}, {Name: "stone_slab"}, 5]
+    ]
+}

@@ -1,0 +1,14 @@
+{
+    0: [
+        {
+            count: 1,
+            components: {"minecraft:attribute_modifiers": [{type: "minecraft:name_tag_distance"}]},
+            id: "minecraft:swamp_hut_map"
+        },
+        {count: 1, id: "minecraft:stick"},
+        {}
+    ],
+    1: [{count: 1, components: {}, id: "minecraft:red_bed"}],
+    2: [],
+    DataVersion: 4786
+}

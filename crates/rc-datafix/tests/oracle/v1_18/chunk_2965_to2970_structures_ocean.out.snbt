@@ -1,0 +1,52 @@
+{
+    structures: {
+        starts: {
+            "minecraft:ocean_ruin_warm": {id: "minecraft:ocean_ruin_warm"},
+            "minecraft:village_desert": {id: "minecraft:village_desert"},
+            "minecraft:shipwreck": {id: "minecraft:shipwreck"},
+            "minecraft:ruined_portal_ocean": {id: "minecraft:ruined_portal_ocean"},
+            "minecraft:mineshaft": {id: "minecraft:mineshaft"}
+        },
+        References: {
+            "minecraft:ocean_ruin_warm": [L; 1],
+            "minecraft:village_desert": [L; 1],
+            "minecraft:shipwreck": [L; 1],
+            "minecraft:ruined_portal_ocean": [L; 1],
+            "minecraft:mineshaft": [L; 1]
+        }
+    },
+    sections: [
+        {
+            biomes: {
+                palette: [
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert"
+                ]
+            },
+            Y: 0b
+        },
+        {
+            biomes: {
+                palette: [
+                    "minecraft:deep_frozen_ocean",
+                    "minecraft:deep_cold_ocean",
+                    "minecraft:deep_ocean",
+                    "minecraft:deep_lukewarm_ocean",
+                    "minecraft:frozen_ocean",
+                    "minecraft:ocean",
+                    "minecraft:cold_ocean",
+                    "minecraft:lukewarm_ocean",
+                    "minecraft:warm_ocean"
+                ]
+            },
+            Y: 1b
+        }
+    ],
+    DataVersion: 2965
+}

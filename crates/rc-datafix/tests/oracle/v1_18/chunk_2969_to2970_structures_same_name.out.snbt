@@ -1,0 +1,10 @@
+{
+    structures: {
+        starts: {
+            "minecraft:igloo": {a: 4, id: "minecraft:igloo"},
+            "minecraft:village_plains": {a: 3, id: "minecraft:village_plains"}
+        },
+        References: {"minecraft:igloo": [1, 2], "minecraft:village_plains": [L; 4, 5, 1, 2, 1]}
+    },
+    DataVersion: 2969
+}

@@ -14,7 +14,8 @@ use super::attach::Sup;
 use super::orientation::{Orientation, SideBias};
 use super::table::View;
 use super::ticks::TickQueue;
-use super::{Dir, JavaRandom, Kind, P, Table, below, flag, rel};
+use super::{Dir, JavaRandom, Kind, P, Table, flag, rel};
+use crate::block_loot::{BlockRemoval, Breaker};
 use crate::blocks::rules::*;
 use crate::server::Server;
 
@@ -102,8 +103,13 @@ pub(crate) struct Sim {
     pub registered_tickers: HashSet<(u64, P)>,
     pub ticking_bes: bool,
     pub next_be: u64,
-    /// Chunks whose saved ticks have been resumed.
+    /// Chunks whose saved ticks have been read.
     pub imported: HashSet<(i32, i32)>,
+    /// Those with saved ticks or marked positions waiting for their neighbours (`wake.rs`), in a
+    /// fixed order.
+    pub asleep: std::collections::BTreeSet<(i32, i32)>,
+    /// A chunk arrived since `asleep` was last walked.
+    pub chunks_arrived: bool,
     pub entities: super::entities::Entities,
     /// Random-tick sections (chunk, section index): cache recomputed as needed.
     pub random_ticking_sections: HashMap<(i32, i32, usize), bool>,
@@ -195,6 +201,8 @@ impl Sim {
             ticking_bes: false,
             next_be: 1,
             imported: HashSet::new(),
+            asleep: Default::default(),
+            chunks_arrived: false,
             entities: Default::default(),
             random_ticking_sections: HashMap::new(),
             tick_scratch: Default::default(),
@@ -395,7 +403,7 @@ impl Server {
         self.chunk_in_block_simulation(c) && self.loaded_with_neighbours(c)
     }
 
-    fn loaded_with_neighbours(&self, (cx, cz): (i32, i32)) -> bool {
+    pub(super) fn loaded_with_neighbours(&self, (cx, cz): (i32, i32)) -> bool {
         (-1..=1).all(|dx| (-1..=1).all(|dz| matches!(self.chunks.get(&(cx + dx, cz + dz)), Some(Some(_)))))
     }
 
@@ -527,7 +535,7 @@ impl Server {
 
     /// Placement (§ 1.8, course in 11 steps).
     pub(crate) fn set_block_limit(&mut self, p: P, state: u32, flags: u32, limit: i32) -> bool {
-        if !self.in_build_height(p[1]) {
+        if !self.in_build_height(p[1]) || self.debug_world {
             return false;
         }
         let Some(old) = self.write_raw(p, state) else { return false };
@@ -632,17 +640,18 @@ impl Server {
 
     /// Destruction (loot not handled): particles and sound (event 2001), remaining fluid.
     pub(crate) fn destroy_block(&mut self, p: P, drop: bool, limit: i32) -> bool {
-        self.destroy_block_by(p, drop, limit, None)
+        self.destroy_block_by(p, drop, limit, None, Breaker::Nobody)
     }
 
-    /// Destruction with the entity that breaks: if the placement succeeds, `block_destroy` event
-    /// (entity, old state).
+    /// Destruction with the entity that breaks (`by` for the event, `breaker` for the loot): if the
+    /// placement succeeds, `block_destroy` event (entity, old state).
     pub(crate) fn destroy_block_by(
         &mut self,
         p: P,
         drop: bool,
         limit: i32,
         by: Option<crate::mobs::recent::vibration::Src>,
+        breaker: Breaker<'_>,
     ) -> bool {
         let state = self.get(p);
         if self.view().is_air(state) {
@@ -657,7 +666,7 @@ impl Server {
         }
         // Loot before removal (empty tool), then after-break effects.
         if drop {
-            self.drop_resources(p, state, None);
+            self.drop_resources_by(p, state, None, breaker);
         }
         let s = self.remaining_fluid_block(self.fluid_of(state));
         let done = self.set_block_limit(p, s, flag::ALL, limit);
@@ -695,11 +704,16 @@ impl Server {
         true
     }
 
+    /// Loot of a block the world breaks (no entity behind it): [`Self::drop_resources_by`].
+    pub(crate) fn drop_resources(&mut self, p: P, state: u32, tool: Option<&crate::player::Stack>) {
+        self.drop_resources_by(p, state, tool, Breaker::Nobody);
+    }
+
     /// Loot of a block broken by something other than a player: table `blocks/<name>` (tool given or empty, block
     /// entity still in place), items placed at the center of the block, then the after-break effects
     /// (experience of ores without Silk Touch, silverfish of infested blocks).
-    pub(crate) fn drop_resources(&mut self, p: P, state: u32, tool: Option<&crate::player::Stack>) {
-        let drops = self.block_drops(p, state, tool);
+    fn drop_resources_by(&mut self, p: P, state: u32, tool: Option<&crate::player::Stack>, breaker: Breaker<'_>) {
+        let drops = self.block_drops(p, state, tool, breaker);
         for d in drops {
             self.pop_resource(p, d);
         }
@@ -714,14 +728,12 @@ impl Server {
         p: P,
         state: u32,
         tool: Option<&crate::player::Stack>,
+        breaker: Breaker<'_>,
     ) -> Vec<crate::player::Stack> {
         if !self.rule("minecraft:block_drops", true) {
             return Vec::new();
         }
-        if !crate::loot::loot_context_borrowed() {
-            return self.block_drops_with_owned_context(p, state, tool);
-        }
-        self.draw_block_loot(p, state, crate::block_loot::BlockRemoval::Mined { tool, by_player: false })
+        self.draw_block_loot(p, state, BlockRemoval::Mined { tool, breaker })
     }
 
     pub(crate) fn level_event(&self, kind: i32, p: P, data: i32) {
@@ -1271,7 +1283,7 @@ impl Server {
             }
             Kind::Lectern => {
                 if v.get_bool(old, PropKey::Powered) {
-                    self.update_neighbors_at(below(p), v.block(old));
+                    self.lectern_update_below(p, old);
                 }
             }
             Kind::TripwireHook if !moved => self.hook_on_removed(old, p),
@@ -1456,18 +1468,10 @@ impl Server {
             return s; // S6: Nether portal
         }
         self.rec_update_shape(state, p); // F14: creaking heart
-        // Grass, podzol, mycelium: snowy according to the block above (tag `snow`).
-        if dir == Dir::Up && self.snowy_block(state) {
-            let snowy = self.view().block(ns);
-            let snowy =
-                self.block_tags.get("minecraft:snow").is_some_and(|t| t.binary_search(&u32::from(snowy)).is_ok());
-            return self.view().set_bool(state, PropKey::Snowy, snowy);
+        if let Some(snowy) = self.snowy_shape(state, dir, ns) {
+            return snowy;
         }
         self.shape_of(state, kind, p, dir, np, ns)
     }
 
-    /// "Snowable" block (grass, podzol, mycelium).
-    pub(crate) fn snowy_block(&self, s: u32) -> bool {
-        matches!(self.state_name(s), "minecraft:grass_block" | "minecraft:podzol" | "minecraft:mycelium")
-    }
 }

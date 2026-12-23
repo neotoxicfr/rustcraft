@@ -1,0 +1,14 @@
+{
+    Level: {
+        Status: "carved",
+        TileEntities: [
+            {CustomName: "{\"text\":\"Loot\"}", x: 1, id: "minecraft:chest"},
+            {CustomName: "Loot", x: 2, Items: [{id: "minecraft:web", Count: 1b}], id: "mymod:box"},
+            {x: 3}
+        ],
+        Entities: [{id: "minecraft:snowman"}, {id: "minecraft:nope"}],
+        ToBeTicked: [[48s, 64s], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
+        hasLegacyStructureData: 1b
+    },
+    DataVersion: 1343
+}

@@ -1,0 +1,58 @@
+{
+    Level: {
+        zPos: -2.5d,
+        yPos: 0b,
+        xPos: 2147483647,
+        TileTicks: [
+            {p: 0, x: -15, i: "minecraft:dirt", y: 0, z: -32, t: 0},
+            {p: 0, x: -15, i: "minecraft:dirt", y: 0, z: -32, t: 0},
+            {p: 0, x: -16, i: "minecraft:dirt", y: 0, z: -32, t: 0},
+            {p: 0, x: -15, i: "minecraft:air", y: 16, z: -32, t: 0},
+            {p: 0, x: -15, i: "minecraft:air", y: 32, z: -32, t: 0},
+            {p: 0, x: -15, i: "minecraft:a", y: 48, z: -32, t: 0},
+            {p: 0, x: -15, i: "minecraft:a", y: 48, z: -31, t: 0},
+            {p: 0, x: -14, i: "minecraft:a", y: 48, z: -31, t: 0},
+            {p: 0, x: -13, i: "minecraft:a", y: 48, z: -31, t: 0},
+            {p: 0, x: -15, i: "minecraft:a", y: 49, z: -31, t: 0},
+            {p: 0, x: -1, i: "minecraft:air", y: 63, z: -31, t: 0},
+            {p: 0, x: -15, i: "minecraft:air", y: 64, z: -32, t: 0},
+            {p: 0, x: -14, i: "minecraft:air", y: 64, z: -32, t: 0}
+        ],
+        Sections: [
+            {biomes: {}, Y: 0b, block_states: {palette: [{Name: "stone"}]}},
+            {Y: 0.5d, block_states: {palette: [{Name: "minecraft:dirt"}]}},
+            {biomes: {}, Y: 0b, block_states: 5},
+            {Y: 1b, block_states: {palette: "x"}},
+            {Y: 2b, block_states: {palette: []}},
+            {
+                Y: 3b,
+                block_states: {
+                    data: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8720L, 1.5d],
+                    palette: [
+                        {Name: "minecraft:a"},
+                        {Properties: "x", Name: "minecraft:water"},
+                        {Properties: {waterlogged: 0.25d}, Name: "minecraft:slab"}
+                    ]
+                }
+            },
+            {
+                Y: 4b,
+                block_states: {data: "x", palette: [{Name: "minecraft:a"}, {Name: "minecraft:b"}]}
+            },
+            {biomes: 5, Y: -7b},
+            {biomes: {}, Y: "x"}
+        ],
+        fluid_ticks: [
+            {p: 0, t: 0, x: -15, i: "minecraft:empty", y: 0, z: -32},
+            {p: 0, t: 0, x: -15, i: "minecraft:empty", y: 16, z: -32},
+            {p: 0, t: 0, x: -15, i: "minecraft:empty", y: 32, z: -32},
+            {p: 0, t: 0, x: -15, i: "minecraft:empty", y: 48, z: -32},
+            {p: 0, t: 0, x: -15, i: "minecraft:empty", y: 48, z: -31},
+            {p: 0, t: 0, x: -14, i: "minecraft:empty", y: 48, z: -31},
+            {p: 0, t: 0, x: -13, i: "minecraft:empty", y: 48, z: -31},
+            {p: 0, t: 0, x: -15, i: "minecraft:empty", y: 49, z: -31},
+            {p: 0, t: 0, x: -1, i: "minecraft:empty", y: 63, z: -31},
+            {p: 0, t: 0, x: -15, i: "minecraft:empty", y: 64, z: -32}
+        ]
+    }
+}

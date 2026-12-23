@@ -449,7 +449,27 @@ impl Server {
         let dim = self.dim.name.clone();
         if !self.bed_when(self.bed_rule(&dim, straw).can_sleep) {
             self.wake_up();
+        } else if self.game_mode == 3 {
+            // A spectator does not act on the world: nobody stays in bed that way.
+            self.stop_sleep_in_bed(true, true);
+        } else {
+            self.pitch = 0.0; // the head lies straight in the bed
         }
+    }
+
+    /// Bed of a player whose file says it was asleep, a guest in bed when the world closed or a
+    /// night save before a cut: freed as on any forced waking, before that player enters the game.
+    /// The player itself comes back standing where its file puts it, on the bed. `pos`: that
+    /// place, around which the game loads three chunks first; a bed further away stays as it is
+    /// unless something else loaded it.
+    pub(crate) fn free_bed_of_saved_sleeper(&mut self, bed: P, pos: [f64; 3], yaw: f32) {
+        let chunk = |x: i32| x >> 4;
+        let (bx, bz) = (chunk(bed[0]), chunk(bed[2]));
+        let near = |b: i32, p: f64| (b - chunk(p.floor() as i32)).abs() <= 3;
+        if near(bx, pos[0]) && near(bz, pos[2]) {
+            self.load_now(&[(bx, bz)]);
+        }
+        let _ = self.leave_bed(bed, yaw, crate::respawn::PLAYER_DIMS, true);
     }
 
     /// Players standing in the world the server works in, like the game's per-world sleep status:

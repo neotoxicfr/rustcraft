@@ -7,7 +7,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::App;
 use crate::advancements::Advancements;
-use crate::advancements_screen::{self as adv_screen, AdvancementsScreen, Cursor};
+use crate::advancements_screen::{self as adv_screen, AdvancementsScreen};
 use crate::gui::Gui;
 use crate::hud::HotbarItems;
 use crate::stats::Stats;
@@ -24,6 +24,8 @@ pub(crate) struct DrawCtx<'a> {
     pub assets: &'a rc_assets::Assets,
     pub blur: i32,
     pub time: f64,
+    /// A server dialog is shown.
+    pub dialog: bool,
 }
 
 /// Input forwarded to the open screen (interface units).
@@ -36,31 +38,12 @@ enum Input {
     Motion((f32, f32)),
 }
 
-/// `event` presses the advancements key, assigned to `assigned`, in the game: a key (not its
-/// repetition) or, like any assignment, a mouse button once the mouse is captured (free, the click
-/// captures it).
-fn is_advancements_press(event: &WindowEvent, assigned: &str, captured: bool) -> bool {
-    match event {
-        WindowEvent::KeyboardInput { event: k, .. } => {
-            k.state == ElementState::Pressed
-                && !k.repeat
-                && matches!(k.physical_key, PhysicalKey::Code(code) if crate::options::key_name(code) == assigned)
-        }
-        WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
-            captured && crate::keys::mouse_index(*button).is_some_and(|b| crate::options::mouse_name(b) == assigned)
-        }
-        _ => false,
-    }
-}
-
 /// State of the session's advancements and statistics.
 #[derive(Default)]
 pub(crate) struct Progression {
     pub adv: Advancements,
     pub stats: Stats,
     pub screen: Option<Screen>,
-    /// Cursor shape applied to the window.
-    cursor: Option<Cursor>,
 }
 
 impl Progression {
@@ -71,6 +54,12 @@ impl Progression {
         self.screen = None;
     }
 
+    /// The open screen, drawn and given the input; none under a server dialog, which takes its place
+    /// until it closes.
+    fn visible(&mut self, dialog: bool) -> Option<&mut Screen> {
+        self.screen.as_mut().filter(|_| !dialog)
+    }
+
     pub fn draw(
         &mut self,
         gui: &mut Gui,
@@ -79,6 +68,9 @@ impl Progression {
         ctx: &DrawCtx<'_>,
         mouse: Option<(f32, f32)>,
     ) {
+        if self.visible(ctx.dialog).is_none() {
+            return;
+        }
         match &mut self.screen {
             Some(Screen::Advancements(s)) => s.draw(gui, q, it, &mut self.adv, ctx.assets, ctx.blur, mouse, ctx.time),
             Some(Screen::Stats(s)) => s.draw(gui, q, it, &self.stats, ctx.blur, mouse, ctx.time),
@@ -190,27 +182,38 @@ impl App {
     }
 
     /// Leaving the screen: "screen closed" (advancements), back to the parent (pause menu) or to the game.
-    fn close_progress_screen(&mut self) {
+    pub(crate) fn close_progress_screen(&mut self) {
         let Some(s) = self.progress.screen.take() else { return };
-        let parent = match &s {
+        let (parent, keyboard) = match &s {
             Screen::Advancements(a) => {
                 let _ = self.session.link.send_seen_advancements(None);
-                a.parent
+                (a.parent, a.panel.keyboard)
             }
-            Screen::Stats(s) => s.parent,
+            Screen::Stats(s) => (s.parent, s.panel.keyboard),
         };
-        self.set_progress_cursor(Cursor::Default);
         if !parent || !self.menus.is_open() {
             self.menus.close_all();
-            self.grab(true);
+            self.mouse_to_game();
+            return;
         }
+        self.menus.returned(keyboard);
     }
 
-    /// Pending packets, click sounds, cursor.
+    /// A server dialog takes the place of the screen, which comes back when it closes.
+    pub(crate) fn progress_covered(&mut self) {
+        match &mut self.progress.screen {
+            Some(Screen::Advancements(s)) => s.cover(),
+            Some(Screen::Stats(s)) => s.release(),
+            None => return,
+        }
+        self.progress_flush();
+    }
+
+    /// Pending packets, click sounds.
     pub(crate) fn progress_flush(&mut self) {
-        let (out, clicks, cursor) = match &mut self.progress.screen {
-            Some(Screen::Advancements(s)) => (std::mem::take(&mut s.outgoing), std::mem::take(&mut s.clicks), s.cursor),
-            Some(Screen::Stats(s)) => (Vec::new(), std::mem::take(&mut s.clicks), Cursor::Default),
+        let (out, clicks) = match &mut self.progress.screen {
+            Some(Screen::Advancements(s)) => (std::mem::take(&mut s.outgoing), std::mem::take(&mut s.clicks)),
+            Some(Screen::Stats(s)) => (Vec::new(), std::mem::take(&mut s.clicks)),
             None => return,
         };
         for tab in out {
@@ -221,30 +224,15 @@ impl App {
                 a.play(crate::widgets::CLICK_SOUND, rc_audio::Category::Ui, None, 0.25, 1.0, None);
             }
         }
-        self.set_progress_cursor(cursor);
-    }
-
-    fn set_progress_cursor(&mut self, c: Cursor) {
-        if self.progress.cursor == Some(c) {
-            return;
-        }
-        self.progress.cursor = Some(c);
-        let Some(r) = &self.renderer else { return };
-        use winit::window::CursorIcon as I;
-        let icon = match c {
-            Cursor::Default => I::Default,
-            Cursor::Hand => I::Pointer,
-            Cursor::Move => I::Move,
-            Cursor::MoveH => I::EwResize,
-            Cursor::MoveV => I::NsResize,
-        };
-        r.window.set_cursor(icon);
     }
 
     /// Tick (20 Hz) of the open screen.
     pub(crate) fn progress_tick(&mut self) {
         let mouse = self.gui_mouse();
         let Some(r) = &self.renderer else { return };
+        if self.progress.visible(self.exact.dialog.is_some()).is_none() {
+            return;
+        }
         match &mut self.progress.screen {
             Some(Screen::Advancements(s)) => s.tick(&r.gui, &mut self.progress.adv, mouse),
             Some(Screen::Stats(_)) => {}
@@ -276,7 +264,7 @@ impl App {
         };
         match step[0].as_str() {
             "progadv" => self.open_advancements(false, false),
-            "progpause" => self.open_pause(false),
+            "progpause" => self.open_pause(),
             "progmouse" => put(self, n(1), n(2)),
             "progclick" | "progdrag" => {
                 put(self, n(1), n(2));
@@ -307,29 +295,18 @@ impl App {
         }
     }
 
-    /// Input: open screen (everything goes to it), or the advancements key in game.
+    /// Input: open screen (everything goes to it). The advancements key in game goes through the
+    /// assignments (`keys.rs`), after the F3 + … combinations.
     pub(crate) fn progress_window_event(&mut self, event: &WindowEvent) -> bool {
         const KEY: &str = "key_key.advancements";
         if self.progress.screen.is_none() {
-            // Advancements key (L) in game, with no other screen.
-            if is_advancements_press(event, self.options.s(KEY), self.grabbed)
-                && self.front.in_world
-                && !self.front.is_open()
-                && !self.menus.is_open()
-                && !self.screens.open
-                && !self.creative_ui.open
-                && self.chat.input.is_none()
-                && self.death.is_none()
-                && self.exact.dialog.is_none()
-            {
-                self.open_advancements(false, false);
-                return true;
-            }
             return false;
         }
         let mouse = self.gui_mouse();
-        if let Some(Screen::Stats(s)) = &mut self.progress.screen {
-            s.mods = self.mods;
+        match self.progress.visible(self.exact.dialog.is_some()) {
+            Some(Screen::Stats(s)) => s.mods = self.mods,
+            Some(Screen::Advancements(_)) => {}
+            None => return false,
         }
         let input = match event {
             WindowEvent::KeyboardInput { event: k, .. } => {
@@ -361,21 +338,5 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The advancements key assigned to a mouse button opens the screen from that button, once the
-    /// mouse is captured; before, only the keyboard was looked at and the assignment did nothing.
-    #[test]
-    fn advancements_key_can_be_a_mouse_button() {
-        let click = |state, button| WindowEvent::MouseInput { device_id: winit::event::DeviceId::dummy(), state, button };
-        let pressed = |button| click(ElementState::Pressed, button);
-        let side = "key.mouse.4";
-        assert!(is_advancements_press(&pressed(MouseButton::Back), side, true));
-        assert!(is_advancements_press(&pressed(MouseButton::Middle), "key.mouse.middle", true));
-        assert!(!is_advancements_press(&pressed(MouseButton::Back), side, false), "free mouse");
-        assert!(!is_advancements_press(&pressed(MouseButton::Forward), side, true), "another button");
-        assert!(!is_advancements_press(&click(ElementState::Released, MouseButton::Back), side, true), "release");
-        assert!(!is_advancements_press(&pressed(MouseButton::Back), "key.keyboard.l", true), "assigned to a key");
-    }
-}
+#[path = "tests_ecarts_m30/progress_app.rs"]
+mod tests_ecarts_m30;

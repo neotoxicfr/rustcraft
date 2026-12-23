@@ -1,0 +1,19 @@
+{
+    data: {
+        seed: 7L,
+        dimensions: {
+            "minecraft:overworld": {
+                type: "minecraft:overworld",
+                generator: {
+                    settings: {
+                        layers: [{block: "minecraft:short_grass", height: 1}],
+                        structures: {"minecraft:stronghold": {count: 1, type: "minecraft:concentric_rings"}},
+                        biome: "minecraft:plains"
+                    },
+                    type: "minecraft:flat"
+                }
+            }
+        }
+    },
+    DataVersion: 2852
+}

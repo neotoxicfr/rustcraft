@@ -33,7 +33,7 @@ pub struct Bolt {
     visual: bool,
     /// Entity id of the player who called it (channeling): `channeled_lightning` progress on every
     /// strike.
-    cause: Option<i32>,
+    pub(crate) cause: Option<i32>,
     /// Cells set on fire, and living entities struck by entity id (players and mobs share them).
     fires: i32,
     hit: Vec<i32>,
@@ -188,10 +188,15 @@ impl Server {
         self.add_bolt(pos, true, None);
     }
 
-    /// Real lightning (channeling: `cause` = thrown by the installed player; `/summon`: no cause).
+    /// Real lightning (`cause` = called by the installed player; `/summon`: no cause).
     /// Returns its entity identifier.
     pub(crate) fn spawn_lightning(&mut self, pos: [f64; 3], cause: bool) -> i32 {
-        self.add_bolt(pos, false, cause.then_some(self.player_id))
+        self.spawn_lightning_by(pos, cause.then_some(self.player_id))
+    }
+
+    /// Real lightning called by the player of entity `cause` (Channeling).
+    pub(crate) fn spawn_lightning_by(&mut self, pos: [f64; 3], cause: Option<i32>) -> i32 {
+        self.add_bolt(pos, false, cause)
     }
 
     /// Lightning entity sent to the client, ticked by `bolts_tick`, removed at end of life.
@@ -545,6 +550,7 @@ impl Server {
         }
         self.decorations_struck_by_lightning(&area);
         self.carts_struck_by_lightning(&area);
+        self.lightning_hits_other_entities(&area);
         for id in &hit {
             if !b.hit.contains(id) {
                 b.hit.push(*id);
@@ -555,6 +561,37 @@ impl Server {
                 let victims = sv.living_named_by_ids(&hit);
                 sv.s8_channeled(&victims);
             });
+        }
+    }
+
+    /// A strike on what remains in its box: a crystal explodes, a shulker bullet breaks, the other
+    /// projectiles burn a little longer and, like a falling block, send their velocity again.
+    fn lightning_hits_other_entities(&mut self, area: &rc_physics::Aabb) {
+        let crystals = self.mobs.end.crystals.iter().filter(|c| !c.removed && c.bbox().intersects(area));
+        let crystals: Vec<i32> = crystals.map(|c| c.id).collect();
+        for id in crystals {
+            self.crystal_hurt(id, "minecraft:lightning_bolt", None, false);
+        }
+        let struck = |p: &crate::projectiles::Proj| !p.removed && p.bbox().intersects(area);
+        // By id: a bullet that breaks may be heard, and what hears it may change the list.
+        let ids: Vec<i32> = self.proj.list.iter().filter(|p| struck(p)).map(|p| p.id).collect();
+        for id in ids {
+            if let Some(i) = self.proj.list.iter().position(|p| p.id == id && !p.removed) {
+                self.with_projectile_out_of_slot(i, |sv, p| {
+                    lightning_fire(&mut p.fire);
+                    sv.proj_hurt(p);
+                });
+            }
+        }
+        for h in self.proj.hooks.iter_mut().flatten().filter(|h| struck(&h.p)) {
+            lightning_fire(&mut h.p.fire);
+            h.p.sync_velocity = true;
+        }
+        for e in &mut self.bs.entities.list {
+            let falling = matches!(e.kind, crate::blocks::entities::EntKind::Falling(_));
+            if falling && !e.removed && Server::entity_box(e).intersects(area) {
+                e.track.sync_velocity = true;
+            }
         }
     }
 
@@ -1016,6 +1053,7 @@ mod w9_tests {
             uuid: rc_client::offline_uuid("AgentW9"),
             info: rc_proto_v777::play::ClientInformation { view_distance: 6, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         crate::tests::solo_slot();
         let (session, handle) = crate::start(opts, data.clone()).expect("solo");

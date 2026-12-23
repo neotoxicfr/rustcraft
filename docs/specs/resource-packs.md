@@ -28,6 +28,8 @@ Merge exceptions (the game merges instead of taking the first one): language fil
 
 - `resourcepacks` folder inside the game folder, created if needed. A pack = a **folder** containing
   `pack.mcmeta`, or a **`.zip` file**. Other files ignored.
+- In an archive (data packs too), the checksum and the uncompressed size declared for a file are ignored: the
+  content is what decompression gives, up to its end mark. Damaged data = absent file.
 - `pack.mcmeta`, `pack` object:
   - `description`: text (string or JSON component);
   - supported versions, in order of preference: `min_format` + `max_format` (integer
@@ -79,7 +81,11 @@ Drawing: `option-menus.md` § 3.13. Title `resourcePack.title`.
   pack that stays selected keeps those already on screen (search included), except its icon,
   re-read for every pack. No entry is highlighted any more after a re-read.
 - Dropping files onto the window (`pack.dropInfo`): confirmation `pack.dropConfirm`, copy into
-  the folder, packs re-read at once.
+  the folder, packs re-read at once. A copy that fails (a file already there) → notification
+  `pack.copyFailure` with the folder; the other files are copied all the same.
+- Opening: "Selected" shows the packs as last read (launch, reload of the resources, last visit),
+  "Available" as read again now.
+- Same screen for the data packs of a new world (`world-screens.md` § 2).
 - "Done" / Escape: choice confirmed, `options.txt` rewritten; if the list of ids
   changed, resources are reloaded (§ 6).
 
@@ -178,6 +184,37 @@ In configuration, the vanilla server waits for a terminal response before contin
   sections are re-meshed.
 - Reload failure: player choices cleared (`resourcePacks` and `incompatibleResourcePacks`
   too), new attempt with only the required packs, then notification `resourcePack.load_fail`.
+
+### 6.1 Shaders and screen effects
+
+Read in every namespace, the top pack winning file by file (filters and overlays as usual). The paths come from the
+file lists of the packs: a file whose name is no identifier (upper case…) is ignored.
+
+- **Programs**: `shaders/<path>.vsh` (vertex) and `shaders/<path>.fsh` (fragment), identifier `<ns>:<path>`.
+- **Includes**: `.glsl` files whose path starts with `shaders/include`. Identifier: the rest of the path, extension kept,
+  after removing **one more character, whichever it is**: `shaders/include/fog.glsl` and `shaders/include-fog.glsl`
+  are both `fog.glsl`. Two files with the same identifier, or `shaders/include.glsl` (too short), make the
+  whole reload fail.
+- `#include <ns:name.glsl>` or `#include "ns:name.glsl"`, `minecraft` when the namespace is absent or empty.
+  Resolved while compiling: a missing file or a name that is no identifier is an error of that program only, and
+  not even that under a false `#if`.
+- **Screen effects**: `post_effect/<path>.json`, strict JSON (byte order mark accepted). One wrong field and the
+  effect does not exist: log line, nothing else; the one of the pack below does not come back.
+  - `targets`: identifier → `width`, `height` (positive, otherwise the size of the screen), `persistent` (false),
+    `clear_color` (0; ARGB integer, or four numbers red, green, blue, alpha). The same identifier twice (with and
+    without `minecraft:`): refused.
+  - `passes`: `vertex_shader`, `fragment_shader` and `output` required; `inputs` and `uniforms` optional.
+  - Input: `sampler_name`, `bilinear` (false), and either `target` with `use_depth_buffer` (false), or `location` with
+    `width` and `height` (positive). Complete both ways, or neither: refused. The same `sampler_name` twice in a pass:
+    refused.
+  - `uniforms`: block name → list of `{type, value}`, types `int`, `ivec3`, `float`, `vec2`, `vec3`, `vec4`,
+    `matrix4x4` (16 numbers, row after row), with the exact number of elements.
+  - Numbers: an integer is cut towards zero, then to its 32 low bits. `null` counts as absent, except as an
+    element of a list or of a table.
+
+`rc-pack-shaders` compares the stack with the game's files: a program is *replaced* when its text, or a text it includes at
+any depth, is not the game's; an effect, when its file or one of its programs is. A pack that carries the
+game's files unchanged replaces nothing. Not wired to the reload yet.
 
 ## 7. Known differences in Rustcraft
 

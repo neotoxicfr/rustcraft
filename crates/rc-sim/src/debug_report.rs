@@ -23,6 +23,9 @@ pub struct Report {
     /// game's order (monster, creature, ambient, axolotls, underground water creature, water
     /// creature, water ambient; the game's "misc" is never counted).
     pub spawn: Option<(i32, [i32; 7])>,
+    /// Counts of the "Chunks[S]" line (`Server::chunk_source_counts`), only when asked for: they walk
+    /// the entities.
+    pub sources: Option<[usize; 8]>,
 }
 
 #[derive(Default)]
@@ -30,6 +33,8 @@ struct State {
     /// Last request: dimension and feet block, `asked` until the server picks it up.
     dim: String,
     feet: [i32; 3],
+    /// The counts of the "Chunks[S]" line are asked for too.
+    sources: bool,
     asked: bool,
     /// Dimension of `report`.
     done: String,
@@ -43,25 +48,24 @@ pub struct DebugReport(Mutex<State>);
 impl DebugReport {
     /// Client: posts the dimension and feet block shown and returns the last report of that
     /// dimension (`None` until the server has answered).
-    pub fn request(&self, dim: &str, feet: [i32; 3]) -> Option<Report> {
+    pub fn request(&self, dim: &str, feet: [i32; 3], sources: bool) -> Option<Report> {
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if s.dim != dim {
             s.dim.clear();
             s.dim.push_str(dim);
         }
-        s.feet = feet;
-        s.asked = true;
+        (s.feet, s.sources, s.asked) = (feet, sources, true);
         s.report.filter(|_| s.done == dim)
     }
 
     /// Server: feet block of a pending request for its dimension `dim` (a request for another
-    /// dimension, during a change, gets no report).
-    fn pending(&self, dim: &str) -> Option<[i32; 3]> {
+    /// dimension, during a change, gets no report), and whether it asks for the "Chunks[S]" counts.
+    fn pending(&self, dim: &str) -> Option<([i32; 3], bool)> {
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if !std::mem::take(&mut s.asked) {
             return None;
         }
-        (s.dim == dim).then_some(s.feet)
+        (s.dim == dim).then_some((s.feet, s.sources))
     }
 
     fn store(&self, dim: &str, r: Report) {
@@ -80,8 +84,9 @@ const SERVER_MAPS: [i32; 4] = [1, 3, 4, 5];
 impl Server {
     /// Answer to the F3 screen, once per loop turn while it asks.
     pub(crate) fn debug_report_tick(&mut self) {
-        let Some(feet) = self.debug_report.pending(&self.dim.name) else { return };
-        let r = self.debug_report_values(feet);
+        let Some((feet, sources)) = self.debug_report.pending(&self.dim.name) else { return };
+        let mut r = self.debug_report_values(feet);
+        r.sources = sources.then(|| self.chunk_source_counts());
         self.debug_report.store(&self.dim.name, r);
     }
 
@@ -107,6 +112,7 @@ impl Server {
             sprinting: self.cmd.ticking.sprinting(),
             local_difficulty: (chunk.is_some() && inside).then(|| self.local_difficulty(feet)),
             spawn: census.map(|c| (c.chunks, c.counts)),
+            sources: None,
         }
     }
 }
@@ -121,14 +127,14 @@ mod tests {
     fn answers_only_requests_of_its_dimension() {
         let d = DebugReport::default();
         assert_eq!(d.pending("minecraft:overworld"), None);
-        assert_eq!(d.request("minecraft:overworld", [1, 64, 2]), None);
-        assert_eq!(d.pending("minecraft:overworld"), Some([1, 64, 2]));
+        assert_eq!(d.request("minecraft:overworld", [1, 64, 2], true), None);
+        assert_eq!(d.pending("minecraft:overworld"), Some(([1, 64, 2], true)));
         assert_eq!(d.pending("minecraft:overworld"), None, "picked up once");
         let r = Report { forced: 3, ..Report::default() };
         d.store("minecraft:overworld", r);
-        assert_eq!(d.request("minecraft:overworld", [1, 64, 2]), Some(r));
+        assert_eq!(d.request("minecraft:overworld", [1, 64, 2], false), Some(r));
         // Dimension change: the overworld report is not shown, the server skips the request.
-        assert_eq!(d.request("minecraft:the_nether", [0, 70, 0]), None);
+        assert_eq!(d.request("minecraft:the_nether", [0, 70, 0], false), None);
         assert_eq!(d.pending("minecraft:overworld"), None);
     }
 }

@@ -13,8 +13,10 @@ use crate::loot::{Ctx, Loot};
 use crate::player::Stack;
 
 /// Fingerprint of every table of the base pack, recorded on the code before the series
-/// (G6-F17) and unchanged since.
-const EVERY_TABLE_FINGERPRINT: u64 = 0xaf88_0b1b_aa83_fb25;
+/// (G6-F17). Changed once since, by one table (chests/shipwreck_supply): the effect of its
+/// suspicious stew is kept in the game's form, a duration of 160 (the default) left out; with the
+/// values kept as drawn the former fingerprint (0xaf88…fb25) comes back.
+const EVERY_TABLE_FINGERPRINT: u64 = 0x81fd_a571_cc37_e37f;
 
 /// The fingerprint of the bench, checked at every run of the tests (the bench's timing stays
 /// ignored). The frozen value is only checked on Windows, where it was recorded (the maths of
@@ -103,7 +105,8 @@ fn fingerprint_and_bench(timed: bool) -> u64 {
         Nbt::Compound(vec![("minecraft:fortune".into(), Nbt::Int(3))]),
     )]);
     let pick = Stack { id: "minecraft:diamond_pickaxe".into(), count: 1, components: Some(fortune) };
-    let ctx = Ctx { tool: Some(Some(&pick)), luck: 1.0, killed_by_player: true, looting: 2, ..Default::default() };
+    let world = super::block_context_tests::LootingTwo;
+    let ctx = Ctx { tool: Some(Some(&pick)), luck: 1.0, killed_by_player: true, world: Some(&world), ..Default::default() };
     let ids: Vec<String> = s.life.pack.all("loot_table").into_iter().map(|(k, _)| k).collect();
     assert!(ids.len() > 1000, "base pack tables missing: {}", ids.len());
     let mut lines = String::new();

@@ -1,0 +1,45 @@
+//! Shaders and screen effects of the game that resource packs replace (`docs/specs/resource-packs.md`,
+//! § 6.1). No graphics card here: everything can be tested without a screen. Nothing of this crate runs
+//! for a stack whose packs have no shader ([`scan`] answers `None` from their file lists alone).
+
+mod chain;
+mod include;
+mod scan;
+#[cfg(test)]
+mod tests_ecarts_sh02;
+
+use std::collections::BTreeMap;
+
+pub use chain::{Chain, Input, InputSource, Pass, Target, Uniform};
+pub use scan::{PackShaders, Replaced, scan};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Stage {
+    Vertex,
+    Fragment,
+}
+
+/// One shader program: identifier (`minecraft:core/terrain`) and stage.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Program {
+    pub id: String,
+    pub stage: Stage,
+}
+
+/// Every shader and effect of a stack, the way the game loads them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sources {
+    pub programs: BTreeMap<Program, String>,
+    /// By identifier, extension included (`minecraft:fog.glsl`).
+    pub includes: BTreeMap<String, String>,
+    /// Effects that can be read: the game does not know the others.
+    pub chains: BTreeMap<String, Chain>,
+}
+
+impl Sources {
+    /// Text an `#include` line asks for by `name`; `None` (no such file, or not an identifier) is an error of
+    /// the program that asks, not of the pack.
+    pub fn include(&self, name: &str) -> Option<&str> {
+        self.includes.get(&rc_assets::source::parse_id(name)?).map(String::as_str)
+    }
+}

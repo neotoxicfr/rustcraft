@@ -157,9 +157,12 @@ pub struct Cmds {
     pub jar_tags: exec::TagSets,
     /// Data packs known to the server and those chosen.
     pub packs: crate::packs::Known,
+    pub pack_rules: crate::packs::OpenRules,
     /// Player level (singleplayer: 4 if cheats, otherwise 0).
     pub op: u8,
     pub scores: scores::Board,
+    /// `nbt` contents resolved since the start of the text being resolved.
+    pub(crate) nbt_texts: u32,
     /// Command storage (`command_storage_*.dat`): identifier → compound.
     pub storage: BTreeMap<String, Nbt>,
     /// Namespaces of the storage to save (the game keeps one file and one dirty mark per namespace).
@@ -180,6 +183,8 @@ pub struct Cmds {
     pub server_regs: BTreeMap<String, Vec<String>>,
     /// Most recent suggestions request (processed at the next tick).
     pub pending_suggest: Option<(i32, String)>,
+    /// The request being answered failed in the game's code: no answer leaves.
+    pub suggestions_failed: bool,
     /// Scheduled functions (`schedule`).
     pub scheduled: schedule::ScheduledFunctions,
     /// Optimised command paths, read from their switches when the world opens.
@@ -241,8 +246,10 @@ pub struct Marker {
 pub struct Border {
     pub center: [f64; 2],
     pub size: f64,
-    pub damage: f32,
-    pub buffer: f32,
+    /// Damage per block outside and safe zone, doubles like the game's: a real typed in a command
+    /// has single precision, so 0.2 typed is not the 0.2 of a new world.
+    pub damage: f64,
+    pub buffer: f64,
     pub warn_time: i32,
     pub warn_blocks: i32,
     /// Transition in progress: start size, end size, duration, ticks remaining.
@@ -291,8 +298,8 @@ impl Border {
             lerp: (lerp_time > 0).then(|| (size, f("lerp_target", size), lerp_time, lerp_time)),
             center: [f("center_x", 0.0), f("center_z", 0.0)],
             size,
-            damage: f("damage_per_block", 0.2) as f32,
-            buffer: f("safe_zone", 5.0) as f32,
+            damage: f("damage_per_block", 0.2),
+            buffer: f("safe_zone", 5.0),
             warn_time: f("warning_time", 300.0) as i32,
             warn_blocks: f("warning_blocks", 5.0) as i32,
         }
@@ -350,8 +357,8 @@ impl Border {
             ("size".into(), Nbt::Double(self.size)),
             ("lerp_target".into(), Nbt::Double(self.lerp.map_or(self.size, |l| l.1))),
             ("lerp_time".into(), Nbt::Long(self.lerp.map_or(0, |l| l.3))),
-            ("damage_per_block".into(), Nbt::Double(f64::from(self.damage))),
-            ("safe_zone".into(), Nbt::Double(f64::from(self.buffer))),
+            ("damage_per_block".into(), Nbt::Double(self.damage)),
+            ("safe_zone".into(), Nbt::Double(self.buffer)),
             ("warning_time".into(), Nbt::Int(self.warn_time)),
             ("warning_blocks".into(), Nbt::Int(self.warn_blocks)),
         ])
@@ -433,7 +440,7 @@ pub(crate) fn registry_tags(data: &rc_data::VersionData, regs: &crate::registrie
 /// with that registry's name. These four are world generation data, frozen when the world opens.
 const IDS_FROZEN_AT_OPENING: [(&str, &str); 4] = [
     ("worldgen/structure", "minecraft:worldgen/structure"),
-    ("worldgen/configured_feature", "minecraft:worldgen/configured_feature"),
+    ("worldgen/feature", "minecraft:worldgen/feature"),
     ("worldgen/template_pool", "minecraft:worldgen/template_pool"),
     ("worldgen/structure_set", "minecraft:worldgen/structure_set"),
 ];
@@ -524,6 +531,8 @@ impl Cmds {
             d.set_tags_from(tags_reg, map);
         }
         d.particle_check = Some(cmds_basic::check_particle);
+        d.feature_check = Some(cmds_s9d::feature_check(data));
+        d.error_text = Some(cmds_ents::error_text);
         d.dimensions = crate::server::DIMENSIONS.iter().map(|s| (*s).to_owned()).collect();
         d.summonable = data
             .registry("minecraft:entity_type")
@@ -546,8 +555,10 @@ impl Cmds {
             data: d,
             jar_tags,
             packs: crate::packs::Known::default(),
+            pack_rules: Default::default(),
             op,
             scores: scores::Board::read(world),
+            nbt_texts: 0,
             storage: cmds_data::read_storage(world),
             storage_dirty: BTreeSet::new(),
             forced: cmds_world::read_forced(dim_dir),
@@ -558,6 +569,7 @@ impl Cmds {
             post_reload: true,
             server_regs,
             pending_suggest: None,
+            suggestions_failed: false,
             scheduled: schedule::ScheduledFunctions::new(paths.schedule_queue),
             paths,
             parse_cache: parse_cache::ParseCache::default(),
@@ -684,7 +696,7 @@ fn parse_text(lvl: &Level, data: &rc_commands::Data, text: &str, op: u8, no_allo
 
 /// Parse error text as the game writes it in its logs and macro messages: message, then "at
 /// position N: …<--[HERE]".
-fn log_text(e: &rc_commands::CmdError, input: &[char]) -> String {
+pub(crate) fn log_text(e: &rc_commands::CmdError, input: &[char]) -> String {
     let msg = cmds_ents::plain(&tr(e.key, e.args.iter().map(|a| text::A::S(a.clone())).collect()));
     let Some(c) = e.cursor else { return msg };
     let c = c.min(input.len());
@@ -1043,8 +1055,8 @@ impl Server {
         if src.silent {
             return;
         }
-        if src.entity == Some(ents::E::Player) {
-            self.system(msg);
+        if let Some(player @ (ents::E::Player | ents::E::OtherPlayer(_))) = src.entity {
+            let _ = self.on_player(player, |sv| sv.system(msg));
             return;
         }
         if cmds_ents::trace_message(&msg) {

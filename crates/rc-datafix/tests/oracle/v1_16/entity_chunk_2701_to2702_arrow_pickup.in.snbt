@@ -1,0 +1,18 @@
+{
+    DataVersion: 2701,
+    Entities: [
+        {id: "minecraft:arrow", player: 0b},
+        {id: "arrow", player: 1b},
+        {id: "minecraft:trident"},
+        {id: "minecraft:spectral_arrow", pickup: 2b, player: 1b},
+        {id: "minecraft:spectral_arrow", player: 0b},
+        {id: "minecraft:arrow", pickup: "x", player: 0b},
+        {id: "minecraft:arrow", player: "false"},
+        {id: "minecraft:arrow", player: 2},
+        {id: "minecraft:arrow", player: 256},
+        {id: "minecraft:arrow", player: 0.5d},
+        {id: "minecraft:arrow", player: 0.0f},
+        {id: "minecraft:snowball", player: 0b},
+        {id: "minecraft:cow", Passengers: [{id: "minecraft:arrow", player: 0b}]}
+    ]
+}

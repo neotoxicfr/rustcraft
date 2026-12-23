@@ -1,0 +1,13 @@
+{
+    Level: {
+        LightPopulated: 1b,
+        Status: "carved",
+        zPos: 0,
+        hasLegacyStructureData: 1b,
+        Biomes: "x",
+        xPos: 0,
+        TerrainPopulated: 0b,
+        ToBeTicked: [[801s], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]
+    },
+    DataVersion: 1343
+}

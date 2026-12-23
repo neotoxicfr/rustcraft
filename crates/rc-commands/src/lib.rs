@@ -5,6 +5,9 @@
 
 pub mod args;
 mod char_names;
+pub mod component_net;
+mod component_schema;
+pub mod component_value;
 pub mod components;
 pub mod data;
 pub mod javafmt;
@@ -13,6 +16,7 @@ pub mod reader;
 pub mod selector;
 pub mod snbt;
 pub mod suggest;
+pub mod text_schema;
 pub mod tree;
 pub mod usage;
 

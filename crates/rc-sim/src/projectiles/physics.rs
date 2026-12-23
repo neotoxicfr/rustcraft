@@ -48,6 +48,12 @@ pub enum Target {
     Proj(i32),
     /// G5-F06: minecart.
     Cart(i32),
+    /// Armor stand, mannequin, or what hangs or lies on a block (painting, frame, leash knot,
+    /// cushion). The stand and the mannequin are living beings of the game, not an `Ent` here: the
+    /// shooter's memory of its last victim, stuck arrows and an arrow's effects pass them by.
+    Deco(i32),
+    /// Primed TNT or falling block: never hurt, everything bounces off it or breaks on it.
+    Sim(i32),
     /// Local network: another player than the installed one, by entity id (the hit is
     /// resolved on their side, `other_players.rs`).
     OtherPlayer(i32),
@@ -59,13 +65,20 @@ impl Target {
         match self {
             Target::Living(e) => Some(e),
             Target::Part(id, _) => Some(Ent::Mob(id)),
-            Target::Item(_) | Target::Crystal(_) | Target::Proj(_) | Target::Cart(_) | Target::OtherPlayer(_) => None,
+            Target::Item(_)
+            | Target::Crystal(_)
+            | Target::Proj(_)
+            | Target::Cart(_)
+            | Target::Deco(_)
+            | Target::Sim(_)
+            | Target::OtherPlayer(_) => None,
         }
     }
 
-    /// Non-living target that takes damage: crystal, projectile, minecart.
+    /// Target handled apart from mobs and players: crystal, projectile, minecart, decoration, TNT,
+    /// falling block.
     pub fn other(self) -> bool {
-        matches!(self, Target::Crystal(_) | Target::Proj(_) | Target::Cart(_))
+        matches!(self, Target::Crystal(_) | Target::Proj(_) | Target::Cart(_) | Target::Deco(_) | Target::Sim(_))
     }
 }
 
@@ -158,7 +171,7 @@ fn contains(b: &Aabb, p: [f64; 3]) -> bool {
     (0..3).all(|k| p[k] >= b.min[k] && p[k] < b.max[k])
 }
 
-fn inflate(b: &Aabb, m: f64) -> Aabb {
+pub(crate) fn inflate(b: &Aabb, m: f64) -> Aabb {
     Aabb { min: b.min.map(|v| v - m), max: b.max.map(|v| v + m) }
 }
 
@@ -344,24 +357,22 @@ impl Server {
                 visit(Target::Living(e), b, o.pos());
             }
         }
-        if self.game_mode != 3 && self.ent_alive(Ent::Player) && !with_owner(self.player_id, self.player_vehicle_id()) {
+        if self.game_mode != 3 && self.ent_alive(Ent::Player) && !with_owner(self.player_id, self.player_seat_or_vehicle()) {
             let b = self.player_aabb();
             if b.intersects(area) && !p.pierced.contains(&self.player_id) {
                 visit(Target::Living(Ent::Player), b, self.pos);
             }
         }
         self.for_each_other_player_target(p, area, owner_root, &mut visit);
-        // "Catchable" non-living entities (except fishing hook): End crystals, shulker bullets
+        // "Catchable" non-living entities: End crystals, shulker bullets
         // (without physics: never for a "hurting" projectile nor another bullet),
         // deflectable projectiles. The current projectile (its pre-tick copy) is excluded. A
         // wind charge targets neither a crystal nor another wind charge.
         let wind = p.kind.wind();
-        if !items {
-            for c in self.mobs.end.crystals.iter().filter(|c| !c.removed && !wind) {
-                let b = c.bbox();
-                if b.intersects(area) && !p.pierced.contains(&c.id) {
-                    visit(Target::Crystal(c.id), b, c.pos);
-                }
+        for c in self.mobs.end.crystals.iter().filter(|c| !c.removed && !wind) {
+            let b = c.bbox();
+            if b.intersects(area) && !p.pierced.contains(&c.id) {
+                visit(Target::Crystal(c.id), b, c.pos);
             }
         }
         // G5-F06: minecarts (always touchable as long as they exist), the bobber's included.
@@ -371,16 +382,27 @@ impl Server {
                 visit(Target::Cart(c.id), b, c.pos);
             }
         }
-        if !items {
-            for q in self.proj.list.iter().filter(|q| !q.removed && q.id != p.id && !(wind && q.kind.wind())) {
-                let ok = match q.kind {
-                    PKind::ShulkerBullet => !p.kind.hurting() && p.kind != PKind::ShulkerBullet,
-                    k => redirectable(k),
-                };
-                let b = q.bbox();
-                if ok && b.intersects(area) && !p.pierced.contains(&q.id) {
-                    visit(Target::Proj(q.id), b, q.pos);
-                }
+        for q in self.proj.list.iter().filter(|q| !q.removed && q.id != p.id && !(wind && q.kind.wind())) {
+            let ok = match q.kind {
+                PKind::ShulkerBullet => !p.kind.hurting() && p.kind != PKind::ShulkerBullet,
+                k => redirectable(k),
+            };
+            let b = q.bbox();
+            if ok && b.intersects(area) && !p.pierced.contains(&q.id) {
+                visit(Target::Proj(q.id), b, q.pos);
+            }
+        }
+        // A weightless stand has no physics: fireballs and shulker bullets pass it.
+        let solid_only = p.kind.hurting() || p.kind == PKind::ShulkerBullet;
+        self.for_each_hittable_deco(area, solid_only, |id, b, pos| {
+            if !p.pierced.contains(&id) && owner_root != Some(id) {
+                visit(Target::Deco(id), b, pos);
+            }
+        });
+        for e in self.bs.entities.list.iter().filter(|e| !e.removed && !p.pierced.contains(&e.id)) {
+            let b = Self::entity_box(e);
+            if b.intersects(area) {
+                visit(Target::Sim(e.id), b, e.pos);
             }
         }
         if items {
@@ -486,25 +508,35 @@ impl Server {
         self.mobs.mounts.riding.vehicle.or(self.pcart.vehicle)
     }
 
+    /// What the installed player rides, the cushion it sits on included.
+    fn player_seat_or_vehicle(&self) -> Option<i32> {
+        self.player_vehicle_id().or(self.deco.seat)
+    }
+
     /// Root vehicle of the owner of `p` (the owner itself on foot); `None` for an owner that is
     /// gone or in another world.
     fn owner_root(&self, p: &Proj) -> Option<i32> {
         match self.proj_owner(p) {
-            Some(Ent::Player) => Some(self.root_of(self.player_id, self.player_vehicle_id())),
+            Some(Ent::Player) => Some(self.root_of(self.player_id, self.player_seat_or_vehicle())),
             Some(Ent::Mob(id)) => Some(self.root_of(id, self.mob_ref(id).and_then(|m| m.mount.vehicle))),
             None => {
                 let owner = p.owner?;
                 let (_, c) = self.kept_players().find(|(_, c)| c.uuid == owner && self.stands_here(&c.client_world))?;
-                Some(self.root_of(c.player_id, c.vehicle_id()))
+                Some(self.root_of(c.player_id, c.vehicle_id().or(c.seat)))
             }
         }
     }
 
     /// The box of the vehicle `root` or of one of its riders, direct or not, touches `area`
-    /// (`root`: a mob, a minecart, a boat, or a player on foot).
+    /// (`root`: a mob, a minecart, a boat, a cushion, or a player on foot).
     fn family_touches(&self, root: i32, area: &Aabb) -> bool {
         if let Some(c) = self.cart_ref(root) {
             return c.bbox().intersects(area) || c.passengers.iter().any(|&r| self.rider_touches(r, area));
+        }
+        if let Some(cushion) = self.deco_nbt(root).and_then(|e| self.deco_box(e)) {
+            let guest = self.kept_players().find(|(_, c)| c.seat == Some(root)).map(|(_, c)| c.player_id);
+            let rider = if self.deco.seat == Some(root) { Some(self.player_id) } else { guest };
+            return cushion.intersects(area) || rider.is_some_and(|r| self.rider_touches(Passenger::Player(r), area));
         }
         let on_foot = root == self.player_id || self.lan_player(root).is_some();
         self.rider_touches(if on_foot { Passenger::Player(root) } else { Passenger::Mob(root) }, area)
@@ -543,14 +575,11 @@ impl Server {
         p.vel = v;
         p.in_water = water > 0.0;
         if p.fire > 0 {
+            // Burning hurts once a second, out of lava (which hurts in the crossed-block pass).
+            if p.fire % 20 == 0 && lava <= 0.0 {
+                self.proj_hurt(p);
+            }
             p.fire -= 1;
-        }
-        if lava > 0.0 {
-            // Lava (lava damage → setting on fire in seconds).
-            p.fire = p.fire.max(300);
-        }
-        if p.in_water {
-            p.fire = 0;
         }
         if p.pos[1] < f64::from(self.dim.height.min_y - 64) {
             p.removed = true;
@@ -578,10 +607,10 @@ impl Server {
         if p.removed || !self.dims.ents.contains_key(&p.id) {
             return;
         }
-        let Some(pr) = self.entity_portal_process(p.id, crate::portal::ENTITY_COOLDOWN) else { return };
+        let Some(pr) = self.entity_portal_process(p.id, crate::portal::PROJECTILE_COOLDOWN) else { return };
         let (w, h) = p.kind.size();
         let pearl = p.kind == PKind::EnderPearl;
-        let Some(t) = self.entity_destination(pr, p.pos, w, h, pearl) else { return };
+        let Some(t) = self.entity_destination(pr, p.pos, w, h, pearl, false) else { return };
         if pearl
             && p.owner == Some(self.uuid)
             && self.dim.name == crate::dims::END
@@ -593,7 +622,7 @@ impl Server {
         let (vel, yaw, pitch) = crate::portal::transition_motion(&t, p.vel, p.yaw, p.pitch);
         if t.dim == self.dim.name {
             (p.pos, p.old_pos, p.vel, p.yaw, p.pitch) = (t.pos, t.pos, vel, yaw, pitch);
-            if p.track.seen {
+            if p.track.observers.any() {
                 let tp = rc_proto_v777::entity::TeleportEntity {
                     id: p.id,
                     pos: p.pos,
@@ -603,7 +632,9 @@ impl Server {
                     relative: 0,
                     on_ground: p.on_ground,
                 };
-                let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Teleport(tp)));
+                self.to_audience(crate::lan::Audience::of(p.track.observers), || {
+                    let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Teleport(tp)));
+                });
             }
             return;
         }
@@ -632,6 +663,18 @@ impl Server {
         }
     }
 
+    /// Damage a block, a fire or an explosion does to a projectile; true if it is hurt. Only the
+    /// shulker bullet is (any damage breaks it). A fireball ignores it; the others only send their
+    /// velocity again.
+    pub(crate) fn proj_hurt(&mut self, p: &mut Proj) -> bool {
+        if p.kind == PKind::ShulkerBullet {
+            self.bullet_break(p);
+            return true;
+        }
+        p.sync_velocity |= !p.kind.hurting() && p.kind != PKind::EyeOfEnder;
+        false
+    }
+
     /// Blocks crossed since the start of the tick: fire and lava ignite, water extinguishes, portals
     /// marked.
     pub(crate) fn proj_blocks_effects(&mut self, p: &mut Proj) {
@@ -641,10 +684,34 @@ impl Server {
 
     /// Application of block effects (one step of the arrow).
     pub(crate) fn proj_blocks_effects_from(&mut self, p: &mut Proj, from: [f64; 3]) {
-        use crate::contact::{BUTTON, FIRE, LAVA, PLATE, TRIPWIRE};
+        // In a straight line from the start of the step to the position taken, per axis for the
+        // firework (movement with collisions).
+        let straight = p.kind != PKind::Firework;
+        self.proj_crossed_blocks(p, from, straight);
+        if p.removed || (p.no_physics && p.kind != PKind::ShulkerBullet) {
+            return;
+        }
+        let (w, h) = p.kind.size();
+        // Lowered box of the wind charge: same offset at the start.
+        let y = p.bbox().min[1];
+        let from = [from[0], from[1] + y - p.pos[1], from[2]];
+        let touched = self.portals_touched_swept(from, [p.pos[0], y, p.pos[2]], w, h, straight);
+        self.entity_portal_mark(p.id, &touched, crate::portal::PROJECTILE_COOLDOWN);
+    }
+
+    /// The block stepped on, then those crossed from `from` to its position, portals left aside (the
+    /// bobber passes none).
+    pub(crate) fn proj_crossed_blocks(&mut self, p: &mut Proj, from: [f64; 3], straight: bool) {
+        use crate::contact::{BUTTON, CROSSED, PLATE, TRIPWIRE, WEB};
         // Removed, or without physics (except the shulker bullet): no block effects.
         if p.removed || (p.no_physics && p.kind != PKind::ShulkerBullet) {
             return;
+        }
+        let started = from;
+        if p.on_ground {
+            let under = [p.pos[0], p.pos[1] - f64::from(0.2f32), p.pos[2]].map(|v| v.floor() as i32);
+            let src = Src::Projectile(self.proj_owner(p));
+            self.object_step_on((under, self.st(under)), p.pos, || src);
         }
         let (w, h) = p.kind.size();
         let half = w / 2.0;
@@ -654,31 +721,24 @@ impl Server {
         let from = [from[0], from[1] + dy, from[2]];
         let to = [p.pos[0], b.min[1], p.pos[2]];
         // G5-F02e: blocks crossed by this step, before the possible impact (the Ender eye does
-        // not go through here): in a straight line from the start of the step to the position
-        // taken, per axis for the firework (movement with collisions). The projectile, a copy
-        // outside its slot, is counted by the plates at its current position. All these effects
+        // not go through here). The projectile, a copy
+        // outside its slot, is counted by the plates at its current position. These effects
         // can be replayed harmlessly.
-        let straight = p.kind != PKind::Firework;
         let arrow = p.kind.arrow_like();
         // None of these blocks in the crossed sections (common case): nothing to walk.
-        let mask = [PLATE, TRIPWIRE, FIRE, LAVA].iter().fold(u32::from(arrow) << BUTTON, |m, &k| m | 1 << k);
+        let contacts = [PLATE, TRIPWIRE, WEB].iter().fold(u32::from(arrow) << BUTTON, |m, &k| m | 1 << k);
         let (lo, hi) = crate::contact::envelope(from, to, half, h);
-        if !crate::contact::contact_pal() || self.contact_maybe(lo, hi, mask) {
+        let mask = contacts | 1 << CROSSED;
+        let near = if crate::contact::contact_pal() { self.contact_families(lo, hi, mask) } else { mask };
+        if near & contacts != 0 {
             let cells = self.contact_cells(from, to, half, h, straight);
             self.contact.ticking_proj = Some((p.id, b));
             for &(q, a, e) in &cells {
                 let st = self.get(q);
                 match self.contact_kind(st) {
-                    // The shooter is looked up only when a plate is touched (lava and fire cells
-                    // are far more common on an arrow's path).
                     PLATE => self.plate_entity_inside(q, Src::Projectile(self.proj_owner(p))),
                     TRIPWIRE => self.tripwire_entity_inside(q, false, a, e, half, h, straight),
-                    FIRE => {
-                        if p.fire <= 0 {
-                            p.fire = 160;
-                        }
-                    }
-                    LAVA if self.lava_touched(q, a, e, half, h, straight) => p.fire = p.fire.max(300),
+                    WEB => p.stuck = [0.25, f64::from(0.05f32), 0.25],
                     // Arrows: wooden buttons pressed (shape re-cut tested by the button).
                     BUTTON if arrow => self.button_arrow_inside(q, p),
                     _ => {}
@@ -687,8 +747,12 @@ impl Server {
             self.contact.ticking_proj = None;
             self.contact.cells = cells;
         }
-        let touched = self.portals_touched_swept(from, to, w, h, straight);
-        self.entity_portal_mark(p.id, &touched, crate::portal::ENTITY_COOLDOWN);
+        // The shared pass: blocks that act on it, and whatever may put a burning one out.
+        if near & 1 << CROSSED != 0 || p.fire != 0 {
+            let wanted = (!straight).then(|| std::array::from_fn(|i| p.pos[i] - started[i]));
+            let step = crate::inside_blocks::ProjStep { from: started, wanted };
+            self.inside_blocks(&mut crate::inside_blocks::Who::Proj(p, step));
+        }
     }
 
     // ---------- Arrows and trident ----------
@@ -718,7 +782,7 @@ impl Server {
         if p.shake > 0 {
             p.shake -= 1;
         }
-        if p.in_water || self.raining_at(bp) {
+        if p.fire > 0 && (p.in_water || self.in_rain(p.pos, p.bbox().max[1])) {
             p.fire = 0;
         }
         if p.in_ground && physics {
@@ -868,6 +932,8 @@ impl Server {
             Target::Crystal(id) => self.mobs.end.crystals.iter().find(|c| c.id == id).map_or([0.0; 3], |c| c.pos),
             Target::Proj(id) => self.proj.list.iter().find(|q| q.id == id).map_or([0.0; 3], |q| q.pos),
             Target::Cart(id) => self.cart_ref(id).map_or([0.0; 3], |c| c.pos), // G5-F06
+            Target::Deco(id) => self.deco_place(id).map_or([0.0; 3], |(pos, _)| pos),
+            Target::Sim(id) => self.bs.entities.list.iter().find(|e| e.id == id).map_or([0.0; 3], |e| e.pos),
             Target::OtherPlayer(id) => self.other_player_pos(id).unwrap_or([0.0; 3]),
         }
     }
@@ -876,6 +942,9 @@ impl Server {
 
     /// The tick of a thrown projectile.
     pub(crate) fn throwable_tick(&mut self, p: &mut Proj) {
+        if p.first_tick {
+            self.thrown_in_column(p);
+        }
         if !p.no_gravity {
             p.vel[1] -= p.kind.gravity();
         }
@@ -913,6 +982,40 @@ impl Server {
         self.throwable_tick(p);
     }
 
+    // ---------- Llama spit ----------
+
+    /// The tick of a llama spit: common tick first, then the hit on its way, which does not stop it
+    /// on an entity. It goes on at the velocity it had before the hit (a breeze that sends it back
+    /// only spins it), dies in water or once its box no longer holds any air, and takes nothing from
+    /// the blocks it crosses.
+    pub(crate) fn llama_spit_tick(&mut self, p: &mut Proj) {
+        self.proj_super_tick(p, true);
+        let v = p.vel;
+        let hit = self.hit_on_move(p, false);
+        if !p.removed && !matches!(hit, Hit::Miss(_)) {
+            self.proj_hit(p, hit);
+        }
+        let xr = (atan2(p.vel[1], (p.vel[0] * p.vel[0] + p.vel[2] * p.vel[2]).sqrt()) * DEG) as f32;
+        let yr = (atan2(p.vel[0], p.vel[2]) * DEG) as f32;
+        p.pitch = lerp_rotation(p.pitch, xr);
+        p.yaw = lerp_rotation(p.yaw, yr);
+        if p.in_water || !self.touches_air(&p.bbox()) {
+            p.removed = true;
+            return;
+        }
+        p.vel = v.map(|c| c * f64::from(0.99f32));
+        if !p.no_gravity {
+            p.vel[1] -= p.kind.gravity();
+        }
+        p.pos = std::array::from_fn(|i| p.pos[i] + v[i]);
+    }
+
+    /// An air block in the cells of `b`.
+    fn touches_air(&self, b: &Aabb) -> bool {
+        let (lo, hi) = (b.min.map(|v| v.floor() as i32), b.max.map(|v| v.floor() as i32));
+        (lo[0]..=hi[0]).any(|x| (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| self.is_air([x, y, z]))))
+    }
+
     // ---------- Rockets ----------
 
     /// The tick of a firework rocket.
@@ -921,8 +1024,14 @@ impl Server {
         let hit;
         if let Some(e) = p.attached {
             if let Some(pos) = self.ent_pos(e) {
-                // The gliding player's client handles the push; the server follows its position.
+                // The gliding player's client handles the push; the server follows its position and
+                // pushes the velocity it keeps the same way: towards 1.5 times the look.
                 p.pos = pos;
+                if e == Ent::Player && self.proj_player.fall_flying {
+                    let look = rc_physics::view_vector(self.pitch, self.yaw);
+                    let v = self.mobs.player_vel;
+                    self.player_add_velocity(std::array::from_fn(|k| look[k] * 0.1 + (look[k] * 1.5 - v[k]) * 0.5));
+                }
                 p.vel = if e == Ent::Player { self.proj_player.known_move } else { [0.0; 3] };
             }
             hit = self.hit_on_move(p, false);
@@ -958,6 +1067,14 @@ impl Server {
 
     /// The movement of an entity with collisions without stepping (block collisions), contact flags.
     pub(crate) fn proj_move_collide(&mut self, p: &mut Proj, d: [f64; 3]) {
+        // Stuck in a cobweb or in powder snow: this one movement slowed, its velocity lost.
+        let stuck = std::mem::take(&mut p.stuck);
+        let d = if stuck == [0.0; 3] {
+            d
+        } else {
+            p.vel = [0.0; 3];
+            std::array::from_fn(|i| d[i] * stuck[i])
+        };
         // The movement meets the solid entities it collides with (a shulker, a still happy ghast).
         let w = self.world_for_room(Self::room_for_object(p.id, p.pos));
         let b = p.bbox();
@@ -993,6 +1110,10 @@ impl Server {
         } else {
             let d = p.piston_deltas.limit(self.time, d);
             if d != [0.0; 3] {
+                // A piston frees it without being slowed.
+                if std::mem::take(&mut p.stuck) != [0.0; 3] {
+                    p.vel = [0.0; 3];
+                }
                 self.proj_move_collide(p, d);
             }
         }
@@ -1070,11 +1191,6 @@ impl Server {
         if !matches!(hit, Hit::Miss(_)) && !p.removed {
             self.proj_hit(p, hit);
         }
-    }
-
-    /// Rain falling on this block (visible sky, rainy weather).
-    pub(crate) fn raining_at(&self, p: [i32; 3]) -> bool {
-        self.is_raining_at(p)
     }
 }
 

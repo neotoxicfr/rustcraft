@@ -101,6 +101,7 @@ impl Server {
                     b.save(&mut f);
                 }
             }
+            PKind::LlamaSpit => {}
             // F16: wither skull (no item, `dangerous` flag).
             PKind::WitherSkull => {
                 f.push(("acceleration_power".into(), Nbt::Double(p.accel)));
@@ -155,7 +156,6 @@ impl Server {
         p.owner = uuid_of(e.get("Owner"));
         p.left_owner = flag(e, "LeftOwner");
         p.has_been_shot = flag(e, "HasBeenShot");
-        p.first_tick = false;
         if kind.arrow_like() {
             p.life = int(e, "life").unwrap_or(0) as i32;
             p.last_state = e.get("inBlockState").and_then(|s| self.states.state_of(&self.data, s));
@@ -183,12 +183,7 @@ impl Server {
             p.spectral_duration = int(e, "Duration").unwrap_or(200) as i32;
             p.dealt_damage = flag(e, "DealtDamage");
             if kind == PKind::Arrow {
-                let c = if crate::items::component(&p.item, "minecraft:potion_contents").is_some() {
-                    super::hits::potion_color(&p.item)
-                } else {
-                    -1
-                };
-                p.set_meta(11, Meta::Int(c));
+                p.set_meta(11, Meta::Int(super::hits::arrow_color(&p.item)));
             }
             if kind == PKind::Trident {
                 let ctx = super::ench::Ctx { this: Some("minecraft:trident"), ..Default::default() };
@@ -360,6 +355,7 @@ impl Server {
         // L9-TICK: its ticket is placed with it, applied before its first tick.
         let c = ((q.pos[0].floor() as i32) >> 4, (q.pos[2].floor() as i32) >> 4);
         self.proj.pearl_ticket(c, true);
+        self.generation_follows_tickets();
     }
 }
 

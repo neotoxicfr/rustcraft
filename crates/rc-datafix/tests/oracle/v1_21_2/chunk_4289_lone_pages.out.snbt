@@ -1,0 +1,75 @@
+{
+    Status: "minecraft:empty",
+    block_entities: [
+        {
+            Items: [
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:written_book_content": {
+                            title: "t",
+                            author: "a",
+                            pages: [
+                                {
+                                    hover_event: {
+                                        components: {
+                                            "minecraft:tooltip_display": {
+                                                hide_tooltip: 0b,
+                                                hidden_components: ["minecraft:enchantments"]
+                                            },
+                                            "minecraft:enchantments": {sharpness: 1b}
+                                        },
+                                        action: "show_item",
+                                        id: "minecraft:iron_chain"
+                                    },
+                                    text: "p"
+                                },
+                                {
+                                    raw: {
+                                        hover_event: {
+                                            components: {
+                                                "minecraft:tooltip_display": {
+                                                    hide_tooltip: 0b,
+                                                    hidden_components: ["minecraft:enchantments"]
+                                                },
+                                                "minecraft:enchantments": {sharpness: 1b}
+                                            },
+                                            action: "show_item",
+                                            id: "minecraft:iron_chain"
+                                        },
+                                        text: "p"
+                                    }
+                                },
+                                [
+                                    {
+                                        hover_event: {
+                                            components: {
+                                                "minecraft:tooltip_display": {
+                                                    hide_tooltip: 0b,
+                                                    hidden_components: ["minecraft:enchantments"]
+                                                },
+                                                "minecraft:enchantments": {sharpness: 1b}
+                                            },
+                                            action: "show_item",
+                                            id: "minecraft:iron_chain"
+                                        },
+                                        text: "p"
+                                    }
+                                ],
+                                "plain",
+                                {
+                                    filtered: "z",
+                                    raw: {clickEvent: {action: "open_file", value: "f"}, text: "r"}
+                                }
+                            ]
+                        }
+                    },
+                    id: "minecraft:written_book"
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 4289
+}

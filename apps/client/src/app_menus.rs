@@ -4,7 +4,7 @@
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::CursorGrabMode;
 
-use crate::{App, audio_slot, camera, commands, death, gui, launch, menus, options, pick, screens, widgets};
+use crate::{App, audio_slot, bed, camera, commands, death, gui, launch, menus, options, pick, screens, widgets};
 
 impl App {
     /// Closing of a screen by the client: `container_close` then local closing (§ 1.2).
@@ -21,7 +21,7 @@ impl App {
         self.bundle_close();
         self.inventory.container = None;
         self.screens.hide();
-        self.grab(true);
+        self.mouse_to_game();
     }
 
     /// Clicks produced by the screen: prediction and sending, in order.
@@ -124,7 +124,7 @@ impl App {
         self.menus.close_all();
         if self.show_death_screen {
             self.death = Some(death::DeathScreen::new(message, self.hud.hardcore, self.hud.score));
-            self.chat.close();
+            self.leave_screen();
             self.keys.clear();
             self.grab(false);
         } else {
@@ -178,6 +178,17 @@ impl App {
 
     /// Input field key (keyboard or test script).
     pub(crate) fn chat_input(&mut self, k: commands::Key) {
+        use commands::Key as K;
+        if matches!(k, K::Tab { .. } | K::Left | K::Right | K::Move { .. } | K::Up | K::Down) {
+            self.chat.note_navigation(true);
+        }
+        let draft = self.chat.input.as_ref().is_some_and(|i| i.is_draft);
+        match self.bed.key(self.cmd.has_list(), draft, &k) {
+            bed::BedKey::Pass => {}
+            bed::BedKey::Swallow => return,
+            bed::BedKey::Leave => return self.wake_up(),
+            bed::BedKey::Press => return self.leave_bed(),
+        }
         let outcome = self.cmd.key(&mut self.chat, k);
         self.commands_send();
         match outcome {
@@ -213,13 +224,41 @@ impl App {
     }
 
     /// Pause menu (`option-menus.md` § 2.1): mouse released, game keys released.
-    pub(crate) fn open_pause(&mut self, keyboard: bool) {
+    pub(crate) fn open_pause(&mut self) {
+        self.open_pause_screen(menus::Id::Pause);
+    }
+
+    /// Escape in the game: pause menu, or the bare pause when the debug modifier is held.
+    pub(crate) fn escape_to_pause(&mut self) {
+        let (solo, published) = (self.solo.is_some(), self.open_to_lan());
+        self.open_pause_screen(menus::pause_screen(self.debug.modifier_down, solo, published));
+    }
+
+    fn open_pause_screen(&mut self, screen: menus::Id) {
         if self.menus.is_open() {
             return;
         }
-        self.menus.open(menus::Id::Pause, keyboard);
+        self.menus.open_over_game(screen);
         self.keys.clear();
         self.grab(false);
+        // Opening a screen releases every key, the debug modifier included.
+        self.debug.modifier_down = false;
+    }
+
+    /// Key of the social interactions in the game: the screen on a server or in a world open to the
+    /// LAN, otherwise the message that says it is for multiplayer.
+    pub(crate) fn social_key(&mut self) {
+        if !menus::social_opens(self.solo.is_some(), self.open_to_lan()) {
+            let text = "multiplayer.socialInteractions.not_available";
+            self.chat.action_bar(rc_text::Component::translate(text, Vec::new()));
+            return;
+        }
+        self.refresh_social_players();
+        self.menus.world.local = self.local_uuid;
+        self.menus.open_over_game(menus::Id::Social);
+        self.keys.clear();
+        self.grab(false);
+        self.debug.modifier_down = false;
     }
 
     /// Writing of `options.txt`, then `client_information` if the information changed
@@ -238,9 +277,8 @@ impl App {
     pub(crate) fn menu_actions(&mut self, actions: Vec<menus::Action>) {
         for a in actions {
             match a {
-                // Back to the open chat (restrictions screen): mouse left free.
-                menus::Action::Resume if self.chat.is_open() => {}
-                menus::Action::Resume => self.grab(true),
+                // Not back to the open chat (restrictions screen): mouse left free.
+                menus::Action::Resume => self.mouse_to_game(),
                 // Closing on the client side, back to the server list (`flow.rs`).
                 menus::Action::Disconnect => self.disconnect_to_menu(),
                 menus::Action::Changed => self.apply_options(),
@@ -329,22 +367,22 @@ impl App {
         let lost =
             self.unfocused_at.is_some_and(|t| t.elapsed().as_millis() > 500) && self.options.b("pauseOnLostFocus");
         // Automatic captures: no pause if the window loses focus.
-        if lost && self.positioned && self.capture.is_none() && !self.quit_after_capture && !launch::background() {
+        // Over the world alone: a screen shown (dialog included) stays, the menu opens once it closes.
+        if lost
+            && self.positioned
+            && self.capture.is_none()
+            && !self.quit_after_capture
+            && !launch::background()
+            && self.no_screen()
+        {
             self.unfocused_at = None;
-            if !self.screens.open && self.death.is_none() && self.chat.input.is_none() {
-                self.open_pause(false);
-            }
+            self.open_pause();
         }
         self.progress_tick();
         self.world_menus_tick();
         let deferred = self.menus.tick(&mut self.options);
         self.menu_actions(deferred);
-        let clicks = std::mem::take(&mut self.menus.clicks);
-        if let Some(a) = self.audio.get() {
-            for _ in 0..clicks {
-                a.play(widgets::CLICK_SOUND, rc_audio::Category::Ui, None, 0.25, 1.0, None);
-            }
-        }
+        audio_slot::play_clicks(&mut self.audio, &mut self.menus.clicks);
         self.menutest_tick();
     }
 
@@ -368,7 +406,7 @@ impl App {
         }
         let Some(r) = &self.renderer else { return };
         if self.menutest.0 == 0 {
-            self.open_pause(false);
+            self.open_pause();
             if let Some(id) = menus::Id::test_path(test) {
                 for s in id {
                     self.menus.open(s, false);

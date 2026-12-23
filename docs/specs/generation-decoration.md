@@ -81,8 +81,15 @@ Placing a block by the decoration (the region's write function):
   effect during generation (no ticks), but which triggers the post-processing
   marking.
 
-Post-processing when switching to an active chunk (light computed): each marked position receives the
-shape update from its six neighbours. A mushroom (brown, red) only stays if the block
+Post-processing when switching to an active chunk (light computed), that is when its 8 neighbours are
+`full`: the marks are taken section by section from the bottom, in the order they were made (one made
+twice is taken twice), the state read once. A state holding a fluid runs that fluid's tick at once
+(an aquifer or a spring cut by a cave flows as soon as the player arrives, frozen game included); a
+liquid block then starts its bubble column; any other block receives the
+shape update from its six neighbours. The chunk's saved ticks join the queue right after, their
+delay counted from there. Ours: the generation settles the shapes of the structures' blocks, the
+mushrooms and the bubble columns (`post_process_full_lit`); every fluid and the other blocks stay in
+the list saved with the chunk and the server takes them up (`blocks/wake.rs`). A mushroom (brown, red) only stays if the block
 below lifts the light requirement (tag `overrides_mushroom_light_requirement`) or if the
 raw brightness (max of sky and blocks) is below 13 and the block below is full for rendering; otherwise
 it becomes air. The singleplayer therefore lights first the chunks that have marked mushrooms.
@@ -1252,7 +1259,7 @@ invulnerability; bedrock under it and fire at its position. Placements = "place 
 floor(−t) to ceil(t), z likewise: if x² + z² ≤ (t+1)² → End stone at p + (x, y, z);
 t −= next_int(2) + 0.5; y−−.
 
-**`end_gateway`** — optional `exit`, `exact`. 3×5×3 box around p (x, y, z): centre →
+**`end_gateway`** — optional `exit`, required `exact`. 3×5×3 box around p (x, y, z): centre →
 End gateway (+ exit if provided); same y (except centre) → air; |dy| = 2 and same x and z →
 bedrock; (same x or same z) and |dy| < 2 → bedrock; otherwise air.
 

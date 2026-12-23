@@ -6,6 +6,7 @@
 pub mod criteria_index;
 pub mod hooks;
 pub mod layout;
+mod loot_text;
 pub mod paths;
 pub mod pred;
 pub mod trig;
@@ -480,6 +481,19 @@ impl Progress {
         self.got[a][c].is_some()
     }
 
+    /// "Advancement" predicate: boolean (done) or criteria → boolean.
+    pub(crate) fn meets(&self, id: &str, want: &Value) -> bool {
+        let Some(a) = self.tree.get(id) else { return false };
+        match want {
+            Value::Bool(b) => self.done(a) == *b,
+            Value::Object(m) => m.iter().all(|(name, b)| {
+                let c = self.tree.list[a].criteria.iter().position(|c| &c.name == name);
+                c.is_some_and(|c| self.crit_done(a, c) == b.as_bool().unwrap_or(true))
+            }),
+            _ => false,
+        }
+    }
+
     /// Requirements satisfied; no requirement: never.
     pub fn done(&self, a: usize) -> bool {
         let adv = &self.tree.list[a];
@@ -815,11 +829,11 @@ impl Server {
     }
 
     fn adv_display(&self, d: &Display) -> adv::Display {
-        let icon_stack = Stack {
-            id: crate::commands::args::id(d.icon.get("id").and_then(Value::as_str).unwrap_or("minecraft:air")),
-            count: d.icon.get("count").and_then(Value::as_i64).unwrap_or(1) as i32,
-            components: d.icon.get("components").filter(|c| c.is_object()).map(crate::recipes::json_to_nbt),
-        };
+        let icon_stack = crate::items::stack_of_json(
+            &crate::commands::args::id(d.icon.get("id").and_then(Value::as_str).unwrap_or("minecraft:air")),
+            d.icon.get("count").and_then(Value::as_i64).unwrap_or(1) as i32,
+            &d.icon["components"],
+        );
         let icon = self.net(Some(&icon_stack)).unwrap_or(rc_proto_v777::item::ItemStack {
             item: 0,
             count: 1,
@@ -953,7 +967,7 @@ impl Server {
             && let Some(d) = self.life.drops.last_mut()
         {
             d.pickup_delay = 0;
-            d.thrower = None;
+            (d.thrower, d.thrown_by) = (None, None);
         }
     }
 
@@ -974,17 +988,13 @@ impl Server {
                 let b = data.blocks.iter().position(|x| x.name == name).map_or(u32::MAX, |i| i as u32);
                 tags.get(tag.trim_start_matches('#')).is_some_and(|v| v.binary_search(&b).is_ok())
             };
-            let world = self.loot_world(pred::Ctx {
+            let world = self.loot_world_with_entities(pred::Ctx {
                 this: Some(pred::Who::E(crate::commands::ents::E::Player)),
                 origin: Some(self.pos),
                 ..Default::default()
             });
             let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-            let ctx = crate::loot::Ctx {
-                this_type: Some("minecraft:player".to_owned()),
-                world: Some(&world),
-                ..Default::default()
-            };
+            let ctx = crate::loot::Ctx { world: Some(&world), ..Default::default() };
             loot.drops(table, &ctx, &mut rng)
         };
         match &seq {
@@ -994,17 +1004,9 @@ impl Server {
         out
     }
 
-    /// "Advancement" predicate of a player: boolean (done) or criteria → boolean.
+    /// "Advancement" predicate of the installed player.
     pub(crate) fn adv_predicate(&self, id: &str, want: &Value) -> bool {
-        let Some(a) = self.prog.tree.get(id) else { return false };
-        match want {
-            Value::Bool(b) => self.prog.done(a) == *b,
-            Value::Object(m) => m.iter().all(|(name, b)| {
-                let c = self.prog.tree.list[a].criteria.iter().position(|c| &c.name == name);
-                c.is_some_and(|c| self.prog.crit_done(a, c) == b.as_bool().unwrap_or(true))
-            }),
-            _ => false,
-        }
+        self.prog.meets(id, want)
     }
 
     /// Advancements file to write with the save.

@@ -1,0 +1,51 @@
+{
+    Level: {
+        Heightmaps: {
+            OCEAN_FLOOR: {a: 1},
+            MOTION_BLOCKING_NO_LEAVES: 3,
+            OCEAN_FLOOR_WG: {a: 1},
+            WORLD_SURFACE_WG: 2
+        },
+        Structures: {
+            Starts: {
+                a: 5,
+                b: {id: "EndCity", Children: [1, 2]},
+                c: {
+                    id: "Ocean_Ruin",
+                    Children: [
+                        {id: "ORP", Template: "ruin/ruin1_brick"},
+                        {id: "ORP", Template: "minecraft:ruin/ruin4_warm"}
+                    ]
+                },
+                d: {id: "Igloo", Children: [{id: "Other"}]},
+                e: {Children: [{Template: "second_floor"}]},
+                f: {id: "Village", Children: []}
+            }
+        },
+        TileEntities: [
+            {
+                Items: [
+                    {id: "minecraft:stick", Count: 1b, tag: {Enchantments: [1, 2]}},
+                    {
+                        id: "minecraft:stick",
+                        Count: 1b,
+                        tag: {StoredEnchantments: [1b], Enchantments: [{id: 1s}]}
+                    },
+                    {
+                        id: "minecraft:stick",
+                        Count: 1b,
+                        tag: {
+                            Enchantments: [
+                                {id: "minecraft:sharpness"},
+                                {id: "minecraft:respiration"},
+                                {id: "minecraft:protection"}
+                            ]
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            }
+        ]
+    },
+    DataVersion: 1470
+}

@@ -1,0 +1,38 @@
+{
+    Status: "minecraft:empty",
+    block_entities: [
+        {
+            back_text: {
+                color: "black",
+                messages: [{text: ""}, {text: ""}, {text: ""}, {text: ""}],
+                has_glowing_text: 0b
+            },
+            allow_op_features: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                filtered_messages: [{text: "x"}, {text: "x"}, {text: ""}, {text: ""}],
+                messages: [5, "{\"text\":\"x\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b,
+                color: "black"
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: [{text: ""}, {text: ""}, {text: ""}, {text: ""}],
+                has_glowing_text: 0b
+            },
+            allow_op_features: 1b,
+            is_waxed: 0b,
+            id: "minecraft:hanging_sign",
+            front_text: {
+                filtered_messages: ["{\"text\":\"\"}", 5, "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                messages: [{text: ""}, {text: "x"}, {text: ""}, {text: ""}],
+                has_glowing_text: 1b,
+                color: "red"
+            }
+        }
+    ],
+    DataVersion: 3337
+}

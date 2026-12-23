@@ -2429,6 +2429,7 @@ dependencies = [
  "rc-proto",
  "rc-proto-v777",
  "rc-testdata",
+ "rc-text",
  "unicode_names2",
 ]
 
@@ -2438,6 +2439,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "fancy-regex",
+ "flate2",
  "hashbrown 0.17.2",
  "memmap2",
  "mimalloc",
@@ -2517,6 +2519,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rc-pack-shaders"
+version = "0.1.0"
+dependencies = [
+ "hashbrown 0.17.2",
+ "rc-assets",
+ "rc-data",
+ "rc-testdata",
+ "serde_json",
+ "sha1",
+ "zip",
+]
+
+[[package]]
 name = "rc-physics"
 version = "0.1.0"
 dependencies = [
@@ -2565,6 +2580,7 @@ dependencies = [
  "rc-commands",
  "rc-data",
  "rc-datafix",
+ "rc-env",
  "rc-light",
  "rc-net",
  "rc-physics",
@@ -2988,9 +3004,9 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "siphasher"
-version = "1.0.4"
+version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "skrifa"

@@ -1,0 +1,4 @@
+{
+    Attributes: [{Base: 0.1d, Name: "minecraft:generic.movement_speed"}, {Base: 0.0d, Name: "generic.luck"}],
+    DataVersion: 2522
+}

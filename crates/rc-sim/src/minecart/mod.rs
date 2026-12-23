@@ -179,6 +179,8 @@ pub struct Cart {
     pub no_gravity: bool,
     pub silent: bool,
     pub invulnerable: bool,
+    /// Ticks left of a temporary invulnerability (`invulnerable_time`).
+    pub invulnerable_time: i32,
     // --- Container (chest, hopper). ---
     pub items: Vec<Option<Stack>>,
     pub loot: Option<String>,
@@ -204,6 +206,8 @@ pub struct Cart {
     pub pending_command: Option<([f64; 3], [f32; 2])>,
     // --- Boat. ---
     pub boat: crate::boat::BoatState,
+    /// Lead that holds it (a boat only: a minecart takes none).
+    pub leash: Option<Box<crate::mobs::leash::Leash>>,
     // --- Passengers. ---
     pub passengers: Vec<Passenger>,
     /// Passengers not simulated, in the order read.
@@ -266,8 +270,6 @@ pub(crate) fn skip_vehicles_without_boats() -> bool {
 pub struct PlayerCart {
     /// Minecart ridden by the player.
     pub vehicle: Option<i32>,
-    /// Closing in progress: the player's minecart is not written into the chunks.
-    pub unloading: bool,
 }
 
 impl Cart {
@@ -324,6 +326,7 @@ impl Cart {
             no_gravity: false,
             silent: false,
             invulnerable: false,
+            invulnerable_time: 0,
             items: vec![None; kind.container_size()],
             loot: None,
             loot_seed: 0,
@@ -338,6 +341,7 @@ impl Cart {
             last_activated: 0,
             pending_command: None,
             boat: crate::boat::BoatState::default(),
+            leash: None,
             passengers: Vec::new(),
             foreign: Vec::new(),
             nbt: Nbt::Compound(Vec::new()),
@@ -515,9 +519,7 @@ impl Server {
     pub(crate) fn cart_add(&mut self, mut c: Cart) {
         c.sync_hurt();
         c.sync_display();
-        if self.cart_visible(&c) {
-            self.cart_pair(&mut c);
-        }
+        self.cart_update_observers(&mut c);
         self.cart_push(Box::new(c));
     }
 
@@ -570,6 +572,7 @@ impl Server {
         cart.old_pos = cart.pos;
         cart.yaw_o = cart.yaw;
         cart.tick_count += 1;
+        cart.invulnerable_time -= i32::from(cart.invulnerable_time > 0);
         self.carts.ticking_index = Some(i);
         self.cart_tick(&mut cart);
         self.carts.ticking_index = None;
@@ -590,9 +593,7 @@ impl Server {
         for slot in self.carts.list.iter_mut() {
             if slot.as_ref().is_some_and(|c| c.removed) {
                 let c = slot.take().expect("minecart");
-                if c.track.seen {
-                    gone.push(c.id);
-                }
+                gone.push((c.id, c.track.observers));
                 removed.push(c);
             }
         }
@@ -600,15 +601,6 @@ impl Server {
         for c in removed {
             self.cart_release_passengers(&c);
         }
-        if !gone.is_empty() {
-            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Remove(gone)));
-        }
-    }
-
-    /// Dimension change: minecarts forgotten by the client.
-    pub(crate) fn carts_forget_tracking(&mut self) {
-        for c in self.carts.list.iter_mut().flatten() {
-            c.track.seen = false;
-        }
+        self.tell_gone(&gone);
     }
 }

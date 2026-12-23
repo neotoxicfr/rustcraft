@@ -1,0 +1,7 @@
+{
+    difficulty_settings: {difficulty: "easy", locked: 0b, hardcore: 0b},
+    wandering_trader_migration_data: {spawn_delay: 24000, spawn_chance: 25},
+    DataVersion: 4770,
+    weather_data: {raining: 0b, thundering: 0b, thunder_time: 0, clear_weather_time: 0, rain_time: 0},
+    scheduled_events: {events: ["x", {callback: "c", id: 5}, {callback: {id: "n"}, trigger_time: 1}, {}]}
+}

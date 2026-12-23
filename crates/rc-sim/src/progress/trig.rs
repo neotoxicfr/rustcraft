@@ -365,16 +365,13 @@ impl Server {
     }
 
     /// An entity killed the player (`entity_killed_player`).
-    pub(crate) fn trig_player_killed(&mut self, killer: Option<Who<'_>>, dmg: &Dmg<'_>) {
+    pub(crate) fn trig_player_killed(&mut self, killer: Who<'_>, dmg: &Dmg<'_>) {
         if !self.trig_active("minecraft:entity_killed_player") {
             return;
         }
         self.trigger("minecraft:entity_killed_player", &|sv, c| {
             c.get("killing_blow").is_none_or(|k| sv.p_damage_source(k, dmg, Some(sv.pos)))
-                && match c.get("entity") {
-                    None | Some(Value::Null) => true,
-                    Some(_) => killer.is_some() && sv.on_entity(c.get("entity"), killer),
-                }
+                && sv.on_entity(c.get("entity"), Some(killer))
         });
     }
 
@@ -749,7 +746,7 @@ struct SlotCounts {
 }
 
 /// The 43 slots `inventory_changed` counts, in inventory order (hotbar, main, armor feet to head,
-/// offhand, then two indices with no menu slot: always empty, like the old count).
+/// offhand, body, saddle).
 fn inventory_slots(slots: &[Option<Stack>]) -> impl Iterator<Item = Option<&Stack>> {
     (0..43).map(|i| slots.get(super::pred::inv_to_menu(i)).and_then(Option::as_ref))
 }
@@ -835,16 +832,7 @@ fn typed_cause_ok(sv: &Server, cond: Option<&Value>, ty: Option<&str>) -> bool {
     if cond.is_none_or(Value::is_null) {
         return true;
     }
-    ty.is_some_and(|ty| {
-        sv.on_known_entity(cond, &|p| {
-            p.as_object().is_some_and(|parts| {
-                parts.iter().all(|(k, v)| {
-                    matches!(full_id(k).as_ref(), "minecraft:entity_type" | "minecraft:type")
-                        && sv.p_set("minecraft:entity_type", v, ty)
-                })
-            })
-        })
-    })
+    ty.is_some_and(|ty| sv.on_known_entity(cond, &|p| sv.p_entity_of_type(p, ty)))
 }
 
 /// Damage predicate.

@@ -24,16 +24,17 @@ impl Cost {
         Stack { id: self.id.clone(), count, components: self.components.clone() }
     }
 
-    /// Same item and required components present identically.
+    /// Same item, and every required component is the item's own (its default included), both in
+    /// the game's form.
     pub fn test(&self, s: Option<&Stack>) -> bool {
         let Some(s) = s else { return false };
         if s.id != self.id {
             return false;
         }
         match &self.components {
-            Some(Nbt::Compound(want)) => want
-                .iter()
-                .all(|(k, v)| crate::items::component(s, k).is_some_and(|have| crate::items::nbt_eq(have, v))),
+            Some(Nbt::Compound(want)) => want.iter().all(|(k, v)| {
+                crate::items::effective_canonical(s, k).is_some_and(|have| crate::items::nbt_eq(&have, v))
+            }),
             _ => true,
         }
     }
@@ -50,7 +51,7 @@ impl Cost {
         Some(Cost {
             id: v.get("id")?.as_str()?.to_owned(),
             count: crate::nbtio::int(v, "count").unwrap_or(1) as i32,
-            components: v.get("components").cloned(),
+            components: v.get("components").and_then(|c| rc_commands::component_value::patch(c, None).value),
         })
     }
 }
@@ -603,13 +604,8 @@ impl TradeData<'_> {
             return None;
         }
         let g = &t["gives"];
-        let mut result = Stack {
-            id: g["id"].as_str()?.to_owned(),
-            count: g["count"].as_i64().unwrap_or(1) as i32,
-            components: g["components"]
-                .as_object()
-                .map(|c| Nbt::Compound(c.iter().map(|(k, v)| (k.clone(), crate::recipes::json_to_nbt(v))).collect())),
-        };
+        let count = g["count"].as_i64().unwrap_or(1) as i32;
+        let mut result = crate::items::stack_of_json(g["id"].as_str()?, count, &g["components"]);
         let mut additional = 0;
         if !t["given_item_modifier"].is_null() {
             result = self.modify(&t["given_item_modifier"], result, ctx);
@@ -638,9 +634,7 @@ impl TradeData<'_> {
             Some(Cost {
                 id,
                 count: (n + extra).clamp(0, max),
-                components: v["components"].as_object().map(|c| {
-                    Nbt::Compound(c.iter().map(|(k, v)| (k.clone(), crate::recipes::json_to_nbt(v))).collect())
-                }),
+                components: crate::items::components_of_json(&v["components"]),
             })
         };
         let a = cost(&t["wants"], additional, ctx.rng)?;
@@ -762,7 +756,13 @@ impl Server {
 
     /// One offer of trade `id` drawn for a trader at `origin`, each exploration map it carries
     /// made when the draw reaches it (`ExplorationMaps`); `None` if the offer is refused.
-    fn draw_trade_offer(&mut self, id: &str, villager_type: &str, origin: [i32; 3], rng: &mut Rng) -> Option<Offer> {
+    pub(crate) fn draw_trade_offer(
+        &mut self,
+        id: &str,
+        villager_type: &str,
+        origin: [i32; 3],
+        rng: &mut Rng,
+    ) -> Option<Offer> {
         let mut maps = ExplorationMaps::default();
         loop {
             let before = *rng;
