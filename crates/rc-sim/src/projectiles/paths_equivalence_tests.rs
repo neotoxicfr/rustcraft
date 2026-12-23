@@ -311,9 +311,12 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// 0xb010_e274_4262_70a5 comes back, the value of the code before (measured).
 /// ECART-M12: the player's velocity on the server is simulated at each tick; with the former damping
 /// and sending alone put back 0x9da6_54c1_1343_e3bb comes back (measured).
+/// ECART-M43: a creature summoned without a `Rotation` faces south, so the skeleton whose arrow sends
+/// the fireball back aims it south; with the former random look 0x0b07_f227_166a_731b comes back
+/// (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x0b07_f227_166a_731b);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x1555_0b8f_fa54_7bdb);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
