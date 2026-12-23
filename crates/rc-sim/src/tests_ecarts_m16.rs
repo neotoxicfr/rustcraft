@@ -2,6 +2,7 @@
 //! every kind of entity. Fresh flat world, grass top at −60 (26.3 version data mandatory).
 
 use rc_proto::nbt::Nbt;
+use rc_proto_v777::play::SoundRef;
 
 use crate::blocks::probe::Probe;
 use crate::mobs::mob::Mob;
@@ -982,5 +983,163 @@ fn a_trial_spawner_turns_every_rider() {
     let turned = [the(&p, "spider"), the(&p, "armor_stand"), the(&p, "item_display")].map(yaw);
     assert!(turned.iter().all(|y| *y != 0.0), "{turned:?}");
     assert!(turned[0] != turned[1] && turned[1] != turned[2], "each its own: {turned:?}");
+    finish(p, dir);
+}
+
+/// What gets on the top of a stack that has stood still lives like any rider: a zombie, primed TNT.
+/// Before: the bottom of the stack was not told, so nothing above it ticked until it moved.
+#[test]
+fn a_rider_put_on_a_still_stack_lives() {
+    let (mut p, dir) = open("m16-still-stack");
+    let middle = "{id:\"minecraft:item_display\",Passengers:[{id:\"minecraft:interaction\",Tags:[\"top\"]}]}";
+    cmd(&mut p, &format!("summon minecraft:text_display 10.5 -60 0.5 {{text:\"a\",Passengers:[{middle}]}}"));
+    game_ticks(&mut p, 4);
+    cmd(&mut p, "summon minecraft:zombie 14.5 -60 0.5 {NoAI:1b,PersistenceRequired:1b}");
+    cmd(&mut p, "ride @e[type=zombie,limit=1] mount @e[tag=top,limit=1]");
+    let age = |p: &Probe| mobs(p, Kind::Zombie)[0].tick_count;
+    let before = age(&p);
+    game_ticks(&mut p, 5);
+    assert_eq!(age(&p) - before, 5, "age of the zombie");
+    cmd(&mut p, "kill @e[type=zombie]");
+    game_ticks(&mut p, 25);
+    assert!(riders(&p, the(&p, "interaction")).is_empty(), "setup: nobody left on top");
+    cmd(&mut p, "summon minecraft:tnt 14.5 -60 0.5 {fuse:300s}");
+    cmd(&mut p, "ride @e[type=tnt,limit=1] mount @e[tag=top,limit=1]");
+    let fuse = |p: &Probe| p.s.bs.entities.list.iter().find(|e| !e.removed).map(|e| e.kind);
+    let Some(crate::blocks::entities::EntKind::Tnt(lit)) = fuse(&p) else { panic!("no TNT") };
+    game_ticks(&mut p, 5);
+    let burnt = fuse(&p);
+    assert!(matches!(burnt, Some(crate::blocks::entities::EntKind::Tnt(f)) if f == lit - 5), "{lit}: {burnt:?}");
+    finish(p, dir);
+}
+
+/// `/attribute` that changes the size of a vehicle moves what sits still on it. Before: it stayed at
+/// the former height until the vehicle moved.
+#[test]
+fn a_still_rider_follows_the_scale_of_its_vehicle() {
+    let (mut p, dir) = open("m16-scale-height");
+    cmd(&mut p, "summon minecraft:armor_stand 10.5 -60 0.5 {Passengers:[{id:\"minecraft:item_display\"}]}");
+    game_ticks(&mut p, 2);
+    let display = only(&p, "item_display");
+    let height = f64::from(1.975f32);
+    assert_at(p.s.other_pos(display), [10.5, -60.0 + height, 0.5], "on top");
+    cmd(&mut p, "attribute @e[type=armor_stand,limit=1] minecraft:scale base set 2");
+    game_ticks(&mut p, 1);
+    assert_at(p.s.other_pos(display), [10.5, -60.0 + 2.0 * height, 0.5], "a taller vehicle");
+    finish(p, dir);
+}
+
+/// Riders that leave for another world as data turn with their vehicle, each keeping the way it faced
+/// next to what it rode: an armor stand on a pig and the display on it, a zombie on an item. Before:
+/// they arrived facing as they did where they came from.
+#[test]
+fn riders_turn_with_their_vehicle_in_a_portal() {
+    let (mut p, dir) = open("m16-portal-yaw");
+    let display = "{id:\"minecraft:item_display\",Rotation:[100f,20f]}";
+    let stand = format!("{{id:\"minecraft:armor_stand\",Rotation:[75f,5f],Passengers:[{display}]}}");
+    cmd(&mut p, "setblock 20 -60 0 minecraft:end_portal");
+    cmd(&mut p, "setblock 20 -60 3 minecraft:end_portal");
+    cmd(
+        &mut p,
+        &format!("summon minecraft:pig 20.5 -59.8 0.5 {{NoGravity:1b,NoAI:1b,Rotation:[30f,0f],Passengers:[{stand}]}}"),
+    );
+    cmd(
+        &mut p,
+        "summon minecraft:item 20.5 -59.8 3.5 {NoGravity:1b,Item:{id:\"minecraft:stone\"},Rotation:[-40f,0f],\
+         Passengers:[{id:\"minecraft:zombie\",NoAI:1b,Rotation:[50f,0f]}]}",
+    );
+    let kinds = ["pig", "armor_stand", "item_display", "item", "zombie"];
+    let facing = |p: &Probe| kinds.map(|ty| p.s.ent_rot(p.s.command_entity(the(p, ty))));
+    let [pig, stand, display, item, zombie] = facing(&p);
+    let turned = |of: [f32; 2], on: [f32; 2]| of[0] - on[0];
+    let offsets = [turned(stand, pig), turned(display, pig), turned(zombie, item)];
+    assert_eq!(offsets, [45.0, 70.0, 90.0], "setup");
+    game_ticks(&mut p, 2);
+    assert!(mobs(&p, Kind::Pig).is_empty(), "setup: gone through");
+    let here = p.s.dim.name.clone();
+    swap_world(&mut p, crate::dims::END);
+    // The way the End faces those who arrive.
+    let west = 90.0;
+    let same = |a: f32, b: f32| crate::mobs::mth::wrap(a - b).abs() < 1.0e-3;
+    let [pig, stand, display, item, zombie] = facing(&p);
+    for (what, got, want) in [
+        ("pig", pig, [west, 0.0]),
+        ("armor stand", stand, [west + offsets[0], 5.0]),
+        ("display", display, [west + offsets[1], 20.0]),
+        ("item", item, [west, 0.0]),
+        ("zombie", zombie, [west + offsets[2], 0.0]),
+    ] {
+        assert!(same(got[0], want[0]) && same(got[1], want[1]), "{what}: {got:?} instead of {want:?}");
+    }
+    let head = mobs(&p, Kind::Zombie)[0].head_yaw;
+    assert!(same(head, west + offsets[2]), "head of the zombie: {head}");
+    swap_world(&mut p, &here);
+    finish(p, dir);
+}
+
+/// A thrown snowball seated on a display in a portal goes through alone. Before: like any rider, it
+/// waited for its vehicle.
+#[test]
+fn something_thrown_goes_through_a_portal_without_its_vehicle() {
+    let (mut p, dir) = open("m16-thrown-portal");
+    cmd(&mut p, "setblock 20 -60 0 minecraft:end_portal");
+    let ball = "{id:\"minecraft:snowball\",NoGravity:1b}";
+    cmd(&mut p, &format!("summon minecraft:item_display 20.5 -59.5 0.5 {{Passengers:[{ball}]}}"));
+    let balls = |p: &Probe| p.s.proj.list.iter().filter(|b| !b.removed).count();
+    let display = only(&p, "item_display");
+    assert_eq!((balls(&p), riders(&p, display).len()), (1, 1), "setup");
+    game_ticks(&mut p, 3);
+    assert_eq!((balls(&p), riders(&p, display).len()), (0, 0), "gone alone");
+    let here = p.s.dim.name.clone();
+    swap_world(&mut p, crate::dims::END);
+    assert_eq!((balls(&p), others(&p, "item_display").len()), (1, 0), "arrived alone");
+    swap_world(&mut p, &here);
+    finish(p, dir);
+}
+
+/// A happy ghast feels whoever gets on or off: goggles lowered for the first and raised after the
+/// last, still for ten ticks once one gets off. Before: only players did, and mobs getting off.
+#[test]
+fn a_happy_ghast_feels_riders_of_every_kind() {
+    let (mut p, dir) = open("m16-ghast-riders");
+    p.s.pos = [10.5, -60.0, 6.5];
+    cmd(&mut p, "summon minecraft:happy_ghast 10.5 -55 0.5 {NoAI:1b}");
+    cmd(&mut p, "summon minecraft:chicken 14.5 -60 0.5 {NoAI:1b}");
+    cmd(&mut p, "summon minecraft:item_display 14.5 -60 0.5");
+    let heard = |p: &Probe| {
+        let events = p.take_events();
+        ["down", "up"].map(|way| {
+            let id = p.s.sound_id(&format!("minecraft:entity.happy_ghast.harness_goggles_{way}"));
+            let same = |e: &&Event| matches!(e, Event::Sound(s) if matches!(s.sound, SoundRef::Id(i) if Some(i) == id));
+            events.iter().filter(same).count()
+        })
+    };
+    let still = |p: &Probe| mobs(p, Kind::HappyGhast)[0].rec.still_timeout;
+    let mount = "mount @e[type=happy_ghast,limit=1]";
+    let _ = heard(&p);
+    cmd(&mut p, &format!("ride @e[type=item_display,limit=1] {mount}"));
+    assert_eq!(heard(&p), [1, 0], "first on");
+    cmd(&mut p, &format!("ride @e[type=chicken,limit=1] {mount}"));
+    assert_eq!(heard(&p), [0, 0], "second on");
+    cmd(&mut p, "ride @e[type=item_display,limit=1] dismount");
+    assert_eq!((heard(&p), still(&p)), ([0, 0], 10), "one off");
+    cmd(&mut p, "ride @e[type=chicken,limit=1] dismount");
+    assert_eq!(heard(&p), [0, 1], "last off");
+    cmd(&mut p, &format!("ride @e[type=chicken,limit=1] {mount}"));
+    assert_eq!((heard(&p), still(&p)), ([1, 0], 0), "a mob first on");
+    finish(p, dir);
+}
+
+/// Whatever passes a gateway holds the chunks it arrives in for a while, an item that carries nothing
+/// too. Before: only what carried something did.
+#[test]
+fn an_item_through_a_gateway_holds_its_arrival() {
+    let (mut p, dir) = open("m16-gateway-ticket");
+    cmd(&mut p, "setblock 20 -60 0 minecraft:end_gateway{Age:300L,exit_portal:[I;40,-60,8],ExactTeleport:1b}");
+    cmd(&mut p, "summon minecraft:item 20.5 -59.8 0.5 {NoGravity:1b,Item:{id:\"minecraft:stone\"}}");
+    assert!(p.s.portal_tickets.is_empty(), "setup");
+    game_ticks(&mut p, 2);
+    assert_at(p.s.other_pos(only(&p, "item")), [40.5, -60.0, 8.5], "arrived");
+    assert!(!p.s.portal_tickets.is_empty(), "arrival held");
     finish(p, dir);
 }

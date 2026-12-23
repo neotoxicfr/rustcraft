@@ -94,6 +94,35 @@ fn a_vehicle_of_any_kind_is_shown_as_far_as_its_player() {
     p.s.lan_close();
 }
 
+/// What a vehicle carries lends it its own range: a mannequin shows its pig as far as the view, a
+/// marker lends nothing to what carries it. Before: ten chunks for both.
+#[test]
+fn a_mannequin_and_a_marker_lend_their_own_range() {
+    let (mut p, _dir) = open("m16-range-kept");
+    p.s.view = 32;
+    // Pig and evoker fangs: 10 and 6 chunks on their own.
+    for (kind, data, x, rider, seen) in [
+        ("pig", "NoAI:1b,", 275, "item_display", false),
+        ("pig", "NoAI:1b,", 275, "mannequin", true),
+        ("evoker_fangs", "Warmup:400,", 115, "item_display", true),
+        ("evoker_fangs", "Warmup:400,", 115, "marker", false),
+    ] {
+        let chunk = (x >> 4, 0);
+        p.s.load_now(&[chunk]);
+        p.s.sent.insert(chunk);
+        let _g = add_guest(&mut p, "Guest", [f64::from(x) - 4.5, -60.0, 0.5]);
+        let passengers = format!("Passengers:[{{id:\"minecraft:{rider}\"}}]");
+        ok(&mut p, &format!("summon minecraft:{kind} {x}.5 -60 0.5 {{{data}{passengers}}}"));
+        let id = the(&p, kind);
+        assert_eq!(p.s.riders_of(id).len(), 1, "setup: {rider} on {kind}");
+        step(&mut p, 2);
+        assert_eq!(shown(&host_told(&p), id), seen, "{kind} {x} blocks away with a {rider}");
+        ok(&mut p, "kill @e[type=!minecraft:player]");
+        step(&mut p, 1);
+        p.s.lan_close();
+    }
+}
+
 /// A guest on an armor stand that rides a pig, then on primed TNT, goes through an End portal of the
 /// host's world with everything, still seated; the host stays. Before: left behind on the pig, the
 /// TNT waited for it to get off.
