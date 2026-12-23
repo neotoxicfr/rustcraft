@@ -90,7 +90,7 @@ impl Server {
         };
         let Some(e) = self.live_nbt(i).cloned() else { return false };
         let bypass = self.dmg_tag(ty, "minecraft:bypasses_invulnerability");
-        if (flag(&e, "Invulnerable") && !bypass && !(by == Some(Ent::Player) && self.game_mode == 1))
+        if (super::invulnerable(&e) && !bypass && !(by == Some(Ent::Player) && self.game_mode == 1))
             || float(&e, "Health", 20.0) <= 0.0
         {
             return false;

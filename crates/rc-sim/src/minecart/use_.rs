@@ -207,7 +207,7 @@ impl Server {
             return true;
         }
         // TNT minecart hit by a flaming arrow: explosion (handled by the projectile).
-        if c.invulnerable && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
+        if (c.invulnerable || c.invulnerable_time > 0) && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
             let creative = by == Some(Ent::Player) && self.game_mode == 1;
             if !creative {
                 return false;

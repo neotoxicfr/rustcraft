@@ -88,8 +88,8 @@ impl Server {
             ("Invulnerable".into(), byte(c.invulnerable)),
             ("PortalCooldown".into(), Nbt::Int(self.portal_cooldown(c.id))),
         ];
-        if let Some(v) = get("invulnerable_time") {
-            f.push(("invulnerable_time".into(), v));
+        if c.invulnerable_time > 0 {
+            f.push(("invulnerable_time".into(), Nbt::Int(c.invulnerable_time)));
         }
         f.push(("UUID".into(), uuid_nbt(c.uuid)));
         for k in COMMON {
@@ -310,6 +310,7 @@ impl Cart {
         self.fire = int(e, "Fire").unwrap_or(0) as i16 as i32;
         self.on_ground = flag(e, "OnGround");
         self.invulnerable = flag(e, "Invulnerable");
+        self.invulnerable_time = int(e, "invulnerable_time").unwrap_or(0) as i32;
         if let Some(u) = crate::nbtio::uuid(e.get("UUID")) {
             self.uuid = u;
         }

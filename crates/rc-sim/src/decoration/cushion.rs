@@ -4,7 +4,7 @@
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
-use super::{DKind, DYES, Use, base_fields, flag, named};
+use super::{DKind, DYES, Use, base_fields, named};
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, P};
 use crate::mobs::mob::Ent;
@@ -249,7 +249,7 @@ impl Server {
         // Read by borrow: the usual check (nothing burns) copies nothing; the compound is copied
         // only once the cushion is to go, for its sound and its item.
         let Some(e) = self.deco_nbt(id) else { return };
-        if flag(e, "Invulnerable") {
+        if super::invulnerable(e) {
             return;
         }
         let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
