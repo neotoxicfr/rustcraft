@@ -1056,6 +1056,20 @@ impl Server {
                     w.extend_from_slice(&holder.to_be_bytes());
                 }))
             }
+            // Way of an improved minecart since its last send.
+            Event::Misc(rc_client::misc::Misc::MinecartSteps { id, steps }) => {
+                out.push(pk(ids.move_minecart_along_track, |w| {
+                    write_varint(w, *id);
+                    write_varint(w, steps.len() as i32);
+                    for s in steps {
+                        vec3d(w, s.pos);
+                        vec3d(w, s.vel);
+                        angle(w, s.yaw);
+                        angle(w, s.pitch);
+                        s.weight.encode(w);
+                    }
+                }))
+            }
             // G3-F08: screen effects imposed by `/posteffect` (list of identifiers).
             Event::Misc(rc_client::misc::Misc::PostEffects(list)) => out.push(pk(ids.post_effects, |w| {
                 write_varint(w, list.len() as i32);

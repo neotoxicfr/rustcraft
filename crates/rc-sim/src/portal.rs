@@ -1585,6 +1585,7 @@ impl Server {
             let (vel, yaw, pitch) = transition_motion(&t, c.vel, c.yaw, c.pitch);
             c.pos = t.pos;
             c.old_pos = t.pos;
+            c.improved = Default::default();
             c.vel = vel;
             c.yaw = yaw;
             c.yaw_o = yaw;

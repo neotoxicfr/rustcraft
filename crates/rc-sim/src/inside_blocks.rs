@@ -300,6 +300,18 @@ pub(crate) struct Move {
     wanted: Option<[f64; 3]>,
 }
 
+impl Move {
+    /// A movement in a straight line, whatever its axes.
+    pub(crate) fn straight(from: [f64; 3], to: [f64; 3]) -> Move {
+        Move { from, to, wanted: None }
+    }
+
+    /// Cells crossed by a box (half-width `half`, height `h`) that makes this movement.
+    pub(crate) fn cells(&self, half: f64, h: f64, out: &mut Vec<crate::contact::Seen>) {
+        crate::contact::path_cells(self.from, self.to, half, h, self.wanted.is_none(), out);
+    }
+}
+
 /// Movements of an entity's tick (at most 100: the two oldest are merged);
 /// reused buffer, no allocation in steady state.
 #[derive(Debug, Clone, Default)]
@@ -321,9 +333,14 @@ impl Moves {
         self.list.clear();
     }
 
+    /// Forgets the last movement recorded (a push whose blocks were already seen).
+    pub(crate) fn forget_last(&mut self) {
+        self.list.pop();
+    }
+
     /// Movements to traverse: those of the tick, completed up to `pos` (or from `old` to `pos`
     /// if nothing was recorded); the list starts empty again.
-    fn finish(&mut self, old: [f64; 3], pos: [f64; 3], out: &mut Vec<Move>) {
+    pub(crate) fn finish(&mut self, old: [f64; 3], pos: [f64; 3], out: &mut Vec<Move>) {
         out.clear();
         out.append(&mut self.list);
         match out.last() {

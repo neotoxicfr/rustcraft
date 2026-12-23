@@ -349,6 +349,9 @@ pub struct Server {
     /// The "redstone experiments" feature is among them: oriented neighbour updates and the
     /// wire's second power evaluator (read on every neighbour update, hence kept apart).
     pub(crate) redstone_experiments: bool,
+    /// The "minecart improvements" feature is among them: the minecarts move, collide and are told
+    /// to the clients by their improved behaviour (`crate::minecart::improved`).
+    pub(crate) minecart_improvements: bool,
     /// Collisions (movement replay) and light.
     pub(crate) phys: rc_physics::Tables,
     pub(crate) light: Arc<rc_light::LightTables>,
@@ -708,6 +711,7 @@ impl Server {
             pending_light_updates: Vec::new(),
             autosave: autosave_first(),
             redstone_experiments: packs.features.iter().any(|f| f == crate::packs::REDSTONE_EXPERIMENTS_FLAG),
+            minecart_improvements: packs.features.iter().any(|f| f == crate::packs::MINECART_IMPROVEMENTS_FLAG),
             features: packs.features,
             phys,
             light: Arc::new(light),

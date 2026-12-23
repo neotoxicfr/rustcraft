@@ -716,7 +716,11 @@ impl Server {
     /// otherwise the top of the box.
     pub(crate) fn cart_dismount_location(&self, c: &Cart, poses: &[(f32, f32, &[i32])]) -> [f64; 3] {
         let (dx, dz) = crate::mobs::mth::facing(c.yaw);
-        let fwd = clockwise(if c.flipped { [-dx, -dz] } else { [dx, dz] });
+        // The direction it moves in: its yaw's own for the improved behaviour.
+        let fwd = match self.minecart_improvements {
+            true => [dx, dz],
+            false => clockwise(if c.flipped { [-dx, -dz] } else { [dx, dz] }),
+        };
         let offsets = offsets_for(fwd);
         let v = c.block_pos();
         let w = self.world();
@@ -815,6 +819,10 @@ impl Server {
         let mut c = Cart::new(kind, self.next_entity, pos);
         // Stack components: custom name, custom data, entity data.
         self.apply_stack_to_vehicle(&mut c, item, self.cmd.op > 0);
+        self.improved_cart_placed(&mut c);
+        if self.improved_place_taken(&c) {
+            return None;
+        }
         let id = c.id;
         let below = self.st([clicked[0], clicked[1] - 1, clicked[2]]);
         self.cart_add(c);

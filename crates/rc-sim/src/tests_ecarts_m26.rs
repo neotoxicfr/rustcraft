@@ -1,0 +1,303 @@
+//! Minecarts of a world with the improved minecarts experiment: speed rule, rails followed within a
+//! tick, dips, contacts, placement and the steps sent to the clients. A world without it keeps the
+//! old behaviour. Fresh flat world (top of the ground at y = -60): 26.3 data and client jar required.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rc_client::misc::{MinecartStep, Misc};
+use rc_client::{EntityEvent, Event};
+
+use crate::blocks::probe::Probe;
+use crate::minecart::Cart;
+use crate::newworld::{NewWorld, Preset, create_world};
+use crate::tests_g3f13::{finish, reopen};
+
+/// Fresh flat world, `improved`: with the experiment. The host is far from the tracks.
+fn world(tag: &str, improved: bool) -> (Probe, PathBuf) {
+    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-m26-{tag}-{}", std::process::id())));
+    let mut w = NewWorld::new(tag);
+    w.seed = 1;
+    w.preset = Preset::Flat;
+    create_world(&dir, &data, &w).expect("world creation");
+    if improved {
+        let packs = ["vanilla".to_owned(), "minecart_improvements".to_owned()];
+        let features = ["minecraft:vanilla".to_owned(), "minecraft:minecart_improvements".to_owned()];
+        crate::storage::set_data_config(&dir, &packs, &[], &features).expect("data packs");
+    }
+    let mut p = reopen(&dir, data);
+    assert_eq!(p.s.minecart_improvements, improved);
+    p.s.pos = [40.5, -60.0, 24.5];
+    (p, dir)
+}
+
+fn cmd(p: &mut Probe, text: &str) {
+    let src = p.s.server_source();
+    assert!(p.s.perform(src, text).0, "command refused: {text}");
+}
+
+fn ticks(p: &mut Probe, n: i32) {
+    for _ in 0..n {
+        p.s.game_tick();
+        p.s.tick += 1;
+    }
+}
+
+fn vehicle(p: &mut Probe, what: &str) -> i32 {
+    cmd(p, &format!("summon {what}"));
+    p.s.carts.list.iter().flatten().last().map(|c| c.id).expect("vehicle summoned")
+}
+
+fn cart(p: &Probe, id: i32) -> &Cart {
+    p.s.cart_ref(id).expect("vehicle")
+}
+
+/// The client of the host, near the start of the tracks, has their chunks: it is told what moves.
+fn client_near(p: &mut Probe) {
+    p.s.pos = [20.5, -60.0, 8.5];
+    p.s.sent.extend((-2..=6).flat_map(|x| (-2..=2).map(move |z| (x, z))));
+}
+
+/// One tick of cart `id` alone; how far it went along x.
+fn tick_cart(p: &mut Probe, id: i32) -> f64 {
+    let before = cart(p, id).pos[0];
+    p.s.minecarts_tick();
+    cart(p, id).pos[0] - before
+}
+
+/// Steps sent for vehicle `id`, and the number of ordinary movement or velocity packets.
+fn sent(p: &Probe, id: i32) -> (Vec<Vec<MinecartStep>>, usize) {
+    let (mut lists, mut ordinary) = (Vec::new(), 0);
+    for e in p.take_events() {
+        match e {
+            Event::Misc(Misc::MinecartSteps { id: of, steps }) if of == id => lists.push(steps),
+            Event::Entity(EntityEvent::Move(m)) if m.id == id => ordinary += 1,
+            Event::Entity(EntityEvent::Sync(s)) if s.id == id => ordinary += 1,
+            Event::Entity(EntityEvent::Motion { id: of, .. }) if of == id => ordinary += 1,
+            _ => {}
+        }
+    }
+    (lists, ordinary)
+}
+
+/// A straight line of powered rails, lit from below, from x = `a` to `b`.
+fn lit_line(p: &mut Probe, a: i32, b: i32) {
+    cmd(p, &format!("fill {a} -61 0 {b} -61 0 redstone_block"));
+    cmd(p, &format!("fill {a} -60 0 {b} -60 0 powered_rail[shape=east_west,powered=true]"));
+}
+
+/// The rule sets the speed: at 20 blocks a second, a cart on powered rails goes a block a tick and
+/// more. Before: 0.4 at most.
+#[test]
+fn improved_cart_outruns_eight_blocks() {
+    let (mut p, dir) = world("speed", true);
+    cmd(&mut p, "gamerule minecraft:max_minecart_speed 20");
+    lit_line(&mut p, 0, 80);
+    let id = vehicle(&mut p, "minecart 1.5 -60 0.5 {Motion:[0.5d,0d,0d]}");
+    let gone: Vec<f64> = (0..40).map(|_| tick_cart(&mut p, id)).collect();
+    // The limit, then one push of the powered rails a tick.
+    let last = gone[39];
+    assert!((last - 1.06).abs() < 1.0e-9, "blocks a tick: {last}");
+    assert!(gone.windows(2).all(|w| w[1] >= w[0] - 1.0e-9), "speeds up: {gone:?}");
+    let c = cart(&p, id);
+    assert!(c.on_rails && (c.pos[1] + 59.9).abs() < 1.0e-9, "on the rail: {:?}", c.pos);
+    assert_eq!(c.known_movement(true), c.vel);
+    finish(p, dir);
+}
+
+/// Without the experiment, nothing of it: 0.4 a tick, ordinary movement packets.
+#[test]
+fn old_cart_is_unchanged_without_the_flag() {
+    let (mut p, dir) = world("old", false);
+    lit_line(&mut p, 0, 60);
+    let id = vehicle(&mut p, "minecart 1.5 -60 0.5 {Motion:[0.5d,0d,0d]}");
+    client_near(&mut p);
+    p.take_events();
+    let mut far = 0.0f64;
+    for _ in 0..40 {
+        let from = cart(&p, id).pos[0];
+        ticks(&mut p, 1);
+        far = far.max(cart(&p, id).pos[0] - from);
+    }
+    assert!((far - 0.4).abs() < 1.0e-9, "blocks a tick: {far}");
+    let (lists, ordinary) = sent(&p, id);
+    assert!(lists.is_empty() && ordinary > 5, "{} lists, {ordinary} ordinary", lists.len());
+    assert!((cart(&p, id).pos[1] + 59.9375).abs() < 1.0e-9, "height {}", cart(&p, id).pos[1]);
+    finish(p, dir);
+}
+
+/// The clients get the way rail by rail, in one packet every three ticks, and no other movement
+/// packet; a cart placed at rest says nothing more, except once every 60 ticks.
+#[test]
+fn improved_cart_sends_steps() {
+    let (mut p, dir) = world("steps", true);
+    cmd(&mut p, "gamerule minecraft:max_minecart_speed 40");
+    lit_line(&mut p, 0, 60);
+    client_near(&mut p);
+    let id = vehicle(&mut p, "minecart 1.5 -60 0.5 {Motion:[1.5d,0d,0d]}");
+    ticks(&mut p, 1);
+    p.take_events();
+    ticks(&mut p, 12);
+    let (lists, ordinary) = sent(&p, id);
+    assert_eq!((lists.len(), ordinary), (4, 0), "{lists:?}");
+    for list in &lists {
+        assert!(list.len() > 4, "several rails a tick: {list:?}");
+        assert!(list.iter().all(|s| s.weight > 0.0 && s.weight <= 2.0));
+        assert!(list.windows(2).all(|w| w[1].pos[0] > w[0].pos[0]), "in the order of the way: {list:?}");
+        // The weights are the distances.
+        let way: f64 = list.windows(2).map(|w| w[1].pos[0] - w[0].pos[0]).sum();
+        let weights: f64 = list[1..].iter().map(|s| f64::from(s.weight)).sum();
+        assert!((way - weights).abs() < 1.0e-4, "{way} / {weights}");
+    }
+    assert!(lists[3].last().unwrap().pos[0] <= cart(&p, id).pos[0]);
+    cmd(&mut p, "setblock 20 -60 4 rail[shape=east_west]");
+    let id = vehicle(&mut p, "minecart 20.5 -60 4.5");
+    ticks(&mut p, 6);
+    p.take_events();
+    ticks(&mut p, 60);
+    let (lists, ordinary) = sent(&p, id);
+    assert_eq!((lists.len(), ordinary), (1, 0), "at rest: {lists:?}");
+    assert_eq!(lists[0].len(), 1);
+    assert_eq!((lists[0][0].pos, lists[0][0].weight), (cart(&p, id).pos, 1.0));
+    finish(p, dir);
+}
+
+/// A corner costs nothing: the cart takes it within its tick, distance kept. Each of its rails gives
+/// a step, turned along the way.
+#[test]
+fn improved_cart_takes_a_corner_within_a_tick() {
+    let (mut p, dir) = world("corner", true);
+    cmd(&mut p, "gamerule minecraft:max_minecart_speed 100");
+    cmd(&mut p, "fill 0 -60 0 3 -60 0 rail[shape=east_west]");
+    cmd(&mut p, "setblock 4 -60 0 rail[shape=south_west]");
+    cmd(&mut p, "fill 4 -60 1 4 -60 20 rail[shape=north_south]");
+    let id = vehicle(&mut p, "minecart 0.5 -60 0.5 {Motion:[4d,0d,0d]}");
+    p.s.minecarts_tick();
+    let c = cart(&p, id);
+    // 4 × 0.975 in all: 3.5 to the corner, the rest on its diagonal.
+    assert!(c.pos[0] > 4.0 && c.pos[0] < 4.5 && c.pos[2] > 0.5 && c.pos[2] < 1.0, "in the corner: {:?}", c.pos);
+    p.s.minecarts_tick();
+    let c = cart(&p, id);
+    assert!((c.pos[0] - 4.5).abs() < 1.0e-9 && c.pos[2] > 3.0, "past it, along z: {:?}", c.pos);
+    assert!((c.vel[2] - 4.0 * 0.975 * 0.975).abs() < 1.0e-6 && c.vel[0].abs() < 1.0e-6, "speed kept: {:?}", c.vel);
+    assert!((c.yaw.rem_euclid(180.0) - 90.0).abs() < 1.0e-3, "turned along z: {}", c.yaw);
+    finish(p, dir);
+}
+
+/// Rolling back and forth in the dip of two slopes, the cart comes to rest at the bottom instead of
+/// trembling for ever.
+#[test]
+fn improved_cart_rests_in_a_dip() {
+    let (mut p, dir) = world("dip", true);
+    cmd(&mut p, "fill 0 -60 0 0 -59 0 stone");
+    cmd(&mut p, "setblock 0 -58 0 rail[shape=east_west]");
+    cmd(&mut p, "setblock 1 -60 0 stone");
+    cmd(&mut p, "setblock 1 -59 0 rail[shape=ascending_west]");
+    cmd(&mut p, "setblock 2 -60 0 rail[shape=ascending_west]");
+    cmd(&mut p, "setblock 3 -60 0 rail[shape=ascending_east]");
+    cmd(&mut p, "setblock 4 -60 0 stone");
+    cmd(&mut p, "setblock 4 -59 0 rail[shape=ascending_east]");
+    cmd(&mut p, "fill 5 -60 0 5 -59 0 stone");
+    cmd(&mut p, "setblock 5 -58 0 rail[shape=east_west]");
+    let id = vehicle(&mut p, "minecart 1.5 -59 0.5");
+    let mut lowest = f64::MAX;
+    for _ in 0..600 {
+        p.s.minecarts_tick();
+        lowest = lowest.min(cart(&p, id).pos[1]);
+    }
+    let c = cart(&p, id);
+    assert!(lowest < -59.7, "rolled down: {lowest}");
+    // Like the game, it still goes from one side of the edge of the two rails to the other.
+    assert!((c.pos[0] - 3.0).abs() < 2.0e-5 && c.pos[1] < -59.89, "at the bottom: {:?}", c.pos);
+    assert_eq!(c.vel, [0.0; 3], "at rest");
+    finish(p, dir);
+}
+
+/// The rail laid on a block that a slope leans on: the cart climbs through it without a stop, tilted
+/// along the way.
+#[test]
+fn improved_cart_climbs_past_the_block_of_the_slope() {
+    let (mut p, dir) = world("climb", true);
+    cmd(&mut p, "gamerule minecraft:max_minecart_speed 40");
+    cmd(&mut p, "fill 0 -60 0 2 -60 0 rail[shape=east_west]");
+    cmd(&mut p, "setblock 3 -60 0 rail[shape=ascending_east]");
+    cmd(&mut p, "fill 4 -60 0 20 -60 0 stone");
+    cmd(&mut p, "fill 4 -59 0 20 -59 0 rail[shape=east_west]");
+    let id = vehicle(&mut p, "minecart 0.5 -60 0.5 {Motion:[0.9d,0d,0d]}");
+    let mut tilted = false;
+    for _ in 0..8 {
+        p.s.minecarts_tick();
+        tilted |= cart(&p, id).pitch.abs() > 40.0;
+    }
+    let c = cart(&p, id);
+    assert!(tilted, "never tilted");
+    assert!(c.pos[0] > 5.0 && (c.pos[1] + 58.9).abs() < 1.0e-6, "on the upper track: {:?}", c.pos);
+    assert!(c.vel[0] > 0.5, "speed {:?}", c.vel);
+    finish(p, dir);
+}
+
+/// A slow cart (0.05 a tick) takes the mob it touches aboard, and goes on: the old one needed 0.1.
+#[test]
+fn improved_cart_picks_a_mob_up_at_any_speed() {
+    for improved in [true, false] {
+        let (mut p, dir) = world(if improved { "mob" } else { "mob-old" }, improved);
+        cmd(&mut p, "fill 0 -60 0 9 -60 0 rail[shape=east_west]");
+        cmd(&mut p, "summon pig 2.2 -60 0.5 {NoAI:1b,NoGravity:1b}");
+        let id = vehicle(&mut p, "minecart 1.05 -60 0.5 {Motion:[0.05d,0d,0d]}");
+        for _ in 0..2 {
+            p.s.minecarts_tick();
+        }
+        assert_eq!(cart(&p, id).is_vehicle(), improved, "improved: {improved}");
+        if improved {
+            assert!(cart(&p, id).vel[0] > 0.04, "goes on: {:?}", cart(&p, id).vel);
+        }
+        finish(p, dir);
+    }
+}
+
+/// The blocks a fast cart crosses within its tick all see it: a detector rail jumped over lights up.
+#[test]
+fn improved_cart_lights_every_detector_it_crosses() {
+    let (mut p, dir) = world("detector", true);
+    cmd(&mut p, "gamerule minecraft:max_minecart_speed 100");
+    cmd(&mut p, "fill 0 -60 0 20 -60 0 rail[shape=east_west]");
+    cmd(&mut p, "setblock 2 -60 0 detector_rail[shape=east_west]");
+    let id = vehicle(&mut p, "minecart 0.5 -60 0.5 {Motion:[5d,0d,0d]}");
+    p.s.minecarts_tick();
+    assert!(cart(&p, id).pos[0] > 5.0, "past it: {:?}", cart(&p, id).pos);
+    assert_eq!(p.s.view().get_named(p.s.get([2, -60, 0]), "powered"), Some("true"));
+    finish(p, dir);
+}
+
+/// The item does not place a minecart on another one, and keeps the stack; elsewhere the cart is set
+/// on its rail at once, turned along it.
+#[test]
+fn improved_cart_is_not_placed_on_another() {
+    let (mut p, dir) = world("place", true);
+    cmd(&mut p, "setblock 2 -60 0 rail[shape=north_south]");
+    let c = Cart::new(crate::minecart::CKind::Rideable, 900_001, [2.5, -59.9375, 0.5]);
+    let mut set = c.clone();
+    p.s.improved_cart_placed(&mut set);
+    assert_eq!(set.pos, [2.5, -60.0 + 0.1, 0.5]);
+    assert_eq!(set.yaw.rem_euclid(180.0), 90.0, "along z");
+    assert!(!p.s.improved_place_taken(&set));
+    vehicle(&mut p, "minecart 2.9 -60 0.5");
+    assert!(p.s.improved_place_taken(&set));
+    finish(p, dir);
+}
+
+/// Out of the rails, it falls and slides like an entity, level on the ground.
+#[test]
+fn improved_cart_lies_flat_on_the_ground() {
+    let (mut p, dir) = world("ground", true);
+    let id = vehicle(&mut p, "minecart 2.5 -58 0.5 {Motion:[0.3d,0d,0d]}");
+    for _ in 0..60 {
+        p.s.minecarts_tick();
+    }
+    let c = cart(&p, id);
+    assert!(c.on_ground && !c.on_rails && c.pos[1] == -60.0, "{:?}", c.pos);
+    assert!(c.pitch.abs() < 1.0e-3 && c.pos[0] > 2.6, "pitch {} at {:?}", c.pitch, c.pos);
+    finish(p, dir);
+}
