@@ -353,8 +353,8 @@ impl Server {
         }
     }
 
-    /// Linked halves of a double plant: the half that loses its sister → air; the lower one also tests
-    /// its survival when the block below changes.
+    /// Linked halves of a double plant: the half that loses its sister → air; both test their
+    /// survival when anything changes around them, as any plant does.
     fn double_plant_shape(&self, s: u32, p: P, dir: Dir, ns: u32) -> u32 {
         let v = self.view();
         let half = v.get(s, PropKey::Half).unwrap_or("lower");
@@ -363,7 +363,7 @@ impl Server {
             || lower != (dir == Dir::Up)
             || (v.block(ns) == v.block(s) && v.get(ns, PropKey::Half) != Some(half))
         {
-            if lower && dir == Dir::Down && !self.can_survive(s, p) { self.air() } else { s }
+            if self.can_survive(s, p) { s } else { self.air() }
         } else {
             self.air()
         }
