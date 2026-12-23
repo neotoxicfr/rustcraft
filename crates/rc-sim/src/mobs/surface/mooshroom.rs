@@ -60,7 +60,7 @@ pub(crate) fn fill_held(s: &mut Server, slot: usize, result: Stack, limit_creati
     let creative = s.game_mode == 1;
     let held = s.held as usize;
     if limit_creative && creative {
-        let has = s.slots.iter().flatten().any(|t| t.id == result.id && t.components == result.components);
+        let has = s.slots.iter().flatten().any(|t| crate::items::same(t, &result));
         if !has {
             let _ = s.pickup_into_inventory(result, true, held);
         }

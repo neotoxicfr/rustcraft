@@ -161,6 +161,8 @@ pub struct Cmds {
     /// Player level (singleplayer: 4 if cheats, otherwise 0).
     pub op: u8,
     pub scores: scores::Board,
+    /// `nbt` contents resolved since the start of the text being resolved.
+    pub(crate) nbt_texts: u32,
     /// Command storage (`command_storage_*.dat`): identifier → compound.
     pub storage: BTreeMap<String, Nbt>,
     /// Namespaces of the storage to save (the game keeps one file and one dirty mark per namespace).
@@ -530,6 +532,7 @@ impl Cmds {
         }
         d.particle_check = Some(cmds_basic::check_particle);
         d.feature_check = Some(cmds_s9d::feature_check(data));
+        d.error_text = Some(cmds_ents::error_text);
         d.dimensions = crate::server::DIMENSIONS.iter().map(|s| (*s).to_owned()).collect();
         d.summonable = data
             .registry("minecraft:entity_type")
@@ -555,6 +558,7 @@ impl Cmds {
             pack_rules: Default::default(),
             op,
             scores: scores::Board::read(world),
+            nbt_texts: 0,
             storage: cmds_data::read_storage(world),
             storage_dirty: BTreeSet::new(),
             forced: cmds_world::read_forced(dim_dir),
@@ -692,7 +696,7 @@ fn parse_text(lvl: &Level, data: &rc_commands::Data, text: &str, op: u8, no_allo
 
 /// Parse error text as the game writes it in its logs and macro messages: message, then "at
 /// position N: …<--[HERE]".
-fn log_text(e: &rc_commands::CmdError, input: &[char]) -> String {
+pub(crate) fn log_text(e: &rc_commands::CmdError, input: &[char]) -> String {
     let msg = cmds_ents::plain(&tr(e.key, e.args.iter().map(|a| text::A::S(a.clone())).collect()));
     let Some(c) = e.cursor else { return msg };
     let c = c.min(input.len());

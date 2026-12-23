@@ -735,6 +735,7 @@ fn to_network(ty: &str, v: &Nbt, n: &Names<'_>, how: Reading) -> Option<Vec<u8>>
         "painting/variant" => write_varint(&mut w, id_of(n.paintings, str_of(v)?)? + 1),
         "instrument" => write_varint(&mut w, id_of(n.instruments, str_of(v)?)? + 1),
         "fireworks" => {
+            // A byte without sign: 200 is saved as -56.
             write_varint(&mut w, v.get("flight_duration").and_then(int).unwrap_or(0) & 0xff);
             let explosions = elements(v.get("explosions"))?;
             write_varint(&mut w, explosions.len() as i32);
@@ -1131,6 +1132,9 @@ mod tests {
             );
             assert_eq!(stack_from_nbt(&nbt, &n), Some(p));
             assert_eq!(stack_to_nbt(None, &n), Nbt::Compound(vec![]));
+            // A flight of 200 is saved as the byte -56 and sent as 200.
+            let rocket = Nbt::Compound(vec![("flight_duration".into(), Nbt::Byte(-56))]);
+            assert_eq!(to_network("minecraft:fireworks", &rocket, &n, Reading { strict: true, depth: 0 }), Some(vec![0xC8, 1, 0]));
         }
     }
 

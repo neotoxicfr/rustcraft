@@ -902,6 +902,12 @@ pub(crate) fn in_server_language<T>(english: &rc_text::Lang, f: impl FnOnce(&rc_
     })
 }
 
+/// Command error quoted in the message of another one (a text component's selector), in the
+/// server's language.
+pub(crate) fn error_text(key: &str, args: &[String]) -> String {
+    plain(&Component::translate(key, args.iter().map(|a| rc_text::Arg::Text(a.clone())).collect()))
+}
+
 /// Plain text of a component in the server's language (error parameters passed as a string by
 /// the game).
 pub fn plain(c: &Component) -> String {

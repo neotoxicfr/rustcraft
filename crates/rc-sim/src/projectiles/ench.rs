@@ -8,6 +8,7 @@ use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
 use crate::player::Stack;
+use crate::progress::pred::num;
 use crate::resource_id::id_eq;
 use crate::server::Server;
 
@@ -58,10 +59,10 @@ pub(crate) fn has_component(
 
 /// Value per level.
 pub fn level_value(v: &Value, lvl: i32) -> f32 {
-    if let Some(n) = v.as_f64() {
+    if let Some(n) = num(v) {
         return n as f32;
     }
-    let f = |k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
+    let f = |k: &str| num(&v[k]).unwrap_or(0.0) as f32;
     match v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
         "linear" => f("base") + f("per_level_above_first") * (lvl - 1) as f32,
         "constant" => f("value"),
@@ -78,7 +79,7 @@ pub fn level_value(v: &Value, lvl: i32) -> f32 {
         "lookup" => {
             let vals = v["values"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             match vals.get((lvl - 1).max(0) as usize) {
-                Some(x) if lvl >= 1 && (lvl as usize) <= vals.len() => x.as_f64().unwrap_or(0.0) as f32,
+                Some(x) if lvl >= 1 && (lvl as usize) <= vals.len() => num(x).unwrap_or(0.0) as f32,
                 _ => level_value(&v["fallback"], lvl),
             }
         }

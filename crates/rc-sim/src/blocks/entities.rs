@@ -1874,8 +1874,13 @@ impl Server {
         crate::nbtio::int(it, "count").unwrap_or(1) as i32
     }
 
+    /// Same item and same components, whatever the order these were written in.
     pub(super) fn same_item(a: &Nbt, b: &Nbt) -> bool {
-        a.get("id") == b.get("id") && a.get("components") == b.get("components")
+        a.get("id") == b.get("id")
+            && match (a.get("components"), b.get("components")) {
+                (Some(x), Some(y)) => crate::items::nbt_eq(x, y),
+                (x, y) => x == y,
+            }
     }
 
     /// Maximum stack size of item `it` (`max_stack_size` component included).
@@ -2369,7 +2374,7 @@ impl Server {
 
     /// Block entity data as the game saves it now: the stored NBT with the live state of a
     /// simulated furnace or brewing stand written over it (their NBT is only rewritten before
-    /// a save, so it is stale in between).
+    /// a save, so it is stale in between), and the fields a sign does not hold yet.
     pub(crate) fn live_block_data(&self, p: P) -> Option<Nbt> {
         let mut n = self.be_get(p)?.clone();
         match self.cont_kind(self.get(p)) {
@@ -2384,6 +2389,9 @@ impl Server {
                 }
             }
             _ => {}
+        }
+        if crate::solo_packets::sign_lacks_fields(&n) {
+            crate::solo_packets::settle_sign(&mut n);
         }
         Some(n)
     }

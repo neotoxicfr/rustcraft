@@ -9,12 +9,13 @@ description = "Client-side chat commands: tree, parsing, suggestions, usage (doc
 
 [dependencies]
 hashbrown = { workspace = true }
+rc-proto.workspace = true
 rc-proto-v777.workspace = true
 rc-data.workspace = true
+rc-text.workspace = true
 
 [dev-dependencies]
 rc-testdata.workspace = true
-rc-proto.workspace = true
 
 [lints]
 workspace = true

@@ -11,7 +11,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::item::ItemStack;
 use serde_json::Value;
 
-use crate::items::{Items, component};
+use crate::items::{Items, canonical, component, json_data, nbt_eq};
 use crate::netstack::NetCodec;
 use crate::player::Stack;
 use crate::progress::pred::{in_set, json_eq_nbt};
@@ -48,7 +48,7 @@ impl ComponentTests {
         if json_eq_nbt(value, &have) {
             return true;
         }
-        // Two ways to write one value: the same text, or the same bytes for the network.
+        // Two ways to write one value: the same text, or the same form once read by the game.
         let want = json_to_nbt(value);
         match name.as_ref() {
             "minecraft:custom_name" | "minecraft:item_name" => rc_text::from_nbt(&want) == rc_text::from_nbt(&have),
@@ -60,8 +60,8 @@ impl ComponentTests {
                 lines(&want).is_some_and(|w| lines(&have) == Some(w))
             }
             _ => {
-                let bytes = |v| self.net.encode(&self.items, &name, v, 0);
-                bytes(&want).is_some_and(|w| bytes(&have) == Some(w))
+                let (want, have) = (canonical(&name, &json_data(value)), canonical(&name, &have));
+                want.zip(have).is_some_and(|(w, h)| nbt_eq(&w, &h))
             }
         }
     }

@@ -170,6 +170,10 @@ impl crate::loot::LootWorld for LootView<'_> {
         self.entities
     }
 
+    fn item_test(&self, p: &Value, s: Option<&Stack>) -> Option<bool> {
+        Some(self.sv.p_item(p, s))
+    }
+
     fn attacker_level(&self, ench: &str) -> i32 {
         self.ctx.attacker.map_or(0, |w| self.sv.w_enchantment_level(w, &full_id(ench)))
     }
@@ -264,45 +268,54 @@ impl crate::randsrc::Rand for LocalRand {
 // ---------------------------------------------------------------------------------------------
 // Bounds.
 
-fn num(v: &Value) -> Option<f64> {
-    v.as_f64()
+/// A number, or the byte 0 or 1 of a value written in a command (`{min:1b}`), which its JSON holds
+/// as a boolean.
+pub(crate) fn num(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b))))
 }
 
-/// Integer bounds: a lone number or `{min, max}` (absent: everything).
+/// Whole number, a real cut to an int.
+pub(crate) fn whole(v: &Value) -> Option<i64> {
+    v.as_i64().or_else(|| num(v).map(|n| n as i64))
+}
+
+/// Flag of a pack file or of a command: any number but zero is set (0.5 and 256 too).
+pub(crate) fn flag(v: &Value) -> Option<bool> {
+    num(v).map(|n| n != 0.0)
+}
+
+/// Integer bounds: a lone number or `{min, max}` (absent: everything), reals cut to ints.
 pub fn ints(v: Option<&Value>, x: i64) -> bool {
     match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|m| m as i64 == x),
+        None => true,
         Some(Value::Object(o)) => {
-            o.get("min").and_then(num).is_none_or(|m| x as f64 >= m)
-                && o.get("max").and_then(num).is_none_or(|m| x as f64 <= m)
+            o.get("min").and_then(num).is_none_or(|m| x >= m as i64)
+                && o.get("max").and_then(num).is_none_or(|m| x <= m as i64)
         }
-        _ => true,
+        Some(v) => num(v).is_none_or(|m| m as i64 == x),
     }
 }
 
 /// Real bounds.
 pub fn doubles(v: Option<&Value>, x: f64) -> bool {
     match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|m| m == x),
+        None => true,
         Some(Value::Object(o)) => {
             o.get("min").and_then(num).is_none_or(|m| x >= m) && o.get("max").and_then(num).is_none_or(|m| x <= m)
         }
-        _ => true,
+        Some(v) => num(v).is_none_or(|m| m == x),
     }
 }
 
 /// Real bounds compared to a square.
 pub fn doubles_sqr(v: Option<&Value>, x2: f64) -> bool {
     match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|m| m * m == x2),
+        None => true,
         Some(Value::Object(o)) => {
             o.get("min").and_then(num).is_none_or(|m| x2 >= m * m)
                 && o.get("max").and_then(num).is_none_or(|m| x2 <= m * m)
         }
-        _ => true,
+        Some(v) => num(v).is_none_or(|m| m * m == x2),
     }
 }
 
@@ -319,8 +332,9 @@ pub fn in_set(v: &Value, id: &str, tag: &dyn Fn(&str, &str) -> bool) -> bool {
     }
 }
 
+/// Flag `k`, read by [`flag`].
 fn opt_bool(v: &Value, k: &str) -> Option<bool> {
-    v.get(k).and_then(Value::as_bool)
+    flag(v.get(k)?)
 }
 
 /// Components an entity can carry besides those of its species (named `species/part`).
@@ -401,7 +415,7 @@ pub fn json_eq_nbt(j: &Value, n: &Nbt) -> bool {
 fn nbt_of_json(v: &Value) -> Option<Nbt> {
     match v {
         Value::String(s) => crate::commands::snbt::parse(s).ok(),
-        o => Some(crate::recipes::json_to_nbt(o)),
+        o => Some(crate::items::json_data(o)),
     }
 }
 
@@ -448,7 +462,7 @@ impl Server {
                 return Some(v.clone());
             }
         }
-        self.life.items.default_component(s, name).map(|v| crate::recipes::json_to_nbt(&v))
+        self.life.items.default_component(s, name).map(|v| crate::items::json_data(&v))
     }
 
 }
@@ -518,10 +532,14 @@ item_predicates! {
     /// components (stack, entity, block entity), each read by `comp`.
     fn p_components_of(&self, p: &Value, comp: &dyn Fn(&str) -> Option<Nbt>) -> bool {
         if let Some(Value::Object(exact)) = p.get("components") {
+            // Both sides in the game's form, as it reads them (`{text:"A"}` is "A").
             for (k, want) in exact {
-                match comp(&full_id(k.trim_start_matches('!'))) {
-                    Some(have) if json_eq_nbt(want, &have) => {}
-                    _ => return false,
+                let id = full_id(k.trim_start_matches('!'));
+                let Some(have) = comp(&id) else { return false };
+                let have = crate::items::canonical(&id, &have).unwrap_or(have);
+                let Some(want) = crate::items::canonical(&id, &crate::items::json_data(want)) else { return false };
+                if !crate::items::nbt_eq(&want, &have) {
+                    return false;
                 }
             }
         }
@@ -605,6 +623,8 @@ item_predicates! {
                 nbt_of_json(p).is_some_and(|want| crate::commands::select::nbt_matches(&want, &have))
             }
             "minecraft:container" | "minecraft:bundle_contents" => {
+                // Without the component, false even with nothing asked of the contents
+                // (`clear @s *[container~{}]` must not take the whole inventory).
                 let Some(Nbt::List(l)) = comp(kind) else { return false };
                 let items: Vec<Stack> =
                     l.iter().filter_map(|e| Stack::from_nbt(e.get("item").unwrap_or(e))).collect();
@@ -669,7 +689,7 @@ item_predicates! {
                 let Some(c) = comp(kind) else { return false };
                 let explosions: Vec<&Nbt> = crate::nbtio::list(c.get("explosions")).iter().collect();
                 self.p_coll(p.get("explosions"), &explosions, |w, e| firework_test(w, e))
-                    && ints(p.get("flight_duration"), c.get("flight_duration").and_then(Nbt::as_i64).unwrap_or(0))
+                    && ints(p.get("flight_duration"), i64::from(crate::items::flight_duration(&c)))
             }
             "minecraft:attribute_modifiers" => {
                 // List `{type, id, amount, operation, slot}` (old form `{modifiers: […]}` also read).
@@ -838,9 +858,9 @@ impl Server {
             return false;
         }
         if let Some(n) = b.get("nbt") {
-            let Some(be) = self.be_get(p) else { return false };
+            let Some(be) = self.block_data_view(p) else { return false };
             let Some(want) = nbt_of_json(n) else { return false };
-            if !crate::commands::select::nbt_matches(&want, be) {
+            if !crate::commands::select::nbt_matches(&want, &be) {
                 return false;
             }
         }
@@ -1261,7 +1281,7 @@ impl Server {
                     .all(|s| v.get(*s).is_none_or(|ip| self.p_item(ip, self.w_equipment(w, s).as_ref())))
             }
             "minecraft:periodic_tick" => {
-                let n = v.as_i64().unwrap_or(1).max(1);
+                let n = whole(v).unwrap_or(1).max(1);
                 let tc = match (self.w_mob(w), w) {
                     (Some(m), _) => i64::from(m.tick_count),
                     (None, Who::E(E::Player)) => self.life.vit.age as i64,
@@ -1440,7 +1460,7 @@ impl Server {
         }
         if let Some(Value::Object(recipes)) = v.get("recipes") {
             for (id, want) in recipes {
-                if known.contains(full_id(id).as_ref()) != want.as_bool().unwrap_or(true) {
+                if known.contains(full_id(id).as_ref()) != flag(want).unwrap_or(true) {
                     return false;
                 }
             }
@@ -1531,7 +1551,7 @@ impl Server {
         if let Some(Value::Array(tags)) = p.get("tags") {
             for t in tags {
                 let id = t["id"].as_str().unwrap_or("");
-                let expected = t["expected"].as_bool().unwrap_or(true);
+                let expected = flag(&t["expected"]).unwrap_or(true);
                 let has = match id.strip_prefix('#') {
                     Some(tag) => self.p_tag("minecraft:damage_type", tag, &d.ty),
                     None => id_eq(id, &d.ty),
@@ -1629,7 +1649,7 @@ impl Server {
             "minecraft:location_check" => {
                 let Some(o) = ctx.origin else { return false };
                 // W8c: offsets at the condition's first level (`offsetX/Y/Z`).
-                let off = |k: &str| v[k].as_i64().unwrap_or(0) as f64;
+                let off = |k: &str| whole(&v[k]).unwrap_or(0) as f64;
                 match v.get("predicate") {
                     Some(p) => {
                         self.p_entity_location(p, [o[0] + off("offsetX"), o[1] + off("offsetY"), o[2] + off("offsetZ")])
@@ -1669,7 +1689,7 @@ impl Server {
             "minecraft:time_check" => {
                 let clock = v["clock"].as_str().unwrap_or("minecraft:overworld");
                 let mut t = self.clocks.iter().find(|c| id_eq(clock, &c.0)).map_or(self.time, |c| c.1);
-                if let Some(p) = v["period"].as_i64()
+                if let Some(p) = whole(&v["period"])
                     && p != 0
                 {
                     t %= p;
@@ -1839,7 +1859,7 @@ impl Server {
     fn p_int_range(&self, r: &Value, x: i32, ctx: &Ctx<'_>) -> bool {
         match r {
             Value::Null => true,
-            Value::Number(n) => n.as_i64() == Some(i64::from(x)),
+            Value::Number(_) | Value::Bool(_) => ints(Some(r), i64::from(x)),
             Value::Object(o) if o.values().all(Value::is_number) => ints(Some(r), i64::from(x)),
             _ => self.with_loot(ctx, |loot, lctx, rng| loot.int_test(r, &Value::from(x), lctx, rng)),
         }

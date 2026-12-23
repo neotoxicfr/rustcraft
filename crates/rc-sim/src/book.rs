@@ -36,11 +36,7 @@ impl Server {
 
     fn result_display(&self, v: &Value) -> SlotDisplay {
         let Some(t) = v["id"].as_str() else { return SlotDisplay::Empty };
-        let s = crate::player::Stack {
-            id: t.to_owned(),
-            count: v["count"].as_i64().unwrap_or(1) as i32,
-            components: v.get("components").filter(|c| c.is_object()).map(crate::recipes::json_to_nbt),
-        };
+        let s = crate::items::stack_of_json(t, v["count"].as_i64().unwrap_or(1) as i32, &v["components"]);
         self.net(Some(&s)).map_or(SlotDisplay::Empty, SlotDisplay::Stack)
     }
 
@@ -63,11 +59,7 @@ impl Server {
 
     /// Result stack displayed: item `id`, count, components of the recipe result.
     fn book_stack(&self, id: &str, count: i32, result: &Value) -> SlotDisplay {
-        let s = crate::player::Stack {
-            id: id.to_owned(),
-            count,
-            components: result.get("components").filter(|c| c.is_object()).map(crate::recipes::json_to_nbt),
-        };
+        let s = crate::items::stack_of_json(id, count, &result["components"]);
         self.net(Some(&s)).map_or(SlotDisplay::Empty, SlotDisplay::Stack)
     }
 

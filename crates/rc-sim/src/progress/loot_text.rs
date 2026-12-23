@@ -15,6 +15,7 @@ use crate::server::Server;
 struct LentTextReader<'s> {
     sv: &'s Server,
     entity: Who<'s>,
+    nbt_texts: u32,
 }
 
 impl<'s> LentTextReader<'s> {
@@ -70,6 +71,10 @@ impl TextReader for LentTextReader<'_> {
         self.sv.w_nbt(self.held(e))
     }
 
+    fn nbt_texts(&mut self) -> &mut u32 {
+        &mut self.nbt_texts
+    }
+
     fn display_of(&self, e: E) -> Component {
         match self.held(e) {
             Who::E(e) => self.sv.ent_display(e),
@@ -85,7 +90,7 @@ impl TextReader for LentTextReader<'_> {
 /// `text` with its contents resolved for `entity`; `None` when they cannot be (the draw then keeps
 /// the text as its table writes it, like the game).
 pub(super) fn resolve(sv: &Server, entity: Who<'_>, text: &Nbt) -> Option<Nbt> {
-    let mut reader = LentTextReader { sv, entity };
+    let mut reader = LentTextReader { sv, entity, nbt_texts: 0 };
     let src = reader.source();
     reader.resolve(&src, text, src.entity, 0).ok()
 }

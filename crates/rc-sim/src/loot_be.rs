@@ -6,6 +6,7 @@
 use rc_proto::nbt::Nbt;
 
 use crate::nbtio::{list, set};
+use crate::player::Stack;
 
 /// Families of block entities by identifier.
 fn is_container(id: &str) -> bool {
@@ -67,6 +68,82 @@ pub fn carried(id: &str) -> &'static [&'static str] {
         "minecraft:enchanting_table" => &["CustomName"],
         _ => &[],
     }
+}
+
+/// Number of slots of the contents (`Items`) a block entity reads, by type.
+fn stored_slots(id: &str) -> Option<usize> {
+    Some(match id {
+        "minecraft:hopper" | "minecraft:brewing_stand" => 5,
+        "minecraft:dispenser" | "minecraft:dropper" | "minecraft:crafter" => 9,
+        "minecraft:furnace" | "minecraft:blast_furnace" | "minecraft:smoker" | "minecraft:shelf" => 3,
+        "minecraft:campfire" => 4,
+        "minecraft:chiseled_bookshelf" => 6,
+        _ if is_container(id) => 27,
+        _ => return None,
+    })
+}
+
+/// Field of the block entities that keep a single stack, by type.
+fn single_stack(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "minecraft:jukebox" => "RecordItem",
+        "minecraft:decorated_pot" | "minecraft:brushable_block" => "item",
+        "minecraft:lectern" => "Book",
+        _ => return None,
+    })
+}
+
+/// The stacks of a block entity just read (chunk, command, placed item) in the form every other
+/// stack has (`Stack::from_nbt`): the contents are kept as NBT and compared as such, so a chest
+/// written by hand or by an older version would otherwise never stack with the same item thrown
+/// in. Like the game's own reading, a stack it refuses goes, the last entry of a slot wins, and
+/// the slots end up in order.
+pub(crate) fn settle_stacks(be: &mut Nbt) {
+    let id = be.get("id").and_then(Nbt::as_str).unwrap_or("");
+    let (size, single) = (stored_slots(id), single_stack(id));
+    let Nbt::Compound(fields) = be else { return };
+    if let Some(size) = size
+        && let Some((_, Nbt::List(items))) = fields.iter_mut().find(|(k, _)| k == "Items")
+        && !already_settled(items, size)
+    {
+        let mut slots: Vec<Option<Nbt>> = vec![None; size];
+        for it in items.iter() {
+            // An unsigned byte, 0 when absent; anything else refuses the entry.
+            let slot = it.get("Slot").map_or(Some(0), Nbt::as_i64).map(|s| usize::from(s as u8));
+            if let Some(slot) = slot.filter(|&s| s < size)
+                && let Some(st) = Stack::from_nbt(it)
+            {
+                slots[slot] = Some(st.to_nbt(Some(slot as i8)));
+            }
+        }
+        *items = slots.into_iter().flatten().collect();
+    }
+    if let Some(key) = single
+        && let Some(i) = fields.iter().position(|(k, _)| k == key)
+    {
+        match Stack::from_nbt(&fields[i].1) {
+            Some(st) => fields[i].1 = st.to_nbt(None),
+            None => drop(fields.remove(i)),
+        }
+    }
+}
+
+/// Contents `settle_stacks` would leave as they are, told without decoding: the usual case, no
+/// stack with components.
+fn already_settled(items: &[Nbt], size: usize) -> bool {
+    let mut next = 0;
+    items.iter().all(|it| {
+        let Nbt::Compound(f) = it else { return false };
+        let (Some(Nbt::Byte(slot)), Some(Nbt::String(id)), Some(Nbt::Int(count))) =
+            (it.get("Slot"), it.get("id"), it.get("count"))
+        else {
+            return false;
+        };
+        let slot = i64::from(*slot);
+        let in_order = slot >= next && slot < size as i64;
+        next = slot + 1;
+        f.len() == 3 && in_order && *count > 0 && id.contains(':') && id != "minecraft:air"
+    })
 }
 
 /// `Items` list (`Slot` slots) → `container` component (`slot`, `item`).
@@ -221,8 +298,13 @@ pub fn apply(be: &mut Nbt, comps: &Nbt, op: bool) {
         let ty = data.iter().find(|(k, _)| k == "id").and_then(|(_, v)| v.as_str()).unwrap_or("");
         let same = if ty.contains(':') { ty == id } else { id.strip_prefix("minecraft:") == Some(ty) };
         if same && (op || !OP_ONLY.contains(&id.as_str())) {
+            // What a component stands for (contents, name, lock, texts of a sign…) is the stack's own
+            // component or its default, never its data; sealed loot alone waits for one to change it.
+            let own = |k: &str| {
+                carried(&id).contains(&k) && !matches!(k, "LootTable" | "LootTableSeed" | "conditionMet" | "powered")
+            };
             for (k, v) in data {
-                if k != "id" && k != "x" && k != "y" && k != "z" {
+                if !matches!(k.as_str(), "id" | "x" | "y" | "z") && !own(k) {
                     set(be, k, v.clone());
                 }
             }
@@ -312,4 +394,5 @@ pub fn apply(be: &mut Nbt, comps: &Nbt, op: bool) {
     } else {
         set(be, "components", Nbt::Compound(kept));
     }
+    settle_stacks(be);
 }

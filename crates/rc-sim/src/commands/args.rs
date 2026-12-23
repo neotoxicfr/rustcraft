@@ -405,6 +405,7 @@ impl Server {
                 } else if chars.get(i) == Some(&'=') {
                     i += 1;
                     let v = snbt::parse_at(&chars, &mut i).ok()?;
+                    let v = crate::items::canonical(&key, &v).unwrap_or(v);
                     comps.push((key, v));
                 }
                 while i < chars.len() && chars[i].is_whitespace() {
@@ -566,7 +567,11 @@ impl Server {
     /// Text component (`component`): SNBT → component, server contents resolved.
     pub fn arg_component(&mut self, src: &Src, text: &str, target: Option<E>) -> Result<Component, Fail> {
         let n = snbt::parse(text).map_err(|_| Fail(tr!("argument.component.invalid", "")))?;
-        let n = self.resolve_component(src, &n, target, 0)?;
+        let read = rc_commands::text_schema::read(&n, Some(&self.cmd.data));
+        if let Some(why) = read.error {
+            return Err(Fail(tr!("argument.component.invalid", why)));
+        }
+        let n = self.resolve_component(src, &read.value.unwrap_or(n), target, 0)?;
         rc_text::from_nbt(&n).ok_or_else(|| Fail(tr!("argument.component.invalid", "")))
     }
 
@@ -587,6 +592,9 @@ pub(crate) trait TextReader {
     /// What the `nbt` contents read of entity `e`.
     fn nbt_of(&mut self, e: E) -> Nbt;
 
+    /// `nbt` contents resolved so far in the text being read.
+    fn nbt_texts(&mut self) -> &mut u32;
+
     /// Displayed name of `e`.
     fn display_of(&self, e: E) -> Component {
         self.server().ent_display(e)
@@ -598,16 +606,21 @@ pub(crate) trait TextReader {
     }
 
     /// Resolution of the `selector`, `score`, `nbt` contents (the resolution of text components):
-    /// resolved content, then children added, then the component's style applied on top.
+    /// resolved content, then children added, then the component's style applied on top. The text
+    /// shown on hover is resolved too, at every level.
     fn resolve(&mut self, src: &Src, n: &Nbt, target: Option<E>, depth: u32) -> Result<Nbt, Fail> {
+        if depth == 0 {
+            *self.nbt_texts() = 0;
+        }
         if depth > 100 {
             return Ok(n.clone());
         }
         match n {
             Nbt::List(l) => {
+                // The first text of a list carries the others as its children.
                 let mut out = Vec::new();
-                for e in l {
-                    out.push(self.resolve(src, e, target, depth + 1)?);
+                for (i, e) in l.iter().enumerate() {
+                    out.push(self.resolve(src, e, target, depth + u32::from(i > 0))?);
                 }
                 Ok(Nbt::List(out))
             }
@@ -615,9 +628,26 @@ pub(crate) trait TextReader {
                 let mut f = f.clone();
                 for key in ["extra", "with"] {
                     if let Some(i) = f.iter().position(|(k, _)| k == key) {
-                        let v = self.resolve(src, &f[i].1, target, depth + 1)?;
-                        f[i].1 = v;
+                        // Each child or argument is one level down, the list itself is none.
+                        if let Nbt::List(texts) = &mut f[i].1 {
+                            for t in texts {
+                                *t = self.resolve(src, t, target, depth + 1)?;
+                            }
+                        }
                     }
+                }
+                if let Some(i) = f.iter().position(|(k, _)| k == "hover_event")
+                    && f[i].1.get("action").and_then(Nbt::as_str) == Some("show_text")
+                    && let Some(text) = f[i].1.get("value").cloned()
+                {
+                    let text = self.resolve(src, &text, target, depth + 1)?;
+                    crate::nbtio::set(&mut f[i].1, "value", text);
+                }
+                // The fallback of a sprite or a head is a text; that of a translation a plain string.
+                if f.iter().any(|(k, _)| k == "sprite" || k == "player")
+                    && let Some(i) = f.iter().position(|(k, _)| k == "fallback")
+                {
+                    f[i].1 = self.resolve(src, &f[i].1.clone(), target, depth + 1)?;
                 }
                 let get = |k: &str| f.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
                 // Explicit type, otherwise the first content present in the game's reading order.
@@ -784,6 +814,11 @@ pub(crate) trait TextReader {
     /// storage), written as SNBT (coloured, or raw with `plain`) or read as components
     /// (`interpret`), joined by the separator (`, ` without style by default).
     fn nbt_text(&mut self, src: &Src, f: &[(String, Nbt)], target: Option<E>, depth: u32) -> Result<Nbt, Fail> {
+        // Past this many such contents in one text (data that quotes itself), the rest is empty.
+        if *self.nbt_texts() > 65_536 {
+            return Ok(Nbt::String(String::new()));
+        }
+        *self.nbt_texts() += 1;
         let get = |k: &str| f.iter().find(|(x, _)| x == k).map(|(_, v)| v);
         let flag = |k: &str| get(k).and_then(Nbt::as_i64).is_some_and(|v| v != 0);
         let (interpret, plain) = (flag("interpret"), flag("plain"));
@@ -804,8 +839,10 @@ pub(crate) trait TextReader {
         for tag in &elements {
             if interpret {
                 // Tag unreadable as a component: ignored.
-                if rc_text::from_nbt(tag).is_some()
-                    && let Ok(r) = self.resolve(src, tag, target, depth + 1)
+                let read = rc_commands::text_schema::read(tag, Some(&self.server().cmd.data));
+                if read.error.is_none()
+                    && let Some(text) = read.value
+                    && let Ok(r) = self.resolve(src, &text, target, depth + 1)
                 {
                     parts.push(r);
                 }
@@ -835,6 +872,10 @@ impl TextReader for Server {
 
     fn nbt_of(&mut self, e: E) -> Nbt {
         self.readable_nbt(e)
+    }
+
+    fn nbt_texts(&mut self) -> &mut u32 {
+        &mut self.cmd.nbt_texts
     }
 }
 

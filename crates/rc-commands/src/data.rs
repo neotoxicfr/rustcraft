@@ -193,6 +193,7 @@ pub struct Data {
     /// Sounds offered by `available_sounds` when set (former path); empty: the sound event
     /// registry, read where it is.
     pub sounds: Vec<String>,
+    /// Screen effects offered by `post_effects`: only the client knows them, from its shaders.
     pub post_effects: Vec<String>,
     /// Summonable entity types: identifier and name translation key.
     pub summonable: Vec<(String, String)>,
@@ -208,6 +209,9 @@ pub struct Data {
     pub particle_check: Option<ParticleCheck>,
     /// Same for the features written inline (`/place feature {…}`).
     pub feature_check: Option<FeatureCheck>,
+    /// Text of a command error (key, parameters), for the messages that quote one (a selector
+    /// inside a text component). `None`: the key itself.
+    pub error_text: Option<fn(&str, &[String]) -> String>,
     /// Objective criteria (about 10 000, one per statistic), listed at the first suggestion that
     /// needs them and kept until a registry changes: they name the entries of several registries,
     /// which the client receives from each server it joins (so never a list shared by the process).
