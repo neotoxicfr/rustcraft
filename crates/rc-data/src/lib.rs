@@ -9,6 +9,7 @@ pub mod ids;
 pub mod jar;
 pub mod java_math;
 pub mod model;
+mod on_demand;
 pub mod ordered_json;
 pub mod pack_filter;
 pub mod pack_format;
@@ -32,6 +33,7 @@ pub use prepare::{BuildInfo, build_info};
 pub use prepare::{biome_from_json, dimension_type_from_json, env_arg, read_ease, timeline_from_json};
 pub use world_types::{Entries, WorldEntries, WorldTypes, check_world_timelines, resolve_timelines};
 pub use prepare::{Install, cache_root, commands_path, load_cached, load_or_prepare, locate, prepare};
+pub use on_demand::datafix_tables;
 pub use shader_table::{ShaderTable, shader_table};
 
 use std::path::{Path, PathBuf};

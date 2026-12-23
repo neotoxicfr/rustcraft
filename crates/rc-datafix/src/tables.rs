@@ -3,8 +3,8 @@
 //! item numbers to items.
 //!
 //! They are not written in the repository: `tools/extractor/datafix_tables` takes them out of the
-//! player's installed game, into a file kept with the other prepared data. A file that is missing,
-//! cut, or whose tables do not have the size they have in the game is refused as a whole: a rule
+//! player's installed game, the first time a file needs them (a few seconds), into the cache. Tables
+//! that cannot be had, or do not have the size they have in the game, are refused as a whole: a rule
 //! that guessed would write a wrong world, a world left as it is can be converted later.
 
 use std::collections::BTreeMap;
@@ -17,8 +17,8 @@ use rc_proto::{Error, Reader, Result};
 /// caller of the chain refuses a file of this version or older when [`tables`] gives nothing.
 pub(crate) const NEEDED_UNTIL: i32 = 1451;
 
-/// The extracted file, in the data cache: folder of the game version this crate converts to.
-const FILE: [&str; 2] = ["26.3", "datafix_tables.nbt"];
+/// The game version this crate converts to, whose tables are read.
+const GAME: &str = "26.3";
 
 /// State numbers: block number (0 to 255) * 16 + data (0 to 15).
 const NUMBERS: usize = 4096;
@@ -41,15 +41,12 @@ pub(crate) struct Tables {
 }
 
 /// The tables, read on first use; `None` (and a line on the error output, once) when they
-/// cannot be. That answer is kept until the program ends: ask only once the game's data is prepared.
+/// cannot be. That answer is kept until the program ends.
 pub(crate) fn tables() -> Option<&'static Tables> {
     static TABLES: OnceLock<Option<Tables>> = OnceLock::new();
     let read = || {
-        let path = rc_data::cache_root().join(FILE[0]).join(FILE[1]);
-        let bytes = std::fs::read(&path).map_err(|e| e.to_string());
-        bytes
-            .and_then(|b| Tables::read(&b).map_err(|e| e.to_string()))
-            .inspect_err(|e| eprintln!("data from before 1.13 left as it is: {}: {e}", path.display()))
+        rc_data::datafix_tables(GAME, Tables::read)
+            .inspect_err(|e| eprintln!("data from before 1.13 left as it is: {e}"))
             .ok()
     };
     TABLES.get_or_init(read).as_ref()

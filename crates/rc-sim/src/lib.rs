@@ -59,6 +59,7 @@ pub mod server;
 pub mod states;
 pub mod storage;
 pub mod storage_alerts; // chunks not read or written, disk nearly full: told to the host
+mod chunk_entities; // entities a chunk brings itself (worlds of 1.16.5 and older, structures)
 mod unread_chunks; // chunks the disk failed to give: read again until it does
 pub mod version_info;
 pub mod world;
@@ -468,10 +469,11 @@ mod tests_ecarts_am3; // old worlds: light computed on reading, portals of unfin
 #[cfg(test)]
 mod tests_ecarts_am1; // old data left unconverted: player, level.dat, optimisation, points of interest; generator's type
 #[cfg(test)]
+mod tests_ecarts_am6; // entities and marked blocks of the chunks of older versions
+#[cfg(test)]
 mod tests_ecarts_am2; // saved data, statistics, advancements, templates and structure starts of older versions
 pub mod saved_data; // the one reading of the files kept beside the chunks, the players' data and level.dat
 pub mod world_upgrade; // files of an old world moved to today's places ("upgrade and play")
-#[cfg_attr(not(test), expect(dead_code, reason = "called once worlds of 1.17.1 and older are converted"))]
 mod upgrade_data; // blocks a converted old chunk marked for a shape update
 
 use std::path::{Path, PathBuf};
