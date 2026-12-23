@@ -10,14 +10,17 @@
 //   stack      -               <SNBT>   stack as read from a save (what can be kept is kept)
 //   item       -               <text>   item argument of a command
 //   match      -               <text>   item predicate argument of a command
+//   file       <folder>        <JSON>   file of a data pack, in a folder read again on a reload
 // Output: the request, then `ok` with the canonical SNBT, the network bytes (hexadecimal) and the
 // fingerprint, or `error` with the message and the canonical SNBT of what could be read.
 
 import com.google.common.hash.HashCode;
+import com.google.gson.JsonElement;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
+import com.mojang.serialization.JsonOps;
 import io.netty.buffer.Unpooled;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -59,12 +62,15 @@ import net.minecraft.server.packs.resources.CloseableResourceManager;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.util.HashOps;
+import net.minecraft.util.StrictJsonParser;
 import net.minecraft.world.item.ItemStack;
 
 public class ItemOracle {
     static RegistryAccess access;
     static RegistryOps<Tag> ops;
     static RegistryOps<HashCode> hashes;
+    /** For the files of a data pack: these registries and the ones read again on a reload. */
+    static RegistryOps<JsonElement> files;
 
     /** Registries and tags of the base data pack, as a world without other packs has them. */
     static void load() {
@@ -85,6 +91,11 @@ public class ItemOracle {
         tags.forEach(Registry.PendingTags::apply);
         ops = access.createSerializationContext(NbtOps.INSTANCE);
         hashes = access.createSerializationContext(HashOps.CRC32C_INSTANCE);
+        List<HolderLookup.RegistryLookup<?>> frozen = access.listRegistries().toList();
+        RegistryAccess.Frozen reloaded =
+                RegistryDataLoader.load(resources, frozen, RegistryDataLoader.RELOADABLE_REGISTRIES, ForkJoinPool.commonPool()).join();
+        files = HolderLookup.Provider.create(Stream.concat(frozen.stream(), reloaded.listRegistries()))
+                .createSerializationContext(JsonOps.INSTANCE);
     }
 
     static String text(Tag t) {
@@ -123,9 +134,19 @@ public class ItemOracle {
         return answer(type.codec(), null, type.codec().parse(ops, value));
     }
 
+    static String file(String folder, String json) {
+        Codec<?> codec = RegistryDataLoader.RELOADABLE_REGISTRIES.stream()
+                .filter(r -> r.key().identifier().getPath().equals(folder)).findFirst().orElseThrow().elementCodec();
+        DataResult<?> read = codec.parse(files, StrictJsonParser.parse(json));
+        return read.isError() ? "error\t" + line(read.error().orElseThrow().message()) : "ok";
+    }
+
     static String ask(String kind, String name, String text) {
         try {
             switch (kind) {
+                case "file" -> {
+                    return file(name, text);
+                }
                 case "item" -> {
                     StringReader r = new StringReader(text);
                     ItemInput in = new ItemParser(access).parse(r);
