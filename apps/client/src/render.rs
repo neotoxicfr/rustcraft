@@ -454,6 +454,8 @@ pub struct Renderer {
     pub post_time: (i64, f32),
     /// `None`: the packs in use have no screen effect.
     pub pack_effects: Option<crate::pack_shaders::post_chain::PackEffects>,
+    /// `None`: the packs in use replace no shader of what is drawn their way.
+    pack_shaders: Option<crate::pack_shaders::pipelines::PackShaders>,
     /// Writes of the render buffers (shared staging, `upload.rs`).
     up: Uploader,
     /// End-of-frame `device.poll` removed (`RUSTCRAFT_OPT_NOPOLL`, default 1): the read
@@ -972,6 +974,7 @@ impl Renderer {
             post_blur: 5,
             post_time: (0, 0.0),
             pack_effects: None,
+            pack_shaders: None,
             particles,
             up,
             no_poll: rc_data::env_str!("RUSTCRAFT_OPT_NOPOLL") != Some("0"),

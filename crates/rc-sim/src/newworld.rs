@@ -176,6 +176,10 @@ pub fn create_world_with_packs(
     if dir.join("level.dat").exists() {
         return Err(Error::Refused(format!("{}: a world already exists", dir.display())));
     }
+    if crate::world_upgrade::was_cut_in(dir) {
+        // Its `level.dat` is gone, not the world: it is in the folder beside this one.
+        return Err(Error::Refused(format!("{}: the upgrade of this world was interrupted", dir.display())));
+    }
     let jar = crate::registries::client_jar(data).ok_or_else(|| Error::Refused("game jar not found".into()))?;
     let mut stacked = crate::registries::Jar::read(&jar)?;
     let (_, chosen) = crate::packs::open_configured(&mut stacked, dir, (packs.enabled, packs.disabled, packs.features));
@@ -362,7 +366,7 @@ fn level_dat(w: &NewWorld, spawn: [i32; 3], debug: bool) -> Nbt {
         ("version_history".into(), Nbt::List(vec![Nbt::Int(DATA_VERSION)])),
         ("GameType".into(), Nbt::Int(game_type)),
         ("ServerBrands".into(), Nbt::List(vec![s("vanilla")])),
-        ("version".into(), Nbt::Int(19133)),
+        ("version".into(), Nbt::Int(crate::level::STORAGE)),
         ("LastPlayed".into(), Nbt::Long(now)),
         (
             "spawn".into(),

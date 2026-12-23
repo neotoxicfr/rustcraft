@@ -22,6 +22,7 @@ use wgpu::util::DeviceExt;
 
 use super::PackShaderSources;
 use super::copies::{self, Copies, FullScreen};
+use super::pipelines::{Target, entry, render_pipeline};
 use super::uniforms::{self, FrameValues};
 use crate::blur::work_texture;
 use crate::post_fx::Effect;
@@ -477,7 +478,7 @@ type Compiled = (usize, Pipeline, Translated);
 
 /// Compiler of the installed game.
 pub(super) struct Compiler {
-    judge: Judge,
+    pub judge: Judge,
     /// Shaders of the game alone, read once a pass needs them.
     game: OnceLock<Sources>,
 }
@@ -488,7 +489,7 @@ impl Compiler {
         Some(Compiler { judge: Judge::open(&install)?, game: OnceLock::new() })
     }
 
-    fn game(&self) -> &Sources {
+    pub fn game(&self) -> &Sources {
         self.game.get_or_init(|| {
             let assets = rc_data::locate("26.3").ok().map(|i| Assets::for_install(&i.client_jar, &[], None));
             assets.and_then(Result::ok).map(|assets| rc_pack_shaders::game_sources(&assets)).unwrap_or_default()
@@ -665,10 +666,7 @@ impl Ready {
                     }
                     (kind, _) => return Err(not_ours(format!("pass {rank}: {name}: {kind:?}"))),
                 };
-                let mut visibility = wgpu::ShaderStages::empty();
-                visibility.set(wgpu::ShaderStages::VERTEX, slot.in_vertex);
-                visibility.set(wgpu::ShaderStages::FRAGMENT, slot.in_fragment);
-                entries.push(wgpu::BindGroupLayoutEntry { binding: slot.binding, visibility, ty, count: None });
+                entries.push(entry(slot, ty));
                 given.push((slot.binding, what));
             }
             for input in &pass.inputs {
@@ -686,7 +684,8 @@ impl Ready {
                 label: Some(&pipeline.name),
                 entries: &entries,
             });
-            let pipeline = render_pipeline(device, pipeline, translated, &layout);
+            let target = Target { color: FORMAT, depth: None, orientation: Orientation::Game };
+            let pipeline = render_pipeline(device, pipeline, translated, &layout, &target).map_err(not_ours)?;
             passes.push(ReadyPass { rank: *rank, pipeline, layout, given });
         }
         let sampler = |filter| {
@@ -858,53 +857,7 @@ fn file(device: &wgpu::Device, queue: &wgpu::Queue, assets: &Assets, location: &
     Image::new(device.create_texture_with_data(queue, &desc, Default::default(), &pixels.rgba))
 }
 
-fn render_pipeline(
-    device: &wgpu::Device,
-    pipeline: &Pipeline,
-    translated: &Translated,
-    layout: &wgpu::BindGroupLayout,
-) -> wgpu::RenderPipeline {
-    let label = Some(pipeline.name.as_str());
-    let module = |module: &_| {
-        let source = wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(Clone::clone(module)));
-        device.create_shader_module(wgpu::ShaderModuleDescriptor { label, source })
-    };
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label,
-        bind_group_layouts: &[Some(layout)],
-        ..Default::default()
-    });
-    // An output the program does not write keeps what it held.
-    let write_mask = if translated.outputs.contains(&0) { wgpu::ColorWrites::ALL } else { wgpu::ColorWrites::empty() };
-    let clockwise = Orientation::Game.front_is_clockwise();
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label,
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &module(&translated.vertex),
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &module(&translated.fragment),
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: None, write_mask })],
-        }),
-        primitive: wgpu::PrimitiveState {
-            front_face: if clockwise { wgpu::FrontFace::Cw } else { wgpu::FrontFace::Ccw },
-            cull_mode: pipeline.cull.then_some(wgpu::Face::Back),
-            ..Default::default()
-        },
-        depth_stencil: None,
-        multisample: Default::default(),
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
-/// Turns the images of the game over, and back.
+/// Turns the frame over, and back.
 struct Turn {
     layout: wgpu::BindGroupLayout,
     over: wgpu::RenderPipeline,

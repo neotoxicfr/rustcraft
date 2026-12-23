@@ -742,7 +742,10 @@ fn what_shows_through_walls_comes_after_the_weather() {
     let after_composition = &source[source.find("self.draw_oit(").expect("checked just above")..];
     assert_eq!((source.matches(last).count(), after_composition.matches(last).count()), (2, 1));
     assert!(!source.contains("draw_see_through("), "drawn elsewhere too");
-    ordered(include_str!("../render/oit_draw.rs"), &["fn draw_over_the_world(", ".draw_see_through(", ".draw_front("]);
+    let texts = "self.pack_draws(Family::WorldText, Layer::Front, ";
+    assert!(!source.contains(texts), "those of the packs too");
+    let order = ["fn draw_over_the_world(", texts, ".draw_see_through(", ".draw_front("];
+    ordered(include_str!("../render/oit_draw.rs"), &order);
 }
 
 /// Camera at the origin looking towards negative z, without fog, for the debug lines.

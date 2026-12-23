@@ -167,11 +167,41 @@ fn zlib_libdeflate(bytes: &[u8], level: i32) -> Option<Vec<u8>> {
     })
 }
 
-/// Reads a `.dat` file (gzip in practice).
+/// Reads a `.dat` file (gzip in practice), as far as the end of its root compound (see
+/// [`gunzip_as_far`]).
 pub fn read_dat(path: &Path) -> Result<Nbt, Error> {
+    read_dat_with(path, parse_root)
+}
+
+/// [`read_dat`] with another reader of the decompressed bytes.
+pub(crate) fn read_dat_with(path: &Path, parse: impl FnOnce(&[u8]) -> Result<Nbt, Error>) -> Result<Nbt, Error> {
     let raw = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-    let bytes = decompress_auto(&raw).map_err(|e| Error::io(path, e))?;
-    parse_root(&bytes).map_err(|e| Error::Format(format!("{} : {e}", path.display())))
+    let (bytes, damage) = match decompress_auto(&raw) {
+        Ok(bytes) => (bytes, None),
+        Err(e) if raw.starts_with(&[0x1f, 0x8b]) => (gunzip_as_far(&raw).0, Some(e)),
+        Err(e) => return Err(Error::io(path, e)),
+    };
+    parse(&bytes).map_err(|e| match damage {
+        Some(damage) => Error::io(path, damage),
+        None => Error::Format(format!("{} : {e}", path.display())),
+    })
+}
+
+/// What a gzip file gives before what stops its reading, if anything does. The game reads a file in
+/// blocks and stops at the end of the root compound: a wrong checksum, or bytes added after the
+/// file, do it no harm.
+pub(crate) fn gunzip_as_far(bytes: &[u8]) -> (Vec<u8>, Option<std::io::Error>) {
+    // Sizes of the game's blocks: they decide how much is read before damaged data is noticed.
+    let mut gzip = flate2::bufread::GzDecoder::new(std::io::BufReader::with_capacity(512, bytes));
+    let mut block = [0; 8192];
+    let mut raw = Vec::new();
+    loop {
+        match gzip.read(&mut block) {
+            Ok(0) => return (raw, None),
+            Ok(n) => raw.extend_from_slice(&block[..n]),
+            Err(e) => return (raw, Some(e)),
+        }
+    }
 }
 
 /// Brings `root`, a file of `kind` just read, to the current data version. What it answers is never
@@ -233,6 +263,14 @@ pub fn set(v: &mut Nbt, key: &str, value: Nbt) {
             Some(slot) => slot.1 = value,
             None => fields.push((key.to_owned(), value)),
         }
+    }
+}
+
+/// A field of a compound that is no longer needed.
+pub(crate) fn take(compound: Nbt, key: &str) -> Option<Nbt> {
+    match compound {
+        Nbt::Compound(fields) => fields.into_iter().find(|(k, _)| k == key).map(|(_, v)| v),
+        _ => None,
     }
 }
 

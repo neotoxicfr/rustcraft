@@ -66,7 +66,7 @@ Gzip. Root `{ Data: { … } }`. Keys seen in 26.3 (test world):
 |---|---|---|
 | `DataVersion` | int | **5023** for 26.3 |
 | `Version` | compound | `Id` (5023), `Name` (`"26.3"`), `Series` (`"main"`), `Snapshot` (byte) |
-| `version` | int | 19133 (constant of the "anvil" format) |
+| `version` | int | 19133 (constant of the "anvil" format); 19132 before 1.2, refused everywhere: play, "Optimize World", upgrade, re-creation |
 | `version_history` | list of int | data versions that opened the world (5023 appended unless it is already the last entry) |
 | `LevelName` | string | displayed name |
 | `LastPlayed` | long | ms since the epoch, rewritten on every save |
@@ -92,6 +92,9 @@ Rust singleplayer starts from the compound it read, updates `Time`, `LastPlayed`
 game rewrites whatever the file said (`Version`, `DataVersion`, `version`, `ServerBrands`,
 `WasModded`, `version_history`, rules above), then drops the same keys. Renaming the world and
 choosing its data packs only change their own key, in both.
+
+Gzip files are read as far as their content goes, like in the game: a wrong checksum, or bytes after
+the end, are nothing.
 
 Safe replacement (§ 8.2) with backup copy `level.dat_old`. On opening: if `level.dat` is
 unreadable, try `level.dat_old`. Recovery ("Restore" of the recovery screen): the damaged
@@ -517,8 +520,8 @@ converted like any other.
   rule before the conversion existed):
   - 5023 ⇒ opened as it is;
   - 4899 to 5022 (e.g. 5000) ⇒ opened, its data converted as it is read;
-  - below 4899 (files to move first, or older than the conversion covers) ⇒ refuse to open and
-    suggest going through the official 26.3 game first;
+  - below 4899 ⇒ files moved first (`datafix.md`), or, older than the conversion covers, refuse to
+    open and suggest going through the official 26.3 game first;
   - newer ⇒ opened as it is, like the game, after the backup the world list offers.
 - Chunk with `DataVersion` < 5023, whatever the world's own version: converted as it is read from
   4899 on; an older one is treated as not loadable (empty), never rewritten.

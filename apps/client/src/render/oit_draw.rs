@@ -7,6 +7,8 @@ use super::Renderer;
 use super::pipelines::instance_layout;
 use crate::gpu_time::Role;
 use crate::pack_shaders::copies::FullScreen;
+use crate::pack_shaders::draws::Layer;
+use crate::pack_shaders::pipelines::Family;
 
 impl Renderer {
     /// Improved transparency: full-screen passes, targets at the frame size, pipelines of the
@@ -58,8 +60,10 @@ impl Renderer {
     /// transparency. Like the game: see-through texts, then "always in front" traces, these over the depth of the world if
     /// an effect of a pack reads it (`depth_read`; the hand then has its own pass).
     pub(super) fn draw_over_the_world(&self, pass: &mut wgpu::RenderPass<'_>, depth_read: bool) {
-        self.tags.draw_see_through(pass);
-        self.text_displays.draw_see_through(pass);
+        if !self.pack_draws(Family::WorldText, Layer::Front, pass) {
+            self.tags.draw_see_through(pass);
+            self.text_displays.draw_see_through(pass);
+        }
         self.debug_lines.draw_front(pass, depth_read);
     }
 

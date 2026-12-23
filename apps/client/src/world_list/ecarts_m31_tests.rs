@@ -57,6 +57,7 @@ fn failure_screen_buttons() {
 #[test]
 fn a_world_open_elsewhere_gives_the_access_failure() {
     let dir = tmp("m31-taken");
+    super::ecarts_am4_tests::write_level(&dir, rc_sim::chunk::DATA_VERSION);
     let mut w = summary(&dir);
     w.data_version = rc_sim::chunk::DATA_VERSION;
     assert!(matches!(SelectWorld::join(&lang(), &w).as_slice(), [Msg::Open(..)]));

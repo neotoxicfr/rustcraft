@@ -1,0 +1,377 @@
+//! What a frame draws with the pipelines of the packs: recorded while the frame is prepared, sent in one go, then put in
+//! the passes at the place of our own draws. The vertices have the bytes and the numbers they have in the game.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use hashbrown::HashMap;
+use wgpu::util::DeviceExt;
+
+use super::pipelines::{Family, Given, PackPipeline};
+use super::uniforms::{Block, FrameValues};
+use super::vertices::{Order, Vertex};
+use crate::render::upload::Uploader;
+use crate::render::upload::per_frame::FrameBuffer;
+
+/// When the frame draws a part of a family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Layer {
+    /// Before the translucent terrain.
+    Solid,
+    /// After it.
+    Translucent,
+    /// Over the world, whatever hides it.
+    Front,
+}
+
+/// Vertices of a draw. A program may count on their numbers to tell the corners apart: they are those of the game.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Vertices<'a> {
+    /// In a buffer of their own: from 0.
+    Own(&'a [Vertex]),
+    /// In a buffer of their own, of which the game draws only a part: from this number.
+    From(u32, &'a [Vertex]),
+    /// In the buffer that everything on the screen shares: after those of the draws before.
+    Interface(&'a [Vertex]),
+    /// In the buffer that the things of a batch share: see [`Draws::new_batch`].
+    World(&'a [Vertex]),
+    /// This many, without data: the program makes them from their numbers.
+    Numbered(u32),
+}
+
+/// How a program reads an image. By default: its exact texels, up to its edges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Sampling {
+    pub repeat: bool,
+    /// Seen smaller than it is: blend of the texels.
+    pub smooth_when_small: bool,
+    pub smooth_when_large: bool,
+    pub mipmaps: bool,
+}
+
+/// Image that the programs read under `name`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Texture<'a> {
+    pub name: &'a str,
+    pub view: &'a wgpu::TextureView,
+    pub sampling: Sampling,
+}
+
+/// Rank of the stream of [`Vertices::World`].
+const WORLD: usize = 2;
+
+pub(crate) struct Draws {
+    device: wgpu::Device,
+    /// Bytes given to each block that a pipeline reads: the most any of them declares, up to where another can start.
+    rooms: BTreeMap<String, usize>,
+    /// Size of the image of the frame.
+    size: (u32, u32),
+    uniforms: Stream,
+    /// Place of the values in use of each block.
+    current: BTreeMap<&'static str, u32>,
+    /// By kind of [`Vertices`].
+    vertices: [Stream; 3],
+    /// Where the batch starts among the vertices of the world.
+    batch: usize,
+    /// By rank in [`Order::INDEXED`]: vertices to serve, then those served and their buffer.
+    indices: [(u32, Option<(u32, wgpu::Buffer)>); 3],
+    samplers: HashMap<Sampling, wgpu::Sampler>,
+    lists: BTreeMap<(Family, Layer), Vec<Draw>>,
+    /// Bindings that the draws of the frame ask for, and the rank of each.
+    asked: Vec<(Bound, Arc<PackPipeline>)>,
+    ranks: HashMap<Bound, usize>,
+    groups: Vec<wgpu::BindGroup>,
+    /// Those of the last frame, made for the same buffer of uniforms.
+    kept: HashMap<Bound, wgpu::BindGroup>,
+}
+
+/// Bytes gathered for a frame, and their buffer.
+struct Stream {
+    bytes: Vec<u8>,
+    buffer: FrameBuffer,
+}
+
+impl Stream {
+    fn new(label: &'static str, usage: wgpu::BufferUsages) -> Stream {
+        Stream { bytes: Vec::new(), buffer: FrameBuffer::new(label, usage, 1 << 12) }
+    }
+}
+
+/// What tells two bindings apart: the layout, then the images and samplers in their order.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Bound(wgpu::BindGroupLayout, Vec<Resource>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Resource {
+    Image(wgpu::TextureView),
+    Sampler(wgpu::Sampler),
+}
+
+struct Draw {
+    pipeline: Arc<PackPipeline>,
+    group: usize,
+    /// Of its blocks, by binding.
+    offsets: Vec<u32>,
+    scissor: Option<[u32; 4]>,
+    /// Rank of the stream and place of the vertex 0 in it.
+    vertices: Option<(usize, u64)>,
+    first: u32,
+    count: u32,
+}
+
+impl Draws {
+    /// `blocks`: name and size of every block that the pipelines read.
+    pub(super) fn new<'a>(device: &wgpu::Device, blocks: impl Iterator<Item = (&'a str, u32)>) -> Draws {
+        let apart = device.limits().min_uniform_buffer_offset_alignment as usize;
+        let mut rooms: BTreeMap<String, usize> = BTreeMap::new();
+        for (name, size) in blocks {
+            let room = rooms.entry(name.to_owned()).or_default();
+            *room = (*room).max((size as usize).next_multiple_of(apart));
+        }
+        let vertices = |label| Stream::new(label, wgpu::BufferUsages::VERTEX);
+        Draws {
+            device: device.clone(),
+            rooms,
+            size: (0, 0),
+            uniforms: Stream::new("shaders of packs: uniforms", wgpu::BufferUsages::UNIFORM),
+            current: BTreeMap::new(),
+            vertices: [
+                vertices("shaders of packs: vertices"),
+                vertices("shaders of packs: vertices of the interface"),
+                vertices("shaders of packs: vertices of the world"),
+            ],
+            batch: 0,
+            indices: Default::default(),
+            samplers: HashMap::new(),
+            lists: BTreeMap::new(),
+            asked: Vec::new(),
+            ranks: HashMap::new(),
+            groups: Vec::new(),
+            kept: HashMap::new(),
+        }
+    }
+
+    /// Forgets the frame before.
+    pub fn begin(&mut self, values: &FrameValues) {
+        self.size = values.size;
+        self.lists.values_mut().for_each(Vec::clear);
+        self.vertices.iter_mut().chain([&mut self.uniforms]).for_each(|stream| stream.bytes.clear());
+        self.batch = 0;
+        self.current.clear();
+        self.set(Block::Globals(values));
+        self.set(Block::TargetHeight(values.size.1));
+    }
+
+    /// The [`Vertices::World`] that follow are numbered from 0 again. The game empties their buffer several times in a
+    /// frame: the world, the hand, what covers the eyes, each icon of an item, each model in a screen are a batch each.
+    /// To be recorded one after the other: nothing can be added to a batch once another is started.
+    pub fn new_batch(&mut self) {
+        self.batch = self.vertices[WORLD].bytes.len();
+    }
+
+    /// Values of a block for the draws that follow. Beyond what the game gives, a program reads zeros.
+    pub fn set(&mut self, block: Block<'_>) {
+        // No program reads it.
+        let Some(&room) = self.rooms.get(block.name()) else { return };
+        let mut values = block.bytes();
+        values.resize(room, 0);
+        let bytes = &mut self.uniforms.bytes;
+        let same = |at: &u32| bytes[*at as usize..].starts_with(&values);
+        if !self.current.get(block.name()).is_some_and(same) {
+            self.current.insert(block.name(), bytes.len() as u32);
+            bytes.extend(values);
+        }
+    }
+
+    /// Adds a draw at the end of a list, with the blocks in use. `scissor`: left, top, width and height in pixels of what
+    /// it may touch. Every block and every image that the pipeline reads must be given, like in the game, which stops
+    /// otherwise; here the draw is left out.
+    pub fn push(
+        &mut self,
+        (family, layer): (Family, Layer),
+        pipeline: &Arc<PackPipeline>,
+        textures: &[Texture<'_>],
+        scissor: Option<[u32; 4]>,
+        vertices: Vertices<'_>,
+    ) {
+        let scissor = scissor.map(|[x, y, w, h]| {
+            let (left, top) = (x.min(self.size.0), y.min(self.size.1));
+            [left, top, w.min(self.size.0 - left), h.min(self.size.1 - top)]
+        });
+        let count = match vertices {
+            Vertices::Own(v) | Vertices::From(_, v) | Vertices::Interface(v) | Vertices::World(v) => v.len() as u32,
+            Vertices::Numbered(count) => count,
+        };
+        if pipeline.order.count(count) == 0 || matches!(scissor, Some([_, _, 0, _] | [_, _, _, 0])) {
+            return;
+        }
+        let Some((offsets, resources)) = self.read_by(pipeline, textures) else {
+            debug_assert!(false, "{family:?}: something is not given to a pipeline that reads {:?}", pipeline.given);
+            return;
+        };
+        let bound = Bound(pipeline.layout.clone(), resources);
+        let group = *self.ranks.entry(bound).or_insert_with_key(|bound| {
+            self.asked.push((bound.clone(), pipeline.clone()));
+            self.asked.len() - 1
+        });
+        // Where the buffer of the game starts in the stream, and the first number if it does not follow from the place.
+        let (stream, origin, number, data) = match vertices {
+            Vertices::Own(data) => (0, 0, Some(0), data),
+            Vertices::From(first, data) => (0, 0, Some(first), data),
+            Vertices::Interface(data) => (1, 0, None, data),
+            Vertices::World(data) => (WORLD, self.batch, None, data),
+            Vertices::Numbered(_) => (0, 0, None, [].as_slice()),
+        };
+        let layout = &pipeline.vertices;
+        debug_assert_eq!(layout.stride == 0, data.is_empty(), "{family:?}: vertices for {layout:?}");
+        let (mut first, mut place) = (0, None);
+        if !data.is_empty() {
+            let bytes = &mut self.vertices[stream].bytes;
+            let size = layout.stride.max(4) as usize;
+            // In a shared buffer, a draw starts at the next multiple of the size of its own vertices.
+            let next = (bytes.len() - origin).next_multiple_of(size);
+            first = number.unwrap_or((next / size) as u32);
+            // The number 0 has a place too, even if nothing is drawn from there.
+            let before = first as usize * size;
+            let start = origin + next.max(before);
+            bytes.resize(start, 0);
+            data.iter().for_each(|vertex| layout.write(bytes, vertex));
+            place = Some((stream, (start - before) as u64));
+        }
+        if let Some(rank) = Order::INDEXED.iter().position(|order| *order == pipeline.order) {
+            self.indices[rank].0 = self.indices[rank].0.max(count);
+        }
+        let draw = Draw { pipeline: pipeline.clone(), group, offsets, scissor, vertices: place, first, count };
+        self.lists.entry((family, layer)).or_default().push(draw);
+    }
+
+    /// Places of the blocks, then images and samplers, in the order of the bindings of `pipeline`.
+    fn read_by(&mut self, pipeline: &PackPipeline, textures: &[Texture<'_>]) -> Option<(Vec<u32>, Vec<Resource>)> {
+        let (mut offsets, mut resources) = (Vec::new(), Vec::new());
+        for (_, given) in &pipeline.given {
+            let texture = |name: &str| textures.iter().find(|texture| texture.name == name);
+            match given {
+                Given::Block { name, .. } => offsets.push(*self.current.get(name.as_str())?),
+                Given::Image(name) => resources.push(Resource::Image(texture(name)?.view.clone())),
+                Given::Sampler(name) => {
+                    let sampling = texture(name)?.sampling;
+                    let device = &self.device;
+                    let sampler = self.samplers.entry(sampling).or_insert_with(|| sampler(device, sampling));
+                    resources.push(Resource::Sampler(sampler.clone()));
+                }
+            }
+        }
+        Some((offsets, resources))
+    }
+
+    /// Sends what was recorded: after the last [`Draws::push`], before the first [`Draws::replay`].
+    pub fn upload(&mut self, queue: &wgpu::Queue, up: &mut Uploader) {
+        for Stream { bytes, buffer } in &mut self.vertices {
+            buffer.write(up, queue, bytes);
+        }
+        for ((wanted, made), order) in self.indices.iter_mut().zip(Order::INDEXED) {
+            if *wanted > made.as_ref().map_or(0, |(vertices, _)| *vertices) {
+                let vertices = wanted.next_power_of_two();
+                let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("shaders of packs: indices"),
+                    contents: bytemuck::cast_slice(&order.indices(vertices)),
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+                *made = Some((vertices, buffer));
+            }
+        }
+        let another = self.uniforms.buffer.write(up, queue, &self.uniforms.bytes);
+        let mut before = std::mem::take(&mut self.kept);
+        if another {
+            before.clear();
+        }
+        self.ranks.clear();
+        self.groups.clear();
+        for (bound, pipeline) in std::mem::take(&mut self.asked) {
+            let group = before.remove(&bound).unwrap_or_else(|| self.bind(&bound, &pipeline));
+            self.groups.push(group.clone());
+            self.kept.insert(bound, group);
+        }
+    }
+
+    fn bind(&self, Bound(layout, resources): &Bound, pipeline: &PackPipeline) -> wgpu::BindGroup {
+        let mut resources = resources.iter();
+        let entries = pipeline.given.iter().filter_map(|(binding, given)| {
+            let resource = match given {
+                Given::Block { size, .. } => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: self.uniforms.buffer.buffer()?,
+                    offset: 0,
+                    size: wgpu::BufferSize::new((*size).into()),
+                }),
+                Given::Image(_) | Given::Sampler(_) => match resources.next()? {
+                    Resource::Image(view) => wgpu::BindingResource::TextureView(view),
+                    Resource::Sampler(sampler) => wgpu::BindingResource::Sampler(sampler),
+                },
+            };
+            Some(wgpu::BindGroupEntry { binding: *binding, resource })
+        });
+        let entries: Vec<_> = entries.collect();
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shaders of packs"),
+            layout,
+            entries: &entries,
+        })
+    }
+
+    /// Draws a list in `pass`, in the order it was recorded. Changes the pipeline, the group 0, the first vertex
+    /// buffer and the index buffer: whoever draws next sets its own.
+    pub fn replay(&self, family: Family, layer: Layer, pass: &mut wgpu::RenderPass<'_>) {
+        let whole = [0, 0, self.size.0, self.size.1];
+        let mut cut = whole;
+        for draw in self.lists.get(&(family, layer)).into_iter().flatten() {
+            let scissor = draw.scissor.unwrap_or(whole);
+            if scissor != cut {
+                let [x, y, w, h] = scissor;
+                pass.set_scissor_rect(x, y, w, h);
+                cut = scissor;
+            }
+            pass.set_pipeline(&draw.pipeline.pipeline);
+            pass.set_bind_group(0, &self.groups[draw.group], &draw.offsets);
+            if let Some((stream, start)) = draw.vertices
+                && let Some(buffer) = self.vertices[stream].buffer.buffer()
+            {
+                pass.set_vertex_buffer(0, buffer.slice(start..));
+            }
+            let (order, count) = (draw.pipeline.order, draw.count);
+            let indices = Order::INDEXED.iter().position(|indexed| *indexed == order);
+            match indices.and_then(|rank| self.indices[rank].1.as_ref()) {
+                Some((_, buffer)) => {
+                    pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..order.count(count), draw.first as i32, 0..1);
+                }
+                None => pass.draw(draw.first..draw.first + count, 0..1),
+            }
+        }
+        if cut != whole {
+            pass.set_scissor_rect(0, 0, self.size.0, self.size.1);
+        }
+    }
+
+    /// Bindings now held on the card.
+    #[cfg(test)]
+    pub(super) fn bindings(&self) -> usize {
+        self.kept.len()
+    }
+}
+
+fn sampler(device: &wgpu::Device, sampling: Sampling) -> wgpu::Sampler {
+    let filter = |smooth| if smooth { wgpu::FilterMode::Linear } else { wgpu::FilterMode::Nearest };
+    let edge = if sampling.repeat { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge };
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("shaders of packs"),
+        address_mode_u: edge,
+        address_mode_v: edge,
+        min_filter: filter(sampling.smooth_when_small),
+        mag_filter: filter(sampling.smooth_when_large),
+        mipmap_filter: if sampling.mipmaps { wgpu::MipmapFilterMode::Linear } else { wgpu::MipmapFilterMode::Nearest },
+        // Without smaller images, the game stops a quarter of a level further, not at 0: it is what tells an image seen
+        // smaller from one seen larger.
+        lod_max_clamp: if sampling.mipmaps { 1000.0 } else { 0.25 },
+        ..Default::default()
+    })
+}

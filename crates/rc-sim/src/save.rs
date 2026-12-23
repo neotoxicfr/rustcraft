@@ -529,7 +529,7 @@ pub(crate) fn write_level_version(d: &mut Nbt, brand: Option<&str>) {
         ]),
     );
     set(d, "DataVersion", Nbt::Int(current));
-    set(d, "version", Nbt::Int(19133));
+    set(d, "version", Nbt::Int(crate::level::STORAGE));
     let mut brands: Vec<&str> = Vec::new();
     if let Some(Nbt::List(read)) = d.get("ServerBrands") {
         for b in read.iter().filter_map(Nbt::as_str) {

@@ -786,12 +786,10 @@ impl CreateWorld {
         c.copy_world_packs(&folder);
         if d.get("legacy_custom_options").is_some() {
             let button = |id: u32, key: &str| (id, tr(lang, key, &[]), 150);
-            let col = Column::new(
+            let col = Column::question(
                 Component::translate("selectWorld.recreate.customized.title", vec![]),
                 Component::translate("selectWorld.recreate.customized.text", vec![]),
                 vec![button(1, "gui.proceed"), button(2, "gui.cancel")],
-                20,
-                20,
             );
             c.sub.push(Sub::Confirm(Box::new(col), ConfirmKind::Customized));
         }
@@ -1347,12 +1345,10 @@ impl CreateWorld {
         };
         eprintln!("data packs refused: {e}");
         let button = |id: u32, key: &str| (id, tr(lang, key, &[]), 150);
-        let col = Column::new(
+        let col = Column::question(
             Component::translate("dataPack.validation.failed", vec![]),
             Component::text(""),
             vec![button(1, "dataPack.validation.back"), button(2, "dataPack.validation.reset")],
-            20,
-            20,
         );
         self.sub.push(Sub::Confirm(Box::new(col), ConfirmKind::Invalid(from)));
     }
@@ -1519,12 +1515,10 @@ impl CreateWorld {
     /// "Create": question first for a world with experimental settings.
     fn on_create(&mut self, gui: &Gui) -> Vec<Msg> {
         if self.asks_before_creating() {
-            let col = Column::new(
+            let col = Column::question(
                 Component::translate("selectWorld.warning.experimental.title", vec![]),
                 Component::translate("selectWorld.warning.experimental.question", vec![]),
                 vec![(1, t(gui, "gui.yes"), 150), (2, t(gui, "gui.no"), 150)],
-                20,
-                20,
             );
             self.sub.push(Sub::Confirm(Box::new(col), ConfirmKind::Create));
             return Vec::new();
