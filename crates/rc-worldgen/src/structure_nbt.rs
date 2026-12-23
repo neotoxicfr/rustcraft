@@ -372,7 +372,7 @@ pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
     Nbt::Compound(f)
 }
 
-fn start_nbt(sg: &StructureGen, s: &Start) -> Nbt {
+pub(crate) fn start_nbt(sg: &StructureGen, s: &Start) -> Nbt {
     Nbt::Compound(vec![
         ("id".into(), Nbt::String(sg.defs[s.structure].id.clone())),
         ("ChunkX".into(), Nbt::Int(s.cx)),
@@ -435,7 +435,10 @@ pub fn chunk_starts(
     band: Option<(i32, i32)>,
 ) -> Nbt {
     let starts = sg.starts(cx, cz, t, b);
-    let kept = starts.iter().filter(|s| band.is_none_or(|(lo, hi)| s.bbox.min[1] >= lo && s.bbox.max[1] < hi));
+    let kept = starts.iter().filter(|s| {
+        let area = s.ref_box(&sg.defs);
+        band.is_none_or(|(lo, hi)| area.min[1] >= lo && area.max[1] < hi)
+    });
     Nbt::Compound(kept.map(|s| (sg.defs[s.structure].id.clone(), start_nbt(sg, s))).collect())
 }
 
@@ -500,11 +503,10 @@ fn each_piece_in(sg: &StructureGen, live: &[Start], structures: &Nbt, mut f: imp
     for (name, saved) in starts {
         let Some(Nbt::List(children)) = saved.get("Children") else { continue };
         let Some(st) = live.iter().find(|s| sg.defs[s.structure].id == *name) else { continue };
-        for (i, child) in children.iter().enumerate() {
-            if has_placement_state(child)
-                && let Some(p) = st.pieces.get(i)
-            {
-                f(name, i, p, child);
+        for (i, p) in st.pieces.iter().enumerate() {
+            let place = st.recorded_place(i);
+            if let Some(child) = children.get(place).filter(|c| has_placement_state(c)) {
+                f(name, place, p, child);
             }
         }
     }
@@ -688,7 +690,7 @@ pub fn placed_pieces(sg: &StructureGen, cx: i32, cz: i32, t: &TerrainGenerator, 
     for st in sg.starts(cx, cz, t, b).iter() {
         let name = &sg.defs[st.structure].id;
         for (i, p) in st.pieces.iter().enumerate().filter(|(_, p)| placement_changed(p)) {
-            out.push((name.clone(), i, piece_nbt(p)));
+            out.push((name.clone(), st.recorded_place(i), piece_nbt(p)));
         }
     }
     out
@@ -760,23 +762,6 @@ pub fn added_to_recorded(saved: Nbt, fresh: Nbt) -> Nbt {
         }
     }
     Nbt::Compound(saved)
-}
-
-/// The valid starts recorded in a chunk's `structures` compound: structure and box (x and z) of all
-/// the pieces.
-pub fn recorded_starts(structures: &Nbt) -> Vec<(String, [i32; 4])> {
-    let Some(Nbt::Compound(starts)) = structures.get("starts") else { return Vec::new() };
-    let valid = starts.iter().filter(|(_, start)| start.get("id").and_then(Nbt::as_str) != Some("INVALID"));
-    let area = |start: &Nbt| {
-        let Some(Nbt::List(pieces)) = start.get("Children") else { return None };
-        let of_piece = |piece: &Nbt| match piece.get("BB") {
-            Some(Nbt::IntArray(b)) if b.len() == 6 => Some([b[0], b[2], b[3], b[5]]),
-            _ => None,
-        };
-        let join = |a: [i32; 4], b: [i32; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
-        pieces.iter().filter_map(of_piece).reduce(join)
-    };
-    valid.filter_map(|(name, start)| Some((name.clone(), area(start)?))).collect()
 }
 
 /// Structures born in a chunk from its disk compound (`None`: nothing recorded).

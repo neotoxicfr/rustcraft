@@ -947,6 +947,27 @@ pub(crate) fn may_be_old(bytes: &[u8]) -> bool {
         || find(bytes, b"below_zero_retrogen").is_some()
 }
 
+/// What the bytes (NBT) of a chunk say of it, without parsing them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Glance {
+    /// To be read: [`may_be_old`], or it holds a structure start.
+    Read,
+    /// Made by this version, without any structure start.
+    WithoutStarts,
+    /// Not begun: its structure starts are still to be drawn.
+    NotBegun,
+}
+
+pub(crate) fn glance(bytes: &[u8]) -> Glance {
+    if may_be_old(bytes) || find(bytes, b"\x09\x00\x08Children").is_some() {
+        Glance::Read
+    } else if find(bytes, b"\x08\x00\x06Status\x00\x0fminecraft:empty").is_some() {
+        Glance::NotBegun
+    } else {
+        Glance::WithoutStarts
+    }
+}
+
 /// Position of `word` in `bytes`, reading about one byte in `word.len()`.
 fn find(bytes: &[u8], word: &[u8]) -> Option<usize> {
     let last = word.len() - 1;

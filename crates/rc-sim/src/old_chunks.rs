@@ -1,10 +1,12 @@
 //! Chunks made by an older version around what the generation thread makes (spec
 //! `docs/specs/generation-terrain.md` § 11): found on the disk, read with the blocks the players
-//! left there, and kept as the few columns the new terrain blends into.
+//! left there, and kept as the few columns the new terrain blends into. The chunks of this version
+//! are looked at too, in every dimension, for the structure starts they recorded: the generator
+//! does not draw those of a chunk that is on the disk.
 //!
 //! A position is looked at once: a chunk of this version never becomes an old one. A world without
-//! old chunks costs one search in the bytes of each saved chunk near the ones being made, and its
-//! chunks are made by the ordinary generator.
+//! old chunks costs one search in the bytes of each saved chunk near the ones being made, the
+//! reading of those that hold structure starts, and its chunks are made by the ordinary generator.
 
 use std::sync::Arc;
 
@@ -15,11 +17,11 @@ use rc_proto::nbt::Nbt;
 use rc_worldgen::blend::{AROUND, EdgeBlocks, NewSides, OldChunk, OldTerrain, REACH_CHUNKS};
 use rc_worldgen::chunkgen::{OldNeighbour, OldSurroundings};
 use rc_worldgen::decor_region::DecoChunk;
-use rc_worldgen::structure::OldStarts;
 use rc_worldgen::terrain::BiomeCache;
 
 use super::{Out, Slot, Stage, Worker};
 use crate::generation_nbt::{RANK_FULL, RANK_TERRAIN};
+use crate::world::Seen;
 
 /// Old chunks that count for a new one: its surface reads the biomes of its neighbours, which the
 /// old chunks in reach of them bend.
@@ -73,7 +75,7 @@ impl ChunkSet {
 /// The old chunks met by a generation thread.
 pub(super) struct OldChunks {
     blocks: EdgeBlocks,
-    /// Looked at: nothing saved there, or made by this version.
+    /// Looked at: nothing saved there, or made by this version (the generator knows its starts).
     new: ChunkSet,
     old: HashMap<(i32, i32), Old>,
 }
@@ -93,7 +95,6 @@ struct Found {
     /// Full: its surface is looked for from the top.
     finished: bool,
     without_band: bool,
-    starts: OldStarts,
 }
 
 /// `None`: `chunk` is not an old one.
@@ -103,9 +104,7 @@ fn describe(chunk: &DecoChunk, finished: bool, without_band: bool) -> Option<Fou
     if terrain.is_none() && chunk.retro.is_none() {
         return None;
     }
-    let recorded = chunk.structures.as_ref().map(rc_worldgen::structure_nbt::recorded_starts).unwrap_or_default();
-    let starts = OldStarts { recorded, band: chunk.retro.is_some() };
-    Some(Found { chunk: None, terrain, finished, without_band, starts })
+    Some(Found { chunk: None, terrain, finished, without_band })
 }
 
 impl OldChunks {
@@ -123,8 +122,8 @@ impl OldChunks {
         !self.new.holds_around(p, COUNTED)
     }
 
-    /// The generator changed: what was read under the former one is read again.
-    pub(super) fn forget(&mut self) {
+    /// Too many are held: they are read again when they count again.
+    fn forget(&mut self) {
         self.old.clear();
     }
 
@@ -172,7 +171,6 @@ impl Worker {
             match read {
                 Some(f) => {
                     old.old.insert(p, Old { terrain: f.terrain.is_some(), seen: None });
-                    self.dg.limit_starts(p, f.starts.clone());
                     found.insert(p, f);
                 }
                 None => old.new.insert_around(p, 0),
@@ -208,11 +206,13 @@ impl Worker {
     }
 
     /// Reads the chunks `list`: `None` for one that is not old. Those the disk may give later are
-    /// left out.
+    /// left out. The generator is told the structure starts of those that are on the disk.
     fn read_old_chunks(&self, list: &[(i32, i32)], without_band: &[(i32, i32)]) -> Vec<((i32, i32), Option<Found>)> {
         let held = |p: &(i32, i32)| {
             let s: &Slot = self.map.get(p)?;
-            Some((*p, Some(describe(&s.c, s.stage == Stage::Full, without_band.contains(p))?)))
+            let found = describe(&s.c, s.stage == Stage::Full, without_band.contains(p))?;
+            self.dg.limit_starts(*p, s.c.structures.as_ref(), s.c.retro.is_some());
+            Some((*p, Some(found)))
         };
         let mut read: Vec<_> = list.iter().filter_map(held).collect();
         let on_disk: Vec<(i32, i32)> = list.iter().copied().filter(|p| !read.iter().any(|(q, _)| q == p)).collect();
@@ -222,6 +222,13 @@ impl Worker {
         let conv = self.conv();
         let convert = |p: (i32, i32), mut root: Nbt| {
             crate::chunk::upgrade(&mut root, &self.dim.name, self.dim.generator.as_deref()).ok()?;
+            let band = root.get("below_zero_retrogen").is_some();
+            if band || root.get("Status").and_then(Nbt::as_str) != Some("minecraft:empty") {
+                self.dg.limit_starts(p, root.get("structures"), band);
+            }
+            if !band && root.get("blending_data").is_none() {
+                return None;
+            }
             let (mut c, rank, _) = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == p)?;
             let mut found = describe(&c, rank >= RANK_FULL, c.retro.is_some() && rank < RANK_TERRAIN)?;
             self.server_changes_not_on_disk(p, &mut c.blocks);
@@ -229,7 +236,12 @@ impl Worker {
             Some(found)
         };
         read.par_extend(self.dim.read_maybe_old(&on_disk).into_par_iter().filter_map(|(p, raw)| match raw {
-            Ok(root) => Some((p, root.and_then(|root| convert(p, root)))),
+            Ok(Seen::Chunk(root)) => Some((p, convert(p, root))),
+            Ok(Seen::WithoutStarts) => {
+                self.dg.limit_starts(p, None, false);
+                Some((p, None))
+            }
+            Ok(Seen::Nothing) => Some((p, None)),
             Err(why) => (!why.may_pass()).then_some((p, None)),
         }));
         read

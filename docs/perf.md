@@ -17787,6 +17787,10 @@ A cost, not a gain; nothing below has been timed yet.
 - Next to old chunks: their edges are read once (about 7 KiB each, 4,096 kept); a new chunk within 7
   computes its relief again per quart and its density per cell corner, with a generator compiled at
   the first need. To be measured: chunks per second along the border of a 26.2 world, and far from it.
+- Recorded structures (`crates/rc-worldgen/src/structure_read.rs`): the same search now runs in every
+  dimension, and the saved chunks that hold a structure start are parsed, their pieces read. In
+  exchange, those starts are not drawn again. Each reference walk looks 289 positions up in a table
+  once a chunk on the disk is known. To be measured: a flight over the border of a large Nether.
 - Block changes in the terrain of an older version are sent to the generation thread from 8 chunks of
   the unexplored part instead of 2: up to 289 lookups per changed chunk and tick, there only.
 - Light on reading (`crates/rc-sim/src/relight_on_load.rs`): nothing for chunks saved with their light.

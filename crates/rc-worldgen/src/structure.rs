@@ -255,11 +255,19 @@ pub struct Start {
     pub cx: i32,
     pub cz: i32,
     pub pieces: Vec<Piece>,
+    /// Start read back from a chunk: places, in its recorded list, of the pieces that could not be
+    /// read (ascending).
+    pub unread: Vec<usize>,
     /// Bounding box of the pieces (without the adaptation enlargement).
     pub bbox: BBox,
 }
 
 impl Start {
+    /// Place of the piece `i` in the list its chunk recorded.
+    pub(crate) fn recorded_place(&self, i: usize) -> usize {
+        self.unread.iter().fold(i, |place, &unread| place + usize::from(unread <= place))
+    }
+
     /// Box of the references: enlarged by 12 if the structure adapts the terrain.
     pub fn ref_box(&self, defs: &[StructureDef]) -> BBox {
         if defs[self.structure].adapt != Adapt::None { self.bbox.inflated(12) } else { self.bbox }
@@ -269,14 +277,13 @@ impl Start {
 type Rings = Arc<Vec<(i32, i32)>>;
 type Starts = Arc<Vec<Start>>;
 
-/// The starts a chunk made by an older version can hold: this version does not draw them again.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The starts of a chunk found on the disk: this version does not draw them again.
+#[derive(Debug, Clone, Default)]
 pub struct OldStarts {
-    /// Recorded in the chunk: structure and box (x and z: placement moves some of them in height).
-    /// One of them is only reproduced when this version draws the same one.
-    pub recorded: Vec<(String, [i32; 4])>,
-    /// The part of the chunk below 0 is made by this version: the starts that hold in it are added,
-    /// except those of a set the chunk already has a start of.
+    /// Those it recorded ([`crate::structure_read`]).
+    pub recorded: Vec<Start>,
+    /// The part of the chunk below 0 is made by this version: the starts it draws that hold in it
+    /// are added, except those of a set the chunk already has a start of.
     pub band: bool,
 }
 
@@ -296,7 +303,7 @@ pub struct StructureGen {
     /// Ring positions per set, old path (`RUSTCRAFT_OPT_RINGS_LAZY=0`).
     rings: Mutex<HashMap<usize, Rings>>,
     starts: start_cache::StartCache,
-    /// Chunks of an older version ([`Self::limit_starts`]).
+    /// Chunks found on the disk ([`Self::limit_starts`]).
     old_starts: std::sync::RwLock<HashMap<(i32, i32), OldStarts>>,
     /// Stronghold biome searches launched (both paths): bench and proofs.
     ring_searches: AtomicUsize,
@@ -961,8 +968,12 @@ impl StructureGen {
             return read_from_cache;
         }
         let compute = || {
-            let mut out = self.compute_starts(cx, cz, t, b, genstart_ctx());
-            self.keep_old_starts((cx, cz), &mut out);
+            let draw = || self.compute_starts(cx, cz, t, b, genstart_ctx());
+            let old = self.old_starts.read().ok().and_then(|old| old.get(&(cx, cz)).cloned());
+            let out = match old {
+                Some(old) => self.starts_of_old_chunk(old, draw),
+                None => draw(),
+            };
             if empty_arc && out.is_empty() { empty_starts() } else { Arc::new(out) }
         };
         if or_insert && self.waits_for_a_start_being_computed() {
@@ -1041,45 +1052,48 @@ impl StructureGen {
         self.starts = start_cache::StartCache::new(sharded);
     }
 
-    /// Tells which starts the chunk `chunk`, made by an older version, can hold (what is said first
-    /// stays). The list computed before, if any, is forgotten.
+    /// Tells which starts the chunk `chunk`, found on the disk, holds (what is said first stays).
+    /// The list computed before, if any, is forgotten.
     pub fn limit_starts(&self, chunk: (i32, i32), limits: OldStarts) {
         let Ok(mut old) = self.old_starts.write() else { return };
         if old.contains_key(&chunk) {
             return;
         }
+        // The walks before this one may have skipped the chunk: the seed places nothing there.
+        let mut walks_are_stale = !limits.recorded.is_empty();
         old.insert(chunk, limits);
         drop(old);
-        if let Some(mut table) = self.lock_start_cache(chunk.0, chunk.1)
-            && table.ready.remove(&chunk).is_some()
-        {
+        if let Some(mut table) = self.lock_start_cache(chunk.0, chunk.1) {
+            walks_are_stale |= table.ready.remove(&chunk).is_some();
+        }
+        if walks_are_stale {
             self.starts_clears.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    /// Removes the starts an old chunk cannot hold ([`OldStarts`]).
-    fn keep_old_starts(&self, chunk: (i32, i32), starts: &mut Vec<Start>) {
-        if starts.is_empty() {
-            return;
+    /// The starts of [`Self::limit_starts`] are known for the chunk.
+    pub(crate) fn is_limited(&self, chunk: (i32, i32)) -> bool {
+        self.old_starts.read().is_ok_and(|old| old.contains_key(&chunk))
+    }
+
+    /// Starts of a chunk found on the disk; `draw`: those of the seed.
+    fn starts_of_old_chunk(&self, old: OldStarts, draw: impl FnOnce() -> Vec<Start>) -> Vec<Start> {
+        let mut starts = old.recorded;
+        if old.band {
+            let (lo, hi) = crate::decor_region::RETRO_BAND;
+            let set_already_there = |structure: usize| {
+                let same_set = |set: &&StructureSet| set.structures.iter().any(|&(s, _)| s == structure);
+                let mut set = self.sets.iter().filter(same_set).flat_map(|set| &set.structures);
+                set.any(|&(s, _)| starts.iter().any(|there| there.structure == s))
+            };
+            let mut drawn = draw();
+            drawn.retain(|s| {
+                let area = s.ref_box(&self.defs);
+                area.min[1] >= lo && area.max[1] < hi && !set_already_there(s.structure)
+            });
+            starts.extend(drawn);
         }
-        let Ok(old) = self.old_starts.read() else { return };
-        let Some(limits) = old.get(&chunk) else { return };
-        let id = |structure: usize| self.defs[structure].id.as_str();
-        let (lo, hi) = crate::decor_region::RETRO_BAND;
-        let set_already_there = |structure: usize| {
-            let same_set = |set: &&StructureSet| set.structures.iter().any(|&(s, _)| s == structure);
-            self.sets.iter().filter(same_set).flat_map(|set| &set.structures).any(|&(s, _)| {
-                limits.recorded.iter().any(|(name, _)| name == id(s))
-            })
-        };
-        starts.retain(|s| {
-            let area = [s.bbox.min[0], s.bbox.min[2], s.bbox.max[0], s.bbox.max[2]];
-            limits.recorded.iter().any(|(name, recorded)| name == id(s.structure) && *recorded == area)
-                || limits.band
-                    && s.bbox.min[1] >= lo
-                    && s.bbox.max[1] < hi
-                    && !set_already_there(s.structure)
-        });
+        starts
     }
 
     /// `ctx`: biome context kept per start attempt.
@@ -1174,7 +1188,7 @@ impl StructureGen {
         for p in &pieces[1..] {
             bbox.encapsulate(&p.bbox());
         }
-        Some(Start { structure: s, cx, cz, pieces, bbox })
+        Some(Start { structure: s, cx, cz, pieces, unread: Vec::new(), bbox })
     }
 
     /// Start of the structure `id` generated at chunk (cx, cz) whatever the placement rules and
@@ -1222,7 +1236,7 @@ impl StructureGen {
         for p in &pieces[1..] {
             bbox.encapsulate(&p.bbox());
         }
-        Some(Start { structure: usize::MAX, cx, cz, pieces, bbox })
+        Some(Start { structure: usize::MAX, cx, cz, pieces, unread: Vec::new(), bbox })
     }
 
     /// Adds `n` to one of the bench counters, when this generator counts.

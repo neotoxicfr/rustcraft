@@ -881,7 +881,7 @@ impl Worker {
         if timed {
             eprintln!("{}", setup.line(&s.dimension));
         }
-        let old_chunks = (s.dimension == "minecraft:overworld").then(|| OldChunks::new(&dg.blocks));
+        let old_chunks = Some(OldChunks::new(&dg.blocks));
         Ok(Worker {
             states,
             light,
@@ -960,15 +960,13 @@ impl Worker {
                 let placed: Vec<_> =
                     self.placed_corridors.keys().map(|&q| (q, self.dg.starts_nbt(q.0, q.1))).collect();
                 (self.world_data, self.dg, self.structures) = (world_data, built.dg, built.structures);
-                // The spawners placed stay so for the lists of the new generator.
                 self.placed_corridors.clear();
-                if let Some(old) = &mut self.old_chunks {
-                    old.forget();
-                }
+                // What was read under the former generator is read again.
+                self.old_chunks = Some(OldChunks::new(&self.dg.blocks));
                 for (q, starts) in placed {
-                    let live = self.dg.structure_starts(q.0, q.1);
-                    self.dg.restore_structures(q.0, q.1, &Nbt::Compound(vec![("starts".into(), starts)]));
-                    self.placed_corridors.insert(q, live);
+                    // The chunk keeps its starts, the spawners placed with them.
+                    self.dg.limit_starts(q, Some(&Nbt::Compound(vec![("starts".into(), starts)])), false);
+                    self.placed_corridors.insert(q, self.dg.structure_starts(q.0, q.1));
                 }
                 // They hold the structure starts of the old generator.
                 for slot in self.map.values_mut() {

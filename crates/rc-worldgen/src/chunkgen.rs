@@ -1263,11 +1263,19 @@ impl DimGen {
         Some(references)
     }
 
-    /// The starts a chunk of an older version can hold ([`crate::structure::OldStarts`]), told
-    /// before anything around it is generated.
-    pub fn limit_starts(&self, chunk: (i32, i32), limits: crate::structure::OldStarts) {
-        if let Some(sg) = &self.structures {
-            sg.limit_starts(chunk, limits);
+    /// The chunk `chunk` is on the disk: it holds the starts of its `structures` compound, told
+    /// before anything around it is generated. `band`: its part below 0 is still to be made
+    /// ([`crate::structure::OldStarts`]).
+    pub fn limit_starts(&self, chunk: (i32, i32), structures: Option<&rc_proto::nbt::Nbt>, band: bool) {
+        let Some((sg, t)) = self.structures.as_ref().zip(self.structure_terrain()) else { return };
+        if sg.is_limited(chunk) {
+            return;
+        }
+        let recorded =
+            structures.map(|s| crate::structure_read::recorded_starts(sg, &self.blocks, chunk, s)).unwrap_or_default();
+        // Most chunks: nothing recorded where nothing would be drawn.
+        if !recorded.is_empty() || sg.any_structure_chunk(chunk.0, chunk.1, t) {
+            sg.limit_starts(chunk, crate::structure::OldStarts { recorded, band });
         }
     }
 

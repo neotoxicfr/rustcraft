@@ -1076,7 +1076,7 @@ fn structure_index(dg: &DimGen, id: &str) -> usize {
 fn assembled_shape(s: usize, cx: i32, cz: i32, (pieces, next_draw): &AssembledStart) -> String {
     match pieces {
         Some((pos, pieces)) => {
-            let st = Start { structure: s, cx, cz, pieces: pieces.clone(), bbox: pieces[0].bbox() };
+            let st = Start { structure: s, cx, cz, pieces: pieces.clone(), unread: Vec::new(), bbox: pieces[0].bbox() };
             format!("{pos:?} {} next draw {next_draw}", shape(&[st]))
         }
         None => format!("- next draw {next_draw}"),

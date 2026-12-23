@@ -609,7 +609,8 @@ required) and optionally `heights` (16 floats; any other length makes the whole 
 conversion gives one to every overworld chunk written before version 4997 (`datafix.md`), so **every
 chunk of a 26.2 world is an old one**: what follows is met by any such world explored further. It
 counts for its neighbours if it had at least its biomes. Computation: `rc-worldgen/src/blend.rs`;
-search and reading: `rc-sim/src/old_chunks.rs`. Flat worlds: only § 11.5.
+search and reading: `rc-sim/src/old_chunks.rs`. Flat worlds: only § 11.5 and § 11.6. The other
+dimensions, and the chunks of this version: only § 11.6.
 
 ### 11.1 What is kept of an old chunk
 Sixteen columns on its edges, in quarts, 4 being the far side (read at block 15): `(3,0) (2,0) (1,0)
@@ -652,12 +653,33 @@ position frayed by a noise of ±4). The caves of a new chunk next to an old one 
 - `below_zero_retrogen`: the step its version had reached decides. Finished: only the part below 0
   (`generation-decoration.md` § 1.2), without first animals; terrain only: decorated over its whole
   height like a new chunk; biomes only: a whole new terrain, under the old biomes above 0.
-- Structure starts: those the chunk recorded, and for a chunk to complete those born between −64 and
-  −1 whose set has none yet. A new chunk therefore never gets the half of a village the old one
-  lacks. The recorded pieces themselves are not read again: a start is kept if this version draws the
-  same structure at the same place (difference with the game, which goes on with the old pieces).
+- Structure starts: those the chunk recorded (§ 11.6), and for a chunk to complete those of the seed
+  that hold between −64 and −1, the 12 blocks a structure that shapes the terrain reaches around
+  itself included, and whose set has none yet.
 - After the decoration of an old chunk, the leaves and fluids at the limits of its area and on the sides
   that touch a new chunk are marked for update.
+
+### 11.6 Recorded structures
+A chunk on the disk whose generation has begun holds the structure starts it recorded and no other,
+in every dimension: they are not drawn from the seed again. A new chunk therefore never gets the half
+of a village the explored part lacks, and goes on with the pieces of the one it has, even where this
+version, or a data pack added since, places nothing. The chunks that hold a start are walked for the
+references (`generation-decoration.md` § 9.1) also where the seed has no candidate.
+
+Reading (`rc-worldgen/src/structure_read.rs`), the reverse of the saving:
+- a start is dropped if its structure is unknown, if it is marked invalid or if no piece is left; a
+  piece that cannot be read is dropped alone, and the state of the others is written back at their own
+  place in the list;
+- a missing number is 0, a missing flag false; an unknown rotation, door, pool element or processor
+  makes the piece unreadable;
+- the box of a piece made of templates comes from the template at the recorded place, not from the
+  recorded box: the extra height the assembly gives some pieces of a pool is lost;
+- of an ocean monument, only the place and the orientation of the building count: its rooms are drawn
+  again from the seed;
+- four piece names of older versions mean pieces assembled from pools.
+
+Difference with the game: a piece of a pool made of a feature this version does not have is kept and
+places nothing.
 
 ## Verification (rc-worldgen, part 2)
 
@@ -692,8 +714,8 @@ pre-filling of the veins over the reduced volume → lazy minimum surface → ca
    (the blur only reads within ±1 quart); if doubt remains, do not apply it.
 6. **Asymmetric slope** (`gX ≤ −4` or `gZ ≥ 4`) and the effect of the extensions on the slopes of the
    following columns: read, not verified by world comparison.
-7. **Blending with old chunks** (§ 11): written from the reading, never compared with chunks the
-   official server made next to old ones.
+7. **Next to old chunks** (§ 11): written from the reading, never compared with chunks the official
+   server made next to old ones, structures that go on included.
 8. **Biome of the caves**: read at the quart y = 0 of the source chunk's corner, without blur; the value cached
    per chunk in the region is the same computation (assumed).
 9. Content specific to 26.3 (`sulfur_caves`, `cinnabar`, `sulfur`, `dappled_forest`): rules taken

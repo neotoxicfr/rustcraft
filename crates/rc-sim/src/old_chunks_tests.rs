@@ -10,10 +10,8 @@ use rc_worldgen::decor_region::Hm;
 use super::*;
 use crate::chunk::Chunk;
 use crate::generation::DecorOrder;
-use crate::generation::inflight_tests::{template, worker_in};
+use crate::generation::inflight_tests::{template, worker_in, worker_of};
 use crate::nbtio;
-
-const DIM: &str = "minecraft:overworld";
 
 struct World {
     data: Arc<rc_data::VersionData>,
@@ -86,7 +84,8 @@ fn write_plateau(w: &Worker, dir: &Path, at: (i32, i32), (bottom, top): (i32, i3
     for (key, value) in fields {
         nbtio::set(&mut root, key, value.clone());
     }
-    let path = crate::world::dimension_dir(dir, DIM).join("region").join(crate::region::region_name(at.0, at.1));
+    let path =
+        crate::world::dimension_dir(dir, &w.dim_name).join("region").join(crate::region::region_name(at.0, at.1));
     crate::old_world_tests::write_raw(&path, at, &root);
     c
 }
@@ -264,6 +263,75 @@ fn the_part_below_zero_joins_the_old_bottom() {
     assert!(joined * 4 < alone, "{joined} empty blocks right below 0, {alone} without the old terrain");
 }
 
+/// The structures the chunks on the disk recorded go on in the new chunks around them, and nothing
+/// else comes out of them: here a start the seed draws in one chunk is recorded in the next one.
+/// In the Nether nothing tells the chunks of an older version from the others. Before, the
+/// generator drew the starts of the explored part again: that of the seed went on past the edge,
+/// the recorded one stopped there.
+#[test]
+fn recorded_structures_go_on_past_the_explored_part() {
+    let world = World::new(85);
+    let cases = [
+        ("minecraft:overworld", "minecraft:mineshaft", "minecraft:oak_planks", None),
+        ("minecraft:overworld", "minecraft:mineshaft", "minecraft:oak_planks", Some(old_terrain(-4, 20))),
+        ("minecraft:the_nether", "minecraft:fortress", "minecraft:nether_bricks", None),
+    ];
+    for (i, (dimension, structure, brick, old)) in cases.into_iter().enumerate() {
+        let worker = |name: &str| {
+            let world = world.copy(&format!("{name}{i}"));
+            let made = worker_of(dimension, &world.data, &world.template, &world.biomes, &world.dir);
+            (world, made.0, made.1)
+        };
+        let (_plain, mut natural, _rx) = worker("natural");
+        let sg = natural.dg.structures.clone().expect("structures");
+        let of = |c: &DecoChunk| {
+            let references = c.structures.as_ref().and_then(|s| s.get("References")).and_then(|r| r.get(structure));
+            let Some(Nbt::LongArray(keys)) = references else { return Vec::new() };
+            keys.iter().map(|&k| (k as i32, (k >> 32) as i32)).collect::<Vec<_>>()
+        };
+        let count = |w: &Worker, at| {
+            let b = &w.dg.blocks;
+            let brick = b.block_id(brick).expect("block");
+            w.chunk(at).expect("chunk held").blocks.iter().filter(|&&s| b.is(s, brick)).count()
+        };
+        // A start of the seed and a chunk its last pieces reach, two chunks away or more.
+        let far = |start: &rc_worldgen::structure::Start| {
+            let chunks = start.pieces.iter().rev().map(|p| (p.bbox().center()[0] >> 4, p.bbox().center()[2] >> 4));
+            chunks.filter(|c| (c.0 - start.cx).abs() > 2 || (c.1 - start.cz).abs() > 2).take(12).collect::<Vec<_>>()
+        };
+        let (from, edge) = (0..4096)
+            .map(|k| (k % 64 - 32, k / 64 - 32))
+            .find_map(|p: (i32, i32)| {
+                let starts = natural.dg.structure_starts(p.0, p.1);
+                let start = starts.iter().find(|s| sg.defs[s.structure].id == structure)?;
+                let edge = far(start).into_iter().find(|&at| {
+                    natural.process(&[at]);
+                    of(natural.chunk(at).expect("chunk held")) == [p] && count(&natural, at) > 0
+                })?;
+                Some((p, edge))
+            })
+            .expect("a start that goes far");
+        let record = natural.dg.structures_nbt(from.0, from.1);
+        let beside = (from.0 + (from.0 - edge.0).signum(), from.1 + (from.1 - edge.1).signum());
+        let fields = |more: &[(&'static str, Nbt)]| {
+            old.iter().map(|(k, v)| (*k, v.clone())).chain(more.iter().cloned()).collect::<Vec<_>>()
+        };
+
+        let (world_without, mut without, _rx) = worker("without");
+        write_plateau(&without, &world_without.dir, from, (10, 40), &fields(&[]));
+        without.process(&[edge]);
+        assert_eq!(of(without.chunk(edge).expect("chunk held")), [], "{dimension}: a start the disk does not have");
+        assert_eq!(count(&without, edge), 0, "{dimension}");
+
+        let (world_with, mut with, _rx) = worker("with");
+        write_plateau(&with, &world_with.dir, from, (10, 40), &fields(&[]));
+        write_plateau(&with, &world_with.dir, beside, (10, 40), &fields(&[("structures", record)]));
+        with.process(&[edge]);
+        assert_eq!(of(with.chunk(edge).expect("chunk held")), [beside], "{dimension}: the recorded start");
+        assert!(count(&with, edge) > 0, "{dimension}: its pieces");
+    }
+}
+
 /// Sets of chunks by squares, across region borders.
 #[test]
 fn chunk_sets_hold_squares() {
@@ -287,5 +355,18 @@ fn old_chunks_are_told_from_their_bytes() {
     assert!(of(&[("Status", text("minecraft:full"))]), "no version");
     assert!(of(&[("DataVersion", Nbt::Int(4996))]) && !of(&[("DataVersion", Nbt::Int(4997))]));
     assert!(of(&[current.clone(), old_terrain(0, 16)]));
-    assert!(of(&[("below_zero_retrogen", compound(&[])), current]));
+    assert!(of(&[("below_zero_retrogen", compound(&[])), current.clone()]));
+    // Of this version: read for the structure starts it holds, unless it has none or is not begun.
+    let glance = |status: &str, starts: &[(&str, Nbt)]| {
+        let structures = compound(&[("starts", compound(starts))]);
+        let fields = compound(&[("Status", text(status)), current.clone(), ("structures", structures)]);
+        crate::chunk::glance(&nbtio::encode_root(&fields))
+    };
+    let start =
+        |id: &str, pieces: &[(&str, Nbt)]| [("minecraft:igloo", compound(&[&[("id", text(id))], pieces].concat()))];
+    use crate::chunk::Glance;
+    let igloo = start("minecraft:igloo", &[("Children", Nbt::List(vec![compound(&[("id", text("iglu"))])]))]);
+    assert!(glance("minecraft:full", &igloo) == Glance::Read);
+    assert!(glance("minecraft:full", &start("INVALID", &[])) == Glance::WithoutStarts);
+    assert!(glance("minecraft:empty", &[]) == Glance::NotBegun);
 }
