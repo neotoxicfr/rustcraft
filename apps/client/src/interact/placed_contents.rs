@@ -6,7 +6,7 @@ use rc_proto::varint::read_varint;
 use rc_proto_v777::item::ItemStack;
 
 use super::click_blocks::HeldStack;
-use crate::block_entities::{Data, Kind, Profile, SignFace, Stack};
+use crate::block_entities::{Data, Kind, Profile, SignFace};
 
 impl crate::App {
     /// Gives the block entity placed at `pos` what `stack` carries for it.
@@ -44,7 +44,7 @@ pub(super) fn contents_of(held: &HeldStack<'_>, kind: Kind) -> Option<Data> {
             let filled = rc_proto::read_len(&mut bytes, 256).ok()?;
             let mut slots = vec![None; if kind == Kind::Campfire { 4 } else { 3 }];
             for slot in slots.iter_mut().take(filled) {
-                *slot = optional_item(held, &mut bytes);
+                *slot = optional_item(held, &mut bytes).map(Box::new);
             }
             Data::Items(slots, false)
         }
@@ -61,13 +61,12 @@ pub(super) fn contents_of(held: &HeldStack<'_>, kind: Kind) -> Option<Data> {
     })
 }
 
-/// A stack that may be missing, by its item and count.
-fn optional_item(held: &HeldStack<'_>, bytes: &mut Reader<'_>) -> Option<Stack> {
+/// A stack that may be missing.
+fn optional_item(held: &HeldStack<'_>, bytes: &mut Reader<'_>) -> Option<ItemStack> {
     if bytes.u8().ok()? != 1 {
         return None;
     }
-    let s = held.components.codec.read_template(bytes).ok()?;
-    Some(Stack { item: s.item, count: s.count })
+    held.components.codec.read_template(bytes).ok()
 }
 
 /// One side of a sign: its lines, those shown to who filters the texts, dye, glow.
@@ -117,7 +116,7 @@ mod tests {
         let pot = [vec![0], one(5, 1), vec![0], one(9, 1)].concat();
         assert_eq!(shown("pot_decorations", pot, Kind::DecoratedPot), Some(Data::Pot([None, Some(5), None, Some(9)])));
         let shelf = [vec![2], vec![0], one(7, 3)].concat();
-        let kept = vec![None, Some(Stack { item: 7, count: 3 }), None];
+        let kept = vec![None, Some(Box::new(ItemStack { item: 7, count: 3, added: vec![], removed: vec![] })), None];
         assert_eq!(shown("container", shelf, Kind::Shelf), Some(Data::Items(kept, false)));
         let mut sign = Vec::new();
         for line in ["a", "b", "", ""] {
