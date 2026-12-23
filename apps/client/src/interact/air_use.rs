@@ -5,6 +5,7 @@ use rc_physics::ray::Fluids;
 use rc_proto_v777::item::ItemStack;
 
 use super::UseRes;
+use crate::inventory::PlayerInventory;
 
 /// Ticks a bundle empties itself for.
 const BUNDLE_TICKS: i32 = 200;
@@ -94,10 +95,8 @@ impl crate::App {
 
     /// Sound of a spear raised, that the server sends to the others only.
     pub(super) fn play_spear_raised(&mut self, item: &str) {
-        let sound =
-            if item == "minecraft:wooden_spear" { "minecraft:item.spear_wood.use" } else { "minecraft:item.spear.use" };
         if let Some(a) = self.audio.get() {
-            a.play(sound, rc_audio::Category::Player, Some(self.player.pos), 1.0, 1.0, None);
+            a.play(spear_raised_sound(item), rc_audio::Category::Player, Some(self.player.pos), 1.0, 1.0, None);
         }
     }
 
@@ -107,10 +106,15 @@ impl crate::App {
         let item = self.hand_stack(hand).map(|s| s.item);
         let fuel =
             item.is_some_and(|i| crate::menu_special::in_tag("minecraft:furnace_minecart_fuel", i) == Some(true));
-        if fuel && self.entities.map.get_mut(&id).is_some_and(|e| add_fuel(&mut e.furnace_fuel)) {
-            self.use_one_held(hand);
+        let (slot, infinite) = (self.held_menu_slot(hand), self.world_sounds.instabuild);
+        if fuel && let Some(e) = self.entities.map.get_mut(&id) {
+            put_fuel(&mut e.furnace_fuel, &mut self.inventory, slot, infinite);
         }
     }
+}
+
+fn spear_raised_sound(item: &str) -> &'static str {
+    if item == "minecraft:wooden_spear" { "minecraft:item.spear_wood.use" } else { "minecraft:item.spear.use" }
 }
 
 /// A click puts wearable `item` on; carved pumpkins and heads go on the head from the inventory only.
@@ -127,9 +131,17 @@ fn add_fuel(fuel: &mut i32) -> bool {
     room
 }
 
+/// The fuel of `slot` put in a minecart that has room for it: one unit goes, unless `infinite`.
+fn put_fuel(fuel: &mut i32, inventory: &mut PlayerInventory, slot: usize, infinite: bool) {
+    if add_fuel(fuel) && !infinite {
+        inventory.take_one(slot);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AtOnce, add_fuel, worn_by_a_click};
+    use super::{AtOnce, put_fuel, spear_raised_sound, worn_by_a_click};
+    use crate::inventory::PlayerInventory;
 
     #[test]
     fn a_click_does_not_put_a_head_on() {
@@ -138,11 +150,33 @@ mod tests {
         assert!(!["carved_pumpkin", "player_head", "wither_skeleton_skull"].into_iter().any(worn));
     }
 
-    /// A furnace minecart takes eight fuels, then the hand keeps the ninth.
+    /// A furnace minecart takes eight fuels from the hand, which keeps the ninth, and all of them
+    /// with infinite materials.
     #[test]
-    fn a_furnace_minecart_fills_up() {
-        let mut fuel = 0;
-        assert_eq!((0..10).filter(|_| add_fuel(&mut fuel)).count(), 8);
+    fn a_furnace_minecart_fills_up_from_the_hand() {
+        const HELD: usize = 36;
+        let left_of_ten = |infinite: bool| {
+            let mut inv = PlayerInventory::default();
+            let coal = rc_proto_v777::item::ItemStack { item: 1, count: 10, added: Vec::new(), removed: Vec::new() };
+            inv.menu[HELD] = Some(coal);
+            let mut fuel = 0;
+            for _ in 0..10 {
+                put_fuel(&mut fuel, &mut inv, HELD, infinite);
+            }
+            assert_eq!(fuel, 8 * 3600);
+            inv.menu[HELD].as_ref().map_or(0, |s| s.count)
+        };
+        assert_eq!([left_of_ten(false), left_of_ten(true)], [2, 10]);
+    }
+
+    /// A wooden spear is raised with a sound of its own.
+    #[test]
+    fn a_raised_spear_is_heard() {
+        let sound = |spear: &str| spear_raised_sound(&format!("minecraft:{spear}_spear"));
+        assert_eq!(sound("wooden"), "minecraft:item.spear_wood.use");
+        for spear in ["stone", "copper", "iron", "golden", "diamond", "netherite"] {
+            assert_eq!(sound(spear), "minecraft:item.spear.use", "{spear}");
+        }
     }
 
     /// What is thrown leaves the hand at once; the rest only swings, holds or passes the hand on.
