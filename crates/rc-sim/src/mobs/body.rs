@@ -580,7 +580,7 @@ impl Server {
 
     /// Feet in the block `p` climb: tag `climbable`, or an open trapdoor over a ladder of the same
     /// orientation.
-    fn climbs_at(&self, p: [i32; 3]) -> bool {
+    pub(crate) fn climbs_at(&self, p: [i32; 3]) -> bool {
         self.phys.climbed(self.st(p), || self.st([p[0], p[1] - 1, p[2]]))
     }
 
@@ -1568,6 +1568,11 @@ impl Server {
     /// The team collision rules let entity `pusher` push `pushed` (UUIDs; `None`: the player).
     pub(crate) fn teams_allow_push(&self, pusher: Option<u128>, pushed: Option<u128>) -> bool {
         self.push_team_allows(self.push_team(pusher), pushed)
+    }
+
+    /// [`Server::teams_allow_push`] of the player named `name`, installed or not.
+    pub(crate) fn teams_allow_pushing_player(&self, pusher: Option<u128>, name: &str) -> bool {
+        self.push_team_allows_player(self.push_team(pusher), name)
     }
 
     /// Can `who` be pushed by the filter entity `own` (`push_team`)?

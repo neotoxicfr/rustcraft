@@ -469,9 +469,13 @@ impl Server {
 
     fn cart_move_raw(&mut self, c: &mut Cart, delta: [f64; 3]) {
         let start = c.bbox();
-        // The movement meets the solid entities, except what rides the cart (a shulker carried in it).
-        let world = self.world_for_room(Self::room_for_object(c.id, c.pos));
-        let mv = collide::resolve(&world, &start, delta, c.on_ground, 0.0);
+        // The movement meets the solid entities and all that one can push, except what rides the
+        // cart (a shulker carried in it). A cart at rest looks for nobody.
+        let mv = if delta == [0.0; 3] {
+            delta
+        } else {
+            collide::resolve(&self.world_for_room(Self::room_for_vehicle(c)), &start, delta, c.on_ground, 0.0)
+        };
         let ml = l2(mv);
         if ml > 1.0e-7 || l2(delta) - ml < 1.0e-7 {
             for (p, v) in c.pos.iter_mut().zip(mv) {
@@ -926,7 +930,7 @@ impl Server {
                     .list
                     .iter()
                     .filter(|m| m.alive() && m.touches(&hit) && !c.passengers.contains(&Passenger::Mob(m.id)))
-                    .filter(|m| self.mob_pushable(m))
+                    .filter(|m| self.mob_pushable(m) && self.teams_allow_push(Some(c.uuid), Some(m.uuid)))
                     .map(|m| m.id),
             );
             for &id in &touched {
@@ -941,15 +945,18 @@ impl Server {
                 self.mobs.list.put(i, m);
             }
             self.carts.touched = touched;
-            // The player is pushed (never boarded).
-            if self.cart_player_pushable(c) && self.player_aabb().intersects(&hit) {
-                self.cart_push_player(c);
+            // The players touched push it back (never boarded).
+            for p in self.pushable_players() {
+                if p.root != c.id && !p.asleep && p.bbox.intersects(&hit) && self.teams_allow_pushing_player(Some(c.uuid), p.name) {
+                    Self::cart_pushed_back_by_player(c, p.pos);
+                }
             }
         }
         // Other vehicles touched, rolling or not.
         for i in 0..self.carts.list.len() {
             let Some(mut o) = self.carts.list[i].take() else { continue };
-            if !o.removed && o.bbox().intersects(&hit) {
+            let allowed = !rolling || self.teams_allow_push(Some(c.uuid), Some(o.uuid));
+            if !o.removed && allowed && o.bbox().intersects(&hit) {
                 Self::cart_push_vehicle(c, &mut o, rolling);
             }
             self.carts.list[i] = Some(o);
@@ -1067,19 +1074,12 @@ impl Server {
         }
     }
 
-    /// Can the player be pushed by the minecart (neither passenger nor spectator)?
-    fn cart_player_pushable(&self, c: &Cart) -> bool {
-        self.game_mode != 3
-            && !self.life.vit.dead
-            && !c.passengers.contains(&self.player_passenger())
-            && !self.player_riding_any()
-    }
-
-    /// `player.push(cart)` (general rule). The player's share is only applied to their velocity
-    /// on the server side, which the game does not send back to this player (neither "velocity modified" flag nor packet): with no
-    /// observable effect, it is not reproduced.
-    fn cart_push_player(&mut self, c: &mut Cart) {
-        let Some((xa, za)) = Self::entity_push_amount(self.pos, c.pos) else { return };
+    /// `player.push(cart)` (general rule) by a player at `player`. The player's share is only
+    /// applied to their velocity on the server side, which the game does not send back to this
+    /// player (neither "velocity modified" flag nor packet): with no observable effect, it is not
+    /// reproduced.
+    fn cart_pushed_back_by_player(c: &mut Cart, player: [f64; 3]) {
+        let Some((xa, za)) = Self::entity_push_amount(player, c.pos) else { return };
         if !c.is_vehicle() {
             Self::cart_push_vel(c, xa, za);
         }
@@ -1093,11 +1093,13 @@ impl Server {
         }
         let pb = self.player_aabb();
         let ppos = self.pos;
-        let mine = self.pcart.vehicle;
-        for c in self.carts.list.iter_mut().flatten() {
-            if c.removed || Some(c.id) == mine || !c.bbox().intersects(&pb) {
-                continue;
-            }
+        // Never the vehicle under it, even through the mob it rides.
+        let root = self.root_of(self.player_id, self.player_vehicle_id());
+        for i in 0..self.carts.list.len() {
+            let touched = self.carts.list[i].as_ref().is_some_and(|c| {
+                !c.removed && c.id != root && c.bbox().intersects(&pb) && self.teams_allow_push(None, Some(c.uuid))
+            });
+            let Some(c) = self.carts.list[i].as_mut().filter(|_| touched) else { continue };
             if c.kind.is_boat() {
                 // The boat's own push rule: only a player whose feet are not above its bottom.
                 if ppos[1] <= c.pos[1] {

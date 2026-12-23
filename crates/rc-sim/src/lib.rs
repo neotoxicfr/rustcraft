@@ -381,6 +381,8 @@ mod tests_ecarts_m13; // items used by creatures: start and end, food and drink,
 #[cfg(test)]
 mod tests_ecarts_m08; // chunks becoming active: marked fluids, saved ticks, forced chunks; clone, schedule
 #[cfg(test)]
+mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisions
+#[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization

@@ -25,6 +25,10 @@ impl Server {
         self.riding_player_tick();
         self.mount_menu_tick();
         self.player_pushes_mobs();
+        // The host's own push comes with its world's walk (`cart_player_tick`).
+        if self.cmd.ticking.runs() && self.player_stands_here() {
+            self.player_pushes_carts();
+        }
         self.cubes_player_touch();
         self.pufferfish_player_touch();
     }
