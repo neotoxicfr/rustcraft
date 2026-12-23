@@ -6,6 +6,7 @@
 pub mod criteria_index;
 pub mod hooks;
 pub mod layout;
+mod loot_text;
 pub mod paths;
 pub mod pred;
 pub mod trig;

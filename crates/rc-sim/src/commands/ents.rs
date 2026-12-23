@@ -511,8 +511,7 @@ impl Server {
         {
             return self.stack_name(&d.stack);
         }
-        let ty = self.ent_type(e);
-        Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new())
+        type_name(&self.ent_type(e))
     }
 
     /// Displayed name: team, "entity" hover, insertion (UUID or name),
@@ -520,17 +519,19 @@ impl Server {
     pub fn ent_display(&self, e: E) -> Component {
         #[cfg(test)]
         DISPLAY_NAMES_BUILT.with(|n| n.set(n.get() + 1));
-        let base = self.ent_name(e);
         let score_name = self.ent_score_name(e);
-        let mut c = self.cmd.scores.decorate(&score_name, base.clone());
-        c.style.hover = Some(std::sync::Arc::new(HoverEvent::Entity {
-            id: self.ent_type(e),
-            uuid: self.ent_uuid(e),
-            name: Some(base),
-        }));
-        if e.is_player() {
-            super::text::suggest_click(&mut c, format!("/tell {score_name} "));
+        let tell = e.is_player().then(|| format!("/tell {score_name} "));
+        let mut c = self.named_display(self.ent_name(e), score_name, self.ent_type(e), self.ent_uuid(e));
+        if let Some(tell) = tell {
+            super::text::suggest_click(&mut c, tell);
         }
+        c
+    }
+
+    /// Displayed name of an entity of type `id` from its plain name and its scoreboard name.
+    pub(crate) fn named_display(&self, base: Component, score_name: String, id: String, uuid: u128) -> Component {
+        let mut c = self.cmd.scores.decorate(&score_name, base.clone());
+        c.style.hover = Some(std::sync::Arc::new(HoverEvent::Entity { id, uuid, name: Some(base) }));
         // The scoreboard name is the insertion text (player name, or the UUID's text formatted once).
         c.style.insertion = Some(std::sync::Arc::from(score_name));
         c
@@ -1031,6 +1032,11 @@ impl crate::mobs::Mobs {
         }
         self.list.iter().filter(|m| m.uuid == u && m.alive()).min_by_key(|m| m.id)
     }
+}
+
+/// Translated name of an entity type.
+pub(crate) fn type_name(ty: &str) -> Component {
+    Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new())
 }
 
 /// `kill` of a kept compound marks only the chunk that held it for the next save

@@ -258,6 +258,46 @@ fn conditions_read_out_of_a_table() {
     assert!(!p.s.p_condition(&bonus, &ctx(None)), "nobody strikes");
 }
 
+// ---------- Names written for an entity ----------
+
+/// `set_name` and `set_lore` resolve their text for the entity they name, that of a creature being
+/// killed included; without an entity the text is kept as written. Fails on the code before: the
+/// score and the selector stayed as they were.
+#[test]
+fn names_are_resolved_for_their_entity() {
+    let mut p = world("m22-names");
+    run(&mut p, "scoreboard objectives add kills dummy");
+    let fox = mob(&mut p, Kind::Fox, |_| {});
+    run(&mut p, "scoreboard players set @e[type=minecraft:fox] kills 4");
+    let score = json!({"score": {"name": "@s", "objective": "kills"}});
+    let table = |f: Value| json!([{"type": "minecraft:item", "name": "minecraft:bone", "modifier": f}]);
+    let name = |entity: Option<&str>| {
+        let mut f = json!({"type": "minecraft:set_name", "name": score});
+        if let Some(e) = entity {
+            f["entity"] = e.into();
+        }
+        table(f)
+    };
+    let held = |s: &Stack, k: &str| crate::items::component(s, k).cloned().unwrap_or(Nbt::Compound(Vec::new()));
+    let plain = |n: &Nbt| {
+        rc_text::from_nbt(n).map(|c| rc_text::plain_string(&c, &rc_text::Lang::default())).unwrap_or_default()
+    };
+    let by = Some(Ent::Mob(fox));
+    let s = drawn(&mut p, by, &name(Some("attacker")));
+    assert_eq!(plain(&held(&s[0], "minecraft:custom_name")), "4", "the score of the attacker");
+    let s = drawn(&mut p, by, &name(None));
+    assert!(held(&s[0], "minecraft:custom_name").get("score").is_some(), "kept as written");
+    let s = drawn(&mut p, None, &name(Some("attacker")));
+    assert!(held(&s[0], "minecraft:custom_name").get("score").is_some(), "no such entity");
+
+    let lore =
+        json!({"type": "minecraft:set_lore", "entity": "this", "mode": "append", "lore": [{"selector": "@s"}, "x"]});
+    let s = drawn(&mut p, by, &table(lore));
+    let lines: Vec<String> = crate::nbtio::list(Some(&held(&s[0], "minecraft:lore"))).iter().map(plain).collect();
+    // The cow being killed is in no list any more.
+    assert_eq!(lines, ["entity.minecraft.cow", "x"], "the creature that dies");
+}
+
 // ---------- What a predicate reads of an entity ----------
 
 /// Flags of an entity as the game sees them. Fails on the code before: a player flying with the

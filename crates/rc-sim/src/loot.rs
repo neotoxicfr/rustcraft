@@ -138,6 +138,11 @@ pub trait LootWorld {
     fn entity_profile(&self, _target: &str) -> Option<Nbt> {
         None
     }
+    /// Text component with its contents (selector, score, NBT) resolved for the entity of a
+    /// target (`None`: no such entity, or contents that cannot be resolved).
+    fn resolve_text(&self, _target: &str, _text: &Nbt) -> Option<Nbt> {
+        None
+    }
     /// Components carried by the entity of a target (custom name, variants), registry order.
     fn entity_components(&self, _target: &str) -> Option<Vec<(String, Nbt)>> {
         None

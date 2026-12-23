@@ -204,6 +204,10 @@ impl crate::loot::LootWorld for LootView<'_> {
         })
     }
 
+    fn resolve_text(&self, target: &str, text: &Nbt) -> Option<Nbt> {
+        super::loot_text::resolve(self.sv, self.ctx.target_of(target)?, text)
+    }
+
     fn entity_components(&self, target: &str) -> Option<Vec<(String, Nbt)>> {
         Some(self.sv.w_components(self.ctx.target_of(target)?))
     }
@@ -1727,12 +1731,25 @@ impl Server {
     }
 
     /// Score holder name of an entity: the player's name, otherwise its UUID as text.
-    fn w_score_name(&self, w: Who<'_>) -> String {
+    pub(super) fn w_score_name(&self, w: Who<'_>) -> String {
         match w {
             Who::E(e) => self.ent_score_name(e),
             Who::Mob(m) => crate::nbtio::uuid_text(m.uuid),
             Who::Proj(p) => crate::nbtio::uuid_text(p.uuid),
         }
+    }
+
+    /// Displayed name of a mob or a projectile, held outside the lists.
+    pub(super) fn w_display(&self, w: Who<'_>) -> rc_text::Component {
+        let ty = self.w_type(w);
+        let name = self.w_custom_name(w).as_ref().and_then(rc_text::from_nbt);
+        let name = name.unwrap_or_else(|| crate::commands::ents::type_name(&ty));
+        let uuid = match w {
+            Who::E(e) => self.ent_uuid(e),
+            Who::Mob(m) => m.uuid,
+            Who::Proj(p) => p.uuid,
+        };
+        self.named_display(name, self.w_score_name(w), ty.into_owned(), uuid)
     }
 
     /// Custom name of an entity (`None`: unnamed; the player never carries one).
