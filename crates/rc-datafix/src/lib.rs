@@ -151,7 +151,8 @@ pub enum Outcome {
     Newer(i32),
     /// Converted from this version; its `DataVersion` is now the one converted to.
     Upgraded(i32),
-    /// Older than [`OLDEST_CONVERTIBLE`]: untouched, to be kept as it is on the disk.
+    /// Older than [`OLDEST_CONVERTIBLE`] (see [`upgrade_from_or_unchanged`]): untouched, to be kept
+    /// as it is on the disk.
     TooOld(i32),
     /// Its data stopped the conversion, like the game's: untouched, to be kept as it is on the
     /// disk. The game goes on without it (a new chunk over the old one, no player...).
@@ -204,6 +205,30 @@ pub fn upgrade(kind: FileKind, root: &mut Nbt, context: &Context<'_>) -> Outcome
 /// [`upgrade`] of a file whose version was read elsewhere (`options.txt` keeps it as a string).
 pub fn upgrade_from(kind: FileKind, root: &mut Nbt, from: i32, context: &Context<'_>) -> Outcome {
     upgrade_to(kind, root, from, CURRENT_VERSION, context)
+}
+
+/// [`upgrade_from`], for the files the game leaves at the version they were last changed in (saved
+/// data, statistics...): a world it has already brought to a newer version keeps such files. One
+/// older than [`OLDEST_CONVERTIBLE`] that no rule changes up to there is converted as if it had been
+/// written then; what one of those rules gives is not trusted yet, so the others stay
+/// [`Outcome::TooOld`].
+pub fn upgrade_from_or_unchanged(kind: FileKind, root: &mut Nbt, from: i32, context: &Context<'_>) -> Outcome {
+    if from >= OLDEST_CONVERTIBLE || !unchanged_until_convertible(kind, root, from, context) {
+        return upgrade_from(kind, root, from, context);
+    }
+    match upgrade_from(kind, root, OLDEST_CONVERTIBLE, context) {
+        Outcome::Upgraded(_) => Outcome::Upgraded(from),
+        Outcome::Failed(failure) => Outcome::Failed(Failure { from, ..failure }),
+        other => other,
+    }
+}
+
+/// Do the rules from version `from` to [`OLDEST_CONVERTIBLE`] leave `root` as it is?
+fn unchanged_until_convertible(kind: FileKind, root: &Nbt, from: i32, context: &Context<'_>) -> bool {
+    let mut before = root.clone();
+    ranges::set(&mut before, "DataVersion", Nbt::Int(OLDEST_CONVERTIBLE));
+    let mut after = before.clone();
+    matches!(convert(kind, &mut after, from, OLDEST_CONVERTIBLE, context), Outcome::Upgraded(_)) && after == before
 }
 
 /// Brings `root` from version `from` to version `to` only, as the game's file moves do
