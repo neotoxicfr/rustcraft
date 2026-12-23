@@ -729,6 +729,7 @@ struct Entry {
 fn entry_of(v: &Value) -> Option<Entry> {
     let (s, required) = match v {
         Value::String(s) => (s.as_str(), true),
+        Value::Object(o) if o.get("required").is_some_and(|r| r.is_string() || r.is_array() || r.is_object()) => return None,
         Value::Object(o) => (o.get("id")?.as_str()?, o.get("required").and_then(Value::as_bool).unwrap_or(true)),
         _ => return None,
     };
@@ -736,7 +737,8 @@ fn entry_of(v: &Value) -> Option<Entry> {
         Some(t) => (true, t),
         None => (false, s),
     };
-    Some(Entry { id: id_of(id), tag, required })
+    // An id that is not one refuses the whole file, like in the game.
+    Some(Entry { id: crate::pack_check::id(id)?, tag, required })
 }
 
 /// Tags resolved like the game: each tag flattened (references followed, duplicates
