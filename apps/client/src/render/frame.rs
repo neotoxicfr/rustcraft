@@ -120,7 +120,7 @@ impl Renderer {
             p.prepare(&self.queue, &mut self.up, (self.config.width, self.config.height));
         }
         // Improved transparency: texts stored (solids or stages) as soon as the frame is uploaded.
-        let oit_on = self.improved_transparency && self.oit_ok;
+        let oit_on = self.improves_transparency();
         self.tags.oit = oit_on;
         self.text_displays.oit = oit_on;
         self.gui.upload(&self.device, &self.queue, &mut self.up);
@@ -143,7 +143,7 @@ impl Renderer {
         self.weather.upload(&self.device, &self.queue, &mut self.up);
         let values = self.pack_shaders.is_some().then(|| self.frame_values(eye));
         if let (Some(packs), Some(values)) = (&mut self.pack_shaders, &values) {
-            packs.draws.begin(values);
+            packs.begin(values, oit_on);
             // The families drawn this way are recorded here.
             packs.draws.upload(&self.queue, &mut self.up);
         }
@@ -584,6 +584,15 @@ impl Renderer {
         let (packs, left_out) = made.unwrap_or_default();
         self.pack_shaders = packs;
         left_out
+    }
+
+    fn improves_transparency(&self) -> bool {
+        self.improved_transparency && self.oit_ok
+    }
+
+    /// Programs of the packs that our own stand in for as long as improved transparency is on.
+    pub fn left_out_by_transparency(&self) -> Option<&BTreeSet<String>> {
+        self.pack_shaders.as_ref().filter(|_| self.improves_transparency()).map(|packs| &packs.of_staged)
     }
 
     /// Draws this part of `family` with the shaders of the packs; `false`, and nothing done, if our own draw it. Leaves

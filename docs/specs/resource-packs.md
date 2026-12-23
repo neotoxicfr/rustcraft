@@ -381,6 +381,11 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none
   out so are listed for the warning (§ 6.1): those that cannot be translated while the resources load, those that only the
   card refuses when the pipelines are made, before the notification. The packs screen, which judges a pack without a
   card, does not know of the latter.
+- **Improved transparency**: the game draws the translucent part of most families in stages, with pipelines of their own.
+  Such a family is wholly ours while the option is on, its solid part too: nothing of it is recorded, and its programs are
+  added to those left out, which the player is told of even if the option is turned on in game (not in the packs screen).
+  The families without a stage are drawn the way of the pack in both cases: interface, screen effects, panorama, sky,
+  leashes, portals, light.
 - **Vertices** (`vertices.rs`): the elements of the pipeline, in its order. Colour: 4 unsigned bytes; normal: 3 signed bytes,
   limited to ±1, times 127, cut towards zero, the fourth byte is 0; light and overlay: 2 signed shorts each. A quad gives the
   triangles 0 1 2 and 2 3 0; a line is written twice at each end, 0 1 2 and 3 2 1; a fan starts each triangle with its

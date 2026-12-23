@@ -318,7 +318,8 @@ impl Draws {
         })
     }
 
-    /// Draws a list in `pass`, in the order it was recorded. Changes the group 0 and the first vertex buffer.
+    /// Draws a list in `pass`, in the order it was recorded. Changes the pipeline, the group 0, the first vertex
+    /// buffer and the index buffer: whoever draws next sets its own.
     pub fn replay(&self, family: Family, layer: Layer, pass: &mut wgpu::RenderPass<'_>) {
         let whole = [0, 0, self.size.0, self.size.1];
         let mut cut = whole;

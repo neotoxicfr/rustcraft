@@ -131,6 +131,8 @@ pub(crate) struct Packs {
     pub shaders: Option<Arc<PackShaderSources>>,
     /// The player was not told of them since they were loaded (`pack_shaders/warning.rs`).
     pub shaders_untold: bool,
+    /// Those that improved transparency leaves to ours, while it is on.
+    pub left_out_by_transparency: BTreeSet<String>,
 }
 
 /// Failure of the packs that the player is told of.
@@ -200,6 +202,16 @@ impl Packs {
     pub fn leave_out(&mut self, programs: BTreeSet<String>) {
         if let Some(shaders) = self.shaders.as_mut().filter(|_| !programs.is_empty()) {
             Arc::make_mut(shaders).left_out.extend(programs);
+        }
+    }
+
+    /// Programs of the packs that improved transparency leaves to ours, on every frame. The player can turn it on at any
+    /// time: what nothing was said of is then to be told.
+    pub fn leave_out_by_transparency(&mut self, programs: Option<&BTreeSet<String>>) {
+        let (now, before) = (programs.unwrap_or(const { &BTreeSet::new() }), &self.left_out_by_transparency);
+        if now != before {
+            self.shaders_untold |= self.shaders.is_some() && !now.is_subset(before);
+            self.left_out_by_transparency = now.clone();
         }
     }
 

@@ -13,6 +13,7 @@ use rc_pack_shaders::{Content, Orientation, Replaced, Slot, SlotKind, Sources, S
 use super::PackShaderSources;
 use super::draws::Draws;
 use super::post_chain::{Compiler, guarded};
+use super::uniforms::FrameValues;
 use super::vertices::{Layout, Order};
 
 /// Drawings that go together: all of them by the shaders of the game, or none.
@@ -99,6 +100,11 @@ pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
     })
 }
 
+/// Draws a stage of improved transparency, which gathers what is translucent before it is laid over the frame.
+pub(super) fn is_stage(pipeline: &Pipeline) -> bool {
+    pipeline.defines.iter().any(|(name, _)| name == "OIT")
+}
+
 /// Last part of its name: `minecraft:pipeline/gui` is `gui`.
 fn short(pipeline: &Pipeline) -> &str {
     pipeline.name.rsplit('/').next().unwrap_or_default()
@@ -118,8 +124,16 @@ fn drawn_images(pipeline: &Pipeline) -> Option<&'static [&'static str]> {
 
 /// The families that the packs replace, on the card, and what the frame draws with them.
 pub(crate) struct PackShaders {
+    /// All those made. What a frame draws: [`PackShaders::family`].
     pub families: BTreeMap<Family, FamilyPipelines>,
     pub draws: Draws,
+    /// Those that improved transparency draws in stages. The frame does not do it their way: they are wholly ours while
+    /// the option is on.
+    staged: BTreeSet<Family>,
+    /// Programs of the packs for them.
+    pub of_staged: BTreeSet<String>,
+    /// Of the frame.
+    improved_transparency: bool,
 }
 
 /// Pipelines of a family, by the last part of their name.
@@ -157,13 +171,18 @@ impl PackShaders {
             pipelines.par_iter().zip(modules).map(one).collect()
         };
         let (mut families, mut fallen) = (BTreeMap::new(), BTreeSet::new());
+        let (mut staged, mut of_staged) = (BTreeSet::new(), BTreeSet::new());
         for (family, mut pipelines) in replaced {
             let all = pipelines.clone();
             pipelines.retain(|pipeline| within_reach(device.features(), pipeline));
             match whole(&pipelines, &shaders.replaced.sources, || compiler.game(), make) {
-                Ok((made, programs)) => {
+                Ok((made, spoiled)) => {
                     families.insert(family, made);
-                    fallen.extend(programs);
+                    fallen.extend(spoiled);
+                    if all.iter().any(|pipeline| is_stage(pipeline)) {
+                        staged.insert(family);
+                        of_staged.extend(all.iter().flat_map(|pipeline| programs(pipeline)));
+                    }
                 }
                 Err(why) => {
                     eprintln!("shaders of packs: {family:?} drawn our way: {why}");
@@ -176,18 +195,27 @@ impl PackShaders {
         eprintln!("shaders of packs: {count} pipelines for {:?} in {ms:.0} ms", families.keys().collect::<Vec<_>>());
         let blocks = families.values().flat_map(BTreeMap::values).flat_map(|pipeline| pipeline.blocks());
         let draws = Draws::new(device, blocks);
-        let packs = (!families.is_empty()).then_some(PackShaders { families, draws });
+        let of_staged = of_packs(&shaders.replaced, of_staged);
+        let packs = PackShaders { families, draws, staged, of_staged, improved_transparency: false };
+        let packs = (!packs.families.is_empty()).then_some(packs);
         (packs, of_packs(&shaders.replaced, fallen))
+    }
+
+    /// Starts a frame: nothing is recorded yet.
+    pub fn begin(&mut self, values: &FrameValues, improved_transparency: bool) {
+        self.improved_transparency = improved_transparency;
+        self.draws.begin(values);
     }
 
     /// Something of the world is drawn with them, whose programs do with the fog what they want.
     pub fn draw_the_world(&self) -> bool {
-        self.families.keys().any(|family| family.is_in_the_world())
+        self.families.keys().any(|family| family.is_in_the_world() && self.family(*family).is_some())
     }
 
-    /// `None`: drawn our way.
+    /// `None`: drawn our way in this frame, and not to be recorded.
     pub fn family(&self, family: Family) -> Option<&FamilyPipelines> {
-        self.families.get(&family)
+        let ours = self.improved_transparency && self.staged.contains(&family);
+        self.families.get(&family).filter(|_| !ours)
     }
 }
 

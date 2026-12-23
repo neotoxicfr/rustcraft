@@ -354,7 +354,9 @@ impl Renderer {
     }
 
     /// Improved transparency, solids pass: what follows the opaque and cutout terrain
-    /// (cracks, entities, texts and effects of opaque blocks, opaque particles, debug).
+    /// (cracks, entities, texts and effects of opaque blocks, opaque particles, debug). Only the families
+    /// without a stage of this transparency can be drawn by the shaders of the packs: the others are
+    /// wholly ours here (`PackShaders::family`), in the stages and after the composition too.
     pub(super) fn draw_solid_features(&self, pass: &mut wgpu::RenderPass<'_>) {
         // Cracks of the opaque blocks: stay in the solids pass (classic blend).
         pass.set_bind_group(0, &self.bind, &[]);
@@ -362,7 +364,9 @@ impl Renderer {
         if let Some(e) = &self.entities {
             e.draw_solid(pass);
             pass.set_bind_group(0, &self.bind, &[]);
-            self.leash.draw(pass);
+            if !self.pack_draws(Family::Leash, Layer::Solid, pass) {
+                self.leash.draw(pass);
+            }
             self.tags.draw_solid(pass);
             // Sign text: always opaque and without background, therefore solid in the game.
             self.block_text.draw(pass);
