@@ -58,7 +58,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rc_datafix::{CURRENT_VERSION, Context, FileKind, Outcome, SavedData};
+use rc_datafix::{CURRENT_VERSION, FileKind, Outcome, SavedData};
 use rc_proto::Reader;
 use rc_proto::nbt::{self, Nbt};
 
@@ -487,7 +487,7 @@ fn level_data(root: Nbt) -> (Nbt, i32) {
 /// Converts `data` from a version to another. Its `DataVersion` stays as it was, like the game's.
 fn convert(kind: FileKind, data: &mut Nbt, from: i32, to: i32) -> Result<(), UpgradeError> {
     let written = data.get("DataVersion").cloned();
-    converted(rc_datafix::upgrade_to(kind, data, from, to, &Context::default()))?;
+    converted(nbtio::upgrade_to(kind, data, from, to))?;
     match written {
         Some(version) => set(data, "DataVersion", version),
         None => nbtio::remove(data, "DataVersion"),
@@ -908,7 +908,7 @@ mod tests {
     #[test]
     fn a_world_too_old_is_refused() {
         let world = world("too-old");
-        let version = Nbt::Int(rc_datafix::OLDEST_CONVERTIBLE - 1);
+        let version = Nbt::Int(nbtio::UNCONVERTED);
         write_level(&world, compound(&[("Data", compound(&[("DataVersion", version)]))]));
         let level = std::fs::read(world.join("level.dat")).unwrap();
         let result = upgrade(&world, SessionLock::take(&world).unwrap(), &Progress::default());

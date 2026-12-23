@@ -1315,7 +1315,7 @@ mod tests {
         let first_file = [(0, true, now), (1, true, now - 1), (33, false, now), (34, true, now)];
         put("minecraft:overworld", "region", "r.0.0.mca", &first_file);
         put("minecraft:overworld", "region", "r.0.0.mca.bak", &[(0, true, now)]);
-        put("minecraft:the_nether", "region", "r.0.0.mca", &[(5, true, 2586), (6, true, now)]);
+        put("minecraft:the_nether", "region", "r.0.0.mca", &[(5, true, nbtio::UNCONVERTED), (6, true, now)]);
         put("minecraft:overworld", "entities", "r.0.0.mca", &[(0, false, now), (1, false, now)]);
         let p = Optimize::default();
         optimize(&world, true, &p);
@@ -1346,7 +1346,7 @@ mod tests {
         )
         .unwrap();
         let too_old = read(&mut nether, 5);
-        assert!(too_old.get("Heightmaps").is_some() && too_old.get("DataVersion") == Some(&Nbt::Int(2586)), "left as is");
+        assert!(too_old.get("Heightmaps").is_some() && too_old.get("DataVersion") == Some(&Nbt::Int(nbtio::UNCONVERTED)), "left as is");
         assert!(read(&mut nether, 6).get("Heightmaps").is_some(), "after the too old one: left as is");
         // Without erasing: nothing rewritten (everything converted already), the first chunk of
         // each file skipped.

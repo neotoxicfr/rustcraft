@@ -214,8 +214,8 @@ pub(crate) fn upgrade(
 ) -> rc_datafix::Outcome {
     let from = rc_datafix::data_version(root, kind);
     #[cfg(test)]
-    if let Some(failure) = made_to_fail(root, from, context) {
-        return rc_datafix::Outcome::Failed(failure);
+    if let Some(outcome) = made_up(root, from, context) {
+        return outcome;
     }
     rc_datafix::upgrade_from(kind, root, from, context)
 }
@@ -230,18 +230,37 @@ pub(crate) fn upgrade_or_unchanged(
     context: &rc_datafix::Context<'_>,
 ) -> rc_datafix::Outcome {
     #[cfg(test)]
-    if let Some(failure) = made_to_fail(root, from, context) {
-        return rc_datafix::Outcome::Failed(failure);
+    if let Some(outcome) = made_up(root, from, context) {
+        return outcome;
     }
     rc_datafix::upgrade_from_or_unchanged(kind, root, from, context)
 }
 
+/// [`rc_datafix::upgrade_to`], for the file moves.
+#[must_use]
+pub(crate) fn upgrade_to(kind: rc_datafix::FileKind, root: &mut Nbt, from: i32, to: i32) -> rc_datafix::Outcome {
+    let context = rc_datafix::Context::default();
+    #[cfg(test)]
+    if let Some(outcome) = made_up(root, from, &context) {
+        return outcome;
+    }
+    rc_datafix::upgrade_to(kind, root, from, to, &context)
+}
+
 #[cfg(test)]
-fn made_to_fail(root: &Nbt, from: i32, context: &rc_datafix::Context<'_>) -> Option<rc_datafix::Failure> {
+fn made_up(root: &Nbt, from: i32, context: &rc_datafix::Context<'_>) -> Option<rc_datafix::Outcome> {
+    if from == UNCONVERTED {
+        return Some(rc_datafix::Outcome::TooOld(from));
+    }
     let wanted = root.get(CONVERTS_FOR)?.as_str()?;
     let (version, reason) = (rc_datafix::CURRENT_VERSION, "made to fail by a test");
-    (context.generator != Some(wanted)).then_some(rc_datafix::Failure { from, version, step: 0, reason })
+    let failure = rc_datafix::Failure { from, version, step: 0, reason };
+    (context.generator != Some(wanted)).then_some(rc_datafix::Outcome::Failed(failure))
 }
+
+/// Tests: data of this version, which no version of the game wrote, are too old to be converted.
+#[cfg(test)]
+pub(crate) const UNCONVERTED: i32 = 7;
 
 /// Tests: data with this field convert only for a generator of the type it holds, and stop the
 /// conversion otherwise: a failure for any kind of data, at any version. Data that fail by

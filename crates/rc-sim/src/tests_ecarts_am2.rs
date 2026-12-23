@@ -254,10 +254,9 @@ fn advancements_keep_their_order() {
 fn players_whose_progress_is_not_converted_do_not_enter() {
     let marker = nbtio::CONVERTS_FOR;
     let failing = format!(r#"{{"{marker}":"x","stats":{{}},"DataVersion":{OLD}}}"#);
-    // The dirt path was renamed after this version.
-    let too_old = r#"{"stats":{"minecraft:mined":{"minecraft:grass_path":1}},"DataVersion":2586}"#.to_owned();
+    let too_old = r#"{"stats":{"minecraft:mined":{"minecraft:grass_path":1}},"DataVersion":7}"#.to_owned();
     let refused = "multiplayer.disconnect.invalid_player_data";
-    let cases = [("stats", &failing, refused), ("stats", &too_old, "data version 2586"), ("advancements", &failing, refused)];
+    let cases = [("stats", &failing, refused), ("stats", &too_old, "data version 7"), ("advancements", &failing, refused)];
     let file = |dir: &Path, folder: &str, name: &str| {
         let uuid = nbtio::uuid_text(rc_client::offline_uuid(name));
         dir.join("players").join(folder).join(format!("{uuid}.json"))
@@ -329,9 +328,9 @@ fn structure_starts_are_read_converted() {
     };
     write_raw(&path, (100, 100), &chunk(100, OLD));
     write_raw(&path, (101, 100), &failing(chunk(101, OLD)));
-    // Before 1.18: under `Level`, its structures under other names.
+    // Too old to be converted: under `Level`, its structures under other names.
     let before = r#"{Level: {xPos: 102, zPos: 100, Status: "full", Structures: {Starts: {Village: {id: "Village"}}}}}"#;
-    write_raw(&path, (102, 100), &with_version(snbt(before), 2586));
+    write_raw(&path, (102, 100), &with_version(snbt(before), TOO_OLD));
     let mut p = Probe::open(&dir, data);
     let recorded = |p: &Probe, x: i32| {
         let starts = p.s.dim.stored_starts((x, 100))?;

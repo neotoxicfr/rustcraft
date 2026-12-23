@@ -6,15 +6,15 @@ use std::path::Path;
 use rc_proto::nbt::Nbt;
 
 use crate::chunk::Skip;
-use crate::nbtio;
+use crate::nbtio::{self, UNCONVERTED};
 use crate::region::{RegionFile, local_index, region_name};
 
 const OVERWORLD: &str = "minecraft:overworld";
 
-/// A chunk of before 1.18, everything under `Level`.
-fn chunk_of_1_16() -> Nbt {
+/// A chunk of before 1.18, everything under `Level`, too old to be converted.
+fn chunk_too_old() -> Nbt {
     Nbt::Compound(vec![
-        ("DataVersion".into(), Nbt::Int(2586)),
+        ("DataVersion".into(), Nbt::Int(UNCONVERTED)),
         ("Level".into(), Nbt::Compound(vec![("Status".into(), Nbt::String("full".into()))])),
     ])
 }
@@ -25,15 +25,15 @@ fn chunk_of_1_16() -> Nbt {
 /// unfinished and generated again.
 #[test]
 fn old_chunks_are_refused_before_their_status() {
-    let mut old = chunk_of_1_16();
-    assert_eq!(crate::chunk::upgrade(&mut old, OVERWORLD, None), Err(Skip::OldVersion(2586)));
-    assert_eq!(old, chunk_of_1_16(), "an old chunk is left as it is");
+    let mut old = chunk_too_old();
+    assert_eq!(crate::chunk::upgrade(&mut old, OVERWORLD, None), Err(Skip::OldVersion(i64::from(UNCONVERTED))));
+    assert_eq!(old, chunk_too_old(), "an old chunk is left as it is");
     let mut unversioned = Nbt::Compound(vec![("Status".into(), Nbt::String("minecraft:noise".into()))]);
     assert_eq!(crate::chunk::upgrade(&mut unversioned, OVERWORLD, None), Err(Skip::OldVersion(-1)));
     let Some(data) = rc_testdata::version_data() else { return };
     let states = crate::states::States::new(&data, Vec::new());
     let h = crate::dimension_height(&data, OVERWORLD);
-    assert_eq!(crate::chunk::parse(chunk_of_1_16(), &data, &states, h).err(), Some(Skip::OldVersion(2586)));
+    assert_eq!(crate::chunk::parse(chunk_too_old(), &data, &states, h).err(), Some(Skip::OldVersion(i64::from(UNCONVERTED))));
 }
 
 pub(crate) fn write_raw(path: &Path, (x, z): (i32, i32), root: &Nbt) {
@@ -60,7 +60,7 @@ fn entity_chunks_are_read_converted() {
             DisplayState: {Name: "minecraft:chest"}, Items: [{Slot: 0b, id: "minecraft:woodland_explorer_map", count: 1}]}]}"#,
     );
     write_raw(&path, (0, 0), &cart);
-    write_raw(&path, (1, 0), &snbt(r#"{DataVersion: 2586, Position: [I; 1, 0], Entities: [{id: "minecraft:pig"}]}"#));
+    write_raw(&path, (1, 0), &snbt(r#"{DataVersion: 7, Position: [I; 1, 0], Entities: [{id: "minecraft:pig"}]}"#));
     let states = crate::states::States::new(&data, Vec::new());
     let read = crate::loader::Read::of(&dim, &[(0, 0), (1, 0)], &data, &states, usize::MAX);
     assert_eq!(read.too_old_entities, [(1, 0)]);
@@ -189,14 +189,14 @@ fn world_of_26_2_opens_converted_and_keeps_what_is_too_old() {
         .expect("a palette");
     *first_palette = snbt(r#"{Name: "minecraft:oak_log", Properties: {axis: "x"}}"#);
     write_raw(&region, home, &home_old);
-    // A chunk two away from the player's, and its entities, from 1.16 (too old to convert).
+    // A chunk two away from the player's, and its entities, too old to convert.
     let old = (home.0 + 2, home.1);
     let entities = crate::world::dimension_dir(&dir, OVERWORLD).join("entities").join(region_name(old.0, old.1));
     let mut old_chunk = nbtio::parse_root(&read_raw(&region_for(&dir, old), old).expect("chunk")).unwrap();
-    nbtio::set(&mut old_chunk, "DataVersion", Nbt::Int(2586));
+    nbtio::set(&mut old_chunk, "DataVersion", Nbt::Int(UNCONVERTED));
     write_raw(&region_for(&dir, old), old, &old_chunk);
     let old_entities = Nbt::Compound(vec![
-        ("DataVersion".into(), Nbt::Int(2586)),
+        ("DataVersion".into(), Nbt::Int(UNCONVERTED)),
         ("Position".into(), Nbt::IntArray(vec![old.0, old.1])),
         ("Entities".into(), Nbt::List(Vec::new())),
     ]);
