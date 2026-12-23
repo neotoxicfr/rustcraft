@@ -497,7 +497,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // announced item of the wild family gone. ECART-M09: -272, the vibrations heard (few mobs
         // listen) boxed in `recent::Rec`, now that they also name their player.
         // ECART-M12: +16, the identity of the player the death is credited to.
-        ("Mob", size_of::<Mob>(), 6656),
+        // ECART-M20: +16, the boxed equipment modifiers of the attributes (+8, `Attrs` below) and the
+        // padding to the alignment.
+        ("Mob", size_of::<Mob>(), 6672),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         // +8: the boxed equipment modifiers of the attributes kept without being simulated.
