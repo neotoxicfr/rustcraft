@@ -1284,9 +1284,16 @@ impl Server {
                 // G5-F06: the vehicle can be a minecart.
                 self.p_entity(v, veh.map(|i| Who::E(self.vehicle_e(i))), origin)
             }
-            "minecraft:passenger" => self.w_mob(w).is_some_and(|m| {
-                m.mount.passengers.iter().any(|&p| self.p_entity(v, Some(Who::E(self.passenger_entity(p))), origin))
-            }),
+            "minecraft:passenger" => match (self.w_mob(w), w) {
+                (Some(m), _) => {
+                    m.mount.passengers.iter().any(|&p| self.p_entity(v, Some(Who::E(self.passenger_entity(p))), origin))
+                }
+                // A minecart or a boat.
+                (None, Who::E(e)) => {
+                    self.relation_passengers(e).into_iter().any(|p| self.p_entity(v, Some(Who::E(p)), origin))
+                }
+                (None, _) => false,
+            },
             "minecraft:targeted_entity" => match self.w_mob(w).and_then(|m| m.target) {
                 Some(Ent::Player) => self.p_entity(v, Some(Who::E(E::Player)), origin),
                 Some(Ent::Mob(i)) => self.p_entity(v, Some(Who::E(E::Mob(i))), origin),

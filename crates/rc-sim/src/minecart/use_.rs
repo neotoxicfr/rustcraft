@@ -302,6 +302,7 @@ impl Server {
     /// Opening of the menu (spectator: refused while the loot is sealed); true if opened.
     pub(crate) fn cart_open_menu(&mut self, c: &mut Cart) -> bool {
         if c.loot.is_some() && self.game_mode == 3 {
+            self.tell_spectator_cannot_open();
             return false;
         }
         self.cart_unpack_loot(c, true);
@@ -400,15 +401,10 @@ impl Server {
         if !self.vehicle_can_add_passenger(c) {
             return false;
         }
-        if self.mobs.mounts.riding.vehicle.is_some() {
-            self.player_stop_riding();
-        }
-        if self.pcart.vehicle.is_some() {
-            self.player_stop_riding_cart();
-        }
+        self.player_gets_off_first();
         self.pcart.vehicle = Some(c.id);
         self.player_stands_up_to_ride();
-        self.prog.ride_started = true; // `started_riding`
+        self.tell_players_aboard(c.id, None);
         // The server puts a player in front of the mobs, so that it pilots a boat.
         let me = self.player_passenger();
         add_player_passenger(&mut c.passengers, me);
@@ -438,7 +434,8 @@ impl Server {
     /// The player gets off their minecart (→ dismount spot).
     pub(crate) fn player_stop_riding_cart(&mut self) {
         let Some(id) = self.pcart.vehicle.take() else { return };
-        self.mobs.mounts.riding.boarding_cooldown = 60;
+        // The delay a passenger gets on leaving is cleared at once for a player.
+        self.mobs.mounts.riding.boarding_cooldown = 0;
         let target = match self.cart_take(id) {
             Some((i, mut c)) => {
                 let me = self.player_passenger();
@@ -485,6 +482,7 @@ impl Server {
         m.set_pos(Self::cart_seat(c, Passenger::Mob(m.id), Some(m)));
         m.old = m.pos();
         self.game_event_src("minecraft:entity_mount", c.pos, Some(Src::Living(Ent::Mob(m.id))), None);
+        self.tell_players_aboard(c.id, Some(m));
         true
     }
 
@@ -499,7 +497,7 @@ impl Server {
                 }
                 self.pcart.vehicle = Some(c.id);
                 self.player_stands_up_to_ride();
-                self.prog.ride_started = true;
+                self.tell_players_aboard(c.id, None);
                 let me = self.player_passenger();
                 add_player_passenger(&mut c.passengers, me);
                 let seat = Self::cart_seat(&c, me, None);
@@ -516,6 +514,7 @@ impl Server {
                     m.old = m.pos();
                     m.needs_sync = true;
                     self.mobs.list.put(i, m);
+                    self.tell_players_aboard(c.id, None);
                     true
                 }
                 None => false,
@@ -593,14 +592,15 @@ impl Server {
     }
 
     /// The installed player gets off minecart `c`, out of the list (its entry already gone):
-    /// dismount spot, game event, remount delay. Its own vehicle may already be cleared (a removed
+    /// dismount spot, game event, no remount delay. Its own vehicle may already be cleared (a removed
     /// minecart is no longer found by the player's tick); a player seated elsewhere since stays.
     fn player_leaves_removed_cart(&mut self, c: &Cart) {
         if self.pcart.vehicle.is_some_and(|v| v != c.id) {
             return;
         }
         self.pcart.vehicle = None;
-        self.mobs.mounts.riding.boarding_cooldown = 60;
+        // The delay a passenger gets on leaving is cleared at once for a player.
+        self.mobs.mounts.riding.boarding_cooldown = 0;
         self.tell_left_vehicle(c.id, self.cart_passenger_ids(c));
         let t = self.player_dismount_point(c);
         self.game_event_at("minecraft:entity_dismount", c.pos, Some(Ent::Player));
