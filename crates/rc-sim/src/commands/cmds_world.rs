@@ -334,7 +334,8 @@ impl Server {
         {
             return Err(Fail(tr!("argument.pos.unloaded")));
         }
-        self.in_world(&src_dim, |me| {
+        // One that can be neither read nor generated would be copied as air: nothing is written.
+        let all_loaded = self.in_world(&src_dim, |me| {
             let missing: Vec<(i32, i32)> = (min[0] >> 4..=max[0] >> 4)
                 .flat_map(|cx| (min[2] >> 4..=max[2] >> 4).map(move |cz| (cx, cz)))
                 .filter(|&(cx, cz)| !me.is_loaded([cx << 4, 0, cz << 4]))
@@ -342,7 +343,11 @@ impl Server {
             if !missing.is_empty() {
                 me.load_now(&missing);
             }
+            missing.iter().all(|&c| me.chunk_present(c))
         });
+        if !all_loaded {
+            return Err(Fail(tr!("argument.pos.unloaded")));
+        }
         if self.debug_world {
             return Err(Fail(tr!("commands.clone.failed")));
         }

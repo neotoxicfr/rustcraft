@@ -208,6 +208,40 @@ fn clone_checks_its_positions_like_the_game() {
     w.finish();
 }
 
+/// A chunk between the corners that can be neither read nor generated: nothing is copied, where
+/// it was copied as air over what stood there.
+#[test]
+fn clone_refuses_a_source_it_cannot_read() {
+    let mut w = world("clone-unreadable");
+    let ground = Y - 1;
+    w.p.s.load_now(&[(8, 0)]);
+    // What the read of a damaged chunk leaves behind.
+    w.p.s.chunks.insert((6, 0), None);
+    let kept = w.name([0, Y, 0]);
+    w.refused(&format!("clone 130 {ground} 0 48 {ground} 0 -32 {Y} 0"), "argument.pos.unloaded");
+    assert_eq!(w.name([0, Y, 0]), kept, "nothing written");
+    assert_eq!(w.name([-20, Y, 0]), kept, "nothing written");
+    w.finish();
+}
+
+/// A debug world is recognised when it is opened, and announced as one to the host.
+#[test]
+fn a_debug_world_is_known_from_its_opening() {
+    for (preset, tag, expected) in [(Preset::Debug, "debug-open", true), (Preset::Flat, "flat-open", false)] {
+        let (dir, data) = created(tag, preset);
+        let mut p = Probe::open(&dir, data);
+        assert_eq!(p.s.debug_world, expected, "{tag}");
+        p.s.join();
+        let events = p.take_events();
+        let announced = events.iter().find_map(|e| match e {
+            Event::Joined { login, .. } => Some(login.spawn.debug),
+            _ => None,
+        });
+        assert_eq!(announced, Some(expected), "{tag}");
+        W { p, dir }.finish();
+    }
+}
+
 /// World of every block state: no block changes, the commands that write blocks fail. Before:
 /// they wrote.
 #[test]
