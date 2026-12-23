@@ -739,3 +739,39 @@ fn a_mob_that_comes_with_a_scale_is_moved_out_of_the_wall() {
     }
     finish(p, dir);
 }
+
+/// The sonic boom of a warden leaves from its chest, twice as high on one twice as big: the line of
+/// particles and the push on the target start there. Before: always 1.6 above its feet.
+#[test]
+fn the_sonic_boom_leaves_from_the_chest_of_a_big_warden() {
+    let (mut p, dir) = open("m15-sonic");
+    for scale in [1.0, 2.0] {
+        let mut w = p.s.new_mob(Kind::Warden, [4.5, -60.0, 0.5], 0.0);
+        w.attrs.by_name_mut("minecraft:scale").expect("scale").base = scale;
+        w.refresh_scale();
+        let cow = p.s.new_mob(Kind::Cow, [10.5, -60.0, 0.5], 0.0);
+        let id = cow.id;
+        // What the hit alone does to its speed.
+        let mut hit = cow.clone();
+        assert!(p.s.mob_hurt_by(&mut hit, &mut w, "minecraft:sonic_boom", 10.0), "setup: not hurt");
+        let chest = [4.5, -60.0 + f64::from(1.6f32) * scale, 0.5];
+        let to = [10.5 - chest[0], cow.eye_y() - chest[1], 0.0];
+        let way = crate::mobs::mth::normalize(to);
+        p.s.add_mob(cow);
+        let mut b = w.bm.brain.take().expect("brain");
+        b.mem.attack.set(Ent::Mob(id));
+        let _ = p.take_events();
+        crate::mobs::recent::warden::sonic_tick(&mut p.s, &mut w, &mut b);
+        let events = p.take_events();
+        let first = events.iter().find_map(|e| if let Event::Particles(l) = e { Some(l.pos) } else { None });
+        let first = first.expect("no particle");
+        let cow = p.s.mobs.get_mut(id).expect("cow");
+        for (k, push) in [2.5, 0.5, 2.5].into_iter().enumerate() {
+            close(first[k], chest[k] + way[k], "first particle");
+            close(cow.vel[k] - hit.vel[k], way[k] * push, "push");
+        }
+        cow.removed = true;
+        game_ticks(&mut p, 1);
+    }
+    finish(p, dir);
+}

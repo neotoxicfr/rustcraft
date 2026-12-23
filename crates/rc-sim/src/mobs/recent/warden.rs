@@ -723,7 +723,8 @@ pub fn sonic_tick(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     if !super::closer_than_xz_y(m.pos(), tp, 15.0, 20.0) {
         return;
     }
-    let src = [m.pos()[0], m.pos()[1] + f64::from(1.6f32), m.pos()[2]];
+    // From its chest, a point that follows its scale.
+    let src = [m.pos()[0], m.pos()[1] + f64::from(1.6f32) * m.scale, m.pos()[2]];
     let d = [tp[0] - src[0], eye - src[1], tp[2] - src[2]];
     let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     let n = crate::mobs::mth::normalize(d);
