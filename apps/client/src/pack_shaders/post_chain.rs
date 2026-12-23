@@ -3,7 +3,11 @@
 //! (`post_fx.rs`). Nothing exists here for a stack whose packs have no effect.
 //!
 //! An effect is compiled on its first use, once per load of the resources. Its images are laid out like the game's,
-//! first row at the bottom: the frame is turned over before the first pass and back after the last one.
+//! first row at the bottom: the frame is turned over before the first pass and back after the last one, and so are the
+//! depth of the frame and the silhouettes of the glowing entities for the effects that name them.
+//!
+//! Two effects have a moment of their own: the outlines of the glowing entities, made as soon as the world is drawn, and
+//! the blur behind the menus.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -17,6 +21,7 @@ use rc_pack_shaders::{
 use wgpu::util::DeviceExt;
 
 use super::PackShaderSources;
+use super::copies::{self, Copies, FullScreen};
 use super::pipelines::{Target, entry, render_pipeline};
 use super::uniforms::{self, FrameValues};
 use crate::blur::work_texture;
@@ -25,6 +30,13 @@ use crate::render::upload::Uploader;
 
 /// Format of every image an effect works on, in the game too.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Format of the depth of the frame turned over. The card may refuse to blend between its texels: read sharp then.
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+
+/// The effect that makes the outlines of the glowing entities, and the image of their silhouettes, which it alone may name.
+const OUTLINE: &str = "minecraft:entity_outline";
+/// The effect behind the menus.
+const MENU_BLUR: &str = "minecraft:blur";
 
 /// Why an effect is not drawn from its files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +66,46 @@ enum State {
     Refused(Refusal),
 }
 
+/// What a frame draws, besides its list of effects, that the packs may have a say in.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Moments {
+    /// Outlines of glowing entities.
+    pub outline: bool,
+    /// Blur behind a menu.
+    pub menu: bool,
+    /// Improved transparency.
+    pub transparency: bool,
+}
+
+/// Depths that the effects of a frame read: it has to keep them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DepthsRead {
+    pub world: bool,
+    /// That of the hand and of what is drawn with it, laid over the world's: drawn apart then, like in the game.
+    pub hand: bool,
+}
+
+/// Images of the game that an effect may read, first row at the top.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct GameImages<'a> {
+    /// `None`: nothing in it.
+    pub depth: Option<&'a wgpu::TextureView>,
+    /// Laid over the first where something was drawn.
+    pub hand_depth: Option<&'a wgpu::TextureView>,
+    /// Silhouettes of the glowing entities, then the image that gets what the effect makes of them.
+    pub outline: Option<(&'a wgpu::TextureView, &'a wgpu::TextureView)>,
+}
+
+/// Who draws an effect that has a moment of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Drawn {
+    /// Our own drawing: the packs have no say in it, or this engine does not follow them.
+    Ours,
+    Packs,
+    /// Nobody: the packs hide it, or it does not compile.
+    Nobody,
+}
+
 /// Whether the packs have to be given up: once per load of the resources.
 #[derive(Default)]
 enum GiveUp {
@@ -69,20 +121,26 @@ pub(crate) struct PackEffects {
     /// Effects of the packs; the place of one is its number ([`Effect::Pack`]).
     ids: Vec<String>,
     states: Vec<State>,
+    /// Numbers of those in the list of the last frame.
+    applied: Vec<u16>,
     /// Opened for the first effect asked for; `Some(None)`: missing.
     compiler: Option<Option<Compiler>>,
     give_up: GiveUp,
     turn: Option<Turn>,
+    /// Full-screen copies of the game with a program of the packs.
+    pub copies: Copies,
 }
 
 impl PackEffects {
-    /// `None`: the packs have no effect, or the compiler of the game is missing.
+    /// `None`: the packs have no effect nor any copy, or the compiler of the game is missing.
     pub fn new(shaders: Arc<PackShaderSources>, assets: Arc<Assets>) -> Option<PackEffects> {
         let ids: Vec<String> = shaders.replaced.chains.iter().cloned().collect();
         let states = ids.iter().map(|_| State::Unused).collect();
         let (compiler, give_up, turn) = (None, GiveUp::default(), None);
-        let used = shaders.unjudged.is_none() && !ids.is_empty();
-        used.then_some(PackEffects { shaders, assets, ids, states, compiler, give_up, turn })
+        let copies = Copies::new(&shaders.replaced);
+        let used = shaders.unjudged.is_none() && (!ids.is_empty() || copies.any());
+        let applied = Vec::new();
+        used.then_some(PackEffects { shaders, assets, ids, states, applied, compiler, give_up, turn, copies })
     }
 
     /// Number of the effect `id` if the packs decide of it, even by hiding it.
@@ -106,44 +164,165 @@ impl PackEffects {
         }
     }
 
-    /// Before a frame of `size` that applies `effects`: builds the effects of the packs on their first use, takes out
-    /// those the game ignores, and gives back the images of those no longer asked for, their kept ones included.
+    /// Before a frame of this format, of the size in `values`, that applies `effects`: builds what the packs draw in it
+    /// on its first use, takes out of the list the effects the game ignores, and gives back the images of those no longer
+    /// asked for. What the effects of the [`Moments`] keep from one frame to the next outlives that, like in the game,
+    /// unless they leave the list; what the others keep does not.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        frame: (wgpu::TextureFormat, (u32, u32)),
+        up: &mut Uploader,
+        format: wgpu::TextureFormat,
+        values: &FrameValues,
         effects: &mut Vec<Effect>,
-    ) {
-        for (number, state) in (0..).zip(&mut self.states) {
-            if let State::Ready(ready) = state
-                && !effects.contains(&Effect::Pack(number))
-            {
-                ready.images = None;
+        moments: Moments,
+    ) -> DepthsRead {
+        let frame = (format, values.size);
+        let own_moment = |id: &str| match id {
+            OUTLINE => Some(moments.outline),
+            MENU_BLUR => Some(moments.menu),
+            _ => None,
+        };
+        for (number, (id, state)) in (0..).zip(self.ids.iter().zip(&mut self.states)) {
+            let State::Ready(ready) = state else { continue };
+            match own_moment(id) {
+                _ if effects.contains(&Effect::Pack(number)) => {}
+                _ if self.applied.contains(&number) => ready.images = None,
+                Some(true) => {}
+                Some(false) => ready.keep_only_the_kept(&self.shaders.replaced.sources.chains[id]),
+                None => ready.images = None,
             }
         }
         effects.retain_mut(|effect| {
             let Effect::Pack(number) = *effect else { return true };
             let n = usize::from(number);
-            if matches!(self.states[n], State::Unused) {
-                self.states[n] = match self.build(n, device, queue) {
-                    Ok(ready) => State::Ready(Box::new(ready)),
-                    Err(refused) => self.refused(n, refused),
-                };
+            // An effect of the frame is only given the frame. One that names another image is ignored: for those that
+            // have a moment of their own, that says nothing of what happens then.
+            let chain = self.shaders.replaced.sources.chains.get(&self.ids[n]);
+            let given = |chain: &Chain| chain.images_of_the_game().iter().all(|image| *image == FRAME);
+            if own_moment(&self.ids[n]).is_some() && chain.is_some_and(|chain| !given(chain)) {
+                return false;
             }
-            if let State::Ready(ready) = &mut self.states[n] {
-                let turn = self.turn.get_or_insert_with(|| Turn::new(device, frame.0));
-                let chain = &self.shaders.replaced.sources.chains[&self.ids[n]];
-                if let Err(refused) = ready.fit(device, queue, chain, turn, frame) {
-                    self.states[n] = self.refused(n, refused);
-                }
-            }
+            self.make_ready(n, device, queue, frame);
             match self.states[n] {
                 State::Ready(_) => true,
                 State::Refused(Refusal::NotOurs) => Effect::from_id(&self.ids[n]).map(|own| *effect = own).is_some(),
                 _ => false,
             }
         });
+        self.applied.clear();
+        self.applied.extend(effects.iter().filter_map(|effect| match effect {
+            Effect::Pack(number) => Some(*number),
+            _ => None,
+        }));
+        for (id, asked) in [(OUTLINE, moments.outline), (MENU_BLUR, moments.menu)] {
+            if let Some(n) = self.number(id).filter(|_| asked) {
+                self.make_ready(usize::from(n), device, queue, frame);
+            }
+        }
+        let reads_depth = |n: u16| matches!(&self.states[usize::from(n)], State::Ready(ready) if ready.reads_depth);
+        let hand = effects.iter().any(|effect| matches!(effect, Effect::Pack(n) if reads_depth(*n)));
+        let world = hand || moments.outline && self.number(OUTLINE).is_some_and(reads_depth);
+        let copies = |copy| match copy {
+            FullScreen::Outline => moments.outline,
+            FullScreen::HandDepth => hand,
+            FullScreen::Bounds | FullScreen::CloudDepth | FullScreen::WaterDepth => moments.transparency,
+        };
+        let compiler = &mut self.compiler;
+        self.copies.prepare(
+            device,
+            queue,
+            up,
+            format,
+            values,
+            || compiler.get_or_insert_with(Compiler::open).as_ref().map(|compiler| &compiler.judge),
+            &self.shaders.replaced.sources,
+            copies,
+        );
+        DepthsRead { world, hand }
+    }
+
+    /// Builds the effect `n` on its first use, then its images for this frame.
+    fn make_ready(
+        &mut self,
+        n: usize,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: (wgpu::TextureFormat, (u32, u32)),
+    ) {
+        if matches!(self.states[n], State::Unused) {
+            self.states[n] = match self.build(n, device, queue) {
+                Ok(ready) => State::Ready(Box::new(ready)),
+                Err(refused) => self.refused(n, refused),
+            };
+        }
+        if let State::Ready(ready) = &mut self.states[n] {
+            let turn = self.turn.get_or_insert_with(|| Turn::new(device, frame.0));
+            let chain = &self.shaders.replaced.sources.chains[&self.ids[n]];
+            if let Err(refused) = ready.fit(device, queue, chain, turn, frame) {
+                self.states[n] = self.refused(n, refused);
+            }
+        }
+    }
+
+    /// Who draws the effect `id` at its own moment, and its number if the packs do. Where a drawing the game cannot make
+    /// stops it, ours goes on with our own.
+    fn at_its_moment(&self, id: &str) -> (Drawn, u16) {
+        let Some(number) = self.number(id) else { return (Drawn::Ours, 0) };
+        let drawn = match self.states[usize::from(number)] {
+            State::Ready(_) => Drawn::Packs,
+            State::Refused(Refusal::Compile) => Drawn::Nobody,
+            State::Refused(_) if !self.shaders.replaced.sources.chains.contains_key(id) => Drawn::Nobody,
+            _ => Drawn::Ours,
+        };
+        (drawn, number)
+    }
+
+    /// Outlines of the glowing entities, from their silhouettes: `images` has them, and the depth of the world alone.
+    /// [`Drawn::Nobody`]: the silhouettes stay as they are.
+    #[allow(clippy::too_many_arguments)]
+    pub fn outline(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        up: &mut Uploader,
+        enc: &mut wgpu::CommandEncoder,
+        frame: (&wgpu::Texture, &wgpu::TextureView),
+        values: &FrameValues,
+        images: GameImages<'_>,
+        timer: Option<&crate::gpu_time::GpuTimer>,
+    ) -> Drawn {
+        let (drawn, number) = self.at_its_moment(OUTLINE);
+        if drawn != Drawn::Packs {
+            return drawn;
+        }
+        self.run(number, device, queue, up, enc, frame, values, images, timer);
+        let chain = &self.shaders.replaced.sources.chains[OUTLINE];
+        match &self.states[usize::from(number)] {
+            State::Ready(ready) if ready.uses_the_silhouettes(chain) => Drawn::Packs,
+            _ => Drawn::Nobody,
+        }
+    }
+
+    /// Blur of what is behind a menu. The depth is empty by then.
+    #[allow(clippy::too_many_arguments)]
+    pub fn menu_blur(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        up: &mut Uploader,
+        enc: &mut wgpu::CommandEncoder,
+        frame: (&wgpu::Texture, &wgpu::TextureView),
+        values: &FrameValues,
+        timer: Option<&crate::gpu_time::GpuTimer>,
+    ) -> Drawn {
+        let (drawn, number) = self.at_its_moment(MENU_BLUR);
+        if drawn == Drawn::Packs {
+            self.run(number, device, queue, up, enc, frame, values, GameImages::default(), timer);
+        }
+        drawn
     }
 
     fn refused(&mut self, n: usize, (refusal, why): Refused) -> State {
@@ -175,12 +354,13 @@ impl PackEffects {
     pub fn run(
         &mut self,
         number: u16,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         up: &mut Uploader,
         enc: &mut wgpu::CommandEncoder,
-        frame: &wgpu::Texture,
-        frame_view: &wgpu::TextureView,
+        (frame, frame_view): (&wgpu::Texture, &wgpu::TextureView),
         values: &FrameValues,
+        given: GameImages<'_>,
         timer: Option<&crate::gpu_time::GpuTimer>,
     ) {
         let n = usize::from(number);
@@ -196,6 +376,19 @@ impl PackEffects {
         if let Some((copy, over, _)) = &images.frame {
             enc.copy_texture_to_texture(frame.as_image_copy(), copy.as_image_copy(), copy.size());
             draw(enc, &turn.over, over, &images.by_id[FRAME].view, timer);
+        }
+        let silhouettes = images.by_id.get(OUTLINE).filter(|_| !chain.targets.contains_key(OUTLINE));
+        let silhouettes = silhouettes.map(|image| image.view.clone()).zip(given.outline);
+        if let Some((image, (drawn, _))) = &silhouettes {
+            draw(enc, &turn.over, &turn.bind(device, drawn), image, timer);
+        }
+        if let Some(depth) = &images.depth {
+            clear(enc, &depth.view, 0);
+            for (pipeline, drawn) in [(&turn.depth, given.depth), (&turn.depth_over, given.hand_depth)] {
+                if let Some(drawn) = drawn {
+                    draw(enc, pipeline, &turn.bind(device, drawn), &depth.view, timer);
+                }
+            }
         }
         for (id, target) in &chain.targets {
             let Some(image) = images.by_id.get_mut(id) else { continue };
@@ -213,6 +406,9 @@ impl PackEffects {
         }
         if let Some((.., back)) = &images.frame {
             draw(enc, &turn.back, back, frame_view, timer);
+        }
+        if let Some((image, (_, made))) = &silhouettes {
+            draw(enc, &turn.over, &turn.bind(device, image), made, timer);
         }
     }
 
@@ -234,37 +430,47 @@ impl PackEffects {
     }
 }
 
-/// The effect `id` if it may be applied to the frame: it exists, and the only image of the game it names is the frame.
+/// The effect `id` if it exists and names no other image of the game than those it is given: the frame, and the
+/// silhouettes for the one that makes the outlines. For an effect that has its own moment, the game takes another image
+/// for a mistake of the pack, like a program that does not compile.
 fn playable<'a>(sources: &'a Sources, id: &str) -> Result<&'a Chain, Refused> {
     let chain = sources.chains.get(id).ok_or_else(|| ignored("no such effect"))?;
-    match chain.images_of_the_game().into_iter().find(|image| *image != FRAME) {
-        Some(image) => Err(ignored(format!("no image {image} for an effect of the frame"))),
+    let given = |image: &str| image == FRAME || (id == OUTLINE && image == OUTLINE);
+    match chain.images_of_the_game().into_iter().find(|image| !given(image)) {
+        Some(image) => {
+            let refusal = if [OUTLINE, MENU_BLUR].contains(&id) { Refusal::Compile } else { Refusal::Ignored };
+            Err((refusal, format!("no image {image} for this effect")))
+        }
         None => Ok(chain),
     }
 }
 
-/// Effects of `replaced` that the game would draw and that would end in [`Refusal::NotOurs`], but for what only a card can
-/// tell. Compiles them: not for the thread that draws.
+/// Effects of `replaced` that the game would draw and that would end in [`Refusal::NotOurs`], and programs of its
+/// full-screen copies that would not be drawn with, but for what only a card can tell. Compiles them: not for the thread
+/// that draws.
 pub(super) fn left_out(replaced: &Replaced) -> BTreeSet<String> {
     let compiler = OnceLock::new();
+    let compiler = || compiler.get_or_init(Compiler::open).as_ref();
     let left_out = |id: &&String| {
         let Ok(chain) = playable(&replaced.sources, id) else { return false };
         if chain.passes.is_empty() {
             return false;
         }
-        let Some(compiler) = compiler.get_or_init(Compiler::open) else { return false };
-        match compiler.passes(id, chain, &replaced.sources, false) {
-            Ok(run) => run.iter().any(|(rank, ..)| {
-                chain.passes[*rank].inputs.iter().any(|input| reads_the_depth_of_the_frame(chain, &input.source))
-            }),
-            Err((refusal, _)) => refusal == Refusal::NotOurs,
-        }
+        let Some(compiler) = compiler() else { return false };
+        matches!(compiler.passes(id, chain, &replaced.sources, false), Err((Refusal::NotOurs, _)))
     };
-    replaced.chains.iter().filter(left_out).cloned().collect()
+    let mut names: BTreeSet<String> = replaced.chains.iter().filter(left_out).cloned().collect();
+    if Copies::new(replaced).any()
+        && let Some(compiler) = compiler()
+    {
+        names.extend(copies::left_out(replaced, &compiler.judge));
+    }
+    names
 }
 
-fn reads_the_depth_of_the_frame(chain: &Chain, source: &InputSource) -> bool {
-    matches!(source, InputSource::Target { id, depth: true } if !chain.targets.contains_key(id))
+/// `source` is the depth of the image `image` of the game.
+fn is_depth_of(image: &str, chain: &Chain, source: &InputSource) -> bool {
+    matches!(source, InputSource::Target { id, depth: true } if id == image && !chain.targets.contains_key(id))
 }
 
 /// A pass that the game runs: its rank, its pipeline and its modules for our card.
@@ -325,9 +531,12 @@ enum Given {
     Buffer(wgpu::Buffer),
     /// Sizes of the images of the pass: written once they are known.
     Sizes(wgpu::Buffer),
-    /// Image and sampler of the input of this rank.
+    /// Image of the input of this rank.
     Image(usize),
-    Sampler(usize),
+    /// That blends between the texels, or not.
+    Sampler {
+        linear: bool,
+    },
 }
 
 struct ReadyPass {
@@ -346,6 +555,8 @@ struct Ready {
     files: BTreeMap<String, Image>,
     linear: wgpu::Sampler,
     nearest: wgpu::Sampler,
+    /// A pass that runs reads the depth of the frame.
+    reads_depth: bool,
     /// Made for a size of the frame.
     images: Option<Images>,
 }
@@ -373,6 +584,8 @@ struct Images {
     by_id: BTreeMap<String, Image>,
     /// Copy of the frame, then bindings to turn it over and back; `None`: the effect never looks at the frame.
     frame: Option<(wgpu::Texture, wgpu::BindGroup, wgpu::BindGroup)>,
+    /// Depth of the frame, turned over; `None`: the effect never reads it.
+    depth: Option<Image>,
     /// By pass that runs.
     bindings: Vec<Bindings>,
 }
@@ -403,6 +616,9 @@ impl Ready {
         for (rank, pipeline, translated) in compiled {
             let pass = &chain.passes[*rank];
             let (mut entries, mut given) = (Vec::new(), Vec::new());
+            // Without this feature a depth is only read texel by texel, even where the file asks for a blend of them.
+            let blends = device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
+            let sharp = |input: usize| !blends && is_depth_of(FRAME, chain, &pass.inputs[input].source);
             for slot in &translated.slots {
                 let name = slot.resource.map_or("", |i| &pipeline.resources[i].name);
                 let input = || pass.inputs.iter().position(|i| rc_pack_shaders::resource_of(&i.sampler) == name);
@@ -434,14 +650,19 @@ impl Ready {
                     }
                     (SlotKind::Image { cube: false, content: Content::Float }, Some(input)) => {
                         let ty = wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            sample_type: wgpu::TextureSampleType::Float { filterable: !sharp(input) },
                             view_dimension: wgpu::TextureViewDimension::D2,
                             multisampled: false,
                         };
                         (ty, Given::Image(input))
                     }
+                    (SlotKind::Sampler { comparison: false }, Some(input)) if sharp(input) => {
+                        let ty = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering);
+                        (ty, Given::Sampler { linear: false })
+                    }
                     (SlotKind::Sampler { comparison: false }, Some(input)) => {
-                        (wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), Given::Sampler(input))
+                        let ty = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+                        (ty, Given::Sampler { linear: pass.inputs[input].bilinear })
                     }
                     (kind, _) => return Err(not_ours(format!("pass {rank}: {name}: {kind:?}"))),
                 };
@@ -450,8 +671,8 @@ impl Ready {
             }
             for input in &pass.inputs {
                 match &input.source {
-                    source if reads_the_depth_of_the_frame(chain, source) => {
-                        return Err(not_ours(format!("pass {rank}: it reads the depth of the frame")));
+                    source if is_depth_of(OUTLINE, chain, source) => {
+                        return Err(ignored(format!("pass {rank}: the silhouettes have no depth")));
                     }
                     InputSource::Texture { location, .. } if !files.contains_key(location) => {
                         files.insert(location.clone(), file(device, queue, assets, location));
@@ -476,7 +697,26 @@ impl Ready {
             })
         };
         let (linear, nearest) = (sampler(wgpu::FilterMode::Linear), sampler(wgpu::FilterMode::Nearest));
-        Ok(Ready { passes, frame_values, files, linear, nearest, images: None })
+        let mut inputs = compiled.iter().flat_map(|(rank, ..)| &chain.passes[*rank].inputs);
+        let reads_depth = inputs.any(|input| is_depth_of(FRAME, chain, &input.source));
+        Ok(Ready { passes, frame_values, files, linear, nearest, reads_depth, images: None })
+    }
+
+    /// It reads the silhouettes of the glowing entities, or draws into their image.
+    fn uses_the_silhouettes(&self, chain: &Chain) -> bool {
+        self.passes.iter().any(|pass| chain.passes[pass.rank].images().any(|id| id == OUTLINE))
+            && !chain.targets.contains_key(OUTLINE)
+    }
+
+    /// Gives back the images, but for those kept from one frame to the next.
+    fn keep_only_the_kept(&mut self, chain: &Chain) {
+        if let Some(images) = &mut self.images {
+            // No frame has this size: the next one makes the others again.
+            images.size = (0, 0);
+            images.by_id.retain(|id, _| chain.targets.get(id).is_some_and(|target| target.persistent));
+            (images.frame, images.depth) = (None, None);
+            images.bindings.clear();
+        }
     }
 
     /// Makes the images for a frame of this format and size, unless they are there. An image that is kept from one
@@ -516,14 +756,18 @@ impl Ready {
                 (id.to_owned(), image)
             };
             let by_id: BTreeMap<String, Image> = wanted.into_iter().map(one).collect();
-            let bindings = self.passes.iter().map(|pass| self.bindings(device, queue, chain, pass, &by_id)).collect();
+            let depth = self
+                .reads_depth
+                .then(|| Image::new(work_texture(device, "depth for the effect of a pack", size, DEPTH_FORMAT, usage)));
+            let bindings = |pass| self.bindings(device, queue, chain, pass, &by_id, depth.as_ref());
+            let bindings = self.passes.iter().map(bindings).collect();
             let frame = by_id.get(FRAME).filter(|_| !chain.targets.contains_key(FRAME)).map(|over| {
                 let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
                 let copy = work_texture(device, "frame for the effect of a pack", size, format, usage);
                 let from = turn.bind(device, &copy.create_view(&Default::default()));
                 (copy, from, turn.bind(device, &over.view))
             });
-            Images { size, by_id, frame, bindings }
+            Images { size, by_id, frame, depth, bindings }
         });
         self.images = Some(made.map_err(ignored)?);
         Ok(())
@@ -536,6 +780,7 @@ impl Ready {
         chain: &Chain,
         pass: &ReadyPass,
         by_id: &BTreeMap<String, Image>,
+        depth_of_the_frame: Option<&Image>,
     ) -> Bindings {
         let Pass { inputs, output, .. } = &chain.passes[pass.rank];
         let reads_output = inputs
@@ -558,8 +803,12 @@ impl Ready {
                     let view = before.map_or_else(|| by_id[id].view.clone(), |b| b.create_view(&Default::default()));
                     (by_id[id].size(), view)
                 }
-                // Nothing draws into the depth of an image of the effect: zeros, as a new texture holds.
                 InputSource::Target { id, depth: true } => {
+                    let of_the_frame = depth_of_the_frame.filter(|_| is_depth_of(FRAME, chain, &input.source));
+                    if let Some(depth) = of_the_frame {
+                        return (depth.size(), depth.view.clone());
+                    }
+                    // Nothing draws into the depth of an image of the effect: zeros, as a new texture holds.
                     let size = by_id[id].size();
                     let zeros = work_texture(device, "empty depth", size, wgpu::TextureFormat::R8Unorm, binding);
                     (size, zeros.create_view(&Default::default()))
@@ -576,8 +825,8 @@ impl Ready {
                     buffer.as_entire_binding()
                 }
                 Given::Image(input) => wgpu::BindingResource::TextureView(&images[*input].1),
-                Given::Sampler(input) => {
-                    wgpu::BindingResource::Sampler(if inputs[*input].bilinear { &self.linear } else { &self.nearest })
+                Given::Sampler { linear } => {
+                    wgpu::BindingResource::Sampler(if *linear { &self.linear } else { &self.nearest })
                 }
             };
             entries.push(wgpu::BindGroupEntry { binding: *binding, resource });
@@ -612,7 +861,11 @@ fn file(device: &wgpu::Device, queue: &wgpu::Queue, assets: &Assets, location: &
 struct Turn {
     layout: wgpu::BindGroupLayout,
     over: wgpu::RenderPipeline,
+    /// To the format of the frame.
     back: wgpu::RenderPipeline,
+    /// The same for a depth, and for one laid over another where it holds something.
+    depth: wgpu::RenderPipeline,
+    depth_over: wgpu::RenderPipeline,
 }
 
 impl Turn {
@@ -637,7 +890,7 @@ impl Turn {
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
-        let to = |format| {
+        let to = |format, program| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label,
                 layout: Some(&pipeline_layout),
@@ -649,7 +902,7 @@ impl Turn {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs"),
+                    entry_point: Some(program),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
@@ -664,7 +917,8 @@ impl Turn {
                 cache: None,
             })
         };
-        Turn { over: to(FORMAT), back: to(frame), layout }
+        let [over, back, depth] = [FORMAT, frame, DEPTH_FORMAT].map(|format| to(format, "fs"));
+        Turn { over, back, depth, depth_over: to(DEPTH_FORMAT, "fs_over"), layout }
     }
 
     fn bind(&self, device: &wgpu::Device, view: &wgpu::TextureView) -> wgpu::BindGroup {
