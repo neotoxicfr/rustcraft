@@ -726,6 +726,7 @@ impl Server {
         if meet != crate::walk::Meet::Tick {
             return;
         }
+        self.bs.entities.list[i].common.count_down();
         // Copy ticked, the slot keeps the old state meanwhile (its physics body moves with the
         // copy: no allocation).
         let body = self.bs.entities.list[i].body.take();

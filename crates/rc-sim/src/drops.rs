@@ -178,7 +178,8 @@ pub struct ItemEnt {
     pub(crate) kept: Kept,
 }
 
-/// Common entity fields of a ground item or an orb: the air supply (300, a value read from the
+/// Common entity fields of a ground item, an orb, a primed TNT, a falling block, a projectile or
+/// an effect cloud: the air supply (300, a value read from the
 /// NBT is kept), the permanent invulnerability and the ticks of temporary invulnerability left
 /// (an item dropped by a cushion struck by lightning: 20), counted down at each tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,8 +198,8 @@ impl Default for Common {
 }
 
 impl Common {
-    /// Start of the entity's tick: one tick less of temporary invulnerability.
-    fn count_down(&mut self) {
+    /// Start of the entity's tick, whatever it is: one tick less of temporary invulnerability.
+    pub(crate) fn count_down(&mut self) {
         if self.invulnerable_time > 0 {
             self.invulnerable_time -= 1;
         }

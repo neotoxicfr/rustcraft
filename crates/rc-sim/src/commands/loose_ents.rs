@@ -387,6 +387,9 @@ impl Server {
             *g = nbtio::int(n, "OnGround").is_some_and(|v| v != 0);
         }
         let tracked = e.tracked;
+        if let Some(h) = self.proj.hooks.iter_mut().flatten().find(|h| h.p.id == id) {
+            (h.p.fire, _, _, h.p.common) = crate::drops::read_common(n);
+        }
         if let Some(f) = self.mobs.ill.fangs.iter_mut().find(|f| f.id == id) {
             f.warmup = nbtio::int(n, "Warmup").unwrap_or(0) as i32;
         }

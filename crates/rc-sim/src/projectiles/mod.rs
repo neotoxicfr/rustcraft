@@ -1167,6 +1167,7 @@ impl Server {
         if meet != crate::walk::Meet::Tick {
             return;
         }
+        self.proj.list[i].common.count_down();
         // Local network: the projectile of another player of this world ticks with them
         // installed, its owner being "the player" (credits, the pearl's teleport, the boost).
         match self.other_owner_seat_here(self.proj.list[i].owner) {

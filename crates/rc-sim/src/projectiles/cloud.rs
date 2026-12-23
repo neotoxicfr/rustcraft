@@ -370,6 +370,7 @@ impl Server {
         if !c.seen {
             self.cloud_pair(c);
         }
+        c.common.count_down();
         c.age += 1;
         self.cloud_tick(c);
         if c.removed {

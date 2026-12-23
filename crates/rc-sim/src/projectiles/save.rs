@@ -148,7 +148,6 @@ impl Server {
             id: was.id,
             uuid: was.uuid,
             removed: was.removed,
-            old_pos: was.old_pos,
             tick_count: was.tick_count,
             rng: was.rng,
             in_water: was.in_water,

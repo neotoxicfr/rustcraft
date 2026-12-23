@@ -1010,6 +1010,74 @@ fn an_ominous_trial_spawner_removes_what_it_follows() {
     finish(p, dir);
 }
 
+/// Whether `target` has the key `invulnerable_time`, and its value.
+fn protected_for(p: &mut Probe, target: &str) -> Option<i32> {
+    let src = p.s.server_source();
+    let (there, _) = p.s.perform(src, &format!("execute if data entity {target} invulnerable_time"));
+    there.then(|| result(p, &format!("data get entity {target} invulnerable_time")))
+}
+
+/// The temporary invulnerability of any entity runs out: one tick less at the start of each of its
+/// ticks, none while the game is frozen, and the key is gone at the end.
+#[test]
+fn temporary_invulnerability_runs_out_for_every_family() {
+    let (mut p, dir) = new_world("m06-invulnerable-time");
+    let cast = |p: &mut Probe| {
+        let slot = 36 + p.s.held as usize;
+        p.s.slots[slot] = Some(Stack { id: "minecraft:fishing_rod".into(), count: 1, components: None });
+        assert!(p.s.fishing_rod_use(0), "bobber not cast");
+        run(p, "data merge entity @e[type=fishing_bobber,limit=1] {invulnerable_time:3}");
+    };
+    for (ty, own) in [
+        ("tnt", "fuse:200s,"),
+        ("falling_block", "BlockState:{Name:\"minecraft:stone\"},"),
+        ("item", "Item:{id:\"minecraft:stone\",count:1},"),
+        ("experience_orb", "Value:3s,"),
+        ("arrow", ""),
+        ("snowball", ""),
+        ("fireball", ""),
+        ("shulker_bullet", ""),
+        ("firework_rocket", "LifeTime:200,"),
+        ("eye_of_ender", ""),
+        ("llama_spit", ""),
+        ("area_effect_cloud", "Duration:200,Radius:3f,"),
+        ("end_crystal", ""),
+        ("fishing_bobber", ""),
+    ] {
+        let one = format!("@e[type={ty},limit=1]");
+        if ty == "fishing_bobber" {
+            cast(&mut p);
+        } else {
+            run(&mut p, &format!("summon {ty} 8.5 -50 8.5 {{{own}NoGravity:1b,invulnerable_time:3}}"));
+        }
+        assert_eq!(protected_for(&mut p, &one), Some(3), "{ty}: read");
+        p.s.cmd.ticking.set_frozen(true);
+        ticks(&mut p, 2);
+        assert_eq!(protected_for(&mut p, &one), Some(3), "{ty}: frozen");
+        p.s.cmd.ticking.set_frozen(false);
+        ticks(&mut p, 1);
+        assert_eq!(protected_for(&mut p, &one), Some(2), "{ty}: after one tick");
+        ticks(&mut p, 2);
+        assert_eq!(count(&mut p, &one), 1, "{ty}: gone too early for this test");
+        assert_eq!(protected_for(&mut p, &one), None, "{ty}: after three ticks");
+        run(&mut p, &format!("kill @e[type={ty}]"));
+        ticks(&mut p, 1);
+    }
+    finish(p, dir);
+}
+
+/// An End crystal takes no hit while its temporary invulnerability lasts.
+#[test]
+fn a_crystal_is_protected_for_a_while() {
+    let (mut p, dir) = new_world("m06-crystal-protected");
+    run(&mut p, "summon end_crystal 8.5 -50 8.5 {invulnerable_time:2}");
+    let id = p.s.mobs.end.crystals[0].id;
+    assert!(!p.s.crystal_hurt(id, "minecraft:in_wall", None, false), "hit while protected");
+    ticks(&mut p, 2);
+    assert!(p.s.crystal_hurt(id, "minecraft:in_wall", None, false), "still protected");
+    finish(p, dir);
+}
+
 /// Without a name of its own, a falling block is named after its block and a villager after its
 /// trade.
 #[test]
@@ -1050,5 +1118,35 @@ fn a_falling_block_gives_its_data_to_its_block() {
     assert_eq!(count(&mut p, "@e[type=falling_block]"), 0, "not landed");
     result(&mut p, "execute if block 8 -60 8 minecraft:chest{Items:[{Slot:4b,id:\"minecraft:stone\",count:3}],CustomName:\"Loot\"}");
     result(&mut p, "execute if items block 8 -60 8 container.4 minecraft:stone");
+    finish(p, dir);
+}
+
+/// A projectile read back by `/data` starts its next move from where it was put.
+#[test]
+fn a_projectile_moved_by_data_has_no_old_place() {
+    let (mut p, dir) = new_world("m06-projectile-old-place");
+    run(&mut p, "summon arrow 8.5 -50 8.5 {NoGravity:1b,Motion:[0.0,0.0,0.5]}");
+    ticks(&mut p, 1);
+    run(&mut p, "data merge entity @e[type=arrow,limit=1] {Pos:[4.5,-52.0,4.5]}");
+    let a = &p.s.proj.list[0];
+    assert_eq!((a.pos, a.old_pos), ([4.5, -52.0, 4.5], [4.5, -52.0, 4.5]));
+    finish(p, dir);
+}
+
+/// No more than 1024 tags on an entity, whatever its family.
+#[test]
+fn an_entity_takes_1024_tags() {
+    let (mut p, dir) = new_world("m06-tag-limit");
+    let tags: Vec<String> = (0..1023).map(|i| format!("\"t{i}\"")).collect();
+    for (ty, own) in [("tnt", "fuse:200s,"), ("item", "Item:{id:\"minecraft:stone\",count:1},"), ("pig", "NoAI:1b,")] {
+        run(&mut p, &format!("summon {ty} 8.5 -50 8.5 {{{own}NoGravity:1b,Tags:[{}]}}", tags.join(",")));
+        let mut add = |tag: &str| {
+            let src = p.s.server_source();
+            p.s.perform(src, &format!("tag @e[type={ty},limit=1] add {tag}")).0
+        };
+        assert!(!add("t7"), "{ty}: already there");
+        assert!(add("last"), "{ty}: the 1024th");
+        assert!(!add("more"), "{ty}: the 1025th");
+    }
     finish(p, dir);
 }

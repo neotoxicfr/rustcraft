@@ -39,6 +39,8 @@ pub struct Crystal {
     pub show_bottom: bool,
     /// Permanent invulnerability (`Invulnerable`, respawn crystals).
     pub invulnerable: bool,
+    /// Ticks left of a temporary invulnerability (`invulnerable_time`).
+    pub invulnerable_time: i32,
     pub time: i32,
     pub removed: bool,
     /// Clients holding it.
@@ -64,6 +66,7 @@ impl Crystal {
             beam: None,
             show_bottom: true,
             invulnerable: false,
+            invulnerable_time: 0,
             time: 0,
             removed: false,
             observers: Observers::default(),
@@ -85,6 +88,7 @@ impl Crystal {
         };
         c.show_bottom = int(e, "ShowBottom").is_none_or(|v| v != 0);
         c.invulnerable = int(e, "Invulnerable").is_some_and(|v| v != 0);
+        c.invulnerable_time = int(e, "invulnerable_time").unwrap_or(0) as i32;
         c.on_ground = int(e, "OnGround").is_some_and(|v| v != 0);
         c.nbt = e.clone();
         c
@@ -99,6 +103,11 @@ impl Crystal {
         nbtio::set(&mut e, "Rotation", Nbt::List(vec![Nbt::Float(self.yaw), Nbt::Float(0.0)]));
         nbtio::set(&mut e, "UUID", nbtio::uuid_nbt(self.uuid));
         nbtio::set(&mut e, "Invulnerable", Nbt::Byte(i8::from(self.invulnerable)));
+        if self.invulnerable_time > 0 {
+            nbtio::set(&mut e, "invulnerable_time", Nbt::Int(self.invulnerable_time));
+        } else {
+            nbtio::remove(&mut e, "invulnerable_time");
+        }
         // As loaded until a push changes it: the compound read keeps its own field.
         if self.on_ground != int(&e, "OnGround").is_some_and(|v| v != 0) {
             nbtio::set(&mut e, "OnGround", Nbt::Byte(i8::from(self.on_ground)));
@@ -127,6 +136,7 @@ impl Crystal {
             vel: self.vel.map(f64::to_bits),
             yaw: self.yaw.to_bits(),
             invulnerable: self.invulnerable,
+            invulnerable_time: self.invulnerable_time,
             on_ground: self.on_ground,
             beam: self.beam,
             show_bottom: self.show_bottom,
@@ -160,6 +170,7 @@ pub(crate) struct SavedFields {
     vel: [u64; 3],
     yaw: u32,
     invulnerable: bool,
+    invulnerable_time: i32,
     on_ground: bool,
     beam: Option<[i32; 3]>,
     show_bottom: bool,
@@ -224,6 +235,7 @@ impl Server {
         if meet != crate::walk::Meet::Tick {
             return;
         }
+        c.invulnerable_time -= i32::from(c.invulnerable_time > 0);
         c.time += 1;
         let (id, pos) = (c.id, c.pos);
         self.crystal_block_effects(id, pos);
@@ -464,7 +476,7 @@ impl Server {
         // Invulnerable (except creative player or damage that bypasses),
         // fire-immune.
         let bypass = self.dmg_tag(ty, "minecraft:bypasses_invulnerability");
-        if c.invulnerable && !bypass && !creative {
+        if (c.invulnerable || c.invulnerable_time > 0) && !bypass && !creative {
             return false;
         }
         if self.dmg_tag(ty, "minecraft:is_fire") {
@@ -477,6 +489,8 @@ impl Server {
         }
         let (pos, uuid) = (c.pos, c.uuid);
         self.mobs.end.crystals[i].removed = true;
+        // Commands and clicks no longer find it, before its tick as after.
+        self.end_snapshot();
         self.entity_scores_removed(uuid);
         if !self.dmg_tag(ty, "minecraft:is_explosion") {
             let ety = if by.is_some() { "minecraft:player_explosion" } else { "minecraft:explosion" };

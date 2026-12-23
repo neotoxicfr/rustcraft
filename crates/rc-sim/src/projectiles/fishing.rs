@@ -236,6 +236,7 @@ impl Server {
     fn bobber_tick(&mut self, h: &mut Hook) -> bool {
         // Network tracking before the tick (official server order).
         self.hook_track(h);
+        h.p.common.count_down();
         h.p.tick_count += 1;
         h.p.old_pos = h.p.pos;
         let seed = (h.p.uuid as u64 as i64) ^ self.time;
@@ -364,7 +365,7 @@ impl Server {
     fn hook_shows_fire(&self, h: &mut Hook) {
         let burns = h.p.fire > 0;
         if std::mem::replace(&mut h.shown_burning, burns) != burns {
-            let values = vec![(0, Meta::Byte(i8::from(burns)))];
+            let values = vec![(0, Meta::Byte(h.p.kept.shared_flags(h.p.fire)))];
             let _ = self.send(Event::Entity(EntityEvent::Data { id: h.p.id, values }));
         }
     }
