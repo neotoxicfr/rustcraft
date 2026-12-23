@@ -2023,6 +2023,16 @@ impl Server {
         self.player_pose().scaled_dims(self.life.attrs.scale())
     }
 
+    /// Width and height of the poses a player gets off a vehicle in, tried in this order, at its
+    /// scale: standing, crouching, swimming.
+    pub(crate) fn player_dismount_sizes(&self) -> [(f32, f32); 3] {
+        let scale = self.life.attrs.scale();
+        [PlayerPose::Standing, PlayerPose::Crouching, PlayerPose::Swimming].map(|pose| {
+            let (w, h, _) = pose.dims();
+            (w * scale, h * scale)
+        })
+    }
+
     pub(crate) fn player_aabb(&self) -> rc_physics::Aabb {
         self.player_pose().bbox_at(self.pos, self.life.attrs.scale())
     }

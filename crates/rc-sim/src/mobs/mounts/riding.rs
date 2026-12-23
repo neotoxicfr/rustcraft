@@ -460,7 +460,7 @@ impl Server {
     fn player_unmount(&mut self) -> Option<[f64; 3]> {
         let vid = self.mobs.mounts.riding.vehicle.take()?;
         self.mobs.mounts.riding.boarding_cooldown = 0; // A forced dismount of the player resets the delay to 0
-        let poses = [(0.6, 1.8), (0.6, 1.5), (0.6, 0.6)];
+        let poses = self.player_dismount_sizes();
         let target = match self.mob_index(vid) {
             Some(i) => {
                 let mut v = self.mobs.list.take(i).expect("vehicle");
@@ -469,7 +469,7 @@ impl Server {
                 self.remove_mount_effects_from_old_rider(&v);
                 self.tell_left_vehicle(v.id, self.passenger_ids(&v));
                 super::super::recent::happy_ghast::on_passenger_removed(self, &mut v);
-                let t = if v.removed { self.pos } else { self.dismount_location(&v, 0.6, &poses) };
+                let t = if v.removed { self.pos } else { self.dismount_location(&v, self.player_dims().0 as f32, &poses) };
                 // `entity_dismount` event to the former mount, emitted by the player.
                 self.game_event_at("minecraft:entity_dismount", v.pos(), Some(Ent::Player));
                 self.mobs.list.put(i, v);
@@ -492,8 +492,9 @@ impl Server {
         self.remove_mount_effects_from_old_rider(v);
         self.tell_left_vehicle(v.id, self.passenger_ids(v));
         super::super::recent::happy_ghast::on_passenger_removed(self, v);
-        let poses = [(0.6, 1.8), (0.6, 1.5), (0.6, 0.6)];
-        let target = if v.removed { self.pos } else { self.dismount_location(v, 0.6, &poses) };
+        let poses = self.player_dismount_sizes();
+        let width = self.player_dims().0 as f32;
+        let target = if v.removed { self.pos } else { self.dismount_location(v, width, &poses) };
         self.game_event_at("minecraft:entity_dismount", v.pos(), Some(Ent::Player));
         self.set_down_from_vehicle(target);
     }

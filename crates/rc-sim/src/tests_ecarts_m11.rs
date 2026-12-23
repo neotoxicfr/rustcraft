@@ -355,3 +355,58 @@ fn a_scaled_player_crosses_a_portal_with_its_own_box() {
     let from_frame = p.s.pos[0] - p.s.pos[0].floor();
     assert!((from_frame - 0.45).abs() < 1.0e-6, "{from_frame} from the frame");
 }
+
+/// Gets the player off a vehicle just summoned at (8.5, 0.5): where it is set down.
+fn get_off(p: &mut Probe, vehicle: &str) -> [f64; 3] {
+    p.s.pos = [8.5, -60.0, 0.5];
+    let _ = run(p, &format!("summon minecraft:{vehicle} 8.5 -60 0.5 {{Tags:[\"ridden\"],NoAI:1b}}"));
+    let _ = run(p, "ride @p mount @e[tag=ridden,limit=1]");
+    assert!(p.s.player_leave_any_vehicle(), "setup: riding the {vehicle}");
+    let at = p.s.pos;
+    let _ = run(p, "kill @e[tag=ridden]");
+    p.s.teleport = None;
+    at
+}
+
+/// A player gets off a vehicle in its own size: half as tall, it fits under a ceiling that turns
+/// the others away; twice as large, it is set down further from a boat or a horse. Before: every
+/// player got off as one of the ordinary size.
+#[test]
+fn a_scaled_player_gets_off_with_its_own_box() {
+    let (mut p, _dir) = new_world("m11-dismount");
+    let open = get_off(&mut p, "minecart");
+    let near = ["oak_boat", "horse"].map(|v| (v, get_off(&mut p, v)));
+    let _ = run(&mut p, "attribute @p minecraft:scale base set 2");
+    let from = |at: [f64; 3]| (at[0] - 8.5).hypot(at[2] - 0.5);
+    for (v, near) in near {
+        let far = get_off(&mut p, v);
+        assert!(from(far) > from(near) + 0.25, "{v}: {far:?}, ordinary size {near:?}");
+    }
+
+    let cell = open.map(|v| v.floor() as i32);
+    let _ = run(&mut p, &format!("setblock {} {} {} minecraft:stone", cell[0], cell[1] + 1, cell[2]));
+    let _ = run(&mut p, "attribute @p minecraft:scale base set 1");
+    assert_ne!(get_off(&mut p, "minecart"), open, "setup: too low for the ordinary size");
+    let _ = run(&mut p, "attribute @p minecraft:scale base set 0.5");
+    assert_eq!(get_off(&mut p, "minecart"), open, "half the size, under the block");
+}
+
+/// The chorus fruit looks for room for the player's own box: three times as tall, it never lands
+/// under a ceiling four blocks high, where the ordinary player does. Before: it landed there.
+#[test]
+fn the_chorus_fruit_takes_the_players_own_box() {
+    let (mut p, _dir) = new_world("m11-chorus");
+    let _ = run(&mut p, "fill -10 -56 -10 11 -56 11 minecraft:stone");
+    let landings = |p: &mut Probe| {
+        (0..32)
+            .filter(|_| {
+                p.s.pos = [0.5, -60.0, 0.5];
+                p.s.teleport = None;
+                p.s.chorus_teleport(16.0, true) && p.s.pos[1] < -56.0
+            })
+            .count()
+    };
+    assert!(landings(&mut p) > 0, "setup: the ordinary player lands under the ceiling");
+    let _ = run(&mut p, "attribute @p minecraft:scale base set 3");
+    assert_eq!(landings(&mut p), 0, "5.4 blocks tall under a ceiling at 4");
+}
