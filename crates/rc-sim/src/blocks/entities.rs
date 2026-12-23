@@ -1433,9 +1433,10 @@ impl Server {
                 .filter(|p| !p.removed && tp.is_none_or(|t| t.0 != p.id) && hit(&p.bbox()))
                 .count();
             n += usize::from(tp.is_some_and(|t| hit(&t.1)));
+            // Bobbers (the one being ticked, out of its slot, is counted just above).
+            n += self.proj.hooks.iter().flatten().filter(|h| !h.p.removed && hit(&h.p.bbox())).count();
             n += self.proj.clouds.iter().filter(|c| hit(&c.bbox())).count();
             n += self.mobs.end.crystals.iter().filter(|c| !c.removed && hit(&c.bbox())).count();
-            n += self.mobs.mounts.spits.iter().filter(|s| hit(&around(s.pos, 0.25, 0.25))).count();
             // G5-F06: minecarts and boats, the one being ticked included.
             n += self.carts.list.iter().flatten().filter(|c| !c.removed && hit(&c.bbox())).count();
             n += usize::from(self.carts.ticking.is_some_and(|(p, kind)| hit(&crate::minecart::bbox_of(kind, p))));

@@ -601,8 +601,7 @@ impl Server {
         swap(&mut self.mobs.index, &mut w.mobs.index);
         swap(&mut self.mobs.adopted, &mut w.mobs.adopted);
         swap(&mut self.mobs.rng, &mut w.mobs.rng);
-        // Mobs (F04-F06): projectiles and lightning bolts specific to the world, points of interest.
-        swap(&mut self.mobs.mounts.spits, &mut w.mobs.mounts.spits);
+        // Mobs (F04-F06): lightning bolts specific to the world, points of interest.
         swap(&mut self.mobs.mounts.bolts, &mut w.mobs.mounts.bolts);
         swap(&mut self.mobs.poi, &mut w.mobs.poi);
         swap(&mut self.mobs.end, &mut w.mobs.end); // F15: crystals, dragon fight

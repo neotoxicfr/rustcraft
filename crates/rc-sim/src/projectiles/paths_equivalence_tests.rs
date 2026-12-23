@@ -677,10 +677,12 @@ fn chorus(p: &mut Probe, trace: &mut Vec<String>) {
     }
 }
 
+/// ECART-M17: a fruit keeps the player's momentum (the teleport's flags); with the former flags
+/// 0x227a_5171_27ff_e49a comes back, the value of the code before (measured).
 #[test]
 fn chorus_destinations_are_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x227a_5171_27ff_e49a);
+    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x6f0a_86b5_c01d_7f98);
 }
 
 // ---------- Fishing ----------

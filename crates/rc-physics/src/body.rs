@@ -78,6 +78,9 @@ pub struct Body {
     pub moved: [f64; 3],
     /// Movement without collision (item stuck in a block, server side).
     pub no_physics: bool,
+    /// Projectile, bobber included, other than an Ender pearl: bubble columns push it without a
+    /// speed limit.
+    pub uncapped_columns: bool,
     /// Server side (authoritative instance): ground recomputed at every movement, even
     /// without a vertical component; orbs: no tick skipped at spawn.
     pub server: bool,
@@ -121,6 +124,7 @@ impl Body {
             eyes_in_water: false,
             moved: [0.0; 3],
             no_physics: false,
+            uncapped_columns: false,
             server: false,
             fall: 0.0,
             stepped_on: None,
@@ -455,12 +459,17 @@ impl Body {
                 let down = k == BUBBLES_DOWN;
                 let up = Self::state(w, [c[0], c[1] + 1, c[2]]);
                 let open = t.shape(up).is_empty() && t.fluids.fluid(up) == Fluid::None;
-                let vy = self.vel[1];
-                self.vel[1] = match (open, down) {
-                    (true, true) => (vy - 0.03).max(-0.9),
-                    (true, false) => (vy + 0.1).min(1.8),
-                    (false, true) => (vy - 0.03).max(-0.3),
-                    (false, false) => (vy + 0.06).min(0.7),
+                let (step, limit) = match (open, down) {
+                    (true, true) => (-0.03, -0.9),
+                    (true, false) => (0.1, 1.8),
+                    (false, true) => (-0.03, -0.3),
+                    (false, false) => (0.06, 0.7),
+                };
+                let vy = self.vel[1] + step;
+                self.vel[1] = match down {
+                    _ if self.uncapped_columns => vy,
+                    true => vy.max(limit),
+                    false => vy.min(limit),
                 };
             }
             _ => {}

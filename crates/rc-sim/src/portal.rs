@@ -24,6 +24,8 @@ pub(crate) const END_SPAWN: P = [100, 50, 0];
 /// Return delay of entities other than the player.
 pub(crate) const ENTITY_COOLDOWN: i32 = 300;
 pub(crate) const PLAYER_COOLDOWN: i32 = 10;
+/// Return delay of a projectile.
+pub(crate) const PROJECTILE_COOLDOWN: i32 = 2;
 /// Return delay of a vehicle (minecart, boat).
 const CART_COOLDOWN: i32 = 10;
 

@@ -203,7 +203,7 @@ pub struct Mobs {
     pub shoulder_loaded: bool,
     /// F03: seed (slime chunks), known speed of the player, sulfur cube archetypes.
     pub cubes: cubes::CubesWorld,
-    /// F04: mounted player, llama spits, trap lightning.
+    /// F04: mounted player, trap lightning.
     pub mounts: mounts::World,
     /// Special generators of the cats and of the zombie siege (Overworld).
     pub spawners: spawn::CustomSpawners,

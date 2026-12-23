@@ -73,10 +73,12 @@ pub enum PKind {
     /// G5-F10: thrown Eye of Ender (not a game projectile: no owner or collision;
     /// `eye_of_ender.rs`).
     EyeOfEnder,
+    /// Spit of a llama.
+    LlamaSpit,
 }
 
 impl PKind {
-    pub const ALL: [PKind; 18] = [
+    pub const ALL: [PKind; 19] = [
         PKind::Arrow,
         PKind::SpectralArrow,
         PKind::Trident,
@@ -95,6 +97,7 @@ impl PKind {
         PKind::ShulkerBullet,
         PKind::WitherSkull,
         PKind::EyeOfEnder,
+        PKind::LlamaSpit,
     ];
 
     pub fn name(self) -> &'static str {
@@ -117,6 +120,7 @@ impl PKind {
             PKind::ShulkerBullet => "minecraft:shulker_bullet",
             PKind::WitherSkull => "minecraft:wither_skull",
             PKind::EyeOfEnder => "minecraft:eye_of_ender",
+            PKind::LlamaSpit => "minecraft:llama_spit",
         }
     }
 
@@ -180,6 +184,7 @@ impl PKind {
             PKind::Arrow | PKind::SpectralArrow | PKind::Trident => 0.05,
             PKind::SplashPotion | PKind::LingeringPotion => 0.05,
             PKind::XpBottle => 0.07,
+            PKind::LlamaSpit => 0.06,
             PKind::Firework
             | PKind::SmallFireball
             | PKind::LargeFireball
@@ -189,6 +194,11 @@ impl PKind {
             PKind::ShulkerBullet => 0.04,
             _ => 0.03,
         }
+    }
+
+    /// Sound category: hostile (5) for the shulker bullet, neutral (6) for the others.
+    pub fn sound_source(self) -> i32 {
+        if self == PKind::ShulkerBullet { 5 } else { 6 }
     }
 
     /// Fireball (small, large, dragon's, wither skull,
@@ -221,7 +231,13 @@ impl PKind {
 
     /// Projectile that carries an item (data 8, saved `Item`).
     pub fn carries_item(self) -> bool {
-        !matches!(self, PKind::DragonFireball | PKind::ShulkerBullet | PKind::WitherSkull)
+        !matches!(self, PKind::DragonFireball | PKind::ShulkerBullet | PKind::WitherSkull | PKind::LlamaSpit)
+    }
+
+    /// Whether its changes of velocity go out on their own; the llama spit only sends one that
+    /// something else gave it (`needs_sync`).
+    fn sends_velocity(self) -> bool {
+        self != PKind::LlamaSpit
     }
 
     /// Default item carried (the default item / the default pickup item).
@@ -241,7 +257,7 @@ impl PKind {
             PKind::SmallFireball | PKind::LargeFireball | PKind::WitherSkull => "minecraft:fire_charge",
             PKind::WindCharge | PKind::BreezeWindCharge => "minecraft:wind_charge",
             // F15: no item (no data, no save).
-            PKind::DragonFireball | PKind::ShulkerBullet => "minecraft:air",
+            PKind::DragonFireball | PKind::ShulkerBullet | PKind::LlamaSpit => "minecraft:air",
             PKind::EyeOfEnder => "minecraft:ender_eye",
         }
     }
@@ -303,6 +319,8 @@ pub struct Proj {
     pub needs_sync: bool,
     /// Marked hurt (explosion): velocity sent as is after the next tracking.
     pub sync_velocity: bool,
+    /// Slowdown of its next movement with collisions, in a cobweb or powder snow (zero: free).
+    pub stuck: [f64; 3],
     // --- Arrows and trident. ---
     pub in_ground: bool,
     pub in_ground_time: i32,
@@ -557,6 +575,7 @@ impl Proj {
             silent: false,
             needs_sync: false,
             sync_velocity: false,
+            stuck: [0.0; 3],
             in_ground: false,
             in_ground_time: 0,
             life: 0,
@@ -646,7 +665,7 @@ impl Proj {
             // F14: the wind charge has no item data.
             PKind::WindCharge | PKind::BreezeWindCharge => {}
             // F15: no data of its own.
-            PKind::DragonFireball | PKind::ShulkerBullet => {}
+            PKind::DragonFireball | PKind::ShulkerBullet | PKind::LlamaSpit => {}
             PKind::WitherSkull => self.define(8, Meta::Bool(false)),
             _ => self.define(8, Meta::Item(None)),
         }
@@ -695,6 +714,12 @@ impl Proj {
         self.set_meta(8, Meta::Byte(f));
         self.set_meta(9, Meta::Byte(self.pierce as i8));
         self.set_meta(10, Meta::Bool(self.in_ground));
+    }
+
+    /// On fire for the game's rules: a wither skull and a shulker bullet never are, even while
+    /// their fire counter runs.
+    pub fn on_fire(&self) -> bool {
+        self.fire > 0 && !matches!(self.kind, PKind::WitherSkull | PKind::ShulkerBullet)
     }
 
     /// Shared "on fire" flag (0, bit 0).
@@ -770,13 +795,14 @@ impl Server {
             .or_else(|| self.mobs.ticking.iter().rev().find(|t| t.0 == u).map(|t| Ent::Mob(t.1)))
     }
 
-    /// Whether projectile `p` may act on a block for its owner, like the game: a player owner
-    /// always (host or guest, whatever world it stands in), and an owner that no longer resolves
-    /// (gone, dead) too; a mob owner only with `mob_griefing`.
-    pub(crate) fn proj_may_interact(&self, p: &Proj) -> bool {
+    /// Whether projectile `p` may act on the block at `at` for its owner, like the game: a player
+    /// owner (host or guest, whatever world it stands in) where that player may, inside the world
+    /// border; an owner that no longer resolves (gone, dead) everywhere; a mob owner only with
+    /// `mob_griefing`.
+    pub(crate) fn proj_may_interact(&self, p: &Proj, at: [i32; 3]) -> bool {
         let Some(uuid) = p.owner else { return true };
         if self.player_with_uuid(uuid).is_some() {
-            return true;
+            return self.may_interact(at);
         }
         self.proj_owner(p).is_none() || self.rule("minecraft:mob_griefing", true)
     }
@@ -904,7 +930,7 @@ impl Server {
             };
             // Velocity before the movement packet (game order).
             let v = p.vel;
-            if crate::mobs::track::velocity_changed(p.track.last_vel, v) {
+            if (p.needs_sync || p.kind.sends_velocity()) && crate::mobs::track::velocity_changed(p.track.last_vel, v) {
                 p.track.last_vel = v;
                 let _ = self.send(Event::Entity(EntityEvent::Motion { id: p.id, velocity: lp_quantize(v) }));
                 if p.kind.hurting() {
@@ -1298,6 +1324,7 @@ impl Server {
             PKind::ShulkerBullet => self.shulker_bullet_tick(p), // F15
             PKind::EnderPearl => self.pearl_tick(p),
             PKind::EyeOfEnder => self.eye_tick(p), // G5-F10
+            PKind::LlamaSpit => self.llama_spit_tick(p),
             _ => self.throwable_tick(p),
         }
     }

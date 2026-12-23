@@ -286,11 +286,6 @@ impl Server {
                 lift(&mut pr.vel);
             }
         }
-        for sp in self.mobs.mounts.spits.iter_mut() {
-            if !sp.removed && around(sp.pos, 0.25, 0.25).intersects(&area) {
-                lift(&mut sp.vel);
-            }
-        }
         for c in self.carts.list.iter_mut().flatten() {
             if !c.removed && c.bbox().intersects(&area) {
                 cap_fall(c.vel[1], &mut c.fall_distance);
