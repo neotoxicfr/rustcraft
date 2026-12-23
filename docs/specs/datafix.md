@@ -130,6 +130,15 @@ harm and is written like the game writes it.
   points of interest chunk of an older version is converted and rewritten ("converted"); one too
   old is "skipped".
 
+World generation settings are **not** converted when a world opens: the game reads them as they are,
+only the file moves of an old world bring them to this version. One reader too
+(`saved_data::world_gen_settings`), which reads them whole or not at all: the seed, and for each
+dimension its type, its generator and its biome source. A file that does not say whether structures
+generate lets them. When they cannot be read (missing or damaged file, a name no pack holds), the
+world has a random seed and the dimensions of its data packs: it opens, and keeps those settings, if
+a pack gives it an overworld; otherwise it is refused, by the check before the opening, by the
+opening and by the optimisation, and nothing is written.
+
 The files other than chunks and players keep the version their content was last changed in, so an
 up-to-date world holds older ones. One older than the chain covers that no rule changes up to there
 is converted from there (`upgrade_from_or_unchanged`).

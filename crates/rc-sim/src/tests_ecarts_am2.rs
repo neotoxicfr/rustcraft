@@ -1,5 +1,6 @@
 //! The files kept beside the chunks and the players' data, written by an older version: saved data,
-//! statistics, advancements, structure templates, structure starts read apart from their chunk.
+//! statistics, advancements, structure templates, structure starts read apart from their chunk. And
+//! the one reading of the world generation settings.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,11 +12,11 @@ use rc_proto::nbt::Nbt;
 
 use crate::blocks::probe::Probe;
 use crate::chunk::DATA_VERSION;
-use crate::dims::OVERWORLD;
+use crate::dims::{GenSettings, OVERWORLD};
 use crate::nbtio;
 use crate::newworld::{NewWorld, Preset, create_world};
 use crate::old_world_tests::{read_raw, snbt, write_raw};
-use crate::saved_data::current_json;
+use crate::saved_data::{current_json, world_gen_settings};
 use crate::tests_ecarts_am1::{
     OLD, TOO_OLD, assert_told, dat, failing, files_of, guest_turned_away, host_turned_away, scratch, with_version,
 };
@@ -345,5 +346,97 @@ fn structure_starts_are_read_converted() {
     let references = root.get("structures").and_then(|s| nbtio::int(s.get("starts")?.get(id)?, "references"));
     assert_eq!((nbtio::int(&root, "DataVersion"), references), (Some(i64::from(DATA_VERSION)), Some(1)));
     assert_eq!([101, 102].map(|x| read_raw(&path, (x, 100))), before, "written over");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn settings_file(world: &Path) -> PathBuf {
+    minecraft_data(world).join("world_gen_settings.dat")
+}
+
+/// Generation settings the game cannot read refuse the world, before anything is written: the host
+/// is told, the check before the opening says it too, the optimisation does not start. The old code
+/// opened the world with the seed 0 and no terrain to generate.
+#[test]
+fn unreadable_generation_settings_refuse_the_world() {
+    let (dir, data) = flat_world("settings-refused");
+    let good = nbtio::read_dat(&settings_file(&dir)).expect("settings");
+    let without = |field: &str| {
+        let mut root = good.clone();
+        nbtio::remove(nbtio::get_mut(&mut root, "data").expect("data"), field);
+        dat(&root)
+    };
+    let mut unknown = good.clone();
+    let overworld = nbtio::get_mut(&mut unknown, "data")
+        .and_then(|d| nbtio::get_mut(d, "dimensions"))
+        .and_then(|d| nbtio::get_mut(d, OVERWORLD));
+    nbtio::set(overworld.expect("overworld"), "type", Nbt::String("lost:type".into()));
+    // The world never opened: its folder holds what the creation wrote.
+    let before = files_of(&minecraft_data(&dir));
+    for (tag, content) in [
+        ("missing", None),
+        ("damaged", Some(b"damaged".to_vec())),
+        ("no seed", Some(without("seed"))),
+        ("no dimensions", Some(without("dimensions"))),
+        ("unknown type", Some(dat(&unknown))),
+    ] {
+        match &content {
+            Some(bytes) => write(&settings_file(&dir), bytes),
+            None => std::fs::remove_file(settings_file(&dir)).expect("removed"),
+        }
+        assert_told(&host_turned_away(&dir, &data), "world generation settings", tag);
+        let checked = crate::packs::check_world(&data, &dir, Default::default());
+        assert!(checked.is_err_and(|why| why.starts_with("world generation settings")), "{tag}: accepted");
+        assert!(crate::storage::refresh_level(&dir, Some(&data), Default::default()).is_err(), "{tag}: optimised");
+        let mut expected = before.clone();
+        expected.remove("world_gen_settings.dat");
+        expected.extend(content.map(|bytes| ("world_gen_settings.dat".to_owned(), bytes)));
+        assert_eq!(files_of(&minecraft_data(&dir)), expected, "{tag}: files changed");
+    }
+    write(&settings_file(&dir), &dat(&good));
+    assert_eq!(crate::packs::check_world(&data, &dir, Default::default()), Ok(()));
+    drop(Probe::open(&dir, data));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same with a data pack that gives the overworld: the world opens on a random seed and the
+/// pack's dimensions, its own from then on.
+#[test]
+fn a_pack_overworld_stands_in_for_unreadable_settings() {
+    let (dir, data) = flat_world("settings-pack");
+    let pack = dir.join("datapacks").join("t");
+    write(&pack.join("pack.mcmeta"), br#"{"pack":{"description":"t","min_format":107,"max_format":200}}"#);
+    write(
+        &pack.join("data/minecraft/dimension/overworld.json"),
+        br#"{"type":"minecraft:overworld","generator":{"type":"minecraft:flat","settings":{
+            "biome":"minecraft:desert","layers":[{"block":"minecraft:gold_block","height":1}]}}}"#,
+    );
+    write(&settings_file(&dir), b"damaged");
+    assert_eq!(crate::packs::check_world(&data, &dir, Default::default()), Ok(()));
+    let seed_of = |p: Probe| p.s.world_seed();
+    let seed = seed_of(Probe::open(&dir, data.clone()));
+    let settings = world_gen_settings(&dir).expect("written anew");
+    assert_eq!(nbtio::int(&settings, "seed"), Some(seed));
+    assert!(GenSettings::read(&dir).is_flat(OVERWORLD));
+    assert_eq!(seed_of(Probe::open(&dir, data)), seed, "another seed at each opening");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Settings that say nothing of the structures let them generate, for the generation as for the
+/// commands. The old code generated none.
+#[test]
+fn structures_generate_unless_told_otherwise() {
+    let (dir, data) = flat_world("settings-structures");
+    let good = nbtio::read_dat(&settings_file(&dir)).expect("settings");
+    for (setting, expected) in [(None, true), (Some(0), false), (Some(1), true)] {
+        let mut root = good.clone();
+        let settings = nbtio::get_mut(&mut root, "data").expect("data");
+        nbtio::remove(settings, "generate_structures");
+        if let Some(v) = setting {
+            nbtio::set(settings, "generate_structures", Nbt::Byte(v));
+        }
+        write(&settings_file(&dir), &dat(&root));
+        assert_eq!(crate::generation::structures_enabled(&dir), expected, "{setting:?}: generation");
+        assert_eq!(Probe::open(&dir, data.clone()).s.world_has_structures(), expected, "{setting:?}: commands");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

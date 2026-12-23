@@ -590,7 +590,10 @@ impl Server {
             Err(e) => return fail(peer, e),
         };
         let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&jar);
-        let mut wgs = crate::dims::GenSettings::read(&world).with_pack_dimensions(&dimension_pack);
+        let mut wgs = crate::dims::GenSettings::read_under(&world, &jar, &data).with_pack_dimensions(&dimension_pack);
+        if let Err(e) = wgs.settle(&world) {
+            return fail(peer, e);
+        }
         wgs.packs = jar.generation.clone();
         let dim_name = pdata
             .dimension

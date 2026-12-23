@@ -212,7 +212,7 @@ fn a_recreated_world_without_its_type_is_custom() {
     s.pack("isles", &["worldgen/world_preset/flat.json"], &[(ISLES_FILE, ISLES), (NORMAL_TAG, REPLACED)]);
     assert!(s.choose(&["isles"]));
     let dimensions = s.c.offered().unwrap().dimensions("t:isles").unwrap().clone();
-    s.c.set_recreated_type(overworld_generator(Some(&dimensions)).unwrap(), dimensions.clone());
+    s.c.set_recreated_type(overworld_generator(&dimensions).unwrap(), dimensions.clone());
     assert_eq!((s.c.world_type.as_ref(), s.c.preset_key().as_str()), (None, "generator.custom"));
     s.c.cycle_type(1, false);
     assert_eq!(s.c.new_world().preset, Preset::Dimensions(dimensions.clone()));

@@ -2360,6 +2360,8 @@ fn draw_row_hover(gui: &mut Gui, s: &Summary, spot: &RowSpot) -> Tip {
 }
 
 #[cfg(test)]
+mod ecarts_am2_tests;
+#[cfg(test)]
 mod ecarts_m31_tests;
 #[cfg(test)]
 #[path = "tests_ecarts_m29/world_list.rs"]
@@ -2451,6 +2453,31 @@ mod tests {
         let d = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-solo-{name}-{}", std::process::id())));
         std::fs::create_dir_all(&d).expect("folder");
         d
+    }
+
+    /// Generation settings of a world with the game's dimensions, and the overworld again as each of
+    /// `others`.
+    pub(super) fn write_settings(dir: &Path, others: &[&str]) {
+        let compound = |m: Vec<(&str, Nbt)>| Nbt::Compound(m.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+        let s = |v: &str| Nbt::String(v.into());
+        let dimension = |ty: &str, settings: &str, source: Vec<(&str, Nbt)>| {
+            let generator =
+                compound(vec![("type", s("minecraft:noise")), ("settings", s(settings)), ("biome_source", compound(source))]);
+            compound(vec![("type", s(ty)), ("generator", generator)])
+        };
+        let multi = |preset: &str| vec![("type", s("minecraft:multi_noise")), ("preset", s(preset))];
+        let overworld = dimension("minecraft:overworld", "minecraft:overworld", multi("minecraft:overworld"));
+        let mut dimensions = vec![
+            ("minecraft:overworld", overworld.clone()),
+            ("minecraft:the_nether", dimension("minecraft:the_nether", "minecraft:nether", multi("minecraft:nether"))),
+            ("minecraft:the_end", dimension("minecraft:the_end", "minecraft:end", vec![("type", s("minecraft:the_end"))])),
+        ];
+        dimensions.extend(others.iter().map(|name| (*name, overworld.clone())));
+        let settings = compound(vec![("seed", Nbt::Long(1)), ("dimensions", compound(dimensions))]);
+        let file = dir.join("data").join("minecraft").join("world_gen_settings.dat");
+        std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+        let root = compound(vec![("data", settings)]);
+        std::fs::write(file, rc_sim::nbtio::gzip(&rc_sim::nbtio::encode_root(&root))).expect("settings");
     }
 
     /// The game's box of a lone message: text width plus 12 on each side, 33 high, centred, top at
@@ -2905,6 +2932,7 @@ mod tests {
     #[test]
     fn plain_world_opens_and_direct_cancel_goes_to_title() {
         let dir = tmp("plain");
+        write_settings(&dir, &[]);
         let mut s = solo();
         s.stack.push(list(vec![summary(&dir)]));
         let out = s.apply(&lang(), vec![Msg::Open(dir.clone(), Stage::Experimental)]);
@@ -2924,19 +2952,7 @@ mod tests {
     #[test]
     fn experimental_world_asks_for_a_backup() {
         let dir = tmp("exp");
-        let settings = Nbt::Compound(vec![(
-            "data".into(),
-            Nbt::Compound(vec![(
-                "dimensions".into(),
-                Nbt::Compound(vec![("mod:mine".into(), Nbt::Compound(Vec::new()))]),
-            )]),
-        )]);
-        std::fs::create_dir_all(dir.join("data").join("minecraft")).expect("folder");
-        std::fs::write(
-            dir.join("data/minecraft/world_gen_settings.dat"),
-            rc_sim::nbtio::gzip(&rc_sim::nbtio::encode_root(&settings)),
-        )
-        .expect("dat");
+        write_settings(&dir, &["mod:mine"]);
         let mut s = solo();
         s.stack.push(list(vec![summary(&dir)]));
         let out = s.apply(&lang(), vec![Msg::Open(dir.clone(), Stage::Experimental)]);

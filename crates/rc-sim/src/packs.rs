@@ -490,11 +490,30 @@ fn opening_choice(builtin: &[Pack], world: &Path, data: Option<&Nbt>, rules: Ope
     (avail, sel)
 }
 
-/// Can the game load `world` with its packs? `Err`: the log line naming what stops it.
+/// Can the game load `world` with its packs? `Err`: the log line naming what stops it. Generation
+/// settings it cannot read stop it too, unless a pack gives the world its overworld.
 pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) -> Result<(), String> {
     let level = crate::storage::read_level(world, false).ok();
     let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
-    check(data, &avail, &sel.enabled, false)
+    let stack = checked_stack(data, &avail, &sel.enabled, false)?;
+    let settings = crate::saved_data::world_gen_settings(world).map_err(|e| e.to_string());
+    let read = settings.and_then(|settings| {
+        let Some(dimensions @ Nbt::Compound(list)) = settings.get("dimensions") else { return Ok(()) };
+        let shipped = || crate::registries::client_jar(data).and_then(|jar| Jar::read(&jar).ok());
+        let jar = match stack {
+            // The game's own dimensions name nothing a pack could lack.
+            None if list.iter().all(|(name, d)| vanilla_like(name, d)) => None,
+            None => shipped(),
+            stack => stack,
+        };
+        jar.map_or(Ok(()), |jar| crate::world_presets::check_dimensions(&jar, data, dimensions))
+    });
+    match read {
+        Err(why) if pack_dimension(&avail, &sel.enabled, crate::dims::OVERWORLD).is_none() => {
+            Err(format!("world generation settings: {why}"))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Can the game load a world with the packs `enabled` of `avail`, in this order (`new_world`: the
@@ -1163,14 +1182,13 @@ const BUILTIN_DIMS: [&str; 3] = ["minecraft:overworld", "minecraft:the_nether", 
 /// (world generation, variants, enchantments…) coming from a `datapacks` folder pack the opening
 /// chooses (only the game's packs are deemed stable; feature ones too).
 pub fn backup_question(world: &Path, rules: OpenRules) -> Option<Unstable> {
-    let wgs = crate::nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok();
-    let settings = wgs.as_ref().and_then(|r| r.get("data"));
-    if settings.is_some_and(|d| d.get("legacy_custom_options").is_some()) {
+    let settings = crate::saved_data::world_gen_settings(world).ok();
+    if settings.as_ref().is_some_and(|d| d.get("legacy_custom_options").is_some()) {
         return Some(Unstable::Customized);
     }
     let level = crate::storage::read_level(world, false).ok();
     let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
-    let dimensions = settings.and_then(|d| d.get("dimensions"));
+    let dimensions = settings.as_ref().and_then(|d| d.get("dimensions"));
     (dimensions.is_some_and(|d| unstable_dimensions(d, &avail, &sel.enabled)) || unstable_data(&avail, &sel.enabled))
         .then_some(Unstable::Experimental)
 }
@@ -1334,8 +1352,9 @@ mod tests {
         ]
     }
 
-    /// Test world: generation settings (`settings`) and `Data` of level.dat.
-    fn world(dir: &Path, settings: Nbt, data: Nbt) {
+    /// Test world: generation settings (`settings`, a seed added) and `Data` of level.dat.
+    fn world(dir: &Path, mut settings: Nbt, data: Nbt) {
+        crate::nbtio::set(&mut settings, "seed", Nbt::Long(1));
         let enc = |n: Nbt| crate::nbtio::gzip(&crate::nbtio::encode_root(&n));
         std::fs::create_dir_all(dir.join("data").join("minecraft")).expect("folder");
         std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), enc(c(vec![("data", settings)]))).expect("dat");
