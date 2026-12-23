@@ -44,18 +44,56 @@ execute if stopwatch test:watch 1.. run setblock 0 -60 0 minecraft:stone
 tick 3
 """
 )
+# What only the player's own tick does: it picks up the item at its feet, its statistics count the time,
+# it gets hungry, and is fed in peaceful every 10 ticks counted from the end of `load`.
+PLAYER = """
+distance 3
+tp @a 8 -60 8
+gamemode survival @a
+load -1 -1 1 1
+region 0 -60 0 0 -60 4
+scoreboard objectives add awake minecraft.custom:minecraft.time_since_rest
+scoreboard objectives add food food
+scoreboard objectives add before dummy
+effect give @a minecraft:hunger 100 255
+summon minecraft:item 8 -60 8 {Item:{id:"minecraft:stick"},PickupDelay:5,Tags:["stick"]}
+tick 3
+execute if entity @e[tag=stick] run setblock 0 -60 0 minecraft:stone
+tick 7
+execute unless entity @e[tag=stick] if entity @a[nbt={Inventory:[{id:"minecraft:stick"}]}] run setblock 0 -60 1 minecraft:stone
+execute if entity @a[scores={awake=5..}] run setblock 0 -60 2 minecraft:stone
+tick 200
+execute if entity @a[scores={food=..19}] run setblock 0 -60 0 minecraft:gold_block
+effect clear @a
+difficulty peaceful
+execute as @a run scoreboard players operation @s before = @s food
+tick 9
+execute as @a if score @s food = @s before run setblock 0 -60 3 minecraft:stone
+tick 1
+execute as @a if score @s food > @s before run setblock 0 -60 4 minecraft:stone
+tick 1
+"""
 # A natural world, in which the chunks met on the way are generated during the scene.
-WILD = """
+WILD = (
+    """
 distance 3
 time set midnight
 tp @a 0 100 0
 load -1 -1 1 1
 region 0 60 0 15 70 15
+# The game saves the mobs of a trial spawner in one of Java's small fixed sets.
+"""
+    + "".join(f"summon minecraft:armor_stand 4 101 4 {{UUID:[I;0,0,0,{n}],NoGravity:1b}}\n" for n in range(1, 13))
+    + f"""
+setblock 4 100 4 minecraft:trial_spawner{{current_mobs:[{",".join(f"[I;0,0,0,{n}]" for n in range(1, 13))}]}}
 tick 30
+execute if data block 4 100 4 current_mobs[11] run setblock 0 70 0 minecraft:gold_block
 tp @a 200 100 200
 tick 30
 advancement grant @a only minecraft:story/root
 """
+)
+KINDS = HERE / "scenes/entities/every-kind.txt"
 MISTAKE = "settle 1\nsummon minecraft:no_such_animal\n"
 
 
@@ -181,6 +219,7 @@ class Repeatable(InFolder):
         records = [self.dir / place for place in ("a/first.txt", "a/second.txt", "b/second.txt")]
         self.assertIn(" e minecraft:", records[0].read_text())
         self.assertIn("\n60 e ", records[0].read_text())
+        self.assertIn(" b 0 70 0 minecraft:gold_block\n", records[0].read_text())
         for record in records[1:]:
             self.assertEqual(records[0].read_bytes(), record.read_bytes())
         worlds = [files(self.dir / place) for place in ("a/worlds/first", "a/worlds/second", "b/worlds/second")]
@@ -192,18 +231,37 @@ class Repeatable(InFolder):
     def test_doors_of_the_randomness_clock_and_mistakes(self):
         world = self.generate("flat", "minecraft:flat")
         doors, mistake = self.write("doors.txt", DOORS), self.write("mistake.txt", MISTAKE)
+        silent = self.write("silent.txt", "tick 1\n")
         played = {}
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors), self.assertRaisesRegex(SystemExit, "failed"):
-            for name, passed, _, _ in reference.play(world, [mistake, doors], self.dir / "a"):
+            for name, passed, _, _ in reference.play(world, [mistake, silent, doors], self.dir / "a"):
                 played[name] = passed
         # The mistake is told, with its place, and the scenes after it are played all the same.
-        self.assertEqual(played, {"mistake": False, "doors": True})
+        self.assertEqual(played, {"mistake": False, "silent": False, "doors": True})
         self.assertIn("mistake.txt, line 2, summon minecraft:no_such_animal", errors.getvalue())
+        self.assertIn("records nothing", errors.getvalue())
         self.assertFalse((self.dir / "a/mistake.txt").exists())
+        self.assertFalse((self.dir / "a/silent.txt").exists())
         self.assertFalse((self.dir / "a/worlds").exists())
 
-        self.assertEqual(self.play(world, [doors], "b"), {"doors": True})
+        player = self.write("player.txt", PLAYER)
+        self.assertEqual(self.play(world, [player, KINDS, doors], "b"), {"player": True, KINDS.stem: True, "doors": True})
+        self.assertEqual(self.play(world, [KINDS], "c"), {KINDS.stem: True})
+        kinds = (self.dir / "b" / f"{KINDS.stem}.txt").read_bytes()
+        self.assertEqual(kinds, (self.dir / "c" / f"{KINDS.stem}.txt").read_bytes())
+        self.assertGreater(len(set(re.findall(rb" e (\S+)", kinds))), 130)
+        lived = (self.dir / "b/player.txt").read_text()
+        for change in (
+            "4 b 0 -60 0 minecraft:stone",
+            "11 b 0 -60 1 minecraft:stone",
+            "11 b 0 -60 2 minecraft:stone",
+            "211 b 0 -60 0 minecraft:gold_block",
+            "220 b 0 -60 3 minecraft:stone",
+            "221 b 0 -60 4 minecraft:stone",
+        ):
+            self.assertIn(f"\n{change}\n", lived)
+
         record = (self.dir / "a/doors.txt").read_text()
         self.assertEqual(record, (self.dir / "b/doors.txt").read_text())
         # Placed when the clock says one second, after the second tick: seen by the third.
@@ -218,7 +276,62 @@ class Repeatable(InFolder):
         words = reference.run(self.dir / "java.log", "serve", world, port, 600)
         with contextlib.closing(words):
             self.assertIn(["listening", str(port)], words)
-            socket.create_connection(("127.0.0.1", port), timeout=60).close()
+            with socket.create_connection(("127.0.0.1", port), timeout=60) as asks:
+                asks.sendall(hello(0, port, 1) + packet(0))
+                protocol = int(re.search(rb'"protocol":(\d+)', received(asks))[1])
+            with socket.create_connection(("127.0.0.1", port), timeout=60) as enters:
+                enters.sendall(hello(protocol, port, 2) + packet(0, text("Guest"), bytes(16)))
+                # The size from which packets are compressed; then, not compressed, the player let in.
+                self.assertEqual(received(enters)[0], 3)
+                answer = received(enters)
+                self.assertEqual(answer[:2], b"\0\2")
+                self.assertIn(b"Guest", answer)
+        # Left alone, it closes the world once the time is over, without an error.
+        self.assertEqual(list(reference.run(self.dir / "java.log", "serve", world, port, 1))[-1], ["listening", str(port)])
+
+
+# The few packets a client starts with.
+
+
+def varint(n: int) -> bytes:
+    out = bytearray()
+    while n > 127:
+        out.append(n & 127 | 128)
+        n >>= 7
+    return bytes([*out, n])
+
+
+def text(value: str) -> bytes:
+    return varint(len(value)) + value.encode()
+
+
+def packet(number: int, *fields: bytes) -> bytes:
+    body = varint(number) + b"".join(fields)
+    return varint(len(body)) + body
+
+
+def hello(protocol: int, port: int, intention: int) -> bytes:
+    return packet(0, varint(protocol), text("127.0.0.1"), port.to_bytes(2, "big"), varint(intention))
+
+
+def received(peer: socket.socket) -> bytes:
+    """The next packet, without its length."""
+
+    def exactly(count: int) -> bytes:
+        data = b""
+        while len(data) < count:
+            if not (part := peer.recv(count - len(data))):
+                raise EOFError("closed by the server")
+            data += part
+        return data
+
+    length = shift = 0
+    while True:
+        byte = exactly(1)[0]
+        length |= (byte & 127) << shift
+        shift += 7
+        if byte < 128:
+            return exactly(length)
 
 
 if __name__ == "__main__":

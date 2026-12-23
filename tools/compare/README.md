@@ -19,7 +19,7 @@ The top of `reference.py` gives the commands, the words of a scene and the forma
 
 ## What makes two runs identical
 
-The game takes six things from outside its world; the reference fixes each of them
+The game takes seven things from outside its world; the reference fixes each of them
 (`FixedSeeds.java`):
 
 | Source | Fixed by |
@@ -30,6 +30,10 @@ The game takes six things from outside its world; the reference fixes each of th
 | Clock and date | 50 ms a tick from the start of the scene; 15 June 2026 |
 | Work of the other threads | one queue, run by the server thread between two ticks |
 | Hash codes Java draws for the objects which have none (order of decoration of the chunks, recipes used by a furnace...) | the same for all, by an option of Java |
+| Order of Java's small fixed sets and maps, drawn at each start (mobs of a trial spawner in its save...) | drawn from zero instead of the clock, in a copy of the class of Java which holds them |
+
+Not fixed: the identifiers of the boss bars read back from a world, drawn at each start; only packets
+carry them, which no record holds.
 
 The real game varies in all of them: where the result depends on one, the reference gives one of the
 results the game can give, not the only one.

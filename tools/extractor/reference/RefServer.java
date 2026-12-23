@@ -189,6 +189,8 @@ public class RefServer extends MinecraftServer {
                 try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(record, StandardCharsets.UTF_8))) {
                     Scene scene = new Scene(server, out);
                     for (int i = 2; i < w.length; i++) scene.play(Path.of(w[i]));
+                    // An empty record would pass for a scene in which nothing changes.
+                    if (scene.level == null && !keep) throw new IllegalArgumentException("records nothing: no `region`");
                     ticks[0] = scene.tick;
                     if (out.checkError()) throw new IOException("cannot write " + record);
                 }
@@ -463,6 +465,9 @@ public class RefServer extends MinecraftServer {
             channel = new EmbeddedChannel(new ChannelHandler[]{connection});
             server.getPlayerList().placeNewPlayer(connection, player, cookie);
             client = player.connection;
+            // The player's own tick (items picked up, hunger, effects, statistics...) is run by its
+            // connection, after the levels: the listener adds it itself to those which come from outside.
+            server.getConnection().getConnections().add(connection);
         }
 
         void play(Path script) throws Exception {
@@ -532,6 +537,8 @@ public class RefServer extends MinecraftServer {
             answerAsClient();
             server.step();
             channel.releaseOutbound();
+            // An error in the player's tick only shows in the game's log, and the world goes on without it.
+            if (!channel.isOpen()) throw new IllegalStateException("the player has left the world (see the game's log)");
         }
 
         private static final Field AWAITED_POSITION = field(ServerGamePacketListenerImpl.class, "awaitingPositionFromClient");
@@ -563,6 +570,9 @@ public class RefServer extends MinecraftServer {
             rate.setFrozen(frozen);
             FixedSeeds.restart(1);
             for (ServerLevel l : server.getAllLevels()) l.getRandom().setSeed(FixedSeeds.next());
+            // The player goes on in a world which stands still; what it does every 20 ticks counts from here.
+            client.player.getRandom().setSeed(FixedSeeds.next());
+            client.player.tickCount = 0;
         }
 
         private String missing(int[] box) {

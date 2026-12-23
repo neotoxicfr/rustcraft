@@ -1,3 +1,5 @@
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.CodeBuilder;
@@ -11,6 +13,8 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.ProtectionDomain;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -40,6 +44,8 @@ import java.util.function.BooleanSupplier;
  * <li>threads: the work handed to the game's pools waits in one queue, which the server thread runs
  *     itself while it has nothing else to do. Even one background thread at its side would let chunks
  *     arrive in another order from one run to the next, and mobs spawn elsewhere;
+ * <li>the order in which Java's small fixed sets and maps are read, drawn at each start: the only class
+ *     of Java itself rewritten, beforehand ({@code main}), as an agent comes too late for it;
  * <li>the order in which chunks are decorated is reported.
  * </ul>
  */
@@ -163,6 +169,30 @@ public class FixedSeeds {
     }
 
     // ---- rewriting ----
+
+    /** Writes into the folder the class of Java which holds its small fixed sets and maps, without the
+     * clock it draws their order from; {@code reference.py} starts the game with it. */
+    public static void main(String[] args) throws IOException {
+        String name = "java/util/ImmutableCollections.class";
+        byte[] bytes;
+        try (InputStream in = Object.class.getModule().getResourceAsStream(name)) {
+            bytes = in.readAllBytes();
+        }
+        ClassFile cf = ClassFile.of();
+        boolean[] found = {false};
+        byte[] out = cf.transformClass(cf.parse(bytes), ClassTransform.transformingMethodBodies((code, e) -> {
+            if (e instanceof InvokeInstruction call && call.name().equalsString("nanoTime")) {
+                found[0] = true;
+                code.lconst_0();
+            } else {
+                code.with(e);
+            }
+        }));
+        if (!found[0]) throw new IllegalStateException("this Java draws the order of its sets from something else");
+        Path file = Path.of(args[0], name);
+        Files.createDirectories(file.getParent());
+        Files.write(file, out);
+    }
 
     private static final ClassDesc HERE = ClassDesc.of("FixedSeeds");
     private static final MethodTypeDesc LONG = MethodTypeDesc.of(ConstantDescs.CD_long);

@@ -15,14 +15,16 @@ without window, account, download or dedicated server (development tool, `tools/
 A scene is a text file, one step a line, `#` for a comment; what is not a word below is a command of
 the game, run by the server (`/tick`, `/seed`: with their slash). A step which cannot be read fails the
 scene, whose record is then removed. The player (creative) must be sent near the scene, or its chunks
-do not tick.
+do not tick. It lives as on any server (it picks up items, gets hungry, pushes what it touches...) but its
+client only accepts teleports: it stays where it was put, even in the air, and once dead stays dead.
 
     distance N                view and simulation distances, in chunks; 12 without this word. Each chunk
                               which ticks draws from its level's generator: two sides to compare must
                               have the same distance
     load X0 Z0 X1 Z1          waits, the world standing still, for these chunks to tick, then puts the
                               randomness back to a known state
-    region X0 Y0 Z0 X1 Y1 Z1  box of blocks to record, in the player's dimension; recorded at once
+    region X0 Y0 Z0 X1 Y1 Z1  box of blocks to record, in the player's dimension; recorded at once.
+                              A scene without it fails, unless --keep keeps its world
     seed N                    seed of the next generator created (the following ones: N + 1, N + 2...)
     nextid N                  number of the next entity
     settle N                  N ticks, not recorded
@@ -75,6 +77,8 @@ def build(java: str, classpath: str) -> Path:
         compiler = [java, "-m", "jdk.compiler/com.sun.tools.javac.Main", "-proc:none", "-nowarn", "-XDsuppressNotes", "-d", str(fresh)]
         if subprocess.run([*compiler, "-cp", classpath, *map(str, SOURCES)]).returncode:
             raise SystemExit("the reference server does not build with this game and this Java")
+        if subprocess.run([java, "-cp", str(fresh), "FixedSeeds", str(fresh / "base")]).returncode:
+            raise SystemExit("the reference server does not know this Java")
         # The agent's classes are found on the class path, with the server's.
         with zipfile.ZipFile(fresh / "agent.jar", "w") as jar:
             jar.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nPremain-Class: FixedSeeds\n\n")
@@ -97,6 +101,7 @@ def command(java: str, classpath: str, built: Path, *args) -> list[str]:
         # sets of objects which have none (chunks to decorate, recipes used by a furnace...).
         "-XX:+UnlockExperimentalVMOptions",
         "-XX:hashCode=2",
+        f"--patch-module=java.base={built / 'base'}",
         "-Duser.timezone=UTC",
         "-Duser.language=en",
         "-Duser.country=US",
