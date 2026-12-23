@@ -1117,7 +1117,7 @@ impl Server {
                 if i == 0 {
                     continue;
                 }
-                if self.life.items.enchantment(&s, "minecraft:vanishing_curse") > 0 {
+                if self.ench_has(&s, "minecraft:prevent_equipment_drop") {
                     continue;
                 }
                 self.drop_from_player_with(s, true);

@@ -185,6 +185,8 @@ pub struct MenuEnv<'a> {
     pub rng: &'a mut Rng,
     /// S8: loaded maps (cartography table).
     pub maps: &'a crate::maps::Maps,
+    /// Definitions of the enchantments.
+    pub(crate) pack: &'a crate::datapack::DataPack,
 }
 
 impl Env for MenuEnv<'_> {
@@ -208,6 +210,9 @@ impl Env for MenuEnv<'_> {
     }
     fn creative(&self) -> bool {
         self.creative
+    }
+    fn locks_armor(&self, s: &Stack) -> bool {
+        crate::projectiles::ench::has_component(self.pack, self.items, s, "minecraft:prevent_armor_change")
     }
     fn selected(&self) -> usize {
         self.selected
@@ -316,7 +321,7 @@ impl Server {
         let selected = self.held as usize;
         let limited = self.rule("minecraft:limited_crafting", false);
         let life = &mut *self.life;
-        let Life { items, recipes, codec, pending, last_recipe, inv_menu, menu, known, stations, rng, vit, .. } = life;
+        let Life { items, recipes, codec, pending, last_recipe, inv_menu, menu, known, stations, rng, vit, pack, .. } = life;
         let mut env = MenuEnv {
             st: stations,
             xp_level: vit.xp_level,
@@ -330,6 +335,7 @@ impl Server {
             last_recipe,
             limited: if limited { Some(known) } else { None },
             maps: &self.maps, // S8
+            pack,
         };
         let m = if open { menu.as_mut()? } else { inv_menu };
         Some(f(m, &mut self.slots, &mut env))

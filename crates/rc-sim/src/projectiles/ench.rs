@@ -34,6 +34,17 @@ pub fn slot_in_group(group: &str, slot: &str) -> bool {
     }
 }
 
+/// The stack carries an enchantment whose definition has the effect component `component`.
+pub(crate) fn has_component(
+    pack: &crate::datapack::DataPack,
+    items: &crate::items::Items,
+    s: &Stack,
+    component: &str,
+) -> bool {
+    let carried = crate::enchanting::read_comp(items, s, "minecraft:enchantments");
+    carried.iter().any(|(id, _)| pack.get("enchantment", id).is_some_and(|d| d["effects"].get(component).is_some()))
+}
+
 /// Value per level.
 pub fn level_value(v: &Value, lvl: i32) -> f32 {
     if let Some(n) = v.as_f64() {
@@ -266,9 +277,9 @@ impl Server {
     }
 
     /// Stack carrying an enchantment with an effect component (curse of vanishing:
-    /// `prevent_equipment_drop`).
+    /// `prevent_equipment_drop`; curse of binding: `prevent_armor_change`).
     pub(crate) fn ench_has(&self, s: &Stack, component: &str) -> bool {
-        self.ench_defs(s).iter().any(|(_, d)| d["effects"].get(component).is_some())
+        has_component(&self.life.pack, &self.life.items, s, component)
     }
 
     /// Chance to drop equipment on death, modified by `equipment_drops` effects:

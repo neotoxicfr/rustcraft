@@ -174,9 +174,9 @@ impl Server {
         }
     }
 
-    /// Curse of binding (the only enchantment that forbids taking the armor off).
+    /// An enchantment forbids taking the armor off (curse of binding).
     fn prevents_armor_change(&self, st: &Stack) -> bool {
-        self.life.items.enchantment(st, "minecraft:binding_curse") > 0
+        self.ench_has(st, "minecraft:prevent_armor_change")
     }
 
     fn armor_is_better(&self, m: &Mob, new: &Stack, current: &Stack, slot: usize) -> bool {

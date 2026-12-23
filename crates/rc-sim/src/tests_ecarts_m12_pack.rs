@@ -452,3 +452,36 @@ fn a_worn_pack_enchantment_acts_where_its_wearer_stands() {
     p.s.mob_worn_location(&mut m);
     assert_eq!(m.attrs.toughness.value(), 0.0, "wolf off the gold");
 }
+
+/// The curses act through their definition: a pack's enchantment keeps a worn piece on, in the menu
+/// and on a right click with another one, and another makes an item vanish at death. Fails on the
+/// code before: only the two curses of the game did, by their name.
+#[test]
+fn a_pack_curse_binds_or_vanishes() {
+    let mut p = world(
+        "m12-curses",
+        &[("stuck", json!({"minecraft:prevent_armor_change": {}})), ("fleeting", json!({"minecraft:prevent_equipment_drop": {}}))],
+        &[],
+    );
+    p.s.game_mode = 0;
+    const HEAD: usize = 5;
+    let plain = |id: &str| Stack { id: id.into(), count: 1, components: None };
+    let mut taken = |worn: Stack| {
+        p.s.slots[HEAD] = Some(worn);
+        p.s.with_menu(false, |m, inv, env| m.click(env, inv, HEAD as i16, 0, 1));
+        let left = p.s.slots[HEAD].is_none();
+        p.s.slots.iter_mut().for_each(|s| *s = None);
+        left
+    };
+    assert!(taken(plain("minecraft:iron_helmet")), "setup: a plain helmet comes off");
+    assert!(!taken(enchanted("minecraft:iron_helmet", "test:stuck", 1)));
+    assert!(!taken(enchanted("minecraft:iron_helmet", "minecraft:binding_curse", 1)));
+    assert!(taken(enchanted("minecraft:iron_helmet", "test:fleeting", 1)));
+    p.s.slots[36] = Some(enchanted("minecraft:diamond", "test:fleeting", 1));
+    p.s.slots[37] = Some(plain("minecraft:emerald"));
+    p.s.life.vit.cooldown = 0;
+    p.s.hurt("minecraft:generic_kill", 1000.0);
+    assert!(p.s.life.vit.dead, "setup: dead");
+    let fallen: Vec<String> = p.s.life.drops.iter().map(|d| d.stack.id.to_string()).collect();
+    assert_eq!(fallen, ["minecraft:emerald"]);
+}
