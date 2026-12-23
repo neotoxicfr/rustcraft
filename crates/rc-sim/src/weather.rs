@@ -426,9 +426,10 @@ impl Server {
         self.teleport_to(self.pos);
     }
 
-    /// Tick of the current player: sleep counter (capped at 100 ticks); the sleeper gets up
-    /// if their bed has disappeared (forced waking), or if the bed rule no longer allows sleeping there
-    /// (day returned). Standing, a non-zero counter advances up to 110 then drops back to 0.
+    /// Start of the current player's tick: sleep counter (capped at 100 ticks); the sleeper gets up
+    /// if the bed rule no longer allows sleeping there (day returned). Standing, a non-zero counter
+    /// advances up to 110 then drops back to 0. A bed gone is only noticed later in the tick
+    /// (`lost_bed_tick`).
     pub(crate) fn sleep_tick(&mut self) {
         let Some(bed) = self.life.vit.sleeping else {
             let t = &mut self.life.vit.sleep_timer;
@@ -442,15 +443,20 @@ impl Server {
         };
         self.life.vit.sleep_timer = (self.life.vit.sleep_timer + 1).min(100);
         if self.bed_sleep_height(bed).is_none() {
-            self.stop_sleep_in_bed(true, true);
             return;
         }
         let straw = self.bname(bed) == "minecraft:straw_bed";
         let dim = self.dim.name.clone();
         if !self.bed_when(self.bed_rule(&dim, straw).can_sleep) {
             self.wake_up();
-        } else if self.game_mode == 3 {
-            // A spectator does not act on the world: nobody stays in bed that way.
+        }
+    }
+
+    /// Later in the same tick, once what surrounds the player has hurt it: the sleeper whose bed has
+    /// disappeared gets up (forced waking), like a spectator, who does not act on the world.
+    pub(crate) fn lost_bed_tick(&mut self) {
+        let Some(bed) = self.life.vit.sleeping else { return };
+        if self.bed_sleep_height(bed).is_none() || self.game_mode == 3 {
             self.stop_sleep_in_bed(true, true);
         } else {
             self.pitch = 0.0; // the head lies straight in the bed

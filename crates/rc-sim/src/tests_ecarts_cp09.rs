@@ -1,10 +1,102 @@
 //! Survival of the player against the official game (`tools/compare/scenes/survival`): the order of
 //! its tick, its body on the server's side, what its death and its respawn leave.
 
-use crate::other_dimension_send_tests::new_world;
+use rc_client::Event;
+use rc_text::{Arg, Component, Content};
+
+use crate::blocks::probe::Probe;
+use crate::input::Input;
+use crate::other_dimension_send_tests::{new_world, run};
 
 /// The ground of a flat world.
 const G: f64 = -60.0;
+
+/// Key of a translated text and what fills it, colours and clicks aside.
+fn words(c: &Component) -> String {
+    match &c.content {
+        Content::Translate { key, with, .. } => {
+            let with: Vec<String> =
+                with.iter().map(|a| if let Arg::Component(c) = a { words(c) } else { "?".into() }).collect();
+            if with.is_empty() { key.to_string() } else { format!("{key}({})", with.join(";")) }
+        }
+        Content::Text(t) => t.clone(),
+        _ => "?".into(),
+    }
+}
+
+fn died_of(events: &[Event]) -> Option<String> {
+    events.iter().find_map(|e| match e {
+        Event::Died { message: Some(m), .. } => Some(words(m)),
+        _ => None,
+    })
+}
+
+fn accept(p: &mut Probe) {
+    let id = p.s.teleport.expect("a teleport to accept").0;
+    p.s.handle(Input::AcceptTeleport { id });
+}
+
+/// Hunger is worked out last: hurt at full health, the player counts towards its healing from that
+/// very tick. Before: from the next one, every natural healing one tick late.
+#[test]
+fn hunger_sees_the_damage_of_its_own_tick() {
+    let (mut p, _dir) = new_world("cp09-hunger");
+    p.s.life.vit.fire = 20;
+    p.s.vitals_tick();
+    assert_eq!(p.s.life.vit.health, 19.0, "setup: burnt");
+    assert_eq!(p.s.life.vit.food_timer, 1);
+}
+
+/// The effects of a dead player run down on its death screen, as long as it has not respawned.
+#[test]
+fn the_effects_of_the_dead_run_down() {
+    let (mut p, _dir) = new_world("cp09-dead-effects");
+    let _ = run(&mut p, "effect give @p minecraft:speed 100 0");
+    let _ = run(&mut p, "kill @p");
+    let left = |p: &Probe| p.s.life.fx.get("minecraft:speed").expect("still under speed").dur;
+    let before = left(&p);
+    for _ in 0..5 {
+        p.s.vitals_tick();
+    }
+    assert_eq!(left(&p), before - 5);
+}
+
+/// Once its client has accepted a teleport, the player is in the air until its own tick finds the
+/// ground under it: a fall is over, a jump asked in between is none.
+#[test]
+fn the_ground_is_found_again_after_a_teleport() {
+    let (mut p, _dir) = new_world("cp09-ground");
+    for _ in 0..2 {
+        p.s.vitals_tick(); // its weight on the ground
+    }
+    p.s.teleport_to([4.5, G, 0.5]);
+    accept(&mut p);
+    assert!(!p.s.on_ground, "accepted: nothing says it stands");
+    p.s.vitals_tick();
+    assert!(!p.s.on_ground, "its velocity gone, its body has not moved");
+    p.s.vitals_tick();
+    assert!(p.s.on_ground, "its body stands on the ground");
+    assert_eq!(p.s.pos, [4.5, G, 0.5], "and moved nothing for its client");
+}
+
+/// A ladder left in the air is where a deadly fall began, even when no movement was made on it.
+#[test]
+fn a_fall_remembers_the_ladder_of_the_last_tick() {
+    let (mut p, _dir) = new_world("cp09-ladder");
+    p.run("setblock 2 -30 0 minecraft:ladder[facing=west]\n");
+    p.s.pos = [2.5, -30.0, 0.5];
+    p.s.last_good = p.s.pos;
+    p.s.on_ground = false;
+    p.s.vitals_tick();
+    p.s.pos = [2.5, -33.0, 0.5];
+    p.s.life.vit.fall = 40.0;
+    p.s.handle(Input::Move { pos: Some([2.5, -36.0, 0.5]), rot: None, on_ground: false, horizontal_collision: false });
+    p.s.pos = [2.5, G + 0.5, 0.5];
+    p.s.last_good = p.s.pos;
+    let _ = p.take_events();
+    p.s.handle(Input::Move { pos: Some([2.5, G, 0.5]), rot: None, on_ground: true, horizontal_collision: false });
+    assert_eq!(died_of(&p.take_events()).as_deref(), Some("death.fell.accident.ladder(S3)"));
+}
 
 /// A teleport takes away the velocity the server holds for the player, but for what the client last
 /// moved by on the axes it keeps.
@@ -17,4 +109,55 @@ fn a_teleport_restarts_the_velocity() {
     assert_eq!(p.s.mobs.player_vel, [0.1, -0.2, 0.3], "momentum kept: the client's");
     p.s.teleport_to([4.5, G, 0.5]);
     assert_eq!(p.s.mobs.player_vel, [0.0; 3]);
+}
+
+/// A body which does not move vertically keeps its ground: just respawned, the player stands on none
+/// until its weight finds it, one tick later.
+#[test]
+fn the_ground_of_a_new_player_takes_a_tick() {
+    let (mut p, _dir) = new_world("cp09-respawn-ground");
+    p.s.on_ground = true;
+    p.s.vitals_tick();
+    assert!(p.s.on_ground, "no speed yet: nothing learnt");
+    let _ = run(&mut p, "kill @p");
+    p.s.perform_respawn();
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        p.s.vitals_tick();
+        seen.push(p.s.on_ground);
+    }
+    assert_eq!(seen, [false, true]);
+}
+
+/// The next movement its client tells takes the player out of what holds it for the server too: its
+/// velocity is lost, so its body finds no ground in that tick.
+#[test]
+fn a_told_movement_frees_a_held_body() {
+    let (mut p, _dir) = new_world("cp09-held");
+    let _ = run(&mut p, "setblock 0 -60 0 sweet_berry_bush[age=0]");
+    p.s.on_ground = false;
+    p.s.pos = [0.5, G + 0.5, 0.5];
+    p.s.last_good = p.s.pos;
+    p.s.mobs.player_vel = [0.0, -0.5, 0.0];
+    p.s.vitals_tick();
+    assert!(p.s.mobs.player_vel[1] < 0.0, "setup: falling into the bush");
+    p.s.on_move(Some([0.5, G + 0.4, 0.5]), None, false, false);
+    assert_eq!(p.s.mobs.player_vel, [0.0; 3]);
+    p.s.vitals_tick();
+    assert!(!p.s.on_ground);
+}
+
+/// Before its client has loaded the world, a player only takes no damage: its effects, its hunger
+/// and its body already tick.
+#[test]
+fn a_player_whose_client_loads_still_ticks() {
+    let (mut p, _dir) = new_world("cp09-loading");
+    let _ = run(&mut p, "effect give @p speed 10");
+    p.s.loaded = false;
+    p.s.joined_tick = p.s.tick;
+    let left = |p: &Probe| p.s.life.fx.get("minecraft:speed").map(|e| e.dur);
+    let before = left(&p);
+    p.s.vitals_tick();
+    assert_eq!(left(&p), before.map(|t| t - 1));
+    assert!(!p.s.hurt("minecraft:generic", 1.0), "but is not hurt");
 }

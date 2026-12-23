@@ -222,10 +222,10 @@ fn a_spectator_does_not_sleep_and_a_sleeper_looks_straight() {
     let (mut p, _dir) = with_bed("m11-spectator");
     lie(&mut p);
     p.s.pitch = 40.0;
-    p.s.sleep_tick();
+    p.s.lost_bed_tick();
     assert_eq!((p.s.life.vit.sleeping, p.s.pitch), (Some(HEAD), 0.0));
     p.s.set_game_mode(3);
-    p.s.sleep_tick();
+    p.s.lost_bed_tick();
     assert_woken(&p, "spectator");
 }
 

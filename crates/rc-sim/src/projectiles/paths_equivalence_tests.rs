@@ -435,11 +435,14 @@ fn check_hit_kept(arrow: Option<&Proj>, place: &str, trace: &mut Vec<String>) {
 /// flat save is announced flat, the only line of the trace that changes, here and in the bare walk
 /// below (0xba44_602b_a8a5_b35a before). ECART-M39: the respawn event carries the whole spawn
 /// information of its packet; with its two lines written as before, 0xcfc8_06c4_14f1_495d and
-/// 0xa224_a03c_17e5_0905 (bare walk) come back (measured).
+/// 0xa224_a03c_17e5_0905 (bare walk) come back (measured). ECART-CP-09: a player whose client still
+/// loads the world it arrives in ticks all the same, so its health, its experience and its absorption
+/// are told at the next tick instead of once loaded; without them 0x3d0d_1cc4_412a_1763 and
+/// 0x4c1a_1ef0_b831_e199 (bare walk) come back (measured).
 #[test]
 fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0x3d0d_1cc4_412a_1763);
+    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0xa1c0_9266_a957_e1ef);
 }
 
 /// The write-back after a list change, reached when the move happens during an entity walk that
@@ -449,7 +452,7 @@ fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
 fn dimension_change_during_a_bare_walk_writes_the_parked_slot_back() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
     let faults = [("slot-not-written-back", sabotaged(Sabotage::SlotNotWrittenBackAfterListChange))];
-    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0x4c1a_1ef0_b831_e199);
+    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0x9b7b_5ed8_f829_ff49);
 }
 
 // ---------- Targets and owner in a crowd ----------

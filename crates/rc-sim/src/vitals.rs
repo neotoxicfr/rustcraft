@@ -1274,27 +1274,30 @@ impl Server {
         self.play_sound_for_others(sound, 7, self.pos, 1.0, 1.0);
     }
 
-    /// Player tick (hunger, regeneration, air, fire, void, death, item use).
+    /// The player's own tick, in the game's order: its sleep, what surrounds it (fire, void, air),
+    /// its death, its effects, the item in use, its equipment, the blocks it touches, then its hunger.
     pub(crate) fn vitals_tick(&mut self) {
-        if !self.player_ready() {
-            return;
-        }
-        // W8a: equipment modifiers (changes spotted at every player tick),
-        // health brought under a maximum that drops.
-        self.equipment_tick();
-        let max = self.max_health();
-        if self.life.vit.health > max {
-            self.life.vit.health = max;
-        }
         self.life.vit.age += 1;
         if self.life.vit.impulse_grace > 0 {
             self.life.vit.impulse_grace -= 1;
         }
         self.send_score();
-        if self.life.vit.age.is_multiple_of(20) {
-            self.combat_recheck(); // W8a: end of combat after 5 s (15 s in combat) without a hit
-        }
+        self.sleep_tick();
         // The damage cooldown counts down in the player's world part (`player_world_rest`).
+        self.own_tick_cancels_fall();
+        self.player_worn_tick(); // Frost Walker, Soul Speed
+        if self.game_mode != 3 {
+            self.environment_damage();
+        } else {
+            // The fire counter runs down and the shared flags go out in the environment pass,
+            // skipped here: a spectator does both itself. Its flags are "invisible", plus "on
+            // fire" for the one tick its capped counter can still hold (never drawn: no flames on
+            // a spectator).
+            if self.life.vit.fire > 0 {
+                self.set_player_fire_ticks(self.life.vit.fire - 1);
+            }
+            self.life.vit.on_fire_sent = self.life.vit.fire > 0;
+        }
         if self.life.vit.dead {
             self.life.vit.death_time += 1;
             // End of death (20 ticks): the player is removed from the world like any living entity
@@ -1307,102 +1310,129 @@ impl Server {
                 self.player_leaves_the_world();
                 self.update_sleeping_list(); // no longer one of the world's players
             }
-            self.send_health();
-            self.criteria_tick();
-            self.inside_forget_player();
-            return;
-        }
-        self.own_tick_cancels_fall();
-        let peaceful = self.level.difficulty_id() == 0;
-        let regen = self.rule("minecraft:natural_health_regeneration", true);
-        let max = self.max_health(); // S7: health boost
-        let hurt = |v: &crate::vitals::Vitals| v.health > 0.0 && v.health < max;
-        // Peaceful: healing and hunger restored.
-        if peaceful && regen {
-            let age = self.life.vit.age;
-            let v = &mut self.life.vit;
-            if age.is_multiple_of(20) {
-                if hurt(v) {
-                    v.health = (v.health + 1.0).min(max);
-                }
-                if v.saturation < 20.0 {
-                    v.saturation += 1.0;
-                }
-            }
-            if age.is_multiple_of(10) && v.food < 20 {
-                v.food += 1;
-            }
-        }
-        // Hunger.
-        {
-            let v = &mut self.life.vit;
-            if v.exhaustion > 4.0 {
-                v.exhaustion -= 4.0;
-                if v.saturation > 0.0 {
-                    v.saturation = (v.saturation - 1.0).max(0.0);
-                } else if !peaceful {
-                    v.food = (v.food - 1).max(0);
-                }
-            }
-        }
-        let invul = self.abilities().invulnerable;
-        let mut starve = false;
-        {
-            let v = &mut self.life.vit;
-            if regen && v.saturation > 0.0 && hurt(v) && v.food >= 20 {
-                v.food_timer += 1;
-                if v.food_timer >= 10 {
-                    let spent = v.saturation.min(6.0);
-                    v.health = (v.health + spent / 6.0).min(max);
-                    v.exhaust(spent, invul);
-                    v.food_timer = 0;
-                }
-            } else if regen && v.food >= 18 && hurt(v) {
-                v.food_timer += 1;
-                if v.food_timer >= 80 {
-                    v.health = (v.health + 1.0).min(max);
-                    v.exhaust(6.0, invul);
-                    v.food_timer = 0;
-                }
-            } else if v.food <= 0 {
-                v.food_timer += 1;
-                if v.food_timer >= 80 {
-                    starve = true;
-                    v.food_timer = 0;
-                }
-            } else {
-                v.food_timer = 0;
-            }
-        }
-        if starve {
-            let d = self.level.difficulty_id();
-            let h = self.life.vit.health;
-            if h > 10.0 || d == 3 || (h > 1.0 && d == 2) {
-                self.hurt("minecraft:starve", 1.0);
-            }
-        }
-        self.player_worn_tick(); // Frost Walker, Soul Speed
-        if self.game_mode != 3 {
-            self.environment_damage();
-        } else {
-            self.inside_forget_player(); // spectator: no crossed block
-            self.player_freezing(false); // it thaws all the same
-            // The fire counter runs down and the shared flags go out in the environment pass,
-            // skipped here: a spectator does both itself. Its flags are "invisible", plus "on
-            // fire" for the one tick its capped counter can still hold (never drawn: no flames on
-            // a spectator).
-            if self.life.vit.fire > 0 {
-                self.set_player_fire_ticks(self.life.vit.fire - 1);
-            }
-            self.send_shared_flags(self.life.vit.fire > 0);
         }
         self.effects_tick(); // S7
         self.use_item_tick();
-        self.turtle_helmet_tick(); // after the base tick, like the game
+        // W8a: equipment modifiers (changes spotted at every player tick): what hurts above
+        // still meets the armor of the tick before.
+        self.equipment_tick();
+        if self.life.vit.age.is_multiple_of(20) {
+            self.combat_recheck(); // W8a: end of combat after 5 s (15 s in combat) without a hit
+        }
+        self.lost_bed_tick();
+        if self.life.vit.removed_after_death() {
+            self.inside_forget_player();
+        } else {
+            self.peaceful_tick();
+            let told = self.pos;
+            let went = self.own_movement_tick();
+            if self.game_mode != 3 {
+                self.block_effects();
+            } else {
+                self.inside_forget_player(); // spectator: no crossed block
+                self.player_freezing(false); // it thaws all the same
+            }
+            // Back to where its client says it is, unless a block just took it elsewhere.
+            if self.pos == went {
+                self.pos = told;
+                self.life.inside_old = Some(told);
+            }
+            // S7: shared flags (fire, invisibility, glowing) sent if they change.
+            self.send_shared_flags(self.life.vit.on_fire_sent);
+            // Health brought under a maximum that dropped.
+            self.life.vit.health = self.life.vit.health.min(self.max_health());
+        }
+        self.turtle_helmet_tick();
         self.sync_living_flags();
-        self.sleep_tick();
+        self.food_tick();
         self.send_health();
         self.criteria_tick(); // health/food/air/armor/xp/level criteria
+    }
+
+    /// The movement the server gives the player's body on its own (gravity, currents, collisions):
+    /// the player stands there for the blocks it steps on and crosses. Returns that place.
+    fn own_movement_tick(&mut self) -> [f64; 3] {
+        let from = self.pos;
+        // The last climbing block, for the death messages, counts as soon as the player is in it.
+        if self.player_on_climbable() {
+            self.life.combat.climbable = Some(crate::mobs::mth::block_of(from));
+        }
+        self.life.inside_old = Some(from);
+        if let Some((to, wanted)) = self.player_velocity_tick() {
+            let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+            if self.life.vit.fall != 0.0 && self.player_move_resets_fall(from, d) {
+                self.life.vit.fall = 0.0;
+            }
+            self.life.inside.record(from, to, wanted);
+            self.pos = to;
+        }
+        self.pos
+    }
+
+    /// Peaceful: healing and hunger restored.
+    fn peaceful_tick(&mut self) {
+        if self.level.difficulty_id() != 0 || !self.rule("minecraft:natural_health_regeneration", true) {
+            return;
+        }
+        let max = self.max_health(); // S7: health boost
+        let v = &mut self.life.vit;
+        if v.age.is_multiple_of(20) {
+            if v.health > 0.0 && v.health < max {
+                v.health = (v.health + 1.0).min(max);
+            }
+            if v.saturation < 20.0 {
+                v.saturation += 1.0;
+            }
+        }
+        if v.age.is_multiple_of(10) && v.food < 20 {
+            v.food += 1;
+        }
+    }
+
+    /// Hunger: exhaustion paid, healing of the well fed, starvation. Last of the tick: it sees the
+    /// damage taken and the food eaten during this very tick.
+    fn food_tick(&mut self) {
+        let difficulty = self.level.difficulty_id();
+        let regen = self.rule("minecraft:natural_health_regeneration", true);
+        let max = self.max_health();
+        let invul = self.abilities().invulnerable;
+        let v = &mut self.life.vit;
+        if v.exhaustion > 4.0 {
+            v.exhaustion -= 4.0;
+            if v.saturation > 0.0 {
+                v.saturation = (v.saturation - 1.0).max(0.0);
+            } else if difficulty != 0 {
+                v.food = (v.food - 1).max(0);
+            }
+        }
+        let hurt = v.health > 0.0 && v.health < max;
+        if regen && v.saturation > 0.0 && hurt && v.food >= 20 {
+            v.food_timer += 1;
+            if v.food_timer >= 10 {
+                let spent = v.saturation.min(6.0);
+                v.health = (v.health + spent / 6.0).min(max);
+                v.exhaust(spent, invul);
+                v.food_timer = 0;
+            }
+        } else if regen && v.food >= 18 && hurt {
+            v.food_timer += 1;
+            if v.food_timer >= 80 {
+                v.health = (v.health + 1.0).min(max);
+                v.exhaust(6.0, invul);
+                v.food_timer = 0;
+            }
+        } else if v.food <= 0 {
+            v.food_timer += 1;
+            if v.food_timer >= 80 {
+                v.food_timer = 0;
+                let h = v.health;
+                if h > 10.0 || difficulty == 3 || (h > 1.0 && difficulty == 2) {
+                    self.hurt("minecraft:starve", 1.0);
+                }
+            }
+        } else {
+            v.food_timer = 0;
+        }
     }
 
     /// The player's own tick forgets its fall where it is: riding anything (whatever it fell from
@@ -1422,7 +1452,7 @@ impl Server {
         }
     }
 
-    /// Air, suffocation, fire, lava, void.
+    /// Fire, lava, void, suffocation, air.
     fn environment_damage(&mut self) {
         let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
         let eye_block = self.block_name_at(eye);
@@ -1437,8 +1467,7 @@ impl Server {
         let in_lava = lava > 0.0;
         self.life.vit.in_water = water > 0.0;
         // Game order: entity fire, lava that cushions the fall, void; then suffocation and
-        // drowning; finally the crossed-block pass (water puts out there, lava and fire ignite
-        // there) and freezing.
+        // drowning. The crossed blocks come later in the tick (`block_effects`).
         if self.life.vit.fire > 0 {
             if self.life.vit.fire % 20 == 0 && !in_lava {
                 self.hurt("minecraft:on_fire", 1.0);
@@ -1449,12 +1478,16 @@ impl Server {
         // like the game: a fire lit by a block shows from the next tick, a fire put out by water
         // or rain stays shown one more tick, and an invulnerable player's capped counter shows
         // its one tick.
-        let burning = self.life.vit.fire > 0;
+        self.life.vit.on_fire_sent = self.life.vit.fire > 0;
         if in_lava {
             self.life.vit.fall *= 0.5;
         }
         if self.pos[1] < f64::from(self.dim.height.min_y - 64) {
             self.hurt("minecraft:out_of_world", 4.0);
+        }
+        // The dead no longer suffocate nor breathe.
+        if self.life.vit.dead {
+            return;
         }
         if in_wall {
             self.hurt("minecraft:in_wall", 1.0);
@@ -1482,14 +1515,16 @@ impl Server {
             self.life.vit.air = (self.life.vit.air + 4).min(300);
         }
         self.send_air();
+    }
+
+    /// What the blocks it stands on and crosses do to the player, dead or alive (water puts out,
+    /// lava and fire ignite), then its freezing.
+    fn block_effects(&mut self) {
         // Block stepped on (magma, redstone ore), before the crossed blocks.
         self.player_step_on();
         // Crossed blocks (fire, cactus, campfire, powder snow, water, lava, rain).
         let inside = self.inside_blocks(&mut crate::inside_blocks::Who::Player);
         self.player_freezing(inside.in_powder_snow);
-        // S7: shared flags (fire, invisibility, glowing) sent if they change.
-        self.life.vit.on_fire_sent = burning;
-        self.send_shared_flags(burning);
     }
 
     /// Can freeze: neither a spectator nor wearing an armor piece in `#freeze_immune_wearables`.

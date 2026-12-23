@@ -1609,7 +1609,6 @@ impl Server {
         self.life.vit.warden_tracker.tick(); // F14
         self.player_world_rest();
         self.vitals_tick();
-        self.player_velocity_tick();
         self.mobs_player_tick(); // S4: hand, memory, parrots, swimming, darts
         if self.player_stands_here() {
             self.rec_world_tick(); // Sensors and shriekers stepped on
