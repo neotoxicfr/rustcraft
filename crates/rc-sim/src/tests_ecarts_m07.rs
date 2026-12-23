@@ -777,6 +777,162 @@ fn refused_or_absent_sign_faces_are_blank() {
     same(&p, "back_text", &blank, "one line");
 }
 
+/// Three lines written on the front of the sign at `at` by the player's editor.
+fn write_by_hand(p: &mut crate::blocks::probe::Probe, at: [i32; 3]) {
+    p.s.life.sign_editors.insert(at, p.s.uuid);
+    let lines = ["one".to_owned(), "two".to_owned(), String::new(), "four".to_owned()];
+    let mut sent = Vec::new();
+    let pos = rc_proto::BlockPos::new(at[0], at[1], at[2]);
+    rc_proto_v777::special::write_sign_update(&mut sent, pos, &lines, true);
+    let id = p.s.peer.ids().sign_update;
+    assert!(p.s.solo_packet(id, &mut rc_proto::Reader::new(&sent)));
+}
+
+/// A sign placed, written or waxed by hand holds fewer fields than one written by a command; the
+/// game saves the same for both, so the commands that compare signs see no difference.
+#[test]
+fn signs_written_by_hand_and_by_command_compare_equal() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-same-signs");
+    let sign = "minecraft:oak_sign";
+    let blocks = "execute if blocks 2 -60 2 2 -60 2 4 -60 2 all";
+    assert!(run(&mut p, &format!("setblock 2 -60 2 {sign}")));
+    assert!(!run(&mut p, &format!("setblock 2 -60 2 {sign}{{}}")), "a bare sign has nothing to change");
+    assert!(run(&mut p, "setblock 2 -60 2 minecraft:stone"));
+    for (step, waxed) in [("bare", false), ("written", false), ("waxed", true)] {
+        match step {
+            "bare" => assert!(run(&mut p, &format!("setblock 2 -60 2 {sign}"))),
+            "written" => write_by_hand(&mut p, [2, -60, 2]),
+            _ => {
+                p.s.slots[36] = Some(stack("honeycomb", vec![]));
+                assert!(p.s.sign_use_item([2, -60, 2], 36));
+            }
+        }
+        assert!(run(&mut p, "clone 2 -60 2 2 -60 2 4 -60 2"), "{step}");
+        assert!(run(&mut p, blocks), "{step}: the copy differs");
+        assert_eq!(run(&mut p, &format!("execute if block 2 -60 2 {sign}{{is_waxed:0b}}")), !waxed, "{step}");
+        assert_eq!(run(&mut p, &format!("execute if block 2 -60 2 {sign}{{is_waxed:1b}}")), waxed, "{step}");
+        let nbt = "back_text:{color:\"black\"}";
+        assert!(run(&mut p, &format!("execute if block 2 -60 2 {sign}{{{nbt}}}")), "{step}: no back");
+        let check = format!(
+            "execute positioned 2 -60 2 if predicate {{type:\"minecraft:location_check\",\
+             predicate:{{block:{{nbt:{{{nbt}}}}}}}}}"
+        );
+        assert!(run(&mut p, &check), "{step}: no back in a predicate");
+    }
+    // The written sign is emptied once, then nothing is left to change.
+    assert!(run(&mut p, &format!("setblock 2 -60 2 {sign}{{}}")));
+    assert!(!run(&mut p, &format!("setblock 2 -60 2 {sign}{{}}")));
+    assert!(!run(&mut p, blocks), "an empty sign is not the written one");
+}
+
+/// Waxed with a honeycomb or put down from a waxed item, a sign still shows its two faces.
+#[test]
+fn a_waxed_sign_shows_both_faces() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-waxed");
+    let blank = written("{messages:[\"\",\"\",\"\",\"\"],color:\"black\",has_glowing_text:0b}");
+    for (x, by_hand) in [(2, true), (3, false)] {
+        let at = [x, -60, 2];
+        assert!(run(&mut p, &format!("setblock {x} -60 2 minecraft:oak_sign")));
+        if by_hand {
+            write_by_hand(&mut p, at);
+            p.s.slots[36] = Some(stack("honeycomb", vec![]));
+            assert!(p.s.sign_use_item(at, 36));
+        } else {
+            p.s.placed_components(at, &stack("oak_sign", vec![("waxed", written("{}"))]));
+        }
+        assert!(run(&mut p, &format!("data get block {x} -60 2 back_text")), "no back, by hand: {by_hand}");
+        for data in [p.s.data_of_block(at).unwrap(), p.s.block_data_view(at).unwrap().into_owned()] {
+            assert!(crate::items::nbt_eq(data.get("back_text").expect("back"), &blank), "{data:?}");
+            assert!(data.get("front_text").is_some(), "{data:?}");
+            assert_eq!(data.get("is_waxed"), Some(&Nbt::Byte(1)));
+        }
+    }
+    // Only the low byte of the wax counts; the glow of a face is any number but zero.
+    let face = "{messages:[\"\",\"\",\"\",\"\"],has_glowing_text:256}";
+    assert!(run(&mut p, &format!("setblock 4 -60 2 minecraft:oak_sign{{is_waxed:256,front_text:{face}}}")));
+    assert_eq!(contents(&p, [4, -60, 2], "is_waxed"), Nbt::Byte(0));
+    assert_eq!(contents(&p, [4, -60, 2], "front_text").get("has_glowing_text"), Some(&Nbt::Byte(1)));
+}
+
+/// The item filter of a function written in a command: its bounds are numbers of any type, and all
+/// of its predicate counts (its components and partial predicates used to be let through).
+#[test]
+fn item_filters_test_the_whole_predicate() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-filter");
+    let held = 36 + p.s.held as usize;
+    let of = |id: &str, component: &str, value: &str| stack(id, vec![(component, written(value))]);
+    let sharp = |level: i32| of("iron_sword", "enchantments", &format!("{{\"minecraft:sharpness\":{level}}}"));
+    let sticks = |count: i32| Stack { count, ..stack("stick", vec![]) };
+    let two = of("iron_sword", "enchantments", "{\"minecraft:sharpness\":5,\"minecraft:unbreaking\":1}");
+    let level = |bounds: &str| {
+        let asked = format!("{{enchantments:\"minecraft:sharpness\",levels:{bounds}}}");
+        format!("{{predicates:{{\"minecraft:enchantments\":[{asked}]}}}}")
+    };
+    let either = "{predicates:{\"minecraft:enchantments\":[{enchantments:[\"minecraft:sharpness\",\
+                  \"minecraft:unbreaking\"],levels:1b}]}}";
+    let (new, worn) = (stack("iron_sword", vec![]), of("iron_sword", "damage", "5"));
+    let undamaged = "{predicates:{\"minecraft:damage\":{damage:0b}}}".to_owned();
+    for (filter, yes, no) in [
+        ("{count:1b}".to_owned(), sticks(1), sticks(64)),
+        ("{count:{max:1b}}".to_owned(), sticks(1), sticks(64)),
+        ("{count:{min:2.5}}".to_owned(), sticks(2), sticks(1)),
+        (level("1b"), sharp(1), sharp(3)),
+        (level("{max:1b}"), sharp(1), sharp(3)),
+        (level("{min:2.5}"), sharp(2), sharp(1)),
+        (either.to_owned(), two, sharp(3)),
+        (undamaged, new.clone(), worn.clone()),
+        ("{components:{\"minecraft:damage\":5}}".to_owned(), worn, new.clone()),
+        ("{predicates:{\"minecraft:enchantments\":[{}]}}".to_owned(), sharp(1), new.clone()),
+        ("{items:\"stick\"}".to_owned(), sticks(1), new),
+    ] {
+        for (s, pass) in [(yes, true), (no, false)] {
+            p.s.slots[held] = Some(s.clone());
+            let c = format!(
+                "item modify entity @a weapon.mainhand {{type:\"minecraft:filtered\",item_filter:{filter},\
+                 on_pass:{{type:\"minecraft:set_custom_data\",tag:{{pass:1b}}}},\
+                 on_fail:{{type:\"minecraft:set_custom_data\",tag:{{pass:0b}}}}}}"
+            );
+            assert!(run(&mut p, &c), "{c}");
+            let components = p.s.slots[held].as_ref().and_then(|s| s.components.as_ref());
+            let marked = components.and_then(|c| c.get("minecraft:custom_data")?.get("pass"));
+            assert_eq!(marked, Some(&Nbt::Byte(i8::from(pass))), "{filter} on {s:?}");
+        }
+    }
+}
+
+/// Flags and whole numbers of a function or a condition written in a command, of any number type.
+#[test]
+fn inline_functions_read_every_number_type() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-inline");
+    let held = 36 + p.s.held as usize;
+    let modify = "item modify entity @a weapon.mainhand";
+    for (add, count) in [("1", 7), ("0", 5), ("256", 7), ("0.5", 7), ("1b", 7), ("0b", 5)] {
+        p.s.slots[held] = Some(Stack { count: 2, ..stack("stick", vec![]) });
+        assert!(run(&mut p, &format!("{modify} {{type:\"minecraft:set_count\",count:5,add:{add}}}")));
+        assert_eq!(p.s.slots[held].as_ref().map(|s| s.count), Some(count), "add:{add}");
+    }
+    p.s.slots[held] = Some(stack("firework_rocket", vec![]));
+    assert!(run(&mut p, &format!("{modify} {{type:\"minecraft:set_fireworks\",flight_duration:1b}}")));
+    let flight = crate::items::effective_component(p.s.slots[held].as_ref().unwrap(), "minecraft:fireworks");
+    assert_eq!(flight.as_ref().map(crate::items::flight_duration), Some(1));
+
+    // One block up from the stone, and a time taken by its period.
+    assert!(run(&mut p, "setblock 2 -58 2 minecraft:stone"));
+    let up = |offset: &str| {
+        format!(
+            "execute positioned 2 -59 2 if predicate {{type:\"minecraft:location_check\",{offset}\
+             predicate:{{block:{{blocks:\"minecraft:stone\"}}}}}}"
+        )
+    };
+    assert!(!run(&mut p, &up("")));
+    for one in ["1", "1b", "1.9"] {
+        assert!(run(&mut p, &up(&format!("offsetY:{one},"))), "offsetY:{one}");
+    }
+    let time = "execute if predicate {type:\"minecraft:time_check\",clock:\"minecraft:overworld\",period:1b,value:0}";
+    assert!(run(&mut p, "time set 1001"));
+    assert!(run(&mut p, time), "period:1b");
+}
+
 /// Bounds and flags of a partial predicate read as the game reads them, whatever the number type:
 /// `{damage:0b}` asks for 0 (it was a boolean, so no bound: `clear` took every tool), an int is a
 /// flag, a real bound is cut to an int.
@@ -845,6 +1001,19 @@ fn a_map_of_very_many_keys_keeps_the_first_of_two() {
     assert_eq!(kept.len(), 100_000);
     assert_eq!(kept[5], ("k5".to_owned(), Nbt::String("5".into())));
     assert!(read.error.is_some_and(|e| e.contains("Duplicate entry for key")));
+}
+
+/// Two maps of very many keys are compared by key, in any order (each key used to be looked for
+/// among all the others).
+#[test]
+fn maps_of_very_many_keys_are_compared_by_key() {
+    let map = |keys: &mut dyn Iterator<Item = i32>| {
+        Nbt::Compound(keys.map(|i| (format!("k{i}"), Nbt::Int(i))).collect())
+    };
+    let all = map(&mut (0..100_000));
+    assert!(crate::items::nbt_eq(&all, &map(&mut (0..100_000).rev())));
+    assert!(!crate::items::nbt_eq(&all, &map(&mut (1..100_001).rev())), "one key differs");
+    assert!(!crate::items::nbt_eq(&all, &map(&mut (0..99_999))), "one key less");
 }
 
 /// Children and arguments of a text: one level each, up to the hundredth (a list used to count

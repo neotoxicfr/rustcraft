@@ -844,9 +844,6 @@ impl Server {
     pub fn data_of_block(&self, p: [i32; 3]) -> Option<Nbt> {
         let mut n = self.live_block_data(p)?;
         crate::nbtio::remove(&mut n, "keepPacked");
-        if crate::solo_packets::sign_lacks_fields(&n) {
-            crate::solo_packets::settle_sign(&mut n);
-        }
         Some(n)
     }
 
@@ -940,7 +937,7 @@ impl Server {
     }
 
     /// `data_of_block` read in place when it is the stored block entity itself: no live furnace
-    /// or brewing stand to write in, no `keepPacked` to drop.
+    /// or brewing stand to write in, no field of a sign to add, no `keepPacked` to drop.
     pub(crate) fn block_data_view(&self, p: [i32; 3]) -> Option<Cow<'_, Nbt>> {
         let be = self.be_get(p)?;
         let rewritten = be.get("keepPacked").is_some()

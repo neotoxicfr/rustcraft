@@ -2374,7 +2374,7 @@ impl Server {
 
     /// Block entity data as the game saves it now: the stored NBT with the live state of a
     /// simulated furnace or brewing stand written over it (their NBT is only rewritten before
-    /// a save, so it is stale in between).
+    /// a save, so it is stale in between), and the fields a sign does not hold yet.
     pub(crate) fn live_block_data(&self, p: P) -> Option<Nbt> {
         let mut n = self.be_get(p)?.clone();
         match self.cont_kind(self.get(p)) {
@@ -2389,6 +2389,9 @@ impl Server {
                 }
             }
             _ => {}
+        }
+        if crate::solo_packets::sign_lacks_fields(&n) {
+            crate::solo_packets::settle_sign(&mut n);
         }
         Some(n)
     }

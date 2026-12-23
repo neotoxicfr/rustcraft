@@ -247,13 +247,15 @@ pub(crate) fn settle_sign(n: &mut Nbt) {
         let face = n.get(face_key(front)).and_then(|f| crate::items::canonical("minecraft:sign_text_front", f));
         crate::nbtio::set(n, face_key(front), face.unwrap_or_else(|| full_text(None, messages(None))));
     }
-    let waxed = n.get("is_waxed").and_then(Nbt::as_i64).is_some_and(|v| v != 0);
+    // The low byte tells, like the game reads this field (256 is not waxed).
+    let waxed = n.get("is_waxed").and_then(Nbt::as_i64).is_some_and(|v| v as i8 != 0);
     crate::nbtio::set(n, "is_waxed", Nbt::Byte(i8::from(waxed)));
 }
 
-/// Sign of which only some fields are held (placed, written by hand): the game always saves them.
+/// Sign of which only some fields are held (placed, written or waxed by hand, put down from an
+/// item): the game always saves the three of them.
 pub(crate) fn sign_lacks_fields(be: &Nbt) -> bool {
-    be.get("is_waxed").is_none()
+    ["front_text", "back_text", "is_waxed"].iter().any(|k| be.get(k).is_none())
         && matches!(be.get("id").and_then(Nbt::as_str), Some("minecraft:sign" | "minecraft:hanging_sign"))
 }
 
