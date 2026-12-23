@@ -455,3 +455,24 @@ fn world_name_is_cut_like_the_game() {
     assert_eq!(name("\u{a0}A\u{3000}"), "\u{a0}A\u{3000}");
     assert_eq!(name("   "), "");
 }
+
+/// The default name fills the field of a new world only: a world saved without a name is re-created
+/// without one, its folder alone takes the default name.
+#[test]
+fn a_world_without_a_name_is_recreated_without_one() {
+    let dir = root("test-m31-no-name").join("world");
+    world(&dir, &[], &["vanilla"]);
+    let file = dir.join("level.dat");
+    let mut level = rc_sim::nbtio::read_dat(&file).unwrap();
+    let Nbt::Compound(m) = &mut level else { panic!("level.dat") };
+    let Some((_, Nbt::Compound(data))) = m.iter_mut().find(|(k, _)| *k == "Data") else { panic!("Data") };
+    data.iter_mut().find(|(k, _)| *k == "LevelName").unwrap().1 = Nbt::String("".into());
+    std::fs::write(&file, rc_sim::nbtio::gzip(&rc_sim::nbtio::encode_root(&level))).unwrap();
+    let mut c = CreateWorld::recreate(&rc_text::Lang::default(), Arc::new(VersionData::default()), &dir).unwrap();
+    c.name_new_world("New World");
+    assert_eq!((c.name.as_str(), c.new_world().name.as_str()), ("", ""));
+    assert_eq!(c.folder_base("New World"), "New World");
+    let mut c = CreateWorld::fresh(Arc::new(VersionData::default()));
+    c.name_new_world("New World");
+    assert_eq!((c.name.as_str(), c.new_world().name.as_str()), ("New World", "New World"));
+}

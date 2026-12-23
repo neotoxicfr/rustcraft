@@ -838,9 +838,22 @@ impl CreateWorld {
         if self.hardcore() { 3 } else { self.difficulty }
     }
 
-    fn update_target(&mut self, gui: &Gui) {
+    /// Name of the world at the first layout: a new world takes the `default` one, a re-created world
+    /// keeps its own, even empty.
+    fn name_new_world(&mut self, default: &str) {
+        if !self.recreated && self.name.is_empty() {
+            self.name = default.to_owned();
+        }
+    }
+
+    /// Name the folder is made from: a blank name gives the `default` one.
+    fn folder_base(&self, default: &str) -> String {
         let trimmed = rc_text::java_trim(&self.name);
-        let base = if trimmed.is_empty() { t(gui, "selectWorld.newWorld") } else { trimmed.to_owned() };
+        if trimmed.is_empty() { default } else { trimmed }.to_owned()
+    }
+
+    fn update_target(&mut self, gui: &Gui) {
+        let base = self.folder_base(&t(gui, "selectWorld.newWorld"));
         let saves = saves_dir();
         let _ = std::fs::create_dir_all(&saves);
         self.target = rc_sim::storage::find_available_name(&saves, &base, "");
@@ -862,9 +875,7 @@ impl CreateWorld {
         }
         let first = self.size.0 == -1;
         if first {
-            if self.name.is_empty() {
-                self.name = t(gui, "selectWorld.newWorld");
-            }
+            self.name_new_world(&t(gui, "selectWorld.newWorld"));
             self.update_target(gui);
         }
         self.size = size;

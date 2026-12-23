@@ -95,7 +95,8 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
   that cannot be made, or packs that cannot be copied → notification `pack.copyFailure` with the
   folder name, creation left.
 - Copy of the packs: a linked folder arrives empty, a linked file as its content.
-- Re-create: name, mode, difficulty, cheats, seed, structures, chest, rules and packs carried over;
+- Re-create: name (even empty: only a new world starts with the default one), mode, difficulty,
+  cheats, seed, structures, chest, rules and packs carried over;
   type deduced from the generator like the game: flat → "Superflat" (layers kept), debug → debug,
   any noise generator → "Default" reset (quirk: an amplified, large biomes or single biome world
   is re-created as a normal world). Generation settings that cannot be read refuse the re-creation
@@ -141,6 +142,9 @@ cannot yet open itself to the network (reason in the tooltip).
 - Conversion of worlds from old versions not done: "Upgrade & Play" inactive.
 - Flat world lists: a layer block whose item has another name than the block shows no icon (no
   block-to-item table in our data; the layers of the game's presets all have one).
+- Lists of worlds, servers, layers, presets and biomes: neither Tab nor the arrows of the other
+  components enter them, and the arrows stop at the first and last rows (the game drops the outline
+  there, which greys out the buttons that need a row, and moves on to the next component).
 - Data packs at creation: the world types and biomes are not read again from the chosen packs.
 - Loading of the data packs before they are kept or a world opened: unreadable files and emptied
   registries are refused like in the game, wrong values inside a readable file and references to
