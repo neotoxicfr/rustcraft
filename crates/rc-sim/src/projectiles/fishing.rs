@@ -266,7 +266,10 @@ impl Server {
                 } else {
                     let hit = self.hit_on_move(&h.p, true);
                     match hit {
+                        // The breeze sends it back instead of being hooked.
+                        Hit::Entity(e) if self.proj_deflected_by_entity(&mut h.p, e) => {}
                         Hit::Entity(e) => {
+                            self.proj_redirect(&h.p, e.ent);
                             h.hooked = Some(e.ent);
                             self.proj_land(&h.p, hit);
                         }

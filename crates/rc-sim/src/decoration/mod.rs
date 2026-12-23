@@ -1358,15 +1358,16 @@ impl Server {
         self.deco_alive_at(i).then(|| (nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(), height))
     }
 
-    /// Damage of a projectile standing at `src` on decoration `id`; `burning`: it lights a living
-    /// one for 5 s, taken back when the hit is refused. True if the hit landed.
+    /// Damage of a projectile on decoration `id`; `kb`: knockback direction, against its flight;
+    /// `burning`: it lights a living one for 5 s, taken back when the hit is refused. True if the
+    /// hit landed.
     pub(crate) fn deco_hit_by_projectile(
         &mut self,
         id: i32,
         ty: &str,
         amount: f32,
         by: Option<crate::mobs::mob::Ent>,
-        src: [f64; 3],
+        kb: (f64, f64),
         burning: bool,
     ) -> bool {
         let living = |l: &Live| l.id == id && !l.removed && matches!(l.kind, DKind::Stand | DKind::Mannequin);
@@ -1375,7 +1376,8 @@ impl Server {
         if lit.is_some() {
             self.deco_ignite(id, 100);
         }
-        let hurt = self.deco_hurt(id, ty, amount, by, Some(src)).unwrap_or(false);
+        let src = self.deco_place(id).map(|(at, _)| [at[0] + kb.0, at[1], at[2] + kb.1]);
+        let hurt = self.deco_hurt(id, ty, amount, by, src).unwrap_or(false);
         if !hurt && let Some(i) = lit.and_then(|_| self.deco.live.iter().position(living)) {
             self.deco_set_fire_at(i, before);
         }

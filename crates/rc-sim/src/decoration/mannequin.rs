@@ -82,8 +82,8 @@ impl Server {
         self.deco_nbt(id).is_some_and(|e| float(e, "Health", 20.0) > 0.0)
     }
 
-    /// Damage `amount` of type `ty` dealt to mannequin `id` (author `by`, source position `src`,
-    /// knockback direction `dir` if given as is); true if the hit landed.
+    /// Damage `amount` of type `ty` dealt to mannequin `id` (author `by`, source position `src`:
+    /// it is pushed away from there); true if the hit landed.
     pub(crate) fn mannequin_hurt(&mut self, id: i32, ty: &str, amount: f32, by: Option<Ent>, src: Option<[f64; 3]>) -> bool {
         let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed && l.kind == DKind::Mannequin) else {
             return false;

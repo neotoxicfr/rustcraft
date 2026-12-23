@@ -292,6 +292,12 @@ fn a_snowball_takes_down_what_hangs() {
     assert_eq!(has(&p), Some(false), "item popped, frame kept");
     throw(&mut p, 0.5, Some(thrower));
     assert_eq!(has(&p), Some(false), "a mob's snowball without the rule");
+    // The rule guards the frame, not what it holds.
+    let apple = stack("minecraft:apple").to_nbt(None);
+    p.s.deco_edit(frame, |n| crate::nbtio::set(n, "Item", apple));
+    assert_eq!(has(&p), Some(true));
+    throw(&mut p, 0.5, Some(thrower));
+    assert_eq!(has(&p), Some(false), "a mob's snowball on the item");
     throw(&mut p, 0.5, None);
     assert_eq!(has(&p), None, "frame broken");
 
@@ -332,6 +338,60 @@ fn an_arrow_hurts_a_mannequin() {
     let e = p.s.deco_nbt(id).expect("mannequin");
     assert!(matches!(e.get("Health"), Some(Nbt::Float(h)) if *h < 20.0), "unhurt: {:?}", e.get("Health"));
     assert!(p.s.living_deco_burns(id), "not lit");
+}
+
+fn motion(p: &Probe, id: i32) -> [f64; 3] {
+    p.s.deco_nbt(id).and_then(|e| crate::nbtio::motion(e.get("Motion"))).unwrap_or_default()
+}
+
+/// A mannequin hit off its centre goes back along the flight, never sideways, and farther with
+/// Punch. Before: away from the point hit, some 40 degrees off.
+#[test]
+fn an_arrow_pushes_a_mannequin_along_its_flight() {
+    let (mut p, _dir) = new_world("m17-mannequin-push");
+    let mut pushed = |z: f64, bow: Option<Stack>| {
+        let id = summon(&mut p, &format!("mannequin 5.5 -60 {z}"));
+        let set = |q: &mut Proj| q.weapon = bow;
+        shot_with(&mut p, PKind::Arrow, [3.5, -59.0, z + 0.25], [1.5, 0.0, 0.0], set);
+        p.s.projectiles_tick();
+        p.s.projectiles_tick();
+        motion(&p, id)
+    };
+    let plain = pushed(0.5, None);
+    assert!((plain[0] - 0.4).abs() < 1.0e-6 && plain[2].abs() < 1.0e-9, "pushed to {plain:?}");
+    let mut bow = stack("minecraft:bow");
+    let level = Nbt::Compound(vec![("minecraft:punch".into(), Nbt::Int(1))]);
+    crate::items::set_component(&mut bow, "minecraft:enchantments", level);
+    let punch = pushed(8.5, Some(bow));
+    assert!((punch[0] - plain[0] - 0.6).abs() < 1.0e-6 && punch[2].abs() < 1.0e-9, "punched to {punch:?}");
+}
+
+/// A rocket with a star hurts the armor stands and the mannequins around it like any living being:
+/// it breaks the first, wounds the second, and spares what a wall hides. Before: neither felt it.
+#[test]
+fn a_rocket_blast_reaches_stands_and_mannequins() {
+    let (mut p, _dir) = new_world("m17-rocket");
+    run(&mut p, "fill 7 -60 -4 7 -55 4 minecraft:stone");
+    let hit = summon(&mut p, "armor_stand 5.5 -60 0.5");
+    let near = summon(&mut p, "mannequin 5.5 -60 3.5");
+    let hidden = summon(&mut p, "armor_stand 8.5 -60 0.5");
+    let far = summon(&mut p, "armor_stand 5.5 -60 7.5");
+    let star = |q: &mut Proj| {
+        q.fw_lifetime = 60;
+        let ball = Nbt::Compound(vec![("shape".into(), Nbt::String("small_ball".into()))]);
+        let stars = Nbt::Compound(vec![("explosions".into(), Nbt::List(vec![ball]))]);
+        crate::items::set_component(&mut q.item, "minecraft:fireworks", stars);
+    };
+    let rocket = shot_with(&mut p, PKind::Firework, [3.5, -59.0, 0.5], [1.5, 0.0, 0.0], star);
+    p.s.projectiles_tick();
+    p.s.projectiles_tick();
+    assert!(proj(&p, rocket).is_none(), "rocket still flying");
+    assert!(p.s.deco_place(hit).is_none(), "stand unharmed");
+    let e = p.s.deco_nbt(near).expect("mannequin");
+    assert!(matches!(e.get("Health"), Some(Nbt::Float(h)) if *h < 20.0), "unhurt: {:?}", e.get("Health"));
+    assert!(motion(&p, near)[2] > 0.3, "not pushed away: {:?}", motion(&p, near));
+    assert!(p.s.deco_place(hidden).is_some(), "hidden stand broken");
+    assert!(p.s.deco_place(far).is_some(), "far stand broken");
 }
 
 /// Sitting on a cushion, the player shoots without hitting it; from elsewhere it breaks.
@@ -386,10 +446,62 @@ fn a_hook_takes_every_entity() {
         assert_eq!(p.s.hook_retrieve(&rod), 5, "{target:?}: wear");
     }
     assert!(p.s.deco_place(painting).is_some(), "painting pulled down");
-    let pulled = p.s.deco_nbt(stand).and_then(|e| crate::nbtio::motion(e.get("Motion"))).unwrap_or_default();
+    let pulled = motion(&p, stand);
     assert!(pulled[0] < -0.3, "stand not pulled: {pulled:?}");
     let tnt = p.s.bs.entities.list.iter().find(|e| e.id == tnt).expect("tnt");
     assert!(tnt.vel[0] < -0.3, "tnt not pulled: {:?}", tnt.vel);
+}
+
+/// A bobber sends a fireball or a wind charge back along the gaze of its player, its new author,
+/// then hooks it; a player's wind charge refuses it for 5 ticks. Before: hooked, it flew on.
+#[test]
+fn a_hook_sends_a_fireball_back() {
+    let (mut p, _dir) = new_world("m17-hook-redirect");
+    (p.s.yaw, p.s.pitch) = (30.0, -20.0);
+    let me = p.s.uuid;
+    let gaze = crate::mobs::nether::ghast::view_vector(p.s.pitch, p.s.yaw);
+    let cases = [
+        (PKind::LargeFireball, 0, true),
+        (PKind::BreezeWindCharge, 0, true),
+        (PKind::WindCharge, 4, false),
+        (PKind::WindCharge, 5, true),
+    ];
+    for (k, (kind, age, sent_back)) in cases.into_iter().enumerate() {
+        let z = 0.5 + 4.0 * k as f64;
+        let flight = [-0.2, 0.0, 0.0];
+        let id = shot_with(&mut p, kind, [5.5, -59.5, z], flight, |q| q.tick_count = age);
+        p.s.pos = [0.5, G, z];
+        bobber(&mut p, [3.5, -59.45, z], [3.0, 0.0, 0.0]);
+        p.s.own_hook_tick();
+        assert_eq!(p.s.own_hook().expect("bobber").hooked, Some(Target::Proj(id)), "{kind:?}");
+        let expected = if sent_back { (gaze, Some(me)) } else { (flight, None) };
+        assert_eq!((there(&p, id).vel, there(&p, id).owner), expected, "{kind:?} aged {age}");
+        assert_eq!(p.s.hook_retrieve(&stack("minecraft:fishing_rod")), 5);
+    }
+}
+
+/// A breeze sends the bobber back with its sound instead of being hooked; a fireball it sends back
+/// loses half its thrust. Before: the bobber stayed in it.
+#[test]
+fn a_breeze_sends_the_hook_back() {
+    let (mut p, _dir) = new_world("m17-hook-breeze");
+    summon(&mut p, "breeze 5.5 -60 0.5 {NoAI:1b}");
+    p.s.pos = [0.5, G, 0.5];
+    bobber(&mut p, [3.5, -59.0, 0.5], [3.0, 0.0, 0.0]);
+    let _ = p.take_events();
+    p.s.own_hook_tick();
+    let events = p.take_events();
+    let h = p.s.own_hook().expect("bobber");
+    assert_eq!(h.hooked, None, "breeze hooked");
+    assert!((h.p.vel[0] + 1.5 * 0.92).abs() < 1.0e-6, "flight {:?}", h.p.vel);
+    assert_eq!(sounds(&p, &events, "minecraft:entity.breeze.deflect"), 1);
+
+    let ball = shot(&mut p, PKind::SmallFireball, [3.5, -59.0, 0.5], [1.5, 0.0, 0.0]);
+    let thrust = there(&p, ball).accel;
+    p.s.projectiles_tick();
+    p.s.projectiles_tick();
+    assert!(there(&p, ball).vel[0] < 0.0, "fireball not sent back");
+    assert_eq!(there(&p, ball).accel, thrust * 0.5, "thrust");
 }
 
 // ---------- Blocks reacting to an impact ----------
