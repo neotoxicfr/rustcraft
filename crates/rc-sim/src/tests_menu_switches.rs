@@ -24,10 +24,13 @@ use crate::tests_g3f13::{finish, open};
 /// trace lost exactly those five block entity data lines. Changed again by L18-P2-28: a chest,
 /// barrel or Ender chest recounts its openers every 5 ticks while open and signals the count
 /// again, like the game (0x7933_2e28_7c0e_8e35 before; with the recount taken out it comes back,
-/// checked). Changed again by the eyes of a standing player in single precision, like the game: the
-/// thrown items leave 5e-9 higher (0x5707_c6d2_da02_f2bf before; with the former sizes put back it
-/// comes back, checked).
-const SERVER_TRACE_FINGERPRINT: u64 = 0x17c7_a918_831c_78fb;
+/// checked). Then ECART-M11: the player's eyes in single precision move the start of the seven
+/// items thrown by 5e-9 of a block, nothing else (0x5707_c6d2_da02_f2bf before,
+/// 0x17c7_a918_831c_78fb after; both traces compared). Then ECART-M04: hoppers fill a double chest
+/// from its right half, the upper rows of its screen (0x950d_15c3_fd21_5f4a; the traces differ by
+/// those slots alone, 0 and 1 for 27 and 28), so the scenario moves the stack from there and
+/// records both halves.
+const SERVER_TRACE_FINGERPRINT: u64 = 0x0e96_0298_4a1b_982f;
 
 const CHEST: [i32; 3] = [2, -60, 0];
 const FEEDER: [i32; 3] = [2, -59, 0];
@@ -283,9 +286,10 @@ fn double_chest_and_crafter_phase(p: &mut Probe, trace: &mut Vec<String>) {
     cmd(p, "item replace block 5 -59 0 container.0 with minecraft:glowstone_dust 20");
     open_menu(p, trace, DOUBLE_RIGHT);
     ticks(p, trace, 60);
-    click(p, trace, 27, 0, mode::QUICK_MOVE, Announce::Nothing);
+    click(p, trace, 0, 0, mode::QUICK_MOVE, Announce::Nothing);
     ticks(p, trace, 3);
     close_menu(p, trace);
+    record_container(p, DOUBLE_RIGHT, trace);
     record_container(p, DOUBLE_LEFT, trace);
     cmd(p, "setblock 0 -60 -3 minecraft:crafter");
     open_menu(p, trace, CRAFTER);

@@ -5,6 +5,7 @@
 use super::super::jrand::JRand;
 use super::super::mob::{Ent, Mob};
 use super::brain::*;
+use crate::player::Stack;
 use crate::server::Server;
 
 /// Armadillo states: name, threatened, animation duration.
@@ -260,7 +261,7 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob) {
 }
 
 /// Item at the position, random velocity (world random), delay 10.
-pub fn spawn_at_location(s: &mut Server, m: &Mob, st: crate::player::Stack) {
+pub fn spawn_at_location(s: &mut Server, m: &Mob, st: Stack) {
     let r = &mut s.mobs.rng;
     let v = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
     s.spawn_item(m.pos(), v, st, 10);
@@ -296,18 +297,30 @@ pub fn after_hurt(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) {
 /// Loot table drawn when an adult armadillo is brushed (one scute, its own random sequence).
 pub(crate) const ARMADILLO_BRUSH_LOOT: &str = "minecraft:brush/armadillo";
 
+/// An adult brushed with `brush` (as it is before its wear), by hand or by a dispenser: its scute
+/// falls. False for a baby.
+pub(crate) fn brush_off(s: &mut Server, m: &mut Mob, brush: Option<&Stack>) -> bool {
+    if m.is_baby() {
+        return false;
+    }
+    let ctx = crate::loot::Ctx { tool: Some(brush), ..Default::default() };
+    for d in super::super::surface::loot(s, ARMADILLO_BRUSH_LOOT, &ctx) {
+        spawn_at_location(s, m, d);
+    }
+    s.mob_sound(m, "minecraft:entity.armadillo.brush", 1.0, 1.0);
+    // The brushed armadillo vibrates like any interaction (a sculk sensor hears it).
+    s.mob_game_event(m, "minecraft:entity_interact");
+    true
+}
+
 /// Brush (adult: scute, brush −16), refusal when rolled up, otherwise animal.
 pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
-    if item == "minecraft:brush" && !m.is_baby() {
-        let drops = s.simple_loot(ARMADILLO_BRUSH_LOOT, None);
-        for d in drops {
-            spawn_at_location(s, m, d);
+    if item == "minecraft:brush" {
+        let brush = s.slots[slot].clone();
+        if brush_off(s, m, brush.as_ref()) {
+            s.hurt_item(slot, 16);
+            return Some(true);
         }
-        s.mob_sound(m, "minecraft:entity.armadillo.brush", 1.0, 1.0);
-        // The brushed armadillo vibrates like any interaction (a sculk sensor hears it).
-        s.mob_game_event(m, "minecraft:entity_interact");
-        s.hurt_item(slot, 16);
-        return Some(true);
     }
     if is_scared(m) {
         return Some(false);

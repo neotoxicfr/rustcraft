@@ -133,8 +133,6 @@ pub struct Wild {
     /// pending, player found or not.
     pub look_set: bool,
     pub look_at_player: bool,
-    /// Item in hand already announced to the client (boxed: few mobs hold one).
-    pub sent_main: Option<Box<crate::player::Stack>>,
 }
 
 impl Wild {
@@ -581,13 +579,6 @@ impl Server {
             Kind::Fox => fox::post_tick(self, m),
             Kind::Panda => panda::post_tick(self, m),
             _ => {}
-        }
-        // Item in mouth (fox) or paw (panda) sent back when it changes.
-        if m.equipment[0].as_ref() != m.wild.sent_main.as_deref() {
-            if m.track.paired() {
-                self.send_mob_equipment(m, &[0]);
-            }
-            m.wild.sent_main = m.equipment[0].clone().map(Box::new);
         }
     }
 

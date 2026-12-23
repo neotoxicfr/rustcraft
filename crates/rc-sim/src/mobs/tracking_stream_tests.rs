@@ -294,10 +294,14 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// alone c04463ec…0aee, 335,290 comes back, the value of the code before (measured).
 /// Then ECART-M17: a llama's spit is a projectile like the others, its aim drawn from their random
 /// source and its packets sent by their tracking. With the spit's former seed alone put back every
-/// packet but those of the spits is the one of 25b2b3c1…5dac, 335,290 (compared one by one).
+/// packet but those of the spits is the one of 25b2b3c1…5dac, 335,290 (compared one by one):
+/// a8af2fac…a50f, 337,238.
+/// Then ECART-M04: a mob shows the change of any slot at its next tick, not of its main hand alone
+/// at the end of the same one; with the former comparison put back a8af2fac…a50f, 337,238 comes
+/// back (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("a8af2fac4e011a81ac3ed1bcc40d14f01eca4e604fce90d6aa011e2869c6a50f", 337_238);
+    ("28d57d48c800134be86200ef6e00b34f6fdf0229a7e0ce6ddba63fee9aa2eb81", 337_239);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
@@ -486,8 +490,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // of its own. AUDIT-107: -48, the announced item of the wild family boxed (`wild::Wild`),
         // which leaves room for the boxed profile of a fox's feeder. ECART-M13 and ECART-M14: +16,
         // the item in use (number, hand, vibrations) beside the boxed swing of the arm and the boxed
-        // profile of the feeder; each set alone fitted in the padding.
-        ("Mob", size_of::<Mob>(), 6928),
+        // profile of the feeder; each set alone fitted in the padding. ECART-M04: -16, the
+        // announced item of the wild family gone.
+        ("Mob", size_of::<Mob>(), 6912),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1640),
@@ -505,7 +510,7 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("aquatic::Aqua", size_of::<super::aquatic::Aqua>(), 36),
         ("sealife::Aqua", size_of::<super::sealife::Aqua>(), 176),
         ("brainy::Bm", size_of::<super::brainy::Bm>(), 168),
-        ("wild::Wild", size_of::<super::wild::Wild>(), 256),
+        ("wild::Wild", size_of::<super::wild::Wild>(), 240),
         ("nether::Neth", size_of::<super::nether::Neth>(), 32),
         ("piglins::Pig", size_of::<super::piglins::Pig>(), 192),
         ("recent::Rec", size_of::<super::recent::Rec>(), 432),

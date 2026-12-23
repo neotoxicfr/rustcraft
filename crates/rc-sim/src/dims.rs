@@ -547,6 +547,8 @@ pub(crate) struct Dims {
     pub seen_credits: bool,
     pub won_game: bool,
     pub entered_nether: Option<[f64; 3]>,
+    /// Click the dispensers of every dimension keep from one shot to the next.
+    pub dispenser_clicks: crate::blocks::dispense_behaviors::KeptClicks,
     /// Other entities (items, falling blocks, mobs) by identifier.
     pub ents: HashMap<i32, EntPortal>,
     /// End gateway delays: (dimension, position) → remaining ticks.

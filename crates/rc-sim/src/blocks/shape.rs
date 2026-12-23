@@ -422,6 +422,19 @@ impl Server {
         Some(rel(p, self.chest_connected_dir(s)))
     }
 
+    /// The half that makes a double chest with the one at `p` (state `s`): the neighbour it points
+    /// to, when that is the same block of the opposite type, facing the same way, with its block
+    /// entity. Otherwise the chest counts as a single one.
+    pub(crate) fn chest_partner(&self, s: u32, p: P) -> Option<P> {
+        let other = self.chest_other_half(s, p)?;
+        let (v, o) = (self.view(), self.get(other));
+        let paired = v.block(o) == v.block(s)
+            && v.get(o, PropKey::Type).is_some_and(|t| t != "single" && Some(t) != v.get(s, PropKey::Type))
+            && v.facing(o) == v.facing(s)
+            && self.be_get(other).is_some();
+        paired.then_some(other)
+    }
+
     /// Raw light (max of sky, block) at `p`, without sky darkening.
     pub(crate) fn raw_brightness(&self, p: P) -> i32 {
         let (sky, block) = self.light(p);
