@@ -475,9 +475,9 @@ impl Server {
         }
     }
 
-    /// Nearest existing portal: square of radius 16 (towards
-    /// the Nether) or 128, present chunks read without generation; the nearest then the lowest, then
-    /// the first in the game's walk of the chunks (row by row along z, each row along x).
+    /// Nearest existing portal: square of radius 16 (towards the Nether) or 128, present chunks
+    /// (finished or not) read without generation; the nearest then the lowest, then the first in the
+    /// game's walk of the chunks (row by row along z, each row along x).
     pub(crate) fn find_closest_portal(&mut self, approx: P, to_nether: bool) -> Option<P> {
         self.find_closest_portal_with(approx, to_nether, portal_search_memory_enabled())
     }
@@ -499,17 +499,25 @@ impl Server {
             for z in cz - scan_r..=cz + scan_r {
                 match self.chunks.get(&(x, z)) {
                     Some(Some(c)) => self.portal_blocks_in(c, &mut found),
-                    Some(None) => {}
-                    None if (x - cx).abs() <= load_r && (z - cz).abs() <= load_r => match known.get(&(x, z)) {
+                    // Asked for and not there: the disk may hold it unfinished.
+                    _ if (x - cx).abs() <= load_r && (z - cz).abs() <= load_r => match known.get(&(x, z)) {
                         Some(blocks) if remember => found.extend_from_slice(blocks),
                         _ => from_disk.push((x, z)),
                     },
-                    None => {}
+                    _ => {}
                 }
             }
         }
         if !from_disk.is_empty() {
-            for (p, l) in self.dim.load(&from_disk, &self.data, &self.states) {
+            let mut read = self.dim.load(&from_disk, &self.data, &self.states);
+            // An unfinished chunk counts too: the whole surface of a world from before 1.18 is, once
+            // converted, until a player comes near.
+            let not_full = |l: &crate::world::Load| {
+                matches!(l, crate::world::Load::Skipped(crate::chunk::Skip::NotFull(_)))
+            };
+            let unfinished: Vec<_> = read.extract_if(.., |(_, l)| not_full(l)).map(|(p, _)| p).collect();
+            read.extend(self.dim.load_as_finished(&unfinished, &self.data, &self.states));
+            for (p, l) in read {
                 let mut blocks = Vec::new();
                 match l {
                     crate::world::Load::Loaded(c) => self.portal_blocks_in(&c, &mut blocks),

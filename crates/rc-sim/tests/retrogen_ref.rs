@@ -6,8 +6,10 @@
 //! `RUSTCRAFT_RETRO_REF`: the same world after a pass of the official server 26.3 (forced chunks).
 //! Absent: test skipped. The converted chunks of the reference are compared block by block, above
 //! and below y = 0 separately: above, every old block the reference keeps must be intact; below, no
-//! rock may be left in the columns without bedrock. The other differences are only printed (the
-//! decoration of the band does not match yet, the blend with the old terrain is not reproduced).
+//! rock may be left in the columns without bedrock. The other differences are only printed: the
+//! decoration of neighbouring chunks overlaps, so it changes with the order they were taken in, there
+//! as here. Another order gives other differences, no fewer; that the order explains them all is
+//! likely, not proven.
 
 use hashbrown::HashMap;
 use std::path::{Path, PathBuf};

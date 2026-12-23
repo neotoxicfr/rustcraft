@@ -4,7 +4,7 @@ Sources: reading of the official 26.3 server (kept outside the repository) and o
 `data/minecraft/worldgen/**` data from the jar, notes in our own words. Context: `architecture.md` § 14
 (the Rust singleplayer interprets the official data read at run time and must reproduce a seed's terrain
 block for block). Part 2 (to be written): aquifers, material rules (surface, ore veins), carvers,
-structures and "beards", blending with old chunks, decoration.
+structures and "beards", blending with old chunks (`generation-terrain.md` § 11), decoration.
 
 **Warning, 26.3 reworked this engine**: density functions compute in **f32** (no longer
 f64), the JSON noise format changed, the cell size is no longer in the noise settings but in each
@@ -306,7 +306,7 @@ Notation: `e(…)` = value of the input at the same point. "Axes" = declared dom
 | Type (fields) | Value | Axes |
 |---|---|---|
 | `constant` (`value` f32), or bare number | `value` | ∅ |
-| `blend_alpha` / `blend_offset` | supplied by the blending with old chunks (part 2); without blending: 1 / 0 | x, z |
+| `blend_alpha` / `blend_offset` | supplied by the blending with old chunks (`generation-terrain.md` § 11.2); without blending: 1 / 0 | x, z |
 | `beardifier` | terrain adaptation to structures (part 2); without structures: 0 | x, y, z |
 | `noise` (`noise`, `xz_scale` f64, `y_scale` f64, optional `shift_x/y/z`, default 0) | without shift: `noise(x·xz, y·ys, z·xz)`; with: `noise(x·xz + sx, y·ys + sy, z·xz + sz)` (f64 sums, f32 shifts evaluated at the same point) | all, minus y if `y_scale = 0`, minus x and z if `xz_scale = 0`, plus the axes of the shifts |
 | `shift_a` (`noise`) | `noise(x/4, 0, z/4) × 4` (i.e. `x × 0.25`) | x, z |
@@ -332,7 +332,7 @@ Notation: `e(…)` = value of the input at the same point. "Axes" = declared dom
 | `interval_select` (`input`, increasing `thresholds`, `functions` = thresholds + 1) | first `i` such that `e < threshold[i]`, otherwise the last function; only the chosen one is evaluated in point mode | union |
 | `spline` (`spline`) | § 3.5 | union of the coordinates |
 | `cache` (`input`) | `e` (pure cache, § 3.7) | input |
-| `blend_density` (`input`) | `e` transformed by the blending (part 2); without blending: `e` | input |
+| `blend_density` (`input`) | `e` transformed by the blending (`generation-terrain.md` § 11.3); without blending: `e` | input |
 | `interpolated` (`input`, `cell_size_xz` > 0, `cell_size_y` > 0) | § 3.8 | input |
 | `slice` (`axis`, `coordinate`, `input`) | `e` with the axis coordinate replaced by `coordinate` | input minus the axis |
 | `find_top_surface` (`density`, `upper_bound` function, `lower_bound` integer, `cell_height` > 0) | evaluated at `y = 0`; `h = floor(upper_bound / cell_height) × cell_height` (f32 division); if `h ≤ lower_bound` ⇒ `lower_bound`; otherwise for `p = h, h − cell_height, …` while `p ≥ lower_bound`: if `density(x, p, z) > 0` (**point**) ⇒ `p`; otherwise `lower_bound` | (axes of both) minus y |

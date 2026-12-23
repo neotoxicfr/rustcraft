@@ -451,7 +451,8 @@ fn start_cache_tables_share_one_list_per_chunk() {
 }
 
 fn start_of(structure: usize, cx: i32) -> Start {
-    Start { structure, cx, cz: 0, pieces: Vec::new(), bbox: BBox::new([cx * 16, 0, 0], [cx * 16 + 5, 5, 5]) }
+    let bbox = BBox::new([cx * 16, 0, 0], [cx * 16 + 5, 5, 5]);
+    Start { structure, cx, cz: 0, pieces: Vec::new(), unread: Vec::new(), bbox }
 }
 
 /// Borrowed lists: only the starts of the referenced structure, in list order, never a copy; a

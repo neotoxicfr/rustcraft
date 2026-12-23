@@ -136,13 +136,24 @@ pub(super) fn worker_in(
     biomes: &[String],
     dir: &Path,
 ) -> (Worker, crossbeam_channel::Receiver<Out>) {
+    worker_of(DIM, data, template, biomes, dir)
+}
+
+/// [`worker_in`] of the dimension `dimension`.
+pub(super) fn worker_of(
+    dimension: &str,
+    data: &Arc<VersionData>,
+    template: &Path,
+    biomes: &[String],
+    dir: &Path,
+) -> (Worker, crossbeam_channel::Receiver<Out>) {
     let wgs = ["data", "minecraft", "world_gen_settings.dat"].iter().collect::<PathBuf>();
     std::fs::create_dir_all(dir.join("data").join("minecraft")).unwrap();
     std::fs::copy(template.join(&wgs), dir.join(&wgs)).unwrap();
     let (tx, rx) = crossbeam_channel::unbounded();
-    let height = crate::dimension_height(data, DIM);
+    let height = crate::dimension_height(data, dimension);
     let wgs = crate::dims::GenSettings::read(dir);
-    let setup = super::setup_for(data, dir, &wgs, DIM, height, biomes.to_vec()).expect("settings");
+    let setup = super::setup_for(data, dir, &wgs, dimension, height, biomes.to_vec()).expect("settings");
     (Worker::new(setup, tx).expect("generator"), rx)
 }
 
@@ -170,6 +181,8 @@ fn neighbour_light_leaves_before_the_new_chunks() {
             Out::ChangesApplied(n) => format!("seen {n}"),
             Out::Refused(p, _) => format!("refused {} {}", p.0, p.1),
             Out::FailedRead(p, why) => format!("not read {} {}: {why}", p.0, p.1),
+            Out::Populated(p) => format!("populated {} {}", p.0, p.1),
+            Out::OldHeights(list) => format!("heights of {} old chunks", list.len()),
         })
         .collect();
     let relight = kinds.iter().position(|k| k == "relight 0 0");
@@ -276,7 +289,11 @@ fn run(
                     }
                 }
                 Out::Disabled(e) => panic!("generation: {e}"),
-                Out::ChangesApplied(_) | Out::Refused(..) | Out::FailedRead(..) => {}
+                Out::ChangesApplied(_)
+                | Out::Refused(..)
+                | Out::FailedRead(..)
+                | Out::Populated(_)
+                | Out::OldHeights(_) => {}
                 Out::Batch(_) if disk == Disk::Slow => {}
                 // Everything before is written, acknowledged like `poll_gen` (and `chunk_jobs`).
                 Out::Batch(s) => {
