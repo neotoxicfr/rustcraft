@@ -916,7 +916,7 @@ impl App {
             self.session = s;
         }
         // Like the game, the notifications leave with a world, not with a failed connection.
-        if self.front.in_world {
+        if self.front.leaves_a_world() {
             self.toasts.clear();
         }
         self.front.in_world = false;

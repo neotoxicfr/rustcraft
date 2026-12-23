@@ -475,6 +475,12 @@ impl Front {
         }
     }
 
+    /// Leaving now leaves a world: back in the configuration, the world is already gone, and what
+    /// was notified since (a pack refused, say) is not of that world.
+    pub fn leaves_a_world(&self) -> bool {
+        self.in_world && !self.is_reconfiguring()
+    }
+
     pub fn is_reconfiguring(&self) -> bool {
         self.stack.iter().any(|s| matches!(s, Screen::Reconfig(_)))
     }

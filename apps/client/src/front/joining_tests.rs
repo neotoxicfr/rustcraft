@@ -75,3 +75,17 @@ fn the_window_title_names_a_joined_lan_world() {
     assert_eq!(title_mode_key(false, false, true), "title.multiplayer.lan");
     assert_eq!(title_mode_key(false, true, false), "title.multiplayer.other");
 }
+
+/// Connection lost while the server takes the session back to its configuration: the world was
+/// already left, the notifications shown since stay. The old code cleared them with it.
+#[test]
+fn a_connection_lost_during_the_configuration_leaves_no_world() {
+    let mut f = Front::new(Vec::new(), "x".into());
+    assert!(!f.leaves_a_world(), "menus");
+    f.enter_world();
+    assert!(f.leaves_a_world());
+    f.open_reconfig();
+    assert!(!f.leaves_a_world());
+    f.enter_world();
+    assert!(f.leaves_a_world(), "next world");
+}
