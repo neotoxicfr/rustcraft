@@ -112,7 +112,6 @@ version) as a row at the end of the table, with its status once verified.
 | Mobs | Parrot: its imitated sound drawn from a hash table (iteration order depending on the run) | present; order not reproducible (source order) | F02 (26.3 code) |
 | Mobs | Spawn eggs: vertical offset computed with the mob's box placed one block higher, lowered by 1 (2 on a top face) | fixed on our side (the old unit box made it spawn INSIDE the block), conforming | F02 (26.3 code, tests) |
 | Mobs | Slime chunk: `seed + x·x·4987142 + x·5947611 + z·z·4392871 + z·389711 ^ 987234911`, products in `int` that overflow (except `z·z` widened after overflow) | present, reproduced (`mobs/cubes.rs`, test) | F03 (26.3 code) |
-| Mobs | Slimes: initial direction of the movement control = `180 × yaw / π` (degrees taken for radians) at construction, yaw still zero → 0: every new or reloaded slime first turns towards the south | present, reproduced | F03 (26.3 code) |
 | Mobs | Magma cube: armour = size parameter × 3 unbounded (size 127 bounded, armour of the requested value) | present, reproduced | F03 (26.3 code) |
 | Mobs | Slime without AI: neither contact damage (slime, magma), nor jumps; a size-1 slime never hurts, a size-1 magma cube does | present, reproduced | F03 (code + test `cubes_contact_damage_by_size`) |
 | Mobs | Sulfur cube: "pathless" temptation stopped → wanted movement of speed 0, the cube keeps jumping in place | present, reproduced | F03 (26.3 code) |
