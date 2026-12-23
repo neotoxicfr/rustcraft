@@ -838,7 +838,8 @@ impl Server {
                 let _ = self.on_player(*e, Server::player_remove_vehicle); // No longer a passenger
             }
             self.teleport_ends_trades(*e);
-            self.ent_teleport(*e, [q[0].floor() + 0.5, f64::from(y), q[1].floor() + 0.5], Some(rot));
+            let to = [q[0].floor() + 0.5, f64::from(y), q[1].floor() + 0.5];
+            self.ent_move(*e, to, Some(rot), Some([false; 3]));
             let closest =
                 pos.iter().enumerate().filter(|(j, _)| *j != idx).map(|(_, o)| dist(q, *o)).fold(f64::MAX, f64::min);
             avg += closest;

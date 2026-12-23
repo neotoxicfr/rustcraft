@@ -62,10 +62,11 @@ fn feed_stone(s: &mut Server, m: &mut Mob) {
 /// Ticks until allay `id` has thrown everything it carries; where each throw was first seen (a
 /// player may pick it up later).
 fn thrown_by(t: &mut T, id: i32) -> Vec<[f64; 3]> {
+    let allay = mob(t, id).uuid;
     let mut throws: Vec<(i32, [f64; 3])> = Vec::new();
     for _ in 0..600 {
         server_tick(t);
-        for d in t.s.life.drops.iter().filter(|d| d.thrower == Some(Ent::Mob(id))) {
+        for d in t.s.life.drops.iter().filter(|d| d.kept.thrown_by == Some(allay)) {
             if throws.iter().all(|(known, _)| *known != d.id) {
                 throws.push((d.id, d.pos));
             }

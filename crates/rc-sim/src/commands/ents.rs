@@ -1,11 +1,14 @@
 //! Uniform access to singleplayer entities for commands: player, simulated mobs (S4),
-//! dropped items and orbs (S2), other entities read from the world (frozen, NBT only).
+//! dropped items and orbs (S2), other entities read from the world (frozen, NBT only), those of
+//! `loose_ents.rs`.
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_text::{Component, HoverEvent};
 
+use super::loose_ents::{Loose, kept_axes};
 use crate::decoration::synced_position;
+use crate::mobs::recent::vibration::Src;
 use crate::nbtio;
 use crate::server::Server;
 
@@ -53,10 +56,11 @@ impl Server {
         for l in self.entities.values() {
             rest.extend(l.iter().map(|(id, _)| E::Other(*id)));
         }
-        // F15: crystals, clouds, dragon balls, shulker bullets.
+        // F15: End crystals.
         rest.extend(self.mobs.end.snapshots.iter().map(|(id, _)| E::Other(*id)));
         // G5-F06: minecarts.
         rest.extend(self.carts.list.iter().flatten().filter(|c| !c.removed).map(|c| E::Other(c.id)));
+        rest.extend(self.entity_lists().loose().map(|l| E::Other(l.id())));
         rest.sort_by_key(|e| self.ent_id(*e));
         out.extend(rest);
         out
@@ -171,7 +175,7 @@ impl Server {
             E::Other(i) => self
                 .other(i)
                 .and_then(|n| n.get("id")?.as_str().map(str::to_owned))
-                .or_else(|| self.live_bolt(i).map(|_| "minecraft:lightning_bolt".to_owned()))
+                .or_else(|| self.loose_ent(i).map(|l| l.type_name().to_owned()))
                 .unwrap_or_default(),
         }
     }
@@ -188,7 +192,7 @@ impl Server {
             E::Other(i) => self
                 .other(i)
                 .and_then(|n| nbtio::f64s::<3>(n.get("Pos")))
-                .or_else(|| self.live_bolt(i).map(|b| b.pos))
+                .or_else(|| self.loose_ent(i).map(Loose::pos))
                 .unwrap_or_default(),
             E::OtherPlayer(id) => self.other_player(id).map_or([0.0; 3], |c| c.pos),
         }
@@ -202,11 +206,12 @@ impl Server {
         match e {
             E::Player => [self.yaw, self.pitch],
             E::Mob(i) => self.mobs.mob_ref_any(i).map_or([0.0; 2], |m| [m.yaw, m.pitch]),
-            E::Item(_) | E::Orb(_) => [0.0; 2],
+            E::Item(i) => self.life.drops.iter().find(|d| d.id == i).map_or([0.0; 2], |d| [d.yaw, 0.0]),
+            E::Orb(_) => [0.0; 2],
             E::Other(i) => self
                 .other(i)
                 .and_then(|n| nbtio::f32s::<2>(n.get("Rotation")))
-                .or_else(|| self.live_bolt(i).map(|b| b.rot))
+                .or_else(|| self.loose_ent(i).map(Loose::rot))
                 .unwrap_or_default(),
             E::OtherPlayer(id) => self.other_player(id).map_or([0.0; 2], |c| [c.yaw, c.pitch]),
         }
@@ -219,11 +224,12 @@ impl Server {
         match e {
             E::Player => self.uuid,
             E::Mob(i) => self.mobs.mob_ref_any(i).map_or(0, |m| m.uuid),
-            E::Item(i) | E::Orb(i) => crate::drops::ground_uuid(i),
+            E::Item(i) => self.life.drops.iter().find(|d| d.id == i).map_or(0, |d| d.uuid),
+            E::Orb(i) => self.life.orbs.iter().find(|o| o.id == i).map_or(0, |o| o.uuid),
             E::Other(i) => self
                 .other(i)
                 .and_then(|n| nbtio::uuid(n.get("UUID")))
-                .or_else(|| self.live_bolt(i).map(|b| b.uuid))
+                .or_else(|| self.loose_ent(i).map(Loose::uuid))
                 .unwrap_or(0),
             E::OtherPlayer(id) => self.other_player(id).map_or(0, |c| c.uuid),
         }
@@ -277,6 +283,11 @@ impl Server {
         {
             return b;
         }
+        if let E::Other(i) = e
+            && let Some(b) = self.loose_ent(i).and_then(Loose::own_box)
+        {
+            return b;
+        }
         // Another player: the box of its pose, at its scale.
         if let E::OtherPlayer(id) = e
             && let Some(c) = self.other_player(id)
@@ -306,7 +317,10 @@ impl Server {
                 self.life.drops.iter().find(|d| d.id == i).map_or(Nbt::Compound(Vec::new()), |d| self.item_ent_nbt(d))
             }
             E::Orb(i) => self.life.orbs.iter().find(|o| o.id == i).map_or(Nbt::Compound(Vec::new()), |o| self.orb_ent_nbt(o)),
-            E::Other(i) => self.other(i).cloned().unwrap_or(Nbt::Compound(Vec::new())),
+            E::Other(i) => match self.other(i) {
+                Some(n) => n.clone(),
+                None => self.loose_ent(i).map_or(Nbt::Compound(Vec::new()), |l| self.loose_nbt(l)),
+            },
             // Written from the server's own fields: read with that player installed
             // (`Server::readable_nbt`); here only what its kept data holds.
             E::OtherPlayer(id) => self.other_player(id).map_or(Nbt::Compound(Vec::new()), |c| c.pdata.root.clone()),
@@ -326,6 +340,13 @@ impl Server {
 
     /// Replaces the NBT of an entity (`data merge`); the player is refused by the caller.
     pub fn ent_set_nbt(&mut self, e: E, n: &Nbt) {
+        // `Team` joins the team and is never kept: the scoreboard holds the membership.
+        if n.get("Team").is_some() && !matches!(e, E::Player | E::OtherPlayer(_)) {
+            self.join_team_of_entity(self.ent_uuid(e), n);
+            let mut rest = n.clone();
+            nbtio::remove(&mut rest, "Team");
+            return self.ent_set_nbt(e, &rest);
+        }
         // G5-F06: minecart read back (`load`), identifier and UUID kept.
         if let E::Other(i) = e
             && let Some((k, mut c)) = self.cart_take(i)
@@ -336,7 +357,9 @@ impl Server {
             if crate::mobs::leash::read(&full).is_none() {
                 self.boat_leash_drop(&mut c, false);
             }
+            let before = self.cart_non_default(&c);
             c.load(self, &full);
+            self.cart_common_data_changed(&mut c, &before);
             self.reread_portal_cooldown(i, &full);
             self.cart_put(k, c);
             return;
@@ -377,21 +400,15 @@ impl Server {
             E::Item(i) => {
                 // L10-ENT: read back like the game's load (common part included).
                 if let Some(k) = self.life.drops.iter().position(|d| d.id == i) {
-                    self.item_read_nbt(k, n);
-                    let d = &mut self.life.drops[k];
-                    if let Some(s) = n.get("Item").and_then(crate::player::Stack::from_nbt) {
-                        d.stack = s;
-                    }
-                    if let Some(p) = nbtio::f64s::<3>(n.get("Pos")) {
-                        d.pos = p;
-                    }
+                    self.item_modified(k, n);
                 }
             }
             E::Orb(i) => {
                 if let Some(k) = self.life.orbs.iter().position(|o| o.id == i) {
-                    self.orb_read_nbt(k, n); // L10-ENT
+                    self.orb_modified(k, n); // L10-ENT
                 }
             }
+            E::Other(i) if self.end_crystal_modified(i, n) || self.loose_modified(i, n) => {}
             E::Other(i) => {
                 let mut new = n.clone();
                 if let Some(o) = self.other(i) {
@@ -407,6 +424,18 @@ impl Server {
                         && let Some(t) = o.get("text").cloned()
                     {
                         nbtio::set(&mut new, "text", t);
+                    }
+                    // The same for the angles of an armor stand and the profile of a mannequin.
+                    let kept = match crate::decoration::kind_of(o) {
+                        Some(crate::decoration::DKind::Stand) => Some("Pose"),
+                        Some(crate::decoration::DKind::Mannequin) => Some("profile"),
+                        _ => None,
+                    };
+                    if let Some(k) = kept
+                        && new.get(k).is_none()
+                        && let Some(v) = o.get(k).cloned()
+                    {
+                        nbtio::set(&mut new, k, v);
                     }
                 }
                 // A display, interaction or marker reads the merged compound like the game.
@@ -441,15 +470,14 @@ impl Server {
                 let moved = self.refile_kept_entity(i);
                 // Left the view (removed) or entered it (announced with its data): nothing more.
                 if matches!(moved, KeptEntityMove::SameChunk | KeptEntityMove::InView) {
+                    // The clients place it before they read its data, as the tracking tells them
+                    // (armor stands and mannequins: their own tracking does).
+                    if let Some(old) = &old {
+                        self.announce_kept_move(i, old, &new);
+                    }
                     self.send_entity_meta_after(i, &new, old.as_ref());
                     if let Some(old) = old.as_ref().filter(|o| crate::decoration::tracked_position(o).is_some()) {
                         self.tell_deco_attributes_changed(i, old);
-                    }
-                    // Armor stands and mannequins: their own tracking tells the move.
-                    if crate::decoration::tracked_position(&new).is_none()
-                        && old.is_some_and(|o| synced_position(&o) != synced_position(&new))
-                    {
-                        self.send_kept_position(i, synced_position(&new), self.ent_rot(e));
                     }
                 }
                 self.drop_interpolation_start(i);
@@ -463,11 +491,12 @@ impl Server {
             E::Player => self.pdata.root.get("Tags").cloned(),
             E::OtherPlayer(id) => self.other_player(id).and_then(|c| c.pdata.root.get("Tags").cloned()),
             E::Mob(i) => self.mobs.mob_ref_any(i).and_then(|m| m.nbt.as_ref()?.get("Tags").cloned()),
-            E::Other(i) => match self.live_bolt(i) {
-                Some(b) => Some(b.tags.clone()),
-                None => self.other(i).and_then(|n| n.get("Tags").cloned()),
+            E::Other(i) => match self.other(i) {
+                Some(n) => n.get("Tags").cloned(),
+                None => self.loose_ent(i).and_then(|l| l.kept().tags.clone()),
             },
-            _ => None,
+            E::Item(i) => self.life.drops.iter().find(|d| d.id == i).and_then(|d| d.kept.tags.clone()),
+            E::Orb(i) => self.life.orbs.iter().find(|o| o.id == i).and_then(|o| o.kept.tags.clone()),
         };
         nbtio::list(n.as_ref()).iter().filter_map(|t| t.as_str().map(str::to_owned)).collect()
     }
@@ -485,14 +514,23 @@ impl Server {
             E::Other(i) => {
                 if let Some(o) = self.other_mut(i) {
                     nbtio::set(o, "Tags", v);
-                } else if let Some(b) = self.live_bolt_mut(i) {
-                    b.tags = v;
+                } else if !self.end_crystal_set(i, "Tags", v) {
+                    self.loose_set_tags(i, tags);
+                }
+            }
+            E::Item(i) => {
+                if let Some(d) = self.life.drops.iter_mut().find(|d| d.id == i) {
+                    d.kept.set_tags(tags);
+                }
+            }
+            E::Orb(i) => {
+                if let Some(o) = self.life.orbs.iter_mut().find(|o| o.id == i) {
+                    o.kept.set_tags(tags);
                 }
             }
             E::OtherPlayer(_) => {
                 let _ = self.on_player(e, |sv| sv.ent_set_tags(E::Player, tags));
             }
-            _ => {}
         }
     }
 
@@ -531,8 +569,12 @@ impl Server {
         let n = match e {
             E::Player | E::OtherPlayer(_) => return None,
             E::Mob(i) => self.mobs.mob_ref_any(i).and_then(|m| m.custom_name.clone()),
-            E::Other(i) => self.other(i).and_then(|n| n.get("CustomName").cloned()),
-            E::Item(_) | E::Orb(_) => None,
+            E::Other(i) => match self.other(i) {
+                Some(n) => n.get("CustomName").cloned(),
+                None => self.loose_ent(i).and_then(|l| l.kept().custom_name.clone()),
+            },
+            E::Item(i) => self.life.drops.iter().find(|d| d.id == i).and_then(|d| d.kept.custom_name.clone()),
+            E::Orb(i) => self.life.orbs.iter().find(|o| o.id == i).and_then(|o| o.kept.custom_name.clone()),
         };
         n.as_ref().and_then(rc_text::from_nbt)
     }
@@ -550,7 +592,28 @@ impl Server {
         {
             return self.stack_name(&d.stack);
         }
+        if let E::Mob(i) = e
+            && let Some(name) = self.mobs.mob_ref_any(i).and_then(villager_name)
+        {
+            return name;
+        }
+        if let E::Other(i) = e
+            && let Some(name) = self.loose_ent(i).and_then(|l| self.falling_name(l))
+        {
+            return name;
+        }
         type_name(&self.ent_type(e))
+    }
+
+    /// Name of the falling block `l` (`None`: not one): that of its type with that of its block.
+    pub(crate) fn falling_name(&self, l: super::loose_ents::Loose<'_>) -> Option<Component> {
+        let super::loose_ents::Loose::Sim(e) = l else { return None };
+        let crate::blocks::entities::EntKind::Falling(s) = e.kind else { return None };
+        let block = self.data.block_of(s).map_or("minecraft:air", |b| b.name.as_str());
+        // A torch, sign, head or banner on a wall has the name of the standing one; not a coral fan.
+        let block = if block.ends_with("_wall_fan") { block.to_owned() } else { block.replace("wall_", "") };
+        let block = Component::translate(format!("block.{}", block.replace(':', ".")), Vec::new());
+        Some(Component::translate("entity.minecraft.falling_block_type", vec![rc_text::Arg::Component(block)]))
     }
 
     /// Displayed name: team, "entity" hover, insertion (UUID or name),
@@ -589,6 +652,13 @@ impl Server {
 
     /// Teleportation of an entity (position, rotation).
     pub fn ent_teleport(&mut self, e: E, pos: [f64; 3], rot: Option<[f32; 2]>) {
+        self.ent_move(e, pos, rot, None);
+    }
+
+    /// `command`: relative axes of the teleport of a command (`tp`, `spreadplayers`), which the game
+    /// sends at once to the clients for the entities they simulate too and for those without
+    /// regular updates; the regular tracking then goes on as if nothing had been sent.
+    pub(crate) fn ent_move(&mut self, e: E, pos: [f64; 3], rot: Option<[f32; 2]>, command: Option<[bool; 3]>) {
         if let E::Other(i) = e
             && let Some(c) = self.cart_mut(i)
         {
@@ -631,13 +701,26 @@ impl Server {
             E::Item(i) => {
                 if let Some(d) = self.life.drops.iter_mut().find(|d| d.id == i) {
                     d.pos = pos;
+                    d.yaw = rot.map_or(d.yaw, |r| r[0]);
+                    if let Some(rel) = command {
+                        d.vel = kept_axes(d.vel, rel);
+                        let (vel, rot, on_ground) = (d.vel, [d.yaw, rot.map_or(0.0, |r| r[1])], d.on_ground);
+                        self.announce_still_move(i, pos, vel, rot, on_ground);
+                    }
                 }
             }
             E::Orb(i) => {
                 if let Some(d) = self.life.orbs.iter_mut().find(|d| d.id == i) {
                     d.pos = pos;
+                    if let Some(rel) = command {
+                        d.vel = kept_axes(d.vel, rel);
+                        let (vel, on_ground) = (d.vel, d.on_ground);
+                        self.announce_still_move(i, pos, vel, rot.unwrap_or_default(), on_ground);
+                    }
                 }
             }
+            E::Other(i)
+                if self.end_crystal_moved(i, pos, rot, command) || self.loose_teleport(i, pos, rot, command) => {}
             E::Other(i) => {
                 let mut shown = pos;
                 if let Some(mut o) = self.other_mut(i).map(|o| std::mem::replace(o, Nbt::Compound(Vec::new()))) {
@@ -646,8 +729,6 @@ impl Server {
                     if let Some(kept) = self.other_mut(i) {
                         *kept = o;
                     }
-                } else if let Some(b) = self.live_bolt_mut(i) {
-                    b.pos = pos;
                 }
                 self.kept_rotate(i, rot);
                 let moved = self.refile_kept_entity(i);
@@ -662,7 +743,7 @@ impl Server {
     /// attached to a block keeps it, even where its middle lies in the next one.
     fn ent_rotate(&mut self, e: E, rot: [f32; 2]) {
         match e {
-            E::Other(i) if self.cart_ref(i).is_none() => {
+            E::Other(i) if self.kept_entity_slot(i).is_some() => {
                 self.kept_rotate(i, Some(rot));
                 self.send_kept_position(i, self.other(i).map_or_else(|| self.e_pos(e), synced_position), rot);
             }
@@ -670,17 +751,15 @@ impl Server {
         }
     }
 
-    /// Writes the rotation of kept entity (or lightning bolt) `i`.
+    /// Writes the rotation of kept entity `i`.
     fn kept_rotate(&mut self, i: i32, rot: Option<[f32; 2]>) {
         let Some([y, p]) = rot else { return };
         if let Some(o) = self.other_mut(i) {
             nbtio::set(o, "Rotation", Nbt::List(vec![Nbt::Float(y), Nbt::Float(p)]));
-        } else if let Some(b) = self.live_bolt_mut(i) {
-            b.rot = [y, p];
         }
     }
 
-    /// Tells the clients where kept entity (or lightning bolt) `i` stands. A marker is unknown to
+    /// Tells the clients where kept entity `i` stands. A marker is unknown to
     /// them (G5-F05).
     fn send_kept_position(&self, i: i32, pos: [f64; 3], [yaw, pitch]: [f32; 2]) {
         if self.other(i).is_some_and(|o| !crate::decoration::client_visible(o)) {
@@ -782,7 +861,7 @@ impl Server {
             self.update_tracking();
         } else {
             self.teleport_ends_trades(e);
-            self.ent_teleport(e, abs, Some([fy, fp]));
+            self.ent_move(e, abs, Some([fy, fp]), Some(rel));
         }
     }
 
@@ -883,6 +962,8 @@ impl Server {
                         nbtio::set(o, "Motion", Nbt::List(vec![keep(0), Nbt::Double(0.0), keep(2)]));
                     }
                     nbtio::set(o, "OnGround", Nbt::Byte(1));
+                } else {
+                    self.loose_after_teleport(i, rel);
                 }
             }
         }
@@ -939,31 +1020,17 @@ impl Server {
                     self.mobs.list.put(idx, m);
                 }
             }
-            // During the entity walk (a command block minecart's command) the lists keep their
-            // slots: the item or orb is marked removed and leaves with the walk's removals.
-            E::Item(i) if self.walk.on() => {
-                if let Some(d) = self.life.drops.iter_mut().find(|d| d.id == i && !d.is_removed()) {
-                    d.mark_removed();
-                }
+            // Whatever is not alive leaves the world, then its game event goes out.
+            E::Item(_) | E::Orb(_) => {
+                let pos = self.e_pos(e);
+                let item = self.life.drops.iter().find(|d| e == E::Item(d.id));
+                let source = item.map_or(Src::Other, |d| self.item_src(d));
+                self.remove_ground_entity(e);
+                self.killed_event(pos, source);
             }
-            E::Orb(i) if self.walk.on() => {
-                if let Some(o) = self.life.orbs.iter_mut().find(|o| o.id == i && !o.is_removed()) {
-                    o.mark_removed();
-                }
-            }
-            E::Item(i) => {
-                self.entity_scores_removed(self.ent_uuid(e));
-                self.life.drops.retain(|d| d.id != i);
-                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![i])));
-            }
-            E::Orb(i) => {
-                self.entity_scores_removed(self.ent_uuid(e));
-                self.life.orbs.retain(|d| d.id != i);
-                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![i])));
-            }
-            // F15: crystal (fight notified), cloud, ball, bullet.
+            // F15: crystal (fight notified).
             E::Other(i) if self.end_kill_other(i) => {}
-            E::Other(i) if self.bolt_kill(i) => {}
+            E::Other(i) if self.loose_kill(i) => {}
             // G5-F06: minecart killed (the contents drop), removed on the next minecart tick.
             E::Other(i) if self.cart_ref(i).is_some() => {
                 if let Some((k, mut c)) = self.cart_take(i) {
@@ -972,7 +1039,7 @@ impl Server {
                 }
             }
             E::Other(i) => {
-                let uuid = self.ent_uuid(e);
+                let (uuid, pos) = (self.ent_uuid(e), self.e_pos(e));
                 self.entity_scores_removed(uuid);
                 // A killed frame: the map it held forgets it, like the game's kill of a frame.
                 if let Some((item, pos)) = self.other(i).and_then(crate::decoration::framed_map_of) {
@@ -1005,8 +1072,14 @@ impl Server {
                 if visible {
                     let _ = self.send(Event::Entity(EntityEvent::Remove(vec![i])));
                 }
+                self.killed_event(pos, Src::Other);
             }
         }
+    }
+
+    /// Game event of a killed entity that is not alive.
+    fn killed_event(&mut self, pos: [f64; 3], source: Src) {
+        self.game_event_src("minecraft:entity_die", pos, Some(source), None);
     }
 
     /// Alive in the sense of the `@e` selectors.
@@ -1079,14 +1152,11 @@ impl Server {
         if let Some(m) = self.mobs.alive_with_uuid(u) {
             offer(m.id, E::Mob(m.id));
         }
-        // Ground items and orbs carry a UUID made from their identifier.
-        if let Some(id) = crate::drops::ground_id_of_uuid(u) {
-            if self.life.drops.iter().any(|d| d.id == id && !d.is_removed()) {
-                offer(id, E::Item(id));
-            }
-            if self.life.orbs.iter().any(|o| o.id == id && !o.is_removed()) {
-                offer(id, E::Orb(id));
-            }
+        for d in self.life.drops.iter().filter(|d| d.uuid == u && !d.is_removed()) {
+            offer(d.id, E::Item(d.id));
+        }
+        for o in self.life.orbs.iter().filter(|o| o.uuid == u && !o.is_removed()) {
+            offer(o.id, E::Orb(o.id));
         }
         if let Some(id) = self.kept_index.find_uuid(&self.entities, u) {
             offer(id, E::Other(id));
@@ -1098,6 +1168,9 @@ impl Server {
         }
         for c in self.carts.list.iter().flatten().filter(|c| !c.removed && c.uuid == u) {
             offer(c.id, E::Other(c.id));
+        }
+        for l in self.entity_lists().loose().filter(|l| l.uuid() == u) {
+            offer(l.id(), E::Other(l.id()));
         }
         // Another player only after the world's entities, like the reference path.
         best.map(|(_, e)| e).or_else(|| self.living_other_player_with_uuid(u))
@@ -1140,6 +1213,14 @@ impl crate::mobs::Mobs {
         }
         self.list.iter().filter(|m| m.uuid == u && m.alive()).min_by_key(|m| m.id)
     }
+}
+
+/// Name of a villager without one of its own, that of its trade (`None`: not a villager).
+pub(crate) fn villager_name(m: &crate::mobs::mob::Mob) -> Option<Component> {
+    (m.kind == crate::mobs::species::Kind::Villager).then(|| {
+        let trade = crate::mobs::variants::PROFESSIONS.get(m.villager[1] as usize).copied().unwrap_or("none");
+        Component::translate(format!("entity.minecraft.villager.{trade}"), Vec::new())
+    })
 }
 
 /// Translated name of an entity type.

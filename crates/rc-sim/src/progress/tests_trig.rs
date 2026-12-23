@@ -204,7 +204,7 @@ fn reward_loot_context_and_drop() {
     p.s.drop_reward(Stack { id: "minecraft:diamond".into(), count: 1, components: None });
     assert_eq!(p.s.life.drops.len(), n + 1);
     let d = p.s.life.drops.last().unwrap();
-    assert_eq!((d.pickup_delay, d.thrower), (0, None));
+    assert_eq!((d.pickup_delay, d.kept.thrown_by), (0, None));
     done(p, dir);
 }
 

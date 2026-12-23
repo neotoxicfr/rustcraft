@@ -24,6 +24,7 @@ impl<'s> LentTextReader<'s> {
             Who::E(e) => e,
             Who::Mob(m) => E::Mob(m.id),
             Who::Proj(p) => E::Other(p.id),
+            Who::Cloud(c) => E::Other(c.id),
         }
     }
 
@@ -39,6 +40,7 @@ impl<'s> LentTextReader<'s> {
             Who::E(e) => sv.ent_rot(e),
             Who::Mob(m) => [m.yaw, m.pitch],
             Who::Proj(p) => [p.yaw, p.pitch],
+            Who::Cloud(c) => c.rot,
         };
         Src {
             entity: Some(e),

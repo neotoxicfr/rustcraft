@@ -290,7 +290,7 @@ fn shulker_bullet_known_speed_tracks_ticks() {
     let Some((mut p, dir)) = open("bspeed") else { return };
     let mut b = Proj::new(PKind::ShulkerBullet, 900_701, [-30.5, -50.0, -30.5], stack("minecraft:air"));
     b.bullet = Some(Box::new(BulletState::default()));
-    b.no_gravity = true;
+    b.kept.update(|k| k.no_gravity = true);
     b.vel = [0.0, 0.0, 0.25];
     p.s.shulker_bullet_tick(&mut b);
     assert_eq!(b.bullet.as_ref().expect("state").known_speed, [0.0; 3], "first tick: zero");

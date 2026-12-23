@@ -1261,6 +1261,7 @@ impl Server {
                 .collect();
             // Displays, interactions and markers as the game holds them once read.
             for (_, e) in &mut list {
+                self.join_teams_of_compound(e);
                 if let Some(normal) = self.normalized_still_entity(e) {
                     *e = normal;
                 }

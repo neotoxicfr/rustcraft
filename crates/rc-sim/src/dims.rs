@@ -915,6 +915,9 @@ impl Server {
     pub(crate) fn load_portal_cooldown(&mut self, id: i32, e: &Nbt) {
         if let Some(cd) = nbtio::int(e, "PortalCooldown").filter(|&v| v > 0) {
             self.dims.ents.insert(id, EntPortal { cooldown: cd as i32, proc: None });
+        } else if let Some(p) = self.dims.ents.get_mut(&id) {
+            // Read back by `/data` without a delay any more.
+            p.cooldown = 0;
         }
     }
 

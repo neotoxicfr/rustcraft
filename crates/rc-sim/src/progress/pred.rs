@@ -8,10 +8,12 @@ use serde_json::Value;
 use crate::commands::cmds_data::slot_ids;
 use crate::commands::cmds_s9b::{mob_slot, mob_slot_get};
 use crate::commands::ents::E;
+use crate::commands::loose_ents::Loose;
 use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
 use crate::player::Stack;
 use crate::projectiles::Proj;
+use crate::projectiles::cloud::Cloud;
 use crate::randsrc::Rand as _;
 use crate::resource_id::{full_id, id_eq};
 use crate::rng::Rng;
@@ -25,6 +27,8 @@ pub enum Who<'a> {
     E(E),
     Mob(&'a Mob),
     Proj(&'a Proj),
+    /// Effect cloud being ticked (taken out of its list, like a projectile).
+    Cloud(&'a Cloud),
 }
 
 impl<'a> From<E> for Who<'a> {
@@ -973,6 +977,7 @@ impl Server {
             Who::Proj(p) if lend => Cow::Borrowed(p.kind.name()),
             Who::Mob(m) => Cow::Owned(m.kind.info().name.to_owned()),
             Who::Proj(p) => Cow::Owned(p.kind.name().to_owned()),
+            Who::Cloud(c) => Cow::Borrowed(Loose::Cloud(c).type_name()),
         }
     }
 
@@ -981,6 +986,7 @@ impl Server {
             Who::E(e) => self.e_pos(e),
             Who::Mob(m) => m.pos(),
             Who::Proj(p) => p.pos,
+            Who::Cloud(c) => c.pos,
         }
     }
 
@@ -988,7 +994,7 @@ impl Server {
         match w {
             Who::Mob(m) => Some(m),
             Who::E(E::Mob(i)) => self.mobs.mob_ref_any(i),
-            Who::E(_) | Who::Proj(_) => None,
+            Who::E(_) | Who::Proj(_) | Who::Cloud(_) => None,
         }
     }
 
@@ -999,6 +1005,7 @@ impl Server {
             Who::E(e) => self.ent_nbt(e),
             Who::Mob(m) => self.mob_nbt(m),
             Who::Proj(p) => self.proj_to_nbt(p),
+            Who::Cloud(c) => self.loose_nbt(Loose::Cloud(c)),
         };
         if let Nbt::Compound(f) = &mut n {
             f.retain(|(k, _)| k != "id");
@@ -1015,7 +1022,7 @@ impl Server {
         match w {
             Who::E(E::Player) | Who::Mob(_) => true,
             Who::E(e) => self.ent_is_living(e),
-            Who::Proj(_) => false,
+            Who::Proj(_) | Who::Cloud(_) => false,
         }
     }
 
@@ -1143,6 +1150,7 @@ impl Server {
             Who::E(E::Player) => self.player_known_movement(),
             Who::E(E::OtherPlayer(id)) => self.other_player(id).map_or([0.0; 3], |c| self.other_known_movement(c)),
             Who::Proj(p) => p.vel,
+            Who::Cloud(c) => c.vel,
             Who::E(e) if self.cart_of(e).is_some() => {
                 self.cart_of(e).map_or([0.0; 3], |c| self.known_movement_of_cart(c))
             }
@@ -1169,7 +1177,7 @@ impl Server {
             Who::Mob(m) => m.support,
             Who::E(E::Mob(i)) => self.mobs.mob_ref_any(i).and_then(|m| m.support),
             Who::E(e) => self.cart_of(e).and_then(|c| c.support),
-            Who::Proj(_) => None,
+            Who::Proj(_) | Who::Cloud(_) => None,
         };
         self.on_pos(self.w_pos(w), support, off)
     }
@@ -1332,7 +1340,7 @@ impl Server {
             "minecraft:entity_tags" => {
                 let tags = match w {
                     Who::E(e) => self.ent_tags(e),
-                    Who::Mob(_) | Who::Proj(_) => crate::nbtio::list(self.w_nbt(w).get("Tags"))
+                    Who::Mob(_) | Who::Proj(_) | Who::Cloud(_) => crate::nbtio::list(self.w_nbt(w).get("Tags"))
                         .iter()
                         .filter_map(|t| t.as_str().map(str::to_owned))
                         .collect(),
@@ -1391,6 +1399,7 @@ impl Server {
             Who::Proj(p) => ids.filter(|&id| id == 0).filter_map(|_| p.slot_item().cloned().map(Some)).collect(),
             Who::Mob(m) => ids.filter_map(|id| mob_slot(m, id)).map(|s| mob_slot_get(m, s)).collect(),
             Who::E(e) => self.entity_slots(e, ids).into_iter().map(|s| self.slot_get_of(Some(e), s)).collect(),
+            Who::Cloud(_) => Vec::new(),
         }
     }
 
@@ -1589,6 +1598,7 @@ impl Server {
             Who::E(e) => self.ent_id(e),
             Who::Mob(m) => m.id,
             Who::Proj(p) => p.id,
+            Who::Cloud(c) => c.id,
         }
     }
 
@@ -1806,6 +1816,7 @@ impl Server {
             Who::E(e) => self.ent_score_name(e),
             Who::Mob(m) => crate::nbtio::uuid_text(m.uuid),
             Who::Proj(p) => crate::nbtio::uuid_text(p.uuid),
+            Who::Cloud(c) => crate::nbtio::uuid_text(c.uuid),
         }
     }
 
@@ -1816,6 +1827,7 @@ impl Server {
             Who::E(e) => self.ent_team(e),
             Who::Mob(m) => self.team_of_mob(m),
             Who::Proj(p) => self.cmd.scores.team_of_uuid(p.uuid),
+            Who::Cloud(c) => self.cmd.scores.team_of_uuid(c.uuid),
         }
     }
 
@@ -1823,11 +1835,18 @@ impl Server {
     pub(super) fn w_display(&self, w: Who<'_>) -> rc_text::Component {
         let ty = self.w_type(w);
         let name = self.w_custom_name(w).as_ref().and_then(rc_text::from_nbt);
-        let name = name.unwrap_or_else(|| crate::commands::ents::type_name(&ty));
+        let name = name.unwrap_or_else(|| match w {
+            Who::E(e) if !e.is_player() => self.ent_name(e),
+            Who::Mob(m) => {
+                crate::commands::ents::villager_name(m).unwrap_or_else(|| crate::commands::ents::type_name(&ty))
+            }
+            _ => crate::commands::ents::type_name(&ty),
+        });
         let uuid = match w {
             Who::E(e) => self.ent_uuid(e),
             Who::Mob(m) => m.uuid,
             Who::Proj(p) => p.uuid,
+            Who::Cloud(c) => c.uuid,
         };
         Self::named_display(name, self.w_score_name(w), self.w_team(w), (ty.into_owned(), uuid))
     }

@@ -145,6 +145,7 @@ fn dimension_state_stays_with_its_world() {
         removed: false,
         rank: 0,
         seen: true,
+        kept: Default::default(),
     };
     p.s.mobs.ill.fangs.push(fangs(9001, 5, false));
     // Already bitten (its bite event went out before the player left).

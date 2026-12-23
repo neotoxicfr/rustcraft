@@ -665,13 +665,13 @@ impl Server {
 
     /// Damage a block, a fire or an explosion does to a projectile; true if it is hurt. Only the
     /// shulker bullet is (any damage breaks it). A fireball ignores it; the others only send their
-    /// velocity again.
+    /// velocity again, unless protected (nobody causes this damage, and none of it gets through).
     pub(crate) fn proj_hurt(&mut self, p: &mut Proj) -> bool {
         if p.kind == PKind::ShulkerBullet {
             self.bullet_break(p);
             return true;
         }
-        p.sync_velocity |= !p.kind.hurting() && p.kind != PKind::EyeOfEnder;
+        p.sync_velocity |= !p.common.protected() && !p.kind.hurting() && p.kind != PKind::EyeOfEnder;
         false
     }
 
@@ -830,7 +830,7 @@ impl Server {
         if !p.in_water {
             p.vel = p.vel.map(|v| v * f64::from(0.99f32));
         }
-        if physics && !p.in_ground && !p.no_gravity {
+        if physics && !p.in_ground && !p.kept.no_gravity {
             p.vel[1] -= PKind::Arrow.gravity();
         }
         let pushed = !p.in_ground;
@@ -945,7 +945,7 @@ impl Server {
         if p.first_tick {
             self.thrown_in_column(p);
         }
-        if !p.no_gravity {
+        if !p.kept.no_gravity {
             p.vel[1] -= p.kind.gravity();
         }
         let inertia = if p.in_water { 0.8f32 } else { 0.99f32 };
@@ -1004,7 +1004,7 @@ impl Server {
             return;
         }
         p.vel = v.map(|c| c * f64::from(0.99f32));
-        if !p.no_gravity {
+        if !p.kept.no_gravity {
             p.vel[1] -= p.kind.gravity();
         }
         p.pos = std::array::from_fn(|i| p.pos[i] + v[i]);
@@ -1056,7 +1056,7 @@ impl Server {
         let yr = (atan2(v[0], v[2]) * DEG) as f32;
         p.pitch = lerp_rotation(p.pitch, xr);
         p.yaw = lerp_rotation(p.yaw, yr);
-        if p.fw_life == 0 && !p.silent {
+        if p.fw_life == 0 && !p.kept.silent {
             self.world_sound("minecraft:entity.firework_rocket.launch", 8, p.pos, 3.0, 1.0);
         }
         p.fw_life += 1;

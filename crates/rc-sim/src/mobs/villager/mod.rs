@@ -607,11 +607,8 @@ impl Server {
         let menu = crate::menus::Menu::merchant(window, trade);
         let title = match &m.custom_name {
             Some(n) => rc_text::from_nbt(n),
-            None if m.kind == Kind::Villager => {
-                let prof = super::variants::PROFESSIONS.get(m.villager[1] as usize).copied().unwrap_or("none");
-                Some(rc_text::Component::translate(format!("entity.minecraft.villager.{prof}"), Vec::new()))
-            }
-            None => Some(rc_text::Component::translate("entity.minecraft.wandering_trader", Vec::new())),
+            None => crate::commands::ents::villager_name(m)
+                .or_else(|| Some(rc_text::Component::translate("entity.minecraft.wandering_trader", Vec::new()))),
         };
         self.open_menu(menu, title);
         self.merchant_resend(m);

@@ -197,10 +197,11 @@ fn entity_chunks_saved_from_lent_compounds() {
 #[test]
 fn ground_item_and_orb_sizes() {
     // +8 each: the tracker keeps one more fingerprint, the oxygen bonus of a living entity. Then
-    // +8 for an item: the player who threw it, kept apart.
+    // +24 for an item and an orb: their own UUID (16), saved and read back, and the block of their
+    // uncommon fields (8: name, tags, silence…).
     let sizes = [
-        ("item", std::mem::size_of::<crate::drops::ItemEnt>(), 384),
-        ("orb", std::mem::size_of::<crate::drops::Orb>(), 296),
+        ("item", std::mem::size_of::<crate::drops::ItemEnt>(), 400),
+        ("orb", std::mem::size_of::<crate::drops::Orb>(), 320),
         ("tracker", std::mem::size_of::<crate::mobs::track::Tracker>(), 192),
     ];
     for (name, size, bound) in sizes {

@@ -119,8 +119,7 @@ pushed entity, the damage only those that ride nothing, like the game (L10-ENT).
 projectiles, dropped items and experience orbs. Items and orbs carry the game's common entity part
 (`fall_distance`, `Fire`, `Air`, `OnGround`, `Invulnerable`, `PortalCooldown`), in its order, in the
 save and in `/data` alike (one writer), read back at load, summon and `/data` (one reader); an
-`Invulnerable` one only takes the damage of `bypasses_invulnerability` (L10-ENT). Still missing for
-them: their UUID (derived from the identifier, never the world's), the optional fields
-(`CustomName`, `Tags`, `data`, `Silent`, `NoGravity`, `Glowing`, `TicksFrozen`, `HasVisualFire`,
-`invulnerable_time`, the item's `Owner`), the orb's random yaw, and a creative player's damage
-through the invulnerability (no source carried down to them).
+`Invulnerable` one only takes the damage of `bypasses_invulnerability` (L10-ENT) or of a player in
+creative mode. Their UUID, name, tags, `data`, silence, weightlessness, glow, freezing and visual
+fire, the item's `Thrower` and `Owner` are kept, saved and changed by `/data` too
+(`common_fields.rs`). Still missing for them: the orb's random yaw.

@@ -102,6 +102,7 @@ mod tick_stages; // composition of the slowest ticks (`RUSTCRAFT_PERFLOG_STAGES`
 mod helper_pool; // short parallel jobs of the server, on threads kept apart from chunk generation
 // Mobs (S4).
 pub mod mobs;
+mod common_fields;
 mod zone_loading; // chunks loaded around the players without being sent to them
 mod walk; // L10-ORDER: one entity walk for every family, in list order
 pub(crate) mod decoration;
@@ -295,6 +296,8 @@ mod tests_opt;
 mod tests_c6m02;
 #[cfg(test)]
 mod collision_walk_tests;
+#[cfg(test)]
+mod tests_ecarts_m06;
 #[cfg(test)]
 mod tests_light_update_sections;
 #[cfg(test)]

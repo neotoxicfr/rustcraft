@@ -267,6 +267,7 @@ impl Server {
             return;
         }
         c.removed = true;
+        self.entity_scores_removed(c.uuid);
         if c.kind.container_size() > 0 {
             self.cart_unpack_loot(c, false);
             let items: Vec<Stack> = c.items.iter_mut().filter_map(Option::take).collect();
