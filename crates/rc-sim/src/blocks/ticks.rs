@@ -286,6 +286,9 @@ pub(crate) struct TickQueue {
     to_run_set: HashSet<(P, u32)>,
     /// Heads of the due ticking chunks during a collection, kept between ticks for its capacity.
     due_heads: BinaryHeap<Reverse<Head>>,
+    /// Ticks taken out of `to_run` since the current run began, in order: an area copy made by one
+    /// of them still copies them.
+    already_run: Vec<Tick>,
 }
 
 fn chunk_of(p: P) -> (i32, i32) {
@@ -490,12 +493,14 @@ impl TickQueue {
     pub fn pop_next(&mut self) -> Option<Tick> {
         let t = self.to_run.pop_front()?;
         self.to_run_set.remove(&(t.pos, t.kind));
+        self.already_run.push(t);
         Some(t)
     }
 
     pub fn cleanup(&mut self) {
         self.to_run.clear();
         self.to_run_set.clear();
+        self.already_run.clear();
     }
 
     /// The saved ticks of chunk `ch`, held asleep like the game until the chunk can tick
@@ -530,11 +535,13 @@ impl TickQueue {
         self.containers.get(&ch).map_or(&[], |c| &c.asleep)
     }
 
-    /// Pending ticks inside the box `min..=max` (those queued for the current tick included, those
-    /// asleep left out), for an area copy (`clone`); only the chunks of the box are visited.
+    /// Ticks inside the box `min..=max` for an area copy (`clone`), like the game: those already
+    /// run during the current run (a command block cloning itself hands its own tick over), those
+    /// still queued for it, then the pending ones; only the chunks of the box are visited.
     pub fn in_box(&self, min: P, max: P) -> Vec<Tick> {
         let inside = |p: &P| (0..3).all(|i| p[i] >= min[i] && p[i] <= max[i]);
-        let mut v: Vec<Tick> = self.to_run.iter().filter(|t| inside(&t.pos)).copied().collect();
+        let mut v: Vec<Tick> =
+            self.already_run.iter().chain(&self.to_run).filter(|t| inside(&t.pos)).copied().collect();
         for cx in (min[0] >> 4)..=(max[0] >> 4) {
             for cz in (min[2] >> 4)..=(max[2] >> 4) {
                 if let Some(c) = self.containers.get(&(cx, cz)) {
@@ -545,9 +552,9 @@ impl TickQueue {
         v
     }
 
-    /// Drops the pending ticks inside the box `min..=max` (those queued for the current tick
-    /// included, those still asleep kept, like the game); only the chunks of the box are visited, a
-    /// chunk keeps its next due time.
+    /// Drops the pending ticks inside the box `min..=max` (those queued for the current tick or
+    /// already run by it included, those still asleep kept, like the game); only the chunks of the
+    /// box are visited, a chunk keeps its next due time.
     pub fn clear_box(&mut self, min: P, max: P) {
         let inside = |p: &P| (0..3).all(|i| p[i] >= min[i] && p[i] <= max[i]);
         for cx in (min[0] >> 4)..=(max[0] >> 4) {
@@ -577,6 +584,7 @@ impl TickQueue {
             self.to_run.retain(|t| !inside(&t.pos));
             self.to_run_set.retain(|(p, _)| !inside(p));
         }
+        self.already_run.retain(|t| !inside(&t.pos));
     }
 
     /// Pending ticks of a chunk, sorted, without the sleeping ones.

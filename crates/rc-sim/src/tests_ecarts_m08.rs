@@ -1,5 +1,5 @@
 //! Chunks that become active: the marked water, lava and plants of the generation, the saved
-//! scheduled ticks. Fresh flat
+//! scheduled ticks; ticks copied by `/clone`. Fresh flat
 //! world; the 26.3 data cache and the client jar
 //! are required (absent: FAILURE).
 
@@ -177,5 +177,29 @@ fn saved_ticks_sleep_until_the_neighbours_are_there() {
     assert_eq!(block(&p, here(10, -60, 9)), "minecraft:water", "due 3 ticks after the last neighbour");
     game_ticks(&mut p, 2);
     assert_eq!(saved_delays(&mut p, "block_ticks"), [0i64; 0], "due 5 ticks after the last neighbour");
+    finish(p, dir);
+}
+
+/// `/clone` copies the ticks already run in the current game tick too: a command block that copies
+/// itself hands its own tick over, so the copy runs in turn on the next tick. Before: only the
+/// ticks still waiting were copied, the chain stopped at the first copy.
+#[test]
+fn a_command_block_copying_itself_hands_its_tick_over() {
+    let (mut p, dir) = open("m08-clone");
+    let copy = "minecraft:command_block{Command:\"clone ~ ~ ~ ~ ~ ~ ~ ~ ~2\"}";
+    run(&mut p, &format!("setblock 4 -60 4 {copy}"));
+    run(&mut p, "setblock 5 -60 4 minecraft:redstone_block");
+    let command_block = u32::from(p.s.bs.t.block_id("minecraft:command_block"));
+    // A count of game ticks, not a duration: the powered block runs on the next one.
+    for _ in 0..5 {
+        game_ticks(&mut p, 1);
+        if block(&p, [4, -60, 6]) == "minecraft:command_block" {
+            break;
+        }
+    }
+    assert_eq!(block(&p, [4, -60, 6]), "minecraft:command_block", "setup: the first copy");
+    assert!(p.s.bs.block_ticks.has([4, -60, 6], command_block), "the copy got no tick");
+    game_ticks(&mut p, 1);
+    assert_eq!(block(&p, [4, -60, 8]), "minecraft:command_block", "the copy did not run in turn");
     finish(p, dir);
 }
