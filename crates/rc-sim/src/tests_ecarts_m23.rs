@@ -356,6 +356,105 @@ fn a_hung_entity_stays_on_its_block() {
     }
 }
 
+/// Block and position of the only entity `id`.
+fn attached_at(p: &Probe, id: &str) -> (Vec<i32>, [f64; 3]) {
+    let e = &kept(p, id)[0];
+    let Some(Nbt::IntArray(block)) = e.get("block_pos") else { panic!("{id}: no block") };
+    (block.clone(), crate::nbtio::f64s::<3>(e.get("Pos")).expect("position"))
+}
+
+/// Last position the client was given by a teleport since the last look.
+fn told(p: &mut Probe) -> Option<[f64; 3]> {
+    use rc_client::EntityEvent::Teleport;
+    p.take_events().iter().rev().find_map(|e| if let Event::Entity(Teleport(t)) = e { Some(t.pos) } else { None })
+}
+
+/// What is attached to a block and teleported by a command is attached to the block of the point it
+/// arrives at, back in its place there, whether it was summoned or put by hand, and the client is
+/// told that place (the block itself for a painting). Fails on the code before: it stayed on its
+/// former block.
+#[test]
+fn a_teleported_attached_entity_changes_blocks() {
+    let (mut p, _dir) = open("m23-attached-tp");
+    // The painting is two blocks wide: its middle lies on the edge of the next block.
+    let wide = "facing:0b,variant:\"minecraft:pool\"";
+    for (kind, fields, place, seen) in [
+        ("item_frame", "Facing:3b,Fixed:1b", [0.5, 0.5, 0.031_25], [0.5, 0.5, 0.031_25]),
+        ("painting", wide, [1.0, 0.5, 0.031_25], [0.0; 3]),
+        ("cushion", "", [0.25, 0.0, 0.75], [0.25, 0.0, 0.75]),
+    ] {
+        let id = format!("minecraft:{kind}");
+        let at = |block: [i32; 3], d: [f64; 3]| std::array::from_fn::<f64, 3, _>(|i| f64::from(block[i]) + d[i]);
+        cmd(&mut p, &format!("summon {id} 2.25 -60 1.75 {{block_pos:[I;4,-60,1],{fields}}}"));
+        assert_eq!(attached_at(&p, &id), (vec![2, -60, 1], at([2, -60, 1], place)), "{kind} summoned");
+        let _ = told(&mut p);
+        cmd(&mut p, &format!("tp @e[type={id}] 5.25 -60 1.75"));
+        assert_eq!(attached_at(&p, &id), (vec![5, -60, 1], at([5, -60, 1], place)), "{kind} teleported");
+        assert_eq!(told(&mut p), Some(at([5, -60, 1], seen)), "{kind}: told to the client");
+        cmd(&mut p, &format!("spreadplayers 20 20 1 2 false @e[type={id}]"));
+        let (block, pos) = attached_at(&p, &id);
+        assert!(block[0] > 10 && block[2] > 10, "{kind} spread: {block:?}");
+        assert_eq!(pos.map(|v| v.floor() as i32)[2], block[2], "{kind} spread");
+    }
+}
+
+/// The same for a frame hung by hand on a wall: its next check looks at the new block.
+#[test]
+fn a_frame_hung_by_hand_follows_its_teleport() {
+    let (mut p, _dir) = open("m23-hand-frame-tp");
+    for x in [2, 5] {
+        cmd(&mut p, &format!("setblock {x} -60 0 minecraft:stone"));
+    }
+    hold(&mut p, stack("minecraft:item_frame", 1));
+    assert!(p.s.use_hand_on_block(0, [2, -60, 0], crate::blocks::Dir::South, [0.5, 0.5, 1.0]));
+    assert_eq!(attached_at(&p, "minecraft:item_frame").0, [2, -60, 1]);
+    cmd(&mut p, "tp @e[type=minecraft:item_frame] 5 -60 1");
+    assert_eq!(attached_at(&p, "minecraft:item_frame"), (vec![5, -60, 1], [5.5, -59.5, 1.031_25]));
+    let checks = |p: &mut Probe| {
+        for _ in 0..=100 {
+            p.s.game_tick();
+            p.s.tick += 1;
+        }
+        kept(p, "minecraft:item_frame").len()
+    };
+    cmd(&mut p, "setblock 2 -60 0 minecraft:air");
+    assert_eq!(checks(&mut p), 1, "its former wall gone");
+    cmd(&mut p, "setblock 5 -60 0 minecraft:air");
+    assert_eq!(checks(&mut p), 0, "its wall gone");
+}
+
+/// Turned by `/rotate`, a painting two blocks wide keeps its block, for the server and for the
+/// client, though its middle lies in the next one. Fails on the code before for the client: it was
+/// told the middle, and hung the painting one block further.
+#[test]
+fn a_turned_painting_keeps_its_block() {
+    let (mut p, _dir) = open("m23-painting-rotate");
+    cmd(&mut p, "summon minecraft:painting 2 -60 1 {facing:0b,variant:\"minecraft:pool\"}");
+    let hung = (vec![2, -60, 1], [3.0, -59.5, 1.031_25]);
+    assert_eq!(attached_at(&p, "minecraft:painting"), hung);
+    for turn in ["90 0", "facing 8 -60 8"] {
+        let _ = told(&mut p);
+        cmd(&mut p, &format!("rotate @e[type=minecraft:painting,limit=1] {turn}"));
+        assert_eq!(attached_at(&p, "minecraft:painting"), hung, "{turn}");
+        assert!(told(&mut p).is_none_or(|at| at == [2.0, -60.0, 1.0]), "{turn}: told to the client");
+    }
+}
+
+/// A frame whose block `/data` changes is shown on it at once. Fails on the code before: the client
+/// kept it on the former one.
+#[test]
+fn a_frame_moved_by_data_is_told_to_the_client() {
+    let (mut p, _dir) = open("m23-frame-data-told");
+    cmd(&mut p, "summon minecraft:item_frame 2 -60 1 {Facing:3b,Fixed:1b}");
+    let mut data = |fields: &str| {
+        let _ = told(&mut p);
+        cmd(&mut p, &format!("data merge entity @e[type=minecraft:item_frame,limit=1] {{{fields}}}"));
+        told(&mut p)
+    };
+    assert_eq!(data("block_pos:[I;3,-60,1]"), Some([3.5, -59.5, 1.031_25]));
+    assert_eq!(data("ItemRotation:1b"), None, "left on its block");
+}
+
 /// The frame a new structure hangs with its item (elytra of an end ship) makes its sound too, from
 /// its place. Fails on the code before: silent.
 #[test]

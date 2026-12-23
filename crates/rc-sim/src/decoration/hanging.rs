@@ -6,8 +6,8 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use super::{
-    DKind, Use, base_fields, block_pos_of, dbl, dir_2d, dir_3d, flag, frame_box, kind_of, named, painting_box,
-    put_after, value_2d,
+    DKind, Use, base_fields, block_pos_of, dbl, dir_2d, dir_3d, flag, floor_pos, frame_box, kind_of, named,
+    painting_box, put_after, value_2d,
 };
 use crate::blocks::{Dir, Kind, P, rel};
 use crate::mobs::mob::Ent;
@@ -73,6 +73,20 @@ impl Server {
         if let Some(b) = self.deco_box(e) {
             nbtio::set(e, "Pos", dbl(center(&b)));
         }
+    }
+
+    /// The compound `e` put at `pos`: what is attached to a block now is to the one of `pos`, a frame
+    /// or a painting back against its side, a knot in its middle; a cushion lies at `pos` itself.
+    pub(crate) fn put_kept_at(&self, e: &mut Nbt, pos: [f64; 3]) {
+        nbtio::set(e, "Pos", dbl(pos));
+        let Some(k) = kind_of(e).filter(|k| k.attached()) else { return };
+        let block = floor_pos(pos);
+        nbtio::set(e, "block_pos", Nbt::IntArray(block.to_vec()));
+        if k == DKind::Knot {
+            let [x, y, z] = block.map(f64::from);
+            nbtio::set(e, "Pos", dbl([x + 0.5, y + 0.375, z + 0.5]));
+        }
+        self.settle_hung(e, None);
     }
 
     /// Painting variants as synchronised with the clients: the pack stack's, in identifier order
