@@ -82,6 +82,14 @@ struct List {
     rect: (f32, f32, f32, f32),
 }
 
+impl List {
+    /// The mouse is on the list, its right and lower edges included.
+    fn contains(&self, m: (f32, f32)) -> bool {
+        let (x, y, w, h) = self.rect;
+        m.0 >= x && m.0 < x + w + 1.0 && m.1 >= y && m.1 < y + h + 1.0
+    }
+}
+
 struct Waiting {
     id: i32,
     input: Vec<char>,
@@ -196,7 +204,7 @@ impl crate::App {
                             self.confirm_press(i);
                         }
                     } else if self.chat.is_open() {
-                        self.chat_click_at(m, step == "sclick");
+                        self.chat_click_at(m, true, step == "sclick");
                     }
                 }
                 None
@@ -275,7 +283,7 @@ impl crate::App {
                 point = Some(at);
             }
             crate::pick::Hit::Entity { id, .. } => {
-                entity = self.entities.map.get(&id).map(|e| uuid_text(e.uuid));
+                entity = self.entities.aimed_uuid(id).map(uuid_text);
             }
             crate::pick::Hit::Miss => {}
         }
@@ -795,11 +803,10 @@ impl CommandUi {
     /// Click in the list: selects and applies the line.
     pub fn click(&mut self, chat: &mut Chat, m: (f32, f32)) -> bool {
         let Some(l) = &self.list else { return false };
-        let (x, y, w, h) = l.rect;
-        if !(m.0 >= x && m.0 < x + w && m.1 >= y && m.1 < y + h) {
+        if !l.contains(m) {
             return false;
         }
-        let line = ((m.1 - y) / 12.0).floor() as usize + l.offset;
+        let line = ((m.1 - l.rect.1) / 12.0).floor() as usize + l.offset;
         if line < l.items.len() {
             self.select(chat, line as i64);
             self.use_suggestion(chat);
@@ -811,8 +818,7 @@ impl CommandUi {
     pub fn wheel(&mut self, m: (f32, f32), d: f64) -> bool {
         let lines = self.lines();
         let Some(l) = &mut self.list else { return false };
-        let (x, y, w, h) = l.rect;
-        if !(m.0 >= x && m.0 < x + w && m.1 >= y && m.1 < y + h) {
+        if !l.contains(m) {
             return false;
         }
         let max = l.items.len().saturating_sub(lines) as i64;
@@ -919,6 +925,7 @@ impl CommandUi {
                     crate::widgets::draw_tooltip(gui, q, &[chars], (m.0 as i32, m.1 as i32, 0, 0), Some(m));
                 }
             }
+            crate::widgets::button_cursor(mouse.is_some_and(|m| l.contains(m)), true);
             return;
         }
         if self.usage.is_empty() {

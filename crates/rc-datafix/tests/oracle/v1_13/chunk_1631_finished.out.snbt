@@ -1,0 +1,241 @@
+{
+    Status: "minecraft:empty",
+    zPos: 0,
+    block_entities: [
+        {
+            x: 1,
+            y: 5,
+            z: 1,
+            Items: [{count: 1, Slot: 0b, id: "minecraft:red_dye"}],
+            id: "minecraft:chest"
+        }
+    ],
+    LastUpdate: 100L,
+    structures: {starts: {}, References: {"minecraft:mineshaft": [L; 1]}},
+    InhabitedTime: 20L,
+    xPos: 0,
+    Heightmaps: {
+        MOTION_BLOCKING: [L; 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 9279146565],
+        WORLD_SURFACE: [L; 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 9279146565]
+    },
+    blending_data: {max_section: 16, min_section: 0},
+    sections: [
+        {
+            Y: 0b,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {
+                data: [L; 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                palette: [
+                    {id: "minecraft:air"},
+                    {id: "minecraft:bedrock"},
+                    {id: "minecraft:dirt"},
+                    {properties: {snowy: "false"}, id: "minecraft:grass_block"},
+                    {
+                        properties: {waterlogged: "false", facing: "north", type: "single"},
+                        id: "minecraft:trapped_chest"
+                    },
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"}
+                ]
+            }
+        },
+        {
+            Y: -4,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: -3,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: -2,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: -1,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 1,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 2,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 3,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 4,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 5,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 6,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 7,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 8,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 9,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 10,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 11,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 12,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 13,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 14,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 15,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 16,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 17,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 18,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 19,
+            biomes: {
+                data: [L; -6872404724144910256, -6872404724144910256],
+                palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
+            },
+            block_states: {palette: [{id: "minecraft:air"}]}
+        }
+    ],
+    ToBeTicked: [[], [], [], [], [], [], [], []],
+    entities: [],
+    block_ticks: [],
+    PostProcessing: [[], [], [], [], [], [], [], [], [], []],
+    DataVersion: 1631,
+    CarvingMasks: {},
+    below_zero_retrogen: {target_status: "minecraft:spawn", missing_bedrock: [L;]},
+    LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
+    fluid_ticks: []
+}

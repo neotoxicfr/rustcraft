@@ -1,0 +1,248 @@
+{
+    block_entities: [
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://[::1]"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {
+                text: "a",
+                click_event: {action: "open_url", url: "https://u:p@[fe80::1%eth0]:8080/a?b#c"}
+            },
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://[1::2]:"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://é/%2F"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http:a"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http:/a"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http:///a"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://?"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://#"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://a?[b]#[c]"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://[::ffff:1.2.3.4]/"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://[1:2:3:4:5:6:7:8]"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://[1:2:3:4:5:6:1.2.3.4]"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://[::]:0"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://a%40@[::1]"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://[::1%a_b.c]"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://[::1]:2147483647/"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://[::1]?q"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://é@[::1]"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "HTTPS:?a"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http:?"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://﻿"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "open_url", url: "http://😀"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 12}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 1}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 310}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 2147483647}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 1}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 10}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 12}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 99}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 5}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 2}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 1}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 2147483647}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 3}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 5}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "change_page", page: 3}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "run_command", command: "/a"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {action: "run_command", command: ""}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "run_command", command: "😀"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "run_command", command: 5}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a", click_event: {action: "run_command"}}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: {path: 5, action: "open_file"}},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", click_event: {action: "suggest_command", command: "x"}},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a", click_event: {action: 5, value: "x"}}, id: "minecraft:banner"},
+        {CustomName: {text: "a", click_event: "x"}, id: "minecraft:banner"},
+        {CustomName: {text: "a", click_event: 5}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", click_event: [{action: "open_file", value: "x"}]},
+            id: "minecraft:banner"
+        },
+        {CustomName: {click_event: 1, text: "a"}, id: "minecraft:banner"},
+        {
+            CustomName: {hover_event: {action: "y"}, click_event: {action: "x"}, text: "a"},
+            id: "minecraft:banner"
+        }
+    ],
+    DataVersion: 4291
+}

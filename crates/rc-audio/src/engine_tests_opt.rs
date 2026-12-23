@@ -53,7 +53,7 @@ pub(super) fn headless(opt: Opt, name: &str) -> (AudioEngine, Mixer) {
     (e, m)
 }
 
-fn mono_at(p: [f64; 3], seed: i64) -> SoundRequest {
+pub(super) fn mono_at(p: [f64; 3], seed: i64) -> SoundRequest {
     SoundRequest::new("test.mono", Category::Block).at(p).seed(Some(seed))
 }
 
@@ -473,10 +473,10 @@ fn reopen_without_outbox_releases_old_output_when_stop_lost() {
 
 // --- C4-M24: allocation-free launch (`RUSTCRAFT_OPT_SOUNDIDS`) ---
 
-/// Reserve counters equal to the recount of the instances.
-fn check_counts(e: &AudioEngine) {
-    let n = e.instances.values().filter(|i| i.stream).count();
-    assert_eq!(e.counts, [e.instances.len() - n, n], "reserve counters");
+/// Reserve counters equal to the recount of the instances that hold a channel.
+pub(super) fn check_counts(e: &AudioEngine) {
+    let held = |stream: bool| e.instances.values().filter(|i| i.holds_channel && i.stream == stream).count();
+    assert_eq!(e.counts, [held(false), held(true)], "reserve counters");
 }
 
 /// Normal reserve full (246 loops and one repeated sound): each repeat takes the place of its
@@ -503,13 +503,17 @@ fn repeat_replaces_its_finished_instance_in_a_full_reserve() {
             repeats += usize::from(e.instances[&r.0].start_tick != before);
         }
         assert!(repeats >= 2, "{name}: {repeats} repeats, the sound never ended: empty proof");
+        // Between two repeats its channel is free for any sound; while it plays, none is.
+        while e.instances[&r.0].state != State::Playing {
+            e.tick();
+        }
         assert!(e.play_request(mono_at([0.0; 3], 3)).is_none(), "{name}: new sound accepted by a full reserve");
     }
 }
 
 /// Singleplayer pause: a music track that ends releases its channel at once (the music manager
-/// then sees it gone), without the counter or the deferred queue moving; other ended sounds keep
-/// theirs until the game resumes.
+/// then sees it gone), without the counter or the deferred queue moving; other ended sounds stay
+/// followed until the game resumes.
 #[test]
 fn paused_tick_releases_ended_music() {
     let (mut e, mut m) = headless(Opt::NEW, "paused-music");
@@ -524,8 +528,8 @@ fn paused_tick_releases_ended_music() {
         e.tick_paused();
     }
     assert!(!e.is_playing(music) && !e.is_playing(click), "sounds not played to the end");
-    assert!(!e.is_active(music), "ended music still holds its channel during the pause");
-    assert!(e.is_active(click), "ended interface sound released during the pause");
+    assert!(!e.is_active(music), "ended music still followed during the pause");
+    assert!(e.is_active(click), "ended interface sound forgotten during the pause");
     assert_eq!(e.ticks, ticks, "counter moved during the pause");
     assert!(e.is_active(later) && !e.instances.contains_key(&later.0), "deferred sound started during the pause");
     check_counts(&e);

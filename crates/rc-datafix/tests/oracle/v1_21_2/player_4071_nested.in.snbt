@@ -1,0 +1,50 @@
+{
+    DataVersion: 4071,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:chest",
+            count: 1,
+            components: {
+                "minecraft:custom_model_data": 129,
+                "minecraft:bees": [{entity_data: {id: "minecraft:salmon"}, ticks_in_hive: 1}],
+                "minecraft:block_entity_data": {id: "furnace", BurnTime: 130s},
+                "minecraft:bundle_contents": [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 131}}],
+                "minecraft:charged_projectiles": [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 132}}],
+                "minecraft:container": [
+                    {
+                        slot: 0,
+                        item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 133}}
+                    }
+                ],
+                "minecraft:entity_data": {id: "minecraft:salmon"},
+                "minecraft:use_remainder": {id: "stone", count: 1, components: {"minecraft:custom_model_data": 134}},
+                "minecraft:custom_name": "\"t135\"",
+                "minecraft:item_name": "\"t136\"",
+                "minecraft:lore": ["\"t137\"", "\"t138\""],
+                "minecraft:can_break": {predicates: [{blocks: "stone"}, {blocks: ["stone", "minecraft:dirt"]}]},
+                "minecraft:pot_decorations": ["brick"],
+                "minecraft:equippable": {slot: "head", model: "a:b", allowed_entities: ["pig"]},
+                "minecraft:written_book_content": {
+                    title: {raw: "t"},
+                    author: "a",
+                    pages: [{raw: "\"t139\"", filtered: "\"t140\""}, "\"t141\""]
+                },
+                "minecraft:food": {
+                    using_converts_to: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 142}}
+                },
+                custom_name: "\"t143\""
+            }
+        },
+        {Slot: 102b, id: "stone", count: 1, components: {"minecraft:custom_model_data": 144}}
+    ],
+    EnderItems: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 145}}],
+    RootVehicle: {
+        Attach: [I; 1, 2, 3, 4],
+        Entity: {id: "minecraft:oak_boat", Passengers: [{id: "minecraft:salmon"}]}
+    },
+    ender_pearls: [{id: "minecraft:ender_pearl", CustomName: "\"t146\""}],
+    ShoulderEntityLeft: {id: "minecraft:parrot", CustomName: "\"t147\""},
+    ShoulderEntityRight: {id: "minecraft:salmon"},
+    recipeBook: {recipes: ["minecraft:stick"], toBeDisplayed: ["minecraft:stick"]}
+}

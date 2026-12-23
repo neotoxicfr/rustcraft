@@ -1,0 +1,5 @@
+{
+    RootVehicle: {Entity: {locator_bar_icon: "x", id: "minecraft:horse"}},
+    DataVersion: 4423,
+    Inventory: [{count: 1, Slot: 0b, id: "minecraft:chain"}]
+}

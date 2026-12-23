@@ -145,13 +145,10 @@ pub fn define_data(m: &mut Mob) {
     m.define(17, Meta::Int(0));
 }
 
-/// Own values, called after the common values.
+/// Own values, called after the common values (the drowned has none: its swimming and its raised
+/// trident are common flags).
 pub fn sync_data(m: &mut Mob) {
     match m.kind {
-        Kind::Drowned => {
-            // Raised trident (item in hand in use); swimming is a shared flag set with the others.
-            m.set(8, Meta::Byte(i8::from(m.use_ticks >= 0)));
-        }
         Kind::Guardian | Kind::ElderGuardian => {
             m.set(16, Meta::Bool(m.aqua.moving));
             let id = if m.aqua.beam.is_some() { m.aqua.beam_id } else { 0 };

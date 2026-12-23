@@ -728,6 +728,14 @@ impl Server {
         }
     }
 
+    /// Dragon (alive) and current box of the part of network id `id` (dragon id + 1..8).
+    pub(crate) fn dragon_part_box(&self, id: i32) -> Option<(i32, rc_physics::Aabb)> {
+        self.mobs.list.iter().filter(|m| m.alive()).find_map(|m| {
+            let part = usize::try_from(id.checked_sub(m.id)?.checked_sub(1)?).ok().filter(|p| *p < 8)?;
+            m.end.dragon.as_ref().map(|d| (m.id, part_box(d, part)))
+        })
+    }
+
     /// Player hit on a dragon part (dragon id + 1..8); true if handled.
     pub(crate) fn dragon_part_attacked(&mut self, id: i32) -> bool {
         let Some(i) = self.mobs.list.slots().iter().position(|o| {
@@ -741,13 +749,7 @@ impl Server {
         }
         let Some(mut m) = self.mobs.list.take(i) else { return true };
         let part = (id - m.id - 1) as usize;
-        let reach_ok = m.end.dragon.as_ref().is_some_and(|d| {
-            let b = part_box(d, part);
-            let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-            let c: [f64; 3] = std::array::from_fn(|k| eye[k].clamp(b.min[k], b.max[k]));
-            super::super::mth::dist2(eye, c) < 36.0
-        });
-        if reach_ok && m.alive() {
+        if m.end.dragon.is_some() && m.alive() {
             self.mobs.end.part = Some(part);
             self.mobs.end.part_attack = true;
             self.player_attack_mob(&mut m);

@@ -109,8 +109,10 @@ Examples: overridden CJK glyph 0..15 → L 16, advance 9; hangul 1..15 → L 15,
   `font/include/space.json`). Its providers are inserted at this point. Missing reference or
   cycle → the font that contains it fails entirely (warning).
 - `ttf`: `file` (prefix `font/`), `size` (11), `oversample` (1), `shift` ([x, y], −512..512,
-  default [0, 0]), `skip` (string or list of strings concatenated). FreeType, TrueType format
-  required. **Unused by the vanilla fonts**; detailed rendering **[not verified]**, not to be
+  default [0, 0]), `skip` (string or list of strings concatenated). TrueType
+  format required: a font with CFF outlines is refused, and the whole font of the pack with it. So
+  is one without Unicode characters: they come from the Unicode table of the file, or from the
+  glyph names if it has neither that nor a symbol table. **Unused by the vanilla fonts**; detailed rendering **[not verified]**, not to be
   implemented until a pack requires it.
 
 ### 2.6 Filters and options

@@ -1,0 +1,6 @@
+{
+DataVersion: 4061, xPos: 0, yPos: -4, zPos: 0, Status: "minecraft:full",
+block_entities: [
+  {id: "minecraft:chest", x: 0, y: 0, z: 0, Lock: "a	b"}
+]
+}

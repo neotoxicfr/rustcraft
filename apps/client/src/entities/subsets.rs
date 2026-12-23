@@ -1,6 +1,6 @@
 //! Rare subsets of the entities kept as they change, so that a frame or a tick does not walk every
 //! entity to find the few it works on (glowing outlines, ghosts, name tags, guardian beams,
-//! fishing lines, monster effects, mob effect swirls).
+//! fishing lines, monster effects, mob effect swirls, dragon parts under the crosshair).
 
 use hashbrown::{HashMap, HashSet};
 
@@ -13,8 +13,8 @@ pub(crate) fn entity_subsets_on() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_ENTITY_SUBSETS")
 }
 
-/// `RUSTCRAFT_OPT_RARE_KIND_LISTS=0`: guardians, fishing bobbers and monsters with client effects
-/// found by walking every entity (old path) instead of the lists kept at spawn.
+/// `RUSTCRAFT_OPT_RARE_KIND_LISTS=0`: guardians, fishing bobbers, dragons and monsters with client
+/// effects found by walking every entity (old path) instead of the lists kept at spawn.
 pub(crate) fn rare_kind_lists_on() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_RARE_KIND_LISTS")
 }
@@ -40,6 +40,8 @@ pub struct EntitySubsets {
     pub effect_mobs: HashSet<i32>,
     /// Firework rockets (those attached to the local player boost its glide).
     pub rockets: HashSet<i32>,
+    /// Ender dragons (the crosshair aims at their parts).
+    pub dragons: HashSet<i32>,
     /// Living entities whose data 10 lists at least one effect particle (swirls of `entity_fx`).
     pub effect_particles: HashSet<i32>,
 }
@@ -73,6 +75,10 @@ impl EntitySubsets {
         e.kind == "firework_rocket"
     }
 
+    pub fn is_dragon(e: &Entity) -> bool {
+        e.kind == "ender_dragon"
+    }
+
     pub fn has_effect_particles(e: &Entity) -> bool {
         !crate::entity_fx::effect_particle_list(e).is_empty()
     }
@@ -97,6 +103,9 @@ impl EntitySubsets {
             self.effect_mobs.insert(id);
         } else if Self::is_rocket(e) {
             self.rockets.insert(id);
+        }
+        if Self::is_dragon(e) {
+            self.dragons.insert(id);
         }
     }
 
@@ -135,6 +144,7 @@ impl EntitySubsets {
         keep(&mut self.bobbers, Self::is_bobber);
         keep(&mut self.effect_mobs, Self::is_effect_mob);
         keep(&mut self.rockets, Self::is_rocket);
+        keep(&mut self.dragons, Self::is_dragon);
         keep(&mut self.effect_particles, Self::has_effect_particles);
     }
 }

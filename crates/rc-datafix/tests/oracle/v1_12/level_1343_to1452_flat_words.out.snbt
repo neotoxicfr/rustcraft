@@ -1,0 +1,5 @@
+{
+    generatorOptions: "5*minecraft:jungle_planks;12;village(size=2 distance=9),decoration;more;and;more",
+    generatorName: "flat",
+    DataVersion: 1343
+}

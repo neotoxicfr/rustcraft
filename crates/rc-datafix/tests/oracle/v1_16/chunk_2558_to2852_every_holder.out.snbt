@@ -1,0 +1,297 @@
+{
+    block_entities: [
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:brewing_stand"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:chest"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:trapped_chest"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:dispenser"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:dropper"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:furnace"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:hopper"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:shulker_box"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:barrel"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:smoker"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:blast_furnace"},
+        {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:campfire"},
+        {id: "minecraft:jukebox", RecordItem: {id: "minecraft:dirt_path", Count: 1b}},
+        {Book: {id: "minecraft:dirt_path", Count: 1b}, id: "minecraft:lectern"},
+        {blockState: {Name: "minecraft:dirt_path"}, id: "minecraft:piston"},
+        {final_state: "minecraft:dirt_path", id: "minecraft:jigsaw"},
+        {
+            SpawnData: {entity: {pickup: 0b, id: "minecraft:arrow"}},
+            id: "minecraft:mob_spawner",
+            SpawnPotentials: [{data: {entity: {pickup: 0b, id: "minecraft:arrow"}}, weight: 2}]
+        },
+        {
+            id: "minecraft:beehive",
+            Bees: [{EntityData: {pickup: 0b, id: "minecraft:arrow"}, TicksInHive: 1}]
+        },
+        {listener: {event: {game_event: "step"}}, id: "minecraft:sculk_sensor"},
+        {Items: [{id: "minecraft:grass_path", Count: 1b}], id: "minecraft:my_box"},
+        {
+            Items: [
+                {
+                    id: "minecraft:shulker_box",
+                    Count: 1b,
+                    tag: {
+                        BlockEntityTag: {
+                            Items: [{id: "minecraft:dirt_path", Count: 1b}],
+                            id: "minecraft:shulker_box"
+                        }
+                    }
+                },
+                {
+                    id: "minecraft:mangrove_sign",
+                    Count: 1b,
+                    tag: {BlockEntityTag: {Items: [{id: "minecraft:grass_path", Count: 1b}]}}
+                },
+                {
+                    id: "minecraft:item_frame",
+                    Count: 1b,
+                    tag: {
+                        EntityTag: {Item: {id: "minecraft:dirt_path", Count: 1b}, id: "minecraft:item_frame"}
+                    }
+                },
+                {
+                    id: "minecraft:pig_spawn_egg",
+                    Count: 1b,
+                    tag: {EntityTag: {pickup: 1b, id: "minecraft:arrow"}}
+                },
+                {
+                    id: "minecraft:bundle",
+                    Count: 1b,
+                    tag: {Items: [{id: "minecraft:dirt_path", Count: 1b}]}
+                },
+                {
+                    id: "minecraft:crossbow",
+                    Count: 1b,
+                    tag: {
+                        ChargedProjectiles: [{id: "minecraft:dirt_path", Count: 1b}],
+                        CanPlaceOn: ["minecraft:dirt_path"],
+                        CanDestroy: ["minecraft:dirt_path"],
+                        display: {Name: "\"x\""},
+                        Other: [{id: "minecraft:grass_path", Count: 1b}]
+                    }
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    entities: [
+        {inBlockState: {Name: "minecraft:dirt_path"}, pickup: 0b, id: "minecraft:arrow"},
+        {inBlockState: {Name: "minecraft:dirt_path"}, pickup: 1b, id: "minecraft:spectral_arrow"},
+        {
+            inBlockState: {Name: "minecraft:dirt_path"},
+            Trident: {id: "minecraft:dirt_path", Count: 1b},
+            pickup: 1b,
+            id: "minecraft:trident"
+        },
+        {DisplayState: {Name: "minecraft:dirt_path"}, id: "minecraft:minecart"},
+        {DisplayState: {Name: "minecraft:dirt_path"}, id: "minecraft:furnace_minecart"},
+        {DisplayState: {Name: "minecraft:dirt_path"}, id: "minecraft:tnt_minecart"},
+        {DisplayState: {Name: "minecraft:dirt_path"}, id: "minecraft:command_block_minecart"},
+        {
+            DisplayState: {Name: "minecraft:dirt_path"},
+            Items: [{id: "minecraft:dirt_path", Count: 1b}],
+            id: "minecraft:chest_minecart"
+        },
+        {
+            DisplayState: {Name: "minecraft:dirt_path"},
+            Items: [{id: "minecraft:dirt_path", Count: 1b}],
+            id: "minecraft:hopper_minecart"
+        },
+        {
+            DisplayState: {Name: "minecraft:dirt_path"},
+            SpawnData: {entity: {pickup: 0b, id: "minecraft:arrow"}},
+            id: "minecraft:spawner_minecart",
+            SpawnPotentials: [{data: {entity: {pickup: 0b, id: "minecraft:arrow"}}, weight: 2}]
+        },
+        {
+            Items: [{id: "minecraft:dirt_path", Count: 1b}],
+            SaddleItem: {id: "minecraft:dirt_path", Count: 1b},
+            id: "minecraft:donkey"
+        },
+        {
+            Items: [{id: "minecraft:dirt_path", Count: 1b}],
+            SaddleItem: {id: "minecraft:dirt_path", Count: 1b},
+            id: "minecraft:mule"
+        },
+        {
+            ArmorItem: {id: "minecraft:dirt_path", Count: 1b},
+            SaddleItem: {id: "minecraft:dirt_path", Count: 1b},
+            id: "minecraft:horse"
+        },
+        {SaddleItem: {id: "minecraft:dirt_path", Count: 1b}, id: "minecraft:skeleton_horse"},
+        {SaddleItem: {id: "minecraft:dirt_path", Count: 1b}, id: "minecraft:zombie_horse"},
+        {
+            DecorItem: {id: "minecraft:dirt_path", Count: 1b},
+            Items: [{id: "minecraft:dirt_path", Count: 1b}],
+            SaddleItem: {id: "minecraft:dirt_path", Count: 1b},
+            id: "minecraft:llama"
+        },
+        {
+            DecorItem: {id: "minecraft:dirt_path", Count: 1b},
+            Items: [{id: "minecraft:dirt_path", Count: 1b}],
+            SaddleItem: {id: "minecraft:dirt_path", Count: 1b},
+            id: "minecraft:trader_llama"
+        },
+        {id: "minecraft:enderman", carriedBlockState: {Name: "minecraft:dirt_path"}},
+        {
+            BlockState: {Name: "minecraft:dirt_path"},
+            id: "minecraft:falling_block",
+            TileEntityData: {Items: [{id: "minecraft:dirt_path", Count: 1b}], id: "minecraft:chest"}
+        },
+        {FireworksItem: {id: "minecraft:dirt_path", Count: 1b}, id: "minecraft:firework_rocket"},
+        {Item: {id: "minecraft:dirt_path", Count: 1b}, id: "minecraft:item"},
+        {Item: {id: "minecraft:dirt_path", Count: 1b}, id: "minecraft:item_frame"},
+        {Item: {id: "minecraft:dirt_path", Count: 1b}, id: "minecraft:potion"},
+        {
+            id: "minecraft:villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {id: "minecraft:dirt_path", Count: 1b},
+                        buy: {id: "minecraft:dirt_path", Count: 1b},
+                        sell: {id: "minecraft:dirt_path", Count: 1b}
+                    }
+                ]
+            },
+            Inventory: [{id: "minecraft:dirt_path", Count: 1b}]
+        },
+        {
+            id: "minecraft:wandering_trader",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {id: "minecraft:dirt_path", Count: 1b},
+                        buy: {id: "minecraft:dirt_path", Count: 1b},
+                        sell: {id: "minecraft:dirt_path", Count: 1b}
+                    }
+                ]
+            },
+            Inventory: [{id: "minecraft:dirt_path", Count: 1b}]
+        },
+        {
+            id: "minecraft:zombie_villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {id: "minecraft:dirt_path", Count: 1b},
+                        buy: {id: "minecraft:dirt_path", Count: 1b},
+                        sell: {id: "minecraft:dirt_path", Count: 1b}
+                    }
+                ]
+            }
+        },
+        {id: "minecraft:pillager", Inventory: [{id: "minecraft:dirt_path", Count: 1b}]},
+        {id: "minecraft:piglin", Inventory: [{id: "minecraft:dirt_path", Count: 1b}]},
+        {
+            body_armor_item: {id: "minecraft:dirt_path", Count: 1b},
+            id: "minecraft:zombie",
+            saddle: {id: "minecraft:dirt_path", Count: 1b},
+            Passengers: [{pickup: 0b, id: "minecraft:arrow"}],
+            ArmorItems: [{id: "minecraft:dirt_path", Count: 1b}, {}],
+            HandItems: [{id: "minecraft:dirt_path", Count: 1b}]
+        }
+    ],
+    block_ticks: [{i: "minecraft:dirt_path"}, {i: "minecraft:deepslate"}],
+    structures: {
+        starts: {
+            village: {
+                Children: [
+                    {
+                        pool_element: {
+                            feature: "minecraft:flower_plain",
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid"
+                        },
+                        id: "minecraft:jigsaw"
+                    }
+                ]
+            }
+        }
+    },
+    DataVersion: 2558,
+    CarvingMasks: {},
+    sections: [
+        {
+            Y: 0b,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {data: [L;], palette: [{Name: "minecraft:dirt_path"}, {Name: "minecraft:air"}]}
+        },
+        {
+            Y: 1,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 2,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 3,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 4,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 5,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 6,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 7,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 8,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 9,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 10,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 11,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 12,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 13,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 14,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        },
+        {
+            Y: 15,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{Name: "minecraft:air"}]}
+        }
+    ]
+}

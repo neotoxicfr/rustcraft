@@ -158,8 +158,8 @@ impl Server {
         self.deco.frame_maps_due = due;
     }
 
-    /// One frame's map carried by the current player, like the game: the player's own marker
-    /// goes unless it holds that map, the frame's marker and entry are kept, the stack's static
+    /// One frame's map shown to the current player, like the game: the player's own marker goes
+    /// unless it has that map on it (as do those of the carriers gone), the frame's marker and entry are kept, the stack's static
     /// markers added, then the map's changes sent. A frame killed or emptied since the list was
     /// drawn up this tick (a command of another world ran in between) leaves no marker or entry
     /// behind: the game showed the map before that, then forgot the frame.
@@ -168,15 +168,10 @@ impl Server {
             let held = e.get("Item").and_then(|i| i.get("components")).and_then(|c| c.get("minecraft:map_id"));
             held.and_then(Nbt::as_i64) == Some(i64::from(framed.map))
         });
-        let carries = self.slots.iter().flatten().any(|s| {
-            is_map_item(&s.id) && component(s, "minecraft:map_id").and_then(Nbt::as_i64) == Some(i64::from(framed.map))
-        });
-        let (name, uuid, time) = (self.name.clone(), self.uuid, self.time);
+        let (uuid, time) = (self.uuid, self.time);
+        let players = self.map_players(&framed.stack);
         let Some(m) = self.map_get(framed.map) else { return };
-        m.holding_of(uuid);
-        if !carries {
-            m.remove_deco(&name);
-        }
+        m.carriers_tick(uuid, &players, true, time);
         if still_there && m.tracking {
             m.frame_seen(framed.frame, time);
         }

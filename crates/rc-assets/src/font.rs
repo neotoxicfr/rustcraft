@@ -11,6 +11,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::Assets;
+use crate::source::read_int as int;
 use crate::texture::Image;
 
 /// Image of a glyph, kept compact until it is sent to the atlas.
@@ -442,18 +443,13 @@ fn num(v: &Value) -> Option<f64> {
     v.as_f64()
 }
 
-/// Integer read like the game: truncated number.
-fn int(v: &Value) -> Option<i32> {
-    num(v).map(|x| x as i32)
-}
-
 /// Boolean read like the game, which refuses a number in its place.
 fn boolean(v: &Value) -> Option<bool> {
     v.as_bool()
 }
 
 /// Valid identifier: `[namespace:]path`, lowercase, digits, `_-.`, and `/` in the path.
-fn valid_id(s: &str) -> bool {
+pub(crate) fn valid_id(s: &str) -> bool {
     let (ns, path) = s.split_once(':').unwrap_or(("minecraft", s));
     let ok = |c: char, slash: bool| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.') || (slash && c == '/');
     ns.chars().all(|c| ok(c, false)) && path.chars().all(|c| ok(c, true))
@@ -688,7 +684,7 @@ fn load_provider(assets: &Assets, p: &Value) -> Result<Provider, String> {
     }
 }
 
-/// `Err`: sheet absent, unreadable or without luminance or alpha (RGB).
+/// `Err`: sheet absent or unreadable.
 fn load_bitmap(assets: &Assets, p: &Value) -> Result<Glyphs, String> {
     let file = p["file"].as_str().unwrap_or_default();
     let height = p.get("height").map_or(Some(8), int).unwrap_or(8) as f32;
@@ -701,17 +697,9 @@ fn load_bitmap(assets: &Assets, p: &Value) -> Result<Glyphs, String> {
         .map(|s| s.chars().map(|c| c as u32).collect())
         .collect();
     let cols = rows.first().map_or(0, Vec::len);
-    // Raw file: the pixel kind picks the byte that gives the width (luminance for
-    // grays, alpha for RGBA; RGB has neither and makes the font fail).
     let path = id_path(file, "textures/", "");
     let bytes = assets.read(&path).ok_or_else(|| format!("{path} not found"))?;
-    let (img, kind) = Image::decode_png_typed(&bytes).ok_or_else(|| format!("{path} unreadable"))?;
-    let channel = match kind {
-        png::ColorType::Rgba => 3,
-        png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => 0,
-        png::ColorType::Rgb | png::ColorType::Indexed => return Err(format!("{path} has neither luminance nor alpha")),
-    };
-    let sheet = Arc::new(img);
+    let sheet = Arc::new(Image::decode_png(&bytes).ok_or_else(|| format!("{path} unreadable"))?);
     let mut mine: Glyphs = HashMap::new();
     if cols == 0 {
         return Ok(mine);
@@ -727,12 +715,11 @@ fn load_bitmap(assets: &Assets, p: &Value) -> Result<Glyphs, String> {
                 continue;
             }
             let (x0, y0) = (c as u32 * cw, r as u32 * ch);
-            // Real width: rightmost column that has a non-zero pixel, plus 1.
+            // Real width: rightmost column that has a pixel of non-zero alpha, plus 1. Whatever the
+            // kind of the file: without transparency, the whole cell.
             let w = (0..cw)
                 .rev()
-                .find(|&x| {
-                    (0..ch).any(|y| sheet.rgba[(((y0 + y) * sheet.width + x0 + x) * 4) as usize + channel] != 0)
-                })
+                .find(|&x| (0..ch).any(|y| sheet.rgba[(((y0 + y) * sheet.width + x0 + x) * 4) as usize + 3] != 0))
                 .map_or(0, |x| x + 1);
             let top = 7.0 - ascent;
             mine.insert(
@@ -753,19 +740,13 @@ fn load_bitmap(assets: &Assets, p: &Value) -> Result<Glyphs, String> {
 }
 
 /// TrueType provider: file `font/<file>` read once, glyphs produced on demand.
-/// `Err`: file not found or unreadable. OpenType font with CFF outlines (read by the game, not
-/// by us): empty provider (difference noted).
+/// `Err`: file not found, or font the game refuses ([`ttf::TtfFace::new`]).
 fn load_ttf(assets: &Assets, p: &Value) -> Result<Provider, String> {
     let file = p["file"].as_str().unwrap_or_default();
     let path = id_path(file, "font/", "");
     let bytes = assets.read(&path).ok_or_else(|| format!("{path} not found"))?;
-    if skrifa::FontRef::new(&bytes).is_err() {
-        return Err(format!("{path} unreadable"));
-    }
-    Ok(match ttf::TtfFace::new(bytes.into(), ttf::params(p)) {
-        Some(face) => Provider::Ttf(Arc::new(face)),
-        None => Provider::Glyphs(HashMap::new()),
-    })
+    let face = ttf::TtfFace::new(bytes.into(), ttf::params(p));
+    face.map(|f| Provider::Ttf(Arc::new(f))).ok_or_else(|| format!("{path}: not a TrueType font with characters"))
 }
 
 /// Unihex providers already read (file, its contents' fingerprint and settings → glyphs), kept as
@@ -1334,20 +1315,5 @@ mod tests {
         let wide = font("fnt-hex-wide", "FF");
         let (a, b) = (narrow.advance('A' as u32), wide.advance('A' as u32));
         assert!(a.is_some() && b.is_some() && a != b, "narrow {a:?}, wide {b:?}");
-    }
-
-    #[test]
-    fn bitmap_width_reads_luminance_of_gray_sheets() {
-        // Gray: width from luminance (column 2 → 3, advance 4).
-        for c in [png::ColorType::Grayscale, png::ColorType::GrayscaleAlpha] {
-            let f = bitmap_font(&format!("fnt-gray{c:?}"), c);
-            assert_eq!(f.advance('a' as u32), Some((4.0, 1.0)), "{c:?}");
-            assert_eq!(f.advance('b' as u32), Some((1.0, 1.0)), "{c:?}");
-        }
-        // RGBA: from alpha (full everywhere here → whole cell).
-        let f = bitmap_font("fnt-rgba", png::ColorType::Rgba);
-        assert_eq!(f.advance('b' as u32), Some((9.0, 1.0)));
-        // RGB: neither luminance nor alpha, the font fails.
-        assert!(bitmap_font("fnt-rgb", png::ColorType::Rgb).is_empty());
     }
 }

@@ -1,0 +1,27 @@
+{
+    0: [
+        {count: 1, id: "minecraft:turtle_scute"},
+        {
+            count: 1,
+            components: {
+                "minecraft:container": [
+                    {
+                        item: {
+                            count: 1,
+                            components: {
+                                "minecraft:written_book_content": {title: {raw: "t"}, author: "a", pages: [{raw: {text: "p"}}]}
+                            },
+                            id: "minecraft:written_book"
+                        },
+                        slot: 0
+                    }
+                ]
+            },
+            id: "minecraft:shulker_box"
+        },
+        {}
+    ],
+    8: [{count: 1, components: {"minecraft:custom_name": {text: "n"}}, id: "minecraft:stick"}],
+    1: [],
+    DataVersion: 3459
+}

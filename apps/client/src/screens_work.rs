@@ -136,6 +136,8 @@ pub struct Work {
     primary: Option<i32>,
     secondary: Option<i32>,
     beacon_props: [i32; 3],
+    /// Beacon button last clicked: it keeps the focus.
+    beacon_focus: Option<usize>,
     effects: Vec<String>,
 }
 
@@ -252,8 +254,10 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container, s: Sp) {
         Sp::Beacon => draw_beacon(cx, c),
         Sp::Crafter => {
             for i in 0..9 {
+                let d = crate::menu_special::slot_def(s, i, c.slots.len());
+                // Every cell, switched off or holding an item included.
+                crate::widgets::button_cursor(inside(cx.mouse, gx + d.x - 1, gy + d.y - 1, 18, 18), true);
                 if c.props[i] == 1 {
-                    let d = crate::menu_special::slot_def(s, i, c.slots.len());
                     cx.gui.sprite(
                         "container/crafter/disabled_slot",
                         f(gx + d.x - 1),
@@ -383,6 +387,17 @@ fn stonecutter_input(w: &mut Work, input: Option<&ItemStack>, changed: bool, sam
     }
 }
 
+/// Cell of the stonecutter clicked: index of its recipe, `None` without a recipe for the input or on
+/// the one already `chosen`. The 12 cells answer even past the end of the list (index out of it):
+/// sound and packet still leave, as in the game.
+fn stonecutter_cell(w: &Work, chosen: i32, gx: i32, gy: i32, m: (f32, f32)) -> Option<i32> {
+    if w.recipes.is_empty() {
+        return None;
+    }
+    let cell = (0..12).find(|&j| inside(Some(m), gx + 52 + 16 * (j % 4), gy + 14 + 18 * (j / 4), 16, 18))?;
+    Some(sc_start(w) as i32 + cell).filter(|&i| i != chosen)
+}
+
 /// Recipe under the mouse for its tooltip: the drawn cell (2 lower than the click cell).
 fn recipe_at(w: &Work, gx: i32, gy: i32, m: (f32, f32)) -> Option<usize> {
     let start = sc_start(w);
@@ -400,6 +415,7 @@ fn draw_stonecutter(cx: &mut Ctx<'_, '_>, c: &Container) {
     let n = w.recipes.len();
     let sprite = if n > 12 { "container/stonecutter/scroller" } else { "container/stonecutter/scroller_disabled" };
     cx.gui.sprite(sprite, f(gx + 119), f(gy + 15 + (41.0 * w.scroll) as i32), 12.0, 15.0, 0xffff_ffff);
+    crate::widgets::bar_cursor(inside(cx.mouse, gx + 119, gy + 15, 12, 54), n > 12, w.dragging);
     if c.slots.first().is_none_or(Option::is_none) {
         return;
     }
@@ -418,6 +434,8 @@ fn draw_stonecutter(cx: &mut Ctx<'_, '_>, c: &Container) {
             "container/stonecutter/recipe"
         };
         cx.gui.sprite(bg, f(x), f(y - 1), 16.0, 18.0, 0xffff_ffff);
+        // Even on the recipe already chosen.
+        crate::widgets::button_cursor(inside(cx.mouse, x, y - 1, 16, 18), true);
         if let Some(st) = &w.recipes[i] {
             crate::special::item(cx.gui, cx.it, st, f(x), f(y));
         }
@@ -510,6 +528,8 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
     let n = w.patterns.len();
     let sprite = if w.show_patterns && n > 16 { "container/loom/scroller" } else { "container/loom/scroller_disabled" };
     cx.gui.sprite(sprite, f(gx + 119), f(gy + 13 + (41.0 * w.scroll) as i32), 12.0, 15.0, 0xffff_ffff);
+    let over_bar = inside(cx.mouse, gx + 119, gy + 13, 12, 56);
+    crate::widgets::bar_cursor(over_bar, w.show_patterns && n > 16, w.dragging);
     let banner = c.slots.first().and_then(Option::as_ref);
     let layers = banner.map_or(0, |b| banner_layer_count(cx.it, b));
     // Preview (flattened: flag seen from the front) or error with 6 layers.
@@ -548,6 +568,7 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
         let bg = if i as i32 == c.props[0] {
             "container/loom/pattern_selected"
         } else if inside(cx.mouse, x, y, 14, 14) {
+            crate::widgets::button_cursor(true, true);
             "container/loom/pattern_highlighted"
         } else {
             "container/loom/pattern"
@@ -797,7 +818,8 @@ fn draw_smithing(cx: &mut Ctx<'_, '_>, c: &Container) {
     // Mannequin: equipment from the result (§ 3.6).
     let mut equipment = Vec::new();
     if let Some(r) = c.slots.get(3).and_then(Option::as_ref) {
-        let e = usize::try_from(r.item).ok().and_then(|i| cx.it.infos.get(i)).map_or(0, |i| i.equip_slot);
+        let info = usize::try_from(r.item).ok().and_then(|i| cx.it.infos.get(i));
+        let e = crate::stack::equip_code(r, info, cx.it.ids.equippable);
         let slot = match e {
             2..=5 => usize::from(e),
             _ => 1,
@@ -972,6 +994,7 @@ fn draw_enchant(cx: &mut Ctx<'_, '_>, c: &Container) {
         let (bg, icon, name_color, cost_color) = if !enchant_available(c, i) {
             ("container/enchanting_table/enchantment_slot_disabled", icon_disabled, 0xff34_2f25u32, 0xff40_7f10u32)
         } else if inside(cx.mouse, x, y, 108, 19) {
+            crate::widgets::button_cursor(true, true);
             ("container/enchanting_table/enchantment_slot_highlighted", icon, 0xffff_ff80, 0xff80_ff20)
         } else {
             ("container/enchanting_table/enchantment_slot", icon, 0xff68_5e4a, 0xff80_ff20)
@@ -1035,6 +1058,24 @@ fn enchant_tooltip(cx: &mut Ctx<'_, '_>, c: &Container, m: (f32, f32)) {
 // ---------------------------------------------------------------------------------------------
 // Anvil (`inventories.md` § 5.9).
 
+/// Name field for the image's corner.
+fn anvil_field((gx, gy): (i32, i32)) -> [i32; 4] {
+    [gx + 62, gy + 24, 103, 12]
+}
+
+/// Press of button `b`: true if it is a left one in the name field, an item in the anvil or not. The
+/// cursor goes there (Shift extends, `double` takes the word), then the selection follows the mouse.
+pub(crate) fn anvil_press(w: &mut Work, corner: (i32, i32), m: (f32, f32), b: u8, shift: bool, double: bool) -> bool {
+    let [x, y, fw, fh] = anvil_field(corner);
+    w.dragging = b == 0 && w.name.is_some() && inside(Some(m), x, y, fw, fh);
+    if w.dragging
+        && let Some(t) = &mut w.name
+    {
+        t.click(m.0.floor() as i32 - x, fw, shift, double);
+    }
+    w.dragging
+}
+
 fn draw_anvil(cx: &mut Ctx<'_, '_>, c: &Container) {
     let (gx, gy) = (cx.gx, cx.gy);
     let f = |v: i32| v as f32;
@@ -1044,7 +1085,9 @@ fn draw_anvil(cx: &mut Ctx<'_, '_>, c: &Container) {
     cx.gui.sprite(bg, f(gx + 59), f(gy + 20), 110.0, 16.0, 0xffff_ffff);
     if let Some(t) = &w.name {
         let blink = has && (cx.it.env.tick / 6) % 2 == 0;
-        crate::widgets::draw_field_blink(cx.gui, cx.queue, t, [gx + 62, gy + 24, 103, 12], has, blink);
+        let r @ [x, y, fw, fh] = anvil_field((gx, gy));
+        crate::widgets::draw_field_blink(cx.gui, cx.queue, t, r, has, blink);
+        crate::widgets::text_cursor(inside(cx.mouse, x, y, fw, fh), has);
     }
     // Cost.
     let cost = c.props[0];
@@ -1150,6 +1193,33 @@ fn beacon_state(w: &Work, levels: i32, b: &BeaconButton, rank: usize) -> (bool, 
     }
 }
 
+/// Buttons under the beacon's effects, numbered after them.
+const BEACON_CONFIRM: usize = 7;
+const BEACON_CANCEL: usize = 8;
+
+/// The button `i` of the beacon answers to clicks.
+fn beacon_active(c: &Container, i: usize) -> bool {
+    let w = &c.extra.work;
+    match i {
+        BEACON_CONFIRM => w.primary.is_some() && c.slots.first().is_some_and(Option::is_some),
+        BEACON_CANCEL => true,
+        _ => beacon_buttons(w, 0, 0).nth(i).is_some_and(|b| beacon_state(w, c.props[0], &b, beacon_rank(i)).0),
+    }
+}
+
+/// Active button of the beacon under the mouse.
+fn beacon_button_at(c: &Container, gx: i32, gy: i32, m: (f32, f32)) -> Option<usize> {
+    let at = |x, y| inside(Some(m), x, y, 22, 22);
+    let i = if at(gx + 164, gy + 107) {
+        BEACON_CONFIRM
+    } else if at(gx + 190, gy + 107) {
+        BEACON_CANCEL
+    } else {
+        beacon_buttons(&c.extra.work, gx, gy).position(|b| at(b.x, b.y))?
+    };
+    beacon_active(c, i).then_some(i)
+}
+
 fn beacon_rank(i: usize) -> usize {
     [0, 0, 1, 1, 2, 3, 3].get(i).copied().unwrap_or(3)
 }
@@ -1184,7 +1254,9 @@ fn draw_beacon(cx: &mut Ctx<'_, '_>, c: &Container) {
     };
     for (i, b) in beacon_buttons(w, gx, gy).enumerate() {
         let (active, selected) = beacon_state(w, levels, &b, beacon_rank(i));
-        frame(cx.gui, b.x, b.y, active, selected, inside(cx.mouse, b.x, b.y, 22, 22));
+        let hovered = inside(cx.mouse, b.x, b.y, 22, 22);
+        frame(cx.gui, b.x, b.y, active, selected, hovered || w.beacon_focus == Some(i));
+        crate::widgets::button_cursor(hovered, active);
         let name = if b.upgrade { b.effect.map_or("", |e| effect_name(w, e)) } else { b.name };
         cx.gui.sprite(&effect_sprite(name), f(b.x + 2), f(b.y + 2), 18.0, 18.0, 0xffff_ffff);
     }
@@ -1192,9 +1264,11 @@ fn draw_beacon(cx: &mut Ctx<'_, '_>, c: &Container) {
     let confirm = pay && w.primary.is_some();
     let (x, y) = (gx + 164, gy + 107);
     frame(cx.gui, x, y, confirm, false, inside(cx.mouse, x, y, 22, 22));
+    crate::widgets::button_cursor(inside(cx.mouse, x, y, 22, 22), confirm);
     cx.gui.sprite("container/beacon/confirm", f(x + 2), f(y + 2), 18.0, 18.0, 0xffff_ffff);
     let (x, y) = (gx + 190, gy + 107);
     frame(cx.gui, x, y, true, false, inside(cx.mouse, x, y, 22, 22));
+    crate::widgets::button_cursor(inside(cx.mouse, x, y, 22, 22), true);
     cx.gui.sprite("container/beacon/cancel", f(x + 2), f(y + 2), 18.0, 18.0, 0xffff_ffff);
 }
 
@@ -1260,6 +1334,77 @@ fn see_inputs(seen: &mut Vec<Option<ItemStack>>, slots: &[Option<ItemStack>]) ->
     changes
 }
 
+/// What a press on a work screen does.
+#[derive(Debug, PartialEq, Eq)]
+enum Pressed {
+    /// Nothing there: the press goes on to the slots.
+    Nothing,
+    /// This button of the menu goes to the server, after this sound.
+    Button(i32, Option<&'static str>),
+    /// The beacon button that has just taken the focus is activated.
+    BeaconFocus,
+}
+
+/// Press of the mouse button `b` at `m` on the screen `s` whose corner is `(gx, gy)`, its local
+/// effects applied. Cells, enchanting lines and bars answer to every mouse button, the beacon to the
+/// left one; a grabbed bar lets the press go on to the slots (nothing underneath).
+fn press_at(c: &mut Container, s: Sp, (gx, gy): (i32, i32), m: (f32, f32), b: u8) -> Pressed {
+    let w = &mut c.extra.work;
+    match s {
+        Sp::Stonecutter => {
+            if let Some(i) = stonecutter_cell(w, c.props[0], gx, gy, m) {
+                // Chosen at once, without waiting for the server, which alone knows the result.
+                if (i as usize) < w.recipes.len() {
+                    c.props[0] = i;
+                    c.slots[1] = None;
+                }
+                return Pressed::Button(i, Some("minecraft:ui.stonecutter.select_recipe"));
+            }
+            w.dragging |= !w.recipes.is_empty() && inside(Some(m), gx + 119, gy + 9, 12, 54);
+        }
+        Sp::Loom if w.show_patterns => {
+            if let Some(i) = pattern_at(w, gx, gy, m) {
+                c.props[0] = i as i32;
+                return Pressed::Button(i as i32, Some("minecraft:ui.loom.select_pattern"));
+            }
+            w.dragging |= inside(Some(m), gx + 119, gy + 9, 12, 56);
+        }
+        Sp::Enchant => {
+            let line = (0..3).find(|&i| inside(Some(m), gx + 60, gy + 14 + 19 * i, 108, 19));
+            if let Some(i) = line.filter(|&i| enchant_available(c, i as usize)) {
+                return Pressed::Button(i, None);
+            }
+        }
+        Sp::Beacon if b == 0 => {
+            if let Some(i) = beacon_button_at(c, gx, gy, m) {
+                c.extra.work.beacon_focus = Some(i);
+                return Pressed::BeaconFocus;
+            }
+        }
+        _ => {}
+    }
+    Pressed::Nothing
+}
+
+/// The beacon button that has the focus, its choice of effects made; `None` if there is none or if
+/// it is no longer active.
+fn beacon_activate(c: &mut Container) -> Option<usize> {
+    let i = c.extra.work.beacon_focus.filter(|&i| beacon_active(c, i))?;
+    let w = &mut c.extra.work;
+    let chosen = beacon_buttons(w, 0, 0).nth(i).map(|b| (b.primary, b.effect));
+    if let Some((primary, effect)) = chosen {
+        if !primary {
+            w.secondary = effect;
+        } else if w.primary != effect {
+            w.primary = effect;
+            if w.secondary != w.primary {
+                w.secondary = None;
+            }
+        }
+    }
+    Some(i)
+}
+
 impl crate::App {
     fn work_origin(&self, s: Sp) -> Option<(i32, i32)> {
         let r = self.renderer.as_ref()?;
@@ -1276,187 +1421,67 @@ impl crate::App {
     }
 
     pub(crate) fn work_press(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
-        let Some((gx, gy)) = self.work_origin(s) else { return false };
+        let Some(corner) = self.work_origin(s) else { return false };
         let Some(c) = &mut self.inventory.container else { return false };
-        if b != 0 && s != Sp::Crafter {
-            return false;
+        if s == Sp::Anvil {
+            let (shift, double) = (self.mods.shift_key(), self.screens.clicks.quick);
+            return anvil_press(&mut c.extra.work, corner, m, b, shift, double);
         }
-        match s {
-            Sp::Stonecutter => {
-                if c.slots.first().is_none_or(Option::is_none) {
-                    return false;
+        match press_at(c, s, corner, m, b) {
+            Pressed::Nothing => false,
+            Pressed::Button(i, sound) => {
+                if let Some(sound) = sound {
+                    self.play_ui(sound, 1.0);
                 }
-                let w = &mut c.extra.work;
-                // The 12 cells respond even when empty (index out of the list): sound and packet
-                // still leave, as in the game; only the already chosen recipe stays silent.
-                let start = sc_start(w);
-                let cell = (0..12).find(|&j| {
-                    let (x, y) = (gx + 52 + 16 * (j % 4) as i32, gy + 14 + 18 * (j / 4) as i32);
-                    inside(Some(m), x, y, 16, 18)
-                });
-                if let Some(j) = cell
-                    && (start + j) as i32 != c.props[0]
-                {
-                    self.play_ui("minecraft:ui.stonecutter.select_recipe", 1.0);
-                    self.send_button((start + j) as i32);
-                    return true;
-                }
-                if inside(Some(m), gx + 119, gy + 9, 12, 54) {
-                    w.dragging = true;
-                    return true;
-                }
-                false
+                self.send_button(i);
+                true
             }
-            Sp::Loom => {
-                let w = &mut c.extra.work;
-                if !w.show_patterns {
-                    return false;
-                }
-                if let Some(i) = pattern_at(w, gx, gy, m) {
-                    self.play_ui("minecraft:ui.loom.select_pattern", 1.0);
-                    self.send_button(i as i32);
-                    return true;
-                }
-                // Grab of the bar: the click then continues to the slots (nothing underneath).
-                if inside(Some(m), gx + 119, gy + 9, 12, 56) {
-                    w.dragging = true;
-                    return true;
-                }
-                false
-            }
-            Sp::Enchant => {
-                for i in 0..3usize {
-                    if inside(Some(m), gx + 60, gy + 14 + 19 * i as i32, 108, 19) {
-                        if enchant_available(c, i) {
-                            self.send_button(i as i32);
-                        }
-                        return true;
-                    }
-                }
-                false
-            }
-            Sp::Beacon => self.beacon_press(gx, gy, m),
-            Sp::Crafter => self.crafter_press(gx, gy, m, b),
-            _ => false,
+            Pressed::BeaconFocus => self.beacon_button(),
         }
     }
 
-    fn beacon_press(&mut self, gx: i32, gy: i32, m: (f32, f32)) -> bool {
+    /// The beacon button that has the focus is activated (click, then Enter or Space); false if there
+    /// is none or if it is no longer active.
+    pub(crate) fn beacon_button(&mut self) -> bool {
         let Some(c) = &mut self.inventory.container else { return false };
-        let levels = c.props[0];
-        let pay = c.slots.first().is_some_and(Option::is_some);
-        let w = &mut c.extra.work;
-        if inside(Some(m), gx + 164, gy + 107, 22, 22) {
-            if pay && w.primary.is_some() {
-                let (p, s) = (w.primary, w.secondary);
-                self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
-                let link = &self.session.link;
-                let _ = link.send_raw(link.ids.set_beacon, |b| rc_proto_v777::special::write_set_beacon(b, p, s));
-                self.close_screen();
-            }
-            return true;
+        let Some(i) = beacon_activate(c) else { return false };
+        let (p, s) = (c.extra.work.primary, c.extra.work.secondary);
+        self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
+        if i == BEACON_CONFIRM {
+            let link = &self.session.link;
+            let _ = link.send_raw(link.ids.set_beacon, |b| rc_proto_v777::special::write_set_beacon(b, p, s));
         }
-        if inside(Some(m), gx + 190, gy + 107, 22, 22) {
-            self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
+        if i == BEACON_CONFIRM || i == BEACON_CANCEL {
             self.close_screen();
-            return true;
-        }
-        let hit = beacon_buttons(w, gx, gy).enumerate().find(|(_, b)| inside(Some(m), b.x, b.y, 22, 22));
-        let Some((i, b)) = hit else { return false };
-        let (active, selected) = beacon_state(w, levels, &b, beacon_rank(i));
-        if active && !selected {
-            if b.primary {
-                w.primary = b.effect;
-                if w.secondary != w.primary {
-                    w.secondary = None;
-                }
-            } else {
-                w.secondary = b.effect;
-            }
-        }
-        if active {
-            self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
         }
         true
     }
 
-    /// Crafter (§ 3.9): toggle of an empty grid slot, then the normal click follows.
-    fn crafter_press(&mut self, gx: i32, gy: i32, m: (f32, f32), b: u8) -> bool {
-        if self.env.game_mode == 3 || b != 0 {
-            return false;
-        }
-        let carried_empty = self.inventory.carried.is_none();
-        let Some(c) = &mut self.inventory.container else { return false };
-        let n = c.slots.len();
-        let Some(i) = (0..9).find(|&i| {
-            let d = crate::menu_special::slot_def(Sp::Crafter, i, n);
-            inside(Some(m), gx + d.x - 1, gy + d.y - 1, 18, 18)
-        }) else {
-            return false;
-        };
-        if c.slots[i].is_some() {
-            return false;
-        }
-        let disabled = c.props[i] == 1;
-        if disabled || carried_empty {
-            self.crafter_toggle(i, disabled);
+    /// Any button coming up lets the bar go; the release then reaches the slots like any other.
+    pub(crate) fn work_release(&mut self) -> bool {
+        if let Some(c) = &mut self.inventory.container {
+            c.extra.work.dragging = false;
         }
         false
     }
 
-    /// Toggle of slot `i` of the crafter grid (`disabled`: state before): local state,
-    /// packet, button sound (1.0 when re-enabling, 0.75 when disabling).
-    fn crafter_toggle(&mut self, i: usize, disabled: bool) {
-        let Some(c) = &mut self.inventory.container else { return };
-        c.props[i] = i32::from(!disabled);
-        let window = c.window;
-        let link = &self.session.link;
-        let _ = link.send_raw(link.ids.container_slot_state_changed, |w| {
-            rc_proto_v777::special::write_slot_state(w, i as i32, window, disabled)
-        });
-        let pos = self.player.pos;
-        if let Some(a) = self.audio.get() {
-            let pitch = if disabled { 1.0 } else { 0.75 };
-            a.play(crate::widgets::CLICK_SOUND, rc_audio::Category::Player, Some(pos), 0.4, pitch, None);
-        }
-    }
-
-    /// Crafter, swap key (`digit`: hotbar slot 0-8, or 40 for the off
-    /// hand) on an empty, disabled slot of the grid: re-enabled if the inventory slot
-    /// holds an item; the normal swap follows.
-    pub(crate) fn crafter_swap_key(&mut self, m: (f32, f32), digit: i8) {
-        if self.env.game_mode == 3 {
-            return;
-        }
-        let Some((gx, gy)) = self.work_origin(Sp::Crafter) else { return };
-        let Some(c) = &self.inventory.container else { return };
-        if !matches!(c.kind, crate::menu::Kind::Special(Sp::Crafter)) {
-            return;
-        }
-        let n = c.slots.len();
-        let Some(i) = (0..9).find(|&i| {
-            let d = crate::menu_special::slot_def(Sp::Crafter, i, n);
-            inside(Some(m), gx + d.x - 1, gy + d.y - 1, 18, 18)
-        }) else {
-            return;
-        };
-        let held = if digit == 40 { self.inventory.offhand() } else { self.inventory.hotbar(digit as usize) };
-        let carried = self.inventory.carried.is_some();
-        if crafter_reenables(carried, c.slots[i].is_some(), c.props[i] == 1, held.is_some()) {
-            self.crafter_toggle(i, true);
-        }
-    }
-
-    pub(crate) fn work_release(&mut self, _s: Sp, _m: (f32, f32), _b: u8) -> bool {
-        let Some(c) = &mut self.inventory.container else { return false };
-        std::mem::take(&mut c.extra.work.dragging)
-    }
-
     pub(crate) fn work_motion(&mut self, s: Sp, m: (f32, f32)) {
-        let Some((_, gy)) = self.work_origin(s) else { return };
+        let Some((gx, gy)) = self.work_origin(s) else { return };
+        // Over a slot or with a stack on the cursor, the motion is the slots', not the anvil field's.
+        let of_slots = s == Sp::Anvil
+            && (self.inventory.carried.is_some()
+                || (self.renderer.as_ref())
+                    .is_some_and(|r| self.screens.hovered_slot(&r.gui, &self.inventory, m).is_some()));
         let Some(c) = &mut self.inventory.container else { return };
         let w = &mut c.extra.work;
-        if !w.dragging {
+        if !w.dragging || of_slots {
+            return;
+        }
+        if s == Sp::Anvil {
+            let [x, _, fw, _] = anvil_field((gx, gy));
+            if let Some(t) = &mut w.name {
+                t.drag(m.0.floor() as i32 - x, fw);
+            }
             return;
         }
         // The bar follows the mouse only if it is active (more elements than slots).
@@ -1505,7 +1530,14 @@ impl crate::App {
         }
         let InputChanges { changed, first_changed, same_item } = see_inputs(&mut w.seen, &c.slots);
         match s {
-            Sp::Stonecutter => stonecutter_input(w, c.slots[0].as_ref(), first_changed, same_item),
+            Sp::Stonecutter => {
+                stonecutter_input(w, c.slots[0].as_ref(), first_changed, same_item);
+                // Another item: nothing chosen any more, without waiting for the server.
+                if !same_item {
+                    c.props[0] = -1;
+                    c.slots[1] = None;
+                }
+            }
             Sp::Smithing => {
                 let template = c.slots[0].as_ref().map(|s| {
                     let n = usize::try_from(s.item).ok().and_then(|i| it_names.get(i)).map_or("", String::as_str);
@@ -1581,24 +1613,40 @@ impl crate::App {
         }
         let w = &mut c.extra.work;
         let Some(t) = &mut w.name else { return false };
-        let (used, mut edited) = t.key(k, mods);
+        let (used, edited) = t.key(k, mods);
+        let mut values = if edited { vec![t.value()] } else { Vec::new() };
         if !used && let Some(s) = text {
-            let before = t.value();
-            t.insert(s);
-            edited |= t.value() != before;
+            values.extend(anvil_typed(t, s));
         }
-        if edited {
-            let v = t.value();
+        if !values.is_empty() {
             let Some(st) = &c.slots[0] else { return true };
             let naming = AnvilNaming::new(&self.data, &self.component_ids, &self.renderer);
             let (display, custom) = naming.name_of(st);
-            if let Some(name) = anvil_rename(&v, &display, custom, &mut w.sent_name) {
-                send_anvil_rename(&self.session.link, &name);
+            for v in values {
+                if let Some(name) = anvil_rename(&v, &display, custom, &mut w.sent_name) {
+                    send_anvil_rename(&self.session.link, &name);
+                }
             }
         }
         // As long as slot 0 is filled, the field keeps all the keys except Escape.
         true
     }
+}
+
+/// Types `text` in the anvil's name field and gives each value the field takes. Text committed at
+/// once by an input method is so many keystrokes for the game: each character renames the item.
+pub(crate) fn anvil_typed(field: &mut crate::widgets::TextField, text: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut before = field.value();
+    for c in text.chars() {
+        field.insert(c.encode_utf8(&mut [0; 4]));
+        let now = field.value();
+        if now != before {
+            values.push(now.clone());
+            before = now;
+        }
+    }
+    values
 }
 
 /// What naming the item of the anvil's slot 0 reads.
@@ -1685,15 +1733,52 @@ fn anvil_rename(value: &str, display: &str, custom_name: bool, last_sent: &mut O
     Some(filtered)
 }
 
-/// Swap key on a slot of the crafter grid: re-enabled only if it is
-/// empty, disabled, and the key's inventory slot holds an item; never with an item
-/// on the cursor (the game then swaps nothing).
-fn crafter_reenables(carried: bool, occupied: bool, disabled: bool, held: bool) -> bool {
-    !carried && !occupied && disabled && held
+/// Crafter (§ 3.9): a click about to be sent on an empty cell of the grid switches the cell first
+/// (local state, then `container_slot_state_changed`), and the click follows. Returns the pitch of
+/// the button sound to play. The rule goes with the click SENT, not with the button pressed: an item
+/// put down switches its cell when the button comes up. A `spectator` only clicks.
+pub(crate) fn crafter_switch_cell(
+    inv: &mut crate::inventory::PlayerInventory,
+    click: crate::screens::Click,
+    spectator: bool,
+    link: &rc_client::link::Link,
+) -> Option<f32> {
+    let i = usize::try_from(click.slot).ok().filter(|i| *i < 9 && !spectator)?;
+    let key_slot_filled = match click.button {
+        40 => inv.offhand().is_some(),
+        n => usize::try_from(n).ok().filter(|n| *n < 9).is_some_and(|n| inv.hotbar(n).is_some()),
+    };
+    let carried = inv.carried.is_some();
+    let c = inv.container.as_mut().filter(|c| c.kind == crate::menu::Kind::Special(Sp::Crafter))?;
+    let disabled = c.props[i] == 1;
+    if !crafter_click_switches(click.mode, c.slots[i].is_some(), disabled, carried, key_slot_filled) {
+        return None;
+    }
+    c.props[i] = i32::from(!disabled);
+    let window = c.window;
+    let _ = link.send_raw(link.ids.container_slot_state_changed, |w| {
+        rc_proto_v777::special::write_slot_state(w, i as i32, window, disabled)
+    });
+    Some(if disabled { 1.0 } else { 0.75 })
+}
+
+/// Whether a click of `mode` on a cell of the crafter grid switches it. Only an empty cell does: a
+/// pickup click (either button) enables a disabled cell and disables an enabled one unless an item
+/// is on the cursor; a swap key enables a disabled cell when its inventory slot holds something. A
+/// Shift-click never does.
+fn crafter_click_switches(mode: i32, occupied: bool, disabled: bool, carried: bool, key_slot_filled: bool) -> bool {
+    !occupied
+        && match mode {
+            0 => disabled || !carried,
+            2 => disabled && key_slot_filled,
+            _ => false,
+        }
 }
 
 #[cfg(test)]
-mod drawing_tests;
+mod click_tests;
+#[cfg(test)]
+pub(crate) mod drawing_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1740,18 +1825,6 @@ mod tests {
         assert_eq!(read(&whole), [(Some(4), 14), (None, 3), (Some(0), 15)]);
         assert_eq!(read(&whole[..whole.len() - 1]), [(Some(4), 14), (None, 3)]);
         assert_eq!(read(&[]), []);
-    }
-
-    /// 1-9 on a disabled slot with an item on the hotbar: re-enabled (the old code had
-    /// no case); without an item, active or occupied slot: nothing.
-    #[test]
-    fn crafter_swap_reenables_disabled_slot() {
-        assert!(crafter_reenables(false, false, true, true));
-        assert!(!crafter_reenables(false, false, true, false));
-        assert!(!crafter_reenables(false, false, false, true));
-        assert!(!crafter_reenables(false, true, true, true));
-        // Item on the cursor: no swap, hence nothing re-enabled.
-        assert!(!crafter_reenables(true, false, true, true));
     }
 
     /// Putting an item in the anvil sends its name at once, like the game: a renamed sword keeps
@@ -1937,3 +2010,7 @@ mod tests {
         assert_eq!((m[4], m[5]), (12.0, 21.0));
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/screens_work.rs"]
+mod tests_ecarts_m30;

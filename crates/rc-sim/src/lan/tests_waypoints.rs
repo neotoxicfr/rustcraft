@@ -12,14 +12,14 @@ use super::tests_g3f05::{T, drain, join, open, publish};
 
 const FLOOR: i32 = 199;
 
-fn run(t: &mut T, c: &str) -> (bool, i32) {
+pub(super) fn run(t: &mut T, c: &str) -> (bool, i32) {
     let mut src = t.s.player_source();
     src.level = 4;
     t.s.perform(src, c)
 }
 
 /// Waypoint packets a guest received, read back by the client's decoder.
-fn guest_waypoints(t: &T, from: &crossbeam_channel::Receiver<Vec<u8>>) -> Vec<Waypoint> {
+pub(super) fn guest_waypoints(t: &T, from: &crossbeam_channel::Receiver<Vec<u8>>) -> Vec<Waypoint> {
     let id = t.s.peer.ids().waypoint;
     from.try_iter()
         .filter_map(|p| {
@@ -30,11 +30,11 @@ fn guest_waypoints(t: &T, from: &crossbeam_channel::Receiver<Vec<u8>>) -> Vec<Wa
 }
 
 /// Waypoint events the host received.
-fn host_waypoints(t: &T) -> Vec<Waypoint> {
+pub(super) fn host_waypoints(t: &T) -> Vec<Waypoint> {
     drain(t).into_iter().filter_map(|e| if let Event::Waypoint(w) = e { Some(*w) } else { None }).collect()
 }
 
-fn about(list: &[Waypoint], uuid: u128) -> Vec<(WaypointOp, WaypointPos)> {
+pub(super) fn about(list: &[Waypoint], uuid: u128) -> Vec<(WaypointOp, WaypointPos)> {
     list.iter().filter(|w| w.id == WaypointId::Uuid(uuid)).map(|w| (w.op, w.pos)).collect()
 }
 
@@ -42,7 +42,9 @@ fn guest_uuid(t: &T) -> u128 {
     t.s.lan.as_ref().unwrap().guests[0].uuid
 }
 
+/// The first guest ready to play at `pos`, the first tick of its entity done.
 fn guest_loaded_at(t: &mut T, pos: [f64; 3]) {
+    t.s.tick += 1;
     let c = t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap();
     c.loaded = true;
     c.teleport = None;

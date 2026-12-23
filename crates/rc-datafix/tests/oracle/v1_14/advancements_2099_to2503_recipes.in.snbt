@@ -1,0 +1,7 @@
+{
+    "minecraft:recipes/misc/sugar": {criteria: {has_the_recipe: "2020-01-01 00:00:00 +0000"}, done: true},
+    "recipes/misc/composter": {done: true},
+    "minecraft:story/root": {done: true},
+    "story/upgrade_tools": {done: false},
+    other: 5
+}

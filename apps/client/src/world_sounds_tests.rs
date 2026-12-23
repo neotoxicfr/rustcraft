@@ -178,21 +178,45 @@ fn respawn_same_dimension_keeps_end_flash_restarts_elytra() {
     assert!(ws.end_flash.is_some(), "same world: the flash rings");
 }
 
-/// The local player's landing sound, from the block landed on: honey plays its slide sound
-/// whatever the fall; powder snow the player's small fall sound from 4 blocks, the big one from
-/// 7; stone nothing (its fall sounds come from the server). Slides along honey: one sound per
-/// draw of 0 out of 5.
+/// The local player's landing sounds, from the block landed on and the damage expected: the
+/// player's fall sound (the big one beyond 4) then the block's; honey plays its slide sound first,
+/// whatever the fall, and its fall sound again after the damage; powder snow the player's small
+/// fall sound from 4 blocks, the big one from 7; slime nothing. Never the server's: it leaves the
+/// player out. Slides along honey: one sound per draw of 0 out of 5.
 #[test]
 fn landing_and_slide_sounds_of_the_local_player() {
     let Some(d) = rc_testdata::version_data() else { return };
     let phys = Tables::new(&d);
     let state = |name: &str| d.block_named(name).map(|b| b.default_state).expect(name);
     let (honey, snow, stone) = (state("minecraft:honey_block"), state("minecraft:powder_snow"), state("minecraft:stone"));
-    assert_eq!(landing_sound(&phys, honey, 0.1), Some(HONEY_SLIDE));
-    assert_eq!(landing_sound(&phys, snow, 3.9), None);
-    assert_eq!(landing_sound(&phys, snow, 4.0), Some("minecraft:entity.player.small_fall"));
-    assert_eq!(landing_sound(&phys, snow, 7.0), Some("minecraft:entity.player.big_fall"));
-    assert_eq!(landing_sound(&phys, stone, 9.0), None);
+    let mut p = Player::new([0.5, 64.0, 0.5], 0.0, 0.0);
+    let small: Sound = ("minecraft:entity.player.small_fall", 1.0, 1.0);
+    let big: Sound = ("minecraft:entity.player.big_fall", 1.0, 1.0);
+    let slide: Sound = (HONEY_SLIDE, 1.0, 1.0);
+    let rock: Sound = ("minecraft:block.stone.fall", 0.5, 0.75);
+    let sticky: Sound = ("minecraft:block.honey_block.fall", 0.5, 0.75);
+    let land = |p: &Player, s: u32, fall: f64, shift: bool| landing_sounds(&d, &phys, p, (s, fall), s, shift);
+    assert_eq!(land(&p, honey, 0.1, false), [slide]);
+    assert_eq!(land(&p, honey, 9.0, false), [slide, small, sticky, sticky]);
+    assert_eq!(land(&p, snow, 3.9, false), []);
+    assert_eq!(land(&p, snow, 4.0, false), [small]);
+    assert_eq!(land(&p, snow, 7.0, false), [big]);
+    assert_eq!(land(&p, stone, 3.5, false), []);
+    assert_eq!(land(&p, stone, 7.0, false), [small, rock], "4 of damage");
+    assert_eq!(land(&p, stone, 8.0, false), [big, rock], "5 of damage");
+    let slime = state("minecraft:slime_block");
+    assert_eq!((land(&p, slime, 20.0, false), land(&p, slime, 20.0, true)), (vec![], vec![]));
+    // The attributes received from the server, and a player who may fly.
+    p.set_attribute("minecraft:safe_fall_distance", 10.0, Vec::new());
+    assert_eq!(land(&p, stone, 8.0, false), []);
+    p.set_attribute("minecraft:safe_fall_distance", 3.0, Vec::new());
+    p.may_fly = true;
+    assert_eq!(land(&p, stone, 30.0, false), []);
+    p.may_fly = false;
+    // On a mount it steers: the fall passed on, and no block in the air under its feet.
+    let mut heard = Vec::new();
+    assert!(hurting_fall(&d, &p, 0, (9.0, 1.0), &mut heard));
+    assert_eq!(heard, [big]);
     let mut draws = [0, 3, 0, 4, 1].into_iter();
     assert_eq!(honey_slide_sounds(5, || draws.next().unwrap()), 2);
     assert_eq!(honey_slide_sounds(0, || panic!("drawn without a slide")), 0);

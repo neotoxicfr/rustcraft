@@ -1,0 +1,58 @@
+{
+    Level: {
+        Entities: [
+            {
+                Items: [
+                    {
+                        id: "minecraft:chest",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                Items: [
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        tag: {
+                                            EntityTag: {Type: 2, Health: 5s, id: "Minecart", UUID: "1-2-3-4-5"}
+                                        }
+                                    }
+                                ],
+                                id: "Chest"
+                            }
+                        },
+                        Damage: 0s
+                    }
+                ],
+                id: "MinecartChest"
+            },
+            {
+                Items: [
+                    {
+                        id: "minecraft:chest",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                Items: [
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        tag: {
+                                            EntityTag: {
+                                                UUIDMost: 4295098371L,
+                                                Health: 5.0f,
+                                                UUIDLeast: 1125899906842629L,
+                                                id: "Cow"
+                                            }
+                                        }
+                                    }
+                                ],
+                                id: "Chest"
+                            }
+                        },
+                        Damage: 0s
+                    }
+                ],
+                id: "MinecartChest"
+            }
+        ]
+    },
+    DataVersion: 99
+}

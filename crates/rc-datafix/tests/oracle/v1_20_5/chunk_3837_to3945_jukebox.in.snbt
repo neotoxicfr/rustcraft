@@ -1,0 +1,12 @@
+{
+DataVersion: 3837, xPos: 0, yPos: -4, zPos: 0, Status: "minecraft:full",
+block_entities: [
+  {id: "minecraft:jukebox", x: 0, y: 0, z: 0, IsPlaying: 1b, TickCount: 500L, RecordStartTick: 120L, RecordItem: {id: "music_disc_cat", count: 1}},
+  {id: "minecraft:jukebox", x: 1, y: 0, z: 0, IsPlaying: 0b, TickCount: 5L, RecordStartTick: 9L, ticks_since_song_started: 3L},
+  {id: "jukebox", x: 2, y: 0, z: 0, TickCount: 7.9d, ticks_since_song_started: 3L},
+  {id: "minecraft:jukebox", x: 3, y: 0, z: 0, TickCount: "9", RecordStartTick: -4b},
+  {id: "minecraft:jukebox", x: 4, y: 0, z: 0, TickCount: 9223372036854775807L, RecordStartTick: -1L},
+  {id: "minecraft:jukebox", x: 5, y: 0, z: 0},
+  {id: "minecraft:furnace", x: 6, y: 0, z: 0, IsPlaying: 1b, TickCount: 5L}
+]
+}

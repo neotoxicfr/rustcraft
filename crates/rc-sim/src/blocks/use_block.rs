@@ -9,6 +9,8 @@ use rc_data::PropKey;
 
 use super::{Dir, Kind, P, below, flag};
 use crate::blocks::rules::*;
+use crate::click_prediction::{plant_of_pot, potted_plant};
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -38,6 +40,8 @@ impl Server {
             Kind::Jukebox => return self.jukebox_use_item(p, s, slot),
             Kind::Lectern => return self.lectern_use_item(p, s, slot),
             Kind::Campfire => return self.campfire_use_item(p, s, slot),
+            // The off hand never uses a shelf: its item goes on to its own use.
+            Kind::Shelf if slot == crate::player::OFF_HAND_SLOT => return ItemOn::Pass,
             Kind::Shelf => return self.shelf_use_item(p, s, face, at, slot),
             Kind::ChiseledBookshelf => return self.bookshelf_use_item(p, s, face, at, slot),
             Kind::DecoratedPot => return self.pot_insert(p, s, slot),
@@ -54,7 +58,7 @@ impl Server {
         let b = self.view().block(s);
         if b == self.bs.t.id.redstone_ore || b == self.bs.t.id.deepslate_redstone_ore {
             self.redstone_ore_touch(p, s);
-            return if self.block_item_placeable(&id, p, face, at) { ItemOn::Pass } else { ItemOn::Done };
+            return if self.block_item_placeable(&id, p, face, at, self.sneaking) { ItemOn::Pass } else { ItemOn::Done };
         }
         let name = self.state_name(s).to_owned();
         let short = name.trim_start_matches("minecraft:");
@@ -116,7 +120,10 @@ impl Server {
             "composter" => self.composter_use_item(p, s, held.as_ref(), slot),
             // W9: key inserted into an active vault.
             "vault" => match self.vault_use_item(p, slot) {
-                Some(()) => ItemOn::Done,
+                Some(()) => {
+                    self.mobs.interaction_swing = InteractSwing::ServerOnly;
+                    ItemOn::Done
+                }
                 None => ItemOn::TryEmptyHand,
             },
             "cauldron" | "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => match held {
@@ -124,19 +131,12 @@ impl Server {
                 None => ItemOn::TryEmptyHand,
             },
             _ if short.ends_with("copper_golem_statue") => self.statue_use_item(p, s, short, &id, slot),
+            // Dye, ink or honeycomb on a sign, from either hand.
+            _ if short.ends_with("_sign") && self.sign_use_item(p, slot) => ItemOn::Done,
+            // Shears or bottle on a full hive.
+            "beehive" | "bee_nest" if self.hive_use_item_on(slot, p, &id) => ItemOn::Done,
             _ => ItemOn::TryEmptyHand,
         }
-    }
-
-    /// The held item places a block, and its placement context finds a cell for it: the clicked
-    /// block replaced, or the neighbour on the clicked face (shape and survival rules aside).
-    fn block_item_placeable(&self, id: &str, clicked: P, face: Dir, at: [f32; 3]) -> bool {
-        if id.is_empty() || self.bs.t.block_id(rc_data::rules::placed_block(id)) == u16::MAX {
-            return false;
-        }
-        let upper = at[1] > 0.5;
-        self.replaceable_by(self.get(clicked), id, true, face, upper, self.sneaking)
-            || self.replaceable_by(self.get(super::rel(clicked, face)), id, false, face, upper, self.sneaking)
     }
 
     /// Use without an item of the blocks handled here; true if the action is consumed.
@@ -168,15 +168,11 @@ impl Server {
                 }
             }
             _ if short.starts_with("potted_") => {
-                let plant = match short {
-                    "potted_azalea_bush" => "minecraft:azalea".to_owned(),
-                    "potted_flowering_azalea_bush" => "minecraft:flowering_azalea".to_owned(),
-                    _ => format!("minecraft:{}", &short["potted_".len()..]),
-                };
+                let plant = plant_of_pot(short);
                 let selected = self.held as usize;
                 let creative = self.game_mode == 1;
                 if let Some(rest) = self.pickup_into_inventory(stack(&plant), creative, selected) {
-                    self.drop_from_player(rest, false);
+                    self.drop_from_player(rest, true);
                 }
                 let pot = self.default_state("minecraft:flower_pot");
                 self.set_update(p, pot);
@@ -184,7 +180,10 @@ impl Server {
                 self.broadcast_menus();
                 true
             }
-            "flower_pot" => true,
+            "flower_pot" => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                true
+            }
             "composter" => {
                 if self.view().get_int(s, PropKey::Level) != 8 {
                     return false;
@@ -203,10 +202,12 @@ impl Server {
             }
             // Light block: next level for a creative player who has the commands.
             "light" => {
-                if self.gamemaster_blocks() {
+                let allowed = self.gamemaster_blocks();
+                if allowed {
                     let ns = self.view().cycle(s, PropKey::Level);
                     self.set_block(p, ns, flag::CLIENTS);
                 }
+                self.mobs.interaction_swing = if allowed { InteractSwing::ServerOnly } else { InteractSwing::None };
                 true
             }
             _ => false,
@@ -348,9 +349,8 @@ impl Server {
         v.food = (v.food + 2).clamp(0, 20);
         v.saturation = (v.saturation + 2.0 * 0.1 * 2.0).clamp(0.0, v.food as f32);
         self.game_event_block("minecraft:eat", p, Some(Ent::Player), None);
-        let bites = self.view().get_int(s, PropKey::Bites);
-        if bites < 6 {
-            let ns = self.view().set_int(s, PropKey::Bites, bites + 1);
+        let ns = self.cake_after_a_slice(s);
+        if ns != self.air() {
             self.set_update(p, ns);
         } else {
             self.remove_block(p, false);
@@ -363,16 +363,15 @@ impl Server {
     /// pot keeps the action without doing anything.
     fn pot_use_item(&mut self, p: P, item: &str, slot: usize, empty: bool) -> ItemOn {
         let short = item.trim_start_matches("minecraft:");
-        let potted = match short {
-            "azalea" => "minecraft:potted_azalea_bush".to_owned(),
-            "flowering_azalea" => "minecraft:potted_flowering_azalea_bush".to_owned(),
-            "" => return ItemOn::TryEmptyHand,
-            _ => format!("minecraft:potted_{short}"),
-        };
+        if short.is_empty() {
+            return ItemOn::TryEmptyHand;
+        }
+        let potted = potted_plant(short);
         if self.table().block_id(&potted) == u16::MAX {
             return ItemOn::TryEmptyHand;
         }
         if !empty {
+            self.mobs.interaction_swing = InteractSwing::None;
             return ItemOn::Done;
         }
         let ns = self.default_state(&potted);
@@ -435,7 +434,7 @@ impl Server {
         } else {
             self.slots[slot] = Some(cur);
             if let Some(rest) = self.pickup_into_inventory(new, false, selected) {
-                self.drop_from_player(rest, false);
+                self.drop_from_player(rest, true);
             }
         }
         self.broadcast_menus();
@@ -475,7 +474,10 @@ impl Server {
             "minecraft:powder_snow_bucket" if !under_water => {
                 Some(empty_bucket("minecraft:powder_snow_cauldron", Some(3), "minecraft:item.bucket.empty_powder_snow"))
             }
-            "minecraft:lava_bucket" | "minecraft:powder_snow_bucket" => return ItemOn::Done,
+            "minecraft:lava_bucket" | "minecraft:powder_snow_bucket" => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                return ItemOn::Done;
+            }
             _ => None,
         };
         if let Some((to, lvl, sound)) = pour {
@@ -631,17 +633,7 @@ impl Server {
     /// only from the right side according to the attachment (never top nor bottom, never above
     /// 0.8124); the ringing player gains the statistic. True if the strike counts.
     pub(crate) fn bell_on_hit(&mut self, p: P, s: u32, face: Dir, rel_y: f64, by_player: bool) -> bool {
-        if face.axis() == 1 || rel_y > f64::from(0.8124f32) {
-            return false;
-        }
-        let facing = self.view().facing(s);
-        let proper = match self.view().get(s, PropKey::Attachment).unwrap_or("floor") {
-            "floor" => facing.axis() == face.axis(),
-            "single_wall" | "double_wall" => facing.axis() != face.axis(),
-            "ceiling" => true,
-            _ => false,
-        };
-        if !proper {
+        if !self.bell_struck_properly(s, face, rel_y) {
             return false;
         }
         let by = by_player.then_some(Ent::Player);

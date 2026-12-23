@@ -1,0 +1,77 @@
+{
+    respawn: {pitch: 0.0f, pos: [I; 1, 64, 2], dimension: "minecraft:overworld", yaw: 0.0f},
+    Motion: [0.0d, 0.0d, 0.0d],
+    ShoulderEntityLeft: {Variant: 2, CustomName: {text: "Polly"}, id: "minecraft:parrot"},
+    RootVehicle: {Entity: {Type: "oak", id: "minecraft:oak_boat", UUID: [I; 0, 3, 0, 4]}, Attach: [L;]},
+    Health: 20.0f,
+    equipment: {
+        head: {
+            count: 1,
+            components: {"minecraft:dyed_color": 255, "minecraft:damage": 3, "minecraft:unbreakable": {}},
+            id: "minecraft:leather_helmet"
+        }
+    },
+    Dimension: "minecraft:the_nether",
+    Rotation: [0.0f, 0.0f],
+    XpLevel: 5,
+    abilities: {mayfly: 0b, instabuild: 0b, walkSpeed: 0.1f, flying: 0b},
+    active_effects: [{duration: 100, amplifier: 1b, id: "minecraft:speed"}],
+    recipeBook: {recipes: ["minecraft:snow", "minecraft:oak_boat"], toBeDisplayed: []},
+    Pos: [0.5d, 64.0d, 0.5d],
+    EnderItems: [{count: 1, Slot: 0b, id: "minecraft:short_grass"}],
+    attributes: [{id: "minecraft:max_health", base: 20.0d}, {id: "minecraft:movement_speed", base: 0.1d}],
+    DataVersion: 1139,
+    SelectedItemSlot: 1,
+    playerGameType: 0,
+    UUID: [I; 0, 1, 0, 2],
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:custom_name": {text: "Cut"},
+                "minecraft:lore": [{text: "old"}],
+                "minecraft:enchantments": {"minecraft:sharpness": 5, "minecraft:mending": 1},
+                "minecraft:damage": 20
+            },
+            id: "minecraft:diamond_sword"
+        },
+        {
+            count: 2,
+            Slot: 1b,
+            components: {"minecraft:entity_data": {id: "minecraft:zombified_piglin"}},
+            id: "minecraft:zombified_piglin_spawn_egg"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {"minecraft:potion_contents": {potion: "minecraft:swiftness"}},
+            id: "minecraft:potion"
+        },
+        {count: 1, Slot: 3b, components: {"minecraft:map_id": 7}, id: "minecraft:filled_map"},
+        {
+            count: 1,
+            Slot: 4b,
+            components: {"minecraft:profile": {name: "Someone", id: [I; 0, 1, 0, 2]}},
+            id: "minecraft:player_head"
+        },
+        {
+            count: 1,
+            Slot: 5b,
+            components: {"minecraft:banner_patterns": [{pattern: "minecraft:stripe_center", color: "black"}]},
+            id: "minecraft:blue_banner"
+        },
+        {
+            count: 1,
+            Slot: 6b,
+            components: {"minecraft:container": [{item: {count: 5, id: "minecraft:melon_slice"}, slot: 0}]},
+            id: "minecraft:shulker_box"
+        },
+        {
+            count: 1,
+            Slot: 7b,
+            components: {"minecraft:stored_enchantments": {"minecraft:sweeping_edge": 1}},
+            id: "minecraft:enchanted_book"
+        }
+    ]
+}

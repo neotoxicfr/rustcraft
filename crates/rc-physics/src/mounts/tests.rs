@@ -3,6 +3,8 @@
 use super::*;
 use crate::Tables;
 
+mod ecarts_m27;
+
 const AIR: u32 = 0;
 const STONE: u32 = 1;
 const WATER: u32 = 2;
@@ -251,6 +253,35 @@ fn piloted_mount_reports_the_block_stepped_on() {
     }
     assert!(m.on_ground);
     assert_eq!(m.tick(&pilot(forward()), &w, &t).stepped_on, Some([0, -1, 0]));
+}
+
+/// A piloted mount reports what it landed on and the whole height of its fall, for the sounds of
+/// its rider; a boat never does. An equine passes the fall on only when it hurts it (beyond 6
+/// blocks, by halves), any other mount always.
+#[test]
+fn piloted_mount_reports_its_landing() {
+    let t = tables();
+    let w = Flat { floor: STONE, water: false };
+    let mut boat = Mount::new(Kind::Boat, [0.5, 0.0, 0.5], 0.0, 0.0, 1.375, 0.5625);
+    let mut pig = Mount::new(Kind::Pig, [0.5, 0.0, 0.5], 0.0, 0.0, f(0.9), f(0.9));
+    let mut horse = horse();
+    (horse.attrs.safe_fall_distance, horse.attrs.fall_damage_multiplier) = (6.0, 0.5);
+    for (m, lands) in [(&mut boat, false), (&mut pig, true), (&mut horse, true)] {
+        m.pos[1] = 9.0;
+        for _ in 0..80 {
+            m.tick(&pilot(Controls::default()), &w, &t);
+        }
+        assert!(m.on_ground, "{:?}", m.kind);
+        let landed = m.landed_on.take();
+        // Its height only: a pig walks by itself.
+        assert_eq!(landed.map(|l| l.0[1]), lands.then_some(-1), "{:?}", m.kind);
+        assert!(landed.is_none_or(|l| (l.1 - 9.0).abs() < 1.0e-9), "{:?}: {landed:?}", m.kind);
+        m.tick(&pilot(Controls::default()), &w, &t);
+        assert_eq!(m.landed_on, None, "{:?}: at rest", m.kind);
+    }
+    assert!(pig.passes_fall(2.0, 1.0));
+    assert!(!horse.passes_fall(7.9, 1.0), "less than one of damage");
+    assert!(horse.passes_fall(8.0, 1.0));
 }
 
 #[test]
@@ -521,19 +552,18 @@ impl World for LadderByWall {
 
 /// A mount that reaches a climbable block in the same movement that stops it against a wall
 /// climbs (vertical speed 0.2 before gravity and drag): the game reads the climbable block where
-/// the movement ended, not where it started.
+/// the movement ended, not where it started. A pig: horses never climb.
 #[test]
 fn mount_climbs_a_ladder_it_reaches_against_a_wall() {
     let t = tables_with_ladder();
     let w = LadderByWall;
-    let mut m = horse();
-    m.pos[2] = 1.9;
+    let mut m = Mount::new(Kind::Pig, [0.5, 0.0, 1.5], 0.0, 0.0, 0.9, 0.9);
     for _ in 0..2 {
         m.tick(&pilot(Controls::default()), &w, &t);
     }
     assert!(m.on_ground);
     assert_eq!(m.block_pos(), [0, 0, 1], "starts out of the ladder cell");
-    m.vel[2] = 0.5;
+    m.vel[2] = 1.2;
     m.tick(&pilot(Controls::default()), &w, &t);
     assert!(m.horizontal_collision);
     assert_eq!(m.block_pos(), [0, 0, 2], "ends in the ladder cell");
@@ -606,4 +636,22 @@ fn step_up_beside_a_wall_with_bounciness_keeps_the_velocity() {
     assert!((m.pos[0] - 1.4).abs() < 1.0e-9 && (m.pos[1] - 0.5).abs() < 1.0e-9, "on the step: {:?}", m.pos);
     assert!(m.pos[2] < 1.31, "stopped by the wall: {:?}", m.pos);
     assert_eq!(m.vel, [0.4, 0.0, 0.4]);
+}
+
+/// In a column of climbable blocks, a horse and a camel fall like in the air; a pig is held to
+/// 0.15 block per tick. Before: all three were held, and climbed against a wall.
+#[test]
+fn horses_and_camels_never_climb() {
+    let mut t = tables();
+    t.climbable[AIR as usize] = true;
+    let w = Flat { floor: STONE, water: false };
+    let horse = Kind::Equine { float: true, water_slowdown: 0.8 };
+    for (kind, held) in [(horse, false), (Kind::Camel, false), (Kind::Pig, true)] {
+        let mut m = Mount::new(kind, [0.5, 60.0, 0.5], 0.0, 0.0, 0.9, 0.9);
+        for _ in 0..20 {
+            m.tick(&pilot(Controls::default()), &w, &t);
+        }
+        let fallen = 60.0 - m.pos[1];
+        assert_eq!(fallen <= 20.0 * 0.15 + 1e-6, held, "{kind:?} fell {fallen}");
+    }
 }

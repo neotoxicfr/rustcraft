@@ -50,6 +50,9 @@ fn reloaded_ticks_keep_their_file_order_before_newer_ticks() {
     p.s.schedule_tick(pos(6), observer, 2);
     p.s.import_chunk_ticks(at);
     let now = p.s.time;
+    // Its neighbours are missing: woken by hand.
+    p.s.bs.block_ticks.wake(at, now);
+    p.s.bs.fluid_ticks.wake(at, now);
     let mut ticks = p.s.bs.block_ticks.chunk_ticks(at);
     let newer = ticks.iter().position(|t| t.pos == pos(6)).map(|i| ticks.remove(i)).expect("newer tick");
     let read: Vec<(i64, [i32; 3], i8, i64)> = ticks.iter().map(|t: &Tick| (t.at - now, t.pos, t.priority, t.sub)).collect();
@@ -94,8 +97,11 @@ fn bench_saved_ticks_read_and_write() {
         p.s.bs.fluid_ticks = Default::default();
         p.s.bs.imported.clear();
         let t = std::time::Instant::now();
+        let now = p.s.time;
         for &ch in &chunks {
             p.s.import_chunk_ticks(ch);
+            p.s.bs.block_ticks.wake(ch, now);
+            p.s.bs.fluid_ticks.wake(ch, now);
         }
         read.push(t.elapsed().as_secs_f64() * 1e6);
         let t = std::time::Instant::now();

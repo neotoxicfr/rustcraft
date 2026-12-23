@@ -92,41 +92,14 @@ impl Server {
     /// (potion, suspicious stew, ominous bottle) then `on_consume_effects`.
     pub(crate) fn consume_effects(&mut self, s: &Stack) {
         // Drunk potion.
-        if component(s, "minecraft:potion_contents").is_some() {
-            let scale = component(s, "minecraft:potion_duration_scale")
-                .and_then(|v| match v {
-                    Nbt::Float(f) => Some(*f),
-                    Nbt::Double(d) => Some(*d as f32),
-                    _ => None,
-                })
-                .or_else(|| {
-                    self.life.items.default_component(s, "minecraft:potion_duration_scale")?.as_f64().map(|f| f as f32)
-                })
-                .unwrap_or(1.0);
-            for e in stack_effects(s, scale) {
-                if crate::lootfn::instantaneous(&e.id) {
-                    self.apply_instant(&e.id, e.amp, 1.0);
-                } else {
-                    self.add_effect(e);
-                }
+        for e in self.drunk_potion_effects(s) {
+            if crate::lootfn::instantaneous(&e.id) {
+                self.apply_instant(&e.id, e.amp, 1.0);
+            } else {
+                self.add_effect(e);
             }
         }
-        // Suspicious stew.
-        if let Some(Nbt::List(l)) = component(s, "minecraft:suspicious_stew_effects") {
-            for e in l.clone() {
-                let (Some(id), d) = (e.get("id").and_then(Nbt::as_str), e.get("duration").and_then(Nbt::as_i64)) else {
-                    continue;
-                };
-                self.add_effect(Inst::new(id, d.unwrap_or(160) as i32, 0));
-            }
-        }
-        // Ominous bottle.
-        if let Some(a) = component(s, "minecraft:ominous_bottle_amplifier").and_then(Nbt::as_i64).or_else(|| {
-            self.life.items.default_component(s, "minecraft:ominous_bottle_amplifier").and_then(|v| v.as_i64())
-        }) {
-            let mut e = Inst::new("minecraft:bad_omen", 120000, a as i32);
-            e.visible = false;
-            e.icon = true;
+        for e in self.stew_and_omen_effects(s) {
             self.add_effect(e);
         }
         // Consumption effects of the default components (golden apple, milk, honey…).

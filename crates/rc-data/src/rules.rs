@@ -18,6 +18,8 @@ pub fn placed_block(item: &str) -> &str {
         "minecraft:cocoa_beans" => "minecraft:cocoa",
         "minecraft:glow_berries" => "minecraft:cave_vines",
         "minecraft:powder_snow_bucket" => "minecraft:powder_snow",
+        // The harvest bears the name of the crop, which only the seeds plant.
+        "minecraft:wheat" => "",
         _ => item,
     }
 }
@@ -87,5 +89,7 @@ mod tests {
         assert_eq!(placed_block("minecraft:carrot"), "minecraft:carrots");
         assert_eq!(placed_block("minecraft:glow_berries"), "minecraft:cave_vines");
         assert_eq!(placed_block("minecraft:stone"), "minecraft:stone");
+        assert_eq!(placed_block("minecraft:wheat_seeds"), "minecraft:wheat");
+        assert_eq!(placed_block("minecraft:wheat"), "", "the harvest places nothing");
     }
 }

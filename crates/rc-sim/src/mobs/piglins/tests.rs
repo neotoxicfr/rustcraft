@@ -215,8 +215,8 @@ fn hoglin_fed_crimson_fungus_becomes_persistent() {
 }
 
 /// The portal's player check counts the players of its own world: a guest near the portal while
-/// the host is far, never a spectator, nobody from another world (before: the installed player
-/// only, wherever it stood).
+/// the host is far, a spectator only near it and while it holds tickets, nobody from another
+/// world (before: the installed player only, wherever it stood).
 #[test]
 fn portal_counts_the_players_of_its_world() {
     let (mut p, _dir) = new_world("pig-portal-players");
@@ -230,13 +230,20 @@ fn portal_counts_the_players_of_its_world() {
         ctx.game_mode = mode;
     };
     set_guest_mode(&mut p, 3);
-    assert!(!p.s.player_close_for_spawning(at), "a spectator guest counts");
+    assert!(p.s.player_close_for_spawning(at), "a spectator guest 8 blocks away does not count");
+    run(&mut p, "gamerule minecraft:spectators_generate_chunks false");
+    assert!(!p.s.player_close_for_spawning(at), "a spectator guest holding no ticket counts");
     set_guest_mode(&mut p, 0);
     p.s.pos = [8.5, -60.0, 8.5];
     assert!(p.s.player_close_for_spawning(at));
     let in_nether = p.s.in_world(crate::dims::NETHER, |s| s.player_close_for_spawning(at));
     assert!(!in_nether, "overworld players counted at their coordinates in the Nether");
     p.s.lan_close();
+}
+
+/// Ticks the mob keeps the spear of its main hand lowered.
+fn spear_duration(p: &Probe, m: &Mob) -> i32 {
+    super::spear::use_duration(&p.s.mob_kinetic(m, 0).expect("spear"))
 }
 
 /// A mob's spear reaches as far as its stack's `attack_range` says, times the mob factor: 8 × 0.5
@@ -251,7 +258,7 @@ fn mob_spear_reach_follows_the_attack_range_component() {
     assert_eq!(p.s.mob_weapon_reach(m.equipment[0].as_ref()), ((1.0, 2.25), 0.125), "standard spear reach");
     // One tick of use past the delay (well within the contact windows), moving 0.1 block per tick.
     let charge = |p: &mut Probe, m: &mut Mob| {
-        m.use_ticks = super::spear::main_kin(m).expect("spear").use_duration() - 200;
+        m.use_ticks = spear_duration(p, m) - 200;
         m.pig.known_speed = [0.0, 0.0, 0.1];
         p.s.spear_use_tick(m);
     };
@@ -279,7 +286,8 @@ fn zombie_spear_charge_touches() {
     z.equipment[0] = spear_stack(None);
     // Past the use delay (well within the contact windows), moving 0.1 block per tick toward the
     // target.
-    z.use_ticks = super::spear::main_kin(&z).expect("spear").use_duration() - 200;
+    p.s.mob_start_using(&mut z, 0);
+    z.use_ticks = spear_duration(&p, &z) - 200;
     z.pig.last_known = Some([0.5, -60.0, 0.4]);
     let full = health(&p, target);
     p.s.tick_mob(&mut z);
@@ -310,15 +318,16 @@ fn spear_charge_spares_the_riders_own_mount() {
     husk.yaw = 45.0;
     husk.head_yaw = 45.0;
     husk.pitch = 48.0;
-    husk.pig.known_speed = [-0.3, 0.0, 0.3];
+    // A rider moves at its mount's speed.
+    p.s.mobs.get_mut(camel).expect("camel").pig.known_speed = [-0.3, 0.0, 0.3];
     // One tick of use past the delay, well within the contact windows.
     let charge = |p: &mut Probe, husk: &mut Mob| {
-        husk.use_ticks = super::spear::main_kin(husk).expect("spear").use_duration() - 200;
+        husk.use_ticks = spear_duration(p, husk) - 200;
         p.s.spear_use_tick(husk);
         husk.pig.stabbed.iter().map(|&(e, _)| e).collect::<Vec<_>>()
     };
     let (camel_health, target_health) = (health(&p, camel), health(&p, target));
-    assert_eq!(charge(&mut p, &mut husk), [Ent::Mob(target)], "the target alone is touched");
+    assert_eq!(charge(&mut p, &mut husk), [target], "the target alone is touched");
     assert!(health(&p, target) < target_health, "the target took no damage");
     assert_eq!(health(&p, camel), camel_health, "the mount was hurt");
     assert_eq!(p.s.mob_ref(camel).expect("camel").vel, [0.0; 3], "the mount was pushed back");
@@ -327,15 +336,16 @@ fn spear_charge_spares_the_riders_own_mount() {
     // The player standing where the tip passes: touched on foot, spared once it rides along.
     husk.pig.stabbed.clear();
     p.s.pos = [feet[0] - at, -60.0, feet[2] + at];
-    assert!(charge(&mut p, &mut husk).contains(&Ent::Player), "setup: the player is out of reach");
+    let player = p.s.player_id;
+    assert!(charge(&mut p, &mut husk).contains(&player), "setup: the player is out of reach");
     husk.pig.stabbed.clear();
     p.s.mobs.mounts.riding.vehicle = Some(camel);
-    assert!(!charge(&mut p, &mut husk).contains(&Ent::Player), "a fellow rider was touched");
+    assert!(!charge(&mut p, &mut husk).contains(&player), "a fellow rider was touched");
 
     // Control: from the same place without riding it, the tip does cross the camel husk.
     husk.pig.stabbed.clear();
     husk.mount.vehicle = None;
-    assert!(charge(&mut p, &mut husk).contains(&Ent::Mob(camel)), "setup: the tip misses the mount");
+    assert!(charge(&mut p, &mut husk).contains(&camel), "setup: the tip misses the mount");
 }
 
 /// A zombie charging from the back seat of a boat spares the player on its front seat, whose box
@@ -362,9 +372,9 @@ fn spear_charge_spares_the_player_in_the_same_boat() {
     // One tick of use past the delay, well within the contact windows.
     let charge_touches_player = |p: &mut Probe, zombie: &mut Mob| {
         zombie.pig.stabbed.clear();
-        zombie.use_ticks = super::spear::main_kin(zombie).expect("spear").use_duration() - 200;
+        zombie.use_ticks = spear_duration(p, zombie) - 200;
         p.s.spear_use_tick(zombie);
-        zombie.pig.stabbed.iter().any(|&(e, _)| e == Ent::Player)
+        zombie.pig.stabbed.iter().any(|&(e, _)| e == p.s.player_id)
     };
     assert!(!charge_touches_player(&mut p, &mut zombie), "the player in the same boat was touched");
     // Control: from the same place without riding the boat, the player is touched.
@@ -395,16 +405,17 @@ fn brute_brain_has_no_hunted_recently_slot() {
 
 #[test]
 fn golden_spear_kinetic_parameters() {
-    use super::spear::{kinetic, main_kin};
-    let k = kinetic("minecraft:golden_spear").expect("golden spear");
-    // Delay 0.7 s, damage up to 13.75 s: 14 + 275 ticks of use.
-    assert_eq!(k.use_duration(), 14 + 275);
-    assert!(kinetic("minecraft:golden_sword").is_none());
+    let (p, _dir) = new_world("pig-golden-spear");
+    let stack = |id: &str| Some(crate::player::Stack { id: id.into(), count: 1, components: None });
     let mut m = Mob::new(Kind::Piglin, 1, 1, [0.0; 3], 0.0, test_rng());
     on_new(&mut m);
-    assert!(main_kin(&m).is_none() && !super::spear::holds_kinetic(&m));
-    m.equipment[1] = Some(crate::player::Stack { id: "minecraft:golden_spear".into(), count: 1, components: None });
-    assert!(main_kin(&m).is_none() && super::spear::holds_kinetic(&m), "off-hand: non-melee only");
+    m.equipment[0] = stack("minecraft:golden_spear");
+    // Delay 0.7 s, damage up to 13.75 s: 14 + 275 ticks of use.
+    assert_eq!(spear_duration(&p, &m), 14 + 275);
+    m.equipment[0] = stack("minecraft:golden_sword");
+    assert!(p.s.mob_kinetic(&m, 0).is_none() && !p.s.mob_holds_kinetic(&m));
+    m.equipment[1] = stack("minecraft:golden_spear");
+    assert!(p.s.mob_kinetic(&m, 0).is_none() && p.s.mob_holds_kinetic(&m), "off-hand: non-melee only");
 }
 
 #[test]

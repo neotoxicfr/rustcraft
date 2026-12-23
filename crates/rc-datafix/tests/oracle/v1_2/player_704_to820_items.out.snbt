@@ -1,0 +1,60 @@
+{
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "minecraft:banner", Patterns: [], Base: 12}},
+            Damage: 12s
+        },
+        {Slot: 1b, id: "minecraft:banner", Count: 1b, Damage: 4s},
+        {
+            Slot: 2b,
+            id: "minecraft:banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner", Base: 17}},
+            Damage: 1s
+        },
+        {
+            Slot: 3b,
+            id: "minecraft:banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner", Base: -1b}},
+            Damage: 15s
+        },
+        {
+            Slot: 4b,
+            id: "minecraft:banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner", Base: "5"}},
+            Damage: 4s
+        },
+        {Slot: 5b, id: "minecraft:banner", tag: {BlockEntityTag: 5}, Damage: 4s},
+        {
+            Slot: 6b,
+            id: "minecraft:banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner", Base: 3}, display: {Lore: ["(+NBT"]}},
+            Damage: 3s
+        },
+        {
+            Slot: 7b,
+            id: "minecraft:shield",
+            tag: {BlockEntityTag: {id: "minecraft:banner", Base: 3}},
+            Damage: 4s
+        },
+        {
+            Slot: 8b,
+            id: "minecraft:potion",
+            Count: 1b,
+            tag: {Potion: "minecraft:water"},
+            Damage: 8193s
+        },
+        {Slot: 9b, id: "minecraft:tipped_arrow", Count: 5b, tag: {Potion: "minecraft:poison"}},
+        {Slot: 10b, id: "minecraft:tipped_arrow", tag: {Potion: "minecraft:water"}},
+        {Slot: 11b, id: "minecraft:splash_potion", tag: {Potion: "minecraft:water"}},
+        {Slot: 12b, id: "minecraft:lingering_potion", tag: {x: 1, Potion: "minecraft:water"}},
+        {Slot: 13b, id: "minecraft:shulker_box", Count: 1b},
+        {Slot: 14b, id: "minecraft:shulker_box", tag: {}},
+        {Slot: 15b, id: "minecraft:shulker_box", tag: {BlockEntityTag: 5}},
+        {Slot: 16b, id: "minecraft:totem_of_undying", Count: 1b},
+        {Slot: 17b, id: "minecraft:totem_of_undying"}
+    ],
+    DataVersion: 704
+}

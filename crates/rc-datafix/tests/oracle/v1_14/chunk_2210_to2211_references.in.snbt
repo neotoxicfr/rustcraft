@@ -1,0 +1,18 @@
+{
+    DataVersion: 2210,
+    Level: {
+        Structures: {
+            Starts: {
+                a: {references: 0},
+                b: {references: 3},
+                c: {references: -2},
+                d: {references: 5s},
+                e: {references: "x"},
+                f: {id: "Fortress"},
+                g: {references: 0.9d},
+                h: {references: 4294967296L}
+            },
+            References: {a: [L; 1]}
+        }
+    }
+}

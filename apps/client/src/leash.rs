@@ -28,6 +28,8 @@ pub struct Rope {
 /// What the end-point calculation reads from the renderer.
 pub struct Ctx<'a> {
     pub pt: f32,
+    /// World time (a camel sitting down or standing up).
+    pub game_time: i64,
     /// Dimensions per type (width, height, eyes, label).
     pub table: &'a [[f32; 4]],
     /// Id of the local player and its main arm (option `mainHand`).
@@ -76,7 +78,7 @@ fn square(p: [f64; 4], w: f64, h: f64) -> [[f64; 3]; 4] {
 }
 
 /// Attachment offset `D` of a single rope (§ 1.4).
-fn attach(e: &Entity, w: f64, h: f64, eye: f64) -> [f64; 3] {
+fn attach(e: &Entity, ctx: &Ctx<'_>, w: f64, h: f64, eye: f64) -> [f64; 3] {
     let k = e.kind.as_str();
     let (fy, fz) = match k {
         "allay" => (0.6, 0.1),
@@ -88,8 +90,13 @@ fn attach(e: &Entity, w: f64, h: f64, eye: f64) -> [f64; 3] {
         "iron_golem" => (0.875, 0.4),
         "copper_golem" => (0.75, 0.0),
         "llama" | "trader_llama" => (0.75, 0.5),
-        // Camel rider anchor: approximated by 0.79 × H (not animated here).
-        "camel" | "camel_husk" => return [0.0, h * 0.79 - 0.2 * if e.baby() { 0.5 } else { 1.0 }, 0.56 * w],
+        // Below the driver's seat, which follows a camel sitting down or standing up.
+        "camel" | "camel_husk" => {
+            let age: f32 = if e.baby() { 0.6 } else { 1.0 };
+            let pose = crate::riding::camel_pose(e, ctx.game_time);
+            let seat = crate::riding::camel_seat_height(h, age, e.baby(), true, pose, ctx.pt);
+            return [0.0, seat - f64::from(0.2 * age), 0.56 * w];
+        }
         "happy_ghast" => return [0.0; 3],
         "sulfur_cube" => return [0.0, h / 2.0, 0.0],
         _ if is_boat(k) => return [0.0, 0.88 * h, 0.64 * w],
@@ -187,7 +194,7 @@ fn rope_ends(held: &Entity, holder: &Entity, holder_id: i32, ctx: &Ctx<'_>) -> (
             |i| Rope { start: add(p, yaw_rot(from[i], body)), end: add(hp, yaw_rot(to[i], hbody)), sag: false };
         return (std::array::from_fn(corner), 4);
     }
-    let start = add(p, yaw_rot(attach(held, w, h, eye), body));
+    let start = add(p, yaw_rot(attach(held, ctx, w, h, eye), body));
     ([Rope { start, end: grip(holder, ctx, holder_id), sag: true }; 4], 1)
 }
 
@@ -357,7 +364,7 @@ mod tests {
         me.yaw_o = 0.0;
         let table = [[0.6, 1.8, 1.62, 0.0]];
         let eye = size(&me, &table).2;
-        let mut ctx = Ctx { pt: 1.0, table: &table, local: 7, local_left: false, first_person: true };
+        let mut ctx = Ctx { pt: 1.0, game_time: 0, table: &table, local: 7, local_left: false, first_person: true };
         // Seen yaw: 90 + 0.5 × (0 − 90) = 45°; offset (−0.39; −0.6; 0.3) rotated by 45°.
         let g = grip(&me, &ctx, 7);
         let (s, c) = (-45f64).to_radians().sin_cos();
@@ -386,7 +393,7 @@ mod tests {
             e
         };
         let table = [[1.0, 2.0, 1.5, 0.0]];
-        let ctx = Ctx { pt: 1.0, table: &table, local: 7, local_left: false, first_person: false };
+        let ctx = Ctx { pt: 1.0, game_time: 0, table: &table, local: 7, local_left: false, first_person: false };
         let single: Vec<Rope> = ropes(&at("horse", 0.0), &at("leash_knot", 3.0), 9, &ctx).collect();
         assert_eq!(single.iter().map(|r| r.sag).collect::<Vec<_>>(), [true]);
         let four: Vec<Rope> = ropes(&at("horse", 0.0), &at("happy_ghast", 3.0), 9, &ctx).collect();

@@ -73,10 +73,13 @@ Drawing: `option-menus.md` § 3.13. Title `resourcePack.title`.
 - Search field (hint `gui.packSelection.search`, initial focus): filters both lists
   (id, title or description containing the text, case-insensitive).
 - "Open Pack Folder" (`pack.openFolder`, tooltip `pack.folderInfo`): opens the
-  `resourcepacks` folder in the file explorer. The folder is watched: a change re-reads the packs
-  (at most once per second) keeping the choices.
+  `resourcepacks` folder in the file explorer. The folder is watched, with what each of its own folders directly
+  holds (a `pack.mcmeta` edited in place): the packs are re-read 20 ticks after the last change,
+  keeping the choices. Only the "Available" list shows the new descriptions and compatibilities: a
+  pack that stays selected keeps those already on screen (search included), except its icon,
+  re-read for every pack. No entry is highlighted any more after a re-read.
 - Dropping files onto the window (`pack.dropInfo`): confirmation `pack.dropConfirm`, copy into
-  the folder.
+  the folder, packs re-read at once.
 - "Done" / Escape: choice confirmed, `options.txt` rewritten; if the list of ids
   changed, resources are reloaded (§ 6).
 

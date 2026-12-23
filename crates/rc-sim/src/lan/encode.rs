@@ -203,12 +203,11 @@ fn particle_options(w: &mut Vec<u8>, opts: &str, p: &Particle) {
             p.state.encode(w);
             p.scale.encode(w);
         }
-        "item" => {
-            write_varint(w, p.item.max(1));
-            write_varint(w, 1);
-            write_varint(w, 0);
-            write_varint(w, 0);
-        }
+        "item" => match &p.item {
+            Some(s) => template(w, s),
+            // Item 1, once, without components: a template is never empty.
+            None => [1, 1, 0, 0].into_iter().for_each(|v| write_varint(w, v)),
+        },
         "vibration" => {
             use rc_proto_v777::entity::VibDest;
             let (dest, ticks) = p.vib.unwrap_or((VibDest::Block([0, 0, 0]), 0));
@@ -868,7 +867,7 @@ impl Server {
             Event::UpdateRecipes(r) => {
                 out.push(pk(ids.update_recipes, |w| crate::lan::recipes::update_recipes(self, w, r)))
             }
-            Event::Recipes(r) => crate::lan::recipes::recipe_event(self, &ids, r, out),
+            Event::Recipes(r) => crate::lan::recipes::recipe_event(&ids, r, out),
             Event::Entity(e) => self.entity_packets(&ids, e, out),
             Event::SpawnPosition { dimension, pos } => out.push(pk(ids.spawn_position, |w| {
                 write_str(w, dimension);
@@ -1578,6 +1577,24 @@ fn trail_options_round_trip() {
     write_varint(&mut w, 0);
     particle_options(&mut w, "trail", &p);
     let codec = rc_proto_v777::entity::MetaCodec::new(Default::default(), &["minecraft:trail".to_owned()]);
+    let mut r = rc_proto::Reader::new(&w);
+    assert_eq!(codec.particle(&mut r).expect("decoded"), p);
+    assert!(r.is_empty());
+}
+
+/// A guest receives the item of a particle with its components (they were dropped), read back by
+/// the client's decoder.
+#[cfg(test)]
+#[test]
+fn item_options_round_trip() {
+    let items = rc_proto_v777::item::ItemCodec::new(&["minecraft:item_model".to_owned()], &[]);
+    let codec = rc_proto_v777::entity::MetaCodec::new(items, &["minecraft:item".to_owned()]);
+    let mut p = Particle::plain(0);
+    let model = b"\x05stick".to_vec().into_boxed_slice();
+    p.item = Some(Box::new(ItemStack { item: 5, count: 1, added: vec![(0, model)], removed: Vec::new() }));
+    let mut w = Vec::new();
+    write_varint(&mut w, 0);
+    particle_options(&mut w, "item", &p);
     let mut r = rc_proto::Reader::new(&w);
     assert_eq!(codec.particle(&mut r).expect("decoded"), p);
     assert!(r.is_empty());

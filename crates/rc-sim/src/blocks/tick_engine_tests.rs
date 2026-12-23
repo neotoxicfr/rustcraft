@@ -393,8 +393,11 @@ fn assert_same_ticks(label: &str, old: &[u64], new: &[u64]) {
 
 /// Fingerprint of the last tick of `moving_sources_scenario` on the new paths, recorded on
 /// 2026-11-07. It moves only with a change of the block engine's behaviour: then check the
-/// former/new comparison above it first, and record the new value.
-const MOVING_SOURCES_LAST_TICK: u64 = 0xd20f_1208_0ec6_197a;
+/// former/new comparison above it first, and record the new value. Then the fire spread radius is
+/// measured from the players of the world to the corner of the block, like the game (the lava of
+/// the scenario spreads fire around the walking host): the value below; with the centre of the
+/// block and the installed player alone put back, 0xd20f_1208_0ec6_197a comes back (measured).
+const MOVING_SOURCES_LAST_TICK: u64 = 0x1ff1_29d2_6d4b_9b09;
 
 /// The whole world tick on every former path, on every new path, on each new path alone: same
 /// fingerprint tick by tick (and the stored one at the end).

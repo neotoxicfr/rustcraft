@@ -1,0 +1,27 @@
+{
+    DataVersion: 2965,
+    structures: {
+        other: 1,
+        starts: {
+            Village: {id: "INVALID"},
+            igloo: {},
+            mansion: {id: 5},
+            monument: 5,
+            "minecraft:fortress": {id: "minecraft:fortress"},
+            "mymod:tower": {id: "a"},
+            swamp_hut: {id: "invalid"}
+        },
+        References: {
+            village: [L;],
+            monument: [],
+            igloo: [1, 2],
+            mansion: [I; 3],
+            fortress: 5,
+            stronghold: ["a"],
+            endcity: [L; 4],
+            "minecraft:mansion": [L; 1],
+            swamp_hut: [1b, 2.7d],
+            shipwreck: "x"
+        }
+    }
+}

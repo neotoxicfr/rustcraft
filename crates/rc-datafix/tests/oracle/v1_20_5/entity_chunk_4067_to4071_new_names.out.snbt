@@ -1,0 +1,25 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 4067,
+    Entities: [
+        {
+            Type: "oak",
+            Attributes: [{Name: "generic.luck"}],
+            Items: [
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:fire_resistant": {},
+                        "minecraft:lock": {components: {"minecraft:custom_name": "\"k\""}},
+                        "minecraft:food": {eat_seconds: 1.0f}
+                    },
+                    id: "minecraft:stick"
+                }
+            ],
+            attributes: [{id: "generic.luck"}],
+            id: "minecraft:birch_chest_boat"
+        },
+        {Passengers: [{Type: "birch", id: "minecraft:boat"}], id: "minecraft:pig"}
+    ]
+}

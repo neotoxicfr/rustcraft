@@ -9,8 +9,8 @@ use crate::newworld::{NewWorld, Preset, create_world};
 
 /// Test world removed when the test ends, failed assertion included; fields drop in order, so the
 /// server lets go of its files before the folder goes.
-struct World {
-    p: Probe,
+pub(crate) struct World {
+    pub(crate) p: Probe,
     _dir: Cleanup,
 }
 
@@ -22,7 +22,7 @@ impl Drop for Cleanup {
     }
 }
 
-fn open(tag: &str) -> World {
+pub(crate) fn open(tag: &str) -> World {
     let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
     assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
     let dir = std::env::temp_dir().join(format!("rc-debug-report-{tag}-{}", std::process::id()));
@@ -40,7 +40,7 @@ fn open(tag: &str) -> World {
     World { p, _dir: dir }
 }
 
-fn cmd(p: &mut Probe, c: &str) {
+pub(crate) fn cmd(p: &mut Probe, c: &str) {
     let src = p.s.server_source();
     let (ok, _) = p.s.perform(src, c);
     assert!(ok, "command refused: {c}");
@@ -114,7 +114,7 @@ fn bench_debug_report() {
         let idle = per(t);
         let t = std::time::Instant::now();
         for _ in 0..n {
-            acc += usize::from(dr.request(&dim, [0, -60, 0]).is_some());
+            acc += usize::from(dr.request(&dim, [0, -60, 0], false).is_some());
             p.s.debug_report_tick();
         }
         let exchange = per(t);
@@ -131,8 +131,8 @@ fn request_answered_at_loop_turn() {
     let p = &mut w.p;
     let dr = p.s.debug_report.clone();
     let dim = p.s.dim.name.clone();
-    assert_eq!(dr.request(&dim, [0, -60, 0]), None);
+    assert_eq!(dr.request(&dim, [0, -60, 0], false), None);
     p.s.debug_report_tick();
-    let r = dr.request(&dim, [0, -60, 0]).expect("answer");
+    let r = dr.request(&dim, [0, -60, 0], false).expect("answer");
     assert_eq!(r.heightmaps, Some([-61; 4]));
 }

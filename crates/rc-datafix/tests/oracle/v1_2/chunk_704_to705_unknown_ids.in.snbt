@@ -1,0 +1,30 @@
+{
+    DataVersion: 704,
+    Level: {
+        Entities: [{id: "PigZombie"}, {id: "SomeMod"}],
+        TileEntities: [
+            {
+                id: "chest",
+                Items: [
+                    {
+                        id: "minecraft:spawn_egg",
+                        Count: 1b,
+                        Damage: 0s,
+                        tag: {EntityTag: {id: "PigZombie"}}
+                    },
+                    {id: "minecraft:spawn_egg", tag: {EntityTag: {id: "pig"}}},
+                    {id: "armor_stand", tag: {EntityTag: {}}},
+                    {id: "painting", tag: {EntityTag: {}}},
+                    {id: "minecart", tag: {EntityTag: {}}}
+                ]
+            },
+            {id: "Chest", Items: [{id: "stone"}]},
+            {
+                id: "mob_spawner",
+                SpawnData: {id: "Zombie", Passengers: [{id: "PigZombie"}]},
+                SpawnPotentials: [{Entity: {id: "PigZombie"}}, {Entity: {id: "SomeMod"}}]
+            },
+            {id: "SomeMod", x: 1}
+        ]
+    }
+}

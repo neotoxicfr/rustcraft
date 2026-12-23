@@ -1,0 +1,44 @@
+{
+    difficulty_settings: {difficulty: "normal", locked: 0b, hardcore: 0b},
+    wandering_trader_migration_data: {spawn_delay: 24000, spawn_chance: 25},
+    game_rules: {"minecraft:fire_spread_radius_around_player": 0, "minecraft:random_tick_speed": 3},
+    DimensionData: {1: {DragonFight: {Gateways: [1, 2], DragonKilled: 1b, PreviouslyKilled: 1b}}},
+    Time: 100L,
+    GameType: 1,
+    version: 19133,
+    spawn: {pitch: 0.0f, dimension: "minecraft:overworld", pos: [I; 1, 4, -3], yaw: 0.0f},
+    weather_data: {raining: 0b, thundering: 0b, thunder_time: 6, clear_weather_time: 0, rain_time: 5},
+    scheduled_events: {events: []},
+    Version: {Snapshot: 0b, Id: 1139, Name: "1.12"},
+    world_gen_settings: {
+        generatorOptions: {
+            biome: "minecraft:plains",
+            layers: [
+                {block: "minecraft:bedrock", height: 1},
+                {block: "minecraft:dirt", height: 2},
+                {block: "minecraft:grass_block", height: 1}
+            ],
+            structures: {village: {}}
+        },
+        RandomSeed: 5L,
+        generatorName: "flat",
+        generatorVersion: 0,
+        MapFeatures: 1b
+    },
+    dragon_fight: {dragon_killed: 1b, gateways: [1, 2], previously_killed: 1b},
+    LevelName: "Flat",
+    world_clocks: {"minecraft:overworld": {total_ticks: 200L, paused: 0b}},
+    allowCommands: 1b,
+    DataVersion: 1139,
+    world_border: {
+        center_z: 0.0d,
+        damage_per_block: 0.2d,
+        size: 60000000.0d,
+        warning_time: 15,
+        safe_zone: 5.0d,
+        warning_blocks: 5,
+        lerp_target: 0.0d,
+        lerp_time: 0L,
+        center_x: 0.0d
+    }
+}

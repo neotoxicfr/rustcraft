@@ -1,0 +1,10 @@
+{
+    Sections: {
+        0: {Valid: 1b, Records: [{type: "unemployed"}, {type: ""}]},
+        1: 5,
+        2: {Records: 4},
+        3: {Records: []},
+        4: {Records: []}
+    },
+    DataVersion: 3096
+}

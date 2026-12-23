@@ -1,0 +1,133 @@
+{
+    ShoulderEntityLeft: {Type: "birch", attributes: [{id: "minecraft:luck"}], id: "minecraft:birch_boat", n: 21},
+    RootVehicle: {
+        Entity: {Type: "birch", attributes: [{id: "minecraft:luck"}], id: "minecraft:birch_boat", n: 1}
+    },
+    recipeBook: {recipes: ["minecraft:stick"], toBeDisplayed: ["minecraft:chain"]},
+    ender_pearls: [{Type: "birch", attributes: [{id: "minecraft:luck"}], id: "minecraft:birch_boat", n: 2}],
+    EnderItems: [
+        {
+            count: 20,
+            Slot: 0b,
+            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"20\""}}},
+            id: "minecraft:iron_chain"
+        }
+    ],
+    equipment: {},
+    attributes: [{id: "minecraft:luck"}],
+    DataVersion: 3833,
+    SelectedItem: {components: {"minecraft:lock": "23"}, count: 23, id: "chain"},
+    Inventory: [
+        {
+            count: 3,
+            Slot: 0b,
+            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"3\""}}},
+            id: "minecraft:iron_chain"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:bundle_contents": [
+                    {
+                        count: 7,
+                        components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"7\""}}},
+                        id: "minecraft:iron_chain"
+                    }
+                ],
+                "minecraft:lore": [{text: "t14"}],
+                "minecraft:bees": [
+                    {
+                        min_ticks_in_hive: 1,
+                        entity_data: {
+                            Type: "birch",
+                            attributes: [{id: "minecraft:luck"}],
+                            id: "minecraft:birch_boat",
+                            n: 4
+                        }
+                    }
+                ],
+                "minecraft:can_place_on": [{blocks: "minecraft:iron_chain"}, {blocks: 5}],
+                "minecraft:container": [
+                    {
+                        item: {
+                            count: 9,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"9\""}}},
+                            id: "minecraft:iron_chain"
+                        },
+                        slot: 0
+                    }
+                ],
+                "minecraft:can_break": [
+                    {blocks: "minecraft:iron_chain"},
+                    {blocks: ["minecraft:iron_chain", "#minecraft:logs"]}
+                ],
+                "minecraft:charged_projectiles": [
+                    {
+                        count: 8,
+                        components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"8\""}}},
+                        id: "minecraft:iron_chain"
+                    }
+                ],
+                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []},
+                "minecraft:entity_data": {
+                    Type: "birch",
+                    attributes: [{id: "minecraft:luck"}],
+                    id: "minecraft:birch_boat",
+                    n: 10
+                },
+                "minecraft:use_remainder": {
+                    count: 11,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"11\""}}},
+                    id: "minecraft:iron_chain"
+                },
+                "minecraft:item_name": {text: "t13"},
+                "minecraft:food": {},
+                "minecraft:written_book_content": {
+                    title: {raw: "t"},
+                    author: "a",
+                    pages: [{filtered: {text: "t16"}, raw: {text: "t15"}}, {text: "t17"}]
+                },
+                "minecraft:custom_name": {text: "t12"},
+                "minecraft:pot_decorations": {
+                    back: {id: "minecraft:brick"},
+                    right: {id: "minecraft:brick"},
+                    front: {id: "minecraft:brick"},
+                    left: {id: "minecraft:iron_chain"}
+                },
+                "minecraft:block_entity_data": {
+                    lock: {components: {"minecraft:custom_name": "\"5\""}},
+                    Items: [
+                        {
+                            count: 6,
+                            Slot: 0b,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"6\""}}},
+                            id: "minecraft:iron_chain"
+                        }
+                    ],
+                    id: "minecraft:chest"
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {
+                "minecraft:use_remainder": {
+                    count: 18,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"18\""}}},
+                    id: "minecraft:iron_chain"
+                },
+                "minecraft:equippable": {allowed_entities: "minecraft:boat"},
+                "minecraft:sulfur_cube_content": {
+                    count: 19,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"19\""}}},
+                    id: "minecraft:iron_chain"
+                }
+            },
+            id: "minecraft:stick"
+        }
+    ],
+    ShoulderEntityRight: {Type: "birch", attributes: [{id: "minecraft:luck"}], id: "minecraft:birch_boat", n: 22}
+}

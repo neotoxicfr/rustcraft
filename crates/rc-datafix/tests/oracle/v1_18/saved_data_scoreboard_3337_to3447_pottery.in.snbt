@@ -1,0 +1,44 @@
+{
+    DataVersion: 3337,
+    data: {
+        Objectives: [
+            {
+                Name: "used",
+                CriteriaName: "minecraft.used:minecraft.pottery_shard_archer",
+                DisplayName: "{\"text\":\"x\"}"
+            },
+            {
+                Name: "crafted",
+                CriteriaName: "minecraft.crafted:minecraft.pottery_shard_archer",
+                DisplayName: "{\"text\":\"x\"}"
+            },
+            {
+                Name: "broken",
+                CriteriaName: "minecraft.broken:minecraft.pottery_shard_archer",
+                DisplayName: "{\"text\":\"x\"}"
+            },
+            {
+                Name: "picked_up",
+                CriteriaName: "minecraft.picked_up:minecraft.pottery_shard_archer",
+                DisplayName: "{\"text\":\"x\"}"
+            },
+            {
+                Name: "dropped",
+                CriteriaName: "minecraft.dropped:minecraft.pottery_shard_archer",
+                DisplayName: "{\"text\":\"x\"}"
+            },
+            {
+                Name: "mined",
+                CriteriaName: "minecraft.mined:minecraft.pottery_shard_archer",
+                DisplayName: "{\"text\":\"x\"}"
+            },
+            {
+                Name: "custom",
+                CriteriaName: "minecraft.custom:minecraft.pottery_shard_archer",
+                DisplayName: "{\"text\":\"x\"}"
+            },
+            {Name: "h", CriteriaName: "minecraft.used:minecraft.howl_pottery_shard"},
+            {Name: "d", CriteriaName: "dummy"}
+        ]
+    }
+}

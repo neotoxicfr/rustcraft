@@ -1,0 +1,24 @@
+{
+    zPos: 0,
+    block_entities: [1],
+    entities: [{id: "cow"}],
+    UpgradeData: {
+        neighbor_fluid_ticks: [1, 2],
+        neighbor_block_ticks: [
+            {x: 5, i: "minecraft:stone", z: 3},
+            {x: "x", i: "minecraft:stone"},
+            {x: 40, i: "minecraft:stone", z: -1}
+        ]
+    },
+    block_ticks: [
+        {x: 5, i: "minecraft:stone", z: 3},
+        {x: "x", i: "minecraft:stone"},
+        {x: 40, i: "minecraft:stone", z: -1},
+        {x: -1, i: "minecraft:stone", z: 0}
+    ],
+    structures: {starts: {a: 1}},
+    DataVersion: 2841,
+    xPos: 1,
+    fluid_ticks: [I; 1, 2],
+    sections: [{biomes: {palette: ["deep_warm_ocean"]}}]
+}

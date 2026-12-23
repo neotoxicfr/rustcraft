@@ -1,0 +1,15 @@
+{
+    Level: {
+        TileEntities: [
+            {Item: "minecraft:cooked_fish", id: "minecraft:flower_pot"},
+            {Item: "minecraft:totem_of_undying", id: "minecraft:flower_pot"},
+            {Item: 350, id: "minecraft:flower_pot"},
+            {
+                Items: [{Damage: 1s, id: "minecraft:cooked_fish"}, {id: "minecraft:cooked_fish"}],
+                id: "minecraft:chest"
+            },
+            {id: "minecraft:jukebox", RecordItem: {id: "minecraft:totem_of_undying"}}
+        ]
+    },
+    DataVersion: 501
+}

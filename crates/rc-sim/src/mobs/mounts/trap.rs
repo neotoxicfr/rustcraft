@@ -545,6 +545,7 @@ impl Server {
         }
         self.decorations_struck_by_lightning(&area);
         self.carts_struck_by_lightning(&area);
+        self.lightning_hits_other_entities(&area);
         for id in &hit {
             if !b.hit.contains(id) {
                 b.hit.push(*id);
@@ -555,6 +556,37 @@ impl Server {
                 let victims = sv.living_named_by_ids(&hit);
                 sv.s8_channeled(&victims);
             });
+        }
+    }
+
+    /// A strike on what remains in its box: a crystal explodes, a shulker bullet breaks, the other
+    /// projectiles burn a little longer and, like a falling block, send their velocity again.
+    fn lightning_hits_other_entities(&mut self, area: &rc_physics::Aabb) {
+        let crystals = self.mobs.end.crystals.iter().filter(|c| !c.removed && c.bbox().intersects(area));
+        let crystals: Vec<i32> = crystals.map(|c| c.id).collect();
+        for id in crystals {
+            self.crystal_hurt(id, "minecraft:lightning_bolt", None, false);
+        }
+        let struck = |p: &crate::projectiles::Proj| !p.removed && p.bbox().intersects(area);
+        // By id: a bullet that breaks may be heard, and what hears it may change the list.
+        let ids: Vec<i32> = self.proj.list.iter().filter(|p| struck(p)).map(|p| p.id).collect();
+        for id in ids {
+            if let Some(i) = self.proj.list.iter().position(|p| p.id == id && !p.removed) {
+                self.with_projectile_out_of_slot(i, |sv, p| {
+                    lightning_fire(&mut p.fire);
+                    sv.proj_hurt(p);
+                });
+            }
+        }
+        for h in self.proj.hooks.iter_mut().flatten().filter(|h| struck(&h.p)) {
+            lightning_fire(&mut h.p.fire);
+            h.p.sync_velocity = true;
+        }
+        for e in &mut self.bs.entities.list {
+            let falling = matches!(e.kind, crate::blocks::entities::EntKind::Falling(_));
+            if falling && !e.removed && Server::entity_box(e).intersects(area) {
+                e.track.sync_velocity = true;
+            }
         }
     }
 
@@ -585,7 +617,9 @@ impl Server {
         h.age = 0;
         self.spawn_bolt(h.pos());
         let mut sk = self.trap_skeleton(h);
-        self.mob_start_riding(&mut sk, h, false);
+        if self.mob_start_riding(&mut sk, h, false) {
+            self.mob_mount_event(sk.id, h);
+        }
         self.add_mob(sk);
         for _ in 0..3 {
             let mut o = self.new_mob(Kind::SkeletonHorse, h.pos(), 0.0);
@@ -597,7 +631,9 @@ impl Server {
             o.mount.set_flag(super::FLAG_TAME, true);
             o.age = 0;
             let mut s2 = self.trap_skeleton(&o);
-            self.mob_start_riding(&mut s2, &mut o, false);
+            if self.mob_start_riding(&mut s2, &mut o, false) {
+                self.mob_mount_event(s2.id, &o);
+            }
             let push = [h.rng.triangle(0.0, 1.1485), 0.0, h.rng.triangle(0.0, 1.1485)];
             o.vel = [o.vel[0] + push[0], o.vel[1], o.vel[2] + push[2]];
             o.needs_sync = true;
@@ -698,7 +734,9 @@ impl Server {
         let mut c = self.new_mob(Kind::CamelHusk, husk.pos(), 0.0);
         let mut g = Group::default();
         self.finalize_spawn(&mut c, Reason::Natural, &mut g);
-        self.mob_start_riding(husk, &mut c, true);
+        if self.mob_start_riding(husk, &mut c, true) {
+            self.mob_mount_event(husk.id, &c);
+        }
         let mut p = self.new_mob(Kind::Parched, husk.pos(), husk.yaw);
         p.pitch = 0.0;
         let mut g = Group::default();

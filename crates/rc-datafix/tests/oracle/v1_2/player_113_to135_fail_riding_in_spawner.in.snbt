@@ -1,0 +1,10 @@
+{
+    DataVersion: 113,
+    EnderItems: [
+        {
+            id: "minecraft:mob_spawner",
+            Count: 1b,
+            tag: {BlockEntityTag: {SpawnData: {id: "Zombie", Riding: {id: "Chicken"}}}}
+        }
+    ]
+}

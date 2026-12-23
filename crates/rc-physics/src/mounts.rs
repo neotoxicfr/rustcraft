@@ -4,7 +4,10 @@
 //! The tick receives the pilot's input set at the previous tick ([`Pilot`]); the application copies
 //! the entity's position and rotations before the tick and hands them back afterwards.
 
-use crate::{Aabb, DEG, Fluid, Input, Tables, World, below_of, collide, cos_t, is_free, l2, sin_t, support_of};
+use crate::body::{Move, each_crossed_block};
+use crate::{
+    Aabb, BUBBLES_DOWN, DEG, Fluid, Input, Tables, World, below_of, collide, cos_t, inside, is_free, l2, sin_t, sub, support_of,
+};
 
 mod boat_float;
 pub use boat_float::{BoatBody, BoatFloat};
@@ -104,6 +107,8 @@ pub struct Attrs {
     pub movement_efficiency: f64,
     pub water_movement_efficiency: f64,
     pub bounciness: f64,
+    pub safe_fall_distance: f64,
+    pub fall_damage_multiplier: f64,
 }
 
 impl Default for Attrs {
@@ -119,6 +124,8 @@ impl Default for Attrs {
             movement_efficiency: 0.0,
             water_movement_efficiency: 0.0,
             bounciness: 0.0,
+            safe_fall_distance: 3.0,
+            fall_damage_multiplier: 1.0,
         }
     }
 }
@@ -137,6 +144,8 @@ impl Attrs {
             "movement_efficiency" => &mut self.movement_efficiency,
             "water_movement_efficiency" => &mut self.water_movement_efficiency,
             "bounciness" => &mut self.bounciness,
+            "safe_fall_distance" => &mut self.safe_fall_distance,
+            "fall_damage_multiplier" => &mut self.fall_damage_multiplier,
             _ => return,
         };
         *slot = v;
@@ -169,12 +178,22 @@ pub struct Mount {
     pub horizontal_collision: bool,
     pub vertical_collision: bool,
     pub fall_distance: f64,
+    /// Landed after a fall: the block 0.2 under it and the distance, until the application takes
+    /// it (never a boat, nor a happy ghast, which does not fall).
+    pub landed_on: Option<([i32; 3], f64)>,
     pub attrs: Attrs,
     pub water_height: f64,
     pub lava_height: f64,
     /// Fast-lava dimension.
     pub fast_lava: bool,
     support: Option<[i32; 3]>,
+    /// Its place at the start of the tick, its movements since the last crossed-block pass, and
+    /// that pass's buffer.
+    old: [f64; 3],
+    moves: Vec<Move>,
+    seen: Vec<[i32; 3]>,
+    /// Scale of its next movement after a cobweb, a berry bush or powder snow (zero: free).
+    stuck: [f64; 3],
     // --- Boat ---
     /// Water status, flotation and rotation per tick (shared with the server's boats).
     pub boat: BoatFloat,
@@ -238,11 +257,16 @@ impl Mount {
             horizontal_collision: false,
             vertical_collision: false,
             fall_distance: 0.0,
+            landed_on: None,
             attrs: Attrs::default(),
             water_height: 0.0,
             lava_height: 0.0,
             fast_lava: false,
             support: None,
+            old: pos,
+            moves: Vec::new(),
+            seen: Vec::new(),
+            stuck: [0.0; 3],
             boat: BoatFloat::default(),
             paddles: (false, false),
             pending_jump: 0.0,
@@ -256,6 +280,14 @@ impl Mount {
             suffocating: false,
             effects: crate::MoveEffects::default(),
         }
+    }
+
+    /// A fall of `dist` blocks (factor `mult`) reaches its rider: an equine passes it on only when
+    /// it is hurt itself, any other mount always.
+    pub fn passes_fall(&self, dist: f64, mult: f64) -> bool {
+        let equine = matches!(self.kind, Kind::Equine { .. } | Kind::Camel);
+        let (safe, multiplier) = (self.attrs.safe_fall_distance, self.attrs.fall_damage_multiplier);
+        !equine || crate::fall_damage(dist, mult, safe, multiplier) > 0.0
     }
 
     pub fn bounding_box(&self) -> Aabb {
@@ -325,6 +357,7 @@ impl Mount {
 
     /// One tick of the vehicle under local authority.
     pub fn tick(&mut self, p: &Pilot, w: &dyn World, t: &Tables) -> Out {
+        self.old = self.pos;
         let mut out = match self.kind {
             Kind::Boat => self.tick_boat(p, w, t),
             Kind::Strider => {
@@ -344,12 +377,16 @@ impl Mount {
     fn tick_boat(&mut self, p: &Pilot, w: &dyn World, t: &Tables) -> Out {
         self.boat.update_status(&self.bounding_box(), w, t);
         // Base tick: fluids and currents.
-        self.update_fluids(w, t, true);
+        self.update_fluids(w, t);
         let mut body = BoatBody { pos: self.pos, vel: self.vel, width: self.width, height: self.height };
         self.boat.float(&mut body, 0.04, true, w, t);
         (self.pos, self.vel) = (body.pos, body.vel);
         self.control_boat(&p.controls);
         self.do_move(self.vel, w, t, 0.0);
+        // The game runs the pass twice for a boat: with the movements of the tick, then along the
+        // straight line from its start (slime and bubbles act twice).
+        self.block_effects(w, t);
+        self.block_effects(w, t);
         Out { paddles: Some(self.paddles), ..Out::default() }
     }
 
@@ -380,8 +417,11 @@ impl Mount {
 
     fn tick_living(&mut self, p: &Pilot, w: &dyn World, t: &Tables) -> Out {
         let mut out = Out::default();
-        // Base tick: fluids and currents (the nautilus is not pushed).
-        self.update_fluids(w, t, self.kind != Kind::Nautilus);
+        // Base tick: fluids and currents; lava cushions the fall.
+        self.update_fluids(w, t);
+        if self.lava_height > 0.0 {
+            self.fall_distance *= 0.5;
+        }
         // Stop thresholds of the mobs.
         for a in [0, 2] {
             if self.vel[a].abs() < 0.003 {
@@ -396,6 +436,7 @@ impl Mount {
         self.tick_ridden(p, input, w, t, &mut out);
         let speed = self.ridden_speed(p);
         self.travel(input, speed, w, t);
+        self.block_effects(w, t);
         // End of the own tick.
         match self.kind {
             Kind::Equine { .. } if !self.standing => self.allow_slide = false,
@@ -606,6 +647,10 @@ impl Mount {
     }
 
     fn travel(&mut self, mut input: [f64; 3], speed: f32, w: &dyn World, t: &Tables) {
+        // Slow falling or levitation: the fall distance restarts from zero.
+        if self.effects.slow_falling || self.effects.levitation.is_some() {
+            self.fall_distance = 0.0;
+        }
         let in_water = self.water_height > 0.0;
         let in_lava = self.lava_height > 0.0;
         match self.kind {
@@ -644,8 +689,12 @@ impl Mount {
         self.attrs.step_height.max(1.0)
     }
 
-    /// Occupied climbable block, or an open trapdoor placed on a ladder of the same orientation.
+    /// Occupied climbable block, or an open trapdoor placed on a ladder of the same orientation;
+    /// an equine and a happy ghast never climb.
     fn on_climbable(&self, w: &dyn World, t: &Tables) -> bool {
+        if matches!(self.kind, Kind::Equine { .. } | Kind::Camel | Kind::HappyGhast) {
+            return false;
+        }
         let p = self.block_pos();
         let s = Self::state(w, p);
         t.climbable(s) || t.trapdoor_ladder(s, Self::state(w, [p[0], p[1] - 1, p[2]]))
@@ -785,8 +834,9 @@ impl Mount {
 
     // ---------- Common ----------
 
-    fn update_fluids(&mut self, w: &dyn World, t: &Tables, pushed: bool) {
-        let b = self.bounding_box();
+    /// Fluids touched, and their current (the nautilus is not pushed).
+    fn update_fluids(&mut self, w: &dyn World, t: &Tables) {
+        let (b, pushed) = (self.bounding_box(), self.kind != Kind::Nautilus);
         let (water, lava, _) =
             crate::scan_fluids_entity(w, t, &b, self.pos, self.pos[1], pushed, self.fast_lava, &mut self.vel);
         self.water_height = water;
@@ -812,13 +862,25 @@ impl Mount {
     }
 
     /// Movement with collisions (`movement.md` § 6), flags, bounce and speed factor.
-    fn do_move(&mut self, d: [f64; 3], w: &dyn World, t: &Tables, step: f64) {
+    fn do_move(&mut self, mut d: [f64; 3], w: &dyn World, t: &Tables, step: f64) {
+        if l2(self.stuck) > 1.0e-7 {
+            d = std::array::from_fn(|a| d[a] * self.stuck[a]);
+            self.stuck = [0.0; 3];
+            self.vel = [0.0; 3];
+        }
         let start = self.bounding_box();
         let m = collide::resolve(w, &start, d, self.on_ground, step);
         if l2(m) > 1.0e-7 || l2(d) - l2(m) < 1.0e-7 {
+            // A fast fall through water or a fall-cancelling block within this move restarts the
+            // fall from zero, before the landing.
+            if self.fall_distance != 0.0 && crate::move_resets_fall(w, t, self.pos, m, |_| false) {
+                self.fall_distance = 0.0;
+            }
+            let from = self.pos;
             for (p, v) in self.pos.iter_mut().zip(m) {
                 *p += v;
             }
+            self.moves.push((from, self.pos, Some(d)));
         }
         let cx = (d[0] - m[0]).abs() >= 1.0e-5;
         let cz = (d[2] - m[2]).abs() >= 1.0e-5;
@@ -835,10 +897,23 @@ impl Mount {
             } else if t.fluids.fluid(below) != Fluid::Water && m[1] < 0.0 {
                 self.fall_distance -= m[1];
             }
-        } else if self.on_ground {
-            self.fall_distance = 0.0;
-        } else if m[1] < 0.0 {
-            self.fall_distance -= m[1];
+        } else if self.kind == Kind::Strider && self.lava_height > 0.0 {
+            self.fall_distance = 0.0; // a strider in lava never falls
+        } else if self.kind != Kind::HappyGhast {
+            // Out of water until then, the fluids are read again where the movement ended; the
+            // descent of this movement counts out of water, before the landing.
+            if self.water_height <= 0.0 {
+                self.update_fluids(w, t);
+                if m[1] < 0.0 && self.water_height <= 0.0 {
+                    self.fall_distance -= m[1];
+                }
+            }
+            if self.on_ground {
+                if self.fall_distance > 0.0 {
+                    self.landed_on = Some((self.below(t, w, 0.2), self.fall_distance));
+                }
+                self.fall_distance = 0.0;
+            }
         }
         if (d[1].abs() > 0.0 && self.vertical_collision) || self.horizontal_collision {
             self.restitute(cx, cz, m, w, t);
@@ -846,6 +921,70 @@ impl Mount {
         let f = f64::from(self.speed_factor(w, t));
         self.vel[0] *= f;
         self.vel[2] *= f;
+    }
+
+    /// The block it stands on (slime holds it back) then the blocks its movements crossed since the
+    /// last pass, those without a movement being the line from its place at the start of the tick.
+    fn block_effects(&mut self, w: &dyn World, t: &Tables) {
+        if self.on_ground {
+            let vy = self.vel[1].abs();
+            if vy < 0.1 && t.inside(Self::state(w, self.below(t, w, 0.2))) == inside::SLIME {
+                let k = 0.4 + vy * 0.2;
+                self.vel[0] *= k;
+                self.vel[2] *= k;
+            }
+        }
+        let (mut moves, mut seen) = (std::mem::take(&mut self.moves), std::mem::take(&mut self.seen));
+        match moves.last() {
+            None => moves.push((self.old, self.pos, None)),
+            Some(l) if l2(sub(l.1, self.pos)) > f64::from(9.999_999_4e-11f32) => moves.push((l.1, self.pos, None)),
+            _ => {}
+        }
+        let (r, height) = (self.width / 2.0, self.height);
+        let box_at = |p: [f64; 3]| Aabb { min: [p[0] - r, p[1], p[2] - r], max: [p[0] + r, p[1] + height, p[2] + r] };
+        each_crossed_block(&moves, box_at, &mut seen, w, t, |k, c, precise| self.inside_effect(k, c, precise, w, t));
+        moves.clear();
+        (self.moves, self.seen) = (moves, seen);
+    }
+
+    fn inside_effect(&mut self, k: u8, c: [i32; 3], precise: bool, w: &dyn World, t: &Tables) {
+        let living = self.is_living();
+        let stuck = match k {
+            inside::WEB if living && self.effects.weaving => [0.5, 0.25, 0.5],
+            inside::WEB => [0.25, f64::from(0.05f32), 0.25],
+            // Berries only hold the living; powder snow holds them by their feet.
+            inside::BERRY_BUSH if living => [f64::from(0.8f32), 0.75, f64::from(0.8f32)],
+            inside::POWDER_SNOW if !living || t.inside(Self::state(w, self.block_pos())) == inside::POWDER_SNOW => {
+                [f64::from(0.9f32), 1.5, f64::from(0.9f32)]
+            }
+            inside::HONEY => {
+                if let Some(v) = crate::honey_slide(self.pos, self.vel, self.on_ground, self.width as f32, c) {
+                    self.vel = v;
+                    self.fall_distance = 0.0;
+                }
+                return;
+            }
+            inside::BUBBLE_COLUMN | BUBBLES_DOWN if precise => {
+                let up = Self::state(w, [c[0], c[1] + 1, c[2]]);
+                let open = t.shape(up).is_empty() && t.fluids.fluid(up) == Fluid::None;
+                // At the surface of a column a boat is not pushed: the server throws it later.
+                let vy = self.vel[1];
+                self.vel[1] = match (open, k == BUBBLES_DOWN) {
+                    (true, _) if !living => vy,
+                    (true, true) => (vy - 0.03).max(-0.9),
+                    (true, false) => (vy + 0.1).min(1.8),
+                    (false, true) => (vy - 0.03).max(-0.3),
+                    (false, false) => (vy + 0.06).min(0.7),
+                };
+                if !open {
+                    self.fall_distance = 0.0;
+                }
+                return;
+            }
+            _ => return,
+        };
+        self.fall_distance = 0.0;
+        self.stuck = stuck;
     }
 
     /// Stop on the blocked axes, or bounce. A step-up beside a wall counts as a vertical impact with
@@ -862,7 +1001,7 @@ impl Mount {
             out[2] = -v[2] * r;
         }
         if self.vertical_collision {
-            let g = if self.is_living() { self.attrs.gravity } else { 0.04 };
+            let g = if self.is_living() { self.effective_gravity() } else { 0.04 };
             if self.on_ground {
                 let s = Self::state(w, self.below(t, w, 0.2));
                 r = if -v[1] > g && !t.suppresses_bounce(s) {

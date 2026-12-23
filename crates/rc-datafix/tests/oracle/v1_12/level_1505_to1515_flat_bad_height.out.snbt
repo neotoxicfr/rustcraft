@@ -1,0 +1,5 @@
+{
+    generatorOptions: {biome: "minecraft:plains", layers: [], structures: {}},
+    generatorName: "flat",
+    DataVersion: 1505
+}

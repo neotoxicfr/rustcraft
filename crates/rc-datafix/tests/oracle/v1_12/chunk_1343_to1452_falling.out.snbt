@@ -1,0 +1,52 @@
+{
+    Level: {
+        LightPopulated: 1b,
+        zPos: 0,
+        Sections: [],
+        UpgradeData: {Indices: {}, Sides: 0b},
+        xPos: 0,
+        TerrainPopulated: 1b,
+        TileEntities: [
+            {
+                x: 1,
+                y: 1,
+                z: 1,
+                Items: [
+                    {
+                        id: "minecraft:stone",
+                        Count: 1b,
+                        tag: {
+                            Items: [
+                                {
+                                    id: "minecraft:stone",
+                                    Count: 1b,
+                                    tag: {
+                                        BlockEntityTag: {
+                                            Items: [
+                                                {
+                                                    id: "minecraft:stone",
+                                                    Count: 1b,
+                                                    tag: {
+                                                        EntityTag: {
+                                                            BlockState: {Name: "minecraft:sand"},
+                                                            Block: "minecraft:sand",
+                                                            id: "minecraft:falling_block"
+                                                        }
+                                                    }
+                                                }
+                                            ],
+                                            id: "minecraft:trapped_chest"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            }
+        ],
+        Entities: []
+    },
+    DataVersion: 1343
+}

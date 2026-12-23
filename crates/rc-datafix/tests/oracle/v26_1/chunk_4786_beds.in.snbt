@@ -1,0 +1,95 @@
+{
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+    DataVersion: 4786,
+    Status: "minecraft:full",
+    block_entities: [
+        {id: "minecraft:bed", x: 0},
+        {id: "bed", x: 1},
+        {id: ":bed", x: 2},
+        {id: "minecraft:bed", x: 3, components: 5},
+        {id: "minecraft:Bed", x: 4},
+        {id: "mymod:bed", x: 5},
+        {id: "mymod:thing", x: 6, Items: [{id: "swamp_explorer_map", count: 1}]},
+        {x: 7},
+        {id: 5, x: 8},
+        9,
+        {
+            id: "mymod:thing",
+            x: 12,
+            components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}
+        },
+        {
+            id: "minecraft:bed",
+            x: 13,
+            components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}
+        },
+        {
+            id: "minecraft:potent_sulfur",
+            x: 10,
+            components: {
+                "minecraft:map_color": 1,
+                "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}]
+            }
+        },
+        {
+            id: "minecraft:chest",
+            x: 11,
+            components: {
+                "minecraft:container": [
+                    {
+                        slot: 0,
+                        item: {
+                            id: "minecraft:red_bed",
+                            components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}
+                        }
+                    }
+                ]
+            },
+            Items: [
+                {
+                    Slot: 0b,
+                    id: "minecraft:red_bed",
+                    count: 1,
+                    components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}
+                },
+                {
+                    Slot: 1b,
+                    id: "minecraft:red_bed",
+                    count: 1,
+                    components: {"minecraft:block_entity_data": {id: "bed", x: 1}, "minecraft:damage": 1}
+                },
+                {
+                    Slot: 2b,
+                    id: "minecraft:red_bed",
+                    count: 1,
+                    components: {block_entity_data: {id: "minecraft:bed"}}
+                },
+                {
+                    Slot: 3b,
+                    id: "minecraft:shulker_box",
+                    count: 1,
+                    components: {
+                        "minecraft:block_entity_data": {id: "minecraft:shulker_box"},
+                        "minecraft:container": [
+                            {
+                                slot: 0,
+                                item: {
+                                    id: "minecraft:red_bed",
+                                    count: 1,
+                                    components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    Slot: 4b,
+                    id: "minecraft:stone",
+                    count: 1,
+                    components: {"minecraft:block_entity_data": {x: 1}}
+                }
+            ]
+        }
+    ],
+    sections: [{Y: 0b, block_states: {palette: [{Name: "minecraft:red_bed", Properties: {part: "head"}}]}}]
+}

@@ -1,0 +1,26 @@
+{
+    Level: {
+        Entities: [
+            {NoGravity: 0b, id: "minecraft:strider"},
+            {NoGravity: "true", id: "minecraft:strider"},
+            {NoGravity: 0b, id: "minecraft:strider"},
+            {NoGravity: 0, id: "minecraft:strider"},
+            {Attributes: [1, 2], id: "minecraft:villager"},
+            {Attributes: [], id: "minecraft:villager"},
+            {
+                Attributes: [
+                    {Base: 48.0d, Name: "generic.follow_range"},
+                    {Base: "16", Name: "generic.follow_range"},
+                    {Base: 16.00001d, Name: "generic.follow_range"}
+                ],
+                id: "minecraft:villager"
+            },
+            {id: "minecraft:shulker", Rotation: [B;]},
+            {id: "minecraft:shulker", Rotation: [20.0d, 9007199254740992.0d, 3.0d]},
+            {id: "minecraft:shulker", Rotation: [0.0d]},
+            {id: "minecraft:shulker", Rotation: {a: 1}},
+            {id: "minecraft:shulker", Rotation: [-179.0d]}
+        ]
+    },
+    DataVersion: 2528
+}

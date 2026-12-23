@@ -201,10 +201,10 @@ pub struct Pig {
     /// deferred to the start of the next tick.
     pub pending_hurt_by: Vec<Ent>,
     /// Spear: position at the start of the previous tick, known velocity, recent victims
-    /// of the tip (entity, game tick).
+    /// of the tip (entity id, game tick).
     pub last_known: Option<[f64; 3]>,
     pub known_speed: [f64; 3],
-    pub stabbed: Vec<(Ent, i64)>,
+    pub stabbed: Vec<(i32, i64)>,
 }
 
 pub fn define_data(m: &mut Mob) {
@@ -233,10 +233,6 @@ pub fn define_data(m: &mut Mob) {
 }
 
 pub fn sync_data(m: &mut Mob) {
-    // Item in use (crossbow drawn, spear lowered): flag 1 of index 8, right hand.
-    if matches!(m.kind, Kind::Piglin | Kind::ZombifiedPiglin) {
-        m.set(8, Meta::Byte(i8::from(m.use_ticks >= 0)));
-    }
     match m.kind {
         Kind::Piglin => {
             m.set(16, Meta::Bool(m.pig.immune));

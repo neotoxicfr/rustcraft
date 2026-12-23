@@ -163,6 +163,13 @@ pub(crate) struct ServerPacks {
     world: Option<u64>,
 }
 
+impl ServerPacks {
+    /// The server packs prompt is open.
+    pub(crate) fn prompt_open(&self) -> bool {
+        self.prompt.is_some()
+    }
+}
+
 /// Does the world pack load? Readable `pack.mcmeta` meta (otherwise immediate failure, like the game
 /// which discards a pack without a valid meta even before reloading).
 fn world_pack_valid(path: &Path) -> bool {
@@ -557,6 +564,11 @@ impl ServerPacks {
         ids.iter().filter_map(|id| self.packs.iter().find(|p| p.id == *id)?.path.clone()).collect()
     }
 
+    /// The prompt is shown.
+    pub fn prompting(&self) -> bool {
+        self.prompt.is_some()
+    }
+
     /// Drawing of the prompt (on top of the current screen).
     pub fn draw(&mut self, gui: &mut crate::gui::Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>) {
         if let Some(p) = &mut self.prompt {
@@ -877,9 +889,7 @@ impl App {
                 eprintln!("servers.dat : {e}");
             }
         }
-        if self.front.in_world && !self.menus.is_open() {
-            self.grab(true);
-        }
+        self.mouse_to_game();
     }
 
     /// Input taken by the prompt; true if consumed.

@@ -173,7 +173,7 @@ impl crate::App {
         {
             self.toasts.tutorial_hide(id);
         }
-        let multiplayer = self.solo.is_none() || self.menus.world.published.is_some();
+        let multiplayer = self.solo.is_none() || self.open_to_lan();
         if !self.positioned || !multiplayer || self.options.b("joinedFirstServer") {
             return;
         }
@@ -206,8 +206,9 @@ impl crate::App {
         self.act.tags.contains(tag, b) || self.act.tags.contains(tag.trim_start_matches("minecraft:"), b)
     }
 
-    /// Tutorial tick (world loaded): input, look, mining, inventory, steps.
-    pub(crate) fn tutorial_tick(&mut self) {
+    /// Tutorial tick (world loaded): input, look, mining, inventory, steps; `aimed`: what the
+    /// crosshair aimed at when the tick started.
+    pub(crate) fn tutorial_tick(&mut self, aimed: crate::pick::Hit) {
         if !self.positioned {
             self.tutorial_clear();
             self.fx.tutorial.inst = None;
@@ -235,7 +236,7 @@ impl crate::App {
             Step::Movement => self.tutorial_movement(survival),
             Step::None => {}
             _ if !survival => self.tutorial_set(Step::None),
-            Step::FindTree => self.tutorial_find_tree(),
+            Step::FindTree => self.tutorial_find_tree(aimed),
             Step::PunchTree => self.tutorial_punch_tree(),
             Step::OpenInventory => self.tutorial_open_inventory(),
             Step::CraftPlanks => self.tutorial_craft_planks(),
@@ -301,13 +302,13 @@ impl crate::App {
         }
     }
 
-    fn tutorial_find_tree(&mut self) {
+    fn tutorial_find_tree(&mut self, aimed: crate::pick::Hit) {
         let waiting = self.fx.tutorial.inst.as_ref().map_or(0, |i| i.waiting);
         if self.holds_step_item(StepItem::Tree) {
             self.tutorial_set(Step::CraftPlanks);
             return;
         }
-        if let crate::pick::Hit::Block { pos, .. } = self.pick() {
+        if let crate::pick::Hit::Block { pos, .. } = aimed {
             let state = self.fx_state_at(pos);
             if self.block_tag("minecraft:completes_find_tree_tutorial", state) {
                 self.tutorial_set(Step::PunchTree);

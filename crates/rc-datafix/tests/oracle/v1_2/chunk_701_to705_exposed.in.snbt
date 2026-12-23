@@ -1,0 +1,10 @@
+{
+    DataVersion: 701,
+    Level: {
+        Entities: [
+            {id: "Zombie", ZombieType: 3, Offers: {Recipes: [{sell: {id: "spawn_egg", tag: {EntityTag: {id: "EntityHorse", Type: 1}}}}]}},
+            {id: "Zombie", ZombieType: 3, Offers: {Recipes: [{sell: {id: "spawn_egg", tag: {EntityTag: {id: "Zombie", ZombieType: 6}}}}]}},
+            {id: "Zombie", ZombieType: 3, Offers: {Recipes: [{sell: {id: "chest", tag: {BlockEntityTag: {Items: [{id: "spawn_egg", tag: {EntityTag: {id: "Husk"}}}]}}}}]}}
+        ]
+    }
+}

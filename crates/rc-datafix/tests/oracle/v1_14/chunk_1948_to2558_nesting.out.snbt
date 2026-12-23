@@ -1,0 +1,251 @@
+{
+    Level: {
+        Status: "full",
+        zPos: 0,
+        TileTicks: [{x: 1, i: "minecraft:beehive"}],
+        Sections: [{Palette: [{Properties: {facing: "north"}, Name: "minecraft:beehive"}], Y: 0b}],
+        Structures: {Starts: {Village: {references: 1, id: "Village"}}},
+        xPos: 0,
+        TileEntities: [
+            {
+                CustomName: "{\"text\":\"a\"}",
+                Items: [
+                    {
+                        id: "minecraft:beehive",
+                        Count: 1b,
+                        tag: {
+                            ChargedProjectiles: [{id: "minecraft:beehive", Count: 1b}],
+                            pages: ["{\"text\":\"a\"}"],
+                            display: {Lore: ["{\"text\":\"a\"}"], Name: "{\"text\":\"a\"}"},
+                            EntityTag: {id: "minecraft:zombified_piglin"},
+                            Items: [{id: "minecraft:beehive", Count: 1b}],
+                            CanPlaceOn: ["minecraft:beehive"],
+                            CanDestroy: ["minecraft:beehive"]
+                        }
+                    },
+                    {
+                        id: "minecraft:chest",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                Items: [
+                                    {
+                                        id: "minecraft:trapped_chest",
+                                        Count: 1b,
+                                        tag: {
+                                            BlockEntityTag: {
+                                                Items: [{id: "minecraft:beehive", Count: 1b}],
+                                                id: "minecraft:chest"
+                                            }
+                                        }
+                                    }
+                                ],
+                                id: "minecraft:chest"
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:bat_spawn_egg",
+                        Count: 1b,
+                        tag: {
+                            EntityTag: {
+                                ArmorItems: [{id: "minecraft:beehive", Count: 1b}],
+                                id: "minecraft:bat"
+                            }
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:trapped_chest"},
+            {
+                Items: [{id: "minecraft:beehive", Count: 1b}],
+                id: "minecraft:furnace",
+                RecipesUsed: {}
+            },
+            {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:smoker", RecipesUsed: {}},
+            {
+                Items: [{id: "minecraft:beehive", Count: 1b}],
+                id: "minecraft:blast_furnace",
+                RecipesUsed: {}
+            },
+            {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:dispenser"},
+            {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:dropper"},
+            {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:brewing_stand"},
+            {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:hopper"},
+            {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:shulker_box"},
+            {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:barrel"},
+            {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:campfire"},
+            {Book: {id: "minecraft:beehive", Count: 1b}, id: "minecraft:lectern"},
+            {id: "minecraft:jukebox", RecordItem: {id: "minecraft:beehive", Count: 1b}},
+            {
+                SpawnData: {id: "minecraft:zombified_piglin"},
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [{Entity: {id: "minecraft:zombified_piglin"}, Weight: 1}]
+            },
+            {
+                blockState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                id: "minecraft:piston"
+            },
+            {
+                final_state: "minecraft:beehive",
+                name: "minecraft:empty",
+                pool: "minecraft:empty",
+                id: "minecraft:jigsaw",
+                target: "minecraft:empty"
+            },
+            {id: "beehive", Bees: [{EntityData: {id: "zombie_pigman"}}]},
+            {Items: [{id: "bee_hive", Count: 1b}], id: "mymod:box"},
+            5
+        ],
+        Entities: [
+            {
+                body_armor_item: {id: "minecraft:beehive", Count: 1b},
+                saddle: {id: "minecraft:beehive", Count: 1b},
+                CustomName: "{\"text\":\"a\"}",
+                Passengers: [
+                    {
+                        ArmorItem: {id: "minecraft:beehive", Count: 1b},
+                        SaddleItem: {id: "minecraft:beehive", Count: 1b},
+                        id: "minecraft:horse",
+                        Passengers: [{id: "minecraft:zombified_piglin"}]
+                    }
+                ],
+                ArmorItems: [{}, {id: "minecraft:beehive", Count: 1b}],
+                id: "minecraft:zombified_piglin",
+                HandItems: [{id: "minecraft:beehive", Count: 1b}]
+            },
+            {Passengers: [{id: "minecraft:bee"}, {id: "zombie_pigman"}], id: "minecraft:pig"},
+            {
+                DisplayState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                Items: [{id: "minecraft:beehive", Count: 1b}],
+                id: "minecraft:chest_minecart"
+            },
+            {
+                DisplayState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                Items: [{id: "minecraft:beehive", Count: 1b}],
+                id: "minecraft:hopper_minecart"
+            },
+            {
+                DisplayState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                id: "minecraft:minecart"
+            },
+            {
+                DisplayState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                id: "minecraft:furnace_minecart"
+            },
+            {
+                DisplayState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                id: "minecraft:tnt_minecart"
+            },
+            {
+                DisplayState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                id: "minecraft:command_block_minecart",
+                LastOutput: "{\"text\":\"a\"}"
+            },
+            {
+                DisplayState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                SpawnData: {id: "minecraft:zombified_piglin"},
+                id: "minecraft:spawner_minecart",
+                SpawnPotentials: [{Entity: {id: "minecraft:zombified_piglin"}, Weight: 1}]
+            },
+            {
+                Items: [{id: "minecraft:beehive", Count: 1b}],
+                SaddleItem: {id: "minecraft:beehive", Count: 1b},
+                id: "minecraft:donkey"
+            },
+            {
+                Items: [{id: "minecraft:beehive", Count: 1b}],
+                SaddleItem: {id: "minecraft:beehive", Count: 1b},
+                id: "minecraft:mule"
+            },
+            {
+                DecorItem: {id: "minecraft:beehive", Count: 1b},
+                Items: [{id: "minecraft:beehive", Count: 1b}],
+                SaddleItem: {id: "minecraft:beehive", Count: 1b},
+                id: "minecraft:llama"
+            },
+            {
+                DecorItem: {id: "minecraft:beehive", Count: 1b},
+                Items: [{id: "minecraft:beehive", Count: 1b}],
+                SaddleItem: {id: "minecraft:beehive", Count: 1b},
+                id: "minecraft:trader_llama"
+            },
+            {SaddleItem: {id: "minecraft:beehive", Count: 1b}, id: "minecraft:skeleton_horse"},
+            {SaddleItem: {id: "minecraft:beehive", Count: 1b}, id: "minecraft:zombie_horse"},
+            {
+                id: "minecraft:enderman",
+                carriedBlockState: {Properties: {facing: "north"}, Name: "minecraft:beehive"}
+            },
+            {
+                BlockState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                id: "minecraft:falling_block",
+                TileEntityData: {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:chest"}
+            },
+            {FireworksItem: {id: "minecraft:beehive", Count: 1b}, id: "minecraft:firework_rocket"},
+            {Item: {id: "minecraft:beehive", Count: 1b}, id: "minecraft:item"},
+            {Item: {id: "minecraft:beehive", Count: 1b}, id: "minecraft:item_frame"},
+            {
+                Item: {id: "minecraft:beehive", Count: 1b},
+                Potion: {id: "bee_hive", Count: 1b},
+                id: "minecraft:potion"
+            },
+            {
+                Xp: 0,
+                id: "minecraft:villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buyB: {id: "minecraft:beehive", Count: 1b},
+                            buy: {id: "minecraft:beehive", Count: 1b},
+                            sell: {id: "minecraft:beehive", Count: 1b}
+                        }
+                    ]
+                },
+                Inventory: [{id: "minecraft:beehive", Count: 1b}]
+            },
+            {
+                Xp: 0,
+                id: "minecraft:zombie_villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buyB: {id: "minecraft:beehive", Count: 1b},
+                            buy: {id: "minecraft:beehive", Count: 1b},
+                            sell: {id: "minecraft:beehive", Count: 1b}
+                        }
+                    ]
+                }
+            },
+            {
+                id: "minecraft:wandering_trader",
+                Offers: {
+                    Recipes: [
+                        {
+                            buyB: {id: "minecraft:beehive", Count: 1b},
+                            buy: {id: "minecraft:beehive", Count: 1b},
+                            sell: {id: "minecraft:beehive", Count: 1b}
+                        }
+                    ]
+                },
+                Inventory: [{id: "minecraft:beehive", Count: 1b}]
+            },
+            {id: "minecraft:pillager", Inventory: [{id: "minecraft:beehive", Count: 1b}]},
+            {
+                inBlockState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                id: "minecraft:arrow"
+            },
+            {
+                inBlockState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                id: "minecraft:spectral_arrow"
+            },
+            {
+                inBlockState: {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+                Trident: {id: "minecraft:beehive", Count: 1b},
+                id: "minecraft:trident"
+            },
+            {Particle: "minecraft:flame", id: "minecraft:area_effect_cloud"}
+        ]
+    },
+    DataVersion: 1948
+}

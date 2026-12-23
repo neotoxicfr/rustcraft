@@ -1,0 +1,34 @@
+{
+    Level: {
+        TileEntities: [
+            {Items: [{id: 54s, Count: 1b}, 5], id: "minecraft:chest"},
+            {Items: [], id: "minecraft:chest"},
+            {Items: [I; 1, 2], id: "minecraft:chest"},
+            {Items: {id: 54s}, id: "minecraft:chest"},
+            {Items: [{id: "minecraft:chest", Count: 1b, tag: "x"}], id: "minecraft:chest"},
+            {
+                Items: [
+                    {
+                        id: "minecraft:stone",
+                        tag: {
+                            Items: 5,
+                            EntityTag: {id: "villager"},
+                            pages: 5,
+                            CanPlaceOn: [1, 2],
+                            CanDestroy: ["stone", {}],
+                            display: "x"
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            {Items: [{id: 54s}], id: "NoSuchBlock"},
+            {Items: [{id: 54s}], id: "chest"},
+            {id: 5},
+            5
+        ],
+        TileTicks: [{x: 0, i: 1b}, {x: 1}],
+        Entities: [{id: "Villager"}, {Equipment: [{id: 267s}], id: "NoSuchMob"}]
+    },
+    DataVersion: 99
+}

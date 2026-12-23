@@ -1,0 +1,25 @@
+{
+    Level: {
+        Entities: [
+            {ArmorDropChances: [2.0f, 0.0f, 0.0f, 0.0f], HandDropChances: [1.0f, 0.0f], id: "Pig"},
+            {ArmorDropChances: [0.0f, 0.0f, 0.0f, 0.0f], HandDropChances: [0.0f, 0.0f], id: "Pig"},
+            {ArmorDropChances: [0.0f, 3.0f, 4.0f, 5.0f], HandDropChances: [0.1f, 0.0f], id: "Pig"},
+            {ArmorDropChances: "x", HandDropChances: 5, id: "Pig"},
+            {Equipment: [I;], id: "Zombie", HandItems: [{id: "a"}]},
+            {
+                body_armor_item: {id: "c"},
+                id: "Zombie",
+                Equipment: [{}, {}, {}, {}, {}, {id: "b"}, {}],
+                saddle: 5,
+                HandItems: [{}, {}],
+                ArmorItems: [{}, {}, {}, {}]
+            },
+            {
+                id: "Zombie",
+                Equipment: [{id: "a"}],
+                ArmorItems: [{id: "a"}],
+                HandItems: [{id: "minecraft:a"}, {}]
+            }
+        ]
+    }
+}

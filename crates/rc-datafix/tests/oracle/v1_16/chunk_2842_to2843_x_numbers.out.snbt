@@ -1,0 +1,10 @@
+{
+    zPos: 1L,
+    xPos: 1.5d,
+    fluid_ticks: [L; 1],
+    UpgradeData: {
+        neighbor_fluid_ticks: [1L],
+        neighbor_block_ticks: [{x: 1, i: "minecraft:a", z: 3}, {x: 16.9d, i: "minecraft:b", z: 1}]
+    },
+    block_ticks: [{x: 1, i: "minecraft:a", z: 3}, {x: 16.9d, i: "minecraft:b", z: 1}]
+}

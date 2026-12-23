@@ -1,4 +1,4 @@
-//! The shared block loot draw (`RUSTCRAFT_OPT_LOOT_BORROWED_CONTEXT`) against the three former draws it
+//! The shared block loot draw (`RUSTCRAFT_OPT_LOOT_BORROWED_CONTEXT`) against the former draw it
 //! replaces: same stacks, same state of the random sequences and of the level's random, for a
 //! block mined by the world, mined by the player and blown up. Plus its allocation count.
 
@@ -6,9 +6,11 @@ use std::sync::Arc;
 
 use rc_proto::nbt::Nbt;
 
-use super::BlockRemoval;
+use super::{BlockRemoval, Breaker};
 use crate::blocks::probe::Probe;
+use crate::commands::ents::E;
 use crate::player::Stack;
+use crate::progress::pred::Who;
 
 /// Test table of the oak log: block tag and state conditions, a silk touch or fortune tool
 /// test, a table bonus, an explosion pool, stacks over the maximum size and a copied state.
@@ -83,19 +85,24 @@ impl Removal {
 
 /// `state` at `at` removed by `removal`, drawn by the shared or the former code.
 fn remove(p: &mut Probe, draw: Draw, removal: Removal, at: [i32; 3], state: u32, tool: Option<&Stack>) -> Vec<Stack> {
-    let s = &mut p.s;
-    match (removal, draw) {
-        (Removal::MinedByWorld, Draw::Shared) => s.draw_block_loot(at, state, BlockRemoval::Mined { tool, by_player: false }),
-        (Removal::MinedByWorld, Draw::Former) => s.block_drops_with_owned_context(at, state, tool),
-        (Removal::MinedByPlayer, Draw::Shared) => s.draw_block_loot(at, state, BlockRemoval::Mined { tool, by_player: true }),
-        (Removal::MinedByPlayer, Draw::Former) => {
-            let name = s.data.block_of(state).map(|b| b.name.clone()).unwrap_or_default();
-            s.mined_block_loot_with_owned_context(at, state, &name, tool, true)
-        }
-        (Removal::Blown, Draw::Shared) => s.draw_block_loot(at, state, BlockRemoval::Blown { radius: Some(4.0) }),
-        (Removal::Blown, Draw::Former) => s.explosion_drops_with_owned_context(at, state, Some(4.0)),
+    let how = match removal {
+        Removal::MinedByWorld => mined(tool, Breaker::Nobody),
+        Removal::MinedByPlayer => mined(tool, BY_PLAYER),
+        Removal::Blown => BlockRemoval::Blown { radius: Some(4.0), source: Breaker::Typed("minecraft:tnt") },
+    };
+    match draw {
+        Draw::Shared => p.s.draw_block_loot(at, state, how),
+        Draw::Former => p.s.block_loot_with_owned_context(at, state, how),
     }
 }
+
+const BY_PLAYER: Breaker<'static> = Breaker::Entity(Who::E(E::Player));
+
+fn mined<'a>(tool: Option<&'a Stack>, breaker: Breaker<'a>) -> BlockRemoval<'a> {
+    BlockRemoval::Mined { tool, breaker }
+}
+
+const BLOWN_WHOLE: BlockRemoval<'static> = BlockRemoval::Blown { radius: None, source: Breaker::Nobody };
 
 /// Every removal of the test, in order: the stacks written out, then the saved sequences and
 /// the level's random after the last one.
@@ -184,15 +191,15 @@ fn wall_variants_drop_their_standing_block() {
 /// `state` removed at `LOG` by each draw, shared then former, with no tool and an explosion whose
 /// loot does not decay (a survival condition then always passes).
 fn every_removal_without_decay(p: &mut Probe, state: u32) -> Vec<(&'static str, Vec<Stack>)> {
-    let name = p.s.data.block_of(state).map(|b| b.name.clone()).unwrap_or_default();
     let s = &mut p.s;
+    let (world, player) = (mined(None, Breaker::Nobody), mined(None, BY_PLAYER));
     vec![
-        ("shared, mined by the world", s.draw_block_loot(LOG, state, BlockRemoval::Mined { tool: None, by_player: false })),
-        ("shared, mined by the player", s.draw_block_loot(LOG, state, BlockRemoval::Mined { tool: None, by_player: true })),
-        ("shared, blown up", s.draw_block_loot(LOG, state, BlockRemoval::Blown { radius: None })),
-        ("former, mined by the world", s.block_drops_with_owned_context(LOG, state, None)),
-        ("former, mined by the player", s.mined_block_loot_with_owned_context(LOG, state, &name, None, true)),
-        ("former, blown up", s.explosion_drops_with_owned_context(LOG, state, None)),
+        ("shared, mined by the world", s.draw_block_loot(LOG, state, world)),
+        ("shared, mined by the player", s.draw_block_loot(LOG, state, player)),
+        ("shared, blown up", s.draw_block_loot(LOG, state, BLOWN_WHOLE)),
+        ("former, mined by the world", s.block_loot_with_owned_context(LOG, state, world)),
+        ("former, mined by the player", s.block_loot_with_owned_context(LOG, state, player)),
+        ("former, blown up", s.block_loot_with_owned_context(LOG, state, BLOWN_WHOLE)),
     ]
 }
 
@@ -256,10 +263,10 @@ fn pushed_block_gives_the_loot_of_the_block_it_carries() {
     let draw_all = |p: &mut Probe| {
         let s = &mut p.s;
         [
-            ("shared, broken", s.draw_block_loot(at, moving, BlockRemoval::Mined { tool: None, by_player: false })),
-            ("shared, blown", s.draw_block_loot(at, moving, BlockRemoval::Blown { radius: None })),
-            ("former, broken", s.block_drops_with_owned_context(at, moving, None)),
-            ("former, blown", s.explosion_drops_with_owned_context(at, moving, None)),
+            ("shared, broken", s.draw_block_loot(at, moving, mined(None, Breaker::Nobody))),
+            ("shared, blown", s.draw_block_loot(at, moving, BLOWN_WHOLE)),
+            ("former, broken", s.block_loot_with_owned_context(at, moving, mined(None, Breaker::Nobody))),
+            ("former, blown", s.block_loot_with_owned_context(at, moving, BLOWN_WHOLE)),
         ]
     };
     for (label, drops) in draw_all(&mut p) {

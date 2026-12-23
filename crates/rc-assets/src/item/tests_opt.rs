@@ -503,8 +503,9 @@ fn evaluation_of_test_definitions() {
 /// re-recorded at the final integration of series 2: fidelity puts the missing texture and model
 /// where the game puts them (baking changed, same quads in the three shapes). Layers
 /// re-recorded with G2-F04: broken / damaged only apply to a usable non-unbreakable stack,
-/// chest texture drawn from the definition, viewed entity, local time computed here.
-const FP_EVAL_TRIAL: u64 = 0xfcce_3ed5_6ca0_aae9;
+/// chest texture drawn from the definition, viewed entity, local time computed here; then with Shift
+/// read in the interface only.
+const FP_EVAL_TRIAL: u64 = 0x1869_6b97_03da_63cf;
 const FP_EVAL_JAR: u64 = 0x6cdc_e8df_a319_8f31;
 const FP_QUADS_JAR: u64 = 0x7f49_a953_fc43_c9e9;
 const FP_EXTRUSION: u64 = 0xe2fe_268d_57f7_1f09;

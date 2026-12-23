@@ -1,0 +1,5 @@
+{
+    DataVersion: 2845,
+    "minecraft:adventure/caves_and_cliff": {done: true},
+    "minecraft:adventure/fall_from_world_height": {done: true}
+}

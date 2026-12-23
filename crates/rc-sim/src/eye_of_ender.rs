@@ -62,10 +62,12 @@ impl Server {
         self.start_using(hand, 0);
         let origin = self.pos.map(|v| v.floor() as i32);
         let Some(found) = self.nearest_structure("minecraft:eye_of_ender_located", origin, 100) else {
+            self.apply_after_use_effects(slot, &s);
             return true;
         };
-        let h = if self.sneaking { 1.5 } else { 1.8 };
-        let at = [self.pos[0], self.pos[1] + h * 0.5, self.pos[2]];
+        self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::ServerOnly;
+        // Half the height of the player's box, in its pose and scale.
+        let at = [self.pos[0], self.pos[1] + self.player_dims().1 * 0.5, self.pos[2]];
         let id = self.proj_new_id();
         let mut one = s.clone();
         one.count = 1;
@@ -87,6 +89,8 @@ impl Server {
             self.slots[slot] = (rest.count > 0).then_some(rest);
             self.use_stack_emptied(slot);
         }
+        // An instant use: a remainder or a cooldown added to the stack applies.
+        self.apply_after_use_effects(slot, &s);
         self.award_stat("minecraft:used", &s.id, 1);
         self.broadcast_menus();
         true

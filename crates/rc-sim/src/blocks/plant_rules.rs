@@ -103,10 +103,7 @@ impl Server {
                 return self.air();
             }
             if dir == Dir::Up && v.block(ns) == leaf {
-                // A leaf placed on top: becomes stem (orientation and water kept).
-                let stem = v.default_state(self.block_named("big_dripleaf_stem"));
-                let stem = v.set_dir(stem, PropKey::Facing, v.facing(s));
-                return v.set_bool(stem, PropKey::Waterlogged, v.get_bool(s, PropKey::Waterlogged));
+                return self.dripleaf_stem_of(s);
             }
         } else if dir.axis() == 1 && !self.plant_rule_survives(s, p) {
             let b = v.block(s);
@@ -211,12 +208,7 @@ impl Server {
             self.schedule_tick(p, b, 1);
             return s;
         }
-        let v = self.view();
-        let nb = v.block(ns);
-        let c = nb == v.block(s)
-            || nb == self.block_named("chorus_flower")
-            || (dir == Dir::Down && self.tag_id(crate::tag_bits::TagId::SupportsChorusPlant, nb));
-        v.set_bool(s, dir.key(), c)
+        self.chorus_joined(s, dir, ns)
     }
 
     fn chorus_all_neighbors_empty(&self, q: P, ignore: Option<Dir>) -> bool {
@@ -334,31 +326,54 @@ impl Server {
 
     // --- Bell. ---
 
-    pub(crate) fn bell_update_shape(&mut self, s: u32, p: P, dir: Dir, _np: P, ns: u32) -> u32 {
-        let v = self.view();
-        let att = v.get(s, PropKey::Attachment).unwrap_or("floor");
-        let support = self.bell_support_dir(s);
-        if support == dir && att != "double_wall" && !self.bell_survives(s, p) {
-            return self.air();
-        }
-        let facing = v.facing(s);
-        if dir.axis() == facing.axis() {
-            // The game tests the neighbour's face turned the same way as the direction (not the one that
-            // faces the bell): reproduced as is.
-            if att == "double_wall" && !v.sturdy(ns, dir) {
-                return v.set_dir(v.set(s, PropKey::Attachment, "single_wall"), PropKey::Facing, dir.opposite());
-            }
-            if att == "single_wall" && support.opposite() == dir && v.sturdy(ns, facing) {
-                return v.set(s, PropKey::Attachment, "double_wall");
-            }
-        }
-        s
-    }
 }
 
 /// Survival and placement rules of dripleaves, chorus and bells, shared by the server and
 /// the client's placement prediction (one source, read through [`BlockReader`]).
 pub(crate) trait PlantRules: BlockReader {
+    /// Big dripleaf `s` once a leaf is placed on top: a stem (orientation and water kept).
+    fn dripleaf_stem_of(&self, s: u32) -> u32 {
+        let v = self.view();
+        let stem = v.default_state(self.block_named("big_dripleaf_stem"));
+        let stem = v.set_dir(stem, PropKey::Facing, v.facing(s));
+        v.set_bool(stem, PropKey::Waterlogged, v.get_bool(s, PropKey::Waterlogged))
+    }
+
+    /// Chorus plant `s` joined or not to its neighbour `ns` towards `dir`.
+    fn chorus_joined(&self, s: u32, dir: Dir, ns: u32) -> u32 {
+        let v = self.view();
+        let nb = v.block(ns);
+        let c = nb == v.block(s)
+            || nb == self.block_named("chorus_flower")
+            || (dir == Dir::Down && self.tag_id(crate::tag_bits::TagId::SupportsChorusPlant, nb));
+        v.set_bool(s, dir.key(), c)
+    }
+
+    fn bell_update_shape(&self, s: u32, p: P, dir: Dir, np: P, ns: u32) -> u32 {
+        let v = self.view();
+        let att = v.get(s, PropKey::Attachment).unwrap_or("floor");
+        let support = self.bell_support_dir(s);
+        if support == dir && att != "double_wall" && !self.bell_survives(s, p) {
+            return self.air_state();
+        }
+        let facing = v.facing(s);
+        if dir.axis() == facing.axis() {
+            // The game tests the neighbour's face turned the same way as the direction (not the one that
+            // faces the bell): reproduced as is.
+            if att == "double_wall" && !(v.sturdy(ns, dir) && self.lid_bears(np, dir)) {
+                return v.set_dir(v.set(s, PropKey::Attachment, "single_wall"), PropKey::Facing, dir.opposite());
+            }
+            if att == "single_wall"
+                && support.opposite() == dir
+                && v.sturdy(ns, facing)
+                && self.lid_bears(np, facing)
+            {
+                return v.set(s, PropKey::Attachment, "double_wall");
+            }
+        }
+        s
+    }
+
     fn block_named(&self, name: &str) -> u16 {
         self.table().block_id(name)
     }
@@ -447,7 +462,7 @@ pub(crate) trait PlantRules: BlockReader {
 
     fn bell_survives(&self, s: u32, p: P) -> bool {
         match self.bell_support_dir(s) {
-            Dir::Up => self.view().center_down(self.get(above(p))),
+            Dir::Up => self.view().center_down(self.get(above(p))) && self.lid_bears(above(p), Dir::Down),
             d => self.face_attach(p, d),
         }
     }

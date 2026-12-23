@@ -10,7 +10,9 @@ use hashbrown::HashMap;
 
 use rc_client::link::Move;
 use rc_physics::mounts::{Controls, Kind as MountKind, Mount, Pilot};
+use rc_physics::{FallRule, World as _};
 use rc_proto_v777::entity::Meta;
+use rc_proto_v777::item::ItemStack;
 
 use crate::App;
 use crate::entities::{Entity, Kind};
@@ -149,12 +151,15 @@ fn default_attrs(kind: &str) -> rc_physics::mounts::Attrs {
         _ => (a.movement_speed, a.jump_strength, a.step_height),
     };
     (a.movement_speed, a.jump_strength, a.step_height) = (speed, jump, step);
+    if is_equine(kind) {
+        (a.safe_fall_distance, a.fall_damage_multiplier) = (6.0, 0.5);
+    }
     a
 }
 
 /// Camel posture from the date of its last change (meta 20): (sitting, in
 /// transition, posture time).
-fn camel_pose(e: &Entity, game_time: i64) -> (bool, bool, i64) {
+pub(crate) fn camel_pose(e: &Entity, game_time: i64) -> (bool, bool, i64) {
     let t = match e.meta.get(&20) {
         Some(Meta::Long(t)) => *t,
         _ => 0,
@@ -164,8 +169,9 @@ fn camel_pose(e: &Entity, game_time: i64) -> (bool, bool, i64) {
     (sitting, time < if sitting { 40 } else { 52 }, time)
 }
 
-/// Camel seat height (§ 3.4): `h` current height, `s` scale, `front` driver.
-fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool, i64)) -> f64 {
+/// Camel seat height (§ 3.4): `h` current height, `s` scale, `front` driver, `pt` fraction of a tick
+/// gone since `pose`.
+pub(crate) fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool, i64), pt: f32) -> f64 {
     let (sitting, transition, time) = pose;
     let mut base = h - if baby { 0.093_75 } else { 0.375 };
     let d = s * 1.43;
@@ -178,7 +184,7 @@ fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool,
         } else {
             (if front { 24 } else { 32 }, if front { 0.6 } else { 0.35 })
         };
-        let t = (time as f32).clamp(0.0, duration as f32);
+        let t = (time as f32 + pt).clamp(0.0, duration as f32);
         let first = t < half as f32;
         let part = if first { t / half as f32 } else { (t - half as f32) / (duration - half) as f32 };
         let flex_pt = d - flex * drop;
@@ -254,6 +260,41 @@ impl RidePaths {
     pub fn current() -> RidePaths {
         RidePaths { rider_list: vehicles_from_rider_list_on(), authority_first: pilot_check_order_on() }
     }
+}
+
+/// Name of an item without its namespace (empty: no stack, or an unknown item).
+fn short_item_name<'a>(names: &'a [String], stack: Option<&ItemStack>) -> &'a str {
+    stack
+        .and_then(|s| usize::try_from(s.item).ok())
+        .and_then(|i| names.get(i))
+        .map_or("", |n| n.strip_prefix("minecraft:").unwrap_or(n))
+}
+
+/// Does a player sitting first on `v`, `hands` being what they hold, steer it (§ 2)? Everyone
+/// steers a boat; a mount wants its saddle or harness, the pig and the strider their bait in a hand
+/// too. `names`: the item names.
+fn steered_with(v: &Entity, hands: [Option<&ItemStack>; 2], names: &[String]) -> bool {
+    let saddled = !short_item_name(names, v.equipment[7].as_ref()).is_empty();
+    let holds = |name: &str| hands.into_iter().any(|s| short_item_name(names, s) == name);
+    match v.kind.as_str() {
+        k if is_boat(k) => true,
+        "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" | "camel_husk" | "nautilus"
+        | "zombie_nautilus" => saddled,
+        "pig" => saddled && holds("carrot_on_a_stick"),
+        "strider" => saddled && holds("warped_fungus_on_a_stick"),
+        // Harness ("body" slot) and not standing still (meta 19).
+        "happy_ghast" => v.equipment[6].is_some() && !v.meta_bool(19),
+        _ => false,
+    }
+}
+
+/// Is `v` steered by another player: the one sitting first on it, with what their client was shown
+/// to hold?
+pub(crate) fn steered_by_other_player(ents: &crate::entities::Entities, v: &Entity, names: &[String]) -> bool {
+    v.passengers
+        .first()
+        .and_then(|p| ents.map.get(p))
+        .is_some_and(|p| p.kind == "player" && steered_with(v, [p.equipment[0].as_ref(), p.equipment[1].as_ref()], names))
 }
 
 /// Does the local player `player` pilot the root vehicle `id`? It rides it (even through other
@@ -354,6 +395,13 @@ impl Riding {
         self.sim.as_ref().map(|(id, _)| *id)
     }
 
+    /// Erupting geysers under the piloted vehicle.
+    pub fn launch_vehicle(&mut self, columns: &[crate::geyser::GeyserLaunch]) {
+        if let Some((_, m)) = &mut self.sim {
+            crate::geyser::launch_vehicle(columns, m);
+        }
+    }
+
     /// The piloted vehicle `id` was pushed by a piston: its physics keeps the speed and ground
     /// flag the push left (its position is read back from the entity at its next tick).
     pub fn pushed_by_piston(&mut self, id: i32, vel: [f64; 3], on_ground: bool) {
@@ -392,38 +440,13 @@ impl App {
         self.riding.reset_world();
     }
 
-    fn stack_item_name(&self, stack: Option<&rc_proto_v777::item::ItemStack>) -> &str {
-        stack
-            .and_then(|s| usize::try_from(s.item).ok())
-            .and_then(|i| self.item_names.get(i))
-            .map_or("", |n| n.strip_prefix("minecraft:").unwrap_or(n))
-    }
-
     /// Does the client pilot this root vehicle (§ 2, local authority)?
-    fn local_authority(&self, root: i32) -> bool {
+    pub(crate) fn local_authority(&self, root: i32) -> bool {
         let Some(v) = self.entities.map.get(&root) else { return false };
         if v.passengers.first() != Some(&self.player_id) {
             return false;
         }
-        let saddled = !self.stack_item_name(v.equipment[7].as_ref()).is_empty();
-        let holds = |name: &str| {
-            [self.inventory.hotbar(self.hud.selected), self.inventory.offhand()]
-                .into_iter()
-                .any(|s| self.stack_item_name(s) == name)
-        };
-        let k = v.kind.as_str();
-        if is_boat(k) {
-            return true;
-        }
-        match k {
-            "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" | "camel_husk" | "nautilus"
-            | "zombie_nautilus" => saddled,
-            "pig" => saddled && holds("carrot_on_a_stick"),
-            "strider" => saddled && holds("warped_fungus_on_a_stick"),
-            // Harness ("body" slot) and not standing still (meta 19).
-            "happy_ghast" => v.equipment[6].is_some() && !v.meta_bool(19),
-            _ => false,
-        }
+        steered_with(v, [self.inventory.hotbar(self.hud.selected), self.inventory.offhand()], &self.item_names)
     }
 
     /// Do the normal physics and position sending apply this tick? No if the camera follows
@@ -516,32 +539,25 @@ impl App {
         }
     }
 
-    /// Third-person camera setback due to the living mount (§ 5.2): scale ×
-    /// `camera_distance` (happy ghast 8, otherwise 4), in single precision like the game, which
-    /// does not apply the age scale here; 0 without a living mount.
+    /// Third-person camera setback due to the living mount (§ 5.2), 0 without one.
     pub(crate) fn vehicle_camera_distance(&self) -> f64 {
-        let Some(e) = self.riding.vehicle.and_then(|v| self.entities.map.get(&v)) else {
-            return 0.0;
-        };
-        if e.class == Kind::Other {
-            return 0.0;
-        }
-        let dist = e.synced_attribute(&self.attr_names, "minecraft:camera_distance");
-        let dist = dist.unwrap_or(if e.kind == "happy_ghast" { 8.0 } else { 4.0 }).clamp(0.0, 32.0);
-        f64::from(e.attribute_scale() * dist as f32)
+        let mount = self.riding.vehicle.and_then(|v| self.entities.map.get(&v)).filter(|e| e.class != Kind::Other);
+        mount.map_or(0.0, |e| crate::gaze::pull_back(e, &self.attr_names))
     }
 
     /// Clamping of the view of a boat passenger to ±105° of the boat (§ 1.4), also applied on
-    /// every mouse movement.
-    pub(crate) fn clamp_boat_view(&mut self) {
-        let Some(v) = self.riding.vehicle else { return };
-        let Some(e) = self.entities.map.get(&v) else { return };
+    /// every mouse movement. Returns the correction made.
+    pub(crate) fn clamp_boat_view(&mut self) -> f32 {
+        let Some(v) = self.riding.vehicle else { return 0.0 };
+        let Some(e) = self.entities.map.get(&v) else { return 0.0 };
         if !is_boat(&e.kind) {
-            return;
+            return 0.0;
         }
         let d = wrap(self.yaw - e.yaw);
-        self.yaw += d.clamp(-105.0, 105.0) - d;
+        let back = d.clamp(-105.0, 105.0) - d;
+        self.yaw += back;
         self.player.yaw = self.yaw;
+        back
     }
 
     /// Mounting or dismounting of the local player (§ 1.1, 1.5).
@@ -627,8 +643,8 @@ impl App {
             controls: self.riding.controls,
             sprinting: self.player.sprinting,
         };
-        // Solid entities, except the vehicle itself.
-        let colliders = crate::entity_motion::colliders(&self.entities, Some(root), None);
+        // Solid entities, except the vehicle itself; for a boat, everything that can be pushed.
+        let colliders = self.mount_colliders(root);
         let world = crate::GridWorld {
             grid: &self.world.grid,
             min_y: self.world.min_y,
@@ -643,6 +659,18 @@ impl App {
         let out = m.tick(&pilot, &world, &self.phys);
         if let Some((l, r)) = out.paddles {
             let _ = self.session.link.send_paddle_boat(l, r);
+        }
+        // The piloted mount landed: what its fall does to its rider sounds from this client, the
+        // server leaving that player out.
+        if let Some((block, fall)) = m.landed_on.take()
+            && let Some(a) = self.audio.get()
+        {
+            let state = world.state(block[0], block[1], block[2]).unwrap_or(0);
+            if let FallRule::Damage(dist, mult, _) = self.phys.fall_rule(state, fall, false)
+                && m.passes_fall(dist, mult)
+            {
+                self.world_sounds.rider_falls(a, &self.data, &world, &self.player, dist, mult);
+            }
         }
         // Block under the piloted vehicle: its step effect runs on this client too.
         if let Some(under) = out.stepped_on {
@@ -718,7 +746,7 @@ impl App {
                 let game_time = self.env.env.clocks.game_time;
                 let pose = camel_pose(v, game_time);
                 let height = if pose.0 { 0.945 } else { 2.375 } * s;
-                let y = camel_seat_height(height, s as f32, v.baby(), rank == 0, pose);
+                let y = camel_seat_height(height, s as f32, v.baby(), rank == 0, pose, 0.0);
                 let mut z = 0.5f32;
                 if count > 1 {
                     if rank != 0 {
@@ -1053,7 +1081,7 @@ impl App {
     pub(crate) fn on_look_at(&mut self, eyes: bool, target: [f64; 3], entity: Option<(i32, bool)>) {
         let table = self.dims_table();
         let target = match entity.and_then(|(id, eyes)| self.entities.map.get(&id).map(|e| (e, eyes))) {
-            Some((e, true)) => [e.pos[0], e.pos[1] + f64::from(e.dims(table)[1]), e.pos[2]],
+            Some((e, true)) => [e.pos[0], e.pos[1] + f64::from(e.size(table).eye), e.pos[2]],
             Some((e, false)) => e.pos,
             None => target,
         };
@@ -1090,18 +1118,10 @@ impl App {
         self.exact.camera.and_then(|id| self.entities.map.get(&id))
     }
 
-    /// Eye height of the followed entity.
+    /// Eye height of the followed entity, at its scale.
     pub(crate) fn camera_eye_height(&self) -> Option<f64> {
         let table = self.dims_table();
-        self.camera_entity().map(|e| f64::from(e.dims(table)[1]))
-    }
-
-    /// Interpolated feet and rotation of the followed entity.
-    pub(crate) fn camera_pose(&self, pt: f32) -> Option<([f64; 3], f32, f32)> {
-        let e = self.camera_entity()?;
-        let yaw = e.yaw_o + pt * wrap(e.yaw - e.yaw_o);
-        let pitch = e.pitch_o + pt * (e.pitch - e.pitch_o);
-        Some((e.render_pos(pt), yaw, pitch))
+        self.camera_entity().map(|e| f64::from(e.size(table).eye))
     }
 }
 
@@ -1131,11 +1151,11 @@ mod tests {
     #[test]
     fn camel_seat() {
         // Standing outside transition: height − 0.375.
-        assert!((camel_seat_height(2.375, 1.0, false, true, (false, false, 100)) - 2.0).abs() < 1e-9);
+        assert!((camel_seat_height(2.375, 1.0, false, true, (false, false, 100), 0.0) - 2.0).abs() < 1e-9);
         // Sitting outside transition: + (1.43 − (1.43 − 0.2)) = + 0.2.
-        assert!((camel_seat_height(0.945, 1.0, false, true, (true, false, 100)) - (0.57 + 0.2)).abs() < 1e-6);
+        assert!((camel_seat_height(0.945, 1.0, false, true, (true, false, 100), 0.0) - (0.57 + 0.2)).abs() < 1e-6);
         // End of the "stands up" transition: the seat reaches the standing height from below.
-        let end = camel_seat_height(2.375, 1.0, false, true, (false, true, 51));
+        let end = camel_seat_height(2.375, 1.0, false, true, (false, true, 51), 0.0);
         assert!(end > 2.0 - 0.02 && end < 2.0);
     }
 }

@@ -1,0 +1,41 @@
+{
+    DataVersion: 4071,
+    0: [
+        {
+            id: "minecraft:chest",
+            count: 1,
+            components: {
+                "minecraft:custom_model_data": 148,
+                "minecraft:bees": [{entity_data: {id: "minecraft:salmon"}, ticks_in_hive: 1}],
+                "minecraft:block_entity_data": {id: "furnace", BurnTime: 149s},
+                "minecraft:bundle_contents": [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 150}}],
+                "minecraft:charged_projectiles": [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 151}}],
+                "minecraft:container": [
+                    {
+                        slot: 0,
+                        item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 152}}
+                    }
+                ],
+                "minecraft:entity_data": {id: "minecraft:salmon"},
+                "minecraft:use_remainder": {id: "stone", count: 1, components: {"minecraft:custom_model_data": 153}},
+                "minecraft:custom_name": "\"t154\"",
+                "minecraft:item_name": "\"t155\"",
+                "minecraft:lore": ["\"t156\"", "\"t157\""],
+                "minecraft:can_break": {predicates: [{blocks: "stone"}, {blocks: ["stone", "minecraft:dirt"]}]},
+                "minecraft:pot_decorations": ["brick"],
+                "minecraft:equippable": {slot: "head", model: "a:b", allowed_entities: ["pig"]},
+                "minecraft:written_book_content": {
+                    title: {raw: "t"},
+                    author: "a",
+                    pages: [{raw: "\"t158\"", filtered: "\"t159\""}, "\"t160\""]
+                },
+                "minecraft:food": {
+                    using_converts_to: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 161}}
+                },
+                custom_name: "\"t162\""
+            }
+        },
+        {}
+    ],
+    8: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 163}}]
+}

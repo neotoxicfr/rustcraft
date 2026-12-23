@@ -1,0 +1,4 @@
+{
+    DataVersion: 1343, version: 19133, LevelName: "World", generatorName: "default", generatorVersion: 1, generatorOptions: "",
+    RandomSeed: -7L, MapFeatures: 0b, SpawnX: 1, SpawnY: 64, SpawnZ: -3, Time: 100L, DayTime: 200L
+}

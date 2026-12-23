@@ -72,7 +72,10 @@ impl TooltipWorld {
             "enchantment.level.5": "V",
             "item.spawn_egg.peaceful": "Disabled in Peaceful",
             "painting.random": "Random variant",
-            "potion.withDuration": "%s (%s)"
+            "potion.withDuration": "%s (%s)",
+            "attribute.name.attack_damage": "Attack Damage",
+            "attribute.modifier.plus.0": "+%s %s",
+            "attribute.modifier.equals.0": "%s %s"
         }"#;
         let french = r#"{"item.minecraft.diamond_sword": "Épée en diamant", "item.minecraft.filled_map": "Carte"}"#;
         TooltipWorld {
@@ -115,6 +118,12 @@ impl TooltipWorld {
             })
             .collect();
         ItemStack { item: self.registry_id("minecraft:item", item), count: 1, added, removed: Vec::new() }
+    }
+
+    /// Potion whose effect lasts 900 ticks: 45 seconds at 20 ticks per second.
+    pub fn regeneration_potion(&self) -> ItemStack {
+        let potion = self.registry_id("minecraft:potion", "minecraft:regeneration");
+        self.stack("minecraft:potion", vec![("potion_contents", potion_of(potion))])
     }
 
     /// The stacks of the proofs, with a short label each.

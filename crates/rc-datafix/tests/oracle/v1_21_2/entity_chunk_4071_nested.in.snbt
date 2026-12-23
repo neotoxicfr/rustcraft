@@ -1,0 +1,273 @@
+{
+    DataVersion: 4071,
+    Position: [I; 0, 0],
+    Entities: [
+        {
+            id: "minecraft:zombie",
+            CustomName: "\"t1\"",
+            ArmorItems: [
+                {id: "stone", count: 1, components: {"minecraft:custom_model_data": 2}},
+                {},
+                {id: "stone", count: 1, components: {"minecraft:custom_model_data": 3}},
+                {id: "stone", count: 1, components: {"minecraft:custom_model_data": 4}}
+            ],
+            HandItems: [
+                {id: "stone", count: 1, components: {"minecraft:custom_model_data": 5}},
+                {id: "stone", count: 1, components: {"minecraft:custom_model_data": 6}}
+            ],
+            body_armor_item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 7}},
+            saddle: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 8}},
+            Passengers: [{id: "minecraft:cod", CustomName: "\"t9\"", Passengers: [{id: "minecraft:salmon"}]}]
+        },
+        {
+            id: "area_effect_cloud",
+            Particle: {
+                type: "minecraft:block",
+                block_state: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+                item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 10}}
+            }
+        },
+        {
+            id: "minecraft:falling_block",
+            BlockState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            TileEntityData: {id: "furnace", BurnTime: 11s}
+        },
+        {
+            id: "minecraft:arrow",
+            inBlockState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 12}},
+            weapon: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 13}}
+        },
+        {
+            id: "minecraft:spectral_arrow",
+            inBlockState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 14}},
+            weapon: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 15}}
+        },
+        {
+            id: "minecraft:trident",
+            inBlockState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 16}},
+            weapon: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 17}}
+        },
+        {
+            id: "minecraft:minecart",
+            DisplayState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 18}}]
+        },
+        {
+            id: "minecraft:tnt_minecart",
+            DisplayState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 19}}]
+        },
+        {
+            id: "minecraft:furnace_minecart",
+            DisplayState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 20}}]
+        },
+        {
+            id: "minecraft:chest_minecart",
+            DisplayState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 21}}]
+        },
+        {
+            id: "minecraft:hopper_minecart",
+            DisplayState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 22}}]
+        },
+        {
+            id: "minecraft:command_block_minecart",
+            DisplayState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            LastOutput: "\"t23\""
+        },
+        {
+            id: "minecraft:spawner_minecart",
+            DisplayState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+            SpawnData: {entity: {id: "minecraft:salmon"}},
+            SpawnPotentials: [{weight: 1, data: {entity: {id: "minecraft:salmon"}}}]
+        },
+        {
+            id: "minecraft:donkey",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 24}}],
+            SaddleItem: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 25}}
+        },
+        {
+            id: "minecraft:mule",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 26}}],
+            SaddleItem: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 27}}
+        },
+        {
+            id: "minecraft:llama",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 28}}],
+            SaddleItem: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 29}}
+        },
+        {
+            id: "minecraft:trader_llama",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 30}}],
+            SaddleItem: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 31}}
+        },
+        {
+            id: "minecraft:horse",
+            SaddleItem: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 32}}
+        },
+        {
+            id: "minecraft:skeleton_horse",
+            SaddleItem: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 33}}
+        },
+        {
+            id: "minecraft:zombie_horse",
+            SaddleItem: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 34}}
+        },
+        {
+            id: "minecraft:camel",
+            SaddleItem: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 35}}
+        },
+        {
+            id: "minecraft:enderman",
+            carriedBlockState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}}
+        },
+        {
+            id: "minecraft:tnt",
+            block_state: {Name: "minecraft:creaking_heart", Properties: {active: "true"}}
+        },
+        {
+            id: "minecraft:block_display",
+            block_state: {Name: "minecraft:creaking_heart", Properties: {active: "true"}}
+        },
+        {id: "minecraft:text_display", text: "\"t36\""},
+        {
+            id: "minecraft:item_display",
+            item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 37}}
+        },
+        {
+            id: "minecraft:ominous_item_spawner",
+            item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 38}}
+        },
+        {
+            id: "minecraft:item",
+            Item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 39}}
+        },
+        {
+            id: "minecraft:item_frame",
+            Item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 40}}
+        },
+        {
+            id: "minecraft:glow_item_frame",
+            Item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 41}}
+        },
+        {
+            id: "minecraft:potion",
+            Item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 42}}
+        },
+        {
+            id: "minecraft:snowball",
+            Item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 43}}
+        },
+        {
+            id: "minecraft:firework_rocket",
+            FireworksItem: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 44}}
+        },
+        {
+            id: "minecraft:villager",
+            Inventory: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 45}}],
+            Offers: {
+                Recipes: [
+                    {
+                        maxUses: 3,
+                        buy: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 46}},
+                        buyB: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 47}},
+                        sell: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 48}}
+                    }
+                ]
+            }
+        },
+        {
+            id: "minecraft:wandering_trader",
+            Inventory: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 49}}],
+            Offers: {
+                Recipes: [
+                    {
+                        maxUses: 3,
+                        buy: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 50}},
+                        buyB: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 51}},
+                        sell: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 52}}
+                    }
+                ]
+            }
+        },
+        {
+            id: "minecraft:zombie_villager",
+            Inventory: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 53}}],
+            Offers: {
+                Recipes: [
+                    {
+                        maxUses: 3,
+                        buy: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 54}},
+                        buyB: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 55}},
+                        sell: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 56}}
+                    }
+                ]
+            }
+        },
+        {
+            id: "minecraft:pillager",
+            Inventory: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 57}}]
+        },
+        {
+            id: "minecraft:piglin",
+            Inventory: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 58}}]
+        },
+        {
+            id: "minecraft:allay",
+            Inventory: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 59}}]
+        },
+        {
+            id: "minecraft:zombie",
+            Inventory: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 60}}]
+        },
+        {
+            id: "minecraft:oak_chest_boat",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 61}}]
+        },
+        {
+            id: "minecraft:spruce_chest_boat",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 62}}]
+        },
+        {
+            id: "minecraft:birch_chest_boat",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 63}}]
+        },
+        {
+            id: "minecraft:jungle_chest_boat",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 64}}]
+        },
+        {
+            id: "minecraft:acacia_chest_boat",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 65}}]
+        },
+        {
+            id: "minecraft:cherry_chest_boat",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 66}}]
+        },
+        {
+            id: "minecraft:dark_oak_chest_boat",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 67}}]
+        },
+        {
+            id: "minecraft:mangrove_chest_boat",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 68}}]
+        },
+        {
+            id: "minecraft:pale_oak_chest_boat",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 69}}]
+        },
+        {
+            id: "minecraft:bamboo_chest_raft",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 70}}]
+        },
+        {
+            id: "minecraft:oak_boat",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 71}}]
+        }
+    ]
+}

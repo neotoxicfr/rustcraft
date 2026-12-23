@@ -47,6 +47,8 @@ pub struct Hook {
     pub lure: i32,
     /// Synchronised random (seed: low bits of the UUID ^ game time).
     sync: JRand,
+    /// Told to the clients as burning.
+    shown_burning: bool,
 }
 
 impl Server {
@@ -160,6 +162,7 @@ impl Server {
             luck: luck.max(0),
             lure: lure.max(0),
             sync: JRand::new(0),
+            shown_burning: false,
         };
         self.hook_pair(&mut h);
         h.p.rank = crate::walk::next_rank();
@@ -180,7 +183,6 @@ impl Server {
             data: self.player_id,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        p.track.seen = true;
         p.track.last_vel = p.vel;
     }
 
@@ -188,7 +190,13 @@ impl Server {
         let hooked = match h.hooked {
             Some(Target::Living(e)) => self.ent_net_id(e) + 1,
             Some(
-                Target::Item(id) | Target::Crystal(id) | Target::Proj(id) | Target::Cart(id) | Target::OtherPlayer(id),
+                Target::Item(id)
+                | Target::Crystal(id)
+                | Target::Proj(id)
+                | Target::Cart(id)
+                | Target::Deco(id)
+                | Target::Sim(id)
+                | Target::OtherPlayer(id),
             ) => id + 1,
             // F15: dragon part (identifiers reserved after its own).
             Some(Target::Part(d, i)) => d + 1 + i32::from(i) + 1,
@@ -227,6 +235,7 @@ impl Server {
         self.proj_mark_shot(&mut h.p);
         self.check_left_owner(&mut h.p);
         self.proj_base_tick(&mut h.p, true);
+        self.hook_shows_fire(h);
         if h.p.removed || !self.hook_keep(h) {
             return false;
         }
@@ -256,7 +265,10 @@ impl Server {
                 } else {
                     let hit = self.hit_on_move(&h.p, true);
                     match hit {
+                        // The breeze sends it back instead of being hooked.
+                        Hit::Entity(e) if self.proj_deflected_by_entity(&mut h.p, e) => {}
                         Hit::Entity(e) => {
+                            self.proj_redirect(&h.p, e.ent);
                             h.hooked = Some(e.ent);
                             self.proj_land(&h.p, hit);
                         }
@@ -321,6 +333,8 @@ impl Server {
             }
             let d = h.p.vel;
             self.proj_move_collide(&mut h.p, d);
+            let from = h.p.old_pos;
+            self.proj_crossed_blocks(&mut h.p, from, false);
             let v = h.p.vel;
             let xr = (atan2(v[1], (v[0] * v[0] + v[2] * v[2]).sqrt()) * DEG) as f32;
             let yr = (atan2(v[0], v[2]) * DEG) as f32;
@@ -335,6 +349,15 @@ impl Server {
             self.hook_meta(h);
         }
         true
+    }
+
+    /// A bobber lit by fire or lava burns on screen, until its counter runs out.
+    fn hook_shows_fire(&self, h: &mut Hook) {
+        let burns = h.p.fire > 0;
+        if std::mem::replace(&mut h.shown_burning, burns) != burns {
+            let values = vec![(0, Meta::Byte(i8::from(burns)))];
+            let _ = self.send(Event::Entity(EntityEvent::Data { id: h.p.id, values }));
+        }
     }
 
     /// Network tracking of the bobber (interval 5): its velocity when it changed from the last
@@ -417,8 +440,24 @@ impl Server {
                 let b = crate::mobs::guest_box(c);
                 here.then(|| [c.pos[0], c.pos[1] + (b.max[1] - b.min[1]) * 0.8, c.pos[2]])
             }
-            // The hook does not yet target crystals or projectiles (`proj_targets`).
-            Target::Crystal(_) | Target::Proj(_) => None,
+            Target::Crystal(id) => {
+                let c = self.mobs.end.crystals.iter().find(|c| c.id == id && !c.removed)?;
+                let b = c.bbox();
+                Some([c.pos[0], c.pos[1] + (b.max[1] - b.min[1]) * 0.8, c.pos[2]])
+            }
+            Target::Proj(id) => {
+                let q = self.proj.list.iter().find(|q| q.id == id && !q.removed)?;
+                Some([q.pos[0], q.pos[1] + q.kind.size().1 * 0.8, q.pos[2]])
+            }
+            Target::Deco(id) => {
+                let (at, height) = self.deco_place(id)?;
+                Some([at[0], at[1] + height * 0.8, at[2]])
+            }
+            Target::Sim(id) => {
+                let e = self.bs.entities.list.iter().find(|e| e.id == id && !e.removed)?;
+                let b = Self::entity_box(e);
+                Some([e.pos[0], e.pos[1] + (b.max[1] - b.min[1]) * 0.8, e.pos[2]])
+            }
         }
     }
 
@@ -626,8 +665,24 @@ impl Server {
                 [(self.pos[0] - h.p.pos[0]) * 0.1, (self.pos[1] - h.p.pos[1]) * 0.1, (self.pos[2] - h.p.pos[2]) * 0.1];
             match t {
                 Target::Living(e) => self.push_ent(e, d),
-                // F15: pushing a part does not move the dragon.
-                Target::Part(..) | Target::Crystal(_) | Target::Proj(_) => {}
+                // F15: pushing a part does not move the dragon, nor a crystal.
+                Target::Part(..) | Target::Crystal(_) => {}
+                Target::Proj(id) => {
+                    if let Some(q) = self.proj.list.iter_mut().find(|q| q.id == id && !q.removed) {
+                        q.vel = [q.vel[0] + d[0], q.vel[1] + d[1], q.vel[2] + d[2]];
+                    }
+                }
+                // Only what moves by itself is pulled: something hung or laid stays there, unbroken.
+                Target::Deco(id) => {
+                    if self.deco_piston_body(id).is_some() {
+                        self.deco_push(id, d);
+                    }
+                }
+                Target::Sim(id) => {
+                    if let Some(e) = self.bs.entities.list.iter_mut().find(|e| e.id == id && !e.removed) {
+                        e.vel = [e.vel[0] + d[0], e.vel[1] + d[1], e.vel[2] + d[2]];
+                    }
+                }
                 Target::Cart(id) => {
                     if let Some(c) = self.cart_mut(id) {
                         c.vel = [c.vel[0] + d[0], c.vel[1] + d[1], c.vel[2] + d[2]];
@@ -652,7 +707,10 @@ impl Server {
                 Target::Living(Ent::Mob(id)) => Some(E::Mob(id)),
                 // A guest is seen as the player it is (`minecraft:player`).
                 Target::OtherPlayer(id) => Some(E::OtherPlayer(id)),
-                Target::Item(_) | Target::Part(..) | Target::Crystal(_) | Target::Proj(_) | Target::Cart(_) => None,
+                Target::Crystal(id) | Target::Proj(id) | Target::Cart(id) | Target::Deco(id) | Target::Sim(id) => {
+                    Some(E::Other(id))
+                }
+                Target::Item(_) | Target::Part(..) => None,
             };
             self.s8_rod_hooked(rod, hooked, &[]); // S9
             dmg = if matches!(t, Target::Item(_)) { 3 } else { 5 };

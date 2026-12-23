@@ -24,7 +24,10 @@ impl App {
     /// zero, otherwise Gaussian draws (default) or uniform ones (alternatives).
     pub(crate) fn level_particles(&mut self, p: &rc_proto_v777::entity::LevelParticles) {
         let Some(kind) = self.particles.kind_of(p.particle.kind) else { return };
-        let o = particles::Options::from_net(&p.particle, p.force);
+        let mut o = particles::Options::from_net(&p.particle, p.force);
+        if let Some(stack) = &p.particle.item {
+            o.item = self.item_shards(stack).item;
+        }
         let (d, v) = (p.delta.map(f64::from), p.speed.map(f64::from));
         let always = p.always_visible;
         if p.count == 0 {
@@ -55,6 +58,12 @@ impl App {
             let (ents, me) = (&self.entities, (self.player_id, self.player.pos));
             self.particles.track_vibrations(|id| if id == me.0 { Some(me.1) } else { ents.map.get(&id).map(|e| e.pos) });
         }
+    }
+
+    /// Options of the shards of `stack`: those of the model its components give.
+    pub(crate) fn item_shards(&mut self, stack: &rc_proto_v777::item::ItemStack) -> particles::Options {
+        let look = particles::ItemLook::new(&self.renderer, &self.data, &self.component_ids);
+        particles::Options { item: self.particles.item_sprites(stack, &look), ..Default::default() }
     }
 
     /// `sound` and `sound_entity` packets (`sounds.md` § 1.3, 1.4).

@@ -44,7 +44,8 @@ computes its own movement each tick. The path is the player's
    player controls the mount: speed × 0.1F.
 5. **Ladders**: like the player (clamping to ±0.15, fall ≥ −0.15), but a mob can
    never "hold" the ladder (holding while sneaking is specific to the player). A mob on a
-   climbable block is **not pushable**.
+   climbable block is **not pushable**. Horses, llamas, camels, ghasts, happy ghasts and phantoms
+   never climb.
 6. **Jump from the ground**: the player's formula without the sprint bonus (a mob that
    "sprints" in the sense of the flag gets one, but mobs do not set that flag
    except in special cases). 10-tick delay between jumps like the player.
@@ -127,7 +128,8 @@ the list:
   passes through blocks (entity without physics). A sleeping entity is never pushed.
 - Pushable: living, not a spectator, not on a climbable block, and in an area where
   entities tick (except "always active" entities). Some mobs are not
-  pushable (shulker, warden while emerging, attached mobs…): § 4.
+  pushable (shulker, warden while emerging, attached mobs…): § 4. Horses, llamas and camels are
+  pushable whenever nobody rides them, parrots always, on a climbable block or in a frozen chunk too.
 
 ### 1.5 Falling and fall damage
 
@@ -242,13 +244,16 @@ fluid ticks and the raids, before the block events and the entities; see § 5.1)
    Global cap = category cap × number of "spawn" chunks / 289, in
    integer division; number of spawn chunks = chunks at Chebyshev distance ≤ 8
    (in chunks) from a non-spectator player (17 × 17 = 289 for a lone player).
-3. **Candidate chunks**: chunks that "tick" among those at distance ≤ 8 from a player, and
+3. **Candidate chunks**: chunks a loading ticket holds at "ticking blocks" (around a player,
+   the view + 1: "Ranges (chunk tickets)") among those at distance ≤ 8 from a player, and
    whose **centre** (x·16+8, z·16+8) is at horizontal Euclidean distance **< 128** from a
    non-spectator player. The list is **shuffled** with the world's random generator (the
    game's Fisher-Yates shuffle).
 4. For each chunk in that order: inhabited time +1; if it is within the entity tick area,
    lightning/snow tick of the chunk (weather, `weather-border.md`); then if categories are
-   allowed and the chunk can spawn entities: for each
+   allowed and the chunk can spawn entities (within the view, whatever the simulation
+   distance, and wholly inside the world border; a group spilling over into another chunk asks
+   the same of it): for each
    allowed category, **in the order of the § 2.1 table**, if the local cap allows it
    (§ 2.3), a group attempt (§ 2.4).
 5. Then the random block ticks, then, if `spawn_mobs`, the **special spawns**
@@ -408,7 +413,8 @@ During generation ("spawns" step of a new chunk), if `spawn_mobs`:
 
 ### 2.9 Despawning
 
-Checked for each entity **before** its tick, every tick (§ 5.1):
+Checked for each entity **before** its tick, every tick (§ 5.1), for every chunk within the
+view, those frozen beyond the simulation distance included:
 1. peaceful difficulty and type not allowed in peaceful → immediate removal;
 2. otherwise, "persistent" = flag `PersistenceRequired` or own persistence (passenger,
    attached…); several mobs make the remote-despawn test false (tamed animals,
@@ -2219,8 +2225,10 @@ passengers, llama, camel brain, trap, menu) and `mobs/goals/mount_goals.rs` (goa
   in the player's file (`RootVehicle`) and removed from the chunks on close; recreated and
   remounted on arrival.
 - **Llama**: spit in front of the mouth (width + 1) / 2, towards a third of the target's height,
-  speed 1.5, inaccuracy 10; gravity 0.06, friction 0.99, 1 "spit" damage; removed on a
-  block, in water or when full. Caravan led by a llama held on a lead (G4-F07a). Trader
+  speed 1.5, inaccuracy 10; gravity 0.06, friction 0.99, 1 "spit" damage (none without its llama);
+  removed on a block, in water or without any air around it. A projectile of the common engine:
+  saved, same targets, vibrations and reactions of the block hit, but it goes on after an entity,
+  a breeze only spins it, and the blocks it crosses do nothing to it. Caravan led by a llama held on a lead (G4-F07a). Trader
   llama: held by its trader from the spawn (leaves one tick before him, refuses the rider,
   defends the trader), otherwise 47,999 ticks then removed (suspended if tamed, held by
   something else, ridden by a lone player, locked,
@@ -2340,7 +2348,7 @@ passengers, llama, camel brain, trap, menu) and `mobs/goals/mount_goals.rs` (goa
   golem (box enlarged by 32) or towards an occupied POI of a village section (cube of radius 2),
   the land position draw towards a point.
 - **Wandering trader**: enters the world, then its two llamas ("event", never babies).
-- **Dimensions**: POI registry, spits, trap lightning bolts and snowballs specific to
+- **Dimensions**: POI registry, trap lightning bolts and snowballs specific to
   each dimension; POIs of parked dimensions written on save. Portal: a passenger
   does not go through, nor does a loaded vehicle here; the mob's real box.
 - **Differences**: thrown potions (entity not simulated, no mob hit), absorption of a
@@ -3313,14 +3321,40 @@ server and an instrumented reference model.
 
 ### Ranges (chunk tickets)
 - Simulation distance `S` = the client's `simulationDistance` setting (at least 2), announced in
-  `login` then by `set_simulation_distance` when the setting changes. Players' "simulation" ticket
-  at level 31 − S, +1 per chunk (Chebyshev).
-- Ticking mobs: chunk within min(view, S) of a player (the view's loading ticket
-  puts the chunk in "ticking entities") or force-loaded chunk. Random ticks and thunderstorm:
-  S. Scheduled ticks, block events, block entities: S + 1 (loaded neighbours).
-- Spawn caps: only the mobs of chunks with loaded entities, within view
-  + 2 of a player count (the game unloads the others; we keep them in memory without counting them).
-  Number of chunks for the cap: those within 8 at most of a player, loaded or not (289 only).
+  `login` then by `set_simulation_distance` when the setting changes. View distance `V` = the
+  server's: the host's setting (2 to 32) for every player, whatever view a guest asked for (that
+  one only rules what the guest is sent).
+- Each chunk has two levels, a loading one and a simulation one, both weakening by one per chunk
+  away from a ticket (Chebyshev): 31 or less "ticking entities", 32 "ticking blocks", 33 full.
+  A player's loading ticket gives 31 within `V`; its simulation ticket gives 31 − S at its own
+  chunk, never below 0, so that S = 32 reaches no farther than 31. A forced chunk, a pearl, a
+  portal arrival and the dragon fight place the same ticket on both sides.
+- What each activity asks, hence its reach around a player (S capped at 31):
+
+  | Activity | Loading | Simulation | Chunks around a player |
+  |---|---|---|---|
+  | Entities other than players; a mob another one can push | 31 | 31 | min(V, S) |
+  | Scheduled ticks, block entities | 32 | 32 | min(V, S) + 1 |
+  | Random ticks, snow and ice, lightning (also within 128 blocks) | 32 | 31 | min(V + 1, S) |
+  | Block events | - | 32 | S + 1 (otherwise kept for a later tick) |
+  | Vibration received by a sculk sensor or shrieker | - | 32 on its 3 × 3 chunks | its own chunk within S |
+  | Inhabited time (within 128 blocks) | 32 | - | V + 1 |
+  | Natural spawns (within 128 blocks), despawning | 31 | - | V |
+  | Mobs counted by the caps | 33 | - | V + 2 |
+
+  Horses, llamas, camels and parrots are pushable even in a frozen chunk (their own rule).
+- Zombified piglin of a Nether portal (random tick): a player must be close to the portal's chunk.
+  Within 5 chunks (Chebyshev), any player holding tickets will do, a spectator included as long as
+  `spectators_generate_chunks` is true; farther, only a non-spectator within 128 blocks
+  (horizontal) of the chunk's centre.
+- The game unloads what no loading ticket holds. Nothing is unloaded here: a chunk already
+  visited stays in memory, and it is the rules above that keep it still, its mobs neither
+  ticking, nor despawning, nor counted.
+- Every chunk of these squares is loaded without waiting for the player to come near, sent to it or
+  not (`integrated-server.md`, § 3.4).
+- With V = S = 12: 625 chunks for the entities, 729 for the blocks, 625 for the random ticks; with
+  V = 8 and S = 12: 289, 361 and 361.
+- Number of chunks for the cap: those within 8 at most of a player, loaded or not (289 only).
 
 ### Monster spawner
 - Block entity ticker (order added), after the entities. Living player (creative included) within

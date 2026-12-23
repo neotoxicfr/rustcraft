@@ -1,0 +1,30 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {id: "minecraft:salmon", type: "small"},
+        {id: "minecraft:salmon", type: "large"},
+        {id: "salmon"},
+        {id: "minecraft:salmon", type: 3},
+        {id: "minecraft:cod", type: "small"},
+        {id: "minecraft:tnt_minecart", TNTFuse: 40},
+        {id: "minecraft:tnt_minecart", TNTFuse: -1s, fuse: 7},
+        {id: "minecraft:tnt_minecart", fuse: 7},
+        {id: "minecraft:tnt", TNTFuse: 40},
+        {id: "minecraft:area_effect_cloud", Radius: 3.0f},
+        {id: "minecraft:area_effect_cloud", potion_duration_scale: 1.0f},
+        {id: "minecraft:pig", FallDistance: 1.1f},
+        {id: "minecraft:pig", FallDistance: 0.1d},
+        {id: "minecraft:pig", FallDistance: 3},
+        {id: "minecraft:pig", FallDistance: "x"},
+        {id: "minecraft:pig", FallDistance: 2.0f, fall_distance: 9.0d},
+        {id: "minecraft:potion", Item: {id: "minecraft:lingering_potion", count: 1}},
+        {id: "potion", Item: {id: "lingering_potion", count: 1}},
+        {
+            id: "minecraft:potion",
+            Item: {id: "minecraft:splash_potion", count: 1},
+            Passengers: [{id: "minecraft:potion"}]
+        },
+        {id: "minecraft:potion", Item: 5},
+        {id: "minecraft:potion", Item: "minecraft:lingering_potion"}
+    ]
+}

@@ -1,0 +1,12 @@
+{
+    "minecraft:adventure/adventuring_time": {
+        criteria: {
+            hell: "first",
+            "minecraft:nether_wastes": "second",
+            "minecraft:nether": "third",
+            "minecraft:swamp": "first",
+            "minecraft:swampland": "last"
+        },
+        done: false
+    }
+}

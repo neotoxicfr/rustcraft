@@ -292,6 +292,9 @@ volume 1, pitch 0.8 + 0.4 × random.
 
 ### 3.3 Equids (horse, donkey, mule, skeleton and zombie horses) and ridden jump
 
+They never climb: a ladder or vines at their feet neither hold them nor lift them (same for the
+camels, and for the llamas on the server).
+
 Attributes (received from the server through `update_attributes`; base values for the record):
 
 | Mount | `movement_speed` | `jump_strength` | `step_height` |

@@ -1,0 +1,62 @@
+{
+    Level: {
+        TileEntities: [
+            {
+                z: 0,
+                SpawnData: {VillagerProfession: 3, id: "Zombie", IsVillager: 1b},
+                id: "MobSpawner",
+                SpawnPotentials: [
+                    {Entity: {SkeletonType: 1b, id: "Skeleton"}, Weight: 3},
+                    {Entity: {id: "MinecartChest"}, Weight: 1}
+                ]
+            },
+            {z: 1, SpawnData: {id: "Pig"}, id: "MobSpawner"},
+            {
+                z: 2,
+                SpawnData: {Equipment: [{id: 267s, Count: 1b}], DropChances: [1.0f], id: "Zombie"},
+                id: "MobSpawner"
+            },
+            {z: 3, SpawnData: 5, id: "MobSpawner"},
+            {EntityId: 5, z: 4, SpawnData: {x: 1}, id: "MobSpawner"},
+            {z: 5, SpawnData: {id: "MinecartFurnace"}, id: "MobSpawner"},
+            {z: 6, SpawnData: {id: "Cow"}, id: "MobSpawner", SpawnPotentials: "x"},
+            {
+                z: 7,
+                SpawnData: {Items: [{id: "minecraft:stone"}], id: "MinecartChest"},
+                id: "MobSpawner"
+            },
+            {
+                z: 8,
+                id: "MobSpawner",
+                SpawnPotentials: [{Entity: {id: "Minecart"}, Weight: 1}, {Entity: {id: ""}, Weight: 1}]
+            },
+            {
+                z: 9,
+                id: "MobSpawner",
+                SpawnPotentials: [{Entity: {Type: 2, id: "Minecart"}}, {Entity: 5}]
+            },
+            {
+                z: 10,
+                id: "MobSpawner",
+                SpawnPotentials: [{Entity: {id: "Minecart"}}, {Type: 5, Properties: {x: 1}}]
+            },
+            {z: 11, SpawnData: {id: "NoSuch"}, id: "MobSpawner", SpawnPotentials: []},
+            {z: 12, id: "MobSpawner", SpawnPotentials: [{Entity: {id: "Minecart"}}, 5]},
+            {
+                Items: [
+                    {
+                        id: "minecraft:mob_spawner",
+                        tag: {BlockEntityTag: {SpawnData: {id: "MinecartChest"}, id: "MobSpawner"}}
+                    }
+                ],
+                id: "Chest"
+            }
+        ],
+        Entities: [
+            {DisplayTile: 52, SpawnData: {id: "Pig"}, id: "MinecartSpawner"},
+            {DisplayTile: 52, SpawnData: {id: "MinecartFurnace"}, id: "MinecartSpawner"},
+            {EntityId: "Pig", id: "Pig"}
+        ]
+    },
+    DataVersion: 99
+}
