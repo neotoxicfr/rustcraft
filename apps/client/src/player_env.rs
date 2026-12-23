@@ -122,18 +122,21 @@ impl PushKind {
 
 /// Entities within 4 blocks of the local player at `me`, times their scale (boxes, alive, way of
 /// pushing).
-/// `spectator`: remote player in spectator (it does not push).
+/// `spectator`: remote player in spectator (it does not push). `hung`: size of a painting variant
+/// and whether an item frame holds a map, which their boxes depend on.
 pub(crate) fn nearby(
     ents: &Entities,
     me: [f64; 3],
-    scores: &Scoreboard,
-    players: &crate::players::PlayerList,
-    local_name: &str,
+    teams: (&Scoreboard, &crate::players::PlayerList, &str),
     spectator: &dyn Fn(u128) -> bool,
+    hung: Hung<'_>,
     out: &mut Vec<Nearby>,
 ) {
-    nearby_with(ents, me, (scores, players, local_name), spectator, out, kind_id_filters_on());
+    nearby_with(ents, me, teams, spectator, hung, out, kind_id_filters_on());
 }
+
+/// Size (width, height) of a painting variant; the item frame holds a map.
+pub(crate) type Hung<'a> = (&'a dyn Fn(i32) -> Option<(u8, u8)>, &'a dyn Fn(&crate::entities::Entity) -> bool);
 
 /// `nearby` with the kind test chosen (`by_facts`: facts of the type, otherwise type names).
 fn nearby_with(
@@ -141,6 +144,7 @@ fn nearby_with(
     me: [f64; 3],
     (scores, players, local_name): (&Scoreboard, &crate::players::PlayerList, &str),
     spectator: &dyn Fn(u128) -> bool,
+    (painting, framed_map): Hung<'_>,
     out: &mut Vec<Nearby>,
     by_facts: bool,
 ) {
@@ -159,7 +163,7 @@ fn nearby_with(
             continue;
         }
         let living = e.class != Kind::Other;
-        let bb = e.cached_box(&ents.dims, &|_| None, &|_| false);
+        let bb = e.cached_box(&ents.dims, painting, framed_map);
         let mut pusher = if boat {
             Pusher::Boat
         } else if living && !quiet {
@@ -189,7 +193,11 @@ impl crate::App {
         let players = &self.players;
         let spectator = |u: u128| players.map.get(&u).is_some_and(|p| p.game_mode == 3);
         let mut list = std::mem::take(&mut self.player.nearby);
-        nearby(&self.entities, self.player.pos, &self.scores, players, &self.local_name, &spectator, &mut list);
+        let models = self.renderer.as_ref().and_then(|r| r.entities.as_ref());
+        let painting = |v: i32| models.and_then(|r| r.painting_size(v));
+        let framed_map = |e: &crate::entities::Entity| crate::debug_render::framed_map(e, &self.component_ids);
+        let teams = (&self.scores, players, self.local_name.as_str());
+        nearby(&self.entities, self.player.pos, teams, &spectator, (&painting, &framed_map), &mut list);
         self.player.nearby = list;
     }
 }
@@ -302,8 +310,8 @@ mod kind_tests {
             let mut differ = 0;
             for t in 0..200 {
                 let me = [f64::from(t % 20) * 0.1 - 1.0, 64.0, 0.3];
-                nearby_with(ents, me, (&scores, &players, "Me"), &spectator, &mut a, false);
-                nearby_with(ents, me, (&scores, &players, "Me"), &spectator, &mut b, true);
+                nearby_with(ents, me, (&scores, &players, "Me"), &spectator, (&|_| None, &|_| false), &mut a, false);
+                nearby_with(ents, me, (&scores, &players, "Me"), &spectator, (&|_| None, &|_| false), &mut b, true);
                 differ += usize::from(a != b);
             }
             (differ, a.len())

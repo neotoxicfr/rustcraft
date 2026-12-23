@@ -171,7 +171,8 @@ fn neighbours_have_their_scaled_box() {
     w.add(1, "cow", [6.0, 64.0, 0.0], vec![]);
     let near = |w: &World| {
         let mut out = Vec::new();
-        crate::player_env::nearby(&w.ents, [0.0, 64.0, 0.0], &w.scores, &w.players, "Local", &|_| false, &mut out);
+        let teams = (&w.scores, &w.players, "Local");
+        crate::player_env::nearby(&w.ents, [0.0, 64.0, 0.0], teams, &|_| false, (&|_| None, &|_| false), &mut out);
         out
     };
     assert!(near(&w).is_empty(), "too far at its normal size");

@@ -285,6 +285,7 @@ struct BoxKey {
     meta: u64,
     scale: u32,
     table: (usize, usize),
+    framed_map: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -745,17 +746,18 @@ impl Entity {
         (p, rc_physics::Aabb { min: [p[0] - r, p[1], p[2] - r], max: [p[0] + r, p[1] + f64::from(s.h), p[2] + r] })
     }
 
-    /// `bounding_box(..).1`, kept from the previous call while its position, data, scale and
-    /// dimension table stay the same (`RUSTCRAFT_OPT_CACHED_ENTITY_BOXES`): between two ticks
+    /// `bounding_box(..).1`, kept from the previous call while its position, data, scale, dimension
+    /// table and the answer of `framed_map` stay the same (`RUSTCRAFT_OPT_CACHED_ENTITY_BOXES`): between two ticks
     /// nothing moves, so every frame after the first one of a tick reads the box back.
-    /// `framed_map` is only asked for item frames, and only when the box is computed.
+    /// `framed_map` is only asked for item frames.
     pub fn cached_box(
         &self,
         table: &[[f32; 4]],
         painting: &dyn Fn(i32) -> Option<(u8, u8)>,
         framed_map: &dyn Fn(&Entity) -> bool,
     ) -> rc_physics::Aabb {
-        let compute = || self.bounding_box(table, painting, self.facts.item_frame && framed_map(self)).1;
+        let framed_map = self.facts.item_frame && framed_map(self);
+        let compute = || self.bounding_box(table, painting, framed_map).1;
         if !self.facts.box_cacheable {
             return compute();
         }
@@ -764,6 +766,7 @@ impl Entity {
             meta: self.meta.stamp(),
             scale: box_key_scale(self.scale),
             table: (table.as_ptr() as usize, table.len()),
+            framed_map,
         };
         if let Some(c) = self.box_cache.get()
             && c.key == key
