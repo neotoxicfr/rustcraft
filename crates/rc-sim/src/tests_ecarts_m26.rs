@@ -307,7 +307,8 @@ fn improved_cart_picks_a_mob_up_at_any_speed() {
     }
 }
 
-/// The blocks a fast cart crosses within its tick all see it: a detector rail jumped over lights up.
+/// A cart that follows several rails within its tick stops on each: a detector rail passed on the way
+/// lights up.
 #[test]
 fn improved_cart_lights_every_detector_it_crosses() {
     let (mut p, dir) = world("detector", true);
@@ -318,6 +319,20 @@ fn improved_cart_lights_every_detector_it_crosses() {
     p.s.minecarts_tick();
     assert!(cart(&p, id).pos[0] > 5.0, "past it: {:?}", cart(&p, id).pos);
     assert_eq!(p.s.view().get_named(p.s.get([2, -60, 0]), "powered"), Some("true"));
+    finish(p, dir);
+}
+
+/// Off the rails the tick is a single move: a cobweb crossed on the way entangles the cart, even when
+/// it ends far from it.
+#[test]
+fn improved_cart_is_caught_by_the_cobweb_it_crosses() {
+    let (mut p, dir) = world("cobweb", true);
+    cmd(&mut p, "gamerule minecraft:max_minecart_speed 100");
+    cmd(&mut p, "setblock 2 -60 0 cobweb");
+    let id = vehicle(&mut p, "minecart 0.5 -60 0.5 {Motion:[5d,0d,0d]}");
+    p.s.minecarts_tick();
+    assert!(cart(&p, id).pos[0] > 4.0, "past it: {:?}", cart(&p, id).pos);
+    assert_eq!(cart(&p, id).stuck[0], 0.25);
     finish(p, dir);
 }
 
@@ -454,7 +469,7 @@ fn improved_cart_leaves_a_bubble_column_without_a_push() {
     let (mut p, dir) = world("bubbles", true);
     cmd(&mut p, "setblock 2 -61 0 soul_sand");
     cmd(&mut p, "setblock 2 -60 0 bubble_column[drag=false]");
-    for (x, pushed) in [(3.3, true), (3.45, false)] {
+    for (x, pushed) in [(3.2, true), (3.4, false)] {
         let id = vehicle(&mut p, &format!("minecart {x} -60 0.5 {{Motion:[0.2d,0d,0d]}}"));
         p.s.minecarts_tick();
         assert_eq!(p.s.view().get_named(p.s.get([2, -60, 0]), "drag"), Some("false"), "column there");
