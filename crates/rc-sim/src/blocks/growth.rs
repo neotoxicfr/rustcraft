@@ -105,7 +105,7 @@ fn feature_type(feature: &Value) -> &str {
 
 /// The placed features that `feature` places or chooses among (empty for any feature but the
 /// selectors, the sequence and the overlay), in the order of its file; the default of a random
-/// selector comes last. A list given as a tag is not followed.
+/// selector comes last. A list given as a `#tag` comes as that one name.
 fn nested_placed_features(feature: &Value) -> Vec<&Value> {
     let entries = || feature["features"].as_array().into_iter().flatten();
     match feature_type(feature) {
@@ -576,11 +576,18 @@ impl Server {
         out
     }
 
-    /// The features of the placed feature `placed` (an identifier, or a definition in place) that
+    /// The features of the placed feature `placed` (an identifier, a definition in place or a `#tag`) that
     /// `tag` holds: its own, then those of the placed features a selector chooses among, in the
     /// order of its file.
     fn collect_placed_features(&self, placed: &Value, tag: &[String], out: &mut Vec<String>, depth: u32) {
         if depth > 8 {
+            return;
+        }
+        // A list written as a tag: its members, in order.
+        if let Some(list) = placed.as_str().filter(|id| id.starts_with('#')) {
+            for member in self.life.pack.tag("worldgen/placed_feature", list).iter() {
+                self.collect_placed_features(&Value::String(member.clone()), tag, out, depth + 1);
+            }
             return;
         }
         let read = |dir: &str, v: &Value| match v {

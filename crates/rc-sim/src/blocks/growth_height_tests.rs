@@ -75,3 +75,25 @@ fn flowers_are_found_below_the_selectors_of_the_biome() {
     let flowers = w.p.s.biome_bone_meal_features([5, -61, 5]);
     assert_eq!(flowers, ["minecraft:flower_plain", "minecraft:flower_swamp", "minecraft:flower_meadow"]);
 }
+
+/// A list of placed features written as a tag is followed, for a step of the biome as for a
+/// selector, in the order of the tag. Fails on the code before: nothing was found.
+#[test]
+fn flowers_are_found_through_the_tags_of_placed_features() {
+    let mut w = world("m23-flower-tags");
+    for (file, json) in [
+        ("worldgen/biome/plains", r##"{"features":["#minecraft:m23_step"]}"##),
+        ("tags/worldgen/placed_feature/m23_step", r#"{"values":["minecraft:m23_meadow","minecraft:m23_choice"]}"#),
+        ("worldgen/placed_feature/m23_meadow", r#"{"feature":"minecraft:flower_meadow","placement":[]}"#),
+        (
+            "worldgen/placed_feature/m23_choice",
+            r##"{"feature":{"type":"minecraft:simple_random_selector","features":"#minecraft:m23_list"},"placement":[]}"##,
+        ),
+        ("tags/worldgen/placed_feature/m23_list", r#"{"values":["minecraft:m23_plain"]}"#),
+        ("worldgen/placed_feature/m23_plain", r#"{"feature":"minecraft:flower_plain","placement":[]}"#),
+    ] {
+        w.p.s.life.pack.insert_test_file(file, json);
+    }
+    let flowers = w.p.s.biome_bone_meal_features([5, -61, 5]);
+    assert_eq!(flowers, ["minecraft:flower_meadow", "minecraft:flower_plain"]);
+}
