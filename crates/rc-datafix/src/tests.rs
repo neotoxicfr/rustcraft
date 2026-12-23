@@ -94,9 +94,9 @@ fn files_unchanged_up_to_the_chain_are_converted() {
     for from in [OLDEST_CONVERTIBLE, OLDEST_CONVERTIBLE - 1, 4786] {
         assert_eq!(upgraded(stats(from, "used", "ocean_explorer_map")), (Outcome::Upgraded(from), current()));
     }
-    // Renamed in 1.14.
-    let slab = stats(1631, "mined", "stone_slab");
-    assert_eq!(upgraded(slab.clone()), (Outcome::TooOld(1631), slab));
+    // Renamed in 1.13.
+    let slab = stats(1486, "mined", "prismarine_bricks_slab");
+    assert_eq!(upgraded(slab.clone()), (Outcome::TooOld(1486), slab));
     assert_eq!(upgraded(current()), (Outcome::Current, current()));
 }
 
