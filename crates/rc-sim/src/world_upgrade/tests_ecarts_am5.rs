@@ -167,10 +167,11 @@ fn older_worlds_become_what_the_game_makes_of_them() {
 
 /// Fields that change with the time played, and those an older version wrote and the game leaves
 /// beside the new ones.
-const NOT_COMPARED: [&str; 14] = [
+const NOT_COMPARED: [&str; 15] = [
     "Age",
     "Air",
     "EggLayTime",
+    "Fire",
     "Fuse",
     "OnGround",
     "Particle",
@@ -243,16 +244,59 @@ fn lost(at: &str, game: &Nbt, ours: &Nbt, found: &mut Vec<String>) {
     }
 }
 
-/// The world opened without the screens, played for two seconds and left: its player, and the block
-/// entities and the entities of their chunk, are saved with all that the game's own conversion gives
-/// them.
+/// The 4,096 block states of a section, a state without properties as its name.
+fn blocks(section: &Nbt) -> Vec<&Nbt> {
+    let states = section.get("block_states").expect("block states");
+    let palette = nbtio::list(states.get("palette"));
+    let bits = (palette.len().next_power_of_two().trailing_zeros() as usize).max(4);
+    let index = |i: usize| match states.get("data") {
+        Some(Nbt::LongArray(words)) => words[i / (64 / bits)] as u64 >> (i % (64 / bits) * bits) & ((1 << bits) - 1),
+        _ => 0,
+    };
+    (0..4096).map(|i| &palette[index(i) as usize]).collect()
+}
+
+/// What was built in `game`'s first section with a palette, block by block, that ours has not kept.
+/// The ground is left out: chunks made around it since may have grown grass on its edge.
+fn blocks_lost(game: &Nbt, ours: &Nbt, found: &mut Vec<String>) {
+    let y = |section: &Nbt| section.get("Y").and_then(Nbt::as_i64);
+    let several = |section: &&Nbt| nbtio::list(section.get("block_states").and_then(|s| s.get("palette"))).len() > 1;
+    let game = nbtio::list(game.get("sections")).iter().find(several).expect("a section of the player's");
+    let ours = nbtio::list(ours.get("sections")).iter().find(|section| y(section) == y(game)).expect("the section");
+    let name = |state: &Nbt| state.get("id").unwrap_or(state).as_str().expect("a block").replace("minecraft:", "");
+    for (i, (game, ours)) in blocks(game).into_iter().zip(blocks(ours)).enumerate() {
+        if ["air", "bedrock", "stone", "dirt", "grass_block"].contains(&name(game).as_str()) {
+            continue;
+        }
+        // The properties of a default state are not written; a trial spawner changes by itself.
+        let property = |state: &Nbt, key: &str| state.get("properties").and_then(|p| p.get(key)).cloned();
+        let written = fields(ours.get("properties").unwrap_or(&Nbt::Byte(0)));
+        let kept = |(key, value): &(String, Nbt)| {
+            key == "trial_spawner_state" || property(game, key).is_none_or(|game| game == *value)
+        };
+        if name(game) != name(ours) || !written.iter().all(kept) {
+            found.push(format!("block {} {} {}: {ours:?}, the game has {game:?}", i & 15, i >> 8, i >> 4 & 15));
+        }
+    }
+}
+
+/// The world opened without the screens, played for two seconds and left: its player, and the
+/// blocks, the block entities and the entities of their chunk, are saved with all that the game's
+/// own conversion gives them.
 #[test]
 fn older_worlds_are_played_and_saved_with_what_they_held() {
     let Some(data) = rc_testdata::version_data().map(std::sync::Arc::new) else { return };
     for case in cases() {
         let world = written(&case, "played");
+        // The world's owner, whoever opens it.
+        let player = "players/data/00000001-0000-0002-0000-000300000004.dat";
+        let mut game = case.upgraded.get(player).expect("a player").clone();
+        let outcome = nbtio::upgrade(rc_datafix::FileKind::Player, &mut game, &rc_datafix::Context::default());
+        assert!(matches!(outcome, rc_datafix::Outcome::Upgraded(_)), "{}: {outcome:?}", case.name);
+
         let (session, handle, at) = crate::tests::start_test(&world, data.clone());
-        assert_eq!(at.pos, [8.5, -48.0, 8.5], "{}: the place its player left", case.name);
+        let left: Vec<f64> = nbtio::list(game.get("Pos")).iter().filter_map(crate::mobs::mob::f64_of).collect();
+        assert_eq!(at.pos[..], left, "{}: the place its player left", case.name);
         crate::tests::wait_ticks(&session, 40);
         session.link.disconnect();
         handle.wait();
@@ -263,14 +307,18 @@ fn older_worlds_are_played_and_saved_with_what_they_held() {
             let bytes = crate::old_world_tests::read_raw(&world.join(&name), (0, 0)).expect("the first chunk");
             let saved = nbtio::parse_root(&bytes).unwrap();
             assert_eq!(saved.get("DataVersion"), Some(&Nbt::Int(CURRENT_VERSION)), "{}: saved anew", case.name);
-            let game = case.upgraded.get(&name).and_then(|region| region.get("0 0")).expect("the game's chunk");
-            lost(kind, game.get(list).expect(list), saved.get(list).expect(list), &mut found);
+            let game = |name: &str| case.upgraded.get(name).and_then(|region| region.get("0 0"));
+            // Before 1.17, the entities were in the chunk itself.
+            let game = match game(&name) {
+                Some(chunk) => chunk.get(list),
+                None => game("dimensions/minecraft/overworld/region/r.0.0.mca").and_then(|chunk| chunk.get("entities")),
+            };
+            lost(kind, game.expect(list), saved.get(list).expect(list), &mut found);
+            if kind == "region" {
+                let game = case.upgraded.get(&name).and_then(|region| region.get("0 0"));
+                blocks_lost(game.expect("the game's chunk"), &saved, &mut found);
+            }
         }
-        // The world's owner, whoever opens it.
-        let player = "players/data/00000001-0000-0002-0000-000300000004.dat";
-        let mut game = case.upgraded.get(player).expect("a player").clone();
-        let outcome = nbtio::upgrade(rc_datafix::FileKind::Player, &mut game, &rc_datafix::Context::default());
-        assert!(matches!(outcome, rc_datafix::Outcome::Upgraded(_)), "{}: {outcome:?}", case.name);
         let saved = nbtio::read_dat(&world.join(player)).unwrap();
         lost("player", &game, &saved, &mut found);
         // Seated in a boat, the player is not where it was left; the place it came back to is checked above.

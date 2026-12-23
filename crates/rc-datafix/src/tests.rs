@@ -62,7 +62,6 @@ fn only_data_the_chain_covers_is_converted() {
         (CURRENT_VERSION, Outcome::Current),
         (6000, Outcome::Newer(6000)),
         (OLDEST_CONVERTIBLE - 1, Outcome::TooOld(OLDEST_CONVERTIBLE - 1)),
-        (2000, Outcome::TooOld(2000)),
     ] {
         let original = nbt(&format!("{{DataVersion: {version}, {palette}}}"));
         let mut chunk = original.clone();
@@ -71,8 +70,8 @@ fn only_data_the_chain_covers_is_converted() {
     }
     let mut absent = nbt(&format!("{{{palette}}}"));
     assert_eq!(upgrade(FileKind::Chunk, &mut absent, &context), Outcome::TooOld(-1));
-    let mut old = nbt(&format!("{{DataVersion: {OLDEST_CONVERTIBLE}, {palette}}}"));
-    assert_eq!(upgrade(FileKind::Chunk, &mut old, &context), Outcome::Upgraded(OLDEST_CONVERTIBLE));
+    let mut old = nbt(&format!("{{DataVersion: 2852, {palette}}}"));
+    assert_eq!(upgrade(FileKind::Chunk, &mut old, &context), Outcome::Upgraded(2852));
     assert_eq!(old.get("DataVersion"), Some(&Nbt::Int(CURRENT_VERSION)));
     let state = &old.get("sections").unwrap();
     // A block state is untyped inside: its identifier keeps the form it was written in.
@@ -95,9 +94,9 @@ fn files_unchanged_up_to_the_chain_are_converted() {
     for from in [OLDEST_CONVERTIBLE, OLDEST_CONVERTIBLE - 1, 4786] {
         assert_eq!(upgraded(stats(from, "used", "ocean_explorer_map")), (Outcome::Upgraded(from), current()));
     }
-    // Renamed in 1.17.
-    let path = stats(2586, "mined", "grass_path");
-    assert_eq!(upgraded(path.clone()), (Outcome::TooOld(2586), path));
+    // Renamed in 1.14.
+    let slab = stats(1631, "mined", "stone_slab");
+    assert_eq!(upgraded(slab.clone()), (Outcome::TooOld(1631), slab));
     assert_eq!(upgraded(current()), (Outcome::Current, current()));
 }
 

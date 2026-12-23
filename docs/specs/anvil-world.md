@@ -533,7 +533,7 @@ converted like any other.
   rule before the conversion existed):
   - 5023 ⇒ opened as it is;
   - 4899 to 5022 (e.g. 5000) ⇒ opened, its data converted as it is read;
-  - from `OLDEST_CONVERTIBLE` (2852, `datafix.md`) to 4898 ⇒ upgraded first, its files moved, then
+  - from `OLDEST_CONVERTIBLE` (2558, `datafix.md`) to 4898 ⇒ upgraded first, its files moved, then
     opened;
   - older ⇒ refuse to open and suggest going through the official 26.3 game first;
   - newer ⇒ opened as it is, like the game, after the backup the world list offers.
