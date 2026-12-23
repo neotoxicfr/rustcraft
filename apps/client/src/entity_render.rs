@@ -469,7 +469,8 @@ fn tick_pose(e: &mut Entity) {
     } else {
         1
     };
-    // Use lost (other item in the hand): the pose stays, its ticks do not count.
+    // Use lost (other item in the hand): its ticks do not count. A mob keeps the pose of the use, the
+    // arm of a player leaves it (`player_arm_poses`).
     if e.counted_use.is_some_and(|u| u.lost()) {
         a.use_ticks = 0;
     }
@@ -4815,7 +4816,8 @@ impl EntityRenderer {
     }
 
     /// Arm poses of a player (right, left) from the held items and the current use
-    /// (living flags, index 8); the arm posed first follows the official game.
+    /// (living flags, index 8); the arm posed first follows the official game. The use of another
+    /// player poses its arm only while it is known and has ticks left.
     fn player_arm_poses(&self, e: &Entity, swinging: bool) -> ([u8; 2], bool) {
         use rc_assets::item::StackView as _;
         let right_handed = e.meta_int(15).is_none_or(|v| v != 0);
@@ -4838,7 +4840,10 @@ impl EntityRenderer {
             if !swinging && name == "crossbow" && view.charge_type() != "none" {
                 return arm::HOLD;
             }
-            if using && using_hand == hand {
+            let ticks_left = || {
+                e.id == self.objects.local || crate::entity_fx::use_of_hand(e, hand).is_some_and(|(_, left)| left > 0)
+            };
+            if using && using_hand == hand && ticks_left() {
                 match name {
                     "shield" => return arm::BLOCK,
                     "bow" => return arm::BOW,

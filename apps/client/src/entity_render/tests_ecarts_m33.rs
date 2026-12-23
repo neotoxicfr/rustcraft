@@ -111,6 +111,38 @@ fn use_lost_keeps_the_pose_without_ticks() {
     assert!(e.pose_anim.use_ticks > 0);
 }
 
+/// A player met with its shield already raised holds it like any item, its use being unknown, until
+/// its living flags come again; the pose ends with the ticks of the use (a horn blown to its end),
+/// and with the item. The local player, whose use is not counted here, keeps the pose of its flags.
+#[test]
+fn arm_of_a_player_follows_the_known_use() {
+    let Some(mut k) = kit() else { return };
+    let [shield, horn] = ["minecraft:shield", "minecraft:goat_horn"].map(|n| Some(stack(&k, n)));
+    k.r.objects.local = 1;
+    let right_arm = |k: &Kit, e: &Entity| k.r.player_arm_poses(e, false).0[0];
+    for kind in ["player", "mannequin"] {
+        let mut e = Kit::entity(kind, 7, |_| {});
+        // Its flags come before what it holds.
+        use_flags(&mut e, 1, 0, 0);
+        e.equipment[0] = shield.clone();
+        assert_eq!(right_arm(&k, &e), arm::ITEM, "{kind} met on guard");
+        use_flags(&mut e, 1, 72000, 3);
+        assert_eq!(right_arm(&k, &e), arm::BLOCK, "{kind}: use known");
+        // Another item in the hand: use lost.
+        e.equipment[0] = horn.clone();
+        use_flags(&mut e, 1, 140, 1);
+        assert_eq!(right_arm(&k, &e), arm::ITEM, "{kind}: use lost");
+        use_flags(&mut e, 0, 0, 0);
+        use_flags(&mut e, 1, 140, 139);
+        assert_eq!(right_arm(&k, &e), arm::HORN, "{kind}: last tick of the horn");
+        use_flags(&mut e, 1, 140, 1);
+        assert_eq!(right_arm(&k, &e), arm::ITEM, "{kind}: horn blown to its end");
+    }
+    let mut me = Kit::entity("player", 1, |e| e.equipment[0] = shield);
+    me.meta.insert(8, Meta::Byte(1));
+    assert_eq!(right_arm(&k, &me), arm::BLOCK, "local player");
+}
+
 /// The item of a pack that tests a component answers in the world as in the interface: in a hand, on
 /// a head, on the ground and on a shelf, once the registries and the tags of the server have come,
 /// after the renderer was made or before (reload).
