@@ -388,7 +388,8 @@ impl Server {
             w: (b.max[0] - b.min[0]) as f32,
             h: (b.max[1] - b.min[1]) as f32,
             known: self.player_known_movement(),
-            ok: !self.life.vit.dead && self.game_mode != 3,
+            // Out of its world during the end credits.
+            ok: !self.life.vit.dead && self.game_mode != 3 && !self.dims.won_game,
             quad: false,
             here: true,
         }
@@ -404,7 +405,7 @@ impl Server {
             w: (b.max[0] - b.min[0]) as f32,
             h: (b.max[1] - b.min[1]) as f32,
             known: self.other_known_movement(c),
-            ok: !c.vit.dead && c.game_mode != 3,
+            ok: !c.vit.dead && c.game_mode != 3 && !c.won_game,
             quad: false,
             here: self.stands_here(&c.client_world),
         }
