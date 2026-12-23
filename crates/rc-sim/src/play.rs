@@ -646,6 +646,20 @@ impl Server {
         (h.min_y..h.min_y + h.sections as i32 * 16).contains(&y)
     }
 
+    /// A movement packet no client of the game sends (a place or a rotation that is not a number,
+    /// a guest's second position in the same client tick): its player is sent back; true then.
+    pub(crate) fn kicked_for_movement(&mut self, pos: Option<[f64; 3]>, rot: Option<(f32, f32)>) -> bool {
+        let guest = self.lan.as_mut().and_then(|l| l.active.and_then(|i| l.guests.get_mut(i)));
+        let twice =
+            pos.is_some() && guest.is_some_and(|g| std::mem::replace(&mut g.net.position_this_client_tick, true));
+        let not_a_number = pos.is_some_and(|p| p.iter().any(|v| v.is_nan()))
+            || rot.is_some_and(|(yaw, pitch)| !yaw.is_finite() || !pitch.is_finite());
+        if twice || not_a_number {
+            self.kick_current("multiplayer.disconnect.invalid_player_movement");
+        }
+        twice || not_a_number
+    }
+
     /// `move_player_*` (§ 4.2). The flags (on the ground, bumping horizontally into an obstacle)
     /// are kept with an accepted movement, as the client reports them.
     pub(crate) fn on_move(
@@ -729,7 +743,8 @@ impl Server {
         let reached = [start[0] + m[0], start[1] + m[1], start[2] + m[2]];
         // Vertical difference always ignored (§ 4.2.8).
         let (ex, ez) = (target[0] - reached[0], target[2] - reached[2]);
-        let fail = ex * ex + ez * ez > 0.0625 && self.game_mode != 1;
+        // Thrown by a wind charge or an enchanted weapon, the client is believed for a while.
+        let fail = ex * ex + ez * ez > 0.0625 && self.game_mode != 1 && self.life.vit.impulse_grace == 0;
         // The game tests the old box with the player already moved by the replay.
         let room = self.world_for_room(player.standing_at(reached));
         let was_colliding = !collide::is_free(&room, &old_box);

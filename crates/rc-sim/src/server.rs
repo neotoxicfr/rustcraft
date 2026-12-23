@@ -1395,6 +1395,9 @@ impl Server {
                 }
             }
             Input::Move { pos, rot, on_ground, horizontal_collision } => {
+                if self.kicked_for_movement(pos, rot) {
+                    return;
+                }
                 // The game updates the player's waypoint connections on each accepted movement
                 // packet (loaded client, no teleport awaited), even one that changes nothing.
                 if self.loaded && self.teleport.is_none() {
@@ -1412,6 +1415,9 @@ impl Server {
             }
             Input::TickEnd => {
                 self.moved_this_tick = false;
+                if let Some(g) = self.lan.as_mut().and_then(|l| l.active.and_then(|i| l.guests.get_mut(i))) {
+                    g.net.position_this_client_tick = false;
+                }
                 self.proj_tick_end(); // S8
             }
             Input::Loaded => self.loaded = true,

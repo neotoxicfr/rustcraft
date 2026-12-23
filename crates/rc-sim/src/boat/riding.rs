@@ -139,12 +139,18 @@ impl Server {
         let Some((i, mut c)) = self.cart_take(id) else { return };
         if self.installed_player_pilots(&c) {
             self.boat_follow_pilot(&mut c, to, [yaw, pitch], on_ground);
+        } else {
+            self.answer_false_pilot(to, c.pos, [c.yaw, c.pitch]);
         }
         self.cart_put(i, c);
     }
 
     fn boat_follow_pilot(&mut self, c: &mut Cart, to: [f64; 3], rot: [f32; 2], on_ground: bool) {
         let to = [to[0].clamp(-3.0e7, 3.0e7), to[1].clamp(-2.0e7, 2.0e7), to[2].clamp(-3.0e7, 3.0e7)];
+        if self.piloted_vehicle_too_fast(to, c.vel) {
+            let _ = self.send(rc_client::Event::MoveVehicle { pos: c.pos, yaw: c.yaw, pitch: c.pitch });
+            return;
+        }
         let (old, old_box) = (c.pos, c.bbox());
         let good = self.mobs.mounts.riding.last_good;
         self.cart_move_without_effects(c, [to[0] - good[0], to[1] - good[1], to[2] - good[2]]);

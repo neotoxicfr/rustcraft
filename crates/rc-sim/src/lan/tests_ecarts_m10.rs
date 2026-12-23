@@ -472,3 +472,154 @@ fn a_command_run_as_another_player_answers_that_player() {
     assert!(command(&mut t, "execute as Guest0 run version").0);
     assert_eq!((read_by_guest(&g[0]), read_by_host(&t)), (lines, 0));
 }
+
+// ---- checks of the movements ----------------------------------------------------------------
+
+/// Guest0 riding what `summon` makes two blocks from it.
+fn guest_riding(tag: &str, summon: &str) -> (T, Vec<G>) {
+    let (mut t, g) = with_guests(tag, &[NEAR]);
+    let (x, y) = (NEAR[0] + 2.0, NEAR[1]);
+    let (kind, data) = summon.split_once(' ').unwrap_or((summon, "{}"));
+    assert!(command(&mut t, &format!("summon {kind} {x} {y} {} {data}", NEAR[2])).0, "{summon}");
+    assert!(command(&mut t, &format!("ride Guest0 mount @e[type={kind},limit=1]")).0, "mounted on {kind}");
+    t.s.as_guest(0, |s| s.teleport = None);
+    guest_packets(&g[0]);
+    (t, g)
+}
+
+/// Where the root vehicle of the installed player stands.
+fn vehicle_place(s: &crate::server::Server) -> [f64; 3] {
+    let id = s.player_vehicle_id().expect("riding");
+    s.mob_ref(id).map(|m| m.pos()).or_else(|| s.cart_ref(id).map(|c| c.pos)).unwrap()
+}
+
+/// Places the client was told its vehicle is at (`move_vehicle`).
+fn sent_back(t: &T, g: &G) -> usize {
+    let id = ids(t).move_vehicle;
+    guest_packets(g).iter().filter(|p| id_of(p) == id).count()
+}
+
+/// The vehicle a guest pilots is refused more than 10 blocks from where it started the tick, in one
+/// packet or in several; the next tick starts again from where it stands. Before: any distance.
+#[test]
+fn a_vehicle_sent_too_far_by_a_guest_goes_back() {
+    let horse = "minecraft:horse {Tame:1b,NoAI:1b,equipment:{saddle:{id:\"minecraft:saddle\"}}}";
+    for (tag, summon) in [("m10-boat-speed", "minecraft:oak_boat"), ("m10-horse-speed", horse)] {
+        let (mut t, g) = guest_riding(tag, summon);
+        // Along x, from where the vehicle stands: the place it holds after the packet.
+        let push = |t: &mut T, far: f64| {
+            t.s.as_guest(0, |s| {
+                let from = vehicle_place(s);
+                s.move_vehicle([from[0] + far, from[1], from[2]], 0.0, 0.0, true);
+                vehicle_place(s)[0] - from[0]
+            })
+        };
+        assert_eq!((push(&mut t, 11.0), sent_back(&t, &g[0])), (0.0, 1), "{summon}: 11 blocks at once");
+        assert_eq!((push(&mut t, 6.0), sent_back(&t, &g[0])), (6.0, 0), "{summon}");
+        assert_eq!((push(&mut t, 6.0), sent_back(&t, &g[0])), (0.0, 1), "{summon}: 12 blocks in the tick");
+        t.s.as_guest(0, |s| {
+            let at = vehicle_place(s);
+            s.mobs.mounts.riding.start_from(at); // what the player's tick does
+        });
+        assert_eq!((push(&mut t, 6.0), sent_back(&t, &g[0])), (6.0, 0), "{summon}: next tick");
+    }
+}
+
+/// The tick of a guest is where the check of its vehicle starts again.
+#[test]
+fn the_tick_of_a_guest_starts_its_vehicle_check_again() {
+    let (mut t, _g) = guest_riding("m10-boat-tick", "minecraft:oak_boat");
+    t.s.as_guest(0, |s| s.mobs.mounts.riding.first_good = [1000.0; 3]);
+    t.s.game_tick();
+    t.s.as_guest(0, |s| {
+        let (at, start) = (vehicle_place(s), s.mobs.mounts.riding.first_good);
+        assert!((0..3).all(|k| (at[k] - start[k]).abs() < 1.0), "{at:?} {start:?}");
+    });
+}
+
+/// The host's vehicle is not checked.
+#[test]
+fn the_boat_of_the_host_is_not_checked() {
+    let mut t = open("m10-host-boat");
+    assert!(command(&mut t, "summon minecraft:oak_boat ~2 ~ ~").0);
+    let me = t.s.name.clone();
+    assert!(command(&mut t, &format!("ride {me} mount @e[type=minecraft:oak_boat,limit=1]")).0);
+    (t.s.loaded, t.s.teleport) = (true, None);
+    let from = vehicle_place(&t.s);
+    let to = [from[0] + 11.0, from[1], from[2]];
+    t.s.move_vehicle(to, 0.0, 0.0, true);
+    assert_eq!(vehicle_place(&t.s), to);
+}
+
+/// A guest that says where a minecart it does not pilot goes is told where it is: at once more than
+/// a block away, otherwise once every 20 ticks. Before: no answer.
+#[test]
+fn a_guest_moving_a_vehicle_it_does_not_pilot_is_told_where_it_is() {
+    let (mut t, g) = guest_riding("m10-false-pilot", "minecraft:minecart");
+    let push = |t: &mut T, far: f64| {
+        t.s.as_guest(0, |s| {
+            let from = vehicle_place(s);
+            s.move_vehicle([from[0] + far, from[1], from[2]], 0.0, 0.0, true);
+            assert_eq!(vehicle_place(s), from);
+        });
+        sent_back(t, &g[0])
+    };
+    t.s.tick = 100;
+    assert_eq!(push(&mut t, 0.5), 1);
+    assert_eq!(push(&mut t, 0.5), 0, "already told");
+    assert_eq!(push(&mut t, 1.5), 1, "too far");
+    t.s.tick = 120;
+    assert_eq!(push(&mut t, 0.5), 0);
+    t.s.tick = 121;
+    assert_eq!(push(&mut t, 0.5), 1);
+}
+
+/// Thrown by a wind charge, a player goes where its client says for a while, even across what the
+/// replay of its move stops at. Before: sent back.
+#[test]
+fn a_thrown_player_is_believed() {
+    for (grace, creative, believed) in [(0, false, false), (10, false, true), (0, true, true)] {
+        let mut t = open("m10-thrown");
+        (t.s.loaded, t.s.teleport, t.s.on_ground) = (true, None, true);
+        t.s.game_mode = i32::from(creative);
+        let start = [0.5, f64::from(FLOOR + 1), 0.5];
+        (t.s.pos, t.s.last_good) = (start, start);
+        let y = FLOOR + 1;
+        assert!(command(&mut t, &format!("fill 2 {y} 0 2 {} 0 minecraft:stone", y + 1)).0);
+        t.s.life.vit.impulse_grace = grace;
+        let beyond = [4.5, start[1], 0.5];
+        t.s.on_move(Some(beyond), None, true, false);
+        assert_eq!(t.s.pos, if believed { beyond } else { start }, "grace {grace}, creative {creative}");
+    }
+}
+
+/// Movements no client of the game sends end the connection: a place or a rotation that is not a
+/// number, and a guest's second position before the end of its client's tick. Before: ignored.
+#[test]
+fn impossible_movements_end_the_connection() {
+    use crate::input::Input;
+    let at = |x: f64, yaw: f32| Input::Move {
+        pos: Some([x, NEAR[1], NEAR[2]]),
+        rot: Some((yaw, 0.0)),
+        on_ground: true,
+        horizontal_collision: false,
+    };
+    let kicked_by = |inputs: Vec<Input>| {
+        let (mut t, g) = with_guests("m10-impossible", &[NEAR]);
+        guest_packets(&g[0]);
+        t.s.as_guest(0, |s| inputs.into_iter().for_each(|i| s.handle(i)));
+        let key = b"multiplayer.disconnect.invalid_player_movement";
+        let told = guest_packets(&g[0]).iter().any(|p| p.windows(key.len()).any(|w| w == key));
+        assert_eq!(t.s.lan.as_ref().unwrap().guests[0].gone, told);
+        told
+    };
+    assert!(kicked_by(vec![at(f64::NAN, 0.0)]));
+    assert!(kicked_by(vec![at(NEAR[0], f32::INFINITY)]));
+    assert!(kicked_by(vec![at(NEAR[0], 0.0), at(NEAR[0], 0.0)]), "two positions in a tick");
+    assert!(!kicked_by(vec![at(NEAR[0], 0.0), Input::TickEnd, at(NEAR[0], 0.0)]));
+
+    let (mut t, g) = guest_riding("m10-impossible-boat", "minecraft:oak_boat");
+    t.s.as_guest(0, |s| s.move_vehicle([f64::NAN; 3], 0.0, 0.0, true));
+    let key = b"multiplayer.disconnect.invalid_vehicle_movement";
+    assert!(guest_packets(&g[0]).iter().any(|p| p.windows(key.len()).any(|w| w == key)));
+}

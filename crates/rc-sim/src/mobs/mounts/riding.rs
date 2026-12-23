@@ -23,7 +23,20 @@ pub struct PlayerRide {
     pub keys: u8,
     /// Closing in progress: the player's vehicle is not written into the chunks.
     pub unloading: bool,
+    /// Place of the piloted vehicle after the last movement accepted from its pilot.
     pub last_good: [f64; 3],
+    /// Its place at the start of the tick (or when mounted), for the guests' speed check.
+    pub first_good: [f64; 3],
+    /// Tick of the last answer to a pilot of nothing ([`Server::answer_false_pilot`]).
+    pub sent_back_at: u64,
+}
+
+impl PlayerRide {
+    /// The vehicle stands at `pos` and starts the tick, or the ride, from there.
+    pub(crate) fn start_from(&mut self, pos: [f64; 3]) {
+        self.last_good = pos;
+        self.first_good = pos;
+    }
 }
 
 /// "Vehicle" attachment of a passenger (declared, ×0.5 for a baby).
@@ -279,7 +292,7 @@ impl Server {
         self.game_event_at("minecraft:entity_mount", m.pos(), Some(Ent::Player));
         let rank = m.mount.passengers.iter().position(|p| *p == me).unwrap_or(0);
         let seat = self.seat_of(m, rank, None);
-        self.mobs.mounts.riding.last_good = m.pos();
+        self.mobs.mounts.riding.start_from(m.pos());
         self.teleport_to(seat);
         self.last_good = seat;
         // The new rider learns the mount's effects (its client pilots with them).
@@ -693,7 +706,7 @@ impl Server {
         }
         // Each tick the server takes the mount's position as the last good one of its pilot: a rider
         // who takes over from the one who left, or the pilot of a teleported mount, starts there.
-        self.mobs.mounts.riding.last_good = vehicle_pos;
+        self.mobs.mounts.riding.start_from(vehicle_pos);
         // G5-F06: travel statistic.
         self.riding_stats(before, key);
     }
@@ -945,12 +958,12 @@ impl Server {
         {
             // Passenger: only the rotation counts (in place).
             use rc_proto::Decode;
-            let _ = (f64::decode(r), f64::decode(r), f64::decode(r));
-            if id == ids.move_pos_rot
-                && let (Ok(yaw), Ok(pitch)) = (f32::decode(r), f32::decode(r))
-                && yaw.is_finite()
-                && pitch.is_finite()
-            {
+            let (Ok(x), Ok(y), Ok(z)) = (f64::decode(r), f64::decode(r), f64::decode(r)) else { return true };
+            let rot = if id == ids.move_pos_rot { f32::decode(r).ok().zip(f32::decode(r).ok()) } else { None };
+            if self.kicked_for_movement(Some([x, y, z]), rot) {
+                return true;
+            }
+            if let Some((yaw, pitch)) = rot {
                 self.yaw = super::super::mth::wrap(yaw);
                 self.pitch = pitch.clamp(-90.0, 90.0);
             }
@@ -1014,7 +1027,8 @@ impl Server {
     /// Movement with collisions, vertical difference ignored (the game always resets
     /// the vertical difference to 0), refused if the difference stays too large in free space.
     pub(crate) fn move_vehicle(&mut self, to: [f64; 3], yaw: f32, pitch: f32, on_ground: bool) {
-        if to.iter().any(|v| !v.is_finite()) || !yaw.is_finite() || !pitch.is_finite() {
+        if to.iter().any(|v| v.is_nan()) || !yaw.is_finite() || !pitch.is_finite() {
+            self.kick_current("multiplayer.disconnect.invalid_vehicle_movement");
             return;
         }
         if self.teleport.is_some() || !self.player_ready() {
@@ -1029,10 +1043,16 @@ impl Server {
         let Some(mut v) = self.mobs.list.take(i) else { return };
         // Only its pilot moves a vehicle (a second player on the mount does not).
         if !self.installed_player_controls(&v) {
+            self.answer_false_pilot(to, v.pos(), [v.yaw, v.pitch]);
             self.mobs.list.put(i, v);
             return;
         }
         let to = [to[0].clamp(-3.0e7, 3.0e7), to[1].clamp(-2.0e7, 2.0e7), to[2].clamp(-3.0e7, 3.0e7)];
+        if self.piloted_vehicle_too_fast(to, v.vel) {
+            self.send_vehicle_back(&v);
+            self.mobs.list.put(i, v);
+            return;
+        }
         let old = v.pos();
         let old_box = v.bbox();
         let good = self.mobs.mounts.riding.last_good;
@@ -1073,6 +1093,26 @@ impl Server {
         let effect_pos = self.mob_below(&v, 0.2);
         self.land_and_fall(&mut v, moved, effect_pos);
         self.mobs.list.put(i, v);
+    }
+
+    /// A guest's vehicle sent more than 10 blocks (its own speed aside) from where it started the
+    /// tick, however many packets it took: refused before the move is replayed. The host's is not
+    /// checked.
+    pub(crate) fn piloted_vehicle_too_fast(&self, to: [f64; 3], vel: [f64; 3]) -> bool {
+        let start = self.mobs.mounts.riding.first_good;
+        let squared = |v: [f64; 3]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+        let moved = squared([to[0] - start[0], to[1] - start[1], to[2] - start[2]]);
+        self.installed_seat().is_some() && moved - squared(vel) > 100.0
+    }
+
+    /// The player's client moved to `to` a vehicle it rides without piloting it: told where that
+    /// vehicle is, once every 20 ticks, or at once when it is more than a block away.
+    pub(crate) fn answer_false_pilot(&mut self, to: [f64; 3], pos: [f64; 3], [yaw, pitch]: [f32; 2]) {
+        let away: f64 = (0..3).map(|k| (to[k] - pos[k]) * (to[k] - pos[k])).sum();
+        if self.tick > self.mobs.mounts.riding.sent_back_at + 20 || away > 1.0 {
+            self.mobs.mounts.riding.sent_back_at = self.tick;
+            let _ = self.send(Event::MoveVehicle { pos, yaw, pitch });
+        }
     }
 
     /// `move_vehicle` packet (to the client): position and rotation imposed on the client.

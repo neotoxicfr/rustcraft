@@ -164,6 +164,8 @@ pub struct GuestNet {
     pub pending: Option<i64>,
     /// The player's choice to appear in server lists.
     pub allow_listing: bool,
+    /// A position received since the end of its client's last tick: it sends one per tick at most.
+    pub position_this_client_tick: bool,
 }
 
 /// Player-list actions on a player's arrival (like those of the host, `join`).

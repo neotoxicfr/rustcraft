@@ -417,7 +417,7 @@ impl Server {
         self.teleport_to(seat);
         self.last_good = seat;
         // The vehicle's last accepted position, for the pilot's `move_vehicle`.
-        self.mobs.mounts.riding.last_good = c.pos;
+        self.mobs.mounts.riding.start_from(c.pos);
         true
     }
 
@@ -505,7 +505,7 @@ impl Server {
                 let seat = Self::cart_seat(&c, me, None);
                 self.teleport_to(seat);
                 self.last_good = seat;
-                self.mobs.mounts.riding.last_good = c.pos;
+                self.mobs.mounts.riding.start_from(c.pos);
                 true
             }
             E::Mob(r) => match self.mob_index(r).and_then(|i| self.mobs.list.take(i).map(|m| (i, m))) {
@@ -693,7 +693,7 @@ impl Server {
         }
         if boat {
             // Each tick the server takes the boat's position as the last good one of its pilot.
-            self.mobs.mounts.riding.last_good = vehicle_pos;
+            self.mobs.mounts.riding.start_from(vehicle_pos);
         }
         // Travel statistic.
         self.riding_stats(before, Some(if boat { "boat_one_cm" } else { "minecart_one_cm" }));
