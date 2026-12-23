@@ -96,9 +96,8 @@ fn a_locked_copy_has_its_own_table() {
     assert_eq!(markers(copy), ["banner-1,-60,1", "banner-2,-60,1", "banner-3,-60,1", "banner-4,-60,1"]);
 }
 
-/// A click of the held map on a banner always ends there; it counts as a use of the map only when
-/// the banner was noted or taken off, or when the map has no data. Fails on the code before: every
-/// click counted.
+/// A click of the held map on a banner is a use of the map only when the banner was noted or taken
+/// off, or when the map has no data. Fails on the code before: every click counted.
 #[test]
 fn a_banner_the_map_cannot_note_is_no_use_of_the_map() {
     let (mut p, _dir) = crate::tests_g3f13::open("m23-banner-use");
@@ -114,9 +113,9 @@ fn a_banner_the_map_cannot_note_is_no_use_of_the_map() {
     };
     let near = p.s.map_create(0.0, 0.0, 0, true, false);
     let far = p.s.map_create(1000.0, 0.0, 0, true, false);
-    assert_eq!(click(&mut p, Some(far), at), (true, 0), "banner off the map");
+    assert_eq!(click(&mut p, Some(far), at), (false, 0), "banner off the map");
     p.s.maps.maps.get_mut(&near).expect("map").tracked = 257;
-    assert_eq!(click(&mut p, Some(near), at), (true, 0), "too many markers");
+    assert_eq!(click(&mut p, Some(near), at), (false, 0), "too many markers");
     assert!(p.s.maps.maps[&near].banners.is_empty(), "noted beyond the cap");
     p.s.maps.maps.get_mut(&near).expect("map").tracked = 256;
     assert_eq!(click(&mut p, Some(near), at), (true, 1), "last marker allowed");

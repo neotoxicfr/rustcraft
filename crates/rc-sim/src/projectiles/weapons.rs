@@ -184,7 +184,8 @@ impl Server {
         true
     }
 
-    /// Click of a rocket or a map on a block; true when the click ends there.
+    /// Click of a rocket or a map on a block; true when the item was used (a map refused by the
+    /// banner is not, and does nothing else).
     pub(crate) fn proj_use_on(&mut self, hand: i32, pos: [i32; 3], face: usize, at: [f32; 3]) -> bool {
         let slot = self.hand_slot(hand);
         let Some(s) = self.slots[slot].clone() else { return false };
@@ -205,9 +206,8 @@ impl Server {
             if used == crate::maps::BannerUse::Done {
                 self.award_stat("minecraft:used", &s.id, 1);
                 self.apply_after_use_effects(slot, &s);
-                self.trig_location("minecraft:item_used_on_block", pos, Some(&s));
             }
-            return used != crate::maps::BannerUse::NotABanner;
+            return used == crate::maps::BannerUse::Done;
         }
         let d = super::physics::FACES[face.min(5)];
         let c = [
@@ -232,7 +232,6 @@ impl Server {
         self.award_stat("minecraft:used", &s.id, 1);
         // The stack's remainder and cooldown, as it was before the use.
         self.apply_after_use_effects(slot, &s);
-        self.trig_location("minecraft:item_used_on_block", pos, Some(&s));
         self.broadcast_menus();
         true
     }

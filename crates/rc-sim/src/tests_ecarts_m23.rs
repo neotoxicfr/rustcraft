@@ -347,7 +347,8 @@ fn a_frame_hung_by_a_structure_makes_its_sound() {
 // ---------- Items used on a block ----------
 
 /// A map noting a banner and a rocket launched from a block are uses of an item on a block for the
-/// advancements; a map refused by the banner is not. Fails on the code before for both uses.
+/// advancements; a map refused by the banner is not, and no arm swings. Fails on the code before:
+/// the refused map counted.
 #[test]
 fn a_map_or_a_rocket_used_on_a_block_counts_for_the_advancements() {
     let (mut p, _dir) = open("m23-used-on-block");
@@ -371,7 +372,8 @@ fn a_map_or_a_rocket_used_on_a_block_counts_for_the_advancements() {
         p.s.prog.reload(std::sync::Arc::new(tree));
         let label = format!("{} at {at:?}", held.id);
         hold(&mut p, held);
-        assert!(p.s.proj_use_on(0, at, 1, [0.5; 3]), "{label}: click lost");
+        let worked = p.s.use_hand_on_block(0, at, crate::blocks::Dir::Up, [0.5; 3]);
+        assert_eq!(worked, counts, "{label}: the click, told by a swing of the arm");
         assert_eq!(p.s.prog.done(p.s.prog.tree.index[used]), counts, "{label}");
     }
 }
