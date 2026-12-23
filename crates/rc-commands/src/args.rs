@@ -800,7 +800,13 @@ fn resource_or_inline(r: &mut Reader<'_>, reg: &str, data: &Data) -> Result<(), 
         }
         r.cursor = start;
     }
-    crate::snbt::parse_argument(r).map(|_| ())
+    let value = crate::snbt::parse_argument(r)?;
+    // A feature written inline is a whole definition: a quoted identifier is not one.
+    if reg == "minecraft:worldgen/feature" && !matches!(value, crate::snbt::Value::Compound(_)) {
+        let detail = format!("Not a map: {}", crate::components::tag_text(&value));
+        return Err(r.err("argument.resource_or_id.failed_to_parse", vec![detail]));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1843,6 +1849,8 @@ mod tests {
         assert_eq!(run(&ArgType::Feature, "{type:\"x\"} 1", &d), Ok(10));
         assert_eq!(refusal("minecraft:nope 1"), ("argument.resource_or_id.no_such_element", Some(14)));
         assert_eq!(refusal("13"), ("argument.resource_or_id.no_such_element", Some(2)));
+        assert_eq!(refusal("\"minecraft:ore_iron\" 1"), ("argument.resource_or_id.failed_to_parse", Some(20)));
+        assert_eq!(refusal("[]"), ("argument.resource_or_id.failed_to_parse", Some(2)));
         let typed: Vec<char> = "ore".chars().collect();
         let mut b = Builder::new(&typed, 0);
         let ask_server = suggest(&ArgType::Feature, &mut b, &d, Source { restricted: true, selectors: true });

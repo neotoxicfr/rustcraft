@@ -298,6 +298,7 @@ fn place_feature_knows_every_feature() {
     assert!(w.p.s.cmd.data.contains("minecraft:worldgen/feature", "minecraft:ore_iron"));
     w.refused("place feature minecraft:nope", "argument.resource_or_id.no_such_element");
     w.refused("place feature 12", "argument.resource_or_id.no_such_element");
+    w.refused("place feature \"minecraft:ore_iron\"", "argument.resource_or_id.failed_to_parse");
     // A melon patch belongs to the jungles, the crimson roots to the Nether.
     w.cmd(&format!("setblock 3 {} 3 minecraft:crimson_nylium", Y - 1));
     assert_eq!(w.cmd(&format!("place feature minecraft:crimson_roots 3 {Y} 3")), 1);
