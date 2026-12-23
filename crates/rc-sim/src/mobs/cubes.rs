@@ -924,7 +924,8 @@ impl Server {
 
     // ----- Contact with the player -----
 
-    /// The contact with a player of the cubes the player touches (box inflated by 1; 0.5; 1).
+    /// The contact with a player of the cubes the player touches (its box inflated by 1; 0.5; 1,
+    /// joined to its vehicle's when it rides one: the box it picks things up in).
     pub(crate) fn cubes_player_touch(&mut self) {
         let now = self.pos;
         let last = self.mobs.cubes.last_player.replace(now).unwrap_or(now);
@@ -932,11 +933,7 @@ impl Server {
         if self.game_mode == 3 || self.life.vit.dead || self.life.vit.health <= 0.0 {
             return;
         }
-        let pb = self.player_aabb();
-        let area = rc_physics::Aabb {
-            min: [pb.min[0] - 1.0, pb.min[1] - 0.5, pb.min[2] - 1.0],
-            max: [pb.max[0] + 1.0, pb.max[1] + 0.5, pb.max[2] + 1.0],
-        };
+        let area = self.player_pickup_area();
         let ids: Vec<i32> = self
             .mobs
             .list
@@ -979,23 +976,39 @@ impl Server {
         }
     }
 
-    /// Push of a full sulfur cube by the player.
+    /// Position and height of what carries the player, its lowest vehicle (`m`: a mob taken out
+    /// of the list, which may be it); `None` on foot.
+    fn vehicle_pushing_cube(&self, m: &Mob) -> Option<([f64; 3], f64)> {
+        if let Some(root) = self.player_root_vehicle() {
+            let mob = if root == m.id { Some(m) } else { self.mob_ref(root) };
+            return mob
+                .map(|v| (v.pos(), f64::from(v.height())))
+                .or_else(|| self.cart_ref(root).map(|c| (c.pos, c.bbox().max[1] - c.pos[1])));
+        }
+        let at = crate::nbtio::f64s::<3>(self.deco_nbt(self.deco.seat?)?.get("Pos"))?;
+        Some((at, crate::decoration::cushion::cushion_box(at).max[1] - at[1]))
+    }
+
+    /// Push of a full sulfur cube by the player: by its vehicle when it rides one, about half as
+    /// hard, at the speed of that vehicle unless the player steers it.
     fn sulfur_player_push(&mut self, m: &mut Mob) {
         if !m.has_body_item() {
             return;
         }
-        let c2p = [m.pos()[0] - self.pos[0], m.pos()[1] - self.pos[1], m.pos()[2] - self.pos[2]];
+        let vehicle = self.vehicle_pushing_cube(m);
+        let (at, ph) = vehicle.unwrap_or_else(|| (self.pos, self.player_aabb().max[1] - self.pos[1]));
+        let c2p = [m.pos()[0] - at[0], m.pos()[1] - at[1], m.pos()[2] - at[2]];
         let hd = (c2p[0] * c2p[0] + c2p[2] * c2p[2]).sqrt();
-        let ph = self.player_aabb().max[1] - self.pos[1];
-        let (feet, bottom) = (self.pos[1], m.pos()[1]);
+        let (feet, bottom) = (at[1], m.pos()[1]);
         let top = bottom + f64::from(m.height());
         if !(hd < f64::from(1.3f32) && feet <= top && feet + ph > bottom) {
             return;
         }
         let kb = (1.0 - m.knockback_resistance()).max(0.0);
         let dir = normalize([c2p[0], 0.0, c2p[2]]).map(|v| v * kb);
-        let sp = self.mobs.cubes.player_speed;
-        let speed = ((sp[0] * sp[0] + sp[1] * sp[1] + sp[2] * sp[2]).sqrt() * 2.0 * f64::from(0.3f32)).clamp(0.0, 0.5);
+        let (sp, scale) =
+            if vehicle.is_some() { (self.player_known_speed(), 0.16f32) } else { (self.mobs.cubes.player_speed, 0.3f32) };
+        let speed = ((sp[0] * sp[0] + sp[1] * sp[1] + sp[2] * sp[2]).sqrt() * 2.0 * f64::from(scale)).clamp(0.0, 0.5);
         let up = if m.on_ground { kb * f64::from(0.3f32) } else { 0.0 };
         let pv = [dir[0] * speed, up * speed, dir[2] * speed];
         m.needs_sync = true;

@@ -1170,7 +1170,7 @@ impl Server {
 
 impl Server {
     /// The mob, minecart or boat at the bottom of what the current player rides.
-    fn player_root_vehicle(&self) -> Option<i32> {
+    pub(in crate::mobs) fn player_root_vehicle(&self) -> Option<i32> {
         self.player_vehicle_id().map(|v| self.root_of(-1, Some(v)))
     }
 
