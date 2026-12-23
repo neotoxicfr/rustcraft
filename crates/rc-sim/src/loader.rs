@@ -30,6 +30,7 @@ use std::thread::JoinHandle;
 use crossbeam_channel::{Receiver, Sender};
 use hashbrown::HashSet;
 use rc_data::VersionData;
+use rc_datafix::Outcome;
 use rc_proto::nbt::Nbt;
 
 use crate::states::States;
@@ -147,9 +148,11 @@ pub(crate) struct Read {
     pub(crate) chunks: Vec<((i32, i32), Load)>,
     pub(crate) entities: Vec<((i32, i32), Option<Nbt>)>,
     pub(crate) poi: Vec<((i32, i32), Option<Nbt>)>,
-    /// Entity chunks older than the conversion covers: not read (left out of `entities`), and
-    /// never to be written over.
+    /// Entity chunks older than the conversion covers, or whose conversion failed: not read (left
+    /// out of `entities`), and never to be written over.
     pub(crate) too_old_entities: Vec<(i32, i32)>,
+    /// The same of `poi`.
+    pub(crate) too_old_poi: Vec<(i32, i32)>,
     /// Chunks a folder holds and could not give (empty in `entities` and `poi`), told to the host
     /// once adopted.
     pub(crate) unread: Vec<Unread>,
@@ -230,9 +233,9 @@ impl Read {
             }
         }
         // Points of interest too old to convert are read as absent: the loaded chunk's blocks
-        // give them again (only the claims are lost).
-        let (poi, _) = upgraded(poi, rc_datafix::FileKind::PoiChunk);
-        Read { chunks, entities, poi, too_old_entities, unread }
+        // give them again, for this session (only the claims are missing).
+        let (poi, too_old_poi) = upgraded(poi, rc_datafix::FileKind::PoiChunk);
+        Read { chunks, entities, poi, too_old_entities, too_old_poi, unread }
     }
 
     /// Keeps only the positions of `keep`.
@@ -241,6 +244,7 @@ impl Read {
         self.entities.retain(|(p, _)| keep.contains(p));
         self.poi.retain(|(p, _)| keep.contains(p));
         self.too_old_entities.retain(|p| keep.contains(p));
+        self.too_old_poi.retain(|p| keep.contains(p));
         self.unread.retain(|u| keep.contains(&u.chunk));
     }
 }
@@ -261,18 +265,22 @@ fn given(folder: &'static str, list: Vec<((i32, i32), RawRead)>, unread: &mut Ve
 }
 
 /// Raw chunks of `kind` brought to the current data version (as the game does when it reads
-/// them); those older than the conversion covers become absent, listed apart.
+/// them); those older than the conversion covers become absent, listed apart, like those whose
+/// conversion fails (only told to the log, as in the game).
 pub(crate) fn upgraded(list: RawChunks, kind: rc_datafix::FileKind) -> (RawChunks, Vec<(i32, i32)>) {
     let mut too_old = Vec::new();
     let list = list
         .into_iter()
         .map(|(p, nbt)| {
             let nbt = nbt.and_then(|mut root| {
-                let readable = rc_datafix::upgrade(kind, &mut root, &rc_datafix::Context::default()).readable();
-                if !readable {
-                    too_old.push(p);
-                }
-                readable.then_some(root)
+                let why = match crate::nbtio::upgrade(kind, &mut root, &rc_datafix::Context::default()) {
+                    Outcome::Current | Outcome::Newer(_) | Outcome::Upgraded(_) => return Some(root),
+                    Outcome::TooOld(version) => format!("data of version {version}, too old to be converted"),
+                    Outcome::Failed(failure) => failure.to_string(),
+                };
+                eprintln!("singleplayer: {kind:?} {p:?} ignored: {why}");
+                too_old.push(p);
+                None
             });
             (p, nbt)
         })
@@ -382,7 +390,7 @@ mod tests {
         let (tx, jobs) = crossbeam_channel::unbounded::<Job>();
         let (out, rx) = crossbeam_channel::unbounded::<Batch>();
         let (started_tx, started) = crossbeam_channel::bounded::<()>(1);
-        let empty = || Read { chunks: Vec::new(), entities: Vec::new(), poi: Vec::new(), too_old_entities: Vec::new(), unread: Vec::new() };
+        let empty = || Read { chunks: Vec::new(), entities: Vec::new(), poi: Vec::new(), too_old_entities: Vec::new(), too_old_poi: Vec::new(), unread: Vec::new() };
         let counted = reads.clone();
         let gave_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let gave_up_here = gave_up.clone();

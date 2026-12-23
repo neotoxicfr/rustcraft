@@ -77,7 +77,7 @@ fn add_guest(p: &mut Probe, name: &str) -> crossbeam_channel::Receiver<Vec<u8>> 
         p.s.lan_publish(0).expect("opening to the local network");
     }
     let uuid = rc_client::offline_uuid(name);
-    let mut ctx = p.s.new_player_ctx(name, uuid, 2, 0, Some(0));
+    let mut ctx = p.s.new_player_ctx(name, uuid, 2, 0, Some(0)).expect("player entered");
     ctx.loaded = true;
     let (out, received) = crossbeam_channel::unbounded();
     let (keep_input_open, inp) = crossbeam_channel::unbounded();

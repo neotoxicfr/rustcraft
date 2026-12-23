@@ -118,7 +118,7 @@ fn add_guest(s: &mut Server, name: &str) -> crossbeam_channel::Sender<Vec<u8>> {
         s.lan_publish(0).expect("opening");
     }
     let uuid = rc_client::offline_uuid(name);
-    let mut ctx = s.new_player_ctx(name, uuid, 2, 0, Some(0));
+    let mut ctx = s.new_player_ctx(name, uuid, 2, 0, Some(0)).expect("player entered");
     ctx.loaded = true;
     let (out, _) = crossbeam_channel::unbounded();
     let (keep, inp) = crossbeam_channel::unbounded();

@@ -236,7 +236,7 @@ pub fn start_in_language(
             }
             Err((peer, e)) => {
                 eprintln!("singleplayer: {e}");
-                let _ = peer.send(Event::Kicked(Box::new(rc_text::Component::text(e.to_string()))));
+                let _ = peer.send(Event::Kicked(Box::new(e.told())));
                 let _ = peer.send(Event::Disconnected(e.to_string()));
             }
         }
@@ -585,7 +585,10 @@ impl Server {
         step("lock, level.dat, jar and packs read");
         // The player's dimension is known from here: its generation thread builds its generator
         // while the registries, tables and survival data load.
-        let pdata = PlayerData::read(&world, uuid);
+        let pdata = match PlayerData::read(&world, uuid) {
+            Ok(p) => p,
+            Err(e) => return fail(peer, e),
+        };
         let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&jar);
         let mut wgs = crate::dims::GenSettings::read(&world).with_pack_dimensions(&dimension_pack);
         wgs.packs = jar.generation.clone();
@@ -629,7 +632,7 @@ impl Server {
                 generator
             })
         });
-        let dim = Dimension::new(&world, &dim_name, height);
+        let dim = Dimension::new(&world, &dim_name, height).with_generator(wgs.generator_type(&dim_name));
         let read = |f: &str| nbtio::read_dat(&world.join("data").join("minecraft").join(f)).ok();
         let rules = read("game_rules.dat").and_then(|v| v.get("data").cloned()).unwrap_or(Nbt::Compound(Vec::new()));
         let clocks_loaded = crate::world_clocks::read(&world, regs.entries("minecraft:world_clock"));
@@ -1256,6 +1259,7 @@ impl Server {
         }
         self.want_generated(generate);
         self.poi_loaded(read.poi); // F05: points of interest
+        self.mobs.poi.too_old.extend(read.too_old_poi);
         // Entities chunk by chunk in the order of the request, each chunk adopted before the next
         // one draws its identifiers: the identifiers (and the ground items' saved UUIDs, the mobs'
         // random sources drawn from them) then depend on that order alone, not on how the
@@ -1303,10 +1307,7 @@ impl Server {
             }
         }
         // After the entities: what an earlier read could not give is settled by then.
-        for &p in &read.too_old_entities {
-            eprintln!("singleplayer: entities of chunk {p:?} ignored: not converted (version too old, or damaged data)");
-            self.too_old_entity_chunks.insert(p);
-        }
+        self.too_old_entity_chunks.extend(&read.too_old_entities);
         self.note_unread(&read.unread);
         self.send_again(&late);
     }

@@ -344,7 +344,8 @@ from the default values, format of `item-components.md`).
 
 Reading: `.dat`; if it is there and cannot be read, it is copied to
 `<uuid>_corrupted_<YYYY-MM-DD_HH-MM-SS>.dat` (local time) and `.dat_old` is read. Missing
-file ⇒ new player (world spawn point, `GameType`). Writing: temporary file
+file ⇒ new player (world spawn point, `GameType`). A file that is read but not converted keeps the
+player out of the world (`datafix.md`, "Too old" and "Failed"). Writing: temporary file
 `<uuid>-<random>.dat` in `players/data`, then safe replacement with `.dat_old` (§ 8.2). The
 `advancements/` and `stats/` files are not touched at milestone 1.
 
@@ -478,10 +479,21 @@ failure replacing the one shown. Its details go to
 ### 8.5 "Optimize World"
 `level.dat` is first read, converted and written back (the game would fall back on `level.dat_old`,
 we do not: the "Edit" screen does not open on a damaged file), its former version kept as
-`level.dat_old`: version fields and `LastPlayed` of now, no brand added. A damaged file, or a
-version the conversion does not cover: nothing is written, back to the title screen. The dimensions
-worked on are those of the world, data packs included. The chunks counted are those with a sound
-header: known compression, length from 1 to the reserved sectors + 1, or external stream present.
+`level.dat_old`: version fields and `LastPlayed` of now, no brand added. A damaged file, one whose
+conversion fails, or a version the conversion does not cover: nothing is written, back to the title
+screen. The dimensions worked on are those of the world, data packs included. The chunks counted are
+those with a sound header: known compression, length from 1 to the reserved sectors + 1, or external
+stream present. The first chunk whose conversion fails, or whose data are damaged past their first
+bytes, ends the whole work (status `optimizeWorld.stage.failed`, then back to the list as when it is
+finished): it is neither "converted" nor "skipped", its file does not move the bar on, those before
+it stay rewritten.
+
+Damaged, but only "skipped" (the end of its file, not of the work), is a chunk the disk does not give,
+or one with nothing to read from the start: no data, an end mark, a root that is not a compound, a
+stream that fails at once. The game decompresses as it reads, 512 compressed bytes and at most 8 KiB
+of result at a time (LZ4: a block), and a piece that fails gives nothing: a small chunk with a wrong
+checksum is "skipped", a large one stops everything, and one whose data end before the damage is
+converted like any other.
 
 ---
 

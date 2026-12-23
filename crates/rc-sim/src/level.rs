@@ -46,8 +46,13 @@ impl Level {
     pub fn from_root(mut root: Nbt) -> Result<Level, Error> {
         let data = nbtio::get_mut(&mut root, "Data").ok_or_else(|| Error::Format("level.dat without Data".into()))?;
         let data_version = rc_datafix::data_version(data, rc_datafix::FileKind::Level);
-        // Read converted, like the game; one too old is kept as it is (the server refuses it).
-        rc_datafix::upgrade(rc_datafix::FileKind::Level, data, &rc_datafix::Context::default());
+        // Read converted, like the game; one too old is kept as it is (the server refuses it). One
+        // whose conversion fails is not read, its older copy neither: that one is for a file the
+        // disk does not give.
+        let outcome = nbtio::upgrade(rc_datafix::FileKind::Level, data, &rc_datafix::Context::default());
+        if let rc_datafix::Outcome::Failed(failure) = outcome {
+            return Err(Error::Refused(format!("level.dat: {failure}")));
+        }
         let d = root.get("Data").ok_or_else(|| Error::Format("level.dat without Data".into()))?;
         let diff = d.get("difficulty_settings");
         let spawn = d.get("spawn");

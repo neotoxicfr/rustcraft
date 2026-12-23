@@ -777,7 +777,10 @@ pub struct Optimize {
     /// The world's dimensions, in the order they are worked on: the three of the game, then those
     /// its settings or its data packs add.
     pub dims: Vec<String>,
-    /// 0 counting, 1 upgrading, 2 finished (last dimension worked on).
+    /// Type of the chunk generator of each (`None` when the settings say nothing of it), told to
+    /// the conversion of its block chunks.
+    pub(crate) generators: Vec<Option<String>>,
+    /// 0 counting, 1 upgrading, 2 finished (last dimension worked on), 3 failed.
     pub stage: AtomicU8,
     /// Pass: 0 none yet, otherwise rank + 1 in [`OPTIMIZE_PASSES`].
     pub pass: AtomicU8,
@@ -791,6 +794,8 @@ pub struct Optimize {
     /// Progress (`f32` bits) of the pass, in region files.
     pub progress: AtomicU32,
     pub cancel: AtomicBool,
+    /// A chunk's conversion failed: everything stops there, like the game.
+    failed: AtomicBool,
     /// Tests: cancelled once this many chunks of a pass are converted (0: never).
     #[cfg(test)]
     cancel_after: AtomicU32,
@@ -804,10 +809,11 @@ impl Default for Optimize {
 }
 
 impl Optimize {
-    /// Nothing done yet on the dimensions `dims` (those [`refresh_level`] gives).
-    pub fn new(dims: Vec<String>) -> Optimize {
+    /// Nothing done yet on the dimensions `dims`, whose settings are not known.
+    fn new(dims: Vec<String>) -> Optimize {
         Optimize {
             dim_progress: dims.iter().map(|_| AtomicU32::default()).collect(),
+            generators: vec![None; dims.len()],
             dims,
             stage: AtomicU8::default(),
             pass: AtomicU8::default(),
@@ -816,9 +822,17 @@ impl Optimize {
             skipped: AtomicU32::default(),
             progress: AtomicU32::default(),
             cancel: AtomicBool::default(),
+            failed: AtomicBool::default(),
             #[cfg(test)]
             cancel_after: AtomicU32::default(),
         }
+    }
+
+    /// Nothing done yet on the dimensions of these settings.
+    fn of(settings: &crate::dims::GenSettings) -> Optimize {
+        let mut p = Optimize::new(settings.dimension_names());
+        p.generators = p.dims.iter().map(|d| settings.generator_type(d).map(str::to_owned)).collect();
+        p
     }
 
     pub fn dim_progress(&self, k: usize) -> f32 {
@@ -835,6 +849,11 @@ impl Optimize {
             self.cancel.store(true, Ordering::Release);
         }
         self.cancel.load(Ordering::Acquire)
+    }
+
+    /// No other chunk is to be worked on.
+    fn stopped(&self) -> bool {
+        self.failed.load(Ordering::Acquire) || self.cancelled()
     }
 }
 
@@ -855,14 +874,14 @@ pub const OPTIMIZE_PASSES: [(&str, &str); 3] = [("entities", "entities"), ("poi"
 /// What the game does to a world before it optimises it: its `level.dat` read (ours alone never
 /// falls back on its copy: the screen this starts from does not open on a damaged file), brought to
 /// this version and written back with the date of the day, the former file kept as `level.dat_old`.
-/// Returns the name of the world and its dimensions, those of its data packs included when the
-/// game's jar is at hand (`data`), taken by the `rules` of an opening. An error leaves every file as
-/// it was: the world is not to be optimised.
+/// Returns the name of the world and the work to give to [`optimize`], its dimensions those of the
+/// world, the ones of its data packs included when the game's jar is at hand (`data`), taken by the
+/// `rules` of an opening. An error leaves every file as it was: the world is not to be optimised.
 pub fn refresh_level(
     world: &Path,
     data: Option<&rc_data::VersionData>,
     rules: crate::packs::OpenRules,
-) -> Result<(String, Vec<String>), Error> {
+) -> Result<(String, Optimize), Error> {
     let mut level = crate::level::Level::from_root(read_level(world, false)?)?;
     // The same worlds as at opening: what the conversion does not cover is never written over.
     let version = level.data_version;
@@ -885,7 +904,7 @@ pub fn refresh_level(
     if let Err(e) = write_level(world, &level.root) {
         eprintln!("world optimisation: level.dat not written: {e}");
     }
-    Ok((level.name, settings.dimension_names()))
+    Ok((level.name, Optimize::of(&settings)))
 }
 
 /// Optimisation ("Optimize World"), three passes like the game: entity chunks, points of
@@ -894,7 +913,8 @@ pub fn refresh_level(
 /// heights and light and rewrites the chunk ("converted") when any was there. Data from an older
 /// version is converted and rewritten ("converted", `rc-datafix`). A chunk left unchanged (and one
 /// older than the conversion covers, left as is) is "skipped", which ends that file (see
-/// [`optimize_file`]). Cancelling leaves the region files being processed as they were.
+/// [`optimize_file`]). A chunk whose conversion fails, or damaged past its first bytes, stops
+/// everything, like the game: what was rewritten before it stays so. Cancelling leaves the region files being processed as they were.
 /// The region files of a dimension are shared among `RUSTCRAFT_THREADS` threads (default: the
 /// logical cores), one file per thread at a time; the dimensions stay one after the other, like the
 /// game's progress bars. `RUSTCRAFT_OPT_PARALLEL_WORLD_OPTIMIZE=0`: a single thread (the old path).
@@ -931,10 +951,14 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize, 
                 // Files finished, under the lock so that the shown progress only grows.
                 let done = std::sync::Mutex::new(0usize);
                 // Only block chunks are converted with their dimension, like the game.
-                let dimension = (kind == rc_datafix::FileKind::Chunk).then_some(dims[k].as_str());
-                let pass = OptimizePass { kind, erase, dimension, hold };
+                let context = if kind == rc_datafix::FileKind::Chunk {
+                    rc_datafix::Context { dimension: Some(&dims[k]), generator: p.generators[k].as_deref() }
+                } else {
+                    rc_datafix::Context::default()
+                };
+                let pass = OptimizePass { kind, erase, context, hold };
                 let work = || {
-                    while !p.cancelled() {
+                    while !p.stopped() {
                         let Some((path, chunks)) = list.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
                         if !optimize_file(path, chunks, pass, p) {
                             break;
@@ -955,9 +979,9 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize, 
                         }
                     });
                 }
-                p.stage.store(2, Ordering::Release);
+                p.stage.store(if p.failed.load(Ordering::Acquire) { 3 } else { 2 }, Ordering::Release);
             }
-            if p.cancelled() {
+            if p.stopped() {
                 return;
             }
             start += list.len();
@@ -995,8 +1019,8 @@ struct OptimizePass<'a> {
     kind: rc_datafix::FileKind,
     /// Block chunks: stored heights and light removed.
     erase: bool,
-    /// The dimension a block chunk's conversion is told about.
-    dimension: Option<&'a str>,
+    /// What a block chunk's conversion is told about.
+    context: rc_datafix::Context<'a>,
     /// Compressed bytes of a file held before they are written (0: each chunk written at once).
     hold: usize,
 }
@@ -1018,6 +1042,9 @@ fn write_held(r: &mut RegionFile, held: &mut Vec<Held>) {
 /// then, would end it at once. The game never leaves one, cancelling waits for the file. Here the
 /// chunks are written together at the end, so cancelling before leaves the file untouched for the
 /// next optimisation (`false`). Past `pass.hold` bytes they are written and the file is finished.
+/// A chunk that does not convert, or whose data are damaged past their first bytes, stops the whole
+/// optimisation, neither converted nor skipped (`false` too, those before it written). Where there is
+/// nothing to read from the start, it is one more chunk "skipped".
 fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Optimize) -> bool {
     let Some((rx, rz)) = region_coords(path) else { return true };
     let Ok(mut r) = RegionFile::open(path, true) else {
@@ -1027,20 +1054,33 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Opti
     let mut held: Vec<Held> = Vec::new();
     let mut held_bytes = 0;
     let mut writing = pass.hold == 0;
+    let mut finished = true;
     let mut encoder = nbtio::RootEncoder::default();
-    let context = rc_datafix::Context { dimension: pass.dimension, generator: None };
     for &i in chunks {
-        if !writing && p.cancelled() {
+        if !writing && p.stopped() {
             return false;
         }
         let (cx, cz) = (rx * 32 + (i % 32) as i32, rz * 32 + (i / 32) as i32);
-        let converted = match r.read(i, cx, cz) {
+        let stop = |why: &dyn std::fmt::Display| {
+            eprintln!("world optimisation stopped at chunk {cx} {cz} of {}: {why}", path.display());
+            p.failed.store(true, Ordering::Release);
+        };
+        let read = match r.read(i, cx, cz) {
+            Err(crate::region::Unreadable::Inflate(_)) => r.read_until_damage(i, cx, cz),
+            read => read,
+        };
+        let converted = match read {
             Ok(Some(bytes)) => match nbtio::parse_root(&bytes) {
                 Ok(mut root) => {
-                    let upgraded = match rc_datafix::upgrade(pass.kind, &mut root, &context) {
+                    let upgraded = match nbtio::upgrade(pass.kind, &mut root, &pass.context) {
                         rc_datafix::Outcome::Upgraded(_) => Some(true),
                         rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) => Some(false),
-                        rc_datafix::Outcome::TooOld(_) | rc_datafix::Outcome::Failed(_) => None,
+                        rc_datafix::Outcome::TooOld(_) => None,
+                        rc_datafix::Outcome::Failed(failure) => {
+                            stop(&failure);
+                            finished = false;
+                            break;
+                        }
                     };
                     // `|` and not `||`: the cache goes from a converted chunk too.
                     let changed = upgraded.is_some_and(|u| u | (pass.erase && erase_chunk_cache(&mut root)));
@@ -1057,7 +1097,12 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Opti
                     }
                     changed
                 }
-                Err(_) => false,
+                Err(_) if nbtio::holds_no_root(&bytes) => false,
+                Err(damage) => {
+                    stop(&damage);
+                    finished = false;
+                    break;
+                }
             },
             _ => false,
         };
@@ -1070,7 +1115,7 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Opti
     write_held(&mut r, &mut held);
     // A file whose first chunk was skipped was never written: nothing to force.
     let _ = r.close_with(crate::save::skip_clean_region_sync());
-    true
+    finished
 }
 
 /// Region of a file named exactly `r.<x>.<z>.mca` (optional minus sign and digits only).

@@ -114,7 +114,8 @@ harm and is written like the game writes it.
 - Players (`players/data`), at their first read.
 - Chunks, at every read, before anything else (the status is never looked at before the version):
   a converted chunk is marked to be written back at the next save. The generation thread converts
-  the chunks it rereads the same way; a converted proto-chunk is written back converted.
+  the chunks it rereads the same way; a converted proto-chunk is written back converted. The
+  conversion is told the dimension and the type of its chunk generator (2832 asks for it).
 - Entity chunks and points of interest, as they are read.
 - "Optimize World": `level.dat` first (`anvil-world.md` § 8.5), then every chunk, entity chunk and
   points of interest chunk of an older version is converted and rewritten ("converted"); one too
@@ -131,16 +132,30 @@ Data older than the chain covers is never misread:
   empty;
 - an entity chunk is not read, and its file is never written over;
 - a points of interest chunk is read as absent (the loaded chunk's blocks give the points again,
-  their claims lost);
-- a player file is read as it is (as before the conversion existed).
+  without their claims), and its file is never written over;
+- a player does not enter the world, host or guest, and is told the version of their file, which
+  is never written over.
 
 Each older version the chain gains lowers `OLDEST_CONVERTIBLE`, with its rules and map changes.
 
+## Failed
+
+Data that stop the conversion stop the game's too, and what follows is the game's, but for points of
+interest and a player waiting for entities (see "Known differences"). Where the conversion stopped
+(`version.step`) and why is always in the log. No rule above 4899 is known to fail.
+
+- `level.dat`: the world does not open and is not optimised; `level.dat_old` is only for a file the
+  disk does not give.
+- A player does not enter the world (`multiplayer.disconnect.configuration_error`), their file stays
+  as it was; `.dat_old` is not tried either.
+- A chunk is damaged: the host is told, a new one is generated in its place.
+- An entity chunk is not read, and its file is never written over.
+- A points of interest chunk is read as absent, as a too old one is, and never written over.
+- "Optimize World" stops there: what was rewritten before that chunk stays so. A chunk whose data are
+  damaged past their first bytes does the same (`anvil-world.md` § 8.5).
+
 ## Known differences
 
-- The readers of chunks do not give the conversion the identifier of the chunk generator. No rule
-  above 4899 looks at it; 2832 does (only a chunk of the normal generator, `minecraft:noise`, is to be
-  completed below zero), so it must be given before `OLDEST_CONVERTIBLE` goes below that.
 - The game draws at random the profession of a zombie villager from before 1.10 that has none (502).
   Here it comes from the entity's identifier and place, so that a file converted twice gives the same.
 - At 2967, two dimensions of a world that fall in the same place of the game's hash table come in an
@@ -148,12 +163,12 @@ Each older version the chain gains lowers `OLDEST_CONVERTIBLE`, with its rules a
   read: the one that comes after it is lost, or not. Here the order is always the same.
 - A text nested in itself some 250 times (a sign of before 1.9) overflows the game's stack, and the
   chunk is lost; here it is converted.
-- A chunk whose conversion fails is left out and kept untouched on the disk; the game makes a new one
-  in its place. No rule above 4899 is known to fail.
-- "Optimize world" stops at the region where a conversion fails and goes on with the others; the game
-  stops there.
 - A converted chunk is written back at the next save even when nothing else changes in it (the
   game keeps the old version on the disk until something does); the data read are the same.
+- Points of interest whose conversion fails make the game generate their chunk again, over the
+  player's terrain, then stop its server. Here the chunk is kept and its blocks give the points again.
+- A player who arrives next to entities whose conversion fails waits for them without end in the
+  game. Here they enter, without those entities.
 
 ## Proof
 

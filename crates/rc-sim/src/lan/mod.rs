@@ -943,7 +943,7 @@ impl Server {
         }
     }
 
-    fn lan_join(&mut self, j: conn::Joined) {
+    pub(crate) fn lan_join(&mut self, j: conn::Joined) {
         // Same profile already in game: the game kicks the old connection, then lets the
         // new one in.
         if let Some(old) = self.lan.as_ref().and_then(|l| l.guests.iter().position(|g| g.uuid == j.uuid)) {
@@ -951,7 +951,12 @@ impl Server {
             self.lan_leave(old);
         }
         if self.lan.as_ref().is_some_and(|l| l.guests.len() >= GUEST_SEATS) {
-            self.refuse_guest_beyond_seats(&j);
+            // The login's own check reads the player count before the players still in configuration
+            // are counted, so two guests arriving together can both pass it; the game would then
+            // take a ninth player, but the tracking has seven guest seats (`GUEST_SEATS`), and a
+            // guest without a seat would see no mob at all.
+            eprintln!("lan: {} refused, every guest seat is taken", j.name);
+            self.refuse_guest(&j, rc_text::Component::translate("multiplayer.disconnect.server_full", Vec::new()));
             return;
         }
         let (op, imposed) = (self.level_of_seat(Some(0)), self.mode_imposed_on_arrival());
@@ -959,7 +964,14 @@ impl Server {
         let req_view = i32::from(j.info.view_distance);
         let view = req_view.clamp(2, self.lan_server_view());
         self.await_left_save(Some(j.uuid));
-        let mut ctx = self.new_player_ctx(&j.name, j.uuid, view, op, imposed);
+        let mut ctx = match self.new_player_ctx(&j.name, j.uuid, view, op, imposed) {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                eprintln!("lan: {} refused, {e}", j.name);
+                self.refuse_guest(&j, e.told());
+                return;
+            }
+        };
         ctx.model = (j.info.skin_parts, j.info.main_hand);
         // Saved asleep: the bed is freed in its world, seen by the players already in the game.
         if let Some(bed) = ctx.vit.sleeping.take() {
@@ -1060,16 +1072,10 @@ impl Server {
         }
     }
 
-    /// Every guest seat is taken: the newcomer is told the server is full. The login's own check
-    /// reads the player count before the players still in configuration are counted, so two
-    /// guests arriving together can both pass it; the game would then take a ninth player, but
-    /// the tracking has seven guest seats (`GUEST_SEATS`), and a guest without a seat would see no
-    /// mob at all.
-    fn refuse_guest_beyond_seats(&self, j: &conn::Joined) {
-        eprintln!("lan: {} refused, every guest seat is taken", j.name);
-        let full = rc_text::Component::translate("multiplayer.disconnect.server_full", Vec::new());
+    /// The newcomer does not enter the game, and is told why.
+    fn refuse_guest(&self, j: &conn::Joined, why: rc_text::Component) {
         let mut out = Vec::new();
-        self.encode_event(&mut encode::EncState::default(), &Event::Kicked(Box::new(full)), &mut out);
+        self.encode_event(&mut encode::EncState::default(), &Event::Kicked(Box::new(why)), &mut out);
         for p in out {
             let _ = j.out.send(p);
         }

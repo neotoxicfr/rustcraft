@@ -326,7 +326,7 @@ pub(crate) fn add_guest_with_packets(
         s.lan_publish(0).expect("opening");
     }
     let uuid = rc_client::offline_uuid(name);
-    let mut ctx = s.new_player_ctx(name, uuid, 2, 0, Some(0));
+    let mut ctx = s.new_player_ctx(name, uuid, 2, 0, Some(0)).expect("player entered");
     ctx.loaded = true;
     ctx.pos = pos;
     let (out, from_server) = crossbeam_channel::unbounded();

@@ -26,24 +26,24 @@ fn chunk_of_1_16() -> Nbt {
 #[test]
 fn old_chunks_are_refused_before_their_status() {
     let mut old = chunk_of_1_16();
-    assert_eq!(crate::chunk::upgrade(&mut old, OVERWORLD), Err(Skip::OldVersion(2586)));
+    assert_eq!(crate::chunk::upgrade(&mut old, OVERWORLD, None), Err(Skip::OldVersion(2586)));
     assert_eq!(old, chunk_of_1_16(), "an old chunk is left as it is");
     let mut unversioned = Nbt::Compound(vec![("Status".into(), Nbt::String("minecraft:noise".into()))]);
-    assert_eq!(crate::chunk::upgrade(&mut unversioned, OVERWORLD), Err(Skip::OldVersion(-1)));
+    assert_eq!(crate::chunk::upgrade(&mut unversioned, OVERWORLD, None), Err(Skip::OldVersion(-1)));
     let Some(data) = rc_testdata::version_data() else { return };
     let states = crate::states::States::new(&data, Vec::new());
     let h = crate::dimension_height(&data, OVERWORLD);
     assert_eq!(crate::chunk::parse(chunk_of_1_16(), &data, &states, h).err(), Some(Skip::OldVersion(2586)));
 }
 
-fn write_raw(path: &Path, (x, z): (i32, i32), root: &Nbt) {
+pub(crate) fn write_raw(path: &Path, (x, z): (i32, i32), root: &Nbt) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut f = RegionFile::open_or_create(path).unwrap();
     f.write(local_index(x, z), x, z, &nbtio::encode_root(root)).unwrap();
     f.close().unwrap();
 }
 
-fn read_raw(path: &Path, (x, z): (i32, i32)) -> Option<Vec<u8>> {
+pub(crate) fn read_raw(path: &Path, (x, z): (i32, i32)) -> Option<Vec<u8>> {
     RegionFile::open(path, false).ok()?.read(local_index(x, z), x, z).ok().flatten()
 }
 
@@ -108,7 +108,7 @@ fn players_are_read_converted() {
             components: {"minecraft:map_decorations": {"+": {type: "minecraft:monument", x: 0.0d, z: 0.0d, rotation: 0.0f}}}}]}"#,
     );
     std::fs::write(dir.join(format!("{}.dat", nbtio::uuid_text(uuid))), nbtio::gzip(&nbtio::encode_root(&player))).unwrap();
-    let read = crate::player::PlayerData::read(&world, uuid);
+    let read = crate::player::PlayerData::read(&world, uuid).expect("player read");
     let first = read.slots.iter().flatten().next().expect("the map");
     assert_eq!(first.id, "minecraft:ocean_monument_map");
 }

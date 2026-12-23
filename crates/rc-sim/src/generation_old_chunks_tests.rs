@@ -103,6 +103,8 @@ fn convertible_old_chunk_is_kept_not_generated_again() {
     let gold = w.states().state_of(&data, &Nbt::String("minecraft:gold_block".into())).expect("gold block");
     drop(w);
     crate::nbtio::set(&mut root, "DataVersion", Nbt::Int(4950));
+    // The conversion is told the type of the world's generator: without it, this one would fail.
+    crate::nbtio::set(&mut root, crate::nbtio::CONVERTS_FOR, Nbt::String("minecraft:noise".into()));
     // The player's own blocks: every solid block turned to gold, which a regenerated chunk lacks.
     let swapped = age_palette(&mut root, "minecraft:gold_block");
     assert!(swapped > 0, "no block to swap in the chunk");

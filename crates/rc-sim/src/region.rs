@@ -832,6 +832,14 @@ impl RegionFile {
         }
         bytes
     }
+
+    /// What the game gets of a chunk whose stream does not decompress, up to the damage.
+    pub(crate) fn read_until_damage(&self, i: usize, cx: i32, cz: i32) -> Result<Option<Vec<u8>>, Unreadable> {
+        let mut known = Known { slot: self.locations[i], len: self.len };
+        let (dir, at) = (parent_dir(&self.path), ChunkAt { index: i, cx, cz });
+        let found = locked(&self.lock, self.read_plan, || fetch(&self.file, dir, at, &mut known, self.read_plan))?;
+        Ok(found.map(|c| until_damage(c.kind, &c.bytes[c.range.clone()])))
+    }
 }
 
 /// External streams `c.<x>.<z>.mcc` of region (`rx`, `rz`) in `dir`: their local indices.
@@ -1074,6 +1082,39 @@ pub fn decompress(kind: u8, stream: &[u8]) -> Result<Vec<u8>, Unreadable> {
         k => return Err(Unreadable::Compression(k)),
     };
     r.map(|_| out).map_err(|e| Unreadable::Inflate(e.to_string()))
+}
+
+/// What the game gets of a damaged stream before it fails: it decompresses it as it reads, 512
+/// compressed bytes and at most 8 KiB of result at a time (LZ4: a block), and the piece that fails
+/// gives nothing.
+fn until_damage(kind: u8, stream: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut inflater = match kind {
+        1 => flate2::Decompress::new_gzip(15),
+        2 => flate2::Decompress::new(true),
+        4 => {
+            let _ = crate::lz4_blocks::decompress_into(stream, &mut out);
+            return out;
+        }
+        _ => return out,
+    };
+    let mut piece = vec![0; 8192];
+    for mut part in stream.chunks(512) {
+        loop {
+            let (taken, given) = (inflater.total_in(), inflater.total_out());
+            let Ok(status) = inflater.decompress(part, &mut piece, flate2::FlushDecompress::None) else { return out };
+            part = &part[(inflater.total_in() - taken) as usize..];
+            let given = (inflater.total_out() - given) as usize;
+            out.extend_from_slice(&piece[..given]);
+            if status == flate2::Status::StreamEnd {
+                return out;
+            }
+            if given < piece.len() {
+                break;
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

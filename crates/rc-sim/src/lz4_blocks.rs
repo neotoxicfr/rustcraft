@@ -18,11 +18,16 @@ const ENDED: &str = "LZ4 stream ended prematurely";
 /// The original bytes of a stream: its blocks up to the empty one, what follows it ignored. A
 /// stream cut right after a block gives the blocks it has: the game only looks for the next block
 /// when the chunk's data goes on.
-pub(crate) fn decompress(mut stream: &[u8]) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn decompress(stream: &[u8]) -> Result<Vec<u8>, &'static str> {
     let mut out = Vec::new();
+    decompress_into(stream, &mut out).map(|()| out)
+}
+
+/// The same into `out`, empty: an error leaves there the blocks before the damaged one.
+pub(crate) fn decompress_into(mut stream: &[u8], out: &mut Vec<u8>) -> Result<(), &'static str> {
     loop {
         if stream.is_empty() && !out.is_empty() {
-            return Ok(out);
+            return Ok(());
         }
         let (head, rest) = stream.split_first_chunk::<HEADER>().ok_or(ENDED)?;
         let int = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
@@ -37,16 +42,18 @@ pub(crate) fn decompress(mut stream: &[u8]) -> Result<Vec<u8>, &'static str> {
             return Err(CORRUPTED);
         }
         if original == 0 {
-            return if sum == 0 { Ok(out) } else { Err(CORRUPTED) };
+            return if sum == 0 { Ok(()) } else { Err(CORRUPTED) };
         }
         let (block, rest) = rest.split_at_checked(stored as usize).ok_or(ENDED)?;
         let start = out.len();
-        if method == RAW {
+        let decoded = if method == RAW {
             out.extend_from_slice(block);
+            Some(())
         } else {
-            decode_block(block, &mut out, original as usize).ok_or(CORRUPTED)?;
-        }
-        if xxh32(&out[start..], SUM_SEED) & SUM_MASK != sum {
+            decode_block(block, out, original as usize)
+        };
+        if decoded.is_none() || xxh32(&out[start..], SUM_SEED) & SUM_MASK != sum {
+            out.truncate(start);
             return Err(CORRUPTED);
         }
         stream = rest;

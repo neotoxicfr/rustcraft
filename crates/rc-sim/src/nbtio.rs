@@ -29,6 +29,13 @@ pub fn parse_root(bytes: &[u8]) -> Result<Nbt, Error> {
     }
 }
 
+/// Of bytes [`parse_root`] refuses: whether the game finds no compound there (cut before its content,
+/// an end mark, another kind of tag read whole), which it takes for a failed read of the disk. A root
+/// damaged further on is worse to it: a failure of the program.
+pub(crate) fn holds_no_root(bytes: &[u8]) -> bool {
+    bytes.len() < 3 || nbt::read_named(&mut Reader::new(bytes)).is_ok()
+}
+
 /// Starting capacity of an encoded root when nothing better is known.
 const DEFAULT_ROOT_CAPACITY: usize = 4096;
 
@@ -166,6 +173,30 @@ pub fn read_dat(path: &Path) -> Result<Nbt, Error> {
     let bytes = decompress_auto(&raw).map_err(|e| Error::io(path, e))?;
     parse_root(&bytes).map_err(|e| Error::Format(format!("{} : {e}", path.display())))
 }
+
+/// Brings `root`, a file of `kind` just read, to the current data version. What it answers is never
+/// to be ignored: data left unconverted are not to be read as current ones, nor written over.
+#[must_use]
+pub(crate) fn upgrade(
+    kind: rc_datafix::FileKind,
+    root: &mut Nbt,
+    context: &rc_datafix::Context<'_>,
+) -> rc_datafix::Outcome {
+    #[cfg(test)]
+    if let Some(wanted) = root.get(CONVERTS_FOR).and_then(Nbt::as_str)
+        && context.generator != Some(wanted)
+    {
+        let (from, version) = (rc_datafix::data_version(root, kind), rc_datafix::CURRENT_VERSION);
+        let reason = "made to fail by a test";
+        return rc_datafix::Outcome::Failed(rc_datafix::Failure { from, version, step: 0, reason });
+    }
+    rc_datafix::upgrade(kind, root, context)
+}
+
+/// Tests: data with this field convert only for a generator of the type it holds, and stop the
+/// conversion otherwise. No data the conversion covers so far fail by themselves.
+#[cfg(test)]
+pub(crate) const CONVERTS_FOR: &str = "rustcraft_test_converts_for";
 
 /// Field of a compound, modifiable.
 pub fn get_mut<'a>(v: &'a mut Nbt, key: &str) -> Option<&'a mut Nbt> {
