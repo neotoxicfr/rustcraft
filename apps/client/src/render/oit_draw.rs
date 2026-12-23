@@ -54,9 +54,9 @@ impl Renderer {
         self.debug_lines.ensure_oit(&self.device, &oit.layouts);
     }
 
-    /// Improved transparency, after the composition.
-    pub(super) fn draw_after_oit(&self, pass: &mut wgpu::RenderPass<'_>) {
-        // Like the game: see-through texts, then "always in front" traces.
+    /// End of the world, after the weather and the border, or after the composition of the improved
+    /// transparency. Like the game: see-through texts, then "always in front" traces.
+    pub(super) fn draw_over_the_world(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.tags.draw_see_through(pass);
         self.text_displays.draw_see_through(pass);
         self.debug_lines.draw(pass, crate::debug_render::Layer::Front);

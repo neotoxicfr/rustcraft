@@ -666,11 +666,6 @@ fn the_outlines_are_laid_over_the_hand() {
         let start = source.find(from).unwrap_or_else(|| panic!("no longer there: {from}"));
         &source[start..start + source[start..].find(to).expect("end")]
     };
-    let ordered = |text: &str, order: &[&str]| {
-        let place = |part: &&str| text.find(part).unwrap_or_else(|| panic!("not there: {part}"));
-        let places: Vec<usize> = order.iter().map(place).collect();
-        assert!(places.is_sorted(), "{order:?}: {places:?}");
-    };
     let hand = "self.encode_hand_and_screen_effects(";
     let (icon, lay, interface) = ("self.encode_world_icon_copy(", "self.encode_outline(", "self.encode_interface(");
     ordered(&source, &["self.draw_oit(", "packs.outline(", "        if post {\n"]);
@@ -686,4 +681,25 @@ fn the_fog_of_the_world_is_given_with_it() {
     let fog = std::array::from_fn(|i| i as f32);
     let bytes: Vec<u8> = fog.iter().flat_map(|f: &f32| f.to_le_bytes()).collect();
     assert_eq!(FrameValues { fog: Some(fog), ..VALUES }.block("Fog"), Some(bytes));
+}
+
+/// These parts of `text` come in this order.
+fn ordered(text: &str, order: &[&str]) {
+    let place = |part: &&str| text.find(part).unwrap_or_else(|| panic!("not there: {part}"));
+    let places: Vec<usize> = order.iter().map(place).collect();
+    assert!(places.is_sorted(), "{order:?}: {places:?}");
+}
+
+/// Names seen through walls and traces always in front hide the clouds, the rain and the border, not the reverse, with
+/// improved transparency or without.
+#[test]
+fn what_shows_through_walls_comes_after_the_weather() {
+    let source = include_str!("../render/frame.rs");
+    let last = "self.draw_over_the_world(";
+    let weather = ["self.sky.draw_clouds(", "self.weather.draw(", "self.weather.wall.draw("];
+    ordered(source, &[&weather[..], &[last, "self.draw_oit("]].concat());
+    let after_composition = &source[source.find("self.draw_oit(").expect("checked just above")..];
+    assert_eq!((source.matches(last).count(), after_composition.matches(last).count()), (2, 1));
+    assert!(!source.contains("draw_see_through("), "drawn elsewhere too");
+    ordered(include_str!("../render/oit_draw.rs"), &["fn draw_over_the_world(", ".draw_see_through(", "Layer::Front"]);
 }

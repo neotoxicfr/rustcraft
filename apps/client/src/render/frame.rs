@@ -397,17 +397,13 @@ impl Renderer {
                 self.particles.draw_translucent(&mut pass);
                 self.cracks.draw(&mut pass, true);
                 self.outline.draw(&mut pass, true);
-                // Debug: "always in front" traces (cube of the current section).
-                self.debug_lines.draw(&mut pass, crate::debug_render::Layer::Front);
-                // "See-through" labels after the translucent (and the outlines).
-                self.tags.draw_see_through(&mut pass);
-                self.text_displays.draw_see_through(&mut pass);
-                // Clouds after the translucent terrain, then the interface.
+                // Clouds after the translucent terrain.
                 self.sky.draw_clouds(&mut pass);
                 // Weather after the clouds (`sky.md` § 1).
                 pass.set_bind_group(0, &self.bind, &[]);
                 self.weather.draw(&mut pass);
                 self.weather.wall.draw(&mut pass);
+                self.draw_over_the_world(&mut pass);
                 // Panorama of the out-of-world screens: covers everything, under the interface.
                 if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
                     p.draw(&mut pass);
@@ -438,7 +434,7 @@ impl Renderer {
             let depth = wgpu::Operations { load, store: self.depth_paths.store(depths_read.world) };
             let mut pass = self.begin_frame_pass(&mut enc, &view, label, depth, role);
             pass.set_bind_group(0, &self.bind, &[]);
-            self.draw_after_oit(&mut pass);
+            self.draw_over_the_world(&mut pass);
             if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
                 p.draw(&mut pass);
             }
