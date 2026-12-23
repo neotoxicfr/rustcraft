@@ -1502,11 +1502,19 @@ impl Server {
 
     /// Player dimension change (other dimension): its client keeps all of its player's data.
     pub(crate) fn change_dimension(&mut self, t: Transition) {
+        let (from, to) = (self.dim.name.clone(), t.dim.clone());
         self.change_dimension_keeping(t, KEEP_ALL_DATA);
+        self.s9_dimension(&from, &to); // S9: `changed_dimension`, `nether_travel`
+        // Nether entry forgotten only after `nether_travel`, which reads it.
+        if to != NETHER {
+            self.dims.entered_nether = None;
+        }
+        self.finish_the_tick_of_the_world_left();
     }
 
     /// Player dimension change, its client keeping of its player what `keep` says
-    /// (`KEEP_ATTRIBUTE_MODIFIERS`, `KEEP_ALL_DATA`).
+    /// (`KEEP_ATTRIBUTE_MODIFIERS`, `KEEP_ALL_DATA`). What the passage counts for is the caller's
+    /// business, then [`Server::finish_the_tick_of_the_world_left`].
     pub(crate) fn change_dimension_keeping(&mut self, t: Transition, keep: u8) {
         let from = self.dim.name.clone();
         // Before the worlds are swapped: the mount and the cushion stay in the old one.
@@ -1549,13 +1557,7 @@ impl Server {
         // Client entities cleared by the respawn packet: items and orbs announced again.
         self.reannounce_items_to_current_client();
         self.reannounce_orbs();
-        self.s9_dimension(&from, &t.dim); // S9: `changed_dimension`, `nether_travel`
-        // Nether entry forgotten only after `nether_travel`, which reads it.
-        if t.dim != NETHER {
-            self.dims.entered_nether = None;
-        }
         eprintln!("singleplayer: {} → {} at {:.1} {:.1} {:.1}", from, self.dim.name, t.pos[0], t.pos[1], t.pos[2]);
-        self.finish_the_tick_of_the_world_left();
     }
 
     /// Border, clocks, spawn point, rain, chunk wait.

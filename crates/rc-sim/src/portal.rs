@@ -1037,6 +1037,10 @@ impl Server {
         self.carry_health_and_effects_to_new_entity();
         let t = self.respawn_transition(false);
         self.change_dimension_keeping(t, crate::dims::KEEP_ATTRIBUTE_MODIFIERS);
+        // Always from the End to the surface, wherever the player reappears (quirk of the game);
+        // its entry point into the Nether is not forgotten.
+        self.s9_dimension(END, OVERWORLD);
+        self.finish_the_tick_of_the_world_left();
         self.send_model_data();
         if self.mobs.shoulder.iter().any(Option::is_some) {
             crate::mobs::surface::parrot::send_shoulders(self);
