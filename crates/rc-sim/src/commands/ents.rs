@@ -402,6 +402,7 @@ impl Server {
                 }
                 // A display, interaction or marker reads the merged compound like the game.
                 self.normalize_kept_on_read(&mut new);
+                self.settle_hung(&mut new, self.other(i));
                 let old = self.other_mut(i).map(|o| std::mem::replace(o, new.clone()));
                 // A frame read with another item: the map it held forgets it.
                 if let Some((item, _)) = old.as_ref().and_then(crate::decoration::framed_map_of)

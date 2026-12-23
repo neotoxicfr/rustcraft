@@ -220,13 +220,18 @@ impl Server {
         }
         // Display, interaction, marker: the compound the game writes for the entity it reads.
         self.normalize_kept_on_read(&mut n);
+        // Frame, painting: hung on the block it is summoned in, not on the one of its data.
+        if crate::decoration::DKind::from_name(ty).is_some_and(crate::decoration::DKind::hanging) {
+            crate::nbtio::remove(&mut n, "block_pos");
+            self.settle_hung(&mut n, None);
+        }
         // Armor stand, mannequin: the living entity the game builds, saved with all its fields.
         if let Some(k @ (crate::decoration::DKind::Stand | crate::decoration::DKind::Mannequin)) =
             crate::decoration::DKind::from_name(ty)
         {
             n = crate::decoration::summoned(k, pos, crate::nbtio::uuid(n.get("UUID")).unwrap_or(uuid), &n);
         }
-        let chunk = crate::decoration::chunk_of(pos);
+        let chunk = crate::decoration::chunk_of(crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or(pos));
         self.entities.entry(chunk).or_default().push((id, n));
         self.life.drop_chunks.insert(chunk);
         self.display_resolve_text(id, load_pos, None); // G5-F05

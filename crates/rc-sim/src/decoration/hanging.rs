@@ -56,6 +56,25 @@ impl Server {
         (block_pos_of(e), d)
     }
 
+    /// The compound `e` of a frame or a painting placed (`old`: its former one) as the game holds it:
+    /// on its block, whatever its `Pos` says within 16 blocks of it. Other entities are left alone.
+    pub(crate) fn settle_hung(&self, e: &mut Nbt, old: Option<&Nbt>) {
+        if !kind_of(e).is_some_and(DKind::hanging) {
+            return;
+        }
+        // One kept without its block: the one it hangs on until then.
+        if e.get("block_pos").is_none()
+            && let Some(old) = old.filter(|o| o.get("block_pos").is_none())
+        {
+            nbtio::set(e, "block_pos", Nbt::IntArray(block_pos_of(old).to_vec()));
+        }
+        let block = block_pos_of(e);
+        nbtio::set(e, "block_pos", Nbt::IntArray(block.to_vec()));
+        if let Some(b) = self.deco_box(e) {
+            nbtio::set(e, "Pos", dbl(center(&b)));
+        }
+    }
+
     /// Painting variants as synchronised with the clients: the pack stack's, in identifier order
     /// (a data pack's own variants included).
     fn painting_entries(&self) -> &[String] {

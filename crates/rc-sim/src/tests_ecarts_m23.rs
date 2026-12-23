@@ -331,6 +331,31 @@ fn a_frame_moved_by_a_command_sounds_from_its_block() {
     assert_eq!(moved("Pos:[6.5d,-59.5d,1.5d],Facing:4b"), [[2.5, -59.5, 1.031_25]], "four blocks away");
 }
 
+/// A frame or a painting hangs on a block, not at the `Pos` a command writes: summoned, on the block
+/// it is summoned in; changed by `/data`, on the one it had, unless `Pos` is 16 blocks away or more.
+/// Fails on the code before: the `Pos` written was kept and moved it.
+#[test]
+fn a_hung_entity_stays_on_its_block() {
+    let (mut p, _dir) = open("m23-hung-block");
+    for (kind, facing) in [("item_frame", "Facing:3b,Fixed:1b"), ("painting", "facing:0b,variant:\"minecraft:kebab\"")] {
+        cmd(&mut p, &format!("summon minecraft:{kind} 2 -60 1 {{block_pos:[I;4,-60,1],{facing}}}"));
+        let place = |p: &Probe| {
+            let e = &kept(p, &format!("minecraft:{kind}"))[0];
+            let Some(Nbt::IntArray(block)) = e.get("block_pos") else { panic!("{kind}: no block") };
+            (block.clone(), crate::nbtio::f64s::<3>(e.get("Pos")).expect("position"))
+        };
+        let on_its_block = (vec![2, -60, 1], [2.5, -59.5, 1.031_25]);
+        assert_eq!(place(&p), on_its_block, "{kind} summoned");
+        let mut data = |fields: &str| {
+            cmd(&mut p, &format!("data merge entity @e[type=minecraft:{kind},limit=1] {{{fields}}}"));
+            place(&p)
+        };
+        assert_eq!(data("Pos:[6.5d,-59.5d,1.5d]"), on_its_block, "{kind}: four blocks away");
+        assert_eq!(data("block_pos:[I;3,-60,1]"), (vec![3, -60, 1], [3.5, -59.5, 1.031_25]), "{kind}: another block");
+        assert_eq!(data("Pos:[23.5d,-59.5d,1.5d]"), (vec![23, -60, 1], [23.5, -59.5, 1.031_25]), "{kind}: too far");
+    }
+}
+
 /// The frame a new structure hangs with its item (elytra of an end ship) makes its sound too, from
 /// its place. Fails on the code before: silent.
 #[test]
