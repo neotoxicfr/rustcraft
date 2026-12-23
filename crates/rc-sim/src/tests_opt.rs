@@ -127,10 +127,12 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// a view of 2 for a simulation distance of 4), so fewer chunks tick, spawn and are written again:
 /// 107d8a97…ef88, 708; with the former radii put back d44a5ddd…1d28, 880 comes back (measured).
 /// Then the enderman saves its anger, its end and whom it is at, and the end saved for a mob that
-/// was never angry is 0 but for the wolf and the bee: the value below; with those two alone taken
+/// was never angry is 0 but for the wolf and the bee: ec04ebcb…f8b7, 708; with those two alone taken
 /// out 107d8a97…ef88, 708 comes back (measured). The other fixes of the same work (goals, camel,
 /// careful steps, day cycle) leave this world's files unchanged.
-const EXPECTED_NEW: (&str, usize) = ("ec04ebcb6f5658cd8a89245ff40fe3be5e4f0e3815b13ad67ea6af6aacd8f8b7", 708);
+/// Then ECART-M11: the player file always carries `SleepTimer`, like the game's, the only cause of the
+/// change (without that key ec04ebcb…f8b7, 708 comes back, measured).
+const EXPECTED_NEW: (&str, usize) = ("f3a1a48305ea500384d0661839d319dd0e92371a10a50f218ea982dbfdffb8da", 708);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -326,7 +328,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// The anger saved by the enderman and its end 0 when never angry (see `EXPECTED_NEW`) changed the
 /// former value to 19a2a15f…d5a2, 381; within the bounded zone they leave the value below as it was
 /// (measured).
-const EXPECTED_MECH: (&str, usize) = ("dc8003eb1684d1038bcfe919fbd3ab1c0992232af4b1f0dc64405f9dde235729", 373);
+/// Then ECART-M11: the `SleepTimer` key of the player file (see `EXPECTED_NEW`), the only cause of the
+/// change (without it dc8003eb…5729, 373 comes back, measured).
+const EXPECTED_MECH: (&str, usize) = ("01c7a599502404c7060fc331e47ba75c26b564986ab3a309ae204dbe7e013775", 373);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
