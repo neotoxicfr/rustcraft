@@ -5,13 +5,14 @@
 //! reaches itself. The files are only checked here, against the fields the game reads; their
 //! content is loaded where it is used.
 //!
-//! Never refused although the game may: what is inside item components (`components` and
-//! `predicates`), texts, and the value an environment attribute is compared to (their presence is
-//! checked, not their content).
+//! Still not refused although the game may: the value of an item component beyond what
+//! `rc_commands::components::check` reads, what is inside a text, and an environment attribute
+//! compared to particles, music, sounds or mob spawns.
 
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
 
+use rc_commands::snbt::{self, Num};
 use rc_proto::nbt::Nbt;
 use serde_json::{Map, Value};
 
@@ -25,8 +26,10 @@ enum Kind {
     Number,
     /// A whole number between these two, included.
     Int(i32, i32),
-    /// A number between 0 and 1.
-    Chance,
+    /// A real between these two, included.
+    Between(f32, f32),
+    /// `#` and this many hexadecimal digits.
+    Hex(usize),
     /// Whole numbers: one, or `{min, max}`; within these two, if given.
     Ints(Option<(i32, i32)>),
     /// Like `Ints`, for reals.
@@ -48,6 +51,12 @@ enum Kind {
     NbtPath,
     /// A compound: written as such, or as text.
     Nbt,
+    /// Values of item components, by component.
+    Components,
+    /// Like `Components`; `!id` removes a component.
+    Patch,
+    /// What components must be, by partial predicate or by component (it is then only there).
+    Tests,
     /// An item other than air, by its id.
     Item,
     /// An item id alone, or `{id, count, components}`.
@@ -86,6 +95,8 @@ enum Kind {
     Fields(&'static [Field]),
     /// `{type, …}`, the type being an entry of the registry.
     Typed(&'static str, Types),
+    /// Read, but the definitions it names are not followed.
+    Apart(&'static Kind),
     /// The first, or else the second.
     Or(&'static Kind, &'static Kind),
 }
@@ -132,13 +143,25 @@ const INT_RANGE: Kind = Kind::Or(&INT, &INT_LIMITS);
 const POSITIVE: Kind = Kind::Int(1, i32::MAX);
 const NATURAL: Kind = Kind::Int(0, i32::MAX);
 const WHOLE: Kind = Kind::Ints(None);
+const CHANCE: Kind = Kind::Between(0.0, 1.0);
 const TEXTS: Kind = Kind::List(&Kind::Text);
 const ITEM_FILTER: Kind = Kind::Fields(&[
     opt("items", Kind::Entries(ITEM)),
     opt("count", WHOLE),
-    opt("components", Kind::Object),
-    opt("predicates", Kind::Object),
+    opt("components", Kind::Components),
+    opt("predicates", Kind::Tests),
 ]);
+
+/// `{contains, count, size}`: what a collection of elements must be.
+macro_rules! collection {
+    ($of:expr) => {
+        Kind::Fields(&[
+            opt("contains", Kind::List(&$of)),
+            opt("count", Kind::List(&Kind::Fields(&[req("test", $of), req("count", WHOLE)]))),
+            opt("size", WHOLE),
+        ])
+    };
+}
 
 /// The entities a definition may ask about.
 const TARGET: Kind =
@@ -184,8 +207,8 @@ const BLOCK_FILTER: &[Field] = &[
     opt("blocks", Kind::Entries(BLOCK)),
     opt("state", STATE),
     opt("nbt", Kind::Nbt),
-    opt("components", Kind::Object),
-    opt("predicates", Kind::Object),
+    opt("components", Kind::Components),
+    opt("predicates", Kind::Tests),
 ];
 const PLACE: Kind = Kind::Fields(&[
     opt("position", Kind::Fields(&[opt("x", Kind::Reals), opt("y", Kind::Reals), opt("z", Kind::Reals)])),
@@ -214,17 +237,7 @@ const EFFECTS: Kind = Kind::Values(
         opt("visible", Kind::Bool),
     ]),
 );
-const POTIONS: Kind = Kind::Fields(&[
-    opt("potions", Kind::Entries(POTION)),
-    opt(
-        "effects",
-        Kind::Fields(&[
-            opt("contains", Kind::List(&EFFECTS)),
-            opt("count", Kind::List(&Kind::Fields(&[req("test", EFFECTS), req("count", WHOLE)]))),
-            opt("size", WHOLE),
-        ]),
-    ),
-]);
+const POTIONS: Kind = Kind::Fields(&[opt("potions", Kind::Entries(POTION)), opt("effects", collection!(EFFECTS))]);
 const DAMAGE_SOURCE: Kind = Kind::Fields(&[
     opt(
         "tags",
@@ -291,7 +304,8 @@ const ENTITY: &[(&str, Kind)] = &[
     ("vehicle passenger targeted_entity", Kind::Entity),
     ("team", Kind::Text),
     ("slots", Kind::Values(&Kind::Slot, &ITEM_FILTER)),
-    ("components predicates", Kind::Object),
+    ("components", Kind::Components),
+    ("predicates", Kind::Tests),
     ("entity_tags", Kind::Fields(&[opt("any_of", TEXTS), opt("all_of", TEXTS), opt("none_of", TEXTS)])),
     ("type_specific/lightning", Kind::Fields(&[opt("blocks_set_on_fire", WHOLE), opt("entity_struck", Kind::Entity)])),
     ("type_specific/fishing_hook", Kind::Fields(&[opt("in_open_water", Kind::Bool)])),
@@ -349,6 +363,7 @@ const LOOT_ENTRY: &[Field] = &[opt("condition", CONDITION), opt("modifier", MODI
 const LOOT_ENTRIES: Types = &[
     ("item", &[req("name", Kind::Item)]),
     ("loot_table", &[req("value", Kind::Several(TABLE))]),
+    ("loot_table tag", &[opt("expand", Kind::Bool)]),
     ("tag", &[req("items", Kind::Entries(ITEM))]),
     ("dynamic", &[req("name", Kind::Id)]),
     ("slots", &[req("slot_source", Kind::One(SLOTS))]),
@@ -363,10 +378,6 @@ const CONDITIONS: Types = &[
     ("enchantment_active_check", &[req("active", Kind::Bool)]),
     ("entity_properties", &[req("entity", TARGET), opt("predicate", Kind::Entity)]),
     ("entity_scores", &[req("scores", Kind::Values(&Kind::Text, &INT_RANGE)), req("entity", TARGET)]),
-    (
-        "environment_attribute_check",
-        &[req("attribute", Kind::Entry("minecraft:environment_attribute")), req("value", Kind::Any)],
-    ),
     ("float_value_check", &[req("value", FLOAT), req("test", Kind::Or(&FLOAT, &FLOAT_LIMITS))]),
     ("int_value_check", &[req("value", INT), req("test", INT_RANGE)]),
     (
@@ -380,11 +391,11 @@ const CONDITIONS: Types = &[
     ),
     ("match_block", BLOCK_FILTER),
     ("match_tool", &[opt("predicate", ITEM_FILTER)]),
-    ("random_chance", &[req("chance", FLOAT)]),
+    ("random_chance", &[req("chance", Kind::Apart(&FLOAT))]),
     (
         "random_chance_with_enchanted_bonus",
         &[
-            req("unenchanted_chance", Kind::Chance),
+            req("unenchanted_chance", CHANCE),
             req("enchanted_chance", Kind::Level),
             req("enchantment", Kind::Entry(ENCHANTMENT)),
         ],
@@ -398,6 +409,80 @@ const CONDITIONS: Types = &[
         &[req("clock", Kind::Entry("minecraft:world_clock")), opt("period", Kind::Number), req("value", INT_RANGE)],
     ),
     ("weather_check", &[opt("raining", Kind::Bool), opt("thundering", Kind::Bool)]),
+];
+
+const COLOR: Kind = Kind::Or(&Kind::Hex(6), &Kind::Or(&Kind::Number, &Kind::Sized(&Kind::Number, 3, 3)));
+const CLEAR_COLOR: Kind = Kind::Or(&Kind::Hex(8), &Kind::Or(&Kind::Number, &Kind::Sized(&Kind::Number, 4, 4)));
+const TRI_STATE: Kind = Kind::Or(&Kind::Word(&["true", "false", "default"]), &Kind::Bool);
+const SLEEP: Kind = Kind::Word(&["always", "when_dark", "never"]);
+/// What each environment attribute is compared to.
+const ATTRIBUTE_VALUES: Types = &[
+    (
+        "visual/ambient_light_color visual/block_light_tint visual/fog_color visual/night_vision_color \
+         visual/sky_color visual/sky_light_color visual/water_fog_color",
+        &[req("value", COLOR)],
+    ),
+    ("visual/cloud_color visual/sunrise_sunset_color", &[req("value", CLEAR_COLOR)]),
+    (
+        "visual/cloud_height visual/fog_start_distance visual/moon_angle visual/star_angle visual/sun_angle \
+         visual/water_fog_start_distance",
+        &[req("value", Kind::Number)],
+    ),
+    (
+        "visual/cloud_fog_end_distance visual/fog_end_distance visual/sky_fog_end_distance \
+         visual/water_fog_end_distance",
+        &[req("value", Kind::Between(0.0, f32::INFINITY))],
+    ),
+    (
+        "audio/music_volume gameplay/cat_waking_up_gift_chance gameplay/surface_slime_spawn_chance \
+         gameplay/turtle_egg_hatch_chance visual/sky_light_factor visual/star_brightness",
+        &[req("value", CHANCE)],
+    ),
+    ("gameplay/creature_world_gen_spawn_probability", &[req("value", Kind::Between(0.0, 0.999_999_9))]),
+    ("gameplay/sky_light_level", &[req("value", Kind::Between(0.0, 15.0))]),
+    (
+        "audio/firefly_bush_sounds gameplay/bees_stay_in_hive gameplay/can_pillager_patrol_spawn \
+         gameplay/can_start_raid gameplay/creaking_active gameplay/fast_lava gameplay/increased_fire_burnout \
+         gameplay/monsters_burn gameplay/nether_portal_spawns_piglin gameplay/piglins_zombify \
+         gameplay/respawn_anchor_works gameplay/snow_golem_melts gameplay/water_evaporates",
+        &[req("value", Kind::Bool)],
+    ),
+    (
+        "visual/moon_phase",
+        &[req(
+            "value",
+            Kind::Word(&[
+                "full_moon",
+                "waning_gibbous",
+                "third_quarter",
+                "waning_crescent",
+                "new_moon",
+                "waxing_crescent",
+                "first_quarter",
+                "waxing_gibbous",
+            ]),
+        )],
+    ),
+    ("gameplay/eyeblossom_open", &[req("value", TRI_STATE)]),
+    ("gameplay/baby_villager_activity gameplay/villager_activity", &[req("value", Kind::Entry("minecraft:activity"))]),
+    (
+        "gameplay/bed_rule gameplay/straw_bed_rule",
+        &[req(
+            "value",
+            Kind::Fields(&[
+                req("can_sleep", SLEEP),
+                req("can_set_spawn", SLEEP),
+                opt("destroy_on_use", Kind::Bool),
+                opt("destroy_on_leave", Kind::Bool),
+                opt("error_message", Kind::Message),
+            ]),
+        )],
+    ),
+    (
+        "audio/ambient_sounds audio/background_music gameplay/natural_mob_spawns visual/ambient_particles \
+         visual/default_dripstone_particle",
+        &[req("value", Kind::Any)],
+    ),
 ];
 
 const FLOAT_PROVIDERS: Types = &[
@@ -494,6 +579,55 @@ const DYE: Kind = Kind::Word(&[
 ]);
 const EQUIPMENT_SLOT: Kind =
     Kind::Word(&["any", "mainhand", "offhand", "hand", "feet", "legs", "chest", "head", "armor", "body", "saddle"]);
+const OPERATION: Kind = Kind::Word(&["add_value", "add_multiplied_base", "add_multiplied_total"]);
+const EXPLOSION_TEST: Kind =
+    Kind::Fields(&[opt("shape", SHAPE), opt("has_twinkle", Kind::Bool), opt("has_trail", Kind::Bool)]);
+/// What each partial predicate of a component holds.
+const COMPONENT_TESTS: &[(&str, Kind)] = &[
+    ("damage", Kind::Fields(&[opt("durability", WHOLE), opt("damage", WHOLE)])),
+    (
+        "enchantments stored_enchantments",
+        Kind::List(&Kind::Fields(&[opt("enchantments", Kind::Entries(ENCHANTMENT)), opt("levels", WHOLE)])),
+    ),
+    ("potion_contents", POTIONS),
+    ("custom_data", Kind::Nbt),
+    ("container bundle_contents", Kind::Fields(&[opt("items", collection!(ITEM_FILTER))])),
+    ("firework_explosion", EXPLOSION_TEST),
+    ("fireworks", Kind::Fields(&[opt("explosions", collection!(EXPLOSION_TEST)), opt("flight_duration", WHOLE)])),
+    ("writable_book_content", Kind::Fields(&[opt("pages", collection!(Kind::Text))])),
+    (
+        "written_book_content",
+        Kind::Fields(&[
+            opt("pages", collection!(Kind::Message)),
+            opt("author", Kind::Text),
+            opt("title", Kind::Text),
+            opt("generation", WHOLE),
+            opt("resolved", Kind::Bool),
+        ]),
+    ),
+    (
+        "attribute_modifiers",
+        Kind::Fields(&[opt(
+            "modifiers",
+            collection!(Kind::Fields(&[
+                opt("attribute", Kind::Entries("minecraft:attribute")),
+                opt("id", Kind::Id),
+                opt("amount", Kind::Reals),
+                opt("operation", OPERATION),
+                opt("slot", EQUIPMENT_SLOT),
+            ])),
+        )]),
+    ),
+    (
+        "trim",
+        Kind::Fields(&[
+            opt("material", Kind::Entries("minecraft:trim_material")),
+            opt("pattern", Kind::Entries("minecraft:trim_pattern")),
+        ]),
+    ),
+    ("jukebox_playable", Kind::Fields(&[opt("song", Kind::Entries("minecraft:jukebox_song"))])),
+    ("villager/variant", Kind::Entries("minecraft:villager_type")),
+];
 const TITLE: Kind = Kind::Short(32);
 const PAGE: Kind = Kind::Short(1024);
 const MODIFIERS: Types = &[
@@ -563,7 +697,7 @@ const MODIFIERS: Types = &[
                 Kind::List(&Kind::Fields(&[
                     req("id", Kind::Id),
                     req("attribute", Kind::Entry("minecraft:attribute")),
-                    req("operation", Kind::Word(&["add_value", "add_multiplied_base", "add_multiplied_total"])),
+                    req("operation", OPERATION),
                     req("amount", FLOAT),
                     req("slot", Kind::OneOrMore(&EQUIPMENT_SLOT)),
                 ])),
@@ -598,7 +732,7 @@ const MODIFIERS: Types = &[
             opt("generation", Kind::Int(0, 3)),
         ],
     ),
-    ("set_components", &[req("components", Kind::Object)]),
+    ("set_components", &[req("components", Kind::Patch)]),
     ("set_contents", &[req("component", HOLDS_ITEMS), req("entries", Kind::List(&Kind::LootEntry))]),
     ("set_count", &[req("count", INT), opt("add", Kind::Bool)]),
     ("set_custom_data", &[req("tag", Kind::Nbt)]),
@@ -632,7 +766,7 @@ const MODIFIERS: Types = &[
     ("set_name", &[opt("name", Kind::Message), opt("target", Kind::Word(&["custom_name", "item_name"]))]),
     ("set_ominous_bottle_amplifier", &[req("amplifier", INT)]),
     ("set_potion", &[req("id", Kind::Entry(POTION))]),
-    ("set_random_dyes", &[req("number_of_dyes", INT)]),
+    ("set_random_dyes", &[req("number_of_dyes", Kind::Apart(&INT))]),
     ("set_random_potion", &[opt("options", Kind::Entries(POTION))]),
     (
         "set_stew_effect",
@@ -1036,6 +1170,9 @@ impl Check<'_> {
         };
         let kind = self.fields_of_type(v, "type", v, registry, types)?;
         match (folder, kind.as_str()) {
+            (PREDICATE, "environment_attribute_check") => {
+                self.fields_of_type(v, "attribute", v, "minecraft:environment_attribute", ATTRIBUTE_VALUES).map(drop)
+            }
             (MODIFIER, name) => {
                 self.fields(v, &[opt("condition", CONDITION)])?;
                 match name {
@@ -1121,7 +1258,15 @@ impl Check<'_> {
                 let n = int(v)?;
                 if (*low..=*high).contains(&n) { Ok(()) } else { Err(format!("{n} is not between {low} and {high}")) }
             }
-            Kind::Chance => refused_if(!(0.0..=1.0).contains(&real(v)?), "not between 0 and 1"),
+            Kind::Between(low, high) => {
+                let n = real(v)? as f32;
+                if (*low..=*high).contains(&n) { Ok(()) } else { Err(format!("{n} is not between {low} and {high}")) }
+            }
+            Kind::Hex(length) => {
+                let digits = text(v)?.strip_prefix('#').ok_or("no #")?;
+                let color = digits.len() == *length && digits.bytes().all(|c| c.is_ascii_hexdigit());
+                refused_if(!color, "not a color")
+            }
             Kind::Ints(allowed) => bounds(v, |v| int(v).map(f64::from), *allowed),
             Kind::Reals => bounds(v, real, None),
             Kind::Text => text(v).map(drop),
@@ -1143,12 +1288,14 @@ impl Check<'_> {
                 let compound = v.is_object() || matches!(crate::commands::snbt::parse(text(v)?), Ok(Nbt::Compound(_)));
                 refused_if(!compound, "not a compound")
             }
+            Kind::Components | Kind::Patch => self.components(v, matches!(kind, Kind::Patch)),
+            Kind::Tests => self.tests(v),
             Kind::Item => self.item(v),
             Kind::Stack | Kind::Transmuted if v.is_string() => self.item(v),
             Kind::Stack | Kind::Transmuted => {
                 let v = object(v)?;
                 self.fields(v, &[("id", matches!(kind, Kind::Stack), Kind::Item)])?;
-                self.fields(v, &[opt("count", Kind::Int(1, 99)), opt("components", Kind::Object)])
+                self.fields(v, &[opt("count", Kind::Int(1, 99)), opt("components", Kind::Patch)])
             }
             Kind::Ingredient => match v {
                 Value::Array(items) if items.is_empty() => Err("no item".into()),
@@ -1169,7 +1316,7 @@ impl Check<'_> {
                 self.fields_of_type(v, "type", v, "minecraft:loot_pool_entry_type", LOOT_ENTRIES)?;
                 self.fields(v, LOOT_ENTRY)
             }
-            Kind::Level if v.is_number() => Ok(()),
+            Kind::Level if v.is_number() || v.is_boolean() => Ok(()),
             Kind::Level => {
                 let v = object(v)?;
                 let registry = "minecraft:enchantment_level_based_value_type";
@@ -1227,6 +1374,12 @@ impl Check<'_> {
                 let v = object(v)?;
                 self.fields_of_type(v, "type", v, registry, types).map(drop)
             }
+            Kind::Apart(of) => {
+                let named = self.named.len();
+                let read = self.kind(of, v);
+                self.named.truncate(named);
+                read
+            }
             Kind::Or(first, second) => {
                 // The definitions named by a reading that fails do not count.
                 let named = self.named.len();
@@ -1236,6 +1389,45 @@ impl Check<'_> {
                 })
             }
         }
+    }
+
+    /// Values of item components. In a `patch`, `!id` removes one: its value is an object, not read.
+    fn components(&self, v: &Value, patch: bool) -> Checked {
+        let mut seen = HashSet::new();
+        for (key, v) in object(v)? {
+            let removed = key.strip_prefix('!').filter(|_| patch);
+            let name = removed.unwrap_or(key);
+            self.entry(COMPONENT, name)?;
+            let component = id(name).unwrap_or_default();
+            if rc_commands::components::is_transient(&component) {
+                return Err(format!("{component} is never saved"));
+            }
+            let valid = match removed {
+                Some(_) => object(v).map(drop),
+                None => component_data(v).and_then(|v| rc_commands::components::check(&component, &v)),
+            };
+            valid.map_err(|why| format!("{key}: {why}"))?;
+            if !seen.insert((removed.is_some(), component)) {
+                return Err(format!("{key}: twice"));
+            }
+        }
+        Ok(())
+    }
+
+    /// What components must be. A component without a predicate of its own only has to be there:
+    /// its value is an object, not read.
+    fn tests(&mut self, v: &Value) -> Checked {
+        for (key, v) in object(v)? {
+            let name = id(key).unwrap_or_default();
+            let name = name.strip_prefix("minecraft:").unwrap_or(&name);
+            let holds = COMPONENT_TESTS.iter().find(|(names, _)| names.split(' ').any(|n| n == name));
+            let holds = match holds {
+                Some((_, holds)) => holds,
+                None => self.entry(COMPONENT, key).map(|()| &Kind::Object)?,
+            };
+            self.kind(holds, v).map_err(|why| format!("{key}: {why}"))?;
+        }
+        Ok(())
     }
 
     /// `written` is the id of an entry of `registry`; a registry the server does not keep is not
@@ -1323,6 +1515,26 @@ impl Check<'_> {
         let trigger = self.fields_of_type(v, "trigger", conditions, "minecraft:trigger_type", TRIGGERS)?;
         if trigger == "impossible" { Ok(()) } else { self.fields(conditions, &[opt("player", CONDITION)]) }
     }
+}
+
+/// The value of a component in the form the commands check. Numbers keep their value, not their
+/// type; a field written `null` is missing.
+fn component_data(v: &Value) -> Result<snbt::Value, String> {
+    Ok(match v {
+        Value::Null => return Err("no value".into()),
+        Value::Bool(b) => snbt::Value::Bool(*b),
+        Value::Number(n) => {
+            let real = || Num::Double(n.as_f64().unwrap_or_default());
+            snbt::Value::Number(n.as_i64().map_or_else(real, Num::Long))
+        }
+        Value::String(s) => snbt::Value::Str(s.clone()),
+        Value::Array(all) => snbt::Value::List(all.iter().map(component_data).collect::<Result<_, _>>()?),
+        Value::Object(fields) => {
+            let written = fields.iter().filter(|(_, v)| !v.is_null());
+            let read = written.map(|(k, v)| Ok((k.clone(), component_data(v)?)));
+            snbt::Value::Compound(read.collect::<Result<_, String>>()?)
+        }
+    })
 }
 
 /// No effect twice in a stew.
@@ -1467,8 +1679,73 @@ mod tests {
                 r#"{"type":"crafting_transmute","input":"stone","material":"stick","material_count":{"min":1,"max":8.9},"result":"stone"}"#,
             ),
             ("tags/recipe/a", r#"{"values":["t:absent","Not An Id"]}"#),
+            (
+                "loot_table/a",
+                r##"{"pools":[{"rolls":1,"entries":[{"type":"tag","items":"#planks","expand":true},{"type":"loot_table","value":"chests/simple_dungeon","expand":false}]}]}"##,
+            ),
+            // Components: a patch may remove some, a filter gives values or partial predicates.
+            (
+                "item_modifier/a",
+                r#"{"type":"set_components","components":{"!damage":{},"minecraft:max_stack_size":16,"rarity":"epic","custom_data":{"a":[1]},"unbreakable":{}}}"#,
+            ),
+            (
+                "recipe/a",
+                r#"{"type":"stonecutting","ingredient":"stone","result":{"id":"stone","components":{"!lore":{},"lore":["a"]}}}"#,
+            ),
+            (
+                "predicate/a",
+                r##"{"type":"match_tool","predicate":{"components":{"damage":3},"predicates":{"damage":{"durability":{"min":1}},"custom_name":{},"map_post_processing":{},"enchantments":[{"enchantments":"#exclusive_set/damage","levels":{"min":1}}],"custom_data":"{a:1b}","container":{"items":{"contains":[{"items":"stone"}],"size":2}},"attribute_modifiers":{"modifiers":{"count":[{"test":{"attribute":"armor","slot":"head"},"count":1}]}},"villager/variant":["plains"]}}}"##,
+            ),
+            // An amount by level, like any number, may be written as a boolean.
+            ("context_float_provider/a", r#"{"type":"enchantment_level","amount":true}"#),
+            // Neither a chance nor a number of dyes is followed.
+            (
+                "predicate/a",
+                r#"{"type":"random_chance","chance":{"type":"conditional","condition":"t:a","on_true":1}}"#,
+            ),
+            (
+                "item_modifier/a",
+                r#"{"type":"set_random_dyes","number_of_dyes":{"type":"conditional","condition":{"type":"weather_check"},"on_true":1}}"#,
+            ),
+            // What an environment attribute is compared to.
+            (
+                "predicate/a",
+                r##"{"type":"environment_attribute_check","attribute":"visual/sky_color","value":"#00ffAA"}"##,
+            ),
+            (
+                "predicate/a",
+                r#"{"type":"environment_attribute_check","attribute":"visual/cloud_color","value":[1,1,1,0.5]}"#,
+            ),
+            (
+                "predicate/a",
+                r#"{"type":"environment_attribute_check","attribute":"gameplay/sky_light_level","value":15}"#,
+            ),
+            (
+                "predicate/a",
+                r#"{"type":"environment_attribute_check","attribute":"gameplay/eyeblossom_open","value":true}"#,
+            ),
+            (
+                "predicate/a",
+                r#"{"type":"environment_attribute_check","attribute":"gameplay/villager_activity","value":"rest"}"#,
+            ),
         ] {
             assert_eq!(with(&v, &[(path, json)]), None, "{path}: {json}");
+        }
+    }
+
+    /// Every environment attribute has the form of its value.
+    #[test]
+    fn every_environment_attribute_is_known() {
+        let (_, data) = vanilla();
+        let known = |id: &str| {
+            let name = id.strip_prefix("minecraft:").unwrap_or(id);
+            ATTRIBUTE_VALUES.iter().filter(|(names, _)| names.split_whitespace().any(|n| n == name)).count()
+        };
+        let registry = data.registry("minecraft:environment_attribute").expect("registry").shared();
+        let entries: Vec<&str> = registry.iter().map(|id| &**id).collect();
+        assert!(!entries.is_empty());
+        for id in entries {
+            assert_eq!(known(id), 1, "{id}");
         }
     }
 
@@ -1735,6 +2012,219 @@ mod tests {
                 r#""input":{"item":"potion","potion_contents":{"potions":"t:absent"}},"reagent":{"item":"stick"},"output":"potion""#,
                 "unknown minecraft:potion",
             ),
+            // Components, in a patch then in a filter.
+            (
+                "item_modifier/a",
+                "set_components",
+                r##""components":{"max_stack_sizee":1}"##,
+                "unknown minecraft:data_component_type",
+            ),
+            (
+                "item_modifier/a",
+                "set_components",
+                r##""components":{"!max_stack_sizee":{}}"##,
+                "unknown minecraft:data_component_type",
+            ),
+            ("item_modifier/a", "set_components", r##""components":{"max_stack_size":500}"##, "within range [1;99]"),
+            ("item_modifier/a", "set_components", r##""components":{"damage":-1}"##, "non-negative"),
+            ("item_modifier/a", "set_components", r##""components":{"rarity":"legendary"}"##, "Unknown element name"),
+            ("item_modifier/a", "set_components", r##""components":{"food":5}"##, "Not a map"),
+            ("item_modifier/a", "set_components", r##""components":{"damage":null}"##, "no value"),
+            ("item_modifier/a", "set_components", r##""components":{"!damage":1}"##, "not an object"),
+            ("item_modifier/a", "set_components", r##""components":{"map_post_processing":1}"##, "never saved"),
+            ("item_modifier/a", "set_components", r##""components":{"damage":1,"minecraft:damage":2}"##, "twice"),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"max_stack_size":500}}"##,
+                "within range [1;99]",
+            ),
+            (
+                "recipe/a",
+                "crafting_transmute",
+                r##""input":"stone","material":"stick","result":{"components":{"lor":[]}}"##,
+                "data_component_type",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"components":{"max_stack_sizee":1}}"##,
+                "unknown minecraft:data_component_type",
+            ),
+            ("predicate/a", "match_tool", r##""predicate":{"components":{"!damage":{}}}"##, "not an id"),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"components":{"max_stack_size":500}}"##,
+                "within range [1;99]",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"damagee":{}}}"##,
+                "unknown minecraft:data_component_type",
+            ),
+            ("predicate/a", "match_tool", r##""predicate":{"predicates":{"custom_name":1}}"##, "not an object"),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"damage":{"damage":{"min":2,"max":1}}}}"##,
+                "higher than max",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"enchantments":[{"enchantments":"t:absent"}]}}"##,
+                "unknown minecraft:enchantment",
+            ),
+            ("predicate/a", "match_tool", r##""predicate":{"predicates":{"stored_enchantments":{}}}"##, "not a list"),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"potion_contents":{"potions":"t:absent"}}}"##,
+                "unknown minecraft:potion",
+            ),
+            ("predicate/a", "match_tool", r##""predicate":{"predicates":{"custom_data":"{a:"}}"##, "not a compound"),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"container":{"items":{"contains":[{"items":"t:absent"}]}}}}"##,
+                "unknown minecraft:item",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"bundle_contents":{"items":{"count":[{"test":{}}]}}}}"##,
+                "no count",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"firework_explosion":{"shape":"heart"}}}"##,
+                "unknown value",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"fireworks":{"flight_duration":"long"}}}"##,
+                "flight_duration",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"writable_book_content":{"pages":{"contains":[1]}}}}"##,
+                "not a string",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"written_book_content":{"author":1}}}"##,
+                "not a string",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"attribute_modifiers":{"modifiers":{"contains":[{"operation":"add"}]}}}}"##,
+                "unknown value",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"trim":{"pattern":"t:absent"}}}"##,
+                "unknown minecraft:trim_pattern",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"jukebox_playable":{"song":"t:absent"}}}"##,
+                "unknown minecraft:jukebox_song",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"villager/variant":"t:absent"}}"##,
+                "unknown minecraft:villager_type",
+            ),
+            ("predicate/a", "match_block", r##""components":{"lockk":{}}"##, "data_component_type"),
+            ("predicate/a", "match_block", r##""predicates":{"lockk":{}}"##, "data_component_type"),
+            (
+                "predicate/a",
+                "entity_properties",
+                r##""entity":"this","predicate":{"components":{"pig/variantt":"cold"}}"##,
+                "data_component_type",
+            ),
+            (
+                "predicate/a",
+                "entity_properties",
+                r##""entity":"this","predicate":{"predicates":{"pig/variantt":{}}}"##,
+                "data_component_type",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/sky_color","value":"#00ffa""##,
+                "not a color",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/cloud_color","value":"#00ffaa""##,
+                "not a color",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/sun_angle","value":"noon""##,
+                "not a number",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"gameplay/sky_light_level","value":16"##,
+                "16 is not between",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/star_brightness","value":1.5"##,
+                "1.5 is not between",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/fog_end_distance","value":-1"##,
+                "-1 is not between",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"gameplay/fast_lava","value":"yes""##,
+                "boolean",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/moon_phase","value":"full""##,
+                "unknown value",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"gameplay/eyeblossom_open","value":"maybe""##,
+                "unknown value",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"gameplay/villager_activity","value":"nap""##,
+                "unknown minecraft:activity",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"gameplay/bed_rule","value":{"can_sleep":"always"}"##,
+                "no can_set_spawn",
+            ),
             // Ids.
             ("context_int_provider/a", "storage", r#""storage":"T:a","path":"a""#, "not an id"),
         ] {
@@ -1742,6 +2232,13 @@ mod tests {
             let refused = with(&v, &[(path, &json)]);
             assert!(refused.as_ref().is_some_and(|r| r.contains(why)), "{path}: {json}\n{refused:?}");
         }
+        for entry in [r##""type":"tag","items":"#planks""##, r#""type":"loot_table","value":"chests/simple_dungeon""#] {
+            let json = format!(r#"{{"pools":[{{"rolls":1,"entries":[{{{entry},"expand":"yes"}}]}}]}}"#);
+            let refused = with(&v, &[("loot_table/a", &json)]);
+            assert!(refused.as_ref().is_some_and(|r| r.contains("expand: not")), "{json}\n{refused:?}");
+        }
+        let icon = r#"{"display":{"icon":{"id":"stone","components":{"max_stack_size":500}},"title":"t","description":"d","background":"block/stone"},"criteria":{"c":{"trigger":"tick"}}}"#;
+        assert!(with(&v, &[("advancement/a", icon)]).is_some_and(|r| r.contains("within range [1;99]")));
         for (trigger, conditions, why) in [
             ("enter_block", r#""state":{"lit":true}"#, "state"),
             ("entity_hurt_player", r#""damage":{"dealt":{"min":2,"max":1}}"#, "higher than max"),
