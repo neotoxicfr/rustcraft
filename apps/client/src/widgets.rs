@@ -253,6 +253,18 @@ impl TextField {
         }
     }
 
+    /// First character shown at the next draw in `inner` px, 6 px a character.
+    #[cfg(test)]
+    pub(crate) fn first_shown(&self, inner: i32) -> usize {
+        struct Six;
+        impl rc_text::Metrics for Six {
+            fn advance(&self, _: &str, _: char) -> (f32, f32) {
+                (6.0, 1.0)
+            }
+        }
+        self.scrolled(&Six, &chars(&self.value()), inner)
+    }
+
     /// Input like the game: `§`, characters below space and DEL removed; length counted
     /// in UTF-16 units, without cutting a character outside the basic plane.
     pub(crate) fn insert(&mut self, s: &str) {
