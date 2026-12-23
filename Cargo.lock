@@ -2437,6 +2437,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "fancy-regex",
+ "flate2",
  "hashbrown 0.17.2",
  "memmap2",
  "mimalloc",

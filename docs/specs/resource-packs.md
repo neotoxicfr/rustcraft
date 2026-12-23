@@ -28,6 +28,8 @@ Merge exceptions (the game merges instead of taking the first one): language fil
 
 - `resourcepacks` folder inside the game folder, created if needed. A pack = a **folder** containing
   `pack.mcmeta`, or a **`.zip` file**. Other files ignored.
+- In an archive (data packs too), the checksum and the uncompressed size declared for a file are ignored: the
+  content is what decompression gives, up to its end mark. Damaged data = absent file.
 - `pack.mcmeta`, `pack` object:
   - `description`: text (string or JSON component);
   - supported versions, in order of preference: `min_format` + `max_format` (integer

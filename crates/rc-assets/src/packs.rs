@@ -45,7 +45,8 @@ pub fn read_root(pack: &Path, name: &str) -> Option<Vec<u8>> {
     }
     let file = std::fs::File::open(pack).ok()?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
-    crate::source::read_entry(zip.by_name(name).ok()?)
+    let index = zip.index_for_name(name)?;
+    rc_data::pack_zip::read_entry(&mut zip, index)
 }
 
 /// Pack found in a folder.

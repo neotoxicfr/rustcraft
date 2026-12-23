@@ -136,20 +136,12 @@ fn open_index(index: &Path, objects: &Path) -> Result<Kind> {
     Ok(Kind::Index { objects: objects.to_owned(), map })
 }
 
-/// Content of a file of an archive, whatever its checksum: the game never compares it, and some servers falsify
-/// those of their pack so that other programs refuse it.
-pub(crate) fn read_entry<R: Read>(mut file: zip::read::ZipFile<'_, R>) -> Option<Vec<u8>> {
-    let size = file.size();
-    let mut out = Vec::with_capacity(size.min(1 << 24) as usize);
-    // The checksum is compared after the last byte.
-    (file.read_to_end(&mut out).is_ok() || out.len() as u64 == size).then_some(out)
-}
-
 fn raw_read(kind: &Kind, path: &str) -> Option<Vec<u8>> {
     match kind {
         Kind::Zip(z) => {
             let mut z = z.clone();
-            read_entry(z.by_name(path).ok()?)
+            let index = z.index_for_name(path)?;
+            rc_data::pack_zip::read_entry(&mut z, index)
         }
         Kind::Dir(root) => std::fs::read(file_in(root, path)?).ok(),
         Kind::Index { objects, map } => {
@@ -686,7 +678,7 @@ pub fn parse_id(id: &str) -> Option<String> {
 /// the colour `4294967295` is -1.
 pub fn read_int(v: &serde_json::Value) -> Option<i32> {
     let n = v.as_number()?;
-    n.as_i128().or_else(|| n.as_f64().map(|x| x as i128)).map(|n| n as i32)
+    n.as_i128().or_else(|| n.as_f64().map(|x| (x % 4_294_967_296.0) as i128)).map(|n| n as i32)
 }
 
 /// Test packs written in the temporary folder (the worktree's under the build queue).

@@ -12,6 +12,7 @@ pub mod model;
 pub mod ordered_json;
 pub mod pack_filter;
 pub mod pack_format;
+pub mod pack_zip;
 mod prepare;
 pub mod prop_index;
 pub mod rules;

@@ -7,32 +7,37 @@ use serde_json::json;
 use crate::source::testkit::dir;
 use crate::source::{Source, parse_id, read_int};
 
-/// Archive whose checksums are all wrong, in its two lists: the game's archive reader never compares them (checked with
-/// the game's Java), some servers count on it to protect their pack.
+/// Archive whose declared checksums and sizes are wrong, in its two lists: the game's archive reader never looks at them
+/// (checked with the game's Java), some servers count on it to protect their pack.
 #[test]
-fn a_wrong_checksum_does_not_hide_a_file() {
+fn wrong_checksums_and_sizes_do_not_hide_a_file() {
+    use zip::CompressionMethod::{Deflated, Stored};
     let path = dir("checksum", &[]).join("pack.zip");
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).expect("zip"));
     let meta = r#"{"pack":{"description":"t","min_format":97,"max_format":97}}"#;
     let long = "a texture ".repeat(100);
     let files = [("pack.mcmeta", meta), ("assets/minecraft/a.txt", "short"), ("assets/minecraft/b.txt", &long)];
-    for (name, text) in files {
-        zip.start_file(name, zip::write::SimpleFileOptions::default()).expect("entry");
-        zip.write_all(text.as_bytes()).expect("content");
+    for method in [Stored, Deflated] {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, text) in files {
+            let options = zip::write::SimpleFileOptions::default().compression_method(method);
+            zip.start_file(name, options).expect("entry");
+            zip.write_all(text.as_bytes()).expect("content");
+        }
+        let good = zip.finish().expect("zip").into_inner();
+        for wrong_checksum in [false, true] {
+            for size in [None, Some(0), Some(3), Some(99_999), Some(0xffff_fff0)] {
+                let mut bytes = good.clone();
+                rc_testdata::falsify_zip(&mut bytes, wrong_checksum, size);
+                std::fs::write(&path, bytes).expect("archive");
+                let case = format!("{method:?}, wrong checksum: {wrong_checksum}, size {size:?}");
+                let pack = Source::zip(&path).expect("archive").as_pack();
+                for (name, text) in files {
+                    assert_eq!(pack.read(name).as_deref(), Some(text.as_bytes()), "{name}, {case}");
+                }
+                assert_eq!(crate::packs::read_root(&path, "pack.mcmeta").as_deref(), Some(meta.as_bytes()), "{case}");
+            }
+        }
     }
-    zip.finish().expect("zip");
-    let mut bytes = std::fs::read(&path).expect("archive");
-    for (mark, checksum) in [(b"PK\x01\x02", 16), (b"PK\x03\x04", 14)] {
-        let entries: Vec<usize> = bytes.windows(4).enumerate().filter(|(_, w)| w == mark).map(|(at, _)| at).collect();
-        assert_eq!(entries.len(), files.len());
-        entries.into_iter().for_each(|at| bytes[at + checksum] ^= 0xff);
-    }
-    std::fs::write(&path, bytes).expect("archive");
-    let pack = Source::zip(&path).expect("archive").as_pack();
-    for (name, text) in files {
-        assert_eq!(pack.read(name).as_deref(), Some(text.as_bytes()), "{name}");
-    }
-    assert_eq!(crate::packs::read_root(&path, "pack.mcmeta").as_deref(), Some(meta.as_bytes()));
 }
 
 /// Folders of a pack, in any namespace, root and overlays.
@@ -62,8 +67,8 @@ fn identifiers() {
 #[test]
 fn integers() {
     let whole =
-        [json!(-1), json!(4_294_967_295_u32), json!(4_278_190_080_u32), json!(5_000_000_000_i64), json!(u64::MAX)];
-    let want = [-1, -1, -16_777_216, 705_032_704, -1].map(Some);
+        [json!(-1), json!(4_294_967_295_u32), json!(4_278_190_080_u32), json!(5_000_000_000_i64), json!(u64::MAX), json!(1e40)];
+    let want = [-1, -1, -16_777_216, 705_032_704, -1, 0].map(Some);
     assert_eq!(whole.each_ref().map(read_int), want);
     assert_eq!([json!(2.9), json!(-2.9), json!(4_294_967_295.5)].each_ref().map(read_int), [2, -2, -1].map(Some));
     assert_eq!([json!(true), json!("1"), json!(null)].each_ref().map(read_int), [None; 3]);
