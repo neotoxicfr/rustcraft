@@ -356,7 +356,9 @@ impl<'a> Conv<'a> {
         root.push(("entities".into(), Nbt::List(dc.entities.clone())));
         // Converted old chunk: blending and regeneration kept up to the full chunk.
         root.extend(dc.keep.iter().filter(|(k, _)| k != "InhabitedTime").cloned());
-        Nbt::Compound(root)
+        let mut root = Nbt::Compound(root);
+        crate::upgrade_data::to_disk(&mut root, self.height.sections);
+        root
     }
 
     /// Full server chunk (status `full`), light given; to save.
@@ -403,7 +405,7 @@ impl<'a> Conv<'a> {
         let finals = [Hm::OceanFloor, Hm::MotionBlockingNoLeaves, Hm::MotionBlocking, Hm::WorldSurface];
         let block_containers: Vec<&Container> = sections.iter().map(|s| &s.blocks).collect();
         let mut block_entities = self.block_entities(dc, false, disk, &block_containers);
-        block_entities.iter_mut().for_each(crate::loot::be::settle_stacks);
+        block_entities.iter_mut().for_each(crate::loot::be::settle_read);
         let (root_sections, disk_sections) = if keeping.slim {
             (Vec::new(), self.generated_disk_sections(nbt_sections, &sections, lazy, keeping))
         } else {

@@ -166,39 +166,42 @@ fn an_objective_follows_its_renamed_item() {
     assert_eq!(criteria, ["minecraft.used:minecraft.ocean_monument_map"]);
 }
 
-/// A file older than the conversion covers is not read, and no save writes over it; the others are
-/// saved. The old code read its fields under today's names (a warning time in seconds taken for
-/// ticks) and wrote that over the file.
+/// A file older than the conversion covers, with something in it that a rule changes, is not read, and
+/// no save writes over it; the others are saved. The old code read it as it was (an objective that
+/// counts a block renamed since) and wrote that over the file.
 #[test]
 fn a_file_too_old_to_convert_is_kept() {
     let (dir, data) = flat_world("kept");
-    let folder = minecraft_data(&crate::world::dimension_dir(&dir, OVERWORLD));
-    let border = folder.join("world_border.dat");
-    let old = dat(&with_version(snbt("{data: {size: 5000.0d, warning_time: 30}}"), TOO_OLD));
-    write(&border, &old);
+    let scoreboard = minecraft_data(&dir).join("scoreboard.dat");
+    let board = |version: i32| {
+        let objective = r#"{Name: "paths", CriteriaName: "minecraft.mined:minecraft.grass_path", DisplayName: "paths", RenderType: "integer"}"#;
+        dat(&with_version(snbt(&format!("{{data: {{Objectives: [{objective}]}}}}")), version))
+    };
+    let old = board(TOO_OLD);
+    write(&scoreboard, &old);
     let rules = minecraft_data(&dir).join("game_rules.dat");
     let run = |p: &mut Probe, command: &str| {
         let src = p.s.server_source();
         assert!(p.s.perform(src, command).0, "{command}");
     };
     let mut p = Probe::open(&dir, data.clone());
-    assert_eq!(p.s.cmd.border.warn_time, 300, "read under today's names");
-    run(&mut p, "worldborder set 300");
+    assert!(p.s.cmd.scores.objectives.is_empty(), "read under today's names");
+    run(&mut p, "scoreboard objectives add other dummy");
     run(&mut p, "gamerule minecraft:random_tick_speed 9");
     p.s.save(true);
     drop(p);
-    assert_eq!(std::fs::read(&border).expect("border"), old, "written over");
+    assert_eq!(std::fs::read(&scoreboard).expect("scoreboard"), old, "written over");
     let saved = nbtio::read_dat(&rules).expect("game rules");
     assert_eq!(saved.get("data").and_then(|d| nbtio::int(d, "minecraft:random_tick_speed")), Some(9));
     // Brought to this version (by the game): read and saved like any other.
-    write(&border, &dat(&with_version(snbt("{data: {size: 5000.0d, warning_time: 600}}"), DATA_VERSION)));
+    write(&scoreboard, &board(DATA_VERSION));
     let mut p = Probe::open(&dir, data);
-    assert_eq!((p.s.cmd.border.size, p.s.cmd.border.warn_time), (5000.0, 600));
-    run(&mut p, "worldborder set 300");
+    assert_eq!(p.s.cmd.scores.objectives.len(), 1);
+    run(&mut p, "scoreboard objectives add other dummy");
     p.s.save(true);
     drop(p);
-    let saved = nbtio::read_dat(&border).expect("border");
-    assert_eq!(saved.get("data").and_then(|d| nbtio::f64s::<1>(Some(&Nbt::List(vec![d.get("size")?.clone()])))), Some([300.0]));
+    let saved = nbtio::read_dat(&scoreboard).expect("scoreboard");
+    assert_eq!(nbtio::list(saved.get("data").and_then(|d| d.get("Objectives"))).len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -251,10 +254,10 @@ fn advancements_keep_their_order() {
 fn players_whose_progress_is_not_converted_do_not_enter() {
     let marker = nbtio::CONVERTS_FOR;
     let failing = format!(r#"{{"{marker}":"x","stats":{{}},"DataVersion":{OLD}}}"#);
-    // Short grass was renamed after this version.
-    let too_old = r#"{"stats":{"minecraft:mined":{"minecraft:grass":1}},"DataVersion":3000}"#.to_owned();
+    // The dirt path was renamed after this version.
+    let too_old = r#"{"stats":{"minecraft:mined":{"minecraft:grass_path":1}},"DataVersion":2586}"#.to_owned();
     let refused = "multiplayer.disconnect.invalid_player_data";
-    let cases = [("stats", &failing, refused), ("stats", &too_old, "data version 3000"), ("advancements", &failing, refused)];
+    let cases = [("stats", &failing, refused), ("stats", &too_old, "data version 2586"), ("advancements", &failing, refused)];
     let file = |dir: &Path, folder: &str, name: &str| {
         let uuid = nbtio::uuid_text(rc_client::offline_uuid(name));
         dir.join("players").join(folder).join(format!("{uuid}.json"))

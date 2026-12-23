@@ -54,7 +54,7 @@ struct TextInst {
     glyph: Glyph,
 }
 
-/// List to fill: `Depth` depth-tested, `Front` always visible, `Crosshair` after the hand.
+/// List to fill: `Depth` depth-tested, `Front` always visible, `Crosshair` after the hand, which may hide it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
     Depth,
@@ -90,11 +90,12 @@ struct Caches {
 }
 
 pub struct DebugLines {
-    /// Segments: opaque (write depth), translucent, always in front.
-    line_pipelines: [wgpu::RenderPipeline; 3],
+    /// Segments: opaque (write depth), translucent, always in front, the same writing depth, colours of the crosshair.
+    line_pipelines: [wgpu::RenderPipeline; 5],
     face_pipeline: wgpu::RenderPipeline,
     text_pipeline: wgpu::RenderPipeline,
-    front_text_pipeline: wgpu::RenderPipeline,
+    /// "Always in front" texts, then the same writing depth.
+    front_text_pipelines: [wgpu::RenderPipeline; 2],
     /// "Always in front" glyphs (sent after `texts`, in the same buffer).
     front_texts: Vec<TextInst>,
     front_text_count: u32,
@@ -211,7 +212,7 @@ impl DebugLines {
             [Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })]
         };
         let seg_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4, 3 => Float32];
-        let line = |compare: wgpu::CompareFunction, write: bool, blend: Option<wgpu::BlendState>| {
+        let biased_line = |compare, write, bias, blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("debug lines"),
                 layout: Some(&pl),
@@ -232,12 +233,13 @@ impl DebugLines {
                     targets: &target(blend),
                 }),
                 primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: depth(compare, write),
+                depth_stencil: depth(compare, write).map(|state| wgpu::DepthStencilState { bias, ..state }),
                 multisample: Default::default(),
                 multiview_mask: None,
                 cache: None,
             })
         };
+        let line = |compare, write, blend| biased_line(compare, write, wgpu::DepthBiasState::default(), blend);
         let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
         let face_attrs = wgpu::vertex_attr_array![
             0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Unorm8x4
@@ -342,7 +344,7 @@ impl DebugLines {
         let text_pipeline = text_pipe(crate::render::DEPTH_NEARER, true);
         // "Always in front" texts: no depth test, drawn from farthest to
         // nearest (the game tests them against each other on a cleared depth).
-        let front_text_pipeline = text_pipe(wgpu::CompareFunction::Always, false);
+        let front_text_pipelines = [false, true].map(|write| text_pipe(wgpu::CompareFunction::Always, write));
         let text_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Nearest,
@@ -358,10 +360,12 @@ impl DebugLines {
                 line(crate::render::DEPTH_NEARER, true, None),
                 line(crate::render::DEPTH_NEARER, false, alpha),
                 line(wgpu::CompareFunction::Always, false, alpha),
+                line(wgpu::CompareFunction::Always, true, alpha),
+                biased_line(crate::render::DEPTH_NEARER, true, crate::render::depth_bias(1, 1.0), None),
             ],
             face_pipeline,
             text_pipeline,
-            front_text_pipeline,
+            front_text_pipelines,
             front_texts: Vec::new(),
             front_text_count: 0,
             bind,
@@ -727,7 +731,10 @@ impl DebugLines {
     }
 
     fn draw_segments(&self, pass: &mut wgpu::RenderPass<'_>, list: usize, pipeline: usize) {
-        let r = self.ranges[list].clone();
+        self.draw_range(pass, self.ranges[list].clone(), pipeline);
+    }
+
+    fn draw_range(&self, pass: &mut wgpu::RenderPass<'_>, r: std::ops::Range<u32>, pipeline: usize) {
         let Some(buf) = self.segment_buffer.buffer() else { return };
         if r.is_empty() {
             return;
@@ -760,12 +767,12 @@ impl DebugLines {
         pass.draw(0..6, 0..self.text_count);
     }
 
-    fn draw_front_texts(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw_front_texts(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
         let (Some(buf), Some((bind, _))) = (self.text_buffer.buffer(), &self.text_bind) else { return };
         if self.front_text_count == 0 {
             return;
         }
-        pass.set_pipeline(&self.front_text_pipeline);
+        pass.set_pipeline(&self.front_text_pipelines[usize::from(writes_depth)]);
         pass.set_bind_group(1, bind, &[]);
         pass.set_vertex_buffer(0, buf.slice(..));
         pass.draw(0..6, self.text_count..self.text_count + self.front_text_count);
@@ -794,13 +801,43 @@ impl DebugLines {
                     self.draw_texts(pass);
                 }
             }
-            Layer::Front => {
-                self.draw_segments(pass, FRONT_OPAQUE, 2);
-                self.draw_segments(pass, FRONT_TRANSLUCENT, 2);
-                self.draw_front_texts(pass);
+            Layer::Front => self.draw_front(pass, false),
+            Layer::Crosshair => {
+                // Its black border, then its colours a little nearer: both hidden by the hand in front of them.
+                let std::ops::Range { start, end } = self.ranges[CROSSHAIR];
+                let colours = start + (end - start) / 2;
+                self.draw_range(pass, start..colours, 0);
+                self.draw_range(pass, colours..end, 4);
             }
-            Layer::Crosshair => self.draw_segments(pass, CROSSHAIR, 2),
         }
+    }
+
+    /// The layer [`Layer::Front`]. `writes_depth`: over the depth of the world, for the effects that read it.
+    pub fn draw_front(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
+        let pipeline = if writes_depth { 3 } else { 2 };
+        self.draw_segments(pass, FRONT_OPAQUE, pipeline);
+        self.draw_segments(pass, FRONT_TRANSLUCENT, pipeline);
+        self.draw_front_texts(pass, writes_depth);
+    }
+
+    /// 3D crosshair, one block in front of the eye and along the axes of the world: its black border, then its colours.
+    /// In the frame of the view, unlike the rest: neither the sway nor the fog of the world has a hold on it.
+    pub(crate) fn add_crosshair(&mut self, yaw: f32, pitch: f32, gui_scale: u32) {
+        let axes = crate::camera::view_rotation(yaw, pitch);
+        let centre = glam::Vec3::NEG_Z;
+        let end = |axis: usize| centre + axes.col(axis).truncate() * (0.01 * gui_scale as f32);
+        let colours = [0xFFFF_0000, 0xFF00_FF00, 0xFF7F_7FFF];
+        let lines = [([0xFF00_0000; 3], 4.0), (colours, 2.0)];
+        for (colours, width) in lines {
+            let axis =
+                |(axis, color)| Segment { a: centre.to_array(), b: end(axis).to_array(), color: rgba(color), width };
+            self.lists[CROSSHAIR].extend(colours.into_iter().enumerate().map(axis));
+        }
+    }
+
+    /// The frame shows the 3D crosshair (known as soon as the lists are filled).
+    pub fn shows_crosshair(&self) -> bool {
+        !self.lists[CROSSHAIR].is_empty()
     }
 
     /// The frame uploaded filled faces: their shader has no fog, so they show at any distance
@@ -1053,16 +1090,7 @@ pub fn fill(r: &mut crate::render::Renderer, s: &Scene<'_>, in_view: &FrameVisib
         lines.cache.chunks = None;
     }
     if s.crosshair && on("3d_crosshair") {
-        let c = rel.p(s.eye);
-        let c = [c[0] + f.x, c[1] + f.y, c[2] + f.z];
-        let k = 0.01 * s.gui_scale as f32;
-        let axes = [([k, 0.0, 0.0], 0xFFFF_0000), ([0.0, k, 0.0], 0xFF00_FF00), ([0.0, 0.0, k], 0xFF7F_7FFF)];
-        for (pass, width) in [(0, 4.0), (1, 2.0)] {
-            for (d, color) in axes {
-                let end = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
-                lines.line(Layer::Crosshair, c, end, if pass == 0 { 0xFF00_0000 } else { color }, width);
-            }
-        }
+        lines.add_crosshair(s.yaw, s.pitch, s.gui_scale);
     }
 }
 

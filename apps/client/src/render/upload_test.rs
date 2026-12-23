@@ -43,8 +43,10 @@ pub(crate) fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
     // A software adapter (WARP, llvmpipe) is not the real GPU these proofs are about.
     let hardware = adapter.filter(|a| a.get_info().device_type != wgpu::DeviceType::Cpu);
     let adapter = rc_testdata::need(hardware, "hardware GPU adapter")?;
-    // Blend of float targets requested if it exists, like the client (improved transparency).
-    let required_features = adapter.features() & wgpu::Features::FLOAT32_BLENDABLE;
+    // Blend and filtering of float images requested if they exist, like the client (improved transparency, depth read by
+    // the effects of packs).
+    let float32 = wgpu::Features::FLOAT32_BLENDABLE | wgpu::Features::FLOAT32_FILTERABLE;
+    let required_features = adapter.features() & float32;
     let desc = wgpu::DeviceDescriptor { required_features, ..Default::default() };
     Some(pollster::block_on(adapter.request_device(&desc)).expect("device"))
 }

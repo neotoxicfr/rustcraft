@@ -190,8 +190,16 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
 | `block_ticks`, `fluid_ticks` | lists | § 4.7 |
 | `PostProcessing` | list of lists of `short` | one list per section (index 0 = lowest section); each `short` = packed local position `x | y << 4 | z << 8` of a block taken up once the chunk and its 8 neighbours are `full` (a fluid flows, another block recomputes its shape), in the list's order, duplicates included. Filled in a `full` chunk whose neighbours were never all there (edge of the explored area), empty lists afterwards |
 | `structures` | compound | `starts` (structure starts, by id; read back: `generation-terrain.md` § 11.6) and `References` (by id, long array = packed chunks, `x` low bits / `z` high bits, containing the start) |
-| `entities` | list | **only** in non-`full` chunks (entities waiting for generation) |
-| a chunk's upgrade data, `blending_data`, `below_zero_retrogen` | compounds | optional, old worlds or generation blending |
+| `entities` | list | **only** in non-`full` chunks (entities waiting for generation) and in the chunks of a world of 1.16.5 or older (§ 4.8) |
+| `UpgradeData` | compound | optional, blocks the conversion of an old world marked for a shape update (below) |
+| `blending_data`, `below_zero_retrogen` | compounds | optional, old worlds or generation blending |
+
+`UpgradeData`: `Indices` (compound, one int array per section, by its number from the bottom: cells
+`y << 8 | z << 4 | x`), `Sides` (byte, one bit per side or corner to walk whole, from the north then
+clockwise), `neighbor_block_ticks` and `neighbor_fluid_ticks` (ticks held for the chunks around, as in
+§ 4.7). Run once, when the chunk and its 8 neighbours are there, between `PostProcessing` and the
+saved ticks (`rc-sim/src/upgrade_data.rs`): fences, panes and walls join, chests pair up. Until then it
+is saved with the chunk, empty lists left out, and not at all once no list and no side is left.
 
 26.3 statuses (generation order, read from the registry): `empty`, `structure_starts`,
 `structure_references`, `biomes`, `terrain` (groups noise, surface and caves of the old
@@ -295,7 +303,7 @@ components carried by the block, often empty), plus the type's own fields (e.g. 
 `LootTable`…; sign: `front_text`/`back_text`, `is_waxed`). Milestone 1: Rust singleplayer **keeps the
 compound it read as is** and only modifies it for the blocks it knows how to handle; a block entity whose
 block disappears is deleted; a placed block that requires one creates a minimal one (`id`, `x`, `y`, `z`,
-`components: {}`).
+`components: {}`). A container read with a `LootTable` is empty: the `Items` written beside it do not count.
 
 ### 4.7 Scheduled ticks
 `block_ticks` / `fluid_ticks`: compounds `{ i: block or fluid id, x, y, z (absolute),
@@ -314,6 +322,11 @@ An entity: `id`, `UUID` (int[4], most significant first), `Pos` (3 doubles), `Mo
 `NoGravity`, `Glowing`, `Tags`, `Passengers` (list of nested entities), `data`, then the specific
 fields (e.g. item frame: `Item`, `Facing`, `block_pos`, `ItemRotation`, `ItemDropChance`, `Fixed`,
 `Invisible`; mobs: `Health`, `attributes`, `equipment`, `Brain`, `PersistenceRequired`…).
+- The `entities` a chunk itself holds come to life when it becomes `full`, before its entity file is
+  read: of two with the same UUID, the one of the chunk stays. The chunk is then saved without them,
+  the entity file with them. Rust singleplayer (`rc-sim/src/chunk_entities.rs`): they stay in the chunk
+  as long as the entity file cannot be read nor written, and a chunk never rewritten (unknown block)
+  gives them only until its entity file has something for it.
 - The entity chunk is written **in full** on each save of its entities; if none
   remain, the location is **erased** (§ 3.3.5).
 - Milestone 1: entities kept as raw NBT, rewritten as is (except those removed by the
@@ -418,7 +431,7 @@ Principle: **Rust singleplayer rewrites the compound it read**, replacing only t
 handles; any unknown key (including from a future version or a mod) is copied as is.
 - Modified chunk: replace `sections` (blocks, unchanged biomes copied, light), `Heightmaps`,
   `block_entities`, `block_ticks`/`fluid_ticks` if handled, `LastUpdate`, `InhabitedTime`; keep
-  `structures`, `PostProcessing`, a chunk's upgrade data, `blending_data`, etc.
+  `structures`, `PostProcessing`, `UpgradeData`, `blending_data`, etc.
 - What the chunk keeps of the compound between saves need not hold what memory holds: a section
   memory gives back byte for byte (palette as held, keys in our order or in the game's) keeps only
   its key order. The game writes a compound in the order of its hash table (Java string hash,
@@ -520,11 +533,12 @@ converted like any other.
   rule before the conversion existed):
   - 5023 ⇒ opened as it is;
   - 4899 to 5022 (e.g. 5000) ⇒ opened, its data converted as it is read;
-  - below 4899 ⇒ files moved first (`datafix.md`), or, older than the conversion covers, refuse to
-    open and suggest going through the official 26.3 game first;
+  - from `OLDEST_CONVERTIBLE` (2852, `datafix.md`) to 4898 ⇒ upgraded first, its files moved, then
+    opened;
+  - older ⇒ refuse to open and suggest going through the official 26.3 game first;
   - newer ⇒ opened as it is, like the game, after the backup the world list offers.
 - Chunk with `DataVersion` < 5023, whatever the world's own version: converted as it is read from
-  4899 on; an older one is treated as not loadable (empty), never rewritten.
+  `OLDEST_CONVERTIBLE` on; an older one is treated as not loadable (empty), never rewritten.
 - World data pack other than `vanilla` that adds registries (biomes, dimensions…): taken at the
   opening, terrain included (`integrated-server.md`, "Data packs and terrain"). The dimensions a
   pack declares are not written back to `world_gen_settings.dat`, unlike the game: a world whose

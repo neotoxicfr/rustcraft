@@ -55,8 +55,8 @@ fn each_family_has_its_case() {
         (&[terrain][..], &[][..]),
         (&free[..2], &[]),
         (&[text], &["mine:good"]),
-        (&[], &["minecraft:blur"]),
-        (&[], &["mine:good", "minecraft:entity_outline"]),
+        // Drawn with in part: the light and improved transparency are ours.
+        (&["minecraft:core/screenquad", "minecraft:core/blit_screen"], &[]),
     ] {
         assert_eq!(of(programs, chains, None, DRAWN), Some(Case::PartlyIgnored), "{programs:?} {chains:?}");
         // The compiler is there, so the player is not told to look for it.
@@ -66,6 +66,14 @@ fn each_family_has_its_case() {
     }
     // The effects are drawn, those of the pack and those it hides from the game.
     assert_eq!(of(&["minecraft:post/invert"], &["mine:good", "minecraft:invert"], None, DRAWN), None);
+    // So are those with a moment of their own, and the full-screen copies. They were said to be ignored.
+    let copies = ["blit_depth", "blit_screen", "integrate_depth"].map(|name| format!("minecraft:core/{name}"));
+    let copies = copies.each_ref().map(String::as_str);
+    assert_eq!(of(&copies, &["minecraft:blur", "minecraft:entity_outline"], None, DRAWN), None);
+    // Unless this engine cannot draw with one.
+    let mut s = shaders(vec![pack("p", &copies, &[])], None);
+    s.left_out.insert(copies[1].to_owned());
+    assert_eq!(case(&s, &s.replaced.by_pack[0], DRAWN), Some(Case::PartlyIgnored));
     // The game does not show these either: left from another version, own to the pack, or unreadable.
     let unused =
         ["minecraft:core/rendertype_solid", "minecraft:core/position", "minecraft:post/mine", "mine:core/terrain"];
