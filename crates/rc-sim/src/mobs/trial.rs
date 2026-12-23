@@ -1440,7 +1440,7 @@ impl Server {
             pr.shoot([0.0, -1.0, 0.0], pow, unc);
             self.proj_spawn(pr, &one);
         } else {
-            self.spawn_item(o.pos, [0.0; 3], stack, 0);
+            self.spawn_item_random(o.pos, stack, 0);
         }
         self.level_event(3021, bp, 1);
         self.game_event_src("minecraft:entity_place", o.pos, None, None);

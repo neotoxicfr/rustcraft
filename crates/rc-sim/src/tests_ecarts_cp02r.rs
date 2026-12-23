@@ -285,6 +285,30 @@ fn an_ominous_item_spawner_shoots_one_of_each_projectile() {
     finish(p, dir);
 }
 
+/// What an ominous item spawner drops hops aside like any other drop: up at 0.2, sideways at 0.1 at
+/// most, its own way each time, and the client is told so. Before: it fell straight down.
+#[test]
+fn what_an_ominous_item_spawner_drops_hops_aside() {
+    let (mut p, dir) = open("cp02r-ominous-hop");
+    let mut ways = Vec::new();
+    for _ in 0..4 {
+        let _ = p.take_events();
+        release(&mut p, "{id:\"minecraft:diamond\",count:1}");
+        let item = p.s.life.drops.last().expect("dropped").id;
+        let told = entity_events(&p).into_iter().find_map(|e| match e {
+            EntityEvent::Add(a) if a.id == item => Some(a.velocity),
+            _ => None,
+        });
+        let [x, y, z] = told.expect("announced");
+        assert!((y - 0.2).abs() < 1e-3, "up at {y}");
+        assert!(x.abs() <= 0.1 && z.abs() <= 0.1 && (x, z) != (0.0, 0.0), "aside at {x}, {z}");
+        ways.push((x, z));
+        p.s.life.drops.clear();
+    }
+    assert!(ways.iter().any(|w| *w != ways[0]), "always the same way: {ways:?}");
+    finish(p, dir);
+}
+
 /// Gone to another world, a cube turns to a new direction of its own and a rabbit to the origin of
 /// that world, as if just made. Before: they kept the last way their goals had chosen.
 #[test]
