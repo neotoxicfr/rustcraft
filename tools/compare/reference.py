@@ -1,0 +1,251 @@
+"""The installed official game as a reference: it plays scenes, generates chunks or serves a world,
+without window, account, download or dedicated server (development tool, `tools/compare/README.md`).
+
+    python -I tools/compare/reference.py gen WORLD [--seed 1] [--preset minecraft:flat] [--no-structures]
+                                             [--dimension minecraft:overworld] [--chunks X0 Z0 X1 Z1]
+        creates WORLD and generates the box of chunks; the order in which the game decorated them, a
+        `dimension x z` line each, goes to WORLD.order
+    python -I tools/compare/reference.py scene WORLD SCENE... --out FOLDER [--before SCENE] [--keep]
+        plays each scene in its own copy of WORLD, all in one start of the game; FOLDER receives
+        NAME.txt for each scene and the game's log, java.log. --before: a script played first in each
+        copy; --keep: the copies are saved and stay in FOLDER/worlds
+    python -I tools/compare/reference.py serve WORLD [--port 25599] [--seconds 60]
+        opens WORLD itself to players, in offline mode, on 127.0.0.1 only
+
+A scene is a text file, one step a line, `#` for a comment; what is not a word below is a command of
+the game, run by the server (`/tick`, `/seed`: with their slash). A step which cannot be read fails the
+scene, whose record is then removed. The player (creative) must be sent near the scene, or its chunks
+do not tick.
+
+    distance N                view and simulation distances, in chunks; 12 without this word. Each chunk
+                              which ticks draws from its level's generator: two sides to compare must
+                              have the same distance
+    load X0 Z0 X1 Z1          waits, the world standing still, for these chunks to tick, then puts the
+                              randomness back to a known state
+    region X0 Y0 Z0 X1 Y1 Z1  box of blocks to record, in the player's dimension; recorded at once
+    seed N                    seed of the next generator created (the following ones: N + 1, N + 2...)
+    nextid N                  number of the next entity
+    settle N                  N ticks, not recorded
+    tick N (or wait N)        N ticks, recorded
+
+A record is a line per change of a block, `TICK b X Y Z STATE`, and per entity (players aside) and
+tick, `TICK e KIND id N pos X Y Z mot X Y Z rot YAW PITCH ground BOOL hp HEALTH rng STATE`: numbers as
+the bits of the game's own, and the state of the entity's generator after the tick.
+
+Two runs give the same bytes: seeds, dates, clock and orders are fixed (`tools/compare/README.md`),
+and a tick only starts when the work of the one before is over. A scene gives the same record alone or
+among others. `serve` follows the real clock, with the game's threads: two runs of it differ.
+Game folder, version and Java: as `tools/extractor/datafix_oracle/oracle.py`. One start of the game
+at a time: it takes up to 3 GB.
+"""
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/extractor/datafix_oracle"))
+import oracle  # noqa: E402
+
+SOURCES = [ROOT / "tools/extractor/reference" / name for name in ("FixedSeeds.java", "RefServer.java")]
+TARGET = ROOT / "target/compare"
+MARK = "[ref]\t"
+# A game which hangs must not hold an unattended run for ever.
+LIMIT = 1800
+
+
+def build(java: str, classpath: str) -> Path:
+    """Folder of the compiled reference server, compiled once per version of its sources and the game."""
+    digest = hashlib.sha256("\0".join([java, classpath]).encode())
+    for source in SOURCES:
+        digest.update(source.read_bytes())
+    built = TARGET / "java" / digest.hexdigest()[:16]
+    if built.is_dir():
+        return built
+    built.parent.mkdir(parents=True, exist_ok=True)
+    fresh = Path(tempfile.mkdtemp(dir=built.parent))
+    try:
+        compiler = [java, "-m", "jdk.compiler/com.sun.tools.javac.Main", "-proc:none", "-nowarn", "-XDsuppressNotes", "-d", str(fresh)]
+        if subprocess.run([*compiler, "-cp", classpath, *map(str, SOURCES)]).returncode:
+            raise SystemExit("the reference server does not build with this game and this Java")
+        # The agent's classes are found on the class path, with the server's.
+        with zipfile.ZipFile(fresh / "agent.jar", "w") as jar:
+            jar.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nPremain-Class: FixedSeeds\n\n")
+        try:
+            fresh.rename(built)
+        except OSError:
+            # Another run has just built the same.
+            if not built.is_dir():
+                raise
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
+    return built
+
+
+def command(java: str, classpath: str, built: Path, *args) -> list[str]:
+    return [
+        java,
+        "-Xmx3G",
+        # The same hash code for all objects: Java's own, drawn at each start, orders the game's maps and
+        # sets of objects which have none (chunks to decorate, recipes used by a furnace...).
+        "-XX:+UnlockExperimentalVMOptions",
+        "-XX:hashCode=2",
+        "-Duser.timezone=UTC",
+        "-Duser.language=en",
+        "-Duser.country=US",
+        f"-javaagent:{built / 'agent.jar'}",
+        "-cp",
+        str(built) + os.pathsep + classpath,
+        "RefServer",
+        *map(str, args),
+    ]
+
+
+def run(log: Path, *args, scenes: str = "", limit: float = LIMIT):
+    """Runs the reference server; gives each line it reports, as its words, and fails if it does."""
+    mc = oracle.game_dir()
+    java = oracle.java(mc)
+    classpath = os.pathsep.join(oracle.classpath(mc, oracle.game_version()))
+    built = build(java, classpath)
+    # The game writes a folder of logs where it runs.
+    work = TARGET / "run"
+    work.mkdir(exist_ok=True)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile("w+", encoding="utf-8", dir=TARGET) as given, open(log, "w", encoding="utf-8") as kept:
+        given.write(scenes)
+        given.seek(0)
+        with subprocess.Popen(
+            command(java, classpath, built, *args),
+            cwd=work,
+            stdin=given,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+        ) as game:
+            try:
+                for line in lines_until(game, limit):
+                    kept.write(line)
+                    if line.startswith(MARK):
+                        yield line.rstrip("\n").split("\t")[1:]
+                code = game.wait()
+            finally:
+                game.kill()
+    if code:
+        raise SystemExit(f"the reference failed (code {code}): see {log}")
+
+
+def lines_until(game: subprocess.Popen, limit: float):
+    """Lines of the game's output; the game is stopped once the limit, in seconds, is over."""
+    stop = threading.Timer(limit, game.kill)
+    stop.start()
+    try:
+        yield from game.stdout
+    finally:
+        stop.cancel()
+
+
+def scene_list(scenes: list[Path], out: Path, before: Path | None) -> str:
+    """What the server reads: a line per scene, its record, its copy of the world and its scripts."""
+    names = {}
+    for scene in scenes:
+        if not scene.is_file():
+            raise SystemExit(f"{scene}: no such scene")
+        if (other := names.setdefault(scene.stem, scene)) is not scene:
+            raise SystemExit(f"{scene} and {other} would write the same record")
+    head = [before.resolve()] if before else []
+    return "".join(
+        "\t".join(map(str, [out / f"{name}.txt", out / "worlds" / name, *head, scene.resolve()])) + "\n"
+        for name, scene in names.items()
+    )
+
+
+def play(world: Path, scenes: list[Path], out: Path, before: Path | None = None, keep: bool = False):
+    """Plays the scenes; gives (name, passed, ticks, seconds) for each."""
+    if not (world / "level.dat").is_file():
+        raise SystemExit(f"{world}: no world there")
+    out = out.resolve()
+    listed = scene_list(scenes, out, before)
+    # Of an earlier run, perhaps interrupted.
+    shutil.rmtree(out / "worlds", ignore_errors=True)
+    (out / "worlds").mkdir(parents=True)
+    # A scene cut short leaves no record: it would pass for a whole one.
+    unfinished = {out / f"{scene.stem}.txt" for scene in scenes}
+    for record in unfinished:
+        record.unlink(missing_ok=True)
+    try:
+        for word, *rest in run(out / "java.log", "scene", world.resolve(), *(["keep"] if keep else []), scenes=listed):
+            if word == "error":
+                print(*rest, file=sys.stderr)
+            elif word == "scene":
+                record, state, ticks, seconds = rest
+                if state == "ok":
+                    unfinished.discard(Path(record))
+                yield Path(record).stem, state == "ok", int(ticks), float(seconds)
+    finally:
+        for record in unfinished:
+            record.unlink(missing_ok=True)
+        if not keep:
+            shutil.rmtree(out / "worlds", ignore_errors=True)
+
+
+def generate(world: Path, seed: int, preset: str, structures: bool, dimension: str, box: list[int]) -> None:
+    if world.exists():
+        raise SystemExit(f"{world} exists already")
+    world.parent.mkdir(parents=True, exist_ok=True)
+    args = [world.resolve(), seed, preset, str(structures).lower(), dimension, *box]
+    try:
+        for words in run(world.with_name(world.name + ".log"), "gen", *args):
+            print(*words)
+    except BaseException:
+        # Half a world would pass for a whole one.
+        shutil.rmtree(world, ignore_errors=True)
+        raise
+
+
+def serve(world: Path, port: int, seconds: int) -> None:
+    for words in run(world.with_name(world.name + ".log"), "serve", world.resolve(), port, seconds, limit=LIMIT + seconds):
+        print(*words, flush=True)
+
+
+def main(argv=None) -> None:
+    sys.stdout.reconfigure(errors="backslashreplace")
+    parser = argparse.ArgumentParser(description="The installed official game as a reference (see the top of this file).")
+    modes = parser.add_subparsers(dest="mode", required=True)
+    p = modes.add_parser("scene", help="play scenes and record them")
+    p.add_argument("world", type=Path)
+    p.add_argument("scenes", type=Path, nargs="+")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--before", type=Path)
+    p.add_argument("--keep", action="store_true")
+    p = modes.add_parser("gen", help="create a world and generate chunks")
+    p.add_argument("world", type=Path)
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--preset", default="minecraft:flat")
+    p.add_argument("--no-structures", dest="structures", action="store_false")
+    p.add_argument("--dimension", default="minecraft:overworld")
+    p.add_argument("--chunks", type=int, nargs=4, default=[0, 0, 0, 0], metavar=("X0", "Z0", "X1", "Z1"))
+    p = modes.add_parser("serve", help="open a world to players of this machine")
+    p.add_argument("world", type=Path)
+    p.add_argument("--port", type=int, default=25599)
+    p.add_argument("--seconds", type=int, default=60)
+    a = parser.parse_args(argv)
+    match a.mode:
+        case "scene":
+            for name, passed, ticks, seconds in play(a.world, a.scenes, a.out, a.before, a.keep):
+                print(f"{name:32} {'ok' if passed else 'FAILED':6} {ticks:6} ticks {seconds:7.2f} s", flush=True)
+        case "gen":
+            generate(a.world, a.seed, a.preset, a.structures, a.dimension, a.chunks)
+        case "serve":
+            serve(a.world, a.port, a.seconds)
+
+
+if __name__ == "__main__":
+    main()

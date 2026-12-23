@@ -30,3 +30,6 @@ jar (the server jar when the game is incomplete).
 `datafix_oracle/` (development tool, run by hand through its `oracle.py`) calls the game's own data
 conversion on NBT files we write, to give the reference outputs of the `rc-datafix` comparison
 tests (`docs/specs/datafix.md`, Proof). Its tests: `test_oracle.py`, in the same folder.
+
+`reference/` (development tool, run through `tools/compare/reference.py`) starts the game's own
+server code to play scenes and record what happens at each tick: see `tools/compare/README.md`.
