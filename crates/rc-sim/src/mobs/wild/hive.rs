@@ -321,6 +321,7 @@ pub fn empty_all(s: &mut Server, p: [i32; 3], player: bool, status: Release) {
     let sedated = smokey(s, p);
     // The installed player emptied the hive: the bees it angers deal with them.
     let breaker = s.lan.is_some().then_some(s.player_id);
+    let attackable = s.player_attackable();
     for id in released {
         let pp = s.pos;
         if let Some(i) = s.mob_index(id)
@@ -329,7 +330,7 @@ pub fn empty_all(s: &mut Server, p: [i32; 3], player: bool, status: Release) {
         {
             if sedated {
                 b.wild.stay_out = 400;
-            } else {
+            } else if attackable {
                 b.target = Some(Ent::Player);
                 if let Some(breaker) = breaker {
                     b.bind_to_player(breaker);
@@ -340,7 +341,8 @@ pub fn empty_all(s: &mut Server, p: [i32; 3], player: bool, status: Release) {
 }
 
 /// Bees without a target within ±8/±6/±8 → a random player of the area (spectators aside),
-/// drawn for each bee.
+/// drawn for each bee. One drawn that a bee may not attack (dead, in creative mode, in Peaceful)
+/// leaves it without a target.
 pub fn anger_nearby(s: &mut Server, p: [i32; 3]) {
     let area = rc_physics::Aabb {
         min: [f64::from(p[0]) - 8.0, f64::from(p[1]) - 6.0, f64::from(p[2]) - 8.0],
@@ -359,12 +361,13 @@ pub fn anger_nearby(s: &mut Server, p: [i32; 3]) {
     let bound = s.lan.is_some();
     for id in ids {
         let Some(i) = s.mob_index(id) else { continue };
-        if s.mobs.list.get(i).is_some_and(|b| b.target.is_none()) {
+        if s.mobs.list.get(i).is_some_and(|b| !has_valid_target(s, b)) {
             let len = i32::try_from(players.len()).unwrap_or(i32::MAX);
             let picked = players[usize::try_from(s.mobs.rng.next_int_bound(len)).unwrap_or(0)];
+            let attackable = player_attackable_by_id(s, picked);
             if let Some(b) = s.mobs.list.get_mut(i) {
-                b.target = Some(Ent::Player);
-                if bound {
+                b.target = attackable.then_some(Ent::Player);
+                if bound && attackable {
                     b.bind_to_player(picked);
                 }
             }
@@ -372,14 +375,36 @@ pub fn anger_nearby(s: &mut Server, p: [i32; 3]) {
     }
 }
 
-/// Entity ids of the living players of the world the server works in whose box touches `area`,
-/// spectators aside (the installed one first; in singleplayer, the player alone).
+/// Whether bee `b` has a target it may still attack: the game reads any other as none.
+fn has_valid_target(s: &Server, b: &Mob) -> bool {
+    match b.target {
+        None => false,
+        Some(Ent::Player) => player_attackable_by_id(s, b.bound_player().unwrap_or(s.player_id)),
+        Some(t) => s.can_attack(b, t),
+    }
+}
+
+/// [`Server::player_attackable`] of the player of entity `id`, installed or not.
+fn player_attackable_by_id(s: &Server, id: i32) -> bool {
+    if id == s.player_id {
+        return s.player_attackable();
+    }
+    s.level.difficulty_id() != 0
+        && s.lan_others_here().any(|c| {
+            c.player_id == id && !matches!(c.game_mode, 1 | 3) && !c.vit.dead && c.vit.health > 0.0
+        })
+}
+
+/// Entity ids of the players of the world the server works in whose box touches `area`,
+/// spectators aside, the dead not yet removed included (the installed one first; in
+/// singleplayer, the player alone).
 fn players_in_area(s: &Server, area: &rc_physics::Aabb) -> smallvec::SmallVec<[i32; 8]> {
     let mut found = smallvec::SmallVec::new();
     if s.game_mode != 3 && s.player_present_here() && s.player_aabb().intersects(area) {
         found.push(s.player_id);
     }
-    found.extend(s.other_players_in(area).into_iter().map(|(id, ..)| id));
+    let others = s.lan_others_here().filter(|c| c.game_mode != 3 && super::super::guest_box(c).intersects(area));
+    found.extend(others.map(|c| c.player_id));
     found
 }
 
