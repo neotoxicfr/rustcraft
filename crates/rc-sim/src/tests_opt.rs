@@ -147,7 +147,12 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// Then ECART-M06: ground items and falling blocks save the UUID the clients know them by, no longer
 /// one made from their identifier, the only cause of the change (with the former UUIDs
 /// 5be7ceef…6dc4, 713 comes back, measured).
-const EXPECTED_NEW: (&str, usize) = ("3398a1633de41d4b6097a088eb0924f5e0e613b69ebbaf4d930ac385229f7e60", 713);
+/// Then ECART-AM-6: the entities a structure places come to life with their chunk and join its entity
+/// file, the only cause of the change (a05fc693…f5fb, 714 with that commit, the value above right
+/// before it, measured). Then ECART-M16: mobs appear with their head and their body to the south
+/// (92f68cb9…1abf, 714), and the zombie of a chicken sits behind its middle; both taken out
+/// a05fc693…f5fb, 714 comes back (measured).
+const EXPECTED_NEW: (&str, usize) = ("71c2aba7165336027f00f95beefdda9036f121e1c09113c0500ed2e40725eb96", 714);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -354,7 +359,10 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// cause of the change (without it bbf937cd…9a53, 373 comes back, measured).
 /// Then ECART-M12: the `AbsorptionAmount` of the mobs (see `EXPECTED_NEW`), the only cause of the
 /// change (without it ef079458…08ee, 373 comes back, measured).
-const EXPECTED_MECH: (&str, usize) = ("280ce6d7997720cc1431ce8fe71aeb7c96c824cd3bfe5d01fb9fe0c5520f30f7", 373);
+/// Then ECART-AM-6, the entities placed by structures (see `EXPECTED_NEW`): 0ff2d11b…bd25, 376. Then
+/// ECART-M16, the mobs that appear to the south (see `EXPECTED_NEW`), the only cause of the change
+/// (without it 0ff2d11b…bd25, 376 comes back, measured).
+const EXPECTED_MECH: (&str, usize) = ("6fabc348ecd6e70478625da12970bb9fd6800982cf5a55212e868133cc1bdc84", 376);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
