@@ -345,3 +345,23 @@ fn a_suggestion_does_not_replace_the_text_of_the_chat_under_the_dialog() {
         assert!(!without_effect(other), "{other}");
     }
 }
+
+/// The warning is a screen like the others: reached with Tab and Enter, its first button has the focus;
+/// with the mouse, none has. What was used last on it counts back in the dialog.
+#[test]
+fn the_warning_opened_with_the_keyboard_starts_focused() {
+    let Some(gui) = interface() else { return };
+    let chosen = |s: &Screen| s.warning.as_ref().expect("warning").panel.focus;
+    let mut s = laid_out(&gui, r#"{"type":"notice","title":"T"}"#);
+    s.key(&gui, KeyCode::Tab, None, NONE, false);
+    assert_eq!(focus(&s), Some(WARN));
+    s.key(&gui, KeyCode::Enter, None, NONE, false);
+    assert_eq!(chosen(&s), Some(0));
+    s.warning.as_mut().expect("warning").panel.keyboard = false;
+    s.warning_back();
+    assert!(s.warning.is_none() && !s.last_input_is_keyboard());
+    let mut s = laid_out(&gui, r#"{"type":"notice","title":"T"}"#);
+    let at = middle(&s, WARN);
+    s.press_at(&gui, at, false, Instant::now(), false);
+    assert_eq!(chosen(&s), None);
+}

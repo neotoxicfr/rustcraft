@@ -960,11 +960,6 @@ impl Menus {
         !self.aside.is_empty()
     }
 
-    /// Another screen took the place of the dialog: those under it do not come back.
-    pub fn forget_aside(&mut self) {
-        self.aside.clear();
-    }
-
     /// Opens a screen over the others; `keyboard`: opened by keyboard (initial focus).
     pub fn open(&mut self, id: Id, keyboard: bool) {
         let mut panel = Panel::default();

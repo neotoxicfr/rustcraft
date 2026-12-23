@@ -78,3 +78,16 @@ fn the_chat_remembers_a_navigation_key() {
     c.note_navigation(false);
     assert!(!c.navigated());
 }
+
+/// A suggestion of a dialog over the chat is lost, but the text kept from the last time no longer
+/// counts as a draft: typed over, it is not erased whole.
+#[test]
+fn a_suggestion_ends_the_draft_under_a_dialog() {
+    let mut c = Chat { draft: Some("half a sentence".into()), ..Default::default() };
+    c.open("");
+    assert!(c.input.as_ref().expect("open").is_draft);
+    c.no_longer_draft();
+    c.shown_again();
+    let i = c.input.as_ref().expect("open");
+    assert!(!i.is_draft && i.value() == "half a sentence");
+}

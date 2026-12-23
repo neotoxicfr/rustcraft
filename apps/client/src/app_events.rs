@@ -221,22 +221,13 @@ impl App {
                 }
             }
             Event::OpenScreen { window, kind, title } => {
-                self.leave_dialog_and_chat();
                 self.inventory.open(window, menu::Kind::from_registry(kind), title.map(|t| *t));
                 self.screens.show();
                 self.keys.clear();
                 self.grab(false);
             }
-            Event::ContainerClosed => {
-                self.inventory.container = None;
-                // Whatever the screen shown is, it closes.
-                let shown = self.screens.open || self.exact.dialog.is_some() || self.chat.is_open();
-                self.leave_dialog_and_chat();
-                if shown {
-                    self.screens.hide();
-                    self.mouse_to_game();
-                }
-            }
+            // The screen shown closed in `deliver`, whichever it was.
+            Event::ContainerClosed => {}
             ev @ (Event::MerchantOffers(_)
             | Event::UpdateRecipes(_)
             | Event::MountScreen { .. }

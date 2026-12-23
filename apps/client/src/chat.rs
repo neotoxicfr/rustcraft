@@ -819,6 +819,13 @@ impl Chat {
         self.input.as_ref().is_some_and(|i| i.navigated)
     }
 
+    /// Text of the open chat no longer shown as the draft kept from the last time.
+    pub fn no_longer_draft(&mut self) {
+        if let Some(i) = &mut self.input {
+            i.is_draft = false;
+        }
+    }
+
     /// The chat is the screen shown again after another one: text kept, cursor at its end, the arrows
     /// start again from the last message sent.
     pub fn shown_again(&mut self) {

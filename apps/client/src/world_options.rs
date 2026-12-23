@@ -1560,9 +1560,10 @@ impl crate::App {
             && self.session.link.names.phase() == rc_data::Phase::Configuration
         {
             self.menus.close_all();
-            // The dialog of the world leaves; one already received in configuration stays.
-            if !self.exact.dialog.as_ref().is_some_and(|d| d.configuration) {
-                self.leave_dialog_and_chat();
+            if crate::dialog::leaves_with_the_world(self.exact.dialog.as_ref()) {
+                self.leave_screen();
+            } else {
+                self.leave_under_dialog();
             }
             self.front.open_reconfig();
             self.grab(false);

@@ -161,6 +161,11 @@ impl App {
         top_of(&self.shown())
     }
 
+    /// Screen shown, the reloading of the packs over it left out: it is not one.
+    pub(crate) fn screen_shown(&self) -> Top {
+        top_of(&Shown { reload: false, ..self.shown() })
+    }
+
     /// Screen that comes back when the server dialog closes.
     pub(crate) fn screen_under_dialog(&self) -> Top {
         let menu = self.menus.is_aside().then_some(false);

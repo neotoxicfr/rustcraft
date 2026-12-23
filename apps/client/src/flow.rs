@@ -912,8 +912,8 @@ impl App {
         self.debug.logs.reset();
         self.chat.disconnected();
         self.hud.leave_world();
+        self.leave_under_dialog();
         self.inventory = Default::default();
-        self.screens.hide();
         self.death = None;
         self.dimension.clear();
         self.spawn = None;

@@ -521,7 +521,7 @@ impl crate::App {
     /// Closing a screen outside a container (Esc, Done, forced closing).
     pub(crate) fn close_overlay(&mut self) {
         match self.special.overlay.take() {
-            Some(Overlay::Sign(s)) => self.sign_close(*s),
+            Some(Overlay::Sign(s)) => self.sign_close(&s),
             Some(Overlay::Book(b)) if b.is_lectern() => {
                 self.special.overlay = Some(Overlay::Book(b));
                 self.close_screen();
@@ -535,7 +535,7 @@ impl crate::App {
 
     /// Opens a screen outside a container.
     pub(crate) fn open_overlay(&mut self, o: Overlay) {
-        self.leave_dialog_and_chat();
+        self.leave_screen();
         self.special.overlay = Some(o);
         self.keys.clear();
         self.grab(false);
@@ -777,7 +777,10 @@ impl crate::App {
                 _ => self.work_tick(s),
             }
         }
-        if let Some(Overlay::Sign(_)) = &self.special.overlay {
+        // Under a dialog the editor is not the screen shown: checked again when it is back.
+        if let Some(Overlay::Sign(_)) = &self.special.overlay
+            && self.exact.dialog.is_none()
+        {
             self.sign_tick();
         }
         if let Some(Overlay::Op(_)) = &self.special.overlay {

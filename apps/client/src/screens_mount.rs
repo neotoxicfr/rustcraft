@@ -8,7 +8,7 @@ use crate::menu_special::{Mount, MountKind, Sp};
 use crate::special::{Ctx, ModelReq};
 
 /// Recognised mount: kind, saddle and body active, from the entity kind and its data.
-fn mount_of(e: &crate::entities::Entity, cols: i32) -> Option<Mount> {
+pub(crate) fn mount_of(e: &crate::entities::Entity, cols: i32) -> Option<Mount> {
     let k = e.kind.strip_prefix("minecraft:").unwrap_or(&e.kind);
     let adult = !e.baby();
     // Flags (index 18, after the 2 values of the "growing mob" layer): 2 = tamed equine;
@@ -75,7 +75,6 @@ impl crate::App {
         let Some(e) = self.entities.map.get(&entity) else { return };
         let Some(m) = mount_of(e, columns) else { return };
         let title = display_name(e);
-        self.leave_dialog_and_chat();
         self.inventory.open(window, Kind::Special(Sp::Mount(m)), Some(title));
         if let Some(c) = &mut self.inventory.container {
             c.extra.work.mount_entity = Some(entity);

@@ -387,7 +387,7 @@ impl crate::App {
     pub(crate) fn open_win_screen(&mut self) {
         let assets = self.assets.clone();
         self.win = Some(crate::win_screen::WinScreen::new(true, &self.local_name, |p| assets.read(p)));
-        self.leave_dialog_and_chat();
+        self.leave_screen();
         self.bed.in_bed_chat = false;
         self.keys.clear();
         self.grab(false);

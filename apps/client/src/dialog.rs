@@ -1173,14 +1173,22 @@ impl Screen {
 
     /// New server dialog: under the warning, it becomes the back screen.
     fn hand_over(&mut self, next: &mut Screen) {
-        next.warning = self.warning.take();
         next.keyboard = self.last_input_is_keyboard();
+        next.warning = self.warning.take();
     }
 
     /// The last input of the screen shown was Tab or an arrow.
-    fn last_input_is_keyboard(&self) -> bool {
-        let panel = self.waiting.as_ref().map(|w| &w.panel).or_else(|| self.ui.as_ref().map(|ui| &ui.panel));
+    pub(crate) fn last_input_is_keyboard(&self) -> bool {
+        let over = self.warning.as_ref().map(|w| &w.panel).or_else(|| self.waiting.as_ref().map(|w| &w.panel));
+        let panel = over.or_else(|| self.ui.as_ref().map(|ui| &ui.panel));
         panel.map_or(self.keyboard, |p| p.keyboard)
+    }
+
+    /// The dialog is back from another screen, whose last input was Tab or an arrow (`keyboard`) or not.
+    pub(crate) fn note_last_input(&mut self, keyboard: bool) {
+        if let Some(ui) = &mut self.ui {
+            ui.panel.keyboard = keyboard;
+        }
     }
 
     /// The dialog gives way to a confirmation, or an action shows it anew: the component activated with
@@ -1198,7 +1206,9 @@ impl Screen {
         if self.back_closes {
             return Outcome::Close;
         }
+        let keyboard = self.last_input_is_keyboard();
         self.warning = None;
+        self.note_last_input(keyboard);
         Outcome::Done
     }
 
@@ -1716,7 +1726,7 @@ impl Screen {
         for e in ev {
             match e {
                 Event::Press(WARN) => {
-                    self.warning = Some(warn_screen(gui, solo));
+                    self.warning = Some(warn_screen(gui, solo, self.last_input_is_keyboard()));
                     self.shown_again();
                 }
                 Event::Press(id) if id >= FOOT => out = self.press(self.dialog.grid.len() + (id - FOOT) as usize),
@@ -1773,7 +1783,7 @@ impl Screen {
 
 /// Input of a screen made of buttons only (warning, waiting for a response): what its panel returns
 /// and whether Escape was pressed. `None`: not an input of the screen.
-fn buttons_input(
+pub(crate) fn buttons_input(
     panel: &mut Panel,
     event: &WindowEvent,
     m: Option<(f32, f32)>,
@@ -1843,12 +1853,14 @@ fn draw_wait(gui: &mut Gui, q: &wgpu::Queue, wait: &mut Waiting, mouse: Option<(
     wait.panel.draw(gui, q, mouse, time);
 }
 
-/// Warning: title, text (cut at L − 50, 15 lines), "Disconnect" / "Back".
-fn warn_screen(gui: &Gui, solo: bool) -> Warn {
+/// Warning: title, text (cut at L − 50, 15 lines), "Disconnect" / "Back". `keyboard`: the last input
+/// was Tab or an arrow, the first button takes the focus.
+fn warn_screen(gui: &Gui, solo: bool, keyboard: bool) -> Warn {
     let tr = |k: &str| chars(gui, &Component::translate(k, vec![]));
     let first = tr(if solo { "menu.returnToMenu" } else { "menu.disconnect" });
-    let panel =
+    let mut panel =
         Panel::new(vec![Widget::new(0, Kind::Button, 0, 0, 150, 20, first), Widget::new(1, Kind::Button, 0, 0, 150, 20, tr("gui.back"))]);
+    panel.initial_focus(keyboard);
     Warn { panel, width: -1, lines: Vec::new(), title: tr("menu.custom_screen_info.title") }
 }
 
@@ -2010,7 +2022,7 @@ fn follow(action: Option<&str>, configuration: bool) -> Follow {
 
 /// Actions that change nothing before the next screen. A suggestion is one, even over the open chat: the
 /// game writes it in the input field the chat had, and the chat comes back with a new field holding the
-/// text typed when the dialog took its place.
+/// text typed when the dialog took its place, which no longer counts as a draft.
 fn without_effect(action: &str) -> bool {
     action == "suggest_command"
 }
@@ -2029,23 +2041,82 @@ pub(crate) fn leave(dialog: &mut Option<Screen>, chat: &mut crate::chat::Chat, m
     if chat.is_open() {
         chat.close();
     }
-    menus.forget_aside();
+    menus.close_all();
+}
+
+/// Book, sign, operator editor, creative inventory and container shown, or under a dialog: gone, with
+/// nothing sent, like the ones of the game that another screen replaces.
+pub(crate) fn drop_screens(
+    overlay: &mut Option<crate::special::Overlay>,
+    creative: &mut crate::creative_screen::CreativeScreen,
+    screens: &mut crate::screens::Screens,
+    inventory: &mut crate::inventory::PlayerInventory,
+) {
+    *overlay = None;
+    if std::mem::take(&mut creative.open) {
+        creative.bar_drag = false;
+        inventory.carried = None;
+    }
+    screens.hide();
+    inventory.container = None;
+}
+
+/// The event puts a screen of the game in place of the one shown, whichever it is, or closes it. The
+/// loading screen of a world leaves the chat aside when it is the screen shown (`chat`): it comes
+/// back after it with its text. `mount`: the entity has an inventory of so many columns.
+pub(crate) fn screen_cleared_by(
+    ev: &rc_client::Event,
+    chat: impl FnOnce() -> bool,
+    mount: impl FnOnce(i32, i32) -> bool,
+) -> bool {
+    use rc_client::Event as E;
+    match ev {
+        E::Joined { .. } | E::Respawn { .. } => !chat(),
+        E::OpenScreen { .. } | E::ContainerClosed => true,
+        E::MountScreen { columns, entity, .. } => mount(*entity, *columns),
+        _ => false,
+    }
+}
+
+/// The world leaves for the configuration: the dialog leaves with it, unless it is one already
+/// received in configuration.
+pub(crate) fn leaves_with_the_world(dialog: Option<&Screen>) -> bool {
+    !dialog.is_some_and(|d| d.configuration)
 }
 
 impl App {
     /// The game shows a screen by itself (loading of a world, container, book, sign, death, end) or
-    /// closes the one shown: the dialog and the chat leave.
-    pub(crate) fn leave_dialog_and_chat(&mut self) {
-        if self.exact.dialog.is_some() {
-            // The screens it had taken the place of do not come back either.
-            self.progress.screen = None;
-            self.packs.screen = None;
-            self.debug.options_screen = None;
+    /// closes the one shown: whatever is shown leaves, with the screens a dialog had taken the place of.
+    pub(crate) fn leave_screen(&mut self) {
+        self.leave_under_dialog();
+        leave(&mut self.exact.dialog, &mut self.chat, &mut self.menus);
+    }
+
+    /// The screens a dialog takes the place of leave for good, the chat included.
+    pub(crate) fn leave_under_dialog(&mut self) {
+        if self.exact.dialog.is_none() {
+            self.screen_covered();
         }
+        self.progress.screen = None;
+        self.packs.screen = None;
+        self.debug.options_screen = None;
+        if let Some(crate::special::Overlay::Op(op)) = &mut self.special.overlay
+            && let Some(chat) = &mut op.chat
+        {
+            self.cmd.close(chat);
+            self.cmd.field = None;
+        }
+        drop_screens(&mut self.special.overlay, &mut self.creative_ui, &mut self.screens, &mut self.inventory);
         if self.chat.is_open() {
             self.cmd.close(&mut self.chat);
+            self.chat.close();
         }
-        leave(&mut self.exact.dialog, &mut self.chat, &mut self.menus);
+    }
+
+    /// The screen shown gives way to another: what the game sends then, whether it comes back or not.
+    fn screen_covered(&mut self) {
+        self.progress_covered();
+        self.sign_covered();
     }
 
     /// `show_dialog`: replaces the current dialog screen, if any (the previous screen stays the same).
@@ -2069,7 +2140,7 @@ impl App {
                 let in_chat = !self.menus.is_open() && self.chat.navigated();
                 next.keyboard = self.menus.set_aside() || in_chat;
                 self.chat.reset_scroll();
-                self.progress_covered();
+                self.screen_covered();
                 self.debug.switcher = None;
             }
         }
@@ -2202,7 +2273,11 @@ impl App {
                 "custom" => {
                     let _ = self.session.link.send_custom_click_action(config, &e.value, e.nbt.as_ref());
                 }
-                a if without_effect(a) => {}
+                a if without_effect(a) => {
+                    if after == After::Close && self.screen_under_dialog() == Top::Chat {
+                        self.chat.no_longer_draft();
+                    }
+                }
                 other => eprintln!("dialog: action without effect ({other})"),
             }
         }
@@ -2240,7 +2315,7 @@ impl App {
                 true
             }
             Outcome::Disconnect => {
-                self.leave_dialog_and_chat();
+                self.leave_screen();
                 self.front.kicked = Some(Component::translate("menu.custom_screen_info.disconnect", vec![]));
                 self.session_end("dialog");
                 true
