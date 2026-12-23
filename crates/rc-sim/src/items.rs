@@ -82,7 +82,7 @@ pub fn nbt_eq(a: &Nbt, b: &Nbt) -> bool {
     match (a, b) {
         // Too many keys to look through at each one: a hostile stack may carry any number.
         (Nbt::Compound(x), Nbt::Compound(y)) if x.len() > 32 => {
-            let by_key: std::collections::HashMap<&str, &Nbt> = y.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            let by_key: hashbrown::HashMap<&str, &Nbt> = y.iter().map(|(k, v)| (k.as_str(), v)).collect();
             x.len() == y.len() && x.iter().all(|(k, v)| by_key.get(k.as_str()).is_some_and(|w| nbt_eq(v, w)))
         }
         (Nbt::Compound(x), Nbt::Compound(y)) => {
