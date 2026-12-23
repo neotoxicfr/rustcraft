@@ -245,7 +245,7 @@ fn surface_height(
     (t.min_y() + 1..=highest)
         .rev()
         .find(|&y| state_at(c, x, y, z).is_some_and(|s| blocks.is_surface(b, s)))
-        .unwrap_or(t.min_y())
+        .unwrap_or_else(|| t.min_y())
 }
 
 fn density_column(

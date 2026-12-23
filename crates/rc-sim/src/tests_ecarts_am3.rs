@@ -172,9 +172,7 @@ fn a_lit_neighbour_receives_the_light_that_crosses_the_border() {
     let before = light_of_the_hall(&s);
     darken(&mut s, (62, 62));
     let east = s.chunks.get_mut(&(63, 62)).and_then(Option::as_mut).expect("loaded chunk");
-    for sheet in &mut east.block {
-        *sheet = None;
-    }
+    east.block.fill(None);
     s.light_unlit_chunks(&[(62, 62)], false);
     assert_eq!(s.light_at([63 * 16, -60, 62 * 16 + 8], false), 14);
     assert!(is_marked_lit(&s, (62, 62)));

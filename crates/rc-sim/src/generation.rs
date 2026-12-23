@@ -330,7 +330,7 @@ pub(crate) enum Out {
     /// it had its first animals then.
     Populated((i32, i32)),
     /// Heights read on the edges of old chunks, for those the server holds (`write_old_heights`).
-    OldHeights(Vec<((i32, i32), [f32; 16])>),
+    OldHeights(Vec<old_chunks::OldHeights>),
     /// End of the numbered batch: all its outputs precede this message.
     Batch(u64),
 }

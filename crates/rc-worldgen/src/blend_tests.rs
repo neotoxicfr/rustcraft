@@ -56,7 +56,7 @@ fn relief_bends_towards_the_old_heights() {
     let blend = Blend::around((1, 0), |c| (c == (0, 0)).then(|| old.clone())).expect("old terrain in reach");
     // The far side of the old chunk is the first row of quarts of the new one.
     assert_eq!((blend.alpha(16, 8), blend.offset(16, 8)), (0.0, offset_of_height(80.0) as f32));
-    for (distance, alpha) in [(1, 0.003_735_422_9), (14, 0.5), (27, 0.996_264_58)] {
+    for (distance, alpha) in [(1, 0.003_735_422_9), (14, 0.5), (27, 0.996_264_6)] {
         assert_eq!(blend.alpha(16 + distance * 4, 0), alpha, "distance {distance}");
     }
     assert_eq!((blend.alpha(16 + 28 * 4, 0), blend.offset(16 + 28 * 4, 0)), (1.0, 0.0));

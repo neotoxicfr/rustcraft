@@ -81,6 +81,8 @@ fn write_plateau(w: &Worker, dir: &Path, at: (i32, i32), (bottom, top): (i32, i3
     }
     c.prime_final_heightmaps(b);
     let mut root = w.conv().proto_nbt(&c, "minecraft:full", 0, &[]);
+    // The height maps an old chunk lacks are computed from its blocks.
+    nbtio::remove(&mut root, "Heightmaps");
     for (key, value) in fields {
         nbtio::set(&mut root, key, value.clone());
     }
@@ -196,7 +198,10 @@ fn old_chunks_are_completed_from_the_step_they_had_reached() {
     for (x, z) in all.iter().flat_map(|p| AROUND.map(|d| (p.0 + d.0, p.1 + d.1))) {
         write_before_1_18(&w, dir, (x, z), "minecraft:spawn", &[area()]);
     }
-    w.process(&all);
+    // One more by itself, new chunks all around.
+    let lone = (40, 0);
+    write_before_1_18(&w, dir, lone, "minecraft:terrain", &[area()]);
+    w.process(&[finished, decorated, bare, biomes_only, lone]);
     let outs: Vec<Out> = rx.try_iter().collect();
     let populated: Vec<(i32, i32)> =
         outs.iter().filter_map(|o| if let Out::Populated(p) = o { Some(*p) } else { None }).collect();
@@ -223,6 +228,9 @@ fn old_chunks_are_completed_from_the_step_they_had_reached() {
     assert!(blocks(biomes_only)[before.index(0, 0, 0)..].iter().filter(|&&s| s != air).count() > 256 * 40, "no terrain above 0");
     let cherry = w.dg.biome_names.iter().position(|n| n == "minecraft:cherry_grove").expect("biome") as u16;
     assert!(c.biomes[16 * 16..16 * 80].iter().all(|&b| b == cherry), "old biomes changed");
+    // Its heights leave with a chunk that comes out of the thread; none is read between old chunks.
+    let heights = |p| nbtio::list(full(&outs, p).root.get("blending_data").and_then(|d| d.get("heights"))).to_vec();
+    assert_eq!((heights(lone), heights(bare)), (vec![Nbt::Float(100.0); 16], Vec::new()));
     // The heights read on its edges are saved with an old chunk, and are no reason to save it.
     let mut c = full(&outs, finished).clone();
     c.dirty = false;

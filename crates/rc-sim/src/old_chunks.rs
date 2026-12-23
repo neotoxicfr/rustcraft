@@ -29,6 +29,9 @@ const LOOKED_AT: i32 = COUNTED + 1;
 /// Old chunks kept described (about 7 KiB each), read again beyond that.
 const KEPT: usize = 4096;
 
+/// An old chunk and the heights of its 16 edge columns (the largest float: not read yet).
+pub(crate) type OldHeights = ((i32, i32), [f32; 16]);
+
 /// Set of chunks, one bit each, by region.
 #[derive(Default)]
 struct ChunkSet(HashMap<(i32, i32), [u32; 32]>);
@@ -137,11 +140,23 @@ impl Worker {
     /// below 0 still to be made.
     pub(super) fn look_for_old_chunks(&mut self, list: &[(i32, i32)], without_band: &[(i32, i32)]) {
         let Some(mut old) = self.old_chunks.take() else { return };
-        self.look_around(&mut old, list, without_band);
+        let heights = self.look_around(&mut old, list, without_band);
         self.old_chunks = Some(old);
+        if heights.is_empty() {
+            return;
+        }
+        // Those the thread holds and will hand over, then those the server holds.
+        for (p, heights) in &heights {
+            let data = self.map.get_mut(p).and_then(|s| s.c.keep.iter_mut().find(|(k, _)| k == "blending_data"));
+            if let Some((_, data)) = data {
+                set_heights(data, heights);
+            }
+        }
+        let _ = self.out.send(Out::OldHeights(heights));
     }
 
-    fn look_around(&self, old: &mut OldChunks, list: &[(i32, i32)], without_band: &[(i32, i32)]) {
+    /// Returns the heights read on the edges of the chunks described.
+    fn look_around(&self, old: &mut OldChunks, list: &[(i32, i32)], without_band: &[(i32, i32)]) -> Vec<OldHeights> {
         if old.old.len() > KEPT {
             old.forget();
         }
@@ -189,9 +204,7 @@ impl Worker {
                 o.seen = Some(Arc::new(neighbour));
             }
         }
-        if !heights.is_empty() {
-            let _ = self.out.send(Out::OldHeights(heights));
-        }
+        heights
     }
 
     /// Reads the chunks `list`: `None` for one that is not old. Those the disk may give later are
@@ -253,7 +266,7 @@ impl Worker {
             .collect();
         for (p, made) in list.iter().zip(made) {
             if let (Some(c), Some(s)) = (made, self.map.get_mut(p)) {
-                s.c = Box::new(c);
+                *s.c = c;
             }
         }
     }
@@ -264,8 +277,12 @@ impl Worker {
 /// same relief whatever was built there since.
 pub(crate) fn write_old_heights(c: &mut crate::chunk::Chunk, heights: &[f32; 16]) {
     if let Some(data) = crate::nbtio::get_mut(&mut c.root, "blending_data") {
-        crate::nbtio::set(data, "heights", Nbt::List(heights.iter().map(|&h| Nbt::Float(h)).collect()));
+        set_heights(data, heights);
     }
+}
+
+fn set_heights(old_terrain: &mut Nbt, heights: &[f32; 16]) {
+    crate::nbtio::set(old_terrain, "heights", Nbt::List(heights.iter().map(|&h| Nbt::Float(h)).collect()));
 }
 
 #[cfg(test)]

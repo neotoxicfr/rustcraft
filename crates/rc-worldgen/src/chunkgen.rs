@@ -1535,6 +1535,10 @@ fn with_held_lists(references: &References, held: &[HeldStarts]) -> Option<Refer
 mod generator_sharing_tests;
 
 #[cfg(test)]
+#[path = "near_old_tests.rs"]
+mod near_old_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
