@@ -264,7 +264,7 @@ pub(super) const CHEST_SPRITES: [[&str; 3]; 8] = [
 
 /// Sprites of the default skins, in the order of `default_skin` (the nine slim ones, then the nine
 /// wide ones, each in the order of `SKINS`).
-const DEFAULT_SKIN_SPRITES: [&str; 18] = [
+pub(super) const DEFAULT_SKIN_SPRITES: [&str; 18] = [
     "entity/player/slim/alex",
     "entity/player/slim/ari",
     "entity/player/slim/efe",

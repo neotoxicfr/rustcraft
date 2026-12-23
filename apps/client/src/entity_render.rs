@@ -6696,6 +6696,10 @@ impl EntityRenderer {
             {
                 self.pending_heads.push((key, t));
             }
+            // A profile without a skin: the default one of its id, which is then the identity of the head.
+            if skin.is_none() && crate::item_special::head_textures(key).is_none() {
+                skin = self.atlas.rect(blocks::DEFAULT_SKIN_SPRITES[usize::from(default_skin(key))]);
+            }
         }
         let mut cache_key = vec![u32::from(kind), u32::from(skin.is_some())];
         cache_key.extend_from_slice(data);
