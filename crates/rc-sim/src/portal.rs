@@ -1635,7 +1635,7 @@ impl Server {
     pub(crate) fn riders_pass_here(&mut self, id: i32, at: Stance, t: &Transition, seen: TeleportEntity) {
         let riders = self.rides.riders(id).to_vec();
         if riders.is_empty() {
-            return;
+            return self.place_transition_ticket(t);
         }
         let mut aboard = Aboard::default();
         self.riders_pass(id, &riders, at, t, false, &mut aboard);
@@ -1848,6 +1848,11 @@ impl Server {
                     let above = aboard.packed.replace(uuid);
                     self.riders_pass(id, &its_riders, from, &to, leaves, aboard);
                     aboard.packed = above;
+                    // Its compound, written next, holds where it faces over there.
+                    if let Some(m) = self.mobs.get_mut(id) {
+                        let (_, yaw, pitch) = transition_motion(&to, m.vel, m.yaw, m.pitch);
+                        (m.yaw, m.head_yaw, m.pitch) = (yaw, yaw, pitch);
+                    }
                 }
                 Passenger::Mob(id) => {
                     let Some(slot) = self.mob_index(id) else { continue };
@@ -1884,7 +1889,11 @@ impl Server {
                     let its_riders = self.riders_of(id).to_vec();
                     self.riders_pass(id, &its_riders, from, &to, leaves, aboard);
                     aboard.packed = above;
-                    if !leaves {
+                    if leaves {
+                        let (_, yaw, pitch) = transition_motion(&to, [0.0; 3], yaw, pitch);
+                        self.turn_other(id, [yaw, pitch]);
+                    } else {
+                        // Within a world (gateway) nothing turns.
                         self.put_other_at(id, to.pos);
                     }
                 }
@@ -1903,7 +1912,10 @@ impl Server {
             m.mount.passengers.clear();
             happy_ghast::on_passenger_removed(self, &mut m);
             m.mount.passengers.clone_from(&riders);
-            aboard.ghasts.push(m.id);
+            // Those made real again on it over there are felt then.
+            if riders.iter().any(|r| !matches!(r, Passenger::Other(_))) {
+                aboard.ghasts.push(m.id);
+            }
         }
         self.riders_pass(m.id, &riders, Stance::of(&m), t, leaves, aboard);
         if leaves {
@@ -1936,12 +1948,7 @@ impl Server {
     /// those riders too, who are there by now.
     fn ghasts_boarded_again(&mut self, dim: &str, ids: Vec<i32>) {
         for id in ids {
-            self.in_world(dim, |s| {
-                let Some(slot) = s.mob_index(id) else { return };
-                let Some(mut m) = s.mobs.list.take(slot) else { return };
-                happy_ghast::on_passenger_added(s, &mut m, true);
-                s.mobs.list.put(slot, m);
-            });
+            self.in_world(dim, |s| s.ghast_feels(id, |s, m| happy_ghast::on_passenger_added(s, m, true)));
         }
     }
 

@@ -24,10 +24,12 @@ use crate::lan::Audience;
 use crate::minecart::{Cart, KeptPassenger};
 use crate::mobs::mob::{Ent, Mob, Passenger, add_player_passenger};
 use crate::mobs::mth::block_of;
+use crate::mobs::recent::happy_ghast;
 use crate::mobs::recent::vibration::Src;
 use crate::mobs::species::Kind;
 use crate::mobs::track::ShownFrom;
 use crate::nbtio;
+use crate::projectiles::Proj;
 use crate::server::Server;
 use crate::tag_bits::TagId;
 use crate::walk::Fam;
@@ -83,13 +85,16 @@ impl Rides {
         self.arriving.push(id);
     }
 
-    /// Entity `id` was changed or moved from outside: what rides it, and what it rides with, is seated
-    /// anew at the next tick.
+    /// Entity `id` was changed or moved from outside, or something got on it or off it: what rides
+    /// it, and what each vehicle under it carries, down to the lowest, is ticked and seated anew at the
+    /// next tick.
     pub(crate) fn disturbed(&mut self, id: i32) {
-        for vid in [Some(id), self.vehicle_of(id)].into_iter().flatten() {
+        let mut next = Some(id);
+        while let Some(vid) = next {
             if let Some(c) = self.under.get_mut(&vid) {
                 c.still_at = None;
             }
+            next = self.vehicle_of(vid);
         }
     }
 
@@ -224,6 +229,33 @@ impl Server {
         }
     }
 
+    /// Entity `id` turned to `rot` (yaw, pitch), without a word to the clients; a family without a
+    /// pitch keeps none.
+    pub(crate) fn turn_other(&mut self, id: i32, rot: [f32; 2]) {
+        let [yaw, pitch] = rot;
+        match self.place_of(id) {
+            Some(Place::Still(c, k) | Place::Deco(c, k)) => {
+                let list = Nbt::List(vec![Nbt::Float(yaw), Nbt::Float(pitch)]);
+                self.edit_kept_at(id, c, k, |n| nbtio::set(n, "Rotation", list));
+            }
+            Some(Place::Slot(f, i)) => match f {
+                Fam::Cart => {
+                    if let Some(c) = self.carts.list[i].as_mut() {
+                        (c.yaw, c.pitch) = (yaw, pitch);
+                    }
+                }
+                Fam::Sim => self.bs.entities.list[i].rot = rot,
+                Fam::Item => self.life.drops[i].yaw = yaw,
+                Fam::Proj => (self.proj.list[i].yaw, self.proj.list[i].pitch) = (yaw, pitch),
+                Fam::Crystal => self.mobs.end.crystals[i].yaw = yaw,
+                Fam::Cloud => self.proj.clouds[i].rot = rot,
+                Fam::Fang => self.mobs.ill.fangs[i].yaw = yaw,
+                _ => {}
+            },
+            None => {}
+        }
+    }
+
     /// Motion of rider `id` zeroed before its tick.
     fn stop_other(&mut self, id: i32) {
         match self.place_of(id) {
@@ -317,6 +349,13 @@ impl Server {
             Some(Place::Slot(Fam::Crystal, _)) => 16,
             Some(Place::Slot(Fam::Cart, i)) if !self.carts.list[i].as_ref().is_some_and(|c| c.kind.is_boat()) => 8,
             Some(Place::Slot(Fam::Proj, i)) => self.proj.list[i].kind.range(),
+            Some(Place::Still(c, k) | Place::Deco(c, k)) => {
+                match self.entities[&c][k].1.get("id").and_then(Nbt::as_str) {
+                    Some("minecraft:marker") => 0,
+                    Some("minecraft:mannequin") => 32,
+                    _ => 10,
+                }
+            }
             Some(_) => 10,
             None => 0,
         };
@@ -458,18 +497,19 @@ impl Server {
             None if p.is_player() => add_player_passenger(list, p),
             None => list.push(p),
         };
+        let mut first = false;
         let own_list = if let Some(m) = self.mobs.get_mut(vid) {
+            first = m.mount.passengers.is_empty();
             insert(&mut m.mount.passengers);
             true
         } else if let Some(c) = self.cart_mut(vid) {
             insert(&mut c.passengers);
             true
         } else {
-            let carried = self.rides.under.entry(vid).or_default();
-            insert(&mut carried.riders);
-            carried.still_at = None;
+            insert(&mut self.rides.under.entry(vid).or_default().riders);
             false
         };
+        self.rides.disturbed(vid);
         if let Passenger::Mob(id) = p
             && let Some(i) = self.mob_index(id)
             && let Some(mut m) = self.mobs.list.take(i)
@@ -492,6 +532,18 @@ impl Server {
         }
         self.rewrite_chunk_of(p.id());
         self.rewrite_chunk_of(vid);
+        self.ghast_feels(vid, |s, m| happy_ghast::on_passenger_added(s, m, first));
+    }
+
+    /// Vehicle `vid`, if it is a happy ghast, feels a rider that has just got on or off.
+    pub(crate) fn ghast_feels(&mut self, vid: i32, felt: impl FnOnce(&mut Server, &mut Mob)) {
+        if self.mobs.get(vid).is_some_and(|m| m.kind == Kind::HappyGhast)
+            && let Some(i) = self.mob_index(vid)
+            && let Some(mut m) = self.mobs.list.take(i)
+        {
+            felt(self, &mut m);
+            self.mobs.list.put(i, m);
+        }
     }
 
     /// Forced mount by a command of a pair the mob and minecart systems do not know: `rider` gets
@@ -570,10 +622,11 @@ impl Server {
             c.passengers.retain(|p| p.id() != id);
         } else if let Some(c) = self.rides.under.get_mut(&vid) {
             c.riders.retain(|p| p.id() != id);
-            c.still_at = None;
         }
+        self.rides.disturbed(vid);
         self.rewrite_chunk_of(id);
         self.rewrite_chunk_of(vid);
+        self.ghast_feels(vid, happy_ghast::on_passenger_removed);
         Some(vid)
     }
 
@@ -656,8 +709,18 @@ impl Server {
     pub(crate) fn other_leaves_mob(&mut self, id: i32, v: &mut Mob) {
         v.mount.passengers.retain(|p| *p != Passenger::Other(id));
         self.rides.on.remove(&id);
+        happy_ghast::on_passenger_removed(self, v);
         let to = self.standing_size(id).map(|s| self.stand_off_mob(id, v, s));
         self.set_down(id, Some(v.pos()), to);
+    }
+
+    /// The same, for projectile `p` during its own tick.
+    pub(crate) fn projectile_leaves_vehicle(&mut self, p: &mut Proj) {
+        let Some(vid) = self.unlink(p.id) else { return };
+        let at = self.mob_ref(vid).map(|m| m.pos()).or_else(|| self.other_pos(vid)).unwrap_or(p.pos);
+        self.game_event_src("minecraft:entity_dismount", at, Some(Src::Other), None);
+        p.needs_sync = true;
+        p.track.got_off();
     }
 
     /// The same, from a minecart or a boat taken out of its list.
@@ -706,6 +769,7 @@ impl Server {
         }
         self.rides.under.entry(vid).or_default().riders.push(Passenger::Mob(n.id));
         self.rides.on.insert(n.id, vid);
+        self.rides.disturbed(vid);
         n.mount.vehicle = Some(vid);
     }
 

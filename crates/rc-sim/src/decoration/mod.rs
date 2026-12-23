@@ -1648,6 +1648,8 @@ impl Server {
             }
             nbtio::set(n, "attributes", Nbt::List(list));
         });
+        // Its scale moves the seats.
+        self.rides.disturbed(id);
         self.tell_deco_attribute(id, name);
     }
 

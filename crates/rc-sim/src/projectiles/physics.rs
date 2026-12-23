@@ -611,7 +611,11 @@ impl Server {
     /// kept), the old one removed (it no longer touches anything). Ender pearl through a gateway:
     /// stopped dead; from the End to the surface, refused as long as its player has not seen the credits.
     pub(crate) fn proj_portal_tick(&mut self, p: &mut Proj) {
-        if p.removed || !self.dims.ents.contains_key(&p.id) || self.no_portal_for(p.id) {
+        if p.removed || !self.dims.ents.contains_key(&p.id) {
+            return;
+        }
+        // Something thrown goes through even seated, without its vehicle.
+        if !p.kind.throwable() && self.no_portal_for(p.id) {
             return;
         }
         let Some(pr) = self.entity_portal_process(p.id, crate::portal::PROJECTILE_COOLDOWN) else { return };
@@ -629,6 +633,7 @@ impl Server {
         if !self.vehicle_may_pass(self.rides.riders(p.id), &t.dim) {
             return;
         }
+        self.projectile_leaves_vehicle(p);
         let at = crate::portal::Stance { pos: p.pos, yaw: p.yaw, pitch: p.pitch };
         let (vel, yaw, pitch) = crate::portal::transition_motion(&t, p.vel, p.yaw, p.pitch);
         if t.dim == self.dim.name {
