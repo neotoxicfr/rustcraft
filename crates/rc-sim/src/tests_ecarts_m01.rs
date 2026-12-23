@@ -578,6 +578,7 @@ fn magma_burns_before_the_berries() {
     set(&mut p, [5, Y, 5], "minecraft:sweet_berry_bush[age=3]");
     place(&mut p, [5.5, G, 5.5]);
     p.s.on_ground = true;
+    p.s.mobs.player_vel = [0.0, -0.08, 0.0]; // its weight
     p.s.proj_player.known_move = [0.2, 0.0, 0.0];
     p.s.vitals_tick();
     assert_eq!((p.s.life.vit.health, last_damage(&p)), (19.0, Some("minecraft:hot_floor")));

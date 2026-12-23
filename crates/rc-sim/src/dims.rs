@@ -1592,7 +1592,7 @@ impl Server {
     pub(crate) fn send_relative_teleport(&mut self, pos: [f64; 3], yaw: f32, pitch: f32, relative: i32) {
         let ayaw = if relative & rel::Y_ROT != 0 { self.yaw + yaw } else { yaw };
         let apitch = if relative & rel::X_ROT != 0 { self.pitch + pitch } else { pitch };
-        self.begin_teleport(pos);
+        self.begin_teleport(pos, relative);
         self.yaw = ayaw;
         self.pitch = apitch;
         let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {

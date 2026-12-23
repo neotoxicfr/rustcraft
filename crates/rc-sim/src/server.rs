@@ -1093,14 +1093,17 @@ impl Server {
 
     /// Absolute teleport (§ 4.1): next number, expected position.
     pub(crate) fn teleport_to(&mut self, pos: [f64; 3]) {
-        self.begin_teleport(pos);
+        self.begin_teleport(pos, 0);
         self.send_teleport();
     }
 
     /// Server teleport of the player (every send): next id, position set and expected; like the
     /// game, the tick's movements are forgotten and the old position is reset (the crossed-block
-    /// pass does not sweep the path).
-    pub(crate) fn begin_teleport(&mut self, pos: [f64; 3]) {
+    /// pass does not sweep the path). Its velocity restarts from the movement its client last made,
+    /// on the axes `relative` keeps, from zero on the others.
+    pub(crate) fn begin_teleport(&mut self, pos: [f64; 3], relative: i32) {
+        let (known, x) = (self.proj_player.known_move, rc_proto_v777::play::relative::DELTA_X);
+        self.mobs.player_vel = std::array::from_fn(|k| if relative & (x << k) != 0 { known[k] } else { 0.0 });
         self.teleport_id = if self.teleport_id == i32::MAX { 0 } else { self.teleport_id + 1 };
         self.pos = pos;
         self.teleport = Some((self.teleport_id, pos, self.tick));
@@ -1573,6 +1576,12 @@ impl Server {
                     self.pos = pos;
                     self.last_good = pos;
                     self.teleport = None;
+                    // Counted as a movement to there which does not say it stands on the ground.
+                    if !self.player_riding_any() && self.life.vit.sleeping.is_none() {
+                        self.on_ground = false;
+                        self.proj_player.horizontal_collision = false;
+                        self.after_move(pos, false);
+                    }
                 }
             }
             Input::Move { pos, rot, on_ground, horizontal_collision } => {

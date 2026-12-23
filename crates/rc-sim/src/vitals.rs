@@ -1860,6 +1860,7 @@ impl Server {
         // A kept score goes out again, like the game's copy onto the new player.
         v.sent_score = None;
         self.mobs.player_vel = [0.0; 3];
+        self.on_ground = false;
         self.life.attrs.motion.forget_request();
         self.mobs.wild.player_stingers = 0;
         self.mobs.wild.remove_stinger_time = 0;

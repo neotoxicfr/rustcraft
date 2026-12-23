@@ -530,6 +530,7 @@ fn open_with_sculk(tag: &str, guest: [f64; 3]) -> (Probe, std::path::PathBuf, Gu
 fn a_guest_on_a_shrieker_is_warned_for_itself() {
     let at = [2, -60, 0];
     let (mut p, _dir, _g) = open_with_sculk("m09-shrieker-step", [2.5, -59.5, 0.5]);
+    step(&mut p, 1); // its weight
     let _ = run(&mut p, "setblock 2 -60 0 minecraft:sculk_shrieker[can_summon=true]");
     step(&mut p, 1);
     assert_eq!(p.s.prop(at, rc_data::PropKey::Shrieking), Some("true"), "the guest's step");

@@ -1398,6 +1398,8 @@ pub struct Player {
     boxes: Vec<Aabb>,
     /// Block landed on after a fall since the last tick's report ([`Signals::landed_on`]).
     landed_on: Option<([i32; 3], f64)>,
+    /// The body a server simulates for a player (`server_tick`).
+    server_side: bool,
     /// Slides along a honey block's side since the last tick's report ([`Signals::honey_slides`]).
     honey_slides: u8,
 }
@@ -1458,6 +1460,7 @@ impl Player {
             seen: Vec::new(),
             boxes: Vec::new(),
             landed_on: None,
+            server_side: false,
             honey_slides: 0,
             attrs: DEFAULTS.iter().map(|&(n, v)| (n.to_owned(), Attr { base: v, modifiers: Vec::new() })).collect(),
         }
@@ -2106,8 +2109,12 @@ impl Player {
     /// unknown but `shift`: currents, small speeds dropped, movement without input (friction,
     /// gravity, collisions), effects of the blocks touched. The caller places the body first (the
     /// client's position, look, pose and state) and keeps only its velocity and its ground flag.
-    pub fn server_tick(&mut self, shift: bool, w: &dyn World, t: &Tables) {
+    /// Returns the movement made, if any: its start, its end, and what was wanted before the
+    /// collisions.
+    #[allow(clippy::type_complexity)]
+    pub fn server_tick(&mut self, shift: bool, w: &dyn World, t: &Tables) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
         let input = Input { shift, ..Input::default() };
+        self.server_side = true;
         self.old_pos = self.pos;
         self.descending = shift;
         self.was_in_powder_snow = self.in_powder_snow;
@@ -2119,9 +2126,22 @@ impl Player {
         self.update_fluids(w, t);
         self.drop_tiny_velocity();
         self.travel(0.0, 0.0, input, w, t);
+        let moved = self.moves.last().copied();
         self.block_effects(input, w, t);
         self.landed_on = None;
         self.honey_slides = 0;
+        moved
+    }
+
+    /// The movement `d` told by the player's client, for the body the server simulates: held by the
+    /// last block crossed (cobweb and the like), it is slowed down, once, and loses its velocity.
+    pub fn server_told_movement(&mut self, d: [f64; 3]) -> [f64; 3] {
+        if l2(self.stuck) <= 1.0e-7 {
+            return d;
+        }
+        self.vel = [0.0; 3];
+        let held = std::mem::take(&mut self.stuck);
+        std::array::from_fn(|k| d[k] * held[k])
     }
 
     /// The jump a server recognizes in its player's movement (it left the ground upwards): the
@@ -2614,8 +2634,11 @@ impl Player {
         let cx = (d[0] - m[0]).abs() >= 1.0e-5;
         let cz = (d[2] - m[2]).abs() >= 1.0e-5;
         self.horizontal_collision = cx || cz;
-        self.vertical_collision = d[1] != m[1];
-        self.on_ground = self.vertical_collision && d[1] < 0.0;
+        // Its own client looks for the ground at every movement, a server only at those with a height.
+        if d[1] != 0.0 || !self.server_side {
+            self.vertical_collision = d[1] != m[1];
+            self.on_ground = self.vertical_collision && d[1] < 0.0;
+        }
         self.update_support(&self.ctx(w, t));
         self.minor_collision = self.horizontal_collision && {
             let r = self.yaw * DEG;

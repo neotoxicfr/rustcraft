@@ -16,32 +16,20 @@ use crate::server::Server;
 pub(crate) struct PlayerMotion {
     /// The body ticked on the server's side, made at the first need. It takes its position, look,
     /// pose and state from the player at every tick, and its attributes as they are sent; its own
-    /// are the ground flag, the slowdown of a cobweb and the like.
+    /// are the slowdown of a cobweb and the like.
     body: Option<Box<Player>>,
     /// The velocity goes to the client at the next tracking.
     to_send: bool,
 }
 
 impl PlayerMotion {
-    fn body(&mut self, on_ground: bool) -> &mut Player {
-        self.body.get_or_insert_with(|| {
-            let mut b = Box::new(Player::new([0.0; 3], 0.0, 0.0));
-            b.on_ground = on_ground;
-            b
-        })
+    fn body(&mut self) -> &mut Player {
+        self.body.get_or_insert_with(|| Box::new(Player::new([0.0; 3], 0.0, 0.0)))
     }
 
     /// An attribute changed: base and modifiers, as the client is told them.
-    pub(crate) fn attribute(&mut self, on_ground: bool, name: &str, base: f64, mods: &[(String, f64, i32)]) {
-        self.body(on_ground).set_attribute(name, base, mods.to_vec());
-    }
-
-    /// The client (or a teleport) says whether the player stands on the ground: that counts until
-    /// the next simulated tick finds out by itself.
-    pub(crate) fn told_on_ground(&mut self, on_ground: bool) {
-        if let Some(b) = &mut self.body {
-            b.on_ground = on_ground;
-        }
+    pub(crate) fn attribute(&mut self, name: &str, base: f64, mods: &[(String, f64, i32)]) {
+        self.body().set_attribute(name, base, mods.to_vec());
     }
 
     /// A new player entity: nothing asks for its velocity yet.
@@ -53,11 +41,12 @@ impl PlayerMotion {
 impl Server {
     /// The body of the installed player set where the player is and as it is; to be put back.
     fn take_player_body(&mut self) -> Box<Player> {
-        let on_ground = self.on_ground;
-        self.life.attrs.motion.body(on_ground);
+        self.life.attrs.motion.body();
         let mut b = self.life.attrs.motion.body.take().expect("just made");
         b.pos = self.pos;
         b.vel = self.mobs.player_vel;
+        b.on_ground = self.on_ground;
+        b.fall_distance = self.life.vit.fall;
         (b.yaw, b.pitch) = (self.yaw, self.pitch);
         b.flying = self.flying;
         b.spectator = self.game_mode == 3;
@@ -81,21 +70,30 @@ impl Server {
         }
         b.fast_lava = self.fast_lava();
         b.fall_flying = self.proj_player.fall_flying;
-        b.leather_boots = self.slots[8].as_ref().is_some_and(|s| s.id == "minecraft:leather_boots");
+        b.leather_boots = self.wears_leather_boots();
         b
     }
 
-    /// One tick of the installed player's velocity on the server's side. A passenger's is zero:
-    /// its vehicle carries it.
-    pub(crate) fn player_velocity_tick(&mut self) {
+    /// Leather boots on the feet of the installed player: it walks on powder snow.
+    pub(crate) fn wears_leather_boots(&self) -> bool {
+        self.slots[8].as_ref().is_some_and(|s| s.id == "minecraft:leather_boots")
+    }
+
+    /// One tick of the installed player's body on the server's side: its velocity, and whether it
+    /// stands on the ground, which counts until its client says otherwise. A passenger's velocity
+    /// is zero: its vehicle carries it. Returns the movement made, if any: its end, and what was
+    /// wanted before the collisions.
+    pub(crate) fn player_velocity_tick(&mut self) -> Option<([f64; 3], [f64; 3])> {
         if self.player_riding_any() {
             self.mobs.player_vel = [0.0; 3];
-            return;
+            return None;
         }
         let mut b = self.take_player_body();
-        b.server_tick(self.sneaking, &self.world_for_room(self.room_for_player()), &self.phys);
+        let moved = b.server_tick(self.sneaking, &self.world_for_room(self.room_for_player()), &self.phys);
         self.mobs.player_vel = b.vel;
+        self.on_ground = b.on_ground;
         self.life.attrs.motion.body = Some(b);
+        moved.map(|(_, to, wanted)| (to, wanted))
     }
 
     /// The installed player's movement packet left the ground upwards from `from`: a jump for the
@@ -103,11 +101,20 @@ impl Server {
     pub(crate) fn player_jump_velocity(&mut self, from: [f64; 3]) {
         let mut b = self.take_player_body();
         b.pos = from;
-        let on_ground = std::mem::replace(&mut b.on_ground, true);
+        b.on_ground = true;
         b.server_jump(&self.world_for_room(self.room_for_player().standing_at(from)), &self.phys);
-        b.on_ground = on_ground;
         self.mobs.player_vel = b.vel;
         self.life.attrs.motion.body = Some(b);
+    }
+
+    /// The movement `d` told by the installed player's client, as its body on the server's side
+    /// makes it: slowed down, its velocity lost, when a cobweb or the like holds it.
+    pub(crate) fn player_told_movement(&mut self, d: [f64; 3]) -> [f64; 3] {
+        let body = self.life.attrs.motion.body();
+        body.vel = self.mobs.player_vel;
+        let made = body.server_told_movement(d);
+        self.mobs.player_vel = body.vel;
+        made
     }
 
     /// The installed player's velocity goes to its client at the next tracking.

@@ -314,9 +314,12 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// ECART-M43: a creature summoned without a `Rotation` faces south, so the skeleton whose arrow sends
 /// the fireball back aims it south; with the former random look 0x0b07_f227_166a_731b comes back
 /// (measured).
+/// ECART-CP-09: the player's body simulated by the server says whether it stands on the ground, so a hit
+/// lifts the player who does; with the body keeping that flag to itself 0x1555_0b8f_fa54_7bdb comes
+/// back (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x1555_0b8f_fa54_7bdb);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xa4b5_5955_a7d3_cd81);
 }
 
 // ---------- Dimension change during a projectile's tick ----------

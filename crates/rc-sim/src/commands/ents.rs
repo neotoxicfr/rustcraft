@@ -852,7 +852,7 @@ impl Server {
             }
             self.yaw = fy;
             self.pitch = fp;
-            self.begin_teleport(abs);
+            self.begin_teleport(abs, flags);
             let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
                 id: self.teleport_id,
                 pos: sent,
@@ -928,7 +928,6 @@ impl Server {
                 if !self.proj_player.fall_flying {
                     self.mobs.player_vel[1] = 0.0;
                     self.on_ground = true;
-                    self.life.attrs.motion.told_on_ground(true);
                 }
             }
             E::OtherPlayer(_) => {

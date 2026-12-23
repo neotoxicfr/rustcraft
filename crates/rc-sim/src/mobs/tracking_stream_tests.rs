@@ -302,9 +302,12 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// Then ECART-M12: the server simulates the player's velocity, sent at the tracking that follows a
 /// hurt; with the former damping and sending alone put back 28d57d48…eb81, 337,239 comes back
 /// (measured).
+/// Then ECART-CP-09: the player's simulated body says whether it stands on the ground, so a hit lifts
+/// the player who does: b5f36125…2441 before, both streams compared, eleven velocities of the player
+/// differ and nothing else.
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("b5f36125b6094a66152ec95faa9a78906e8518ab8da942e853b96c176d292441", 337_243);
+    ("3f30c3a548857a70180d8156f20b333d57e075fb9500f22105f085655ba258ef", 337_243);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

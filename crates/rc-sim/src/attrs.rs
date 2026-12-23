@@ -797,7 +797,7 @@ impl Server {
                 .map(|(mid, amount, op)| Modifier { id: mid.clone(), amount: *amount, operation: *op })
                 .collect();
             out.push(Attribute { id, base, modifiers });
-            self.life.attrs.motion.attribute(self.on_ground, d.name, base, &mods);
+            self.life.attrs.motion.attribute(d.name, base, &mods);
             self.life.attrs.sent.insert(id, (base, mods));
         }
         if !out.is_empty() {

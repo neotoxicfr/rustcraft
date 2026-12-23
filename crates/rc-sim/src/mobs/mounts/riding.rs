@@ -483,8 +483,8 @@ impl Server {
         let _ = self.send_to_current(Event::Entity(EntityEvent::Passengers { vehicle, passengers }));
     }
 
-    /// The installed player put at `target`, where it gets off: its client keeps its velocity (the
-    /// knockback of the hit that unseated it) and its view.
+    /// The installed player put at `target`, where it gets off: its client keeps its velocity and its
+    /// view. The server's velocity starts again from there: the push of a hit that unseated it is lost.
     pub(crate) fn set_down_from_vehicle(&mut self, target: [f64; 3]) {
         use crate::dims::rel;
         self.send_relative_teleport(target, 0.0, 0.0, rel::DELTA | rel::ROTATION);

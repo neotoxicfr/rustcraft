@@ -686,11 +686,14 @@ impl Server {
             self.pitch = p.clamp(-90.0, 90.0);
         }
         let Some(target) = pos else {
+            // Pending teleport: only the rotation counts.
+            if self.teleport.is_some() {
+                return;
+            }
             self.on_ground = on_ground;
-            self.life.attrs.motion.told_on_ground(on_ground);
             self.proj_player.horizontal_collision = horizontal_collision;
             // Rotation only: counted by the guests' speed check.
-            if self.teleport.is_none() && self.lan_move_too_fast(None) {
+            if self.lan_move_too_fast(None) {
                 self.teleport_to(self.pos);
             }
             return;
@@ -735,6 +738,10 @@ impl Server {
         let need: [(i32, i32); 18] = std::array::from_fn(|i| if i < 9 { from[i] } else { to[i - 9] });
         self.ensure_loaded(&need);
         let d = [target[0] - start[0], target[1] - start[1], target[2] - start[2]];
+        if self.on_ground && !on_ground && d[1] > 0.0 {
+            self.player_jump_velocity(start);
+        }
+        let d = self.player_told_movement(d);
         // The box of the player's pose, like the game's check (crawling, swimming, gliding…).
         let pose = self.player_pose();
         let scale = self.life.attrs.scale();
@@ -800,8 +807,8 @@ impl Server {
     /// rotation, momentum kept), the expected position is the absolute one.
     pub(crate) fn teleport_up(&mut self, dy: f64) {
         use rc_proto_v777::play::relative as r;
-        self.begin_teleport([self.pos[0], self.pos[1] + dy, self.pos[2]]);
         let all = r::X | r::Y | r::Z | r::YAW | r::PITCH | r::DELTA_X | r::DELTA_Y | r::DELTA_Z | r::ROTATE_DELTA;
+        self.begin_teleport([self.pos[0], self.pos[1] + dy, self.pos[2]], all);
         let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
             id: self.teleport_id,
             pos: [0.0, dy, 0.0],
@@ -816,7 +823,6 @@ impl Server {
         self.pos = target;
         self.last_good = target;
         self.on_ground = on_ground;
-        self.life.attrs.motion.told_on_ground(on_ground);
         self.proj_player.horizontal_collision = horizontal_collision;
     }
 
