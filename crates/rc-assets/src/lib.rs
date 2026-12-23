@@ -1,7 +1,7 @@
 //! Player resources read at run time (jar of the version, packs): textures and baked
 //! block models. None of these resources is in the repository; what is missing has a fallback.
 
-mod atlas;
+pub mod atlas;
 pub mod bake;
 mod blockstate;
 pub mod cache;
@@ -18,6 +18,8 @@ pub mod source;
 mod tests_ecarts_m40;
 #[cfg(test)]
 mod tests_ecarts_sh02;
+#[cfg(test)]
+mod tests_ecarts_sh13;
 pub mod texture;
 
 pub use bake::{AnimationClock, BakedQuad, BlockModels, FluidTextures, Layer, TextureAnimation, build};

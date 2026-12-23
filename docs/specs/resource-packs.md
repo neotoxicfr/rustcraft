@@ -250,6 +250,26 @@ server told **0**: refusing would shut the player out of a server that requires 
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use, but nothing draws
 with them yet.
 
+**Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
+loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
+sent and nothing waits for it. As it is shown once, it waits until it can be seen: not with the interface hidden, nor
+while something is drawn over the notifications (packs screen, prompt of the server, dialog, question on a link, debug
+options, end screen, terrain loading), nor during a connection or the preparation of a world, which end under the terrain
+loading screen. The most serious case, of the highest pack:
+
+1. compiler of the game not found: repeated at every load, since the player can repair it;
+2. some of the shaders are not drawn with (all of them for now);
+3. the terrain is drawn the way of the pack: fewer frames, more memory;
+4. another costly family is (interface, text, entities, items...).
+
+Nothing for what costs nothing (screen effects, light, sky), nor for shaders the game does not draw with either: left
+from another version, or an effect that cannot be read. A pack is spoken of once per case: the fingerprint of its shaders
+and effects (neither its name nor its other files) and the case are added to `shader_warnings.txt` in the cache folder,
+so that a pack left out in part is spoken of again once its terrain is drawn. The sentence is in French when the language
+of the game is a French one, in English otherwise; the packs screen shows it over the name of the pack, whose files are
+looked at and judged on another thread the first time the mouse gets there. Nothing there for a pack the game refuses:
+choosing it fails the load.
+
 **Drawing** (`Judge::translate`): an accepted pipeline is compiled a second time by the same compiler (Vulkan 1.1, optimized
 for speed: every function is merged into `main`), its SPIR-V is changed, then naga reads and checks it before wgpu
 writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot draw with this program.
@@ -274,6 +294,43 @@ writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot d
 - The output of the compiler is kept in `pack_shaders`, next to the prepared data, by fingerprint of the texts, of their
   includes and of the constants: 64 MiB, then the oldest files go. A damaged file is made again. naga checks the module
   at each start.
+
+### 6.2 Atlases of two dimensions
+
+The game puts its images side by side on twelve atlases; we keep them in layers and sheets. A shader of a pack reads the
+size of the atlas and computes with the texture coordinates, so the atlas it is given has to be that of the game
+(`rc_pack_shaders::Atlas`, then `pack_shaders/atlas.rs` on the card). It is made for a family of shaders that reads
+it, never otherwise.
+
+- **Images**: every one that the sources of `atlases/<atlas>.json` name, the packs from the lowest to the highest, the last source
+  winning; the missing texture (16 × 16) on each atlas. Left out, and so shown as the missing texture: unreadable PNG; image
+  that is not a multiple of its frame; palettes missing or of different sizes; `.mcmeta` with one refused value in
+  `animation` or `texture` (`gui` too for that atlas), even `null` in place of the section. Numbers are truncated,
+  never refused for their decimals.
+- **Levels**: only for the blocks, from the option "Mipmap Levels" (0 to 4), lowered to what the image divisible by 2 the fewest
+  times allows (width and height of a frame).
+- **Margin**: `1 << levels`, times 1, 2 or 4 when the filtering is anisotropic (2x, 4x, 8x), on the four sides of the
+  images of every atlas. Room taken: image and margins, rounded up to a multiple of `1 << levels`.
+- **Order**: highest first, then widest, then by path and namespace.
+- **Place**: the first free zone with enough room, in the order they were made. A zone is cut in three by its first image:
+  the image, what is left below, what is left to the right; the corner common to both goes to the right one when
+  `max(height, width left)` is at least `max(width, height left)`, otherwise to the one below. Without room, the atlas grows to
+  the next power of two: along the side that has to grow if there is only one, otherwise the width as long as it is not larger
+  than the height.
+- **Failures of the whole load**: an image without room in the largest atlas (the largest power of two that fits both in the
+  longest side of an image on the card and in the square root of a quarter of its largest allocation: 16,384 on the usual ones,
+  8,192 under 1 GiB per allocation, up to 32,768 with OpenGL; we never go over 16,384);
+  a strip whose animation comes down to a single step; a source that makes a name with a forbidden character.
+- **Drawing**: the pipelines `animate_sprite_blit` and `animate_sprite_interpolate`, which a pack can change, draw every
+  image and its margin on each level (nearest texel, edges repeated). Block `SpriteAnimationInfo`: projection of the
+  level, place of the image, margin divided by its width and by its height, level. Six vertices; the share of the next
+  image, in thousandths, is in their numbers above the third bit. Still images are drawn once; animated ones when their
+  image changes, blended ones at each tick.
+- Reduced images: the empty pixels are filled first (`docs/specs/models.md`), except for the images whose path
+  starts with `item/`.
+
+Proof: `tools/extractor/atlas_oracle` has the installed game do the same work; its fingerprints of the places, blocks and pixels
+of the twelve atlases, under every setting, are those of our tests, along with 3,000 random placements.
 
 ## 7. Known differences in Rustcraft
 

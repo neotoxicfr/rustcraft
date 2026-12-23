@@ -4,9 +4,44 @@ Development tools which make Rustcraft and the installed official game do the sa
 what comes out. Nothing here is part of the game delivered, nothing is downloaded, and no output of
 the official game enters the repository: everything goes to `target/compare/`.
 
+```bash
+python -I tools/compare/run.py                     # every scene
+python -I tools/compare/run.py --only redstone     # a domain: a folder of `scenes/`
+python -I tools/compare/run.py --scene clock       # a scene
+```
+
+`run.py` plays the scenes on both sides, compares every block and every entity at every tick, and shows a line
+per scene, then a table:
+
+```
+domain    scenes  identical  different  not comparable  fault seen  first difference
+redstone  23      22         1          0               yes         tnt, tick 285, tnt.mot (tnt 2 x): ...
+```
+
+It fails if anything differs which is not a choice written in `known.toml`. Its top gives its options, the files it
+writes and the keys of `domain.toml`, which each folder of scenes has.
+
+A table without a difference is worth nothing if the comparison is blind. So, each time:
+
+- a record of the game is only kept once two starts of the game, which play the scenes in opposite orders, gave the
+  same bytes; kept (`target/compare/cache`), it is not made again until the scene, the game or its server changes;
+- each domain names a fault, an item less in a chain of hoppers for instance: put in the scene on our side only, it must
+  come out as a difference;
+- a scene in which nothing changes after the first record is not comparable;
+- what a side does not hold (ours, the generator of an item...) is not compared: the line of the scene counts these
+  fields, and `report.md` lists them.
+
+Our side is always played. `run.py` builds it with `cargo`, or with the command `COMPARE_CARGO` names (`/` in its
+paths); `--probe PROGRAM` plays the tests of rc-sim already built, and tells when the sources have changed since. Working copies which give `COMPARE_CACHE` the same
+folder share the records of the game, and those which give `RUSTCRAFT_JAVA_LOCK` the same file start it one at a time.
+
+`diff_state.py` compares two records, `diff_world.py` two worlds: every file, blocks and biomes cell by cell.
+
+## The two sides
+
 `reference.py` is the official side. It starts the world code of the installed game from a small Java
 program (`tools/extractor/reference/`), without window, account or dedicated server, and plays scenes
-tick by tick, faster than real time:
+tick by tick, faster than real time. Alone:
 
 ```bash
 python -I tools/compare/reference.py gen target/compare/flat --no-structures --chunks -3 -3 14 14
@@ -60,7 +95,7 @@ created next (each entity takes one). Two sides which draw the same things in th
 write the same record. When a record differs, `random min`, `mid` and `max` tell why: they give every draw
 of the levels the same value on both sides, so what still differs is a rule, and what no longer does was
 only the order of the draws. `scenes/blocks/tnt-imposed.txt` and `wind-imposed.txt` do it for explosions and
-wind bursts; `scenes/entities/seeds-taken.txt` shows what takes a seed of the counter
+wind bursts; `scenes/draws/seeds-taken.txt` shows what takes a seed of the counter
 and what does not; `level-draws.txt` shows that a condition read by a command, the seed of `/playsound` and what a
 command breaks in another dimension draw from the same generator on both sides.
 
@@ -92,4 +127,5 @@ Each scene has its own copy of the world and its own server, so its record does 
 scenes played before it in the same start of Java. `distance` and the size of the area loaded count,
 though: each chunk which ticks draws from the generator of its level.
 
-Tests: `test_reference.py`; those which need the installed game are skipped without it.
+Tests: `test_compare.py`, without the game, and `test_reference.py`; those which need the installed game are
+skipped without it.
