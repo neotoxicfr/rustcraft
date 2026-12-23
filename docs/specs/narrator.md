@@ -50,7 +50,7 @@ Without a voice the buttons of the option are inactive and read `options.narrato
   does in a book or a field of several lines.
 - Creative inventory: the search tab makes its field take what is typed without giving it the focus of the
   screen. The shortcut works there until the field is clicked, then no more in that tab until the screen is
-  laid out or opened again, or Tab is pressed in another tab.
+  laid out or opened again. Going through another tab changes nothing, even with Tab pressed there.
 - Next value, saved, shown by the button of the open screen. The key then goes on to the screen or the game.
 - Turning the narrator on over an open screen says the value, not the screen: what has been said is
   remembered even while the option is off (§ 5).

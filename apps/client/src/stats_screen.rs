@@ -83,6 +83,14 @@ const ITEM_BLOCKS: [(&str, &str); 14] = [
     ("powder_snow_bucket", "powder_snow"),
 ];
 
+/// Further blocks tied to an item that places another block: read from the block only.
+const OTHER_BLOCKS: [(&str, &str); 4] = [
+    ("cauldron", "water_cauldron"),
+    ("cauldron", "lava_cauldron"),
+    ("cauldron", "powder_snow_cauldron"),
+    ("big_dripleaf", "big_dripleaf_stem"),
+];
+
 /// Simple items that bear the name of a block without being the block item.
 const SIMPLE_ITEMS: [&str; 1] = ["wheat"];
 
@@ -99,7 +107,7 @@ fn block_of_item(item: &str, is_block: impl Fn(&str) -> bool) -> Option<&str> {
 /// Item of a block (name without namespace): same name, item that places it under another name,
 /// or wall variant of the item (torch, sign, banner, head, coral); `None` otherwise (air).
 pub(crate) fn item_of_block(block: &str, is_item: impl Fn(&str) -> bool) -> Option<String> {
-    if let Some((i, _)) = ITEM_BLOCKS.iter().find(|(_, b)| *b == block) {
+    if let Some((i, _)) = ITEM_BLOCKS.iter().chain(&OTHER_BLOCKS).find(|(_, b)| *b == block) {
         return Some((*i).to_owned());
     }
     if is_item(block) {
@@ -946,6 +954,11 @@ mod tests {
         let is_item = |n: &str| n == "powder_snow_bucket";
         assert_eq!(item_of_block("powder_snow", is_item).as_deref(), Some("powder_snow_bucket"));
         assert_eq!(block_of_item("powder_snow_bucket", |n| n == "powder_snow"), Some("powder_snow"));
+        // Filled cauldrons and the dripleaf stem: row of an item that keeps its own block.
+        for (block, item) in OTHER_BLOCKS.map(|(i, b)| (b, i)) {
+            assert_eq!(item_of_block(block, |n| n == item).as_deref(), Some(item));
+            assert_eq!(block_of_item(item, |_| true), Some(item));
+        }
     }
 
     /// A language that names every custom statistic and the pig after `tag`.

@@ -692,11 +692,6 @@ impl CreativeScreen {
         self.search_clicked && self.kind(data) == CreativeKind::Search
     }
 
-    /// Tab key in a tab without the search field: nothing to go to, the screen forgets its focus.
-    pub fn lose_focus(&mut self) {
-        self.search_clicked = false;
-    }
-
     /// Mouse moved with the button held since [`Self::search_press`].
     pub fn search_motion(&mut self, corner: (i32, i32), m: (f32, f32)) {
         if self.search_drag {

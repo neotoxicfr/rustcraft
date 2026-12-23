@@ -31,6 +31,11 @@ fn a_layer_without_an_item_says_only_its_rank() {
         ("minecraft:water", "item.minecraft.water_bucket"),
         ("minecraft:lava", "item.minecraft.lava_bucket"),
         ("minecraft:redstone_wire", "item.minecraft.redstone"),
+        ("minecraft:cauldron", "block.minecraft.cauldron"),
+        ("minecraft:water_cauldron", "block.minecraft.cauldron"),
+        ("minecraft:lava_cauldron", "block.minecraft.cauldron"),
+        ("minecraft:powder_snow_cauldron", "block.minecraft.cauldron"),
+        ("minecraft:big_dripleaf_stem", "block.minecraft.big_dripleaf"),
     ] {
         let mut flat = void.clone();
         set_layers(&mut flat, &[(block.into(), 3)]);
