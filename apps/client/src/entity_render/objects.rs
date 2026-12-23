@@ -1238,6 +1238,12 @@ impl EntityRenderer {
         Some(i)
     }
 
+    /// First vertices of the meshes of the frames baked so far.
+    pub(super) fn frame_meshes(&self) -> Vec<u32> {
+        let ranks = self.objects.named_meshes.values();
+        ranks.filter_map(|&i| self.objects.meshes[i].first()).map(|group| group.1).collect()
+    }
+
     /// ARGB colour of tint layer `t` (tint index of a quad, −1 without tint) of a
     /// state: position-less colour of its source, or biome colour (`World`) depending on the kind of
     /// the source; white without source or client facts.

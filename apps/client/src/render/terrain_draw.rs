@@ -328,7 +328,7 @@ impl Renderer {
             self.cracks.draw(pass, false);
         }
         if let Some(e) = &self.entities {
-            e.draw(pass);
+            self.draw_entities(e, 0, &self.bind, pass);
             pass.set_bind_group(0, &self.bind, &[]);
             if !self.pack_draws(Family::Leash, Layer::Solid, pass) {
                 self.leash.draw(pass);
@@ -351,6 +351,24 @@ impl Renderer {
         // Debug (F3+B, F3+G, F3+F6 tracers): with the outlines, before the translucent
         // terrain (the water in front tints the lines).
         self.debug_lines.draw(pass, crate::debug_render::Layer::Depth);
+    }
+
+    /// Entities of a part of the frame: 0 the world, 1 the hand, 2 the totem, 3 the interface. Group 0
+    /// holds `camera`, the one of this part.
+    pub(super) fn draw_entities(
+        &self,
+        e: &crate::entity_render::EntityRenderer,
+        part: usize,
+        camera: &wgpu::BindGroup,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        match (&self.pack_shaders, part) {
+            (Some(packs), _) if packs.family(Family::Entities).is_some() => e.draw_with_packs(packs, part, camera, pass),
+            (_, 0) => e.draw(pass),
+            (_, 1) => e.draw_hand(pass),
+            (_, 2) => e.draw_totem(pass),
+            _ => e.draw_gui(pass),
+        }
     }
 
     /// Improved transparency, solids pass: what follows the opaque and cutout terrain

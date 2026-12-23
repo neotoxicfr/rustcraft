@@ -8,7 +8,7 @@
 //! - Enchantments: `crossbow_charge_time` effect (crossbow charge duration) and
 //!   `trident_spin_attack_strength` (push of a trident).
 
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, RwLock};
 
 use rc_assets::palette::{self, Palette};
@@ -68,6 +68,8 @@ struct Regs {
     bases: HashMap<String, String>,
     /// Worn textures already resolved: fingerprint → name in the atlas (`None`: not found).
     worn: HashMap<u64, Option<String>>,
+    /// Names in the atlas of the worn textures whose pattern is a decal.
+    decals: HashSet<String>,
 }
 
 static REGS: LazyLock<RwLock<Regs>> = LazyLock::new(|| RwLock::new(Regs::default()));
@@ -267,6 +269,11 @@ fn worn_source(g: &Regs, trim: &Trim, equip_asset: &str, layer_type: &str) -> (S
     (format!("assets/{ns}/textures/trims/entity/{layer_type}/{path}.png"), pal)
 }
 
+/// The trim whose worn texture has this name in the atlas only colours the armour under it (`decal` of its pattern).
+pub fn is_decal(name: &str) -> bool {
+    REGS.read().unwrap_or_else(|p| p.into_inner()).decals.contains(name)
+}
+
 /// Atlas name of the worn texture of a trim, and the image to place there if `known` says
 /// it is not there yet. `None`: no texture (base not found).
 pub fn worn_texture(
@@ -290,6 +297,9 @@ pub fn worn_texture(
     };
     let (base, pal) = worn_source(&g, &trim, equip_asset, layer_type);
     let name = format!("#trim:{base}@{}", pal.as_deref().unwrap_or(""));
+    if trim.pattern.decal {
+        g.decals.insert(name.clone());
+    }
     if known(&name) {
         g.worn.insert(key, Some(name.clone()));
         return Some((name, None));

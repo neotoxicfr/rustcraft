@@ -30,7 +30,14 @@ pub(crate) enum Case {
 }
 
 /// Programs (names in `shaders/core/`) and [`EFFECTS`] that are drawn the way of the packs.
-const DRAWN: &[&str] = &[EFFECTS];
+const DRAWN: &[&str] = &[
+    EFFECTS,
+    "entity",
+    "glint",
+    "rendertype_entity_shadow",
+    "rendertype_outline",
+    "rendertype_water_mask",
+];
 /// Stands for the screen effects in [`DRAWN`].
 const EFFECTS: &str = "post_effect";
 /// Effects with a moment of their own, always drawn our way: outlines of the glowing entities, blur behind the menus.

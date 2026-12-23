@@ -4,15 +4,13 @@
 
 pub(crate) mod post_chain;
 
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
 pub(crate) mod atlas;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "not every family of shaders of packs is drawn yet"))]
 pub(crate) mod draws;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+pub(crate) mod entities;
 pub(crate) mod pipelines;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "not every family of shaders of packs is drawn yet"))]
 pub(crate) mod uniforms;
-#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
 pub(crate) mod vertices;
 
 use std::collections::BTreeSet;

@@ -48,6 +48,8 @@ mod tests_moving_block_tints;
 // Moving blocks drawn like the terrain, vault items (mission M34).
 #[cfg(test)]
 mod tests_ecarts_m34;
+#[cfg(test)]
+mod tests_ecarts_sh15;
 // Primed TNT and ground items in bulk: fast paths and their benches.
 #[cfg(test)]
 mod tests_mass_entities;
@@ -69,6 +71,7 @@ mod tests_size_rules;
 mod sizes_by_name;
 // Non-living entities and projectiles (`docs/specs/entities-objects.md`): complete rendering outside the
 // animated-models path (`push_object`), block models inside an entity.
+mod handover;
 mod objects;
 mod transparency;
 // Orders of the frame (entities far to near, instances by geometry) and stacks on the ground.
@@ -2835,6 +2838,8 @@ pub struct EntityRenderer {
     /// batches (source, vertices, first instance, count) in the instance buffer.
     glow_list: Vec<(u8, u32, u32, Instance)>,
     glow_batches: Vec<(u8, std::ops::Range<u32>, u32, u32)>,
+    /// What the shaders of the packs draw of the frame; `None`: everything is drawn our way.
+    for_packs: Option<Box<handover::Handover>>,
     outline: wgpu::RenderPipeline,
     cutout: wgpu::RenderPipeline,
     translucent: wgpu::RenderPipeline,
@@ -3584,6 +3589,7 @@ impl EntityRenderer {
             team_rgb: HashMap::new(),
             glow_list: Vec::new(),
             glow_batches: Vec::new(),
+            for_packs: None,
             outline,
             objects: objects::Objects::new(tex.blocks, tex.named_models, tex.grass_default),
             blocks: blocks::BlockCache::default(),
@@ -4392,13 +4398,15 @@ impl EntityRenderer {
         for (k, &from) in marks.iter().enumerate() {
             let list = &self.instances[GLOW_PASSES[k]];
             let from = from.min(list.len());
+            // The pass takes the place of the rank, which the silhouettes have no use for.
+            let pass = (GLOW_PASSES[k] as u8) << 4;
             for &(src, first, count, inst) in &list[from..] {
-                self.glow_list.push((src, first, count, Instance { color, ..inst }));
+                self.glow_list.push((src & 15 | pass, first, count, Instance { color, ..inst }));
             }
         }
         // Invisible body of a glowing entity: silhouette only.
         for &(src, first, count, inst) in &self.glow_only[only.min(self.glow_only.len())..] {
-            self.glow_list.push((src, first, count, Instance { color, ..inst }));
+            self.glow_list.push((src & 15, first, count, Instance { color, ..inst }));
         }
     }
 
@@ -4418,7 +4426,7 @@ impl EntityRenderer {
 
     /// Silhouettes are to be drawn (visible glowing entities).
     pub fn has_glow(&self) -> bool {
-        !self.glow_batches.is_empty()
+        !self.glow_batches.is_empty() || self.for_packs.as_ref().is_some_and(|kept| kept.has_silhouettes())
     }
 
     /// Coloured silhouettes of the glowing entities (group 0 = camera already bound), towards the
@@ -6865,8 +6873,12 @@ impl EntityRenderer {
         queue.write_buffer(&self.lights, 64, bytemuck::cast_slice(&[o0, o1, strength, 0.0]));
         queue.write_buffer(&self.lights_totem, 64, bytemuck::cast_slice(&[o0, o1, strength, 0.0]));
         queue.write_buffer(&self.lights_ui, 64, bytemuck::cast_slice(&[o0, o1, strength, 0.0]));
-        self.shadow_count = self.shadow_verts.len() as u32;
-        if !self.shadow_verts.is_empty() {
+        self.shadow_count = if self.for_packs.is_some() { 0 } else { self.shadow_verts.len() as u32 };
+        if let Some(kept) = &mut self.for_packs {
+            kept.clear();
+            kept.glint = [o0, o1];
+        }
+        if self.shadow_count > 0 {
             let bytes: &[u8] = bytemuck::cast_slice(&self.shadow_verts);
             if self.shadow_buf.as_ref().is_none_or(|(_, cap)| *cap < bytes.len() as u64) {
                 let cap = (bytes.len() as u64).next_power_of_two().max(256);
@@ -6908,7 +6920,7 @@ impl EntityRenderer {
             }
             queue.write_buffer(&self.free_buf.as_ref().expect("created above").0, 0, bytes);
         }
-        let nothing_placed = self.mats.is_empty() && free.is_empty() && self.shadow_count == 0;
+        let nothing_placed = self.mats.is_empty() && free.is_empty() && self.shadow_verts.is_empty();
         if self.opt.instance_buckets {
             self.flat_free_verts = free;
         }
@@ -6988,6 +7000,14 @@ impl EntityRenderer {
         }
         let mut flat = if self.opt.instance_buckets { std::mem::take(&mut self.flat_instances) } else { Vec::new() };
         flat.clear();
+        let mut for_packs = self.for_packs.take();
+        let frames = if for_packs.is_some() { self.frame_meshes() } else { Vec::new() };
+        let clues = handover::Clues {
+            atlas: &self.atlas,
+            layers: &self.layers,
+            specials: &self.special_meshes,
+            frames: &frames,
+        };
         // World then hand; dissolve (opaque) just after the cutouts.
         // Segments: world, hand, totem animation, interface models.
         let gui = self.gui_from;
@@ -7012,6 +7032,9 @@ impl EntityRenderer {
                     _ => g..list.len(),
                 };
                 for &(src, first, count, inst) in &list[range] {
+                    if for_packs.as_mut().is_some_and(|kept| kept.take(&clues, seg, pass, (src, first, count, inst))) {
+                        continue;
+                    }
                     let src = src & 15;
                     let n = flat.len() as u32;
                     let open = self.batches.len() > seg_first;
@@ -7025,6 +7048,10 @@ impl EntityRenderer {
         }
         // Silhouettes of the glowing entities: after the frame's instances.
         for &(src, first, count, inst) in &self.glow_list {
+            if let Some(kept) = &mut for_packs {
+                kept.take_silhouette(&clues, usize::from(src >> 4), (src & 15, first, count, inst));
+                continue;
+            }
             let src = src & 15;
             let n = flat.len() as u32;
             match self.glow_batches.last_mut() {
@@ -7033,6 +7060,7 @@ impl EntityRenderer {
             }
             flat.push(inst);
         }
+        self.for_packs = for_packs;
         flat
     }
 
@@ -7067,22 +7095,22 @@ impl EntityRenderer {
 
     /// Drawing in the frame pass (group 0 = camera already bound).
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_batches(pass, 0);
+        self.draw_batches(pass, 0, Half::Both);
     }
 
     /// First-person hand (group 0 = hand camera already bound).
     pub fn draw_hand(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_batches(pass, 1);
+        self.draw_batches(pass, 1, Half::Both);
     }
 
     /// Totem animation (group 0 = camera of the view without rotation already bound).
     pub fn draw_totem(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_batches(pass, 2);
+        self.draw_batches(pass, 2, Half::Both);
     }
 
     /// Interface models (group 0 = interface camera already bound).
     pub fn draw_gui(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_batches(pass, 3);
+        self.draw_batches(pass, 3, Half::Both);
     }
 
     /// Start of the totem animation: what is added next (up to the interface models) is
@@ -7136,7 +7164,7 @@ impl EntityRenderer {
         self.push_book(root, 0xf0f0, 0.0, f1, f2, open);
     }
 
-    fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>, seg: usize) {
+    fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>, seg: usize, half: Half) {
         let (Some(bind), Some((inst, _))) = (&self.bind, &self.inst_buf) else { return };
         let len = self.batches.len();
         let split = self.hand_batch.min(len);
@@ -7154,7 +7182,11 @@ impl EntityRenderer {
             _ => bind,
         };
         let [beams, rays, gbeams] = [FREE_BEAM, FREE_RAYS, FREE_GBEAM].map(|k| self.free_verts[k].len() as u32);
-        let free_buf = self.free_buf.as_ref().map(|(b, _)| b).filter(|_| !hand && beams + rays + gbeams > 0);
+        // The packs draw the beams, not the rays.
+        let ours = self.for_packs.is_none();
+        let rays_now = rays > 0 && half != Half::Solid;
+        let free_buf =
+            self.free_buf.as_ref().map(|(b, _)| b).filter(|_| !hand && (rays_now || ours && beams + gbeams > 0));
         if batches.is_empty() && free_buf.is_none() && (hand || self.shadow_count == 0) {
             return;
         }
@@ -7169,10 +7201,14 @@ impl EntityRenderer {
             pass.draw(0..6, 0..self.shadow_count);
         }
         let g_range = beams + rays..beams + rays + gbeams;
-        let mut beams_done = beams + gbeams == 0;
+        let mut beams_done = !ours || beams + gbeams == 0;
         pass.set_vertex_buffer(1, inst.slice(..));
         let (mut current, mut bound) = (usize::MAX, u8::MAX);
         for (p, src, verts, first, count) in batches {
+            let blended = !matches!(*p, 0 | 5 | 6 | PASS_CUTOUT_CULL | PASS_SOLID | PASS_TRANSLUCENT_SOLID);
+            if half != Half::Both && blended != (half == Half::Blended) {
+                continue;
+            }
             // Beams (opaque) after the cutouts and the dissolve, in the world pass.
             if !hand
                 && !beams_done
@@ -7228,12 +7264,21 @@ impl EntityRenderer {
                 pass.set_pipeline(&self.free_gbeam);
                 pass.draw(g_range, 0..1);
             }
-            if rays > 0 {
+            if rays_now {
                 pass.set_pipeline(&self.free_rays);
                 pass.draw(beams..beams + rays, 0..1);
             }
         }
     }
+}
+
+/// Batches of a part of the frame to draw: those that blend come after the entities that the shaders
+/// of the packs blend.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Half {
+    Both,
+    Solid,
+    Blended,
 }
 
 /// Distance from `eye` of the farthest point the energy swirl of an entity may cover, for an

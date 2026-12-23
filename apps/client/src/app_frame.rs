@@ -1209,6 +1209,7 @@ impl App {
             if let Some(items) = r.gui.items.as_mut() {
                 items.tick_textures(&r.queue);
             }
+            r.animate_pack_atlases();
             r.animate(self.clocks.iter().zip(&self.models.animations).map(|(c, a)| {
                 let (cur, next, milli) = c.frame(a);
                 (a.texture, cur, next, milli)
