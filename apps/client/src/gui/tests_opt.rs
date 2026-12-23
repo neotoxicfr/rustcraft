@@ -515,6 +515,8 @@ fn tiled_seams_take_own_texels() {
                     tiled(&mut g, &mut t, None, name, [x, y, x + 70.0, y + 50.0], tile, uv);
                 }
             }
+            g.overlays_here();
+            g.models_here();
             let k = factor(&g);
             let px = render(&e, &mut g, &mut up);
             let img = &atlas.image;
@@ -595,6 +597,8 @@ fn large_gui_frame_uploads_identical() {
                 g.fill(x, y, x + 8.0, y + 8.0, 0xff00_0000 | (i * 0x01_0307 + j * 0x05_0b00));
             }
         }
+        g.overlays_here();
+        g.models_here();
     };
     let mut old = gui(&e, GuiOpts::OLD);
     grid(&mut old);

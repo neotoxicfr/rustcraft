@@ -1139,7 +1139,7 @@ impl Gui {
     }
 
     /// Place of the camera overlays (drawn outside the interface): everything that follows goes
-    /// above them.
+    /// above them. Without it they are not drawn: a screen shown alone starts the frame again.
     pub fn overlays_here(&mut self) {
         self.overlay_layer = Some(self.layers.len());
         self.stratum(Blend::Normal);
@@ -2539,9 +2539,8 @@ impl Gui {
 
     /// Vertices from before the blur (`after` false) or after (true); without blur, everything is "before".
     /// `between` (camera overlays) is interleaved at the place marked by
-    /// [`Gui::overlays_here`] if it falls in the drawn part (otherwise at the end of the part
-    /// that goes to the end, without a marked place).
-    /// The interface's 3D models are interleaved at the place marked by [`Gui::models_here`].
+    /// [`Gui::overlays_here`], the interface's 3D models at the one marked by [`Gui::models_here`],
+    /// if they fall in the drawn part.
     pub fn draw_blur_part_models(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -2552,15 +2551,14 @@ impl Gui {
         let models = |pass: &mut wgpu::RenderPass<'_>| self.cut_models(pass, models);
         let s = self.blur_split;
         let part = if after { s..u32::MAX } else { 0..s };
-        let at = |layer: Option<usize>, vertex: u32| if layer.is_some() { vertex } else { u32::MAX };
         let mine = |split: u32| split >= part.start && (split < part.end || part.end == u32::MAX);
-        let o = at(self.overlay_layer, self.overlay_vertex);
-        let m = at(self.model_layer, self.model_vertex);
-        // Models: only at their place (never at the end of a part without a marked place).
+        let (o, m) = (self.overlay_vertex, self.model_vertex);
+        // Only at their places, never at the end of a part without a marked place.
+        let with_overlays = self.overlay_layer.is_some() && mine(o);
         let with_models = self.model_layer.is_some() && m >= part.start && m < part.end;
         if !self.opts.uniform {
             let mut calls: Vec<Between<'_>> = Vec::new();
-            if mine(o) {
+            if with_overlays {
                 calls.push((o, Box::new(between)));
             }
             if with_models {
@@ -2582,7 +2580,7 @@ impl Gui {
             }
         };
         let mut calls: [Option<BetweenRef<'_>>; 2] = [
-            mine(o).then_some((o, &mut call_o as &mut dyn FnMut(&mut wgpu::RenderPass<'_>))),
+            with_overlays.then_some((o, &mut call_o as &mut dyn FnMut(&mut wgpu::RenderPass<'_>))),
             with_models.then_some((m, &mut call_m as &mut dyn FnMut(&mut wgpu::RenderPass<'_>))),
         ];
         // Places present first, then sorted by vertex.

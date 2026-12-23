@@ -221,6 +221,7 @@ Background `hud/locator_bar_background` (nine-slice 12×5, borders 5/1). Waypoin
     `a = clamp(d/10.0/5.0·0.5, 0, 0.5) + cos(d·π/5)·clamp(u/10.0·0.25, 0, 0.25)` with real divisions, clamped to [0, 1] (accelerating blinking).
 
 ### 5.5 Camera overlays (brief reminder)
+- Part of the HUD (§ 1.3, step 1): none on a world loading screen or while a server sends a new configuration; the end screen covers them.
 - Carved pumpkin / equipped items with a camera overlay: opaque white full-screen texture (first person, outside spyglass).
 - Spyglass: `textures/misc/spyglass_scope.png` square of side `min(L, H)·k` centred (k smoothed toward 1.125, start 0.5), black bands around.
 - Powder snow: `textures/misc/powder_snow_outline.png` full screen, alpha = freeze fraction.

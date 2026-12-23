@@ -16,9 +16,11 @@ use super::tests_ecarts_sh13::{cards, cards_within};
 use super::uniforms::FrameValues;
 use super::vertices::Vertex;
 use super::*;
+use crate::front::{Front, LoadReason};
 use crate::gui::game_faces::Recorded;
 use crate::gui::tests_opt::{ALL, Env, H, W, diff_at, factor, gui_with_item_models, on_seam, scene};
 use crate::gui::{Blend, Gui};
+use crate::options::{Options, Val};
 use crate::overlays::{GuiOverlay, Overlays};
 use crate::panorama::{Panorama, PanoramaAssets};
 use crate::render::upload::Uploader;
@@ -659,6 +661,7 @@ fn overlays_are_drawn_like_ours_in_their_place() {
             gui.scale_option = 2;
             gui.begin(W, H);
             let scale = gui.scale;
+            gui.overlays_here();
             gui.game_overlays(&list);
             let (found, _) = screen.draw();
             assert!(!screen.gui.recorded_faces().is_empty());
@@ -684,9 +687,57 @@ fn overlays_are_drawn_like_ours_in_their_place() {
         };
         assert_eq!(order(true, false), ["vignette", "gui_nausea_overlay", "gui_textured", "gui"]);
         assert_eq!(order(true, true), ["vignette", "gui_nausea_overlay", "gui_textured", "gui"]);
-        assert_eq!(order(false, false), ["vignette", "gui", "gui_nausea_overlay", "gui_textured"]);
-        assert_eq!(order(false, true), ["vignette", "gui"], "a screen without a player");
+        assert_eq!(order(false, false), ["vignette", "gui"], "a screen alone");
+        assert_eq!(order(false, true), ["vignette", "gui"], "a screen alone, blurred");
     }
+}
+
+/// The loading of a world and a new configuration start the interface again, without what is over the world. What the camera
+/// shows was drawn over them: by the shaders of packs without a blur, by ours through a portal.
+#[test]
+fn the_camera_shows_nothing_over_a_screen_alone() {
+    let Some(install) = installed() else { return };
+    let Some(card) = cards().into_iter().next() else { return };
+    let shaders = accepted_pack(&install, &witness_pack(&install, "alone"));
+    let mut theirs = Screen::new(&card, game(&install), &shaders, DRAWN);
+    let mut ours = our_gui(&theirs.env);
+    let mut options = Options::default();
+    let reasons = [Some(LoadReason::NetherPortal), Some(LoadReason::EndPortal), Some(LoadReason::Other), None];
+    for (blur, reason) in [0, 5].into_iter().flat_map(|blur| reasons.map(|reason| (blur, reason))) {
+        options.set("menuBackgroundBlurriness", Val::I(blur));
+        let what = format!("blur {blur}, {reason:?}");
+        let mut front = Front::new(Vec::new(), "x".into());
+        match reason {
+            Some(reason) => front.respawn_loading(reason),
+            None => front.open_reconfig(),
+        }
+        let mut alone = |gui: &mut Gui| {
+            gui.scale_option = 2;
+            gui.begin(W, H);
+            gui.overlays_here();
+            gui.begin(W, H);
+            front.draw(gui, &card.2, &options, None, 0.0);
+        };
+        alone(&mut theirs.gui);
+        theirs.gui.game_overlays(&[GuiOverlay::Nausea(0.5)]);
+        let (_, [overlays, _]) = theirs.draw();
+        let faces = theirs.gui.recorded_faces();
+        assert!(faces.iter().all(|face| face.0 != "gui_nausea_overlay"), "{what}: recorded");
+        assert_eq!(overlays, 0, "{what}: with a pack");
+
+        alone(&mut ours);
+        ours.upload(&card.1, &card.2, &mut theirs.up);
+        let mut overlays = 0;
+        picture(&card.1, &card.2, &mut theirs.up, |pass| {
+            for after in [false, true] {
+                ours.draw_among_faces(pass, after, None, |_| overlays += 1, |_| {});
+            }
+        });
+        assert_eq!(overlays, 0, "{what}: without a pack");
+    }
+    // A dialog received during the configuration leaves the place of the overlays marked, over the panorama. Read in the source.
+    let frame = include_str!("../app_frame.rs");
+    assert!(frame.contains("hud_hidden: self.hud.hidden || self.front.shows_panorama(),"));
 }
 
 /// The cube of the title screen, whichever way it is turned, and its veil, the first thing of the interface.
@@ -985,7 +1036,7 @@ fn models_are_seen_through_an_image() {
             let what = format!("{:?}, scale {scale}", card.0);
             draw(&mut theirs.gui);
             let (found, calls) = theirs.draw_with(Some(&sheet));
-            assert_eq!(calls, [1, 1], "{what}: the models are drawn once");
+            assert_eq!(calls, [0, 1], "{what}: the models are drawn once");
             let faces = theirs.gui.recorded_faces();
             assert_eq!(
                 faces.iter().map(|face| face.0).collect::<Vec<_>>(),

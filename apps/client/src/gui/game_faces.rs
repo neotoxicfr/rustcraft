@@ -306,10 +306,10 @@ impl Gui {
         self.game_texture("minecraft:misc/vignette", whole, rounded_down([r, g, b, 1.0]));
     }
 
-    /// What the camera shows over the world, at its place in the frame. To be called once the frame is complete.
+    /// What the camera shows over the world, at its place in the frame, not at all without one (a screen shown alone). To be
+    /// called once the frame is complete.
     pub fn game_overlays(&mut self, overlays: &[GuiOverlay<'_>]) {
-        // Without a place, they go over everything, but not over a screen that blurs what is behind it.
-        if overlays.is_empty() || self.overlay_layer.is_none() && self.blur.is_some() {
+        if overlays.is_empty() || self.overlay_layer.is_none() {
             return;
         }
         (self.clip, self.pose) = (None, 1.0);
@@ -512,13 +512,6 @@ impl Gui {
                 }
                 None => {}
             }
-        }
-        // Without a place of their own, the overlays end the part that ends the frame.
-        if self.overlay_layer.is_none()
-            && after == self.blur.is_some()
-            && let Some(between) = between.take()
-        {
-            between(pass);
         }
     }
 }

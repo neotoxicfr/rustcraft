@@ -724,7 +724,8 @@ impl App {
                 aspect,
                 first_person: !self.camera.view.detached() && !self.free_cam,
                 spectator: self.env.game_mode == 3,
-                hud_hidden: self.hud.hidden,
+                // Nothing of the camera over the panorama, even under a dialog, which leaves the frame as it is.
+                hud_hidden: self.hud.hidden || self.front.shows_panorama(),
                 screen_effect_scale: self.options.f("screenEffectScale") as f32,
                 eye_brightness: self.env.eye_brightness(&wv, eye),
                 pt,
