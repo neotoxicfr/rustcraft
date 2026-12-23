@@ -1,0 +1,7 @@
+{
+    DataVersion: 4071,
+    entities: [{nbt: {id: "othermod:creature"}}, {nbt: {id: "salmon"}}],
+    blocks: [{nbt: {BurnTime: 1s}}, {nbt: {id: "furnace", BurnTime: 1s}}, {state: 1}],
+    palette: "x",
+    palettes: [[{Name: "minecraft:creaking_heart", Properties: {active: "true"}}], []]
+}

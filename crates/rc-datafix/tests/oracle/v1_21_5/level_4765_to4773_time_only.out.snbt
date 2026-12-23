@@ -1,0 +1,9 @@
+{
+    difficulty_settings: {difficulty: "normal", locked: 0b, hardcore: 0b},
+    wandering_trader_migration_data: {spawn_delay: 24000, spawn_chance: 25},
+    weather_data: {raining: 0b, thundering: 0b, thunder_time: 0, clear_weather_time: 0, rain_time: 0},
+    scheduled_events: {events: []},
+    world_clocks: {"minecraft:overworld": {total_ticks: 100000L, paused: 0b}},
+    Time: 100000L,
+    DataVersion: 4765
+}

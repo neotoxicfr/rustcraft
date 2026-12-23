@@ -1,0 +1,14 @@
+{
+    DataVersion: 4786,
+    blocks: [
+        {
+            pos: [I; 0, 0, 0],
+            state: 0,
+            nbt: {
+                id: "minecraft:chest",
+                x: 0,
+                components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}
+            }
+        }
+    ]
+}

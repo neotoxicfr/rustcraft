@@ -3,6 +3,7 @@
 
 use rc_data::{PropKey, flags};
 
+use crate::blocks::rules::BlockReader;
 use crate::server::Server;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,35 +122,36 @@ impl Server {
         crate::stored_light::stored_light(&c.sky, &c.block, self.dim.height.min_y, has_sky, p)
     }
 
-    /// Sky darkening: 15 − sky light level (day, rain, thunder); 0 in a dimension whose type does
-    /// not apply the day timeline.
+    /// Sky darkening: 15 − sky light level of the open dimension: its type's own level, the day
+    /// timeline where the type applies it, the rain and the thunder where there is weather.
     pub(crate) fn mob_sky_darken(&self) -> i32 {
         self.mob_sky_darken_with(sky_cache_on())
     }
 
-    /// `mob_sky_darken`; `cache`: value kept as long as the time of day, the rain and the thunder
-    /// have not moved (exact key: no moment of the tick is assumed fixed).
+    /// `mob_sky_darken`; `cache`: value kept as long as what it is computed from has not moved
+    /// (exact key: no moment of the tick is assumed fixed).
     pub(crate) fn mob_sky_darken_with(&self, cache: bool) -> i32 {
-        if !self.dim_kind().day {
-            return 0;
-        }
+        let kind = self.dim_kind();
         let w = &self.life.weather;
+        let (rain, thunder) = if self.has_weather() { (w.rain_level, w.thunder_eff()) } else { (0.0, 0.0) };
+        let day = kind.day.then(|| self.day_time());
         if !cache {
-            return sky_darken_of(self.day_time(), w.rain_level, w.thunder_eff());
+            return sky_darken_of(kind.sky_level, day, rain, thunder);
         }
-        let key = (self.day_time(), w.rain_level.to_bits(), w.thunder_level.to_bits());
+        let key = (kind.sky_level.to_bits(), day, rain.to_bits(), thunder.to_bits());
         let (k, v) = self.sky_darken.get();
         if k == Some(key) {
             return v;
         }
-        let v = sky_darken_of(key.0, w.rain_level, w.thunder_eff());
+        let v = sky_darken_of(kind.sky_level, day, rain, thunder);
         self.sky_darken.set((Some(key), v));
         v
     }
 }
 
-/// Key and value kept for `mob_sky_darken`: (time of day, rain bits, thunder bits).
-pub(crate) type SkyDarkenCache = std::cell::Cell<(Option<(i64, u32, u32)>, i32)>;
+/// Key and value kept for `mob_sky_darken`: (sky light level of the type, time of day where the
+/// day timeline applies, rain, thunder), the levels by their bits.
+pub(crate) type SkyDarkenCache = std::cell::Cell<(Option<(u32, Option<i64>, u32, u32)>, i32)>;
 
 /// `RUSTCRAFT_OPT_SKYDARK`, read once: 1 (default) sky darkening kept as long as its
 /// inputs have not changed; 0 recomputed at each call.
@@ -158,21 +160,10 @@ fn sky_cache_on() -> bool {
     *ON.get_or_init(|| rc_data::env_str!("RUSTCRAFT_OPT_SKYDARK").map(str::trim) != Some("0"))
 }
 
-/// Sky darkening of the overworld for time `day_time`, the rain and the effective thunder.
-fn sky_darken_of(day_time: i64, rain_level: f32, thunder: f32) -> i32 {
-    let t = day_time as f32;
-    let keys = [(133.0f32, 1.0f32), (11867.0, 1.0), (13670.0, 0.266_666_68), (22330.0, 0.266_666_68)];
-    let mut factor = 1.0;
-    for k in 0..4 {
-        let (t0, v0) = keys[k];
-        let (t1, v1) = if k == 3 { (keys[0].0 + 24000.0, keys[0].1) } else { keys[k + 1] };
-        let tt = if t < keys[0].0 { t + 24000.0 } else { t };
-        if tt >= t0 && tt <= t1 {
-            factor = v0 + (v1 - v0) * (tt - t0) / (t1 - t0);
-            break;
-        }
-    }
-    let mut level = 15.0 * factor;
+/// Sky darkening from the type's own level `base`, the time of day (`None`: no day timeline), the
+/// rain and the effective thunder.
+fn sky_darken_of(base: f32, day: Option<i64>, rain_level: f32, thunder: f32) -> i32 {
+    let mut level = base * day.map_or(1.0, day_factor);
     // Weather layers: rain weighs (rain − effective thunder), thunder its effective level
     // (thunder × rain); each blends towards 4 with its own alpha.
     let rain = rain_level - thunder;
@@ -183,7 +174,22 @@ fn sky_darken_of(day_time: i64, rain_level: f32, thunder: f32) -> i32 {
     if thunder > 0.0 {
         level = lerp(thunder, level, lerp(0.527_343_75, level, 4.0));
     }
-    (15.0 - level) as i32
+    (15.0 - level.clamp(0.0, 15.0)) as i32
+}
+
+/// What the day timeline multiplies the sky light level by at `day_time`.
+fn day_factor(day_time: i64) -> f32 {
+    let t = day_time as f32;
+    let keys = [(133.0f32, 1.0f32), (11867.0, 1.0), (13670.0, 0.266_666_68), (22330.0, 0.266_666_68)];
+    for k in 0..4 {
+        let (t0, v0) = keys[k];
+        let (t1, v1) = if k == 3 { (keys[0].0 + 24000.0, keys[0].1) } else { keys[k + 1] };
+        let tt = if t < keys[0].0 { t + 24000.0 } else { t };
+        if tt >= t0 && tt <= t1 {
+            return v0 + (v1 - v0) * (tt - t0) / (t1 - t0);
+        }
+    }
+    1.0
 }
 
 /// The light value mobs judge by: the curve of a raw brightness (0 to 15), raised towards 1 by
@@ -662,7 +668,7 @@ impl Server {
     /// full collision shape; never for glass (stained, tinted), foliage, mangrove root
     /// blocks, copper grates and moving piston; always for farmland,
     /// soul sand, the path and mud; piston only when retracted; Shulker box
-    /// only when closed (lid not tracked by the server: held as closed).
+    /// only when closed, which its state does not tell (see `suffocating_at`).
     pub(crate) fn suffocating(&self, s: u32) -> bool {
         self.suffocating_with(s, mob_states_on())
     }
@@ -697,6 +703,11 @@ impl Server {
             && self.data.state(s).is_some_and(|i| i.has(flags::FULL_COLLISION))
     }
 
+    /// The block at `p` suffocates, a shulker box that is not closed excepted.
+    pub(crate) fn suffocating_at(&self, p: [i32; 3]) -> bool {
+        self.suffocating(self.get(p)) && self.lid_progress(p).is_none()
+    }
+
     /// A suffocating block whose collision shape touches the eye box
     /// (`width × 0.8` per side, 1e-6 high, centered on the eyes).
     pub(crate) fn in_wall(&self, eye: [f64; 3], width: f32) -> bool {
@@ -712,7 +723,7 @@ impl Server {
             for y in lo[1]..=hi[1] {
                 for z in lo[2]..=hi[2] {
                     let s = self.st([x, y, z]);
-                    if s == 0 || !self.suffocating(s) {
+                    if s == 0 || !self.suffocating(s) || self.lid_progress([x, y, z]).is_some() {
                         continue;
                     }
                     // Eye box reduced to the cell: only this block's shape counts.

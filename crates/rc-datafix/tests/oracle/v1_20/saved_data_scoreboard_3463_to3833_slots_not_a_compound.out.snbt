@@ -1,0 +1,4 @@
+{
+    data: {Objectives: [{CriteriaName: "minecraft.mined:minecraft.grass"}, 5], DisplaySlots: 5},
+    DataVersion: 3463
+}

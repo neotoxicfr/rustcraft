@@ -102,6 +102,8 @@ fn pressure_plate_press_names_the_entity_on_it() {
     let plate = [110, Y, 110];
     a.set(plate, "minecraft:stone_pressure_plate");
     a.p.s.mobs.rec.vib.log.clear();
+    // The plate is pressed by the player's own tick, which waits for its client to be loaded.
+    a.p.s.loaded = true;
     a.p.s.pos = [110.5, f64::from(Y), 110.5];
     a.p.s.inside_forget_player();
     a.p.s.vitals_tick();

@@ -7,6 +7,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::play::{SoundPacket, SoundRef};
 
 use crate::blocks::rules::*;
+use crate::mobs::recent::shrieker::Tracker;
 use crate::nbtio::{float, int, list, set};
 use crate::player::Stack;
 use crate::server::Server;
@@ -61,8 +62,12 @@ pub struct Vitals {
     /// grace ticks before a landing can forget it.
     pub impulse_impact: Option<[f64; 3]>,
     pub impulse_grace: i32,
+    /// Cap of the piston pushes of the tick.
+    pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// G5-F04: a smash on a target on the ground: block particles on the next landing.
     pub extra_fall_particles: bool,
+    /// Its warnings by sculk shriekers (`warden_spawn_tracker`), kept at a respawn.
+    pub warden_tracker: Tracker,
     /// Invulnerability window (§ 2.3 step 7) and last hit.
     pub cooldown: i32,
     pub last_hurt: f32,
@@ -106,7 +111,7 @@ pub struct Vitals {
 
 /// A consumption of `seconds` with `left` ticks left makes its sound this tick: every 4 ticks,
 /// once more than 21.875 % of its duration has passed.
-fn consume_sound_due(seconds: f32, left: i32) -> bool {
+pub(crate) fn consume_sound_due(seconds: f32, left: i32) -> bool {
     let total = (seconds * 20.0) as i32;
     let wait = (total as f32 * 0.218_75) as i32;
     total - left > wait && left % 4 == 0
@@ -228,7 +233,9 @@ impl Vitals {
                 _ => None,
             },
             impulse_grace: int(p, "current_impulse_context_reset_grace_time").unwrap_or(0) as i32,
+            piston_deltas: Default::default(),
             extra_fall_particles: int(p, "spawn_extra_particles_on_fall").is_some_and(|v| v != 0),
+            warden_tracker: Tracker::load(p.get("warden_spawn_tracker")),
             in_water: false,
             cooldown: 0,
             last_hurt: 0.0,
@@ -252,9 +259,13 @@ impl Vitals {
             last_damage: None,
             experience_taken: false,
             sprinting: false,
-            sleeping: None,
+            // A player saved asleep: taken as the player enters the game (`free_bed_of_saved_sleeper`).
+            sleeping: match p.get("sleeping_pos") {
+                Some(Nbt::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
+                _ => None,
+            },
             pose_room: Default::default(),
-            sleep_timer: 0,
+            sleep_timer: int(p, "SleepTimer").unwrap_or(0) as i32,
             age: 0,
             on_fire_sent: false,
             crit: Default::default(),
@@ -287,7 +298,13 @@ impl Vitals {
             Some(p) => set(root, "current_explosion_impact_pos", Nbt::List(p.map(Nbt::Double).to_vec())),
             None => crate::nbtio::remove(root, "current_explosion_impact_pos"),
         }
+        set(root, "warden_spawn_tracker", self.warden_tracker.save());
         set(root, "DeathTime", Nbt::Short(self.death_time as i16));
+        set(root, "SleepTimer", Nbt::Short(self.sleep_timer as i16));
+        match self.sleeping {
+            Some(bed) => set(root, "sleeping_pos", Nbt::IntArray(bed.to_vec())),
+            None => crate::nbtio::remove(root, "sleeping_pos"),
+        }
         let ender: Vec<Nbt> =
             self.ender.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|s| s.to_nbt(Some(i as i8)))).collect();
         set(root, "EnderItems", Nbt::List(ender));
@@ -674,6 +691,9 @@ impl Server {
         if d == 0.0 {
             return false;
         }
+        // Any hit not refused above wakes a sleeper, even one the shield or the invulnerability
+        // window then absorbs: the rest of the hit finds the player standing beside the bed.
+        self.stop_sleep_in_bed(true, true);
         // A negative amount (instant damage of level 31: 6 << 30 wraps around) is brought back to
         // zero, like the game: a hit of nothing, never a gift to the absorption reserve.
         d = d.max(0.0);
@@ -822,7 +842,7 @@ impl Server {
                 rc_text::Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new())
             });
         let uuid = crate::nbtio::uuid_text(m.uuid);
-        let mut c = self.cmd.scores.decorate(&uuid, base.clone());
+        let mut c = self.team_of_mob(m).map_or_else(|| base.clone(), |t| t.decorate(base.clone()));
         c.style.hover =
             Some(std::sync::Arc::new(rc_text::HoverEvent::Entity { id: ty, uuid: m.uuid, name: Some(base) }));
         c.style.insertion = Some(std::sync::Arc::from(uuid));
@@ -1099,6 +1119,7 @@ impl Server {
         if self.rule("minecraft:forgive_dead_players", true) {
             self.forgive_dead_player();
         }
+        self.forget_dead_attacker();
         if self.game_mode != 3 && !self.rule("minecraft:keep_inventory", false) {
             // Vanishing curse: deleted; the rest scattered.
             for i in 0..crate::player::MENU_SLOTS {
@@ -1285,6 +1306,7 @@ impl Server {
             if self.life.vit.death_time == REMOVED_AFTER_DEATH_TICKS {
                 let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: 60 }));
                 self.player_removed_effects();
+                self.player_remove_vehicle(); // while its client still knows the vehicle
                 self.player_leaves_the_world();
                 self.update_sleeping_list(); // no longer one of the world's players
             }
@@ -1707,6 +1729,7 @@ impl Server {
                 let pos = self.pos;
                 let src = Some(crate::mobs::recent::vibration::Src::Living(crate::mobs::mob::Ent::Player));
                 self.game_event_src("minecraft:hit_ground", pos, src, Some(st));
+                self.player_bounces(fall, support, effect_st);
             }
             self.life.vit.fall = 0.0;
         }
@@ -1726,6 +1749,7 @@ impl Server {
         // ticks); done already if it was at 20 ticks.
         if !self.life.vit.removed_after_death() {
             self.player_removed_effects();
+            self.player_remove_vehicle(); // while its client still knows the vehicle
             self.player_leaves_the_world();
         }
         // The respawned player is new: it no longer rides anything.
@@ -1749,9 +1773,12 @@ impl Server {
         // W8a: new player, equipment to rediscover; the client restarts from fresh attributes.
         self.life.attrs = crate::attrs::EquipAttrs::default();
         self.life.combat = crate::vitals::Combat::default();
-        // The new player remembers no attacker (nobody is credited with a later death).
+        // The new player remembers no attacker (nobody is credited with a later death), nor any
+        // victim.
         self.mobs.player_hurt_by = None;
         self.mobs.player_hurt_by_player = None;
+        self.mobs.player_hit = None;
+        self.mobs.player_hit_player = None;
         // G3-F08: the new player inherits the screen effects of the old one, sent again.
         self.pdata.post_effects_dirty = true;
         let height = self.current_height();
@@ -1796,6 +1823,11 @@ impl Server {
         self.reannounce_items_to_current_client();
         self.reannounce_orbs();
         self.update_sleeping_list(); // back among the world's players
+        // Hardcore world: the respawned player only watches from now on. Not after the end credits,
+        // which leave through `respawn_after_credits`.
+        if self.level.hardcore {
+            self.set_game_mode(3);
+        }
     }
 
     /// What a new player entity does not carry over from the old one, after a death as after the
@@ -1803,6 +1835,7 @@ impl Server {
     /// not on fire, no stinger or arrow stuck), no fall, attack or impulse in progress, and every value
     /// kept (health, experience, score) goes out again.
     pub(crate) fn start_new_player_entity(&mut self) {
+        self.entity_born_tick = self.tick;
         let v = &mut self.life.vit;
         v.air = 300;
         v.sent_air = None;
@@ -1814,6 +1847,7 @@ impl Server {
         v.cooldown = 0;
         v.last_damage = None;
         v.experience_taken = false;
+        v.sleep_timer = 0;
         v.sent_health = None;
         v.sent_xp = None;
         v.on_fire_sent = false;
@@ -1827,6 +1861,8 @@ impl Server {
         // The new player looks through its own eyes. Nothing to send: the respawn packet already
         // puts the client's camera back on the player.
         self.prog.cmds.camera = None;
+        self.maps_forget_player();
+        self.forget_the_old_player();
     }
 
     /// An item on the ground announced again to every client that shows its world (it went
@@ -1986,6 +2022,7 @@ impl Server {
         }
         match action {
             3 | 4 => {
+                self.mobs.attack_ticker = 0;
                 let slot = 36 + self.held as usize;
                 let Some(mut s) = self.slots[slot].take() else { return };
                 let out = if action == 3 || s.count <= 1 {
@@ -1997,7 +2034,7 @@ impl Server {
                     one
                 };
                 self.s9_dropped(&out); // S9
-                self.drop_from_player_with(out, false);
+                self.drop_from_player(out, true);
                 // The use only stops if the stack held in the main hand is emptied by the
                 // throw, and without vibration (the item in use is then empty); dropping an item
                 // from a stack that keeps some lets the use continue.
@@ -2009,6 +2046,10 @@ impl Server {
             6 => {
                 let main = 36 + self.held as usize;
                 self.slots.swap(main, 45);
+                // Each hand reacts to what it receives: a shield sounds in the off hand.
+                let (off, held) = (self.slots[45].clone(), self.slots[main].clone());
+                self.on_equip_item(45, held.as_ref(), off.as_ref());
+                self.on_equip_item(main, off.as_ref(), held.as_ref());
                 self.stop_using();
             }
             _ => {}
@@ -2035,33 +2076,34 @@ impl Server {
         {
             // Throw from the hand: "dropped" and "items dropped" statistics.
             self.s9_dropped(&s);
-            self.drop_from_player_with(s, false);
+            self.drop_from_player(s, true);
         }
     }
 
-    /// `use_item`: start eating or drinking.
-    pub(crate) fn on_use_item(&mut self, hand: i32) {
+    /// `use_item`: start eating or drinking; true if the player did.
+    pub(crate) fn on_use_item(&mut self, hand: i32) -> bool {
         if self.game_mode == 3 || self.life.vit.dead {
-            return;
+            return false;
         }
         // F12: warped fungus on a stick (strider) or carrot on a stick (pig): boost.
         if self.stick_boost_use(hand) {
-            return;
+            return false;
         }
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
-        let Some(s) = self.slots[slot].as_ref() else { return };
+        let Some(s) = self.slots[slot].as_ref() else { return false };
         // The stack's own consumable and food: a patch can make any item edible, or change its duration.
-        let Some(seconds) = self.stack_consumable(s).map(|c| c.seconds) else { return };
+        let Some(seconds) = self.stack_consumable(s).map(|c| c.seconds) else { return false };
         if let Some((_, _, always)) = self.life.items.food(s)
             && !(always || self.life.vit.food < 20 || self.abilities().invulnerable)
         {
-            return;
+            return false;
         }
         let ticks = (seconds * 20.0) as i32;
         self.start_using(hand, ticks.max(0));
         if ticks <= 0 {
             self.finish_using();
         }
+        true
     }
 
     fn use_item_tick(&mut self) {

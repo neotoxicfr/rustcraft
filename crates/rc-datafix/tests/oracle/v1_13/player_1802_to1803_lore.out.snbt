@@ -1,0 +1,27 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {
+                display: {
+                    Lore: [
+                        "{\"text\":\"§5line \\\"one\\\" \\\\\"}",
+                        "{\"text\":\"\"}",
+                        "{\"text\":\"{\\\"text\\\":\\\"json\\\"}\"}",
+                        "{\"text\":\"tab\\t nl\\n cr\\r bs\\b ff\\f nul\\u0000 esc\\u001b del\u007f\"}",
+                        "{\"text\":\"ls\\u2028 ps\\u2029 <b> & = ' / é 😀\"}"
+                    ],
+                    Name: "{\"text\":\"n\"}"
+                }
+            }
+        },
+        {id: "minecraft:stone", Count: 1b, tag: {display: {Lore: []}}},
+        {id: "minecraft:stone", Count: 1b, tag: {display: {Lore: "not a list"}}},
+        {id: "minecraft:stone", Count: 1b, tag: {display: {Lore: [1, 2]}}},
+        {id: "minecraft:stone", Count: 1b, tag: {display: {Lore: ["a", 2]}}},
+        {id: "minecraft:stone", Count: 1b, tag: {display: 5}},
+        {id: "minecraft:stone", Count: 1b, tag: {Lore: ["a"]}}
+    ],
+    DataVersion: 1802
+}

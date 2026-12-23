@@ -24,8 +24,8 @@ fn grid_click_selects_the_search_text() {
 fn double_click_needs_the_same_slot() {
     let mut c = CreativeScreen::default();
     let mut click = |hit: Hit, quick: bool| {
-        c.press_at(0, (Some(hit), false), true, false, quick);
-        c.release_at(0, (Some(hit), false), true, false)
+        c.press_at(LEFT, (Some(hit), false), true, false, quick);
+        c.release_at(LEFT, (Some(hit), false), true, false)
     };
     assert_eq!(click(Hit::Menu(36), false), Release::Click(0));
     assert_eq!(click(Hit::Menu(36), true), Release::Gather(36));
@@ -36,6 +36,10 @@ fn double_click_needs_the_same_slot() {
     assert_eq!(click(Hit::Grid(3), true), Release::Click(0), "never on the grid");
 }
 
+const LEFT: ScreenButton<'static> = ScreenButton { index: 0, picks: false, swaps: &[] };
+const RIGHT: ScreenButton<'static> = ScreenButton { index: 1, ..LEFT };
+/// The middle button, "Pick Block" by default.
+const PICK: ScreenButton<'static> = ScreenButton { index: 2, picks: true, ..LEFT };
 const SLOT: (Option<Hit>, bool) = (Some(Hit::Menu(36)), false);
 const GRID: (Option<Hit>, bool) = (Some(Hit::Grid(3)), false);
 const OUTSIDE: (Option<Hit>, bool) = (None, true);
@@ -47,16 +51,16 @@ const BACKGROUND: (Option<Hit>, bool) = (None, false);
 #[test]
 fn the_release_puts_the_item_down() {
     let mut c = CreativeScreen::default();
-    assert_eq!(c.press_at(0, BACKGROUND, true, false, false), None);
-    assert_eq!(c.release_at(0, SLOT, true, false), Release::Click(0));
-    assert_eq!(c.release_at(1, SLOT, true, true), Release::Click(1), "press taken by a tab, with Shift");
-    assert_eq!(c.press_at(0, SLOT, true, false, false), None);
+    assert_eq!(c.press_at(LEFT, BACKGROUND, true, false, false), None);
+    assert_eq!(c.release_at(LEFT, SLOT, true, false), Release::Click(0));
+    assert_eq!(c.release_at(RIGHT, SLOT, true, true), Release::Click(1), "press taken by a tab, with Shift");
+    assert_eq!(c.press_at(LEFT, SLOT, true, false, false), None);
     c.drag.as_mut().expect("drag").1.push(36);
-    assert_eq!(c.release_at(0, GRID, true, false), Release::Drag(vec![36]), "the grid would erase it");
-    assert_eq!(c.press_at(0, SLOT, true, false, false), None);
-    assert_eq!(c.release_at(0, BACKGROUND, true, false), Release::Nothing);
-    assert_eq!(c.release_at(0, OUTSIDE, true, true), Release::Click(0), "thrown, even with Shift");
-    assert_eq!(c.release_at(2, OUTSIDE, true, false), Release::Nothing, "the middle button throws nothing");
+    assert_eq!(c.release_at(LEFT, GRID, true, false), Release::Drag(vec![36]), "the grid would erase it");
+    assert_eq!(c.press_at(LEFT, SLOT, true, false, false), None);
+    assert_eq!(c.release_at(LEFT, BACKGROUND, true, false), Release::Nothing);
+    assert_eq!(c.release_at(LEFT, OUTSIDE, true, true), Release::Click(0), "thrown, even with Shift");
+    assert_eq!(c.release_at(PICK, BACKGROUND, true, false), Release::Nothing);
 }
 
 /// Shift held, the item comes up on the background: the stack last Shift-clicked is forgotten, a Shift +
@@ -64,11 +68,11 @@ fn the_release_puts_the_item_down() {
 #[test]
 fn a_shift_release_on_the_background_forgets_the_last_stack() {
     let mut c = CreativeScreen { last_quick_moved: Some(stack(5)), ..Default::default() };
-    c.release_at(0, BACKGROUND, true, false);
-    c.release_at(0, OUTSIDE, true, true);
-    c.release_at(0, BACKGROUND, false, true);
+    c.release_at(LEFT, BACKGROUND, true, false);
+    c.release_at(LEFT, OUTSIDE, true, true);
+    c.release_at(LEFT, BACKGROUND, false, true);
     assert_eq!(c.last_quick_moved, Some(stack(5)));
-    c.release_at(0, BACKGROUND, true, true);
+    c.release_at(LEFT, BACKGROUND, true, true);
     assert_eq!(c.last_quick_moved, None);
 }
 
@@ -77,15 +81,15 @@ fn a_shift_release_on_the_background_forgets_the_last_stack() {
 #[test]
 fn a_press_that_clicked_leaves_nothing_to_its_release() {
     let mut c = CreativeScreen::default();
-    for (button, shift, mode) in [(0, false, 0), (1, false, 0), (0, true, 1), (2, true, 3)] {
+    for (button, shift, mode) in [(LEFT, false, 0), (RIGHT, false, 0), (LEFT, true, 1), (PICK, true, 3)] {
         assert_eq!(c.press_at(button, SLOT, false, shift, false), Some(mode));
         assert_eq!(c.release_at(button, SLOT, true, shift), Release::Nothing);
     }
-    assert_eq!(c.press_at(0, BACKGROUND, false, true, false), None);
-    assert_eq!(c.press_at(0, OUTSIDE, false, true, false), Some(0));
-    c.press_at(0, SLOT, true, false, false);
-    assert_eq!(c.release_at(1, SLOT, true, false), Release::Nothing);
-    assert_eq!(c.release_at(0, SLOT, true, false), Release::Nothing);
+    assert_eq!(c.press_at(LEFT, BACKGROUND, false, true, false), None);
+    assert_eq!(c.press_at(LEFT, OUTSIDE, false, true, false), Some(0));
+    c.press_at(LEFT, SLOT, true, false, false);
+    assert_eq!(c.release_at(RIGHT, SLOT, true, false), Release::Nothing);
+    assert_eq!(c.release_at(LEFT, SLOT, true, false), Release::Nothing);
 }
 
 /// The index is made for nobody, in no world: a potion of 45 seconds answers to "0:45" whatever the

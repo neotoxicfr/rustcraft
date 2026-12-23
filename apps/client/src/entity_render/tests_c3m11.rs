@@ -328,6 +328,8 @@ fn prepare_snapshot_same_under_every_switch() {
     // Invisible glowing entity and ghost seen by the local player.
     k.r.glow.insert(5000 + KINDS.iter().position(|n| *n == "spider").unwrap() as u128, 0xff00ff);
     k.r.ghosts.insert(5000 + KINDS.iter().position(|n| *n == "enderman").unwrap() as u128);
+    // The player raising its shield is the local one: the arm of another would rest, its use unknown.
+    k.r.objects.local = 1 + KINDS.iter().position(|n| *n == "player").unwrap() as i32;
     // Every exact path new; the rounded rotations and the shared layer matrices are checked at the end.
     let all_new =
         EntOpt { poly_rotations: false, closed_form_part_rotation: false, share_layer_matrices: false, ..EntOpt::NEW };

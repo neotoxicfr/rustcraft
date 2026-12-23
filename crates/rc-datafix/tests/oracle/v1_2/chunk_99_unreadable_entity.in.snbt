@@ -1,0 +1,9 @@
+{
+    DataVersion: 99,
+    Level: {
+        xPos: 0,
+        zPos: 0,
+        Entities: [{id: "Villager"}, {id: "NoSuchMob"}],
+        TileTicks: [{i: "stone", x: 0, y: 0, z: 0, t: 1, p: 0}]
+    }
+}

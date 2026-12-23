@@ -14,9 +14,8 @@ use super::species::Kind;
 use crate::blocks::rules::*;
 use crate::player::Stack;
 use crate::server::Server;
-use rc_client::{EntityEvent, Event};
 
-/// Who swings the arm after a successful right click on a mob (the game's three sources).
+/// Who swings the arm after a successful right click (the game's three sources).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InteractSwing {
     /// The player's client foresaw the success and swung: the server shows it to the others.
@@ -49,7 +48,7 @@ fn breed(speed: f64) -> Goal {
 }
 
 fn tempt(speed: f64, food: Food, scare: bool) -> Goal {
-    Goal::Tempt { speed, food, scare, stop: 2.5, calm: 0, p: [0.0; 3], prot: [0.0; 2], on: false }
+    Goal::Tempt { speed, food, scare, stop: 2.5, calm: 0, p: [0.0; 3], prot: [0.0; 2], on: false, selected: None }
 }
 
 fn follow_parent(speed: f64) -> Goal {
@@ -456,7 +455,7 @@ impl Server {
         let Some(pi) = self.mob_index(partner) else { return };
         let Some(p) = self.mobs.list.get(pi).map(|p| (p.variant, p.wool, p.collar)) else { return };
         let baby = self.breed_offspring(m, Some(p));
-        self.s9_bred(m, partner, Some(&baby)); // S9 (before love is forgotten, which erases its cause)
+        self.s9_bred(m, partner, Some(&baby)); // S9
         m.age = 6000;
         m.reset_love();
         if let Some(p) = self.mobs.list.get_mut(pi) {
@@ -466,7 +465,7 @@ impl Server {
         self.mob_event(m, 18);
         if self.rule("minecraft:mob_drops", true) {
             let xp = m.rng.next_int_bound(7) + 1;
-            self.spawn_orbs(m.pos(), xp);
+            self.add_orb(m.pos(), xp);
         }
         self.add_mob(baby);
     }
@@ -556,15 +555,19 @@ impl Server {
         let nb = m.block_pos();
         let pack = |d: i32| d.clamp(-127, 127) + 127;
         let diff = pack(nb[0] - ob[0]) << 16 | pack(nb[1] - ob[1]) << 8 | pack(nb[2] - ob[2]);
-        self.level_event(2018, ob, diff);
-        self.world_sound("minecraft:entity.enderman.teleport", 5, old, 1.0, 1.0);
-        self.mob_sound(m, "minecraft:entity.enderman.teleport", 1.0, 1.0);
+        // The trail starts where it stood; its two sounds both come from where it arrives.
+        if !m.x.silent {
+            self.level_event(2018, ob, diff);
+            self.world_sound("minecraft:entity.enderman.teleport", 5, m.pos(), 1.0, 1.0);
+            self.mob_sound(m, "minecraft:entity.enderman.teleport", 1.0, 1.0);
+        }
         true
     }
 
-    /// Attack speed, open mouth, timestamp.
+    /// Attack speed, open mouth, timestamp. A loss of target already dealt with (its mouth is
+    /// closed) is not dealt with again: the stare noted since then would be wiped.
     pub(crate) fn enderman_target_changed(m: &mut Mob, had: Option<Ent>) {
-        if m.kind != Kind::Enderman || m.target == had {
+        if m.kind != Kind::Enderman || m.target == had || (m.target.is_none() && !m.creepy) {
             return;
         }
         if m.target.is_none() {
@@ -660,9 +663,11 @@ impl Server {
         true
     }
 
-    /// Sun burning (§ 1.7) of the undead.
+    /// Sun burning (§ 1.7) of the undead: by day only (day timeline), however bright the block's
+    /// light is at night.
     pub(crate) fn sun_burn(&mut self, m: &mut Mob) {
-        if !m.alive() || !m.kind.info().burns || !self.dim_kind().day {
+        const NIGHT: std::ops::Range<i64> = 12_542..23_460;
+        if !m.alive() || !m.kind.info().burns || !self.dim_kind().day || self.day_is_within(NIGHT) {
             return;
         }
         let br = self.magic_light(m.block_pos());
@@ -786,7 +791,7 @@ impl Server {
             return false;
         }
         m.mount.age_locked = !m.mount.age_locked;
-        m.age = -24000;
+        m.age = super::brainy::baby_start_age(m.kind);
         m.bm.lock_timer = 40;
         self.consume_held(slot);
         if m.mount.age_locked {
@@ -861,14 +866,26 @@ impl Server {
             max: [b[0] + 33.0, b[1] + 11.0, b[2] + 33.0],
         };
         let (uuid, id) = (self.uuid, self.player_id);
-        for m in self.mobs.list.iter_mut() {
-            let neutral = matches!(
-                m.kind,
-                Kind::Bee | Kind::IronGolem | Kind::PolarBear | Kind::Wolf | Kind::Enderman | Kind::ZombifiedPiglin
-            );
-            if neutral && !m.removed && m.touches(&area) && m.angry_at_player(uuid, id) {
-                m.stop_being_angry();
-            }
+        for m in self.mobs.list.iter_mut().filter(|m| !m.removed && m.touches(&area)) {
+            Self::forgive_player(m, uuid, id);
+        }
+    }
+
+    /// The neutral mob `m` drops its anger if it is at the player `uuid` (entity `id`).
+    fn forgive_player(m: &mut Mob, uuid: u128, id: i32) {
+        if m.kind.keeps_anger() && m.angry_at_player(uuid, id) {
+            let had = m.target;
+            m.stop_being_angry();
+            Self::enderman_target_changed(m, had);
+        }
+    }
+
+    /// The mob `m`, held out of the list for its tick, has just hurt the installed player: killed
+    /// by that hit, they are forgiven by it too ([`Self::forgive_dead_player`] only walks the
+    /// list, so it missed the killer).
+    pub(crate) fn forgive_player_it_killed(&self, m: &mut Mob) {
+        if self.life.vit.dead && self.rule("minecraft:forgive_dead_players", true) {
+            Self::forgive_player(m, self.uuid, self.player_id);
         }
     }
 
@@ -905,7 +922,7 @@ impl Server {
         if r {
             // S9; an action without an item (lead detached, animals handed over) triggers without a stack.
             self.s9_entity_interact(held_s9.as_ref().filter(|_| with_item), &m);
-            self.swing_after_interaction(hand, held_s9.as_ref());
+            self.swing_after_use(hand, held_s9.as_ref());
         }
         self.mobs.list.put(i, m);
         if r {
@@ -914,31 +931,15 @@ impl Server {
         r
     }
 
-    /// The arm swing after a successful right click on a mob, with the interact animation of the
-    /// stack used: shown to the players who see the current player, and to that player too when
-    /// their client could not foresee the success. The swing resets the attack charge.
-    fn swing_after_interaction(&mut self, hand: i32, used: Option<&Stack>) {
-        let source = std::mem::replace(&mut self.mobs.interaction_swing, InteractSwing::Predicted);
-        if source == InteractSwing::None {
-            return;
-        }
-        let [kind, duration] = self.interact_animation(used);
-        let swing = EntityEvent::Swing { id: self.player_id, hand, kind: i32::from(kind), duration: i32::from(duration) };
-        if source == InteractSwing::ServerOnly {
-            self.send_to_current(Event::Entity(swing.clone()));
-        }
-        self.send_to_observers_of_current_player(Event::Entity(swing));
-        self.mobs.attack_ticker = 0;
-    }
-
     /// (consumed, with the held item).
     fn interact_mob(&mut self, m: &mut Mob, slot: usize) -> (bool, bool) {
         let item = self.slots[slot].as_ref().map(|s| s.id.clone()).unwrap_or_default();
-        if !m.alive() || dist2(self.pos, m.pos()) > 64.0 {
+        if !m.alive() {
             return (false, false);
         }
         // Name tag, egg of the same species: before everything else.
         if self.important_interact(m, slot) {
+            self.game_event_at("minecraft:entity_interact", m.pos(), Some(Ent::Player));
             return (true, true);
         }
         // G4-F07a: lead and shears, common to every entity, before the own interaction.
@@ -946,7 +947,11 @@ impl Server {
             return (true, with_item);
         }
         // Then the own interaction; if it does nothing, the item acts on the mob.
-        (self.mob_interact(m, slot, &item) || self.item_on_mob(m, slot), true)
+        let used = self.mob_interact(m, slot, &item) || self.item_on_mob(m, slot);
+        if used {
+            self.game_event_at("minecraft:entity_interact", m.pos(), Some(Ent::Player));
+        }
+        (used, true)
     }
 
     fn mob_interact(&mut self, m: &mut Mob, slot: usize, item: &str) -> bool {
@@ -1016,8 +1021,14 @@ impl Server {
                 self.filled_result(slot, milk, true);
                 return true;
             }
-            Kind::Sheep if item == "minecraft:shears" && !m.sheared && !m.is_baby() => {
-                self.sheep_shear(m, 7);
+            // Shears on a lamb or a shorn sheep: the click is spent, without a swing.
+            Kind::Sheep if item == "minecraft:shears" && (m.sheared || m.is_baby()) => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                return true;
+            }
+            Kind::Sheep if item == "minecraft:shears" => {
+                let shears = self.slots[slot].clone();
+                self.mob_shear(m, 7, shears.as_ref());
                 self.sheared_by_player(m);
                 self.hurt_item(slot, 1);
                 // The client cannot tell the sheep was ready: the server swings the arm.
@@ -1026,19 +1037,18 @@ impl Server {
             }
             // Bogged: shearing (mushrooms dropped at box height, saved state).
             Kind::Bogged if item == "minecraft:shears" && !m.sheared => {
-                self.entity_sound(m.id, "minecraft:entity.bogged.shear", 7, 1.0, 1.0);
-                let drops = self.simple_loot("minecraft:shearing/bogged", None);
-                for d in drops {
-                    self.drop_at_height(m, d, f64::from(m.height()));
-                }
-                m.sheared = true;
+                let shears = self.slots[slot].clone();
+                self.mob_shear(m, 7, shears.as_ref());
                 self.sheared_by_player(m);
                 self.hurt_item(slot, 1);
                 return true;
             }
-            // Zombie villager: golden apple under weakness → cure.
+            // Zombie villager: golden apple under weakness → cure (the server swings); without
+            // weakness the click is spent for nothing, without a swing.
             Kind::ZombieVillager if item == "minecraft:golden_apple" => {
-                if m.x.effects.iter().any(|e| e.id == "minecraft:weakness") {
+                let weak = m.x.effects.iter().any(|e| e.id == "minecraft:weakness");
+                self.mobs.interaction_swing = if weak { InteractSwing::ServerOnly } else { InteractSwing::None };
+                if weak {
                     self.consume_held(slot);
                     let t = m.rng.next_int_bound(2401) + 3600;
                     let starter = Some(self.uuid);
@@ -1103,10 +1113,11 @@ impl rc_physics::ray::RayWorld for OutlineRay<'_> {
 impl Server {
     /// Sheep shearing: sound in the author's category (players 7, blocks 4
     /// for a dispenser), wool dropped unit by unit, sheep sheared.
-    pub(crate) fn sheep_shear(&mut self, m: &mut Mob, category: i32) {
+    pub(crate) fn sheep_shear(&mut self, m: &mut Mob, category: i32, shears: Option<&Stack>) {
         self.entity_sound(m.id, "minecraft:entity.sheep.shear", category, 1.0, 1.0);
         let color = super::combat::DYES[(m.wool & 15) as usize].to_owned();
-        let drops = self.simple_loot("minecraft:shearing/sheep", Some((color, false)));
+        let ctx = crate::loot::Ctx { sheep: Some((color, false)), tool: Some(shears), ..Default::default() };
+        let drops = super::surface::loot(self, "minecraft:shearing/sheep", &ctx);
         // One entity per unit, at +1: starting velocity of a dropped item, then extra
         // drawn from the sheep's random draw.
         for d in drops {
@@ -1284,14 +1295,10 @@ impl Server {
         m.nav.stop();
     }
 
-    /// Gift chance (`gameplay/cat_waking_up_gift_chance`): "day" timeline, 0.7
-    /// from 23667 to 362 (24000 loop), 0 elsewhere and in a dimension without that timeline.
-    fn cat_gift_chance(&self) -> f32 {
-        if !self.dim_kind().day {
-            return 0.0;
-        }
-        let t = self.day_time().rem_euclid(24_000);
-        if !(362..23_667).contains(&t) { 0.7 } else { 0.0 }
+    /// Gift chance (`gameplay/cat_waking_up_gift_chance`): "day" timeline, 0.7 from 23667 to 362
+    /// (24000 loop), 0 elsewhere and in a world it does not apply to.
+    pub(crate) fn cat_gift_chance(&self) -> f32 {
+        if self.dim_kind().day && !self.day_is_within(362..23_667) { 0.7 } else { 0.0 }
     }
 
     /// Random jump within ±5/±2/±5 (no particles, outside blocks forbidden to cats) then

@@ -22,6 +22,9 @@ impl Server {
             return;
         }
         let sugg = self.compute_suggestions(text, op);
+        if std::mem::take(&mut self.cmd.suggestions_failed) {
+            return;
+        }
         let units = |chars: usize| text.chars().take(chars).map(char::len_utf16).sum::<usize>() as i32;
         let (start, end) = (units(sugg.start), units(sugg.end));
         let list = sugg
@@ -184,8 +187,13 @@ impl Server {
                 }
             }
             ("schedule", "function") if path.iter().any(|p| p == "clear") => {
-                let v = self.cmd.scheduled.names();
-                b.suggest_matching(v);
+                // The game reads each waiting id as an identifier: a tag (`#ns:path`) is none, the
+                // whole request then fails and the client gets no answer.
+                let names = self.cmd.scheduled.names();
+                match names.iter().map(|n| super::schedule::identifier(n)).collect::<Option<Vec<_>>>() {
+                    Some(ids) => b.suggest_resources(ids),
+                    None => self.cmd.suggestions_failed = true,
+                }
             }
             // G3-F06: test instances, the game's own ones shown without their namespace.
             ("test", "tests" | "test") => {

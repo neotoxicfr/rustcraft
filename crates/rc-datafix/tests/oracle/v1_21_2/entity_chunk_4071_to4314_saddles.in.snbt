@@ -1,0 +1,47 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {id: "minecraft:horse", SaddleItem: {id: "minecraft:saddle", count: 1}},
+        {id: "minecraft:skeleton_horse", SaddleItem: {id: "minecraft:saddle", count: 1}},
+        {id: "minecraft:zombie_horse", SaddleItem: {id: "minecraft:saddle", count: 1}},
+        {id: "minecraft:donkey", SaddleItem: {id: "minecraft:saddle", count: 1}},
+        {id: "minecraft:mule", SaddleItem: {id: "minecraft:saddle", count: 1}},
+        {id: "minecraft:camel", SaddleItem: {id: "minecraft:saddle", count: 1}},
+        {id: "minecraft:llama", SaddleItem: {id: "minecraft:saddle", count: 1}},
+        {id: "minecraft:trader_llama", SaddleItem: {id: "minecraft:saddle", count: 1}},
+        {id: "minecraft:cow", SaddleItem: {id: "minecraft:saddle", count: 1}},
+        {id: "minecraft:pig", SaddleItem: {id: "minecraft:saddle", count: 1}},
+        {
+            id: "minecraft:camel",
+            SaddleItem: {id: "minecraft:saddle", count: 1, components: {"minecraft:custom_model_data": 3}}
+        },
+        {
+            id: "minecraft:horse",
+            SaddleItem: {id: "minecraft:saddle", count: 1, components: {"minecraft:custom_model_data": 3}}
+        },
+        {id: "minecraft:pig", Saddle: 1b},
+        {id: "minecraft:pig", Saddle: 0b},
+        {id: "minecraft:pig", Saddle: 2},
+        {id: "minecraft:pig", Saddle: 256},
+        {id: "minecraft:pig", Saddle: 0.5f},
+        {id: "minecraft:pig", Saddle: "x"},
+        {
+            id: "minecraft:strider",
+            Saddle: 1b,
+            saddle: {id: "minecraft:stone", count: 2},
+            body_armor_drop_chance: 1.0f
+        },
+        {id: "minecraft:strider"},
+        {id: "minecraft:horse", Saddle: 1b},
+        {
+            id: "minecraft:donkey",
+            SaddleItem: {id: "minecraft:saddle", count: 1},
+            drop_chances: {body: 1.0f},
+            Items: []
+        },
+        {id: "minecraft:mule", SaddleItem: {id: "minecraft:saddle", count: 1}, drop_chances: 5},
+        {id: "minecraft:horse", SaddleItem: 5},
+        {id: "minecraft:horse", SaddleItem: {}},
+        {id: "minecraft:camel", SaddleItem: "minecraft:saddle"}
+    ]
+}

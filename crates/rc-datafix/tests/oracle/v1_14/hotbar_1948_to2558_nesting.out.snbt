@@ -1,0 +1,12 @@
+{
+    0: [{id: "minecraft:beehive", Count: 1b}, {}],
+    8: [
+        {
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {BlockEntityTag: {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:chest"}}
+        }
+    ],
+    1: [],
+    DataVersion: 1948
+}

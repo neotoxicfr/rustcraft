@@ -1,0 +1,9 @@
+{
+    DataVersion: 4786,
+    LevelName: "w",
+    version: 19133,
+    singleplayer_uuid: [I; 1, 2, 3, 4],
+    difficulty_settings: {difficulty: "hard", hardcore: 1b, locked: 0b},
+    Player: {id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]},
+    CustomBossEvents: {"a:b": {Name: {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}}}}
+}

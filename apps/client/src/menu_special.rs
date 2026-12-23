@@ -111,7 +111,7 @@ pub fn set_recipes(r: rc_proto_v777::special::Recipes) {
 }
 
 /// Item in a recipe set (`None`: unknown set).
-fn in_set(name: &str, item: i32) -> Option<bool> {
+pub fn in_set(name: &str, item: i32) -> Option<bool> {
     let g = KNOWN.read().unwrap_or_else(|p| p.into_inner());
     let set = g.as_ref()?.sets.get(name)?;
     Some(set.contains(&item))

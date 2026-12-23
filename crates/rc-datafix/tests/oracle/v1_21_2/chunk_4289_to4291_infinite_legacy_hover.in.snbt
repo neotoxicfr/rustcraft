@@ -1,0 +1,11 @@
+{
+    DataVersion: 4289,
+    block_entities: [
+        {
+            id: "minecraft:sign",
+            front_text: {
+                messages: ["{\"text\":\"a\",\"hoverEvent\":{\"action\":\"show_item\",\"value\":1e400}}"]
+            }
+        }
+    ]
+}

@@ -1,0 +1,7 @@
+{
+DataVersion: 3833, size: [1, 1, 1],
+entities: [{blockPos: [0, 0, 0], pos: [0.0d, 0.0d, 0.0d], nbt: {id: "boat", Type: "birch", n: 1, Attributes: [{Name: "generic.luck"}]}}],
+blocks: [{pos: [0, 0, 0], state: 0, nbt: {id: "chest", Lock: "2", Items: [{Slot: 0b, id: "chain", count: 3, components: {"minecraft:lock": "3"}}]}}],
+palette: [{Name: "minecraft:chain", Properties: {axis: "y"}}],
+palettes: [[{Name: "minecraft:chain", Properties: {axis: "y"}}]]
+}

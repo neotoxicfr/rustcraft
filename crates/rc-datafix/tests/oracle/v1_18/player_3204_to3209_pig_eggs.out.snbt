@@ -1,0 +1,163 @@
+{
+    Inventory: [
+        {id: "minecraft:bat_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:bat"}}},
+        {id: "minecraft:blaze_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:blaze"}}},
+        {
+            id: "minecraft:cave_spider_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:cave_spider"}}
+        },
+        {id: "minecraft:chicken_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:chicken"}}},
+        {id: "minecraft:cow_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:cow"}}},
+        {id: "minecraft:creeper_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:creeper"}}},
+        {id: "minecraft:donkey_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:donkey"}}},
+        {
+            id: "minecraft:elder_guardian_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:elder_guardian"}}
+        },
+        {
+            id: "minecraft:ender_dragon_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:ender_dragon"}}
+        },
+        {
+            id: "minecraft:enderman_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:enderman"}}
+        },
+        {
+            id: "minecraft:endermite_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:endermite"}}
+        },
+        {
+            id: "minecraft:pig_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:evocation_illager"}}
+        },
+        {id: "minecraft:ghast_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:ghast"}}},
+        {
+            id: "minecraft:guardian_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:guardian"}}
+        },
+        {id: "minecraft:horse_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:horse"}}},
+        {id: "minecraft:husk_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:husk"}}},
+        {
+            id: "minecraft:iron_golem_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:iron_golem"}}
+        },
+        {id: "minecraft:llama_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:llama"}}},
+        {
+            id: "minecraft:magma_cube_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:magma_cube"}}
+        },
+        {
+            id: "minecraft:mooshroom_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:mooshroom"}}
+        },
+        {id: "minecraft:mule_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:mule"}}},
+        {id: "minecraft:ocelot_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:ocelot"}}},
+        {
+            id: "minecraft:pufferfish_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:pufferfish"}}
+        },
+        {id: "minecraft:parrot_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:parrot"}}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:pig"}}},
+        {
+            id: "minecraft:polar_bear_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:polar_bear"}}
+        },
+        {id: "minecraft:rabbit_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:rabbit"}}},
+        {id: "minecraft:sheep_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:sheep"}}},
+        {id: "minecraft:shulker_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:shulker"}}},
+        {
+            id: "minecraft:silverfish_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:silverfish"}}
+        },
+        {
+            id: "minecraft:skeleton_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:skeleton"}}
+        },
+        {
+            id: "minecraft:skeleton_horse_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:skeleton_horse"}}
+        },
+        {id: "minecraft:slime_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:slime"}}},
+        {
+            id: "minecraft:snow_golem_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:snow_golem"}}
+        },
+        {id: "minecraft:spider_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:spider"}}},
+        {id: "minecraft:squid_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:squid"}}},
+        {id: "minecraft:stray_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:stray"}}},
+        {id: "minecraft:turtle_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:turtle"}}},
+        {id: "minecraft:vex_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:vex"}}},
+        {
+            id: "minecraft:villager_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:villager"}}
+        },
+        {
+            id: "minecraft:pig_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:vindication_illager"}}
+        },
+        {id: "minecraft:witch_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:witch"}}},
+        {id: "minecraft:wither_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:wither"}}},
+        {
+            id: "minecraft:wither_skeleton_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:wither_skeleton"}}
+        },
+        {id: "minecraft:wolf_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:wolf"}}},
+        {id: "minecraft:zombie_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:zombie"}}},
+        {
+            id: "minecraft:zombie_horse_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:zombie_horse"}}
+        },
+        {
+            id: "minecraft:pig_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:zombie_pigman"}}
+        },
+        {
+            id: "minecraft:zombie_villager_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:zombie_villager"}}
+        },
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:evoker"}}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:vindicator"}}},
+        {
+            id: "minecraft:pig_spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:zombified_piglin"}}
+        },
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:cod"}}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:cat"}}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:zoglin"}}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:camel"}}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:sniffer"}}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:pig"}}},
+        {id: "minecraft:cow_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:cow", Age: 5}}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: 5}}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: 5}},
+        {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {display: {Name: "{\"text\":\"x\"}"}}},
+        {id: "minecraft:cow_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:cow"}}},
+        {id: "minecraft:cow_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:pig"}}}
+    ],
+    DataVersion: 3204
+}

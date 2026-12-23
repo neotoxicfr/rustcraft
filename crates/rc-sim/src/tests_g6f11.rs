@@ -104,8 +104,7 @@ fn custom(p: &Probe, key: &str) -> i32 {
 fn add_guest(p: &mut Probe, who: &str, pos: [f64; 3]) -> crossbeam_channel::Receiver<Vec<u8>> {
     crate::lan::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     if p.s.lan.is_none() {
-        let req = crate::lan::Publish { open: true, port: 0, guest_commands: false, force_mode: Some(0) };
-        p.s.lan_publish(&req).expect("opening");
+        p.s.lan_publish(0).expect("opening");
     }
     let uuid = rc_client::offline_uuid(who);
     let mut ctx = p.s.new_player_ctx(who, uuid, 2, 0, Some(0));

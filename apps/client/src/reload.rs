@@ -166,10 +166,20 @@ impl Packs {
     }
 
     /// Drawing over everything else: packs screen, server packs prompt (both hidden under an
-    /// opaque loading screen, like any screen in the game), loading screen.
-    pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &crate::options::Options, mouse: Option<(f32, f32)>) {
+    /// opaque loading screen, like any screen in the game), loading screen. `dialog`: a server dialog
+    /// is shown, in place of the packs screen.
+    pub fn draw(
+        &mut self,
+        gui: &mut Gui,
+        q: &wgpu::Queue,
+        o: &crate::options::Options,
+        mouse: Option<(f32, f32)>,
+        dialog: bool,
+    ) {
         if !self.screens_hidden() {
-            if let Some(s) = &mut self.screen {
+            if let Some(s) = &mut self.screen
+                && !dialog
+            {
                 crate::pack_screen::draw(s, gui, q, o, mouse);
             }
             self.server.draw(gui, q, o, mouse);
@@ -393,6 +403,7 @@ impl App {
         self.weather.built = None;
         self.menus.resources_replaced(l.languages);
         self.clocks = vec![rc_assets::AnimationClock::default(); self.models.animations.len()];
+        crate::sprite_anim::restart_clock();
         self.assets = l.assets;
         self.palette = Arc::new(rc_mesh::blocks::biome_palette(&self.world_types, &self.colormaps, &self.biome_names));
         // Sounds: new engine on the new stack (running sounds stop). Built by
@@ -414,7 +425,11 @@ impl App {
             // The old renderer is released before the new one is built: one swap chain per window
             // (DXGI, and Vulkan refuses a second surface in use on the same window), and its video
             // memory given back first. A kept context reuses the same surface and device.
-            let old = self.renderer.take();
+            let mut old = self.renderer.take();
+            // Its device may go with it: the screenshots it still holds are read first.
+            if let Some(r) = &mut old {
+                r.finish_screenshots();
+            }
             let kept_gpu = old.filter(|_| keep_gpu_on_reload()).map(crate::Renderer::into_gpu_context);
             if let Some(gpu) = &kept_gpu {
                 crate::render::wait_for_released_gpu_memory(&gpu.device);
@@ -445,8 +460,9 @@ impl App {
                 (kept_gpu.unwrap_or_else(|| crate::gpu_backend::pick(&window)), false)
             }
         };
+        let entity_textures = self.entity_textures.take().filter(|_| !self.data.entity_models.is_empty());
         let entity_assets =
-            self.entity_textures.take().filter(|_| !self.data.entity_models.is_empty()).map(|t| (self.data.clone(), t));
+            entity_textures.map(|t| (self.data.clone(), t, self.component_ids.received.clone()));
         // Owned here so that the events applied between the build phases may borrow the app.
         let (models, tables) = (self.models.clone(), self.tables.clone());
         let textures = std::mem::take(&mut self.textures);

@@ -28,7 +28,7 @@ fn flat_world(tag: &str) -> (Arc<rc_data::VersionData>, PathBuf) {
     (data, dir)
 }
 
-fn edit_dat(file: &Path, edit: impl FnOnce(&mut Nbt)) {
+pub(crate) fn edit_dat(file: &Path, edit: impl FnOnce(&mut Nbt)) {
     let mut root = crate::nbtio::read_dat(file).expect("file read");
     edit(&mut root);
     std::fs::write(file, crate::nbtio::gzip(&crate::nbtio::encode_root(&root))).expect("file written");

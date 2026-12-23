@@ -201,6 +201,7 @@ impl Kind {
                 | K::GeyserPoof
                 | K::GeyserPlume
                 | K::ElderGuardian
+                | K::Vibration
         )
     }
 
@@ -360,7 +361,8 @@ pub struct Options {
     /// blocks (`geyser`, `geyser_plume`, `geyser_base`, `geyser_poof`): the packet carries both
     /// in the same integer.
     pub state: u32,
-    /// Item (`item`), network id.
+    /// Item (`item`): network id, or what [`Particles::item_sprites`] gave for a stack whose
+    /// components change its model.
     pub item: i32,
     /// RGB of `dust`, `effect`, `instant_effect`.
     pub rgb: [f32; 3],
@@ -428,7 +430,7 @@ impl Options {
         let c = p.color;
         Options {
             state: p.state.max(0) as u32,
-            item: p.item,
+            item: p.item.as_ref().map_or(-1, |s| s.item),
             rgb: rgb_of(c),
             argb: c,
             scale: p.scale,
@@ -472,8 +474,11 @@ pub struct ParticleAssets {
     blocks: Vec<BlockPart>,
     state_block: Vec<u16>,
     /// "Particle" sprites of the layers of each item (ground rendering, default stack), drawn
-    /// at random; empty or 0: missing.
+    /// at random; empty or 0: missing. Past the registry, those of the stacks whose components
+    /// change the model ([`Particles::item_sprites`]).
     items: Vec<Vec<u16>>,
+    /// "Particle" sprite of each baked item model.
+    model_sprite: Vec<u16>,
     snowball: u16,
     slime: u16,
     cobweb: u16,
@@ -495,6 +500,7 @@ rc_assets::codec_struct!(ParticleAssets {
     blocks,
     state_block,
     items,
+    model_sprite,
     snowball,
     slime,
     cobweb,
@@ -502,6 +508,25 @@ rc_assets::codec_struct!(ParticleAssets {
     image,
     state_sprite
 });
+
+/// What it takes to find the model of a stack ([`Particles::item_sprites`]).
+pub struct ItemLook<'a> {
+    /// `None` before the renderer exists: default model of the item.
+    pub models: Option<&'a rc_assets::item::ItemModels>,
+    pub data: &'a rc_data::VersionData,
+    pub ids: &'a crate::stack::ComponentIds,
+}
+
+impl<'a> ItemLook<'a> {
+    pub fn new(
+        renderer: &'a Option<crate::Renderer>,
+        data: &'a rc_data::VersionData,
+        ids: &'a crate::stack::ComponentIds,
+    ) -> Self {
+        let models = renderer.as_ref().and_then(|r| r.gui.items.as_ref()).map(|a| &a.models);
+        ItemLook { models, data, ids }
+    }
+}
 
 /// Default stack placed on the ground, without carrier: evaluation of the item models of the shards.
 struct GroundItem;
@@ -605,6 +630,17 @@ impl ParticleAssets {
             items.sprite_names.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
         let item_names = data.registry("minecraft:item").map(|r| r.entries.clone()).unwrap_or_default();
         let mut placed: HashMap<usize, u16> = HashMap::new();
+        // Every model, not only those of the default stacks: a stack's components lead to any.
+        let model_sprite: Vec<u16> = items
+            .baked
+            .iter()
+            .map(|b| {
+                *placed.entry(b.particle as usize).or_insert_with(|| {
+                    images.push(items.sprites[b.particle as usize].clone());
+                    (images.len() - 1) as u16
+                })
+            })
+            .collect();
         let mut item_sprites = Vec::with_capacity(item_names.len());
         let (mut layers, mut key) = (Vec::new(), Vec::new());
         for (i, n) in item_names.iter().enumerate() {
@@ -613,13 +649,7 @@ impl ParticleAssets {
             items.layers(n, model, &GroundItem, &GroundItem, 0, &mut layers, &mut key);
             let list: Vec<u16> = layers
                 .iter()
-                .map(|l| match items.baked(l.model) {
-                    Some(b) => *placed.entry(b.particle as usize).or_insert_with(|| {
-                        images.push(items.sprites[b.particle as usize].clone());
-                        (images.len() - 1) as u16
-                    }),
-                    None => 0,
-                })
+                .map(|l| model_sprite.get(l.model as usize).copied().unwrap_or(0))
                 .collect();
             item_sprites.push(list);
         }
@@ -641,7 +671,7 @@ impl ParticleAssets {
         // texture is an item's): looked up like the game, item atlas then block atlas; or it sits
         // in the second array (larger textures), which the fragments do not read: its first frame
         // copied. `fragments`: the sprite may make block fragments; not an item texture of a block
-        // without faces (the barrier and the structure void spawn none in the game).
+        // without faces (the barrier and the structure void spawn none in the game), the light aside.
         let mut state_sprite = vec![0u16; data.states.len()];
         let mut fragments = vec![false; data.states.len()];
         let big = models.big_texture_size;
@@ -653,6 +683,8 @@ impl ParticleAssets {
                 .states
                 .get(b.default_state as usize)
                 .is_some_and(|s| s.parts.iter().any(|p| p.options.iter().any(|o| o.2 > 0)));
+            // The light block draws nothing and yet gives fragments (`/particle block`).
+            let faces = faces || b.name == "minecraft:light";
             for s in b.first_state..b.first_state + b.state_count {
                 let Some(name) = models.particle(s) else { continue };
                 let found = match tex_index.get(name) {
@@ -704,10 +736,8 @@ impl ParticleAssets {
             .blocks
             .par_iter()
             .map(|b| {
-                let air = matches!(
-                    b.name.as_str(),
-                    "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" | "minecraft:moving_piston"
-                );
+                let air = matches!(b.name.as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air");
+                let fragmentless = air || b.name == "minecraft:moving_piston";
                 let state = models.states.get(b.default_state as usize);
                 let first_quad = state
                     .and_then(|s| s.parts.first())
@@ -719,13 +749,13 @@ impl ParticleAssets {
                 for s in b.first_state..b.first_state + b.state_count {
                     let particle = models.particle(s).and_then(|n| tex_index.get(n).copied());
                     let tex = particle.or_else(|| first_quad.and(missing_tex));
-                    let none = air || (tex.is_none() && !fragments.get(s as usize).copied().unwrap_or(false));
+                    let none = fragmentless || (tex.is_none() && !fragments.get(s as usize).copied().unwrap_or(false));
                     let key = tex.unwrap_or(u32::MAX);
                     let i = parts.iter().position(|p| p.tex == key && p.none == none).unwrap_or_else(|| {
                         parts.push(BlockPart {
                             tex: key,
                             none,
-                            invisible: !air && first_quad.is_none(),
+                            invisible: !air && crate::entity_fx::invisible_shape(&b.name),
                             translucent: translucent_textures.get(key as usize).copied().unwrap_or(false),
                         });
                         parts.len() - 1
@@ -761,6 +791,7 @@ impl ParticleAssets {
             blocks,
             state_block,
             items: item_sprites,
+            model_sprite,
             snowball,
             slime,
             cobweb,
@@ -1067,6 +1098,9 @@ pub struct GasTables {
 impl GasTables {
     pub fn new(d: &rc_data::VersionData) -> Self {
         let water = d.blocks.iter().position(|b| b.name == "minecraft:water");
+        // Their shape is only there for who stands above: it stops neither gas nor geyser.
+        let open_from_below = ["minecraft:scaffolding", "minecraft:powder_snow"]
+            .map(|name| d.blocks.iter().position(|b| b.name == name));
         let water_fluid: Vec<bool> = d.fluids.iter().map(|n| n == "minecraft:water").collect();
         GasTables {
             water_block: d.states.iter().map(|s| Some(usize::from(s.block)) == water).collect(),
@@ -1078,7 +1112,15 @@ impl GasTables {
                         && water_fluid.get(usize::from(s.fluid)).copied().unwrap_or(false)
                 })
                 .collect(),
-            open: d.states.iter().map(|s| s.has(rc_data::flags::AIR) || d.shape(s.collision).is_empty()).collect(),
+            open: d
+                .states
+                .iter()
+                .map(|s| {
+                    s.has(rc_data::flags::AIR)
+                        || d.shape(s.collision).is_empty()
+                        || open_from_below.contains(&Some(usize::from(s.block)))
+                })
+                .collect(),
         }
     }
 
@@ -1103,6 +1145,12 @@ impl GasTables {
             }
         }
         None
+    }
+
+    /// Blocks above the sulfur `origin` a geyser goes through before the first that stops it, `max` at
+    /// most.
+    pub fn free_height(&self, state: impl Fn(i32, i32, i32) -> u32, origin: [i32; 3], max: i32) -> i32 {
+        (0..max).find(|&i| !self.passable(state(origin[0], origin[1] + 1 + i, origin[2]))).unwrap_or(max)
     }
 
     /// The gas coming out of `source` reaches `pos`: passable block, at most 3 blocks from the centre
@@ -2797,8 +2845,8 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
             Make::tint(&mut q, m.dust.get(o.state as usize), 1.0);
             q.size *= 0.675;
             q.life = ((((32.0 / (q.r() * 0.8 + 0.2)) as i32) as f32 * 0.9) as i32).max(1);
+            // The game leaves the roll of the previous tick at zero: the first frames sweep up to it.
             q.roll = q.r() * std::f32::consts::TAU;
-            q.old_roll = q.roll;
             q.roll_speed = (q.r() - 0.5) * 0.1;
         }
         K::Snowflake => {
@@ -3371,6 +3419,33 @@ impl Particles {
             biomes: (std::sync::Arc::new(Vec::new()), rc_mesh::blocks::BIOME_BLEND, 0),
             gas: GasTables::new(data),
         }
+    }
+
+    /// [`Options::item`] of the shards of `stack`: its item, or the sprites of the model its
+    /// components give (evaluated like an item on the ground without carrier).
+    pub fn item_sprites(&mut self, stack: &rc_proto_v777::item::ItemStack, look: &ItemLook<'_>) -> i32 {
+        let ItemLook { models: Some(models), data, ids } = look else { return stack.item };
+        if stack.added.is_empty() && stack.removed.is_empty() {
+            return stack.item;
+        }
+        let info = usize::try_from(stack.item).ok().and_then(|i| data.items.get(i));
+        let view = crate::stack::StackRef { stack, info, ids, data, hold: crate::stack::Hold::NONE };
+        let entry = |i: usize| data.items()?.entries.get(i).map(String::as_str);
+        let name = usize::try_from(stack.item).ok().and_then(entry).unwrap_or("");
+        let (mut layers, mut key) = (Vec::new(), Vec::new());
+        if let Some(model) = view.model() {
+            models.layers(name, &model, &view, &GroundItem, 0, &mut layers, &mut key);
+        }
+        let a = &mut self.assets;
+        let sprite = |l: &rc_assets::item::Layer| a.model_sprite.get(l.model as usize).copied().unwrap_or(0);
+        let sprites: Vec<u16> = layers.iter().map(sprite).collect();
+        // Each list once: as many as the models lead to, not as many as the stacks seen.
+        let known = data.items.len().min(a.items.len());
+        let at = a.items[known..].iter().position(|s| *s == sprites).unwrap_or_else(|| {
+            a.items.push(sprites);
+            a.items.len() - 1 - known
+        });
+        (known + at) as i32
     }
 
     #[allow(dead_code)] // for the level_particles packets (wired elsewhere)
@@ -4194,6 +4269,8 @@ pub struct ParticleRenderer {
     axes: FrameBuffer,
     bind: Option<wgpu::BindGroup>,
     pending_atlas: Option<Image>,
+    /// Sheet of the particle sprites, sent with the first frame.
+    atlas: Option<wgpu::Texture>,
     /// Block texture → layer of the main array (`u32::MAX`: absent).
     layers: Vec<u32>,
     opaque: Vec<Inst>,
@@ -4209,6 +4286,11 @@ pub struct ParticleRenderer {
 }
 
 impl ParticleRenderer {
+    /// Sheet of the particle sprites; `None` before the first frame.
+    pub(crate) fn sheet(&self) -> Option<&wgpu::Texture> {
+        self.atlas.as_ref()
+    }
+
     /// Pipelines of the translucent particles for improved transparency (once): culled
     /// back faces, like the game's pipeline.
     pub fn ensure_oit(&mut self, device: &wgpu::Device, layouts: &crate::oit::Layouts) {
@@ -4334,6 +4416,7 @@ impl ParticleRenderer {
             axes,
             bind: None,
             pending_atlas: None,
+            atlas: None,
             layers,
             opaque: Vec::new(),
             trans: Vec::new(),
@@ -4382,6 +4465,7 @@ impl ParticleRenderer {
                     wgpu::BindGroupEntry { binding: 1, resource: self.axes_buffer().as_entire_binding() },
                 ],
             }));
+            self.atlas = Some(tex);
         }
         self.counts = (self.opaque.len() as u32, self.trans.len() as u32);
         if self.counts == (0, 0) {
@@ -4452,6 +4536,8 @@ impl ParticleRenderer {
 }
 
 #[cfg(test)]
+mod shard_and_dust_tests;
+#[cfg(test)]
 mod tick_thread_tests;
 
 #[cfg(test)]
@@ -4471,6 +4557,7 @@ pub(crate) mod tests {
             ],
             state_block: vec![0, 1, 2],
             items: vec![vec![0]],
+            model_sprite: Vec::new(),
             snowball: 0,
             slime: 0,
             cobweb: 0,
@@ -5156,7 +5243,7 @@ pub(crate) mod tests {
             kind: 0,
             color: 0x00ff_0000,
             state: 0,
-            item: -1,
+            item: None,
             scale: 2.0,
             color2: 0x0000_ff00,
             vib: None,
@@ -5309,7 +5396,7 @@ pub(crate) mod tests {
             kind: 0,
             color: 0,
             state: 0,
-            item: -1,
+            item: None,
             scale: 1.0,
             color2: 0,
             vib: Some((VibDest::Entity { id: 7, y_offset: 1.62 }, 9)),

@@ -1,0 +1,11 @@
+{
+    DataVersion: 1124,
+    Inventory: [
+        {id: "minecraft:bed", Damage: 0s},
+        {id: "minecraft:bed", Damage: 5s},
+        {id: "bed"},
+        {id: "minecraft:bed", Damage: "3"},
+        {id: "minecraft:bed", Damage: 0.9f},
+        {id: "minecraft:stone", Damage: 0s}
+    ]
+}

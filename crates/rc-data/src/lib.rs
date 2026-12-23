@@ -26,7 +26,7 @@ pub use model::*;
 #[doc(hidden)]
 pub use prepare::data_jsons_with;
 pub use prepare::{BuildInfo, build_info};
-pub use prepare::{biome_from_json, dimension_type_from_json, timeline_from_json};
+pub use prepare::{biome_from_json, dimension_type_from_json, env_arg, read_ease, timeline_from_json};
 pub use world_types::{Entries, WorldEntries, WorldTypes, check_world_timelines, resolve_timelines};
 pub use prepare::{Install, cache_root, commands_path, load_cached, load_or_prepare, locate, prepare};
 

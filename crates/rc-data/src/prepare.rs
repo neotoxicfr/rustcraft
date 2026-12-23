@@ -565,7 +565,10 @@ pub fn dimension_type_from_json(
         },
         has_skylight: flag(&v["has_skylight"]).unwrap_or(true),
         has_ceiling: flag(&v["has_ceiling"]).unwrap_or(false),
-        default_clock: v["default_clock"].as_str().map(full_id).unwrap_or_default(),
+        default_clock: match &v["default_clock"] {
+            Value::Null => String::new(),
+            clock => full_id(clock.as_str().ok_or_else(|| Error::Format(format!("{name}: default_clock is no name")))?),
+        },
         ambient_light: v["ambient_light"].as_f64().unwrap_or(0.0) as f32,
         audio: audio_attrs(&v["attributes"]),
         ambient_particles: ambient_particles(&v["attributes"]),
@@ -760,7 +763,7 @@ fn has_opacity(attr: &str, op: crate::EnvOp) -> bool {
 }
 
 /// Modifier argument according to the attribute type and the operation.
-fn env_arg(attr: &str, op: crate::EnvOp, v: &Value) -> Option<[f32; 4]> {
+pub fn env_arg(attr: &str, op: crate::EnvOp, v: &Value) -> Option<[f32; 4]> {
     let num = |v: &Value| v.as_f64().map(|x| x as f32);
     match op {
         crate::EnvOp::BlendToGray => Some([num(&v["brightness"])?, num(&v["factor"])?, 0.0, 0.0]),
@@ -814,7 +817,7 @@ fn env_entries(attrs: &Value) -> Vec<crate::EnvEntry> {
 
 /// Curve of a track: `constant`, a named curve or `{"cubic_bezier": [x1, y1, x2, y2]}`, linear
 /// when absent. An unknown name or a curve without its four numbers is an error.
-fn read_ease(v: &Value) -> Option<crate::Ease> {
+pub fn read_ease(v: &Value) -> Option<crate::Ease> {
     Some(match v {
         Value::Null => crate::Ease::Linear,
         Value::String(s) if s == "linear" => crate::Ease::Linear,

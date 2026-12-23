@@ -1,0 +1,35 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:entity_data": {
+                    attributes: [
+                        {id: "minecraft:name_tag_distance", base: 32.0d},
+                        {id: "minecraft:max_health", base: 20.0d}
+                    ],
+                    id: "minecraft:sulfur_cube"
+                },
+                "minecraft:bundle_contents": [{count: 1, id: "swamp_explorer_map"}, 5]
+            },
+            id: "minecraft:red_bed"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:entity_data": {
+                    attributes: [
+                        {id: "minecraft:nameplate_distance", base: 32.0d},
+                        {id: "minecraft:max_health", base: 20.0d}
+                    ],
+                    id: "minecraft:sulfur_cube"
+                },
+                "minecraft:bundle_contents": [{count: 1, id: "swamp_explorer_map"}, 5]
+            },
+            id: "minecraft:red_bed"
+        }
+    ],
+    DataVersion: 4786
+}

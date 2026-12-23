@@ -11,6 +11,7 @@ use super::mob::{Ent, Mob};
 use super::mth::dist2;
 use super::species::{Category, Kind};
 use super::structure_spawn::DecodedStarts;
+use crate::blocks::Dir;
 use crate::player::Stack;
 use crate::server::Server;
 use crate::solid_entities::RoomFor;
@@ -252,13 +253,13 @@ pub struct CustomSpawners {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MonsterLight {
     block_limit: i32,
-    level: LightLevel,
+    level: BrightnessBound,
 }
 
 /// The brightness bound: a fixed value, or drawn between two inclusive bounds (one draw of the
 /// world's random source, equal bounds included).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LightLevel {
+enum BrightnessBound {
     Fixed(i32),
     Uniform(i32, i32),
 }
@@ -266,7 +267,7 @@ enum LightLevel {
 impl MonsterLight {
     /// The surface's rule, also kept for a dimension type that cannot be read and for a level
     /// given by another kind of integer provider (the game's dimension types use none).
-    const SURFACE: MonsterLight = MonsterLight { block_limit: 0, level: LightLevel::Uniform(0, 7) };
+    const SURFACE: MonsterLight = MonsterLight { block_limit: 0, level: BrightnessBound::Uniform(0, 7) };
 
     fn of(def: Option<&serde_json::Value>) -> MonsterLight {
         let Some(def) = def else { return Self::SURFACE };
@@ -274,10 +275,10 @@ impl MonsterLight {
         let level = &def["monster_spawn_light_level"];
         let kind = level["type"].as_str().map(|t| t.strip_prefix("minecraft:").unwrap_or(t));
         let level = match (int(level), kind) {
-            (Some(v), _) => Some(LightLevel::Fixed(v)),
-            (None, Some("constant")) => int(&level["value"]).map(LightLevel::Fixed),
+            (Some(v), _) => Some(BrightnessBound::Fixed(v)),
+            (None, Some("constant")) => int(&level["value"]).map(BrightnessBound::Fixed),
             (None, Some("uniform")) => {
-                int(&level["min_inclusive"]).zip(int(&level["max_inclusive"])).map(|(a, b)| LightLevel::Uniform(a, b))
+                int(&level["min_inclusive"]).zip(int(&level["max_inclusive"])).map(|(a, b)| BrightnessBound::Uniform(a, b))
             }
             _ => None,
         };
@@ -290,8 +291,8 @@ impl MonsterLight {
     /// The brightness bound for one spawn test.
     fn draw_level(self, rng: &mut JRand) -> i32 {
         match self.level {
-            LightLevel::Fixed(v) => v,
-            LightLevel::Uniform(a, b) => rng.next_int_bound(b - a + 1) + a,
+            BrightnessBound::Fixed(v) => v,
+            BrightnessBound::Uniform(a, b) => rng.next_int_bound(b - a + 1) + a,
         }
     }
 }
@@ -804,6 +805,17 @@ pub(crate) fn villager_type_name(biome: &str) -> &'static str {
 }
 
 impl Server {
+    /// Spawn egg of slot `slot` used on the face `face` of a block; true if it worked.
+    pub(crate) fn egg_use_on(&mut self, slot: usize, egg: &Stack, clicked: [i32; 3], face: Dir) -> bool {
+        if !self.use_spawn_egg(egg, clicked, face as i32) {
+            return false;
+        }
+        self.consume_held(slot);
+        self.award_stat("minecraft:used", &egg.id, 1);
+        self.broadcast_menus();
+        true
+    }
+
     /// Spawn egg used on a block; true if something was placed. What it places is the entity
     /// type of the egg's entity data, whatever the item: a mob, or any other entity.
     pub(crate) fn use_spawn_egg(&mut self, egg: &Stack, clicked: [i32; 3], face: i32) -> bool {
@@ -1675,7 +1687,7 @@ impl Server {
 
     /// View distance of the loading tickets: the server's (the host's), 2 to 32, whoever is
     /// installed and whatever view a guest asked for.
-    fn ticket_view(&self) -> i32 {
+    pub(crate) fn ticket_view(&self) -> i32 {
         self.lan_server_view().clamp(2, 32)
     }
 
@@ -1686,7 +1698,7 @@ impl Server {
     }
 
     /// Chunks (Chebyshev) around a player whose blocks tick: one more than its mobs.
-    fn block_ticking_radius(&self) -> i32 {
+    pub(crate) fn block_ticking_radius(&self) -> i32 {
         self.ticket_view().min(self.ticket_simulation()) + 1
     }
 
@@ -2620,6 +2632,7 @@ impl Server {
             self.mobs.player_hurt_by_player = None;
         }
         self.mobs.attack_ticker += 1;
+        self.arm_swing_tick();
         // Server-known speed for the player (damped as outside the simulation).
         let v = &mut self.mobs.player_vel;
         *v = v.map(|x| x * 0.98);

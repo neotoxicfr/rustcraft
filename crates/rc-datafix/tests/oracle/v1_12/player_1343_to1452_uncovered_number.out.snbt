@@ -1,0 +1,23 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {
+                Items: [
+                    {
+                        id: "minecraft:stone",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                Items: [{id: "minecraft:stone", Count: 1b, tag: {CanDestroy: [1]}}],
+                                id: "minecraft:trapped_chest"
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    ],
+    DataVersion: 1343
+}

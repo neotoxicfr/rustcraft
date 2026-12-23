@@ -1,0 +1,41 @@
+{
+    palettes: [[{id: "minecraft:short_grass"}], [{properties: {axis: "y"}, id: "minecraft:iron_chain"}]],
+    palette: [{id: "minecraft:short_grass"}, {id: "stone"}],
+    DataVersion: 3459,
+    size: [1, 1, 1],
+    entities: [
+        {
+            blockPos: [0, 0, 0],
+            nbt: {
+                Passengers: [
+                    {
+                        item: {
+                            count: 1,
+                            components: {
+                                "minecraft:potion_contents": {potion: "minecraft:poison", custom_color: 5}
+                            },
+                            id: "minecraft:tipped_arrow"
+                        },
+                        id: "minecraft:arrow"
+                    }
+                ],
+                Item: {count: 1, id: "minecraft:turtle_scute"},
+                id: "minecraft:item"
+            },
+            pos: [0.0d, 0.0d, 0.0d]
+        }
+    ],
+    blocks: [
+        {
+            nbt: {Items: [{count: 1, Slot: 0b, id: "minecraft:turtle_scute"}], id: "minecraft:chest"},
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {
+            nbt: {final_state: "minecraft:short_grass", id: "minecraft:jigsaw"},
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {pos: [0, 0, 0], state: 1}
+    ]
+}

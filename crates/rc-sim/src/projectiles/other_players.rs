@@ -135,6 +135,10 @@ impl Server {
         let shot_by_player = author.is_some();
         let (r, report) = self.on_other_player(id, author, |sv| hit(sv, p))?;
         if shot_by_player {
+            // Whatever came of the hit: only these projectiles tell their shooter's last victim.
+            if matches!(p.kind, PKind::Arrow | PKind::SpectralArrow | PKind::WindCharge | PKind::BreezeWindCharge) {
+                self.set_last_hurt_player(id);
+            }
             self.credit_arrow_shooter(p, id, &report);
             self.credit_author(&report);
         }
@@ -206,6 +210,7 @@ impl Server {
     ) -> Option<bool> {
         let author = self.proj.other_player_hit.as_ref()?.author.as_ref()?;
         if self.refuses_player_damage(&author.name) {
+            self.prog.dmg_src = Default::default(); // refused before the hurt that takes it
             return Some(false);
         }
         self.prog.attacker_player = Some((author.display.clone(), author.named_item.clone()));
@@ -213,9 +218,10 @@ impl Server {
         let alive = !self.life.vit.dead;
         // The knockback of `player_hurt_kb`, the hurt itself through `hurt_by_player`.
         let full = self.life.vit.cooldown <= 10;
+        let (at, along_flight) = (self.pos, self.prog.dmg_src.along_flight);
         let landed = self.hurt_by_player(ty, amount, author_id);
         if landed && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            let (xd, zd) = kb.unwrap_or((0.0, 0.0));
+            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
             self.player_knockback(0.4, xd, zd);
         }
         self.prog.attacker_player = None;

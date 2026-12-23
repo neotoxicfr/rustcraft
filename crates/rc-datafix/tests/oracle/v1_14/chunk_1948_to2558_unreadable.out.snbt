@@ -1,0 +1,23 @@
+{
+    Level: {
+        TileTicks: [{i: "bee_hive"}, {x: 1}],
+        Sections: [{Palette: [{Properties: {facing: "north"}, Name: "minecraft:bee_hive"}]}, 5],
+        Biomes: "x",
+        Structures: {Starts: {a: {references: 1}, b: 5}},
+        Heightmaps: [5],
+        TileEntities: [
+            {Items: [{id: "bee_hive", Count: 1b}, "bee_hive"], id: "minecraft:chest"},
+            {
+                SpawnData: {id: "mymod:beast"},
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [{Entity: {id: "minecraft:zombified_piglin"}}]
+            },
+            {
+                CustomName: "{\"translate\":\"block.minecraft.ominous_banner\"}",
+                id: "minecraft:banner"
+            }
+        ],
+        Entities: [{id: "zombie_pigman"}, {id: "mymod:beast"}]
+    },
+    DataVersion: 1948
+}

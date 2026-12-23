@@ -304,10 +304,15 @@ pub(super) struct Kit {
 }
 
 pub(super) fn kit() -> Option<Kit> {
+    kit_with(&[], Default::default())
+}
+
+/// [`kit`] with resource packs over the game, and what the app received from the server.
+pub(super) fn kit_with(packs: &[std::path::PathBuf], received: crate::stack::Received) -> Option<Kit> {
     let data = rc_testdata::version_data()?;
     let install = rc_testdata::need(rc_data::locate("26.3").ok(), "game 26.3 installed")?;
     let assets = rc_testdata::need(
-        rc_assets::source::Assets::for_install(&install.client_jar, &[], None).ok(),
+        rc_assets::source::Assets::for_install(&install.client_jar, packs, None).ok(),
         "resources of the 26.3 jar",
     )?;
     let assets = Arc::new(assets);
@@ -328,7 +333,7 @@ pub(super) fn kit() -> Option<Kit> {
     let tex = EntityTextures::load(&assets, &items.sprites).with_blocks(Arc::new(blocks), &textures);
     let item_names = data.registry("minecraft:item").map(|r| r.entries.clone()).unwrap_or_default();
     let layout = crate::render::camera_layout(&device, false);
-    let r = EntityRenderer::new(&device, &layout, wgpu::TextureFormat::Bgra8UnormSrgb, Arc::new(data), tex);
+    let r = EntityRenderer::new(&device, &layout, wgpu::TextureFormat::Bgra8UnormSrgb, Arc::new(data), tex, received);
     Some(Kit { r, items, item_names, gpu: (device, queue) })
 }
 

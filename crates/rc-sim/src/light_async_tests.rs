@@ -42,10 +42,14 @@ struct Side {
     generator_out: Option<crossbeam_channel::Receiver<Out>>,
 }
 
-/// Flat world, chunks −3..=3 loaded and known to the client, view centred (no tracking change),
-/// automatic save off until asked. Under a stone roof (the light a command reads is the block
+/// Flat world, view centred on chunk (−1, 0) (no tracking change), the whole square loaded around
+/// the player (−5..=3 by −4..=4) already there and known to the client: the generator only answers
+/// the chunks a step asks for, its other outputs would come at different turns on the two sides.
+/// Automatic save off until asked. Under a stone roof (the light a command reads is the block
 /// light), a sticky piston fed by an observer clock pushes a glowstone block back and forth in
-/// chunk (2, 0): its light changes every few ticks, inside the tick, over chunks 1 to 3.
+/// chunk (2, 0): its light changes every few ticks, inside the tick, over chunks 1 to 3. No random
+/// ticks nor spawns: the two sides draw different numbers, and the grass under the blocks above
+/// turned to dirt on one side only.
 fn side(tag: &str, threaded: bool) -> Side {
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!(
         "rc-light-async-{tag}-{}-{}",
@@ -58,19 +62,21 @@ fn side(tag: &str, threaded: bool) -> Side {
     w.allow_commands = true;
     create_world(&dir, &version_data(), &w).expect("world creation");
     let mut p = Probe::open(&dir, version_data());
-    p.s.pos = [0.5, -60.0, 0.5];
+    p.s.pos = [-7.5, -60.0, 0.5];
     p.s.loaded = true;
     p.s.teleport = None;
-    let around: Vec<(i32, i32)> = (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))).collect();
+    let around: Vec<(i32, i32)> = (-5..=3).flat_map(|x| (-4..=4).map(move |z| (x, z))).collect();
     p.s.load_now(&around);
     p.s.sent.extend(around);
-    p.s.center = Some((0, 0));
+    p.s.center = Some((-1, 0));
     p.s.light_async.on = threaded;
     p.s.light_async.hold = threaded;
     p.s.light_async.saves = Some(Vec::new());
     p.s.turn_without_sleep = true;
     p.s.autosave = u64::MAX;
     for c in [
+        "gamerule minecraft:random_tick_speed 0",
+        "gamerule minecraft:spawn_mobs false",
         "fill 20 -58 -12 63 -58 28 minecraft:stone",
         "setblock 43 -60 8 minecraft:glowstone",
         "setblock 42 -60 8 minecraft:sticky_piston[facing=east]",
@@ -265,6 +271,10 @@ fn play(a: &mut Side, b: &mut Side) -> Result<(), String> {
             if open_a != open_b {
                 return Err(format!("step {k} ({step:?}): one side closed"));
             }
+            // At once: a save whose join is skipped shows in nothing else.
+            if a.p.s.light_async.saves != b.p.s.light_async.saves {
+                return Err(format!("step {k} ({step:?}), attempt {attempt}: the light written by a save differs"));
+            }
             let new = &b.p.s.light_async.joins[joins..];
             met = wanted.is_none_or(|(site, _)| new.contains(&site));
             seen.extend_from_slice(new);
@@ -415,7 +425,10 @@ pub(crate) fn left_out<R>(f: impl FnOnce() -> R) -> R {
 /// emptied before their copy: 1 260 allocations caught; layers shared with the server's at the
 /// launch: one per layer written, caught). The piston clock launches a lot every few ticks: 20
 /// lots let the buffers grow, the next 70 are counted (more than two blocks of an unbounded
-/// channel, 31 messages each), and they must write layers.
+/// channel, 31 messages each), and they must write layers. The first join that really waits
+/// allocates once and for all: its place in the channel's queue and, if this thread never waited on
+/// a channel before, its waiting record. The machine's load alone decides which join that is: if
+/// it falls in the 70 counted, the next 70 must have none.
 #[test]
 fn a_lot_allocates_nothing_once_its_buffers_have_grown() {
     // The count sees an allocation.
@@ -430,16 +443,23 @@ fn a_lot_allocates_nothing_once_its_buffers_have_grown() {
     // The proof is of the copy's reuse, whatever the environment says.
     s.p.s.light_async.reuse = true;
     run_until_lots(&mut s, 20);
-    let (server, light) = (own_allocations(), s.p.s.light_async.light_own);
-    let written = s.p.s.light_async.layers_written;
-    run_until_lots(&mut s, 20 + 70);
-    let (server, light) = (own_allocations() - server, s.p.s.light_async.light_own - light);
-    let written = s.p.s.light_async.layers_written - written;
-    assert!(written >= 70, "70 lots wrote only {written} layers: the written layers are not covered");
-    assert!(
-        server == 0 && light == 0,
-        "70 lots allocated {server} times on the server thread, {light} times on the light thread"
-    );
+    // Allocations of the 70 lots up to the `until`th, on the server thread.
+    let mut count = |until: usize| {
+        let (server, light) = (own_allocations(), s.p.s.light_async.light_own);
+        let written = s.p.s.light_async.layers_written;
+        run_until_lots(&mut s, until);
+        let (server, light) = (own_allocations() - server, s.p.s.light_async.light_own - light);
+        let written = s.p.s.light_async.layers_written - written;
+        assert!(written >= 70, "70 lots wrote only {written} layers: the written layers are not covered");
+        assert!(light == 0, "70 lots allocated {light} times on the light thread");
+        server
+    };
+    let first = count(20 + 70);
+    assert!(first <= 2, "70 lots allocated {first} times on the server thread");
+    if first > 0 {
+        let next = count(20 + 2 * 70);
+        assert!(next == 0, "70 more lots allocated {next} times on the server thread");
+    }
 }
 
 /// The lists of changes a lot was launched from stay with the server, emptied: their capacity
@@ -504,7 +524,7 @@ fn bench_light_async() {
         // The server thread, then the light thread with the copy as before and with its reuse.
         for (threaded, reuse) in [(false, true), (true, false), (true, true)] {
             let tag = format!("lightasync-{name}-{}{}", u8::from(threaded), u8::from(reuse));
-            let dir = crate::tests::fresh_copy(&model, &tag);
+            let dir = crate::tests::plain_copy(&model, &tag);
             let (mut s, session) = crate::portal_tests::open_world_session(&dir, data.clone());
             crate::tests_opt::setup(&mut s);
             s.sim_dist = 6;

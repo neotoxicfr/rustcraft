@@ -1,0 +1,22 @@
+{
+    DataVersion: 3328,
+    entities: [
+        {id: "minecraft:item_display", item: {id: "minecraft:pottery_shard_archer", Count: 1b}},
+        {id: "minecraft:block_display", block_state: {Name: "minecraft:grass"}},
+        {id: "minecraft:text_display", text: "{\"text\":\"x\"}"},
+        {id: "minecraft:interaction"},
+        {id: "minecraft:sniffer"},
+        {id: "minecraft:camel", SaddleItem: {id: "minecraft:pottery_shard_archer", Count: 1b}},
+        {id: "minecraft:allay", Inventory: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {id: "minecraft:chest_boat", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}
+    ],
+    block_entities: [
+        {
+            id: "minecraft:chiseled_bookshelf",
+            Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]
+        },
+        {id: "minecraft:hanging_sign", Text1: "{\"text\":\"x\"}"},
+        {id: "minecraft:decorated_pot", item: {id: "minecraft:pottery_shard_archer", Count: 1b}},
+        {id: "minecraft:suspicious_sand", item: {id: "minecraft:pottery_shard_archer", Count: 1b}}
+    ]
+}

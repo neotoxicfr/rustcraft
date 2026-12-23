@@ -1,0 +1,7 @@
+{
+DataVersion: 4061,
+Position: [I; 0, 0],
+Entities: [
+  {id: "minecraft:chest_boat", Type: "bamboo", Items: 5}
+]
+}

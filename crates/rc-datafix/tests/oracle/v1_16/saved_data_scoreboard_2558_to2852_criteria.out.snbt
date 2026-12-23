@@ -1,0 +1,21 @@
+{
+    data: {
+        Objectives: [
+            {CriteriaName: "minecraft.custom:minecraft.play_time", Name: "a"},
+            {CriteriaName: "minecraft.custom:minecraft.jump", Name: "b"},
+            {CriteriaName: "minecraft.custom:minecraft.play_time", Name: "c"},
+            {CriteriaName: "minecraft.mined:minecraft.dirt_path", Name: "d"},
+            {CriteriaName: "minecraft.used:minecraft.deepslate", Name: "e"},
+            {CriteriaName: "minecraft.crafted:minecraft.waxed_copper_block", Name: "f"},
+            {CriteriaName: "minecraft.killed:minecraft.cow", Name: "g"},
+            {CriteriaName: "minecraft.mined:minecraft.cave_vines", Name: "h"},
+            {CriteriaName: "minecraft.used:minecraft.cave_vines_head", Name: "i"},
+            {CriteriaName: "minecraft.custom:minecraft.play_time", Name: "j"},
+            {CriteriaName: "minecraft.custom:minecraft.play_time", Name: "k"},
+            {CriteriaName: "play_one_minute", Name: "l"},
+            {CriteriaName: "dummy", Name: "m"},
+            {CriteriaName: 5, Name: "n"}
+        ]
+    },
+    DataVersion: 2558
+}

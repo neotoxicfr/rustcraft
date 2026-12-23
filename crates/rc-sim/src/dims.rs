@@ -83,6 +83,8 @@ pub(crate) struct World {
     pub relight_sky: Vec<P>,
     /// Portal tickets of the dimension (the chunks around a portal arrival, 300 ticks).
     pub(crate) portal_tickets: PortalTickets,
+    /// Locator bar waypoints of the dimension.
+    pub(crate) waypoints: Box<crate::waypoints::Waypoints>,
     /// S8: projectiles and clouds of the dimension.
     pub proj: Box<crate::projectiles::Projs>,
     /// G5-F06: minecarts of the dimension.
@@ -261,7 +263,16 @@ impl GenSettings {
 
     /// Flat generator (`minecraft:flat`).
     pub fn is_flat(&self, name: &str) -> bool {
-        self.dimension(name).and_then(|d| d.get("generator")?.get("type")?.as_str()) == Some("minecraft:flat")
+        self.generator_type(name) == Some("minecraft:flat")
+    }
+
+    /// Debug generator (every block state on a grid).
+    pub fn is_debug(&self, name: &str) -> bool {
+        self.generator_type(name) == Some("minecraft:debug")
+    }
+
+    fn generator_type(&self, name: &str) -> Option<&str> {
+        self.dimension(name).and_then(|d| d.get("generator")?.get("type")?.as_str())
     }
 }
 
@@ -275,6 +286,8 @@ pub(crate) struct PortalTickets {
     list: Vec<PortalTicket>,
     /// Game time of the last purge: a world purges once per tick.
     purged: Option<i64>,
+    /// The world's `chunk_tickets.dat` holds some, to be rewritten even once none is left.
+    on_disk: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -338,6 +351,27 @@ impl PortalTickets {
     /// Chunks of the applied tickets.
     pub(crate) fn live_chunks(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         self.list.iter().filter(|t| t.live).map(|t| t.chunk)
+    }
+}
+
+/// Portal tickets kept with the world.
+impl PortalTickets {
+    /// The tickets of a saved world (chunk, purges left), applied before its first tick.
+    pub(crate) fn from_saved(saved: Vec<((i32, i32), i32)>) -> PortalTickets {
+        let list: Vec<_> = saved.into_iter().map(|(chunk, left)| PortalTicket { chunk, left, live: true }).collect();
+        PortalTickets { on_disk: !list.is_empty(), list, purged: None }
+    }
+
+    /// Chunk and purges left of each ticket.
+    pub(crate) fn to_save(&self) -> impl Iterator<Item = ((i32, i32), i32)> + '_ {
+        self.list.iter().map(|t| (t.chunk, t.left))
+    }
+
+    /// At a save: whether the file must be written for them (they count down at every tick; once
+    /// gone, they leave the file).
+    pub(crate) fn take_unsaved(&mut self) -> bool {
+        let holds_some = !self.list.is_empty();
+        std::mem::replace(&mut self.on_disk, holds_some) || holds_some
     }
 }
 
@@ -447,25 +481,32 @@ impl Transition {
     }
 }
 
+impl World {
+    /// Who holds each vehicle, projectile and crystal of this parked world (the mobs' own tracking
+    /// keeps theirs).
+    pub(crate) fn observers_by_distance(&mut self) -> impl Iterator<Item = &mut crate::mobs::track::Observers> {
+        let carts = self.carts.list.iter_mut().flatten().map(|c| &mut c.track.observers);
+        let projectiles = self.proj.list.iter_mut().map(|p| &mut p.track.observers);
+        carts.chain(projectiles).chain(self.mobs.end.crystals.iter_mut().map(|c| &mut c.observers))
+    }
+}
+
 /// Tracking of a world nobody stands in any more forgotten: its entities announced again to
 /// whoever enters it, and its entities leave the list on its next tick (`walk_park_sweep`).
 fn forget_parked_world_tracking(w: &mut World) {
     for m in w.mobs.list.iter_mut() {
         m.track.forget_observers();
     }
-    // S8: projectiles and clouds; L9-TICK: fangs (`enter_world` already swapped them out).
-    for p in &mut w.proj.list {
-        p.track.seen = false;
+    // Vehicles, projectiles, crystals.
+    for held in w.observers_by_distance() {
+        *held = Default::default();
     }
+    // S8: clouds; L9-TICK: fangs (`enter_world` already swapped them out).
     for c in &mut w.proj.clouds {
         c.seen = false;
     }
     for f in &mut w.fangs {
         f.seen = false;
-    }
-    // G5-F06: minecarts.
-    for c in w.carts.list.iter_mut().flatten() {
-        c.track.seen = false;
     }
     // L10-ORDER.
     w.swept = 0;
@@ -538,6 +579,9 @@ pub(crate) struct PearlJump {
     pub cooling: bool,
 }
 
+/// Nether portal blocks of each chunk read from disk by a portal search (none: an empty list).
+pub(crate) type SavedPortals = HashMap<(i32, i32), Box<[P]>>;
+
 /// Dimensions and "portals" state of the player.
 #[derive(Default)]
 pub(crate) struct Dims {
@@ -547,10 +591,14 @@ pub(crate) struct Dims {
     pub seen_credits: bool,
     pub won_game: bool,
     pub entered_nether: Option<[f64; 3]>,
+    /// Click the dispensers of every dimension keep from one shot to the next.
+    pub dispenser_clicks: crate::blocks::dispense_behaviors::KeptClicks,
     /// Other entities (items, falling blocks, mobs) by identifier.
     pub ents: HashMap<i32, EntPortal>,
     /// End gateway delays: (dimension, position) → remaining ticks.
     pub gateways: HashMap<(String, P), i32>,
+    /// Chunks that a portal search read from disk, by dimension ([`Server::find_closest_portal_with`]).
+    pub saved_portals: HashMap<String, SavedPortals>,
     /// Player fields read.
     pub read: bool,
     /// During the tick of a parked dimension: real dimension and position of the player.
@@ -599,8 +647,7 @@ impl Server {
         swap(&mut self.mobs.index, &mut w.mobs.index);
         swap(&mut self.mobs.adopted, &mut w.mobs.adopted);
         swap(&mut self.mobs.rng, &mut w.mobs.rng);
-        // Mobs (F04-F06): projectiles and lightning bolts specific to the world, points of interest.
-        swap(&mut self.mobs.mounts.spits, &mut w.mobs.mounts.spits);
+        // Mobs (F04-F06): lightning bolts specific to the world, points of interest.
         swap(&mut self.mobs.mounts.bolts, &mut w.mobs.mounts.bolts);
         swap(&mut self.mobs.poi, &mut w.mobs.poi);
         swap(&mut self.mobs.end, &mut w.mobs.end); // F15: crystals, dragon fight
@@ -628,6 +675,7 @@ impl Server {
         swap(&mut self.cmd.forced, &mut w.forced);
         swap(&mut self.cmd.forced_dirty, &mut w.forced_dirty);
         swap(&mut self.portal_tickets, &mut w.portal_tickets);
+        swap(&mut self.waypoints, &mut w.waypoints);
         swap(&mut self.life.weather.sleep, &mut w.sleep);
     }
 
@@ -660,6 +708,11 @@ impl Server {
     /// Field of a dimension type (jar pack).
     pub(crate) fn dim_type_field(&self, name: &str, key: &str) -> Option<serde_json::Value> {
         self.dim_type_json(name).and_then(|v| v.get(key).cloned())
+    }
+
+    /// The day timeline applies here and is within `ticks` of the day.
+    pub(crate) fn day_is_within(&self, ticks: std::ops::Range<i64>) -> bool {
+        self.dim_kind().day && ticks.contains(&self.day_time())
     }
 
     /// Game attribute of a dimension (`attributes`), e.g. `minecraft:gameplay/respawn_anchor_works`.
@@ -696,6 +749,7 @@ impl Server {
         let height = self.wgs.height(&self.data, &self.life.pack, name);
         let dim = Dimension::new(&self.world, name, height);
         let forced = crate::commands::cmds_world::read_forced(&dim.dir);
+        let portal_tickets = crate::commands::cmds_world::read_portal_tickets(&dim.dir);
         World {
             forced,
             forced_dirty: false,
@@ -717,7 +771,8 @@ impl Server {
             pending_light_updates: Vec::new(),
             relight: Vec::new(),
             relight_sky: Vec::new(),
-            portal_tickets: PortalTickets::default(),
+            portal_tickets,
+            waypoints: Box::default(),
             dim,
             proj: Box::default(),
             carts: Box::default(),
@@ -915,6 +970,7 @@ impl Server {
             self.drops_portal_tick();
             self.mobs_portal_tick();
             self.carts_portal_tick(); // G5-F06
+            self.crystals_portal_tick();
         }
         self.player_portal_tick();
         // Like the game, which ticks every world: the worlds where a guest stands, chunks are
@@ -1087,6 +1143,7 @@ impl Server {
         // The host's world moved its entities through portals at the head of `dims_tick`.
         let portals_already_ticked = ticker == WorldTicker::HostArrived;
         self.poll_gen();
+        self.wake_chunks();
         let blocks_at_tick_end = Self::blocks_sent_at_tick_end();
         if !blocks_at_tick_end {
             self.relight_changed_blocks();
@@ -1112,6 +1169,7 @@ impl Server {
             self.drops_portal_tick();
             self.mobs_portal_tick();
             self.carts_portal_tick();
+            self.crystals_portal_tick();
         }
         // Every family walked: when the world goes back to a parked tick, what no longer ticks
         // there leaves the list again (`walk_park_sweep`).
@@ -1225,6 +1283,9 @@ impl Server {
             self.dims.home_pos = self.pos;
             self.in_world(name, |s| {
                 s.poll_gen();
+                if s.wake_chunks() && !active {
+                    s.flush_block_changes();
+                }
                 if !active && sweep == 0 {
                     return;
                 }
@@ -1312,6 +1373,22 @@ impl Server {
         });
     }
 
+    /// Loads what the portal tickets saved with the active world keep loaded, read or generated.
+    pub(crate) fn load_portal_ticket_chunks(&mut self) {
+        let r = PORTAL_TICKET_LOADED_RADIUS;
+        let mut around: Vec<(i32, i32)> = self
+            .portal_tickets
+            .live_chunks()
+            .flat_map(|(x, z)| (-r..=r).flat_map(move |dx| (-r..=r).map(move |dz| (x + dx, z + dz))))
+            .collect();
+        if around.is_empty() {
+            return;
+        }
+        around.sort_unstable();
+        around.dedup();
+        self.ensure_loaded(&around);
+    }
+
     /// Height and flags of the active dimension type (`login`/`respawn` packets). The shading is
     /// read like the height, from the pack stack's file of the type (none named there: the default
     /// one), from the version's types only without such a file.
@@ -1348,6 +1425,9 @@ impl Server {
     pub(crate) fn move_current_player_to_world(&mut self, to: &str) {
         let from = self.dim.name.clone();
         let others_stay = from != to && self.others_stand_in(&from);
+        if from != to {
+            self.waypoints_player_leaves();
+        }
         if others_stay {
             self.world_bars_removed_for_current_player();
             let muted = std::mem::replace(&mut self.muted, true);
@@ -1378,7 +1458,7 @@ impl Server {
     /// stay in the world left (`others_stay`), its entities keep their tracking for them and only
     /// the leaving player's client drops its wither bars.
     pub(crate) fn forget_world_entities(&mut self, name: &str, others_stay: bool) {
-        // The mobs are tracked per player: the one moving (`None`: the host) is paired afresh
+        // The entities are tracked per player: the one moving (`None`: the host) is paired afresh
         // in the world it reaches and is no longer paired in the world it left; the other
         // players' pairings stay as they are.
         let seat = self.installed_seat();
@@ -1395,20 +1475,19 @@ impl Server {
                 for m in w.mobs.list.iter_mut() {
                     m.track.forget_player(seat);
                 }
+                for held in w.observers_by_distance() {
+                    held.set(seat, false);
+                }
             } else {
                 forget_parked_world_tracking(w);
             }
         }
-        for m in self.mobs.list.iter_mut() {
-            bars.extend(crate::mobs::wither::boss::bar_held_by(m, seat));
-            m.track.forget_player(seat);
-        }
+        bars.extend(self.untrack_installed_player().1);
         for bar in bars {
             let remove = rc_proto_v777::play::BossOp::Remove;
             self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id: bar, op: remove }));
         }
         self.proj_forget_tracking();
-        self.carts_forget_tracking(); // G5-F06
     }
 
     /// Player passage to `t` (same dimension: simple teleportation).

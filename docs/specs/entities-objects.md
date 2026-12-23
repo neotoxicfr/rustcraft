@@ -789,8 +789,7 @@ free.
 - Powered (fireballs, wither skull 0.73 if "dangerous", wind charges without
   acceleration or inertia): velocity + direction × 0.1, × 0.95 (0.8 in water), orientation
   "towards the movement" by a fifth, ray then placement.
-- Llama spit: disappears if its box touches anything other than air (for us: a block
-  with a collision shape, known difference for flowers and grass) or if it is in water; otherwise × 0.99,
+- Llama spit: disappears once its box holds no air at all, or if it is in water; otherwise × 0.99,
   gravity 0.06. Shulker bullet: advances by its velocity, orientation by a half. Eye of Ender:
   advances by its velocity. Free rocket: thrust × 1.15 (1.0 after a horizontal impact) and + 0.04
   in Y except shot at an angle, movement with collisions, velocity unchanged.

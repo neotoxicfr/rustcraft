@@ -1,0 +1,4 @@
+{
+    "minecraft:recipes/misc/sugar": {done: true},
+    "minecraft:recipes/misc/sugar_from_sugar_cane": {done: false}
+}

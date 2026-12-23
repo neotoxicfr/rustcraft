@@ -1,0 +1,20 @@
+{
+    DataVersion: 3439,
+    block_entities: [
+        {
+            id: "minecraft:sign",
+            Text1: "{\"text\":\"x\"}",
+            front_text: {
+                messages: ["{\"text\":\"x\"}", "{\"text\":\"x\"}", "{\"text\":\"x\"}", "{\"text\":\"x\"}"]
+            }
+        },
+        {
+            id: "minecraft:hanging_sign",
+            front_text: {
+                messages: ["{\"text\":\"x\"}", "{\"text\":\"x\"}", "{\"text\":\"x\"}", "{\"text\":\"x\"}"]
+            },
+            is_waxed: 1b
+        },
+        {id: "minecraft:hanging_sign", Text1: "{\"text\":\"x\"}"}
+    ]
+}

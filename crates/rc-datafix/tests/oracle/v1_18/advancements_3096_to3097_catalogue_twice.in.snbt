@@ -1,0 +1,4 @@
+{
+    DataVersion: 3096,
+    "minecraft:husbandry/complete_catalogue": {criteria: {"minecraft:british": "a", "minecraft:british_shorthair": "b"}, done: false}
+}

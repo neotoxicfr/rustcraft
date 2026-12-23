@@ -1,0 +1,100 @@
+{
+    DataVersion: 4291,
+    block_entities: [
+        {
+            id: "minecraft:banner",
+            CustomName: {
+                text: "root",
+                extra: [
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            contents: {text: "b", hoverEvent: {action: "show_text", contents: "c"}},
+                            value: "lost"
+                        }
+                    },
+                    {text: "a", hoverEvent: {action: "show_text"}},
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_item",
+                            contents: {
+                                id: "stone",
+                                count: 3,
+                                components: {
+                                    "minecraft:custom_name": {text: "n", clickEvent: {action: "open_file", value: "f"}}
+                                },
+                                tag: "lost"
+                            }
+                        },
+                        clickEvent: {action: "open_url", value: "https://example.com/a?b=c"}
+                    },
+                    {text: "a", hoverEvent: {action: "show_item", contents: "stone", count: 9}},
+                    {
+                        text: "a",
+                        hoverEvent: {action: "show_item", contents: 5, id: "minecraft:dirt"}
+                    },
+                    {text: "a", hoverEvent: {action: "show_item", id: "dirt"}},
+                    {
+                        text: "a",
+                        hoverEvent: {action: "show_item", contents: {id: "stone"}, count: 9, components: {}}
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_entity",
+                            contents: {
+                                type: "pig",
+                                id: "00000000-0000-0000-0000-000000000001",
+                                name: {
+                                    text: "n",
+                                    clickEvent: {action: "open_file", value: "f"},
+                                    bold: "true"
+                                },
+                                x: 1
+                            }
+                        },
+                        clickEvent: {action: "change_page", value: "0"}
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_entity",
+                            contents: {type: "minecraft:pig", id: [I; 1, 2, 3, 4]}
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_entity",
+                            type: "pig",
+                            id: "u",
+                            name: {text: "n", clickEvent: {action: "open_file", value: "f"}}
+                        }
+                    },
+                    {text: "a", hoverEvent: {action: "show_entity", contents: "x", type: "pig"}},
+                    {text: "a", hoverEvent: {action: "other", contents: "x"}},
+                    {
+                        text: "a",
+                        hoverEvent: {action: "other", contents: "x"},
+                        clickEvent: {action: "other"}
+                    },
+                    {text: "a", hoverEvent: {contents: "x"}, clickEvent: 5},
+                    {text: "a", hoverEvent: "x", clickEvent: {}},
+                    {
+                        text: "a",
+                        hoverEvent: {action: "show_text", contents: 5},
+                        hover_event: 1,
+                        click_event: 2
+                    },
+                    {
+                        translate: "x",
+                        with: [{text: "w", clickEvent: {action: "open_file", value: "f"}}],
+                        separator: {text: "s", clickEvent: {action: "open_file", value: "f"}}
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -52,8 +52,9 @@ official launcher), encryption, `join`, chat keys and signatures. Not tested wit
 
 The game pushes every entity whose piston reaction is "push" (the default). Rustcraft pushes, on
 the server side, mobs, minecarts and boats, projectiles and fishing bobbers, items, orbs, primed
-TNT, falling blocks, armor stands (markers ignored, a weightless stand placed without collisions
-or cap) and mannequins, each with its own cap of 0.51 block per axis and per tick (L10-ENT); what
+TNT, falling blocks, End crystals, armor stands (markers ignored, a weightless stand placed without
+collisions or cap), mannequins and players (nothing is told to the pushed one, whose client replays
+the push; its next movement is checked from the pushed place), each with its own cap of 0.51 block per axis and per tick (L10-ENT); what
 hangs on a block (frame, painting, knot, cushion) is knocked off with its item by the first
 non-zero push, a fixed frame excepted. A pushed mob then feels the blocks the push carried it
 through (the block stepped on, then cobweb, berries, fire, plates…), the push itself kept out of
@@ -63,8 +64,16 @@ pushed item, orb, primed TNT or falling block feels, at the push itself, the blo
 crossed, in the order of its own tick: the block stepped on, then (item) a hopper, (item and orb)
 fire, lava, cactus and water, then plates and tripwire; a primed TNT also slides along honey. A
 pushed minecart applies its block effects twice like the game's (its own move, then the piston's
-pass), both read at its final box instead of the path crossed. A push the cap brings to zero moves
-nothing, but these block effects (and a stuck arrow's fall test) still run, like the game's.
+pass), both read at its final box instead of the path crossed. A pushed armor stand or mannequin
+feels them all at the push (block stepped on, plates, tripwire, cobweb, fire, cactus…), and a pushed
+End crystal too, which a cactus makes explode. A push the cap brings to zero moves nothing, but these
+block effects (and a stuck arrow's fall test) still run, like the game's. A vex only goes through
+blocks during its own tick: a push stops it at a wall; the dragon alone never has physics.
+
+A pushed End crystal sends nothing by itself (the client replays the push): its position leaves with
+the next thing it has to send (a burst's velocity, a new beam, its base), and a player who starts
+seeing it before that is shown its old place, as in the game. Nothing else moves it: the velocity it
+is given is kept, never applied.
 
 On the client side, the replayed piston pushes the local player (its footsteps count the push),
 the entities it simulates as bodies (items, orbs, TNT, falling blocks), and every other entity it
@@ -75,25 +84,29 @@ projectile, which moves itself here, also bounces off a slime block. The vehicle
 pilots is pushed the same way: its position is read back by its next tick (so the push is kept and
 sent with it, as the game's local vehicle sends it), and like a projectile its blocked axes lose
 their speed and a slime block launches it. A push the wall stops entirely still sets the ground
-flag and the blocked axes' speed, as the game's movement does. Remaining differences:
+flag and the blocked axes' speed, as the game's movement does. Each living entity steps up by its own
+attribute (its type's default when the server never sent it), at least one block with a player at the
+reins, and honey drags what rests on it even off its centre. Remaining difference:
 
 - player on the server side (its client pushes it and sends back its position, like the game; the
-  server does not replay the push for the movement check);
-- armor stands and mannequins pushed on the server feel no block (no plate, tripwire or fire),
-  neither at the push nor at their own tick (their tick has no block pass yet);
-- on the client, a pushed entity steps up with the default step height of living entities (0.6)
-  instead of its own attribute (a horse or a camel pushed against a block higher than that), and
-  the honey drag tests only the centred position (no supporting block is known there).
+  server does not replay the push for the movement check).
 
 The push of an opening shulker (G4-F08) moves the same entities, with an ordinary movement
 (slowdown of the tick applied, no caution at the edge), minecarts included (their own move, block
 effects after it; never the one the shulker rides, L10-ENT), and the decorations: what hangs falls
 with its item (fixed frame excepted), armor stands and mannequins move with their collisions
-(markers and weightless stands have no physics). Same missing cases (projectiles, boats on the
-client side, player on the server side, interpolated entities on the client side). The server does not model the scale
+(markers and weightless stands have no physics), projectiles, bobbers and End crystals. Same missing
+cases (player on the server side, interpolated entities on the client side). The server does not model the scale
 attribute of the shulker (size 1 there; the client scales its push). Every armor stand and mannequin
 runs its tracking at each tick, still ones included (L10-ENT): a pushed immovable mannequin reaches
 the client.
+
+The lid of an opening shulker box pushes the same way, on both sides (`rc_physics::lid`): the zone it
+sweeps is a full block high over the ten ticks, twice what its shape gains, and what it finds there
+moves by that tick's thickness plus 0.01. Unlike the living shulker's, it places as is what has no
+physics (dragon, shulker bullet, weightless stand), and a shulker found there teleports instead of
+moving. The rest of what an open box changes (shape, support, redstone, suffocation) is in
+`specs/block-entities.md` § 4.2. Not pushed: evoker fangs and a thrown eye of ender.
 
 ## G. Vehicles and mob pushes (G4-F08, 02/11/2026)
 

@@ -262,7 +262,7 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 
 /// Expected crowd fingerprint (1,000 mobs, 400 ticks) and number of sounds, recorded on the new
 /// paths and identical with `RUSTCRAFT_OPT_SUPPORTSHARE`, `SIMWORLDCURSOR`, `MOBSTATES`,
-/// `FREEZESHARE`, `FREEZE_SKIP_UNFROZEN`, `DIMFLAGS` and `STEPSOUNDREF` all at 0. Replaced on purpose
+/// `FREEZESHARE`, `FREEZE_SKIP_UNFROZEN`, `DIMFLAGS` (removed since) and `STEPSOUNDREF` all at 0. Replaced on purpose
 /// by L15-ENTITES: the crowd killed the player, who now leaves the world 20 ticks after its death
 /// (nothing simulated around it, the rest of the run frozen: "d2fe1e38…6724", 11,504 sounds), so
 /// the player takes no damage now; the value is the same with the removal neutralised (checked),
@@ -578,7 +578,7 @@ fn bench_crowd_1000() {
     let Some(data) = rc_testdata::need(rc_testdata::version_data(), "26.3 data cache") else { return };
     crate::mobs::index::set_verify(false);
     let data = Arc::new(data);
-    let dir = crate::tests::fresh_copy(&model, "c6m05crowd");
+    let dir = crate::tests::plain_copy(&model, "c6m05crowd");
     let mut s = crate::portal_tests::open_world(&dir, data);
     crate::tests_opt::setup(&mut s);
     crate::nbtio::set(&mut s.rules, "minecraft:spawn_mobs", rc_proto::nbt::Nbt::Byte(0));

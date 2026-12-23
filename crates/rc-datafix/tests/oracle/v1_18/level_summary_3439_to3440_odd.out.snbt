@@ -1,0 +1,5 @@
+{
+    DataVersion: 3439,
+    enabled_features: ["update_1_20", 5, "minecraft:vanilla"],
+    removed_features: ["minecraft:update_1_20", "minecraft:update_1_20"]
+}

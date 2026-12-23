@@ -1,0 +1,7 @@
+{
+    0: [{id: "bee_hive", Count: 1b}, 7],
+    1: 5,
+    2: [{id: "bee_hive", Count: 1b}],
+    3: "x",
+    DataVersion: 1948
+}

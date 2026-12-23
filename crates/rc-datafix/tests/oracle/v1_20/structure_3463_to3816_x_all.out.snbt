@@ -1,0 +1,23 @@
+{
+    palettes: [[{Name: "minecraft:short_grass"}]],
+    palette: [{Name: "minecraft:short_grass"}],
+    DataVersion: 3463,
+    size: [1, 1, 1],
+    entities: [
+        {
+            nbt: {item: {id: "minecraft:turtle_scute"}, Trident: {id: "scute"}, id: "minecraft:trident"},
+            pos: [0.0d]
+        },
+        {
+            nbt: {
+                body_armor_item: {id: "minecraft:turtle_scute"},
+                body_armor_drop_chance: 2.0f,
+                id: "minecraft:horse"
+            }
+        }
+    ],
+    blocks: [
+        {nbt: {id: "minecraft:sign", front_text: {messages: ["a"]}}, pos: [0, 0, 0], state: 0},
+        {nbt: {Primary: 1, id: "othermod:x"}}
+    ]
+}

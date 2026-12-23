@@ -83,6 +83,13 @@ pub(crate) fn early_generator_start() -> bool {
     forced_or("EARLY_GENERATOR_START", rc_data::opt_switch!("RUSTCRAFT_OPT_EARLY_GENERATOR_START"))
 }
 
+/// `RUSTCRAFT_OPT_F3_GENERATOR_NO_WAIT` (default 1; `0`: the tick waits for it): F3's generator
+/// lines are read once the dimension's generation thread has built its generator, the lines
+/// before them staying on screen meanwhile.
+pub(crate) fn f3_generator_no_wait() -> bool {
+    forced_or("F3_GENERATOR_NO_WAIT", rc_data::opt_switch!("RUSTCRAFT_OPT_F3_GENERATOR_NO_WAIT"))
+}
+
 /// A dimension generator and the structure setting it was built with.
 #[derive(Clone)]
 pub(crate) struct BuiltGenerator {
@@ -160,6 +167,13 @@ impl Server {
         let dg = Arc::new(self.build_command_generator(structures)?);
         self.command_gens.built.push((dimension, BuiltGenerator { dg: dg.clone(), structures }));
         Some(dg)
+    }
+
+    /// The generation thread of the open dimension is still building the generator the commands
+    /// share: [`Server::command_generator`] would hold the tick until it is there.
+    pub(crate) fn command_generator_is_being_built(&self) -> bool {
+        let being_built = |g: &super::Gen| g.dimension == self.dim.name && g.thread_generator.get().is_none();
+        one_command_generator() && share_worker_generator() && self.generator.as_ref().is_some_and(being_built)
     }
 
     /// New generator of the open dimension, as the world settings describe it.
@@ -263,3 +277,7 @@ impl Drop for ReleaseOnExit {
 #[cfg(test)]
 #[path = "command_generators_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests_ecarts_fl_m10.rs"]
+mod tests_ecarts_fl_m10;

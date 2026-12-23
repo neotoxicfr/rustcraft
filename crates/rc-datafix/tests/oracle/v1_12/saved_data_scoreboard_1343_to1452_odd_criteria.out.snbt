@@ -1,0 +1,25 @@
+{
+    data: {
+        Objectives: [
+            {CriteriaName: "minecraft.mined:%%FILTER_ME%%", Name: "a"},
+            {CriteriaName: "minecraft.mined:mymod:deep:ore", Name: "b"},
+            {CriteriaName: "minecraft.killed:Giant", Name: "c"},
+            {CriteriaName: "minecraft.mined:minecraft.stone", Name: "d"},
+            {CriteriaName: "minecraft.mined:minecraft.stone", Name: "e"},
+            {CriteriaName: "minecraft.mined:minecraft.", Name: "f"},
+            {CriteriaName: "minecraft.used:minecraft:Bad", Name: "g"},
+            {CriteriaName: "killedByTeam.red", Name: "h"},
+            {CriteriaName: "dummy", Name: "i"},
+            {CriteriaName: "dummy", Name: "j"},
+            {CriteriaName: "minecraft.custom:minecraft.play_one_minute", Name: "k"},
+            {DisplayName: 5, CriteriaName: "minecraft.killed:minecraft.zombie_pigman", Name: "l"},
+            {CriteriaName: "dummy", Name: "m"},
+            {Name: "n", CriteriaName: "dummy"},
+            {Name: "o", CriteriaName: "minecraft.stat.x:minecraft.y"},
+            {CriteriaName: ["stat.jump"], Name: "p"},
+            {CriteriaName: "minecraft.killed:minecraft.cave_spider", Name: "q"},
+            {CriteriaName: "minecraft.killed_by:minecraft.evocation_illager", Name: "r"}
+        ]
+    },
+    DataVersion: 1343
+}

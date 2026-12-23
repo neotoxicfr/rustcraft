@@ -1,0 +1,25 @@
+{
+    DataVersion: 3085,
+    Entities: [
+        {CatType: 0, variant: "minecraft:tabby", id: "minecraft:cat"},
+        {CatType: 1, variant: "minecraft:black", id: "minecraft:cat"},
+        {CatType: 2, variant: "minecraft:red", id: "minecraft:cat"},
+        {CatType: 3, variant: "minecraft:siamese", id: "minecraft:cat"},
+        {CatType: 4, variant: "minecraft:british", id: "minecraft:cat"},
+        {CatType: 5, variant: "minecraft:calico", id: "minecraft:cat"},
+        {CatType: 6, variant: "minecraft:persian", id: "minecraft:cat"},
+        {CatType: 7, variant: "minecraft:ragdoll", id: "minecraft:cat"},
+        {CatType: 8, variant: "minecraft:white", id: "minecraft:cat"},
+        {CatType: 9, variant: "minecraft:jellie", id: "minecraft:cat"},
+        {CatType: 10b, variant: "minecraft:all_black", id: "minecraft:cat"},
+        {CatType: 42, variant: "minecraft:tabby", id: "minecraft:cat"},
+        {CatType: -1, variant: "minecraft:tabby", id: "minecraft:cat"},
+        {CatType: 1.9d, variant: "minecraft:black", id: "minecraft:cat"},
+        {CatType: 4294967298L, variant: "minecraft:red", id: "minecraft:cat"},
+        {CatType: "3", variant: "3", id: "minecraft:cat"},
+        {CatType: [1], variant: [1], id: "minecraft:cat"},
+        {id: "minecraft:cat"},
+        {CatType: 4, variant: "minecraft:british", id: "minecraft:cat"},
+        {CatType: 1, id: "minecraft:ocelot"}
+    ]
+}

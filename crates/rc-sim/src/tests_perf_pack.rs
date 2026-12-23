@@ -74,6 +74,31 @@ fn scene_chat_commands_compile() {
     assert!(refused.is_empty(), "{} commands refused:\n{}", refused.len(), refused.join("\n"));
 }
 
+/// The room of the view `portal`, built by `prepare` on the official server for the scenes that
+/// cross a portal (`prepare-portal-room.txt`, camera in the block (64, -60, 8)): run by our server,
+/// its commands leave a whole lit portal six blocks in front of the camera. A frame one block off
+/// would leave a fire there, and those scenes would measure a player standing in a closed room.
+#[test]
+#[ignore = "needs RUSTCRAFT_PERF_PACK (tools/bench/scenes.py pack-files)"]
+fn prepare_portal_room_lights() {
+    let pack = bench_kit::perf_pack_dir();
+    let out = pack.parent().and_then(std::path::Path::parent).expect("<out>/datapacks/perf");
+    let file = out.join("chat-commands").join("prepare-portal-room.txt");
+    let commands =
+        std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e} (run pack-files again)", file.display()));
+    let (mut p, dir) = bench_kit::flat_world_with_pack("perf-portal-room", &pack);
+    for line in commands.lines() {
+        bench_kit::cmd(&mut p, line);
+    }
+    for x in 63..=64 {
+        for y in -60..=-58 {
+            bench_kit::cmd(&mut p, &format!("execute if block {x} {y} 14 minecraft:nether_portal[axis=x]"));
+        }
+    }
+    bench_kit::cmd(&mut p, "execute if block 64 -60 8 minecraft:air");
+    crate::tests_g3f13::finish(p, dir);
+}
+
 /// Two server scenes do the work they are named for (both measured nothing before): the
 /// `items-merge-1` pile merges once landed (its items of a kind were all beyond the merge
 /// reach), and every row of `redstone-dense` carries the clock's pulses to its last lamp (the

@@ -1,0 +1,7 @@
+{DataVersion: 1495, Level: {Sections: [
+{Y: 0b, Palette: [{Name: "minecraft:air"}, {Name: "minecraft:oak_log", Properties: {axis: "y"}}, {Name: "minecraft:oak_leaves", Properties: {check_decay: "true", decayable: "true"}}, {Name: "minecraft:white_wool"}, {Name: "minecraft:orange_wool"}, {Name: "minecraft:magenta_wool"}, {Name: "minecraft:light_blue_wool"}, {Name: "minecraft:yellow_wool"}, {Name: "minecraft:lime_wool"}, {Name: "minecraft:pink_wool"}, {Name: "minecraft:gray_wool"}, {Name: "minecraft:light_gray_wool"}, {Name: "minecraft:cyan_wool"}, {Name: "minecraft:purple_wool"}, {Name: "minecraft:blue_wool"}, {Name: "minecraft:brown_wool"}],
+BlockStates: [L;0,0,0,135168,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,1147797409030816512,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
+]}}

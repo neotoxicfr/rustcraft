@@ -35,9 +35,9 @@ fn center(p: P) -> [f64; 3] {
 
 impl Server {
     /// Environment attribute "turtle egg hatch chance" at the time of day: the day timeline
-    /// raises it to 1 in its window (maximum with the default), where the type applies it.
+    /// raises it to 1 in its window (maximum with the default), where it applies.
     pub(crate) fn turtle_egg_hatch_chance(&self) -> f32 {
-        if self.dim_kind().day && HATCH_WINDOW.contains(&self.day_time()) { 1.0 } else { HATCH_DEFAULT }
+        if self.day_is_within(HATCH_WINDOW) { 1.0 } else { HATCH_DEFAULT }
     }
 
     fn turtle_egg_on_sand(&self, p: P) -> bool {

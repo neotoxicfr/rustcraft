@@ -60,7 +60,11 @@ seen" flag of the player); afterwards it brings the player straight back, and th
   drawn even when the HUD is hidden, after the effects and the boss bars.
 - Chat in bed: opened automatically when no screen is open; "Leave Bed" button
   200 × 20 at `(L/2 − 100, H − 40)`; Escape and the button send
-  `player_command` 0 (get up) without closing. On waking: if the typed text is empty, the chat
+  `player_command` 0 (get up) without closing. The suggestion list comes first: Escape closes
+  it, a click chooses in it; then the clickable text of the messages (the queue line covers
+  the top of the button), then the button (left button, click sound), then the field. The up
+  arrow recalls a message and gives the focus to the button, which Enter and Space then press;
+  the field gets nothing typed until it is clicked. On waking: if the typed text is empty, the chat
   closes, otherwise it stays open as a normal chat.
 - "You can only sleep at night" and other refusals: server action message.
 

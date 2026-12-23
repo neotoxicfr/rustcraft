@@ -2225,8 +2225,10 @@ passengers, llama, camel brain, trap, menu) and `mobs/goals/mount_goals.rs` (goa
   in the player's file (`RootVehicle`) and removed from the chunks on close; recreated and
   remounted on arrival.
 - **Llama**: spit in front of the mouth (width + 1) / 2, towards a third of the target's height,
-  speed 1.5, inaccuracy 10; gravity 0.06, friction 0.99, 1 "spit" damage; removed on a
-  block, in water or when full. Caravan led by a llama held on a lead (G4-F07a). Trader
+  speed 1.5, inaccuracy 10; gravity 0.06, friction 0.99, 1 "spit" damage (none without its llama);
+  removed on a block, in water or without any air around it. A projectile of the common engine:
+  saved, same targets, vibrations and reactions of the block hit, but it goes on after an entity,
+  a breeze only spins it, and the blocks it crosses do nothing to it. Caravan led by a llama held on a lead (G4-F07a). Trader
   llama: held by its trader from the spawn (leaves one tick before him, refuses the rider,
   defends the trader), otherwise 47,999 ticks then removed (suspended if tamed, held by
   something else, ridden by a lone player, locked,
@@ -2346,7 +2348,7 @@ passengers, llama, camel brain, trap, menu) and `mobs/goals/mount_goals.rs` (goa
   golem (box enlarged by 32) or towards an occupied POI of a village section (cube of radius 2),
   the land position draw towards a point.
 - **Wandering trader**: enters the world, then its two llamas ("event", never babies).
-- **Dimensions**: POI registry, spits, trap lightning bolts and snowballs specific to
+- **Dimensions**: POI registry, trap lightning bolts and snowballs specific to
   each dimension; POIs of parked dimensions written on save. Portal: a passenger
   does not go through, nor does a loaded vehicle here; the mob's real box.
 - **Differences**: thrown potions (entity not simulated, no mob hit), absorption of a
@@ -3348,6 +3350,8 @@ server and an instrumented reference model.
 - The game unloads what no loading ticket holds. Nothing is unloaded here: a chunk already
   visited stays in memory, and it is the rules above that keep it still, its mobs neither
   ticking, nor despawning, nor counted.
+- Every chunk of these squares is loaded without waiting for the player to come near, sent to it or
+  not (`integrated-server.md`, § 3.4).
 - With V = S = 12: 625 chunks for the entities, 729 for the blocks, 625 for the random ticks; with
   V = 8 and S = 12: 289, 361 and 361.
 - Number of chunks for the cap: those within 8 at most of a player, loaded or not (289 only).

@@ -1,0 +1,21 @@
+{DataVersion: 3459, Dimension: "minecraft:overworld",
+    RootVehicle: {Attach: [I; 1, 2, 3, 4], Entity: {id: "chest_boat", Type: "oak", Items: [{Slot: 0b, id: "scute", Count: 1b}]}},
+    ender_pearls: [{id: "ender_pearl", Item: {id: "scute", Count: 1b}, CustomName: '{"text":"a"}'}],
+    ShoulderEntityLeft: {id: "parrot", CustomName: '{"text":"a"}', HandItems: [{id: "scute", Count: 1b}, {}]},
+    ShoulderEntityRight: {id: "parrot", CustomName: '{"text":"a"}', HandItems: [{id: "scute", Count: 1b}, {}]},
+    recipeBook: {recipes: ["stick", "minecraft:stone"], toBeDisplayed: ["stick"]},
+    EnderItems: [{Slot: 0b, id: "scute", Count: 1b}],
+    Inventory: [
+        {Slot: 103b, id: "leather_helmet", Count: 1b, tag: {Damage: 3, display: {color: 255}, Trim: {material: "minecraft:iron", pattern: "minecraft:sentry"}}},
+        {Slot: -106b, id: "shield", Count: 1b, tag: {BlockEntityTag: {Base: 1, Patterns: [{Pattern: "cre", Color: 1}]}}},
+        {Slot: 0b, id: "axolotl_spawn_egg", Count: 1b, tag: {EntityTag: {id: "item", Item: {id: "scute", Count: 1b}, Passengers: [{id: "item", Item: {id: "scute", Count: 1b}}]}}},
+        {Slot: 1b, id: "shulker_box", Count: 1b, tag: {BlockEntityTag: {Items: [{Slot: 0b, id: "shulker_box", Count: 1b, tag: {BlockEntityTag: {Items: [
+            {Slot: 0b, id: "written_book", Count: 1b, tag: {title: "t", author: "a", pages: ['{"text":"p"}'], filtered_pages: {"0": '{"text":"q"}'}, display: {Name: '{"text":"n"}', Lore: ['{"text":"l"}']}}},
+            {Slot: 1b, id: "bundle", Count: 1b, tag: {Items: [{id: "scute", Count: 1b}]}},
+            {Slot: 2b, id: "crossbow", Count: 1b, tag: {Charged: 1b, ChargedProjectiles: [{id: "scute", Count: 1b}]}}]}}}]}}},
+        {Slot: 2b, id: "stick", Count: 1b, tag: {CanDestroy: ["grass", "chain[axis=y]"], CanPlaceOn: ["minecraft:grass"], HideFlags: 255}},
+        {Slot: 3b, id: "decorated_pot", Count: 1b, tag: {BlockEntityTag: {sherds: ["scute"], item: {id: "scute", Count: 1b}}}},
+        {Slot: 4b, id: "beehive", Count: 1b, tag: {BlockEntityTag: {Bees: [{EntityData: {id: "bee", HandItems: [{id: "scute", Count: 1b}, {}]}}]}}},
+        {Slot: 5b, id: "spawner", Count: 1b, tag: {BlockEntityTag: {SpawnData: {entity: {id: "item", Item: {id: "scute", Count: 1b}}}}}},
+        {Slot: 6b, id: "oak_sign", Count: 1b, tag: {BlockEntityTag: {front_text: {messages: ['{"text":"a"}']}}}},
+        {Slot: 7b, id: "red_bed", Count: 1b, tag: {BlockEntityTag: {a: 1}}}]}

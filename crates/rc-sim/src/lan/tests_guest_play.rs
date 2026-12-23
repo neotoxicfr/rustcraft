@@ -355,15 +355,14 @@ fn freed_seat_moves_the_seats_above_down() {
     assert_eq!(super::without_seat(0b1011, 3), 0b011);
     assert_eq!(super::without_seat(1 << 31, 31), 0);
     assert_eq!(super::without_seat(u32::MAX, 0), u32::MAX >> 1);
-    // The tracker's byte: the host's bit stays, the guests of seats 0 and 2 become seats 0 and 1.
-    let mut t = crate::mobs::track::Tracker::default();
-    t.set_seen(true);
-    t.set_guest(0, true);
-    t.set_guest(2, true);
-    t.set_guest(6, true);
-    t.set_guest(6, false);
-    t.guest_seat_freed(1);
-    assert!(t.seen() && t.has_guest(0) && t.has_guest(1) && !t.has_guest(2), "{:b}", t.guests());
-    assert_eq!(t.guests(), 0b11);
-    assert!(t.forget_observers() && !t.paired());
+    // The observers' byte: the host's bit stays, the guests of seats 0 and 2 become seats 0 and 1.
+    let mut held = crate::mobs::track::Observers::default();
+    held.set(None, true);
+    held.set(Some(0), true);
+    held.set(Some(2), true);
+    held.set(Some(6), true);
+    held.set(Some(6), false);
+    held.guest_seat_freed(1);
+    assert!(held.host() && held.has(Some(0)) && held.has(Some(1)) && !held.has(Some(2)), "{:b}", held.guests());
+    assert_eq!(held.guests(), 0b11);
 }

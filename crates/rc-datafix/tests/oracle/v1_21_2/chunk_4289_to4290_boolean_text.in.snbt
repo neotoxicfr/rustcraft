@@ -1,0 +1,4 @@
+{
+    DataVersion: 4289,
+    block_entities: [{id: "minecraft:sign", front_text: {messages: ["\"a\"", "true"]}}]
+}

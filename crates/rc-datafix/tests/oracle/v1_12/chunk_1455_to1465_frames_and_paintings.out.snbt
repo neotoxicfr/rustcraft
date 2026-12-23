@@ -1,0 +1,21 @@
+{
+    Level: {
+        Entities: [
+            {Facing: 5b, id: "minecraft:item_frame"},
+            {Facing: 2b, id: "minecraft:item_frame"},
+            {Facing: 3b, id: "minecraft:item_frame"},
+            {Facing: 5b, id: "minecraft:item_frame"},
+            {Facing: 4b, id: "minecraft:item_frame"},
+            {Facing: 3b, id: "minecraft:item_frame"},
+            {Motive: "minecraft:donkey_kong", id: "minecraft:painting"},
+            {Motive: "minecraft:donkey_kong", id: "minecraft:painting"},
+            {Motive: "mymod:donkeykong", id: "minecraft:painting"},
+            {Motive: "minecraft:", id: "minecraft:painting"},
+            {Motive: "minecraft:kebab", id: "minecraft:painting"},
+            {Motive: "σας i̇", id: "minecraft:painting"},
+            {Motive: "minecraft:skull_and_roses", Facing: 1b, id: "minecraft:painting"},
+            {Motive: ["Kebab"], id: "minecraft:painting"}
+        ]
+    },
+    DataVersion: 1455
+}

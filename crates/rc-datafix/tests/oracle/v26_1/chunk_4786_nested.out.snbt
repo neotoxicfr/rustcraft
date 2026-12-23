@@ -1,0 +1,290 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+            components: {},
+            id: "minecraft:banner"
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:barrel",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+            components: {},
+            id: "minecraft:beacon"
+        },
+        {
+            components: {},
+            id: "minecraft:beehive",
+            bees: [
+                {
+                    ticks_in_hive: 3,
+                    entity_data: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}
+                },
+                {}
+            ]
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:blast_furnace",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+            RecipesUsed: {"minecraft:stick": 2}
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:brewing_stand",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {
+            item: {count: 1, id: "minecraft:swamp_hut_map"},
+            components: {},
+            id: "minecraft:brushable_block"
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:campfire"
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:chest",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:chiseled_bookshelf"
+        },
+        {
+            components: {},
+            id: "minecraft:command_block",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+            LastOutput: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:crafter",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {
+            item: {count: 1, id: "minecraft:swamp_hut_map"},
+            components: {},
+            id: "minecraft:decorated_pot",
+            sherds: {
+                back: {id: "minecraft:angler_pottery_sherd"},
+                right: {id: "minecraft:brick"},
+                front: {id: "minecraft:brick"},
+                left: {id: "minecraft:brick"}
+            }
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:dispenser",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:dropper",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+            components: {},
+            id: "minecraft:enchanting_table"
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:furnace",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+            RecipesUsed: {"a:b": 3, "minecraft:stick": 2, "minecraft:x": 4}
+        },
+        {
+            back_text: {
+                messages: ["", {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}]
+            },
+            components: {},
+            id: "minecraft:hanging_sign",
+            front_text: {
+                filtered_messages: [{hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}],
+                messages: [{hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}]
+            },
+            allow_op_features: 1b
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:hopper",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {final_state: "chain[axis=x]", components: {}, id: "minecraft:jigsaw"},
+        {
+            components: {},
+            RecordItem: {count: 1, id: "minecraft:swamp_hut_map"},
+            id: "minecraft:jukebox"
+        },
+        {components: {}, Book: {count: 1, id: "minecraft:swamp_hut_map"}, id: "minecraft:lectern"},
+        {
+            components: {},
+            SpawnData: {entity: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}},
+            id: "minecraft:mob_spawner",
+            SpawnPotentials: [
+                {
+                    data: {
+                        entity: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}
+                    },
+                    weight: 1
+                }
+            ]
+        },
+        {
+            blockState: {properties: {a: "b"}, id: "minecraft:sand"},
+            components: {},
+            id: "minecraft:piston"
+        },
+        {
+            listener: {event: {game_event: "minecraft:step"}},
+            components: {},
+            id: "minecraft:sculk_sensor"
+        },
+        {
+            listener: {event: {game_event: "minecraft:step"}},
+            components: {},
+            id: "minecraft:sculk_shrieker"
+        },
+        {components: {}, Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:shelf"},
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:shulker_box",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {
+            back_text: {
+                filtered_messages: [{hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}],
+                messages: [{hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}]
+            },
+            components: {},
+            id: "minecraft:sign",
+            front_text: {
+                filtered_messages: [{hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}],
+                messages: [{hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}]
+            },
+            allow_op_features: 1b
+        },
+        {
+            components: {},
+            custom_name: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+            id: "minecraft:skull"
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:smoker",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+            RecipesUsed: {"minecraft:stick": 2}
+        },
+        {
+            components: {},
+            id: "minecraft:test_instance_block",
+            data: {
+                error_message: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+            },
+            errors: [{text: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}}]
+        },
+        {
+            components: {},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:trapped_chest",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {
+            components: {},
+            spawn_data: {entity: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}},
+            id: "minecraft:trial_spawner",
+            normal_config: {
+                spawn_potentials: [
+                    {
+                        data: {entity: {attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"}}
+                    }
+                ]
+            },
+            spawn_potentials: [
+                {
+                    data: {
+                        entity: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}
+                    },
+                    weight: 1
+                }
+            ]
+        },
+        {
+            components: {},
+            id: "minecraft:vault",
+            config: {key_item: {count: 1, id: "minecraft:swamp_hut_map"}},
+            shared_data: {display_item: {count: 1, id: "minecraft:swamp_hut_map"}},
+            server_data: {items_to_eject: [{count: 1, id: "minecraft:swamp_hut_map"}]}
+        },
+        {components: {}, id: "DUMMY"},
+        {components: {}, id: "minecraft:bell"},
+        {components: {}, id: "minecraft:calibrated_sculk_sensor"},
+        {components: {}, id: "minecraft:comparator"},
+        {components: {}, id: "minecraft:conduit"},
+        {components: {}, id: "minecraft:copper_golem_statue"},
+        {components: {}, id: "minecraft:creaking_heart"},
+        {components: {}, id: "minecraft:daylight_detector"},
+        {components: {}, id: "minecraft:end_gateway"},
+        {components: {}, id: "minecraft:end_portal"},
+        {components: {}, id: "minecraft:ender_chest"},
+        {components: {}, id: "minecraft:sculk_catalyst"},
+        {components: {}, id: "minecraft:structure_block"},
+        {
+            components: {"minecraft:attribute_modifiers": [{type: "minecraft:name_tag_distance"}]},
+            id: "minecraft:test_block"
+        }
+    ],
+    yPos: -4,
+    structures: {
+        starts: {
+            "minecraft:village_plains": {
+                id: "village_plains",
+                Children: [
+                    {
+                        id: "jigsaw",
+                        entity: {attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"}
+                    }
+                ]
+            }
+        },
+        References: {}
+    },
+    xPos: 0,
+    blending_data: {max_section: 20, min_section: -4},
+    sections: [
+        {
+            biomes: {palette: ["minecraft:plains", "a:b"]},
+            Y: 0b,
+            block_states: {palette: [{properties: {a: "b"}, id: "minecraft:sand"}, {id: "stone"}]}
+        }
+    ],
+    entities: [
+        {
+            Passengers: [{attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}],
+            id: "minecraft:pig"
+        }
+    ],
+    block_ticks: [{p: 0, x: 0, i: "minecraft:water", y: 64, z: 0, t: 1}],
+    DataVersion: 4786,
+    fluid_ticks: [{p: 0, t: 1, x: 0, i: "water", y: 64, z: 0}]
+}

@@ -1,0 +1,79 @@
+{
+    DataVersion: 3083,
+    block_entities: [
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:block_press", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:block_switch", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:block_unpress", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:block_unswitch", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:drinking_finish", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:elytra_free_fall", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:entity_damaged", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:entity_dying", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:entity_killed", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:mob_interact", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:ravager_roar", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:ring_bell", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:shulker_close", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:shulker_open", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:wolf_shaking", distance: 1.0f}}
+        },
+        {
+            id: "minecraft:sculk_sensor",
+            listener: {event: {game_event: "minecraft:step", distance: 1.0f}}
+        },
+        {id: "sculk_shrieker", listener: {event: {game_event: "ring_bell"}}},
+        {id: "minecraft:sculk_sensor", listener: {range: 8}},
+        {id: "minecraft:sculk_sensor", listener: {event: {game_event: 5}}},
+        {id: "minecraft:sculk_catalyst", listener: {event: {game_event: "minecraft:ring_bell"}}},
+        {id: "minecraft:sculk_sensor", listener: 5}
+    ],
+    entities: [
+        {id: "minecraft:warden", listener: {event: {game_event: "mob_interact"}}},
+        {id: "minecraft:allay", listener: {event: {game_event: "minecraft:entity_dying"}}},
+        {id: "minecraft:frog", listener: {event: {game_event: "minecraft:entity_dying"}}}
+    ]
+}

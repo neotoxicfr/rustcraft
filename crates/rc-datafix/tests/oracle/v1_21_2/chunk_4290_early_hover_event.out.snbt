@@ -1,0 +1,20 @@
+{
+    Status: "minecraft:empty",
+    block_entities: [
+        {
+            CustomName: {text: "a", hover_event: {action: "show_item", id: "chain"}},
+            Items: [
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:custom_name": {hover_event: {action: "show_item", id: "minecraft:chain"}, text: "a"}
+                    },
+                    id: "minecraft:stone"
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 4290
+}

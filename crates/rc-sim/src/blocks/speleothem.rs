@@ -386,8 +386,9 @@ pub(crate) trait SpeleothemRules: BlockReader {
 
     /// Does block `block` hold at `p` with the tip towards `tip`?
     fn spel_valid_at(&self, p: P, block: u16, tip: Dir) -> bool {
-        let b = self.get(rel(p, tip.opposite()));
-        self.view().sturdy(b, tip) || (self.spel_with_dir(b, tip) && self.view().block(b) == block)
+        let bp = rel(p, tip.opposite());
+        let b = self.get(bp);
+        self.view().sturdy(b, tip) && self.lid_bears(bp, tip) || (self.spel_with_dir(b, tip) && self.view().block(b) == block)
     }
 
     /// Survival of a placed state (shape and placement rule).

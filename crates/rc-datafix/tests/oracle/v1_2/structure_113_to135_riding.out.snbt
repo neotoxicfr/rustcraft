@@ -1,0 +1,15 @@
+{
+    entities: [
+        {nbt: {Passengers: [{Riding: {id: "Boat"}, id: "Zombie"}], id: "Boat"}},
+        {nbt: {Riding: {id: "NoSuch"}, id: "Zombie"}}
+    ],
+    blocks: [
+        {
+            nbt: {
+                SpawnData: {Passengers: [{Riding: {id: "Boat"}, id: "Zombie"}], id: "Boat"},
+                id: "MobSpawner"
+            }
+        }
+    ],
+    DataVersion: 113
+}

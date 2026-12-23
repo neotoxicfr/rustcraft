@@ -1,0 +1,26 @@
+{
+    LevelName: "w",
+    DimensionData: {
+        0: {},
+        1: {
+            DragonFight: {
+                ExitPortalLocation: {W: 1, X: 0, Y: 63, Z: 0},
+                Gateways: [I; 1, 2, 3],
+                DragonKilled: 1b,
+                PreviouslyKilled: 1b,
+                Dragon: [I; 1, 2, 3, 4]
+            },
+            x: 1
+        }
+    },
+    DragonFight: {
+        DragonKilled: 1b,
+        PreviouslyKilled: 1b,
+        ExitPortalLocation: [I; 0, 63, 0],
+        Dragon: [I; 1, 2, 3, 4],
+        Gateways: [I; 1, 2, 3]
+    },
+    DataVersion: 3439,
+    enabled_features: ["minecraft:vanilla", "minecraft:bundle"],
+    removed_features: ["minecraft:update_1_20"]
+}

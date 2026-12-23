@@ -151,7 +151,9 @@ fn carried_and_falling_blocks_take_their_tints() {
     assert!(falling(&mut k, "grass_block").contains(&rgba(0xff11_2233)));
     assert!(falling(&mut k, "oak_leaves").contains(&rgba(0xff44_5566)));
     assert!(falling(&mut k, "lily_pad").contains(&rgba(0xff20_8030)));
-    assert!(falling(&mut k, "stone").iter().all(|&c| c == 0xffff_ffff));
+    // Shading of the terrain alone.
+    let grays = [0xffff_ffff, rgba(0xff7f_7f7f), rgba(0xffcc_cccc), rgba(0xff99_9999)];
+    assert!(falling(&mut k, "stone").iter().all(|c| grays.contains(c)));
     // Transient block: colours of the biome at its position.
     k.r.instances.iter_mut().for_each(Vec::clear);
     k.r.push_transient(

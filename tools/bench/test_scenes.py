@@ -195,12 +195,15 @@ class Scenes(unittest.TestCase):
 
     def test_radius_covers_the_distance(self):
         for n, sc in scenes.SCENES.items():
+            if n == "place-blocks-generating":
+                continue  # goes past it on purpose (`test_waits.py`)
             if sc.get("world") != "fresh" and sc.get("at", sc.get("site")) != "plains":
                 self.assertGreaterEqual(16, sc["rd"] + 2, n)
 
     def test_consistent_scenes(self):
         funcs = scenes.pack_functions({"crowd": (740, 64, 200), "redstone": (740, 64, 840)})
-        views = {"plains", "forest", "village", "ocean", "cave", "nether", "crowd", "redstone", "trial", "fortress"}
+        views = {"plains", "forest", "village", "ocean", "cave", "nether", "crowd", "redstone", "trial", "fortress",
+                 "basalt", "portal"}
         steps = {"/", "o", "tab", "stab", "up", "down", "left", "right", "esc", "enter", "bs"}
         located = set(scenes.LOCATED_FRESH_BIOMES) | {"nether"}
 

@@ -22,20 +22,40 @@ pub(crate) struct LoadPlan {
     /// Those files kept open by the dimension from one load to the next
     /// (`RUSTCRAFT_OPT_REGION_HANDLE_CACHE`, only with `shared_handle`).
     pub handle_cache: bool,
+    /// Short lists read by the calling thread and a few helpers of its own instead of the shared
+    /// pool, where they wait behind chunk generation; nothing handed to anyone when no region file
+    /// exists; the three folders read together (`RUSTCRAFT_OPT_READS_OFF_POOL`, only with
+    /// `shared_handle`).
+    pub off_pool: bool,
 }
 
 impl LoadPlan {
     /// The old path: every task opens its region file, old read.
     #[cfg(test)]
-    pub(crate) const OLD: LoadPlan = LoadPlan { read: ReadPlan::OLD, shared_handle: false, handle_cache: false };
+    pub(crate) const OLD: LoadPlan =
+        LoadPlan { read: ReadPlan::OLD, shared_handle: false, handle_cache: false, off_pool: false };
 
     pub(crate) fn from_switches() -> LoadPlan {
         LoadPlan {
             read: ReadPlan::from_switches(),
             shared_handle: rc_data::opt_switch!("RUSTCRAFT_OPT_REGION_SHARED_HANDLE"),
             handle_cache: rc_data::opt_switch!("RUSTCRAFT_OPT_REGION_HANDLE_CACHE"),
+            off_pool: rc_data::opt_switch!("RUSTCRAFT_OPT_READS_OFF_POOL"),
         }
     }
+}
+
+/// Longest list always kept off the shared pool: a step across a chunk corner brings about 130
+/// chunks into the largest view.
+const SHORT_LIST: usize = 160;
+/// Chunks read by one job off the pool: a single region is shared between the threads too.
+const CHUNKS_PER_JOB: usize = 4;
+
+/// Threads of a read kept off the pool, the calling one included: half the logical cores, at most
+/// four. The helpers run at normal priority, above the pool: more of them would take the cores the
+/// frames need.
+fn own_threads() -> usize {
+    (crate::helper_pool::logical_cores() / 2).clamp(1, 4)
 }
 
 /// Region files opened for one load, by region coordinates (`None`: absent or unreadable file).
@@ -49,6 +69,13 @@ pub enum Load {
     Skipped(Skip),
     Unreadable(Unreadable),
     Loaded(Box<Chunk>),
+}
+
+/// What a world saves of one chunk, in its three region folders.
+pub(crate) struct Saved {
+    pub(crate) chunk: Load,
+    pub(crate) entities: Option<rc_proto::nbt::Nbt>,
+    pub(crate) poi: Option<rc_proto::nbt::Nbt>,
 }
 
 #[derive(Clone)]
@@ -86,6 +113,8 @@ pub(crate) struct DimKind {
     pub moon: bool,
     /// `has_fixed_time` of the type's file (absent: false): neither bright nor dark outside.
     pub fixed_time: bool,
+    /// Sky light level the type gives by itself, before the day and the weather (full: 15).
+    pub sky_level: f32,
 }
 
 impl DimKind {
@@ -101,6 +130,10 @@ impl DimKind {
             day: false,
             moon: false,
             fixed_time: false,
+            sky_level: t.map_or(15.0, |t| {
+                let own = t.attributes.iter().filter(|e| e.attr == "gameplay/sky_light_level");
+                own.fold(15.0, |level, e| rc_env::apply(rc_env::Kind::Float, e.op, [level, 0.0, 0.0, 0.0], e.arg)[0])
+            }),
         }
     }
 }
@@ -185,24 +218,14 @@ impl Dimension {
         crate::chunk::saved_biome_cell(root, (x, z), section_y, cell, states, self.height, &self.name)
     }
 
-    /// Loads chunks: grouped by region, one pool task per region.
+    /// Loads chunks: grouped by region, one task per region.
     pub fn load(&self, chunks: &[(i32, i32)], data: &VersionData, states: &States) -> Vec<((i32, i32), Load)> {
-        self.load_split(chunks, data, states, usize::MAX)
+        self.load_split_with(chunks, data, states, usize::MAX, LoadPlan::from_switches())
     }
 
     /// Like [`Dimension::load`], each region split into tasks of at most `per_task` chunks: a
     /// small list taken from one or two regions then occupies several threads instead of one or
     /// two. Same outcomes, in the same order per region.
-    pub fn load_split(
-        &self,
-        chunks: &[(i32, i32)],
-        data: &VersionData,
-        states: &States,
-        per_task: usize,
-    ) -> Vec<((i32, i32), Load)> {
-        self.load_split_with(chunks, data, states, per_task, LoadPlan::from_switches())
-    }
-
     pub(crate) fn load_split_with(
         &self,
         chunks: &[(i32, i32)],
@@ -230,35 +253,72 @@ impl Dimension {
                 .collect();
         }
         let files = self.open_regions(&dir, &tasks, plan);
-        tasks
-            .into_par_iter()
-            .flat_map_iter(|(r, list)| {
-                let file = files.get(&r).and_then(Option::as_deref);
-                list.into_iter()
-                    .map(|(x, z)| {
-                        let Some(f) = file else { return ((x, z), Load::Absent) };
-                        ((x, z), read_one_shared(f, x, z, plan.read, data, states, self))
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+        self.read_tasks(tasks, plan, none_open(&files), |r, (x, z)| {
+            file_of(&files, r).map_or(Load::Absent, |f| read_one_shared(f, x, z, plan.read, data, states, self))
+        })
     }
 
-    /// Raw compounds of a region folder (`entities`, `poi`), one task per region.
-    pub fn load_raw(&self, sub: &str, chunks: &[(i32, i32)]) -> Vec<((i32, i32), Option<rc_proto::nbt::Nbt>)> {
-        self.load_raw_split(sub, chunks, usize::MAX)
-    }
-
-    /// Like [`Dimension::load_raw`], regions split as in [`Dimension::load_split`].
-    pub fn load_raw_split(
+    /// The three region folders of `chunks` in one pass (`off_pool`): one list of jobs instead of
+    /// three waits, each as long as its fullest region.
+    pub(crate) fn load_saved(
         &self,
-        sub: &str,
         chunks: &[(i32, i32)],
+        data: &VersionData,
+        states: &States,
         per_task: usize,
-    ) -> Vec<((i32, i32), Option<rc_proto::nbt::Nbt>)> {
-        self.load_raw_split_with(sub, chunks, per_task, LoadPlan::from_switches())
+        plan: LoadPlan,
+    ) -> Vec<((i32, i32), Saved)> {
+        let tasks = tasks_by_region(chunks, per_task);
+        let [blocks, entities, poi] =
+            ["region", "entities", "poi"].map(|sub| self.open_regions(&self.dir.join(sub), &tasks, plan));
+        let nothing_saved = none_open(&blocks) && none_open(&entities) && none_open(&poi);
+        self.read_tasks(tasks, plan, nothing_saved, |r, (x, z)| Saved {
+            entities: file_of(&entities, r).and_then(|f| read_raw_shared(f, x, z, plan.read)),
+            poi: file_of(&poi, r).and_then(|f| read_raw_shared(f, x, z, plan.read)),
+            chunk: file_of(&blocks, r)
+                .map_or(Load::Absent, |f| read_one_shared(f, x, z, plan.read, data, states, self)),
+        })
     }
 
+    /// Runs `read` (region, chunk) over `tasks`, results in task order. On the shared pool, a task
+    /// per piece of work; with `off_pool`, a short list, or one the pool would give no more threads
+    /// than ours, stays with the calling thread and its helpers, and a list without any region file
+    /// (`nothing_saved`) with the calling thread alone.
+    fn read_tasks<T: Send>(
+        &self,
+        tasks: Vec<RegionTask>,
+        plan: LoadPlan,
+        nothing_saved: bool,
+        read: impl Fn((i32, i32), (i32, i32)) -> T + Sync,
+    ) -> Vec<((i32, i32), T)> {
+        let read_list = |r: (i32, i32), list: &[(i32, i32)]| {
+            #[cfg(test)]
+            self.region_files.note_thread();
+            list.iter().map(|&p| (p, read(r, p))).collect::<Vec<_>>()
+        };
+        let threads = if nothing_saved { 1 } else { own_threads() };
+        let short = || tasks.len() <= threads || tasks.iter().map(|t| t.1.len()).sum::<usize>() <= SHORT_LIST;
+        if plan.off_pool && (nothing_saved || short()) {
+            let read_list = &read_list;
+            let jobs: Vec<_> = tasks
+                .iter()
+                .flat_map(|(r, list)| list.chunks(CHUNKS_PER_JOB).map(move |part| move || read_list(*r, part)))
+                .collect();
+            let cores = crate::helper_pool::logical_cores();
+            let read = crate::helper_pool::run_in_order_at_most(cores, threads, jobs);
+            return read.into_iter().flatten().collect();
+        }
+        tasks.into_par_iter().flat_map_iter(|(r, list)| read_list(r, &list)).collect()
+    }
+
+    /// Raw compounds of a region folder (`entities`, `poi`), one task per region. Lists are only
+    /// read here by the generation thread: work of the background, left on the shared pool.
+    pub fn load_raw(&self, sub: &str, chunks: &[(i32, i32)]) -> Vec<((i32, i32), Option<rc_proto::nbt::Nbt>)> {
+        let plan = LoadPlan { off_pool: false, ..LoadPlan::from_switches() };
+        self.load_raw_split_with(sub, chunks, usize::MAX, plan)
+    }
+
+    /// Like [`Dimension::load_raw`], regions split as in [`Dimension::load_split_with`].
     pub(crate) fn load_raw_split_with(
         &self,
         sub: &str,
@@ -287,43 +347,34 @@ impl Dimension {
                 .collect();
         }
         let files = self.open_regions(&dir, &tasks, plan);
-        tasks
-            .into_par_iter()
-            .flat_map_iter(|(r, list)| {
-                let file = files.get(&r).and_then(Option::as_deref);
-                list.into_iter()
-                    .map(|(x, z)| {
-                        let nbt = file
-                            .and_then(|f| {
-                                f.read_then(local_index(x, z), x, z, plan.read, crate::nbtio::parse_root).ok()
-                            })
-                            .flatten()
-                            .and_then(Result::ok);
-                        ((x, z), nbt)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+        self.read_tasks(tasks, plan, none_open(&files), |r, (x, z)| {
+            file_of(&files, r).and_then(|f| read_raw_shared(f, x, z, plan.read))
+        })
     }
 
-    /// Each region file of `tasks` opened once for this load, side by side on the pool; taken from
-    /// (and left in) the dimension's kept files with `handle_cache`.
+    /// Each region file of `tasks` opened once for this load, side by side on the pool, or one after
+    /// the other on the calling thread (`off_pool`: a missing file, the usual case where the world
+    /// is being generated, costs microseconds); taken from (and left in) the dimension's kept files
+    /// with `handle_cache`.
     fn open_regions(&self, folder: &Path, tasks: &[RegionTask], plan: LoadPlan) -> OpenRegions {
         let mut regions: Vec<(i32, i32)> = tasks.iter().map(|t| t.0).collect();
         regions.sort_unstable();
         regions.dedup();
-        regions
-            .into_par_iter()
-            .map(|(rx, rz)| {
-                let path = folder.join(format!("r.{rx}.{rz}.mca"));
-                let file = if plan.handle_cache {
-                    self.region_files.get(&path)
-                } else {
-                    SharedRegion::open(&path).ok().map(std::sync::Arc::new)
-                };
-                ((rx, rz), file)
-            })
-            .collect()
+        let open = |(rx, rz): (i32, i32)| {
+            #[cfg(test)]
+            self.region_files.note_thread();
+            let path = folder.join(format!("r.{rx}.{rz}.mca"));
+            let file = if plan.handle_cache {
+                self.region_files.get(&path)
+            } else {
+                SharedRegion::open(&path).ok().map(std::sync::Arc::new)
+            };
+            ((rx, rz), file)
+        };
+        if plan.off_pool {
+            return regions.into_iter().map(open).collect();
+        }
+        regions.into_par_iter().map(open).collect()
     }
 
     /// All chunks present in the dimension (tests, measurements).
@@ -373,6 +424,15 @@ impl Dimension {
             .collect();
         work.into_par_iter().map(|(f, (x, z))| ((x, z), read_one_shared(f, x, z, plan.read, data, states, self))).collect()
     }
+}
+
+/// The open file of region `r`, if there is one.
+fn file_of(files: &OpenRegions, r: (i32, i32)) -> Option<&SharedRegion> {
+    files.get(&r).and_then(Option::as_deref)
+}
+
+fn none_open(files: &OpenRegions) -> bool {
+    files.values().all(Option::is_none)
 }
 
 /// Chunks of one region read by one pool task.
@@ -429,6 +489,11 @@ fn read_one_shared(
         Ok(None) => Load::Absent,
         Err(e) => Load::Unreadable(e),
     }
+}
+
+/// Raw compound of a chunk in a shared file; absent, unreadable or damaged: `None`.
+fn read_raw_shared(f: &SharedRegion, x: i32, z: i32, plan: ReadPlan) -> Option<rc_proto::nbt::Nbt> {
+    f.read_then(local_index(x, z), x, z, plan, crate::nbtio::parse_root).ok()??.ok()
 }
 
 fn chunk_of(

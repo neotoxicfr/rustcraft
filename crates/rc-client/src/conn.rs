@@ -4,6 +4,7 @@
 //! Which handler reads a packet is decided by `dispatch.rs`; this module holds the handlers,
 //! one per phase, and in play one per group of packets.
 
+use std::collections::VecDeque;
 use std::io::Read;
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -30,6 +31,9 @@ use crate::{Config, Error, Event, Session};
 /// Decompressed size from which a play packet goes to the pool.
 const DEFER_FROM: usize = 16 * 1024;
 
+/// Chat lines held at most while the account's block list is read; beyond, the network thread waits.
+const HELD_CHAT_MAX: usize = 1024;
+
 /// Connection and read timeouts (30 s, like the game), and write timeout.
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -45,8 +49,8 @@ enum Phase {
 /// announces the **resolved** host and port (`docs/specs/title-screen-servers.md` § 4.1).
 pub fn connect(mut cfg: Config, data: Arc<VersionData>) -> Result<Session, Error> {
     let ids = Ids::resolve(&data)?;
-    // Services keys (player chat sessions), ready before entering the game.
-    crate::chat_verify::prefetch_services_keys();
+    // Services keys (player chat sessions), asked for at startup; at the latest here.
+    crate::chat_verify::start_services_keys();
     let typed = crate::status::ServerAddress::new(cfg.host.clone(), cfg.port);
     let resolved =
         crate::status::resolve(&typed).ok_or_else(|| Error::Invalid(format!("unknown host: {}", cfg.host)))?;
@@ -85,6 +89,11 @@ pub fn connect(mut cfg: Config, data: Arc<VersionData>) -> Result<Session, Error
         let r = run(input, &cfg, &l, &d, &mut out, &mut decoding);
         l.mark_closed();
         crate::session::stop_online_mode(); // block list consulted online only
+        if rc_data::env_flag!("RUSTCRAFT_PERFLOG")
+            && let Some(line) = l.stats.pool.summary()
+        {
+            eprintln!("{line}");
+        }
         let reason = match r {
             Ok(reason) => reason,
             Err(e) => {
@@ -154,6 +163,9 @@ fn run(
 ) -> Result<String, Error> {
     let use_table = rc_data::opt_switch!("RUSTCRAFT_OPT_CLIENT_PACKET_TABLE");
     let mut conn = Connection::new(cfg, link, data, use_table, crate::chat_verify::services_keys);
+    if rc_data::opt_switch!("RUSTCRAFT_OPT_CHAT_HELD_FOR_BLOCKLIST") {
+        conn.blocklist_settled = crate::session::blocklist_settled;
+    }
     conn.greet()?;
     // Local player of the chat (process-wide), set here rather than in `greet` so that the
     // replay tests leave it alone.
@@ -193,6 +205,26 @@ fn run(
     }
 }
 
+/// Chat packet read and validated, whose display remains to be decided.
+enum ChatLine {
+    System(Box<rc_text::Component>),
+    Disguised(Box<rc_text::Component>),
+    /// With its validation and its time of arrival (ms).
+    Player(Box<play::PlayerChat>, crate::chat_verify::Verdict, i64),
+    Deleted(Box<crate::signing::Sig>),
+}
+
+impl ChatLine {
+    /// Showing it asks whether the account blocks another player.
+    fn asks_block_list(&self) -> bool {
+        match self {
+            ChatLine::System(c) => crate::chat::system_message_asks_block_list(c),
+            ChatLine::Player(m, ..) => crate::chat::asks_block_list(m.sender),
+            ChatLine::Disguised(_) | ChatLine::Deleted(_) => false,
+        }
+    }
+}
+
 /// State of the network thread for one connection: what the configuration taught (registries,
 /// dimension heights, chat types), the chat state and the decoders of the play phase.
 struct Connection<'a> {
@@ -209,6 +241,11 @@ struct Connection<'a> {
     clock_names: Vec<String>,
     chat_types: Vec<rc_proto_v777::play::Decoration>,
     chat_index: i32,
+    /// Chat lines waiting for the account's block list, oldest first (`chat_line`).
+    held_chat: VecDeque<ChatLine>,
+    /// Whether the block list answers at once (`session::blocklist_settled`). Always `true`: a
+    /// line that needs the list waits for it on the network thread.
+    blocklist_settled: fn() -> bool,
     /// Known players and validation of their signed messages (`chat_verify.rs`).
     remote: crate::chat_verify::Remote,
     items: rc_proto_v777::item::ItemCodec,
@@ -254,6 +291,8 @@ impl<'a> Connection<'a> {
             clock_names: Vec::new(),
             chat_types: Vec::new(),
             chat_index: 0,
+            held_chat: VecDeque::new(),
+            blocklist_settled: || true,
             remote: crate::chat_verify::Remote::new(false, Arc::new(Vec::new())),
             heavy_items: Arc::new(items.clone()),
             peek: flate2::Decompress::new(true),
@@ -298,12 +337,15 @@ impl<'a> Connection<'a> {
         out.n += 1;
         let heavy_items = self.heavy_items.clone();
         let (seq, link) = (out.seq.clone(), self.link.clone());
+        let handed = Instant::now();
         rayon::spawn(move || {
+            let waited = handed.elapsed();
             let mut raw = Vec::new();
             let ev = match rc_net::inflate(&compressed, size, &mut raw) {
                 Err(e) => Event::Disconnected(crate::reason::from_net(&e)),
                 Ok(()) => decode_heavy(&raw, heavy, &c, &heavy_items),
             };
+            link.stats.pool.count(waited, handed.elapsed() - waited);
             // At the packet's rank: a later tree already read inline is not overwritten.
             if let Event::Commands(t) = &ev {
                 link.set_commands(s, t);
@@ -353,6 +395,12 @@ impl<'a> Connection<'a> {
         dec: &mut FrameDecoder,
         decoding: &mut Option<(rc_data::Phase, i32)>,
     ) -> Result<Flow, Error> {
+        if !self.held_chat.is_empty()
+            && (self.blocklist_settled)()
+            && let Flow::End(reason) = self.show_held_chat(out)?
+        {
+            return Ok(Flow::End(reason));
+        }
         let mut r = Reader::new(packet);
         let id = read_varint(&mut r)?;
         *decoding = Some((self.link.names.phase(), id));
@@ -690,6 +738,12 @@ impl<'a> Connection<'a> {
     fn session_packet(&mut self, packet: SessionPacket, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<Flow, Error> {
         let link = self.link;
         let ids = &link.ids;
+        // The chat starts over: like the game, the held lines are shown before.
+        if let SessionPacket::Login | SessionPacket::StartConfiguration = packet
+            && let Flow::End(reason) = self.show_held_chat(out)?
+        {
+            return Ok(Flow::End(reason));
+        }
         match packet {
             SessionPacket::Login => self.enter_world(true, r, out)?,
             SessionPacket::Respawn => self.enter_world(false, r, out)?,
@@ -885,10 +939,8 @@ impl<'a> Connection<'a> {
                 let c = content.as_ref().and_then(rc_text::from_nbt).unwrap_or_else(|| rc_text::Component::text(""));
                 if overlay {
                     out.push(Event::ActionBar(Box::new(c)));
-                } else if crate::chat::visibility() != 2 && crate::chat::system_message_shown(&c) {
-                    // Chat hidden: even system messages are ignored; guessed sender
-                    // blocked or non-friend: message hidden.
-                    out.push(Event::Chat { component: Box::new(c), tag: crate::ChatTag::System });
+                } else {
+                    return self.chat_line(ChatLine::System(Box::new(c)), out);
                 }
             }
             ChatPacket::ActionBar => {
@@ -902,7 +954,7 @@ impl<'a> Connection<'a> {
                     v => Err(v as u32 - 1),
                 };
                 match self.link.chat_deleted(packed) {
-                    Ok(s) => out.push(Event::DeleteChat(Box::new(s))),
+                    Ok(s) => return self.chat_line(ChatLine::Deleted(Box::new(s)), out),
                     Err(e) => return Ok(Flow::End(e)),
                 }
             }
@@ -927,10 +979,7 @@ impl<'a> Connection<'a> {
                 let content = msg.as_ref().and_then(rc_text::from_nbt).unwrap_or_else(|| rc_text::Component::text(""));
                 let component =
                     crate::chat::decorate(&kind, &self.chat_types, content, sender.as_ref(), target.as_ref());
-                // Like a player message: absent if player chat is off.
-                if crate::chat::visibility() == 0 && crate::session::player_chat_allowed() {
-                    out.push(Event::Chat { component: Box::new(component), tag: crate::ChatTag::Disguised });
-                }
+                return self.chat_line(ChatLine::Disguised(Box::new(component)), out);
             }
         }
         Ok(Flow::Next)
@@ -938,20 +987,74 @@ impl<'a> Connection<'a> {
 
     /// Signed player message (`chat.md` § 1.7 to 1.8).
     fn player_chat(&mut self, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<Flow, Error> {
-        let link = self.link;
         let m = play::read_player_chat(r)?;
         if m.global_index != self.chat_index {
             return Ok(Flow::End(crate::reason::key("multiplayer.disconnect.bad_chat_index")));
         }
         self.chat_index += 1;
         // Signature cache and last seen (`chat.md` § 1.7, § 2.4).
-        let last_seen = match link.chat_unpack(&m) {
+        let last_seen = match self.link.chat_unpack(&m) {
             Ok(l) => l,
             Err(e) => return Ok(Flow::End(e)),
         };
         // Validation (sender's chat session), then display (§ 1.8).
         let now = crate::signing::now_ms();
         let verdict = self.remote.validate(&m, &last_seen, now);
+        self.chat_line(ChatLine::Player(Box::new(m), verdict, now), out)
+    }
+
+    /// Shows a chat line, or holds it while the account's block list is being read. The game
+    /// waits for that list on the thread that draws, and its network thread goes on answering
+    /// the server's keep-alives: this one must not wait. The lines that follow a held one are
+    /// held too, so that the order, the deletions and the acknowledgements stay the game's.
+    fn chat_line(&mut self, line: ChatLine, out: &mut Emit<'_>) -> Result<Flow, Error> {
+        if self.held_chat.is_empty() && (!line.asks_block_list() || (self.blocklist_settled)()) {
+            return self.show_chat(line, out);
+        }
+        self.held_chat.push_back(line);
+        if self.held_chat.len() >= HELD_CHAT_MAX {
+            return self.show_held_chat(out);
+        }
+        Ok(Flow::Next)
+    }
+
+    /// Shows the held lines; waits for the block list if it is still being read.
+    fn show_held_chat(&mut self, out: &mut Emit<'_>) -> Result<Flow, Error> {
+        while let Some(line) = self.held_chat.pop_front() {
+            if let Flow::End(reason) = self.show_chat(line, out)? {
+                return Ok(Flow::End(reason));
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn show_chat(&self, line: ChatLine, out: &mut Emit<'_>) -> Result<Flow, Error> {
+        let (m, verdict, now) = match line {
+            ChatLine::System(component) => {
+                // Chat hidden: even system messages are ignored; guessed sender
+                // blocked or non-friend: message hidden.
+                if crate::chat::visibility() != 2 && crate::chat::system_message_shown(&component) {
+                    out.push(Event::Chat { component, tag: crate::ChatTag::System });
+                }
+                return Ok(Flow::Next);
+            }
+            ChatLine::Disguised(component) => {
+                // Like a player message: absent if player chat is off.
+                if crate::chat::visibility() == 0 && crate::session::player_chat_allowed() {
+                    out.push(Event::Chat { component, tag: crate::ChatTag::Disguised });
+                }
+                return Ok(Flow::Next);
+            }
+            ChatLine::Deleted(signature) => {
+                // The message may have been held as well, and acknowledged only just now.
+                if let Err(e) = self.link.chat_deleted(Ok(*signature)) {
+                    return Ok(Flow::End(e));
+                }
+                out.push(Event::DeleteChat(signature));
+                return Ok(Flow::Next);
+            }
+            ChatLine::Player(m, verdict, now) => (m, verdict, now),
+        };
         // Launcher and account restrictions: multiplayer server only.
         let visible = crate::chat::visibility() == 0 && crate::session::player_chat_allowed();
         let (line, shown) = crate::chat::player_message(&m, &self.chat_types, verdict, visible, now);
@@ -961,7 +1064,7 @@ impl<'a> Connection<'a> {
         let kept = matches!(verdict, crate::chat_verify::Verdict::Accepted { signed: true });
         if let Some(s) = &m.signature
             && verdict != (crate::chat_verify::Verdict::Accepted { signed: false })
-            && let Err(e) = link.chat_processed(s, shown && kept)
+            && let Err(e) = self.link.chat_processed(s, shown && kept)
         {
             return Ok(Flow::End(e));
         }
@@ -1422,6 +1525,10 @@ mod network_thread_tests {
         assert!(conn.handle(&pop, &mut out, &mut dec, &mut decoding).is_err(), "bundle past the limit accepted");
     }
 }
+
+#[cfg(test)]
+#[path = "held_chat_tests.rs"]
+mod held_chat_tests;
 
 #[cfg(test)]
 #[path = "conn_replay_tests.rs"]

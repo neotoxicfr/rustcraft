@@ -1,0 +1,36 @@
+{
+    Level: {
+        Sections: [
+            {
+                Palette: [
+                    {
+                        Properties: {west: "none", east: "low", waterlogged: "false", up: "true", north: "low"},
+                        Name: "minecraft:cobblestone_wall"
+                    },
+                    {Properties: {east: "true"}, Name: "cobblestone_wall"},
+                    {Properties: {east: "true"}, Name: "minecraft:oak_fence"},
+                    {Properties: {east: "true"}, Name: "minecraft:blackstone_wall"},
+                    {
+                        Properties: {west: "none", east: "none", south: 1b, north: "none"},
+                        Name: "minecraft:andesite_wall"
+                    },
+                    {Name: "minecraft:brick_wall"},
+                    {Properties: 5, Name: "minecraft:diorite_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:brick_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:diorite_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:end_stone_brick_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:granite_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:mossy_cobblestone_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:mossy_stone_brick_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:nether_brick_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:prismarine_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:red_nether_brick_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:red_sandstone_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:sandstone_wall"},
+                    {Properties: {east: "low"}, Name: "minecraft:stone_brick_wall"}
+                ]
+            }
+        ]
+    },
+    DataVersion: 2502
+}

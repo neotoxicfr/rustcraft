@@ -1,0 +1,23 @@
+{
+    Level: {
+        TileEntities: [
+            {
+                x: 0,
+                y: 0,
+                z: 0,
+                Items: [{id: "minecraft:totem_of_undying"}, {Damage: 14s, id: "minecraft:bed"}],
+                id: "minecraft:shulker_box"
+            },
+            {x: 0, y: 0, z: 1, id: "minecraft:shulker_box"},
+            {x: 0, y: 0, z: 2, id: "minecraft:shulker_box"},
+            {Color: 3, x: 0, y: 0, z: 3, id: "minecraft:chest"}
+        ],
+        Entities: [
+            {Color: 10b, id: "minecraft:shulker"},
+            {Color: "x", id: "minecraft:shulker"},
+            {Color: 3b, id: "minecraft:shulker"},
+            {id: "minecraft:pig"}
+        ]
+    },
+    DataVersion: 808
+}

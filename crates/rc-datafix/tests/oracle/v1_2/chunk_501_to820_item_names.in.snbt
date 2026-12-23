@@ -1,0 +1,15 @@
+{
+    DataVersion: 501,
+    Level: {
+        TileEntities: [
+            {id: "FlowerPot", Item: "cooked_fished"},
+            {id: "FlowerPot", Item: "minecraft:totem"},
+            {id: "FlowerPot", Item: 350s},
+            {
+                id: "Chest",
+                Items: [{id: "minecraft:cooked_fished", Damage: 1s}, {id: "minecraft:cooked_fish"}]
+            },
+            {id: "RecordPlayer", RecordItem: {id: "minecraft:totem"}}
+        ]
+    }
+}
