@@ -405,6 +405,8 @@ mod tests_ecarts_m05; // portals taken with everything a vehicle carries, leads 
 #[cfg(test)]
 mod tests_ecarts_m21; // clone, place, locate poi, structure and test blocks, border precision
 #[cfg(test)]
+mod tests_ecarts_m39; // name and type of the world told on login and on a change of world
+#[cfg(test)]
 mod tests_ecarts_m34; // a tamed animal is in the team of its owner
 #[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization

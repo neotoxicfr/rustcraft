@@ -1092,6 +1092,10 @@ impl Server {
         self.life.attrs.forget_worn_equipment();
         self.carry_health_and_effects_to_new_entity();
         let t = self.respawn_transition(false);
+        // Respawn point in the End: its client keeps the world, it is told what it no longer sees.
+        if t.dim == self.dim.name {
+            self.player_leaves_the_world();
+        }
         self.change_dimension_keeping(t, crate::dims::KEEP_ATTRIBUTE_MODIFIERS);
         // Always from the End to the surface, wherever the player reappears (quirk of the game);
         // its entry point into the Nether is not forgotten.

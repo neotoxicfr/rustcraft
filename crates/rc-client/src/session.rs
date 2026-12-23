@@ -1004,10 +1004,12 @@ fn in_last_known_blocklist(uuid: u128) -> bool {
 
 /// Reply to the encryption request: `join` if the server requires it (and we have a token),
 /// then secret and challenge encrypted. Returns the `key` packet to send and the secret to enable.
+/// `lan`: world of the local network, joined even when the account cannot be verified (no internet).
 pub fn answer(
     req: &EncryptionRequest,
     token: Option<&AccessToken>,
     profile: u128,
+    lan: bool,
 ) -> Result<(Vec<u8>, [u8; 16]), Box<Component>> {
     let protocol_error = |e: String| {
         authlog(format!("encryption: {e}"));
@@ -1022,16 +1024,21 @@ pub fn answer(
     let secret = new_secret().map_err(protocol_error)?;
     if req.authenticate {
         let hash = server_hash(&req.server_id, &secret, &req.public_key);
-        match token {
+        let joined = match token {
             // No token (offline username, or launcher filler value): the game
             // would try `join` and be refused; we send nothing and give the same reason.
             None => {
                 authlog("join: no access token (launch from a connected launcher)");
-                return Err(Box::new(JoinError::InvalidSession.component()));
+                Err(JoinError::InvalidSession)
             }
-            Some(t) => join(t, profile, &hash).map_err(|e| Box::new(e.component()))?,
+            Some(t) => join(t, profile, &hash),
+        };
+        match joined {
+            Ok(()) => authlog("join: accepted"),
+            // The host of a local network world lets in a player it cannot verify.
+            Err(e) if lan => eprintln!("account not verified, local network world joined anyway: {e:?}"),
+            Err(e) => return Err(Box::new(e.component())),
         }
-        authlog("join: accepted");
     }
     let secret_enc = rsa_encrypt(&req.public_key, &secret).map_err(protocol_error)?;
     let challenge_enc = rsa_encrypt(&req.public_key, &req.challenge).map_err(protocol_error)?;
@@ -1437,6 +1444,6 @@ mod tests {
     fn no_token_means_invalid_session_without_network() {
         let req =
             EncryptionRequest { server_id: String::new(), public_key: vec![], challenge: vec![], authenticate: true };
-        assert_eq!(*answer(&req, None, 1).unwrap_err(), JoinError::InvalidSession.component());
+        assert_eq!(*answer(&req, None, 1, false).unwrap_err(), JoinError::InvalidSession.component());
     }
 }

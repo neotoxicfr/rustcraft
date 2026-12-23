@@ -115,6 +115,12 @@ impl App {
             self.deliver(ev);
         }
         perf_log::received(t_recv.elapsed(), n_recv);
+        if self.solo.as_ref().is_some_and(rc_sim::Handle::died) {
+            // Its report is written and named by the panic hook; like the game, the client stops
+            // with it rather than going on in a world that nothing moves nor saves.
+            eprintln!("the integrated server crashed: closing the game");
+            std::process::exit(255);
+        }
         profiler::pop_push("scheduledExecutables");
         // Out of the world: title screen, servers, connection (`flow.rs`).
         if !self.front.in_world {
@@ -501,7 +507,6 @@ impl App {
             if subs_at == pause::Subs::Before {
                 self.misc.subtitles.draw(&mut r.gui, &q, shot.pos, shot.yaw, shot.pitch, &subs_style);
             }
-            self.misc.draw_toast(&mut r.gui, &q, self.options.f("notificationDisplayTime"));
             // A server dialog (`dialog.rs`) takes the place of the screen that was shown.
             let dialog_open = self.exact.dialog.is_some();
             if self.screens.open && !dialog_open {
@@ -1164,7 +1169,7 @@ impl App {
         // Title like the official one ("<name> <version>", plus " - <mode>" in a world), name
         // Rustcraft (decided on 12/10/2026); the readings stay in the log above.
         let title = if in_world {
-            let mode = front::title_mode_key(self.solo.is_some(), open_to_lan);
+            let mode = front::title_mode_key(self.solo.is_some(), open_to_lan, self.front.lan_guest);
             let mode = r.gui.lang.map.get(mode).map_or(mode, String::as_str);
             format!("Rustcraft {} - {mode}", front::VERSION_NAME)
         } else {

@@ -322,7 +322,7 @@ impl crate::App {
 
     /// Thunderstorm in this client's world (a world with weather, thunder above 0.9).
     fn world_thundering(&self) -> bool {
-        self.env.has_sky && !self.dimension.ends_with("the_end") && self.env.env.weather.thunder() > 0.9
+        self.env.env.thundering()
     }
 
     // ---------- Effects ----------

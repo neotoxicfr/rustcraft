@@ -1451,6 +1451,9 @@ impl Server {
     /// the leaving player's client drops them.
     pub(crate) fn move_current_player_to_world(&mut self, to: &str) {
         let from = self.dim.name.clone();
+        // L9-TICK: the bobber left behind no longer finds its player: the game discards it at its
+        // next tick, before the rod can be used again. The other players' bobbers stay.
+        self.drop_own_hook();
         let others_stay = from != to && self.others_stand_in(&from);
         if from != to {
             self.waypoints_player_leaves();
@@ -1484,22 +1487,19 @@ impl Server {
     }
 
     /// Entities of the world left (`name`) forgotten by the player's client (it clears its
-    /// entities at `respawn`), those of the arrival world announced again. While other players
-    /// stay in the world left (`others_stay`), its entities keep their tracking for them and only
-    /// the leaving player's client drops its wither bars.
+    /// entities at a `respawn` in another world; in the same one it was told before), those of the
+    /// arrival world announced again. While other players stay in the world left (`others_stay`),
+    /// its entities keep their tracking for them and only the leaving player's client drops its
+    /// wither bars.
     pub(crate) fn forget_world_entities(&mut self, name: &str, others_stay: bool) {
         // The entities are tracked per player: the one moving (`None`: the host) is paired afresh
         // in the world it reaches and is no longer paired in the world it left; the other
         // players' pairings stay as they are.
         let seat = self.installed_seat();
-        let mine = Some(self.uuid);
         // F16: the wither bars the player moving holds go with their withers, for that player alone.
         let mut bars = Vec::new();
         if let Some(w) = self.dims.parked.iter_mut().find(|w| w.dim.name == name) {
-            // L9-TICK: the bobber left behind no longer finds its player in its world: the game
-            // discards it at its next tick, before the rod can be used again. The other players'
-            // bobbers stay with the world.
-            w.proj.hooks.retain(|h| h.as_ref().is_some_and(|h| h.p.owner != mine));
+            w.proj.hooks.retain(Option::is_some); // the slot of the bobber left behind
             bars.extend(w.mobs.list.iter().filter_map(|m| crate::mobs::wither::boss::bar_held_by(m, seat)));
             if others_stay {
                 for m in w.mobs.list.iter_mut() {
@@ -1581,10 +1581,7 @@ impl Server {
         if t.missing_respawn {
             let _ = self.send(Event::GameEvent { kind: 0, param: 0.0 });
         }
-        let flat = self.spawn_info_flat();
-        let height = self.current_height();
-        let dimension = self.dimension_type_of(&self.dim.name);
-        let _ = self.send(Event::Respawn { height, dimension, flat, keep, last_death: self.life.vit.last_death.clone() });
+        self.send_respawn(keep);
         let _ = self.send(Event::Difficulty { id: self.level.difficulty_id(), locked: self.level.difficulty_locked });
         let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: crate::lan::op_event(self.cmd.op) }));
         if from == OVERWORLD && t.dim == NETHER {

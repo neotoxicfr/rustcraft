@@ -4,6 +4,9 @@
 
 use rc_proto_v777::item::ItemStack;
 
+#[cfg(test)]
+mod rain_tests; // which worlds let the rain carry a riptide trident
+
 /// Ticks a trident is held at least before its release does something.
 const READY_TICKS: i32 = 10;
 
@@ -77,11 +80,14 @@ impl crate::App {
         if self.player.water_height > 0.0 {
             return true;
         }
-        let raining = self.env.has_sky && !self.dimension.ends_with("the_end") && self.env.env.weather.rain > 0.2;
         let view =
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
-        let [x, y, z] = self.player.pos;
         let top = self.player.bounding_box().max[1];
-        raining && [y, top].iter().any(|&y| self.weather.rain_reaches(&view, [x, y, z].map(|v| v.floor() as i32)))
+        rained_on(&self.env.env, self.player.pos, top, |p| self.weather.rain_reaches(&view, p))
     }
+}
+
+/// It rains in this world, and the rain `reaches` the block of the feet or that of the `top`.
+fn rained_on(env: &rc_env::Env, [x, y, z]: [f64; 3], top: f64, reaches: impl Fn([i32; 3]) -> bool) -> bool {
+    env.raining() && [y, top].iter().any(|&y| reaches([x, y, z].map(|v| v.floor() as i32)))
 }

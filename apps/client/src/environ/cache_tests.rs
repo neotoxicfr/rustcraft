@@ -109,7 +109,7 @@ fn near_plane_follows_the_fov_option() {
     let top = 63.0 + f64::from(t.fluids.camera_height(s.lava, 0));
     let eye = [16.5, top + 0.05, 16.5];
     let mut e = EnvState::default();
-    e.join(&d, "minecraft:overworld", &["minecraft:plains".to_owned()], false);
+    e.join(&d, "minecraft:overworld", "minecraft:overworld", &["minecraft:plains".to_owned()], false);
     let kind = |e: &EnvState| e.camera_kind(&w, &t, &d, eye, 0.0, 0.0, 16.0 / 9.0);
     assert_eq!(kind(&e), FogKind::Atmospheric, "default option (70°)");
     for (fov, expected) in [(70, FogKind::Atmospheric), (100, FogKind::Lava), (110, FogKind::Lava)] {
@@ -166,7 +166,7 @@ fn frame_env_identical_with_and_without_cache() {
         ["plains", "desert", "snowy_plains", "swamp"].iter().map(|b| format!("minecraft:{b}")).collect();
     let (mut off, mut on) = (EnvState::default(), EnvState::default());
     for (e, cache) in [(&mut off, false), (&mut on, true)] {
-        e.join(&d, "minecraft:overworld", &biomes, false);
+        e.join(&d, "minecraft:overworld", "minecraft:overworld", &biomes, false);
         e.cache.on = cache;
         e.env.clocks.set_time(0, &[("minecraft:overworld".into(), 6000, 0.0, 1.0)]);
         // Rain: the biome at the eye's block (precipitation) matters for the fog.

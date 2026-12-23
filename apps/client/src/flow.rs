@@ -68,6 +68,23 @@ pub(crate) fn menu_frame_order<A>(
     }
 }
 
+/// The server takes the session back to its configuration: nothing of the world left shows on the
+/// next one (player list and its texts, notifications, F3 graphs of the server), like the game.
+/// The faces go with the list: the skins are requested again for the players of the next server.
+fn forget_server(
+    players: &mut crate::players::PlayerList,
+    tab_list: &mut crate::tablist::TabList,
+    skins: &mut crate::skins::Skins,
+    logs: &mut crate::debug_charts::ChartLogs,
+    toasts: &mut crate::toasts::Toasts,
+) {
+    *players = Default::default();
+    *tab_list = Default::default();
+    skins.forget_asked();
+    logs.reset();
+    toasts.clear();
+}
+
 impl App {
     /// Frame outside a world: menu ticks (music, clicks), top screen over the panorama.
     pub(crate) fn menu_frame(&mut self) {
@@ -519,6 +536,27 @@ fn quick_play_entry(list: &mut crate::servers::ServerList, address: &str, defaul
     (entry, true)
 }
 
+/// Connection asked by the server (`transfer`): its address, and the cookies of the connection left.
+pub(crate) struct Transfer {
+    pub address: String,
+    pub cookies: rc_client::Cookies,
+}
+
+/// Address on the network of a connection to `entry`: a transfer only changes that one, the new
+/// server takes the place of the entry (icon, quick play log, archive names), like the game.
+fn network_address<'a>(entry: &'a ServerEntry, transfer: Option<&'a Transfer>) -> &'a str {
+    transfer.map_or(&entry.ip, |t| &t.address)
+}
+
+/// Entry a transfer goes on with: that of the server left (name, address), whatever the number of
+/// transfers; without one (server given on the command line), the address of the transfer.
+pub(crate) fn transfer_entry(server: Option<&(String, String)>, transfer: &Transfer) -> ServerEntry {
+    match server {
+        Some((name, ip)) => ServerEntry::new(name, ip),
+        None => ServerEntry::new(&transfer.address, &transfer.address),
+    }
+}
+
 /// Local reason for the end of a session (no reason from the server) as a displayable component.
 fn local_reason(reason: &str) -> Component {
     if reason.starts_with("unknown host") {
@@ -549,17 +587,19 @@ impl App {
         self.connect_to(entry, None);
     }
 
-    /// Connection; `transfer`: opened by a transfer, with the cookies of the previous
-    /// connection (`protocol-supplements.md` § 10).
-    pub(crate) fn connect_to(&mut self, entry: ServerEntry, transfer: Option<rc_client::Cookies>) {
+    /// Connection; `transfer`: opened by a transfer (`protocol-supplements.md` § 10), `entry` is
+    /// then that of the server left.
+    pub(crate) fn connect_to(&mut self, entry: ServerEntry, transfer: Option<Transfer>) {
         if self.front.is_connecting() {
             return;
         }
-        // Server packs: preference of the entry (kept as is on transfer).
+        // Server packs: preference of the entry, and its mark (kept as they are on transfer).
         if transfer.is_none() {
             self.server_packs_connect(&entry);
+            self.front.lan_guest = entry.lan;
         }
-        let addr = rc_client::status::ServerAddress::parse(&entry.ip);
+        let address = network_address(&entry, transfer.as_ref()).to_owned();
+        let addr = rc_client::status::ServerAddress::parse(&address);
         self.front.login_finished = false;
         self.front.transfer_connection = transfer.is_some();
         // Set again by `quick_play_join` for its own connection.
@@ -576,13 +616,14 @@ impl App {
             name: name.clone(),
             info: info.clone(),
             transfer: transfer.is_some(),
-            cookies: transfer.unwrap_or_default(),
+            cookies: transfer.map(|t| t.cookies).unwrap_or_default(),
             uuid: Some(uuid),
             token,
+            lan: self.front.lan_guest,
         };
         let data = self.data.clone();
         let (tx, rx) = result_channel();
-        eprintln!("connecting to {} ({})", entry.name, entry.ip);
+        eprintln!("connecting to {} ({address})", entry.name);
         // Server list entry: updated by `server_data` (`misc.rs`).
         self.misc.server = Some((entry.name.clone(), entry.ip.clone()));
         self.misc.unsecure_seen = false;
@@ -657,16 +698,29 @@ impl App {
                 self.menus.outside = false;
                 Some(ev)
             }
+            Event::Reconfiguring => {
+                self.menus.close_all();
+                if crate::dialog::leaves_with_the_world(self.exact.dialog.as_ref()) {
+                    self.leave_screen();
+                } else {
+                    self.leave_under_dialog();
+                }
+                self.front.open_reconfig();
+                self.grab(false);
+                let (tab_list, logs) = (&mut self.tab_list, &mut self.debug.logs);
+                forget_server(&mut self.players, tab_list, &mut self.skins, logs, &mut self.toasts);
+                None
+            }
             Event::GameEvent { kind: 13, .. } => {
                 self.front.chunks_started();
                 Some(ev)
             }
-            Event::Respawn { ref dimension, .. } => {
+            Event::Respawn { ref spawn, .. } => {
                 // Respawn: loading screen until the player's chunk, then a new
                 // "player loaded" to the server; the position remains to be received.
                 // `self.dimension` keeps the dimension left: `apply` compares it next.
                 let died = self.hud.dead() || self.death.is_some();
-                let reason = crate::front::LoadReason::for_respawn(died, &self.dimension, dimension);
+                let reason = crate::front::LoadReason::for_respawn(died, &self.dimension, &spawn.dimension);
                 self.front.respawn_loading(reason);
                 self.cooldowns.clear();
                 self.menus.close_all();
@@ -907,6 +961,10 @@ impl App {
         if let Ok(s) = Session::offline(self.data.clone()) {
             self.session = s;
         }
+        // Like the game, the notifications leave with a world, not with a failed connection.
+        if self.front.leaves_a_world() {
+            self.toasts.clear();
+        }
         self.front.in_world = false;
         self.front.pending = None;
         self.menus.close_all();
@@ -1010,6 +1068,9 @@ fn level_ready(cam_y: i32, (min_y, height): (i32, i32), spectator: bool, dead: b
     let outside = cam_y < min_y || cam_y >= min_y + height;
     outside || spectator || dead || shown.is_some_and(|v| v >= 0.3)
 }
+
+#[cfg(test)]
+mod joining_tests;
 
 #[cfg(test)]
 mod tests {

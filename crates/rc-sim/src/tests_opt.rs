@@ -142,11 +142,12 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// Then ECART-M21: a save surveys the loaded chunks whose points of interest nothing had asked for,
 /// so that `poi/` covers the whole world like the game's: one file more, the value below; without
 /// that survey c9025978…6aa4, 712 comes back (measured).
-/// To enter: ECART-M06, ground items and falling blocks save the UUID the clients know them by, no
-/// longer one made from their identifier. Its only effect (with the former UUIDs, the fingerprint of
-/// the code without ECART-M06 comes back, 5be7ceef…6dc4, 713, measured), but that code already
-/// differed from the value below, for a cause still to be found.
-const EXPECTED_NEW: (&str, usize) = ("d6e33d307196148b8c9b8b3a8ece96459aa87f3dac182f9fe217ef09d8edd31b", 713);
+/// Then ECART-M12: every mob is saved with its `AbsorptionAmount`, even 0, like the game's, the only
+/// cause of the change (without that key d6e33d30…d31b, 713 comes back, measured).
+/// Then ECART-M06: ground items and falling blocks save the UUID the clients know them by, no longer
+/// one made from their identifier, the only cause of the change (with the former UUIDs
+/// 5be7ceef…6dc4, 713 comes back, measured).
+const EXPECTED_NEW: (&str, usize) = ("3398a1633de41d4b6097a088eb0924f5e0e613b69ebbaf4d930ac385229f7e60", 713);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -351,7 +352,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// value below).
 /// Then ECART-M09: the `warden_spawn_tracker` key of the player file (see `EXPECTED_NEW`), the only
 /// cause of the change (without it bbf937cd…9a53, 373 comes back, measured).
-const EXPECTED_MECH: (&str, usize) = ("ef079458d6b225a402868be85e220560eda97050a5eae8258289d23a965808ee", 373);
+/// Then ECART-M12: the `AbsorptionAmount` of the mobs (see `EXPECTED_NEW`), the only cause of the
+/// change (without it ef079458…08ee, 373 comes back, measured).
+const EXPECTED_MECH: (&str, usize) = ("280ce6d7997720cc1431ce8fe71aeb7c96c824cd3bfe5d01fb9fe0c5520f30f7", 373);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -563,7 +566,11 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// (measured).
 /// Then ECART-M21, the survey of the points of interest at each save (see `EXPECTED_NEW`): 6 chunks
 /// of the Overworld's `poi/`; without it d290c89e…87bf, 1238 comes back under every variant (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("ee305b5e97ea6ce16e370eb0e216a3f3a9ef9f9ecaac8c83827ea990e2094250", 1244);
+/// Then ECART-M12, the `AbsorptionAmount` of the mobs (see `EXPECTED_NEW`): without it
+/// ee305b5e…4250, 1244 comes back under every variant (measured).
+/// Then ECART-M06, the UUID of the ground items (see `EXPECTED_NEW`): with the former ones 10ba28e5…1ead,
+/// 1244 comes back under every variant (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("77e3c7dfa4999d483a1842ceafaae1705c6789085dae92c7d517fcc05a0a438b", 1244);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and

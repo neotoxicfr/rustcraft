@@ -165,16 +165,22 @@ impl Interact {
         }
     }
 
-    /// New client world (entry, respawn, dimension change).
+    /// New client world (entry, dimension change), and so a new local player.
     pub fn reset_world(&mut self) {
         self.seq = 0;
         self.pending.clear();
         self.cracks.clear();
+        self.age_lock_waits.clear();
+        self.reset_player();
+    }
+
+    /// New local player (respawn): nothing it was doing goes on. The world, kept if the dimension is
+    /// the same, still holds its predicted blocks and its cracks.
+    pub fn reset_player(&mut self) {
         self.mining = false;
         self.progress = 0.0;
         self.using = None;
         self.last_flags = 0;
-        self.age_lock_waits.clear();
     }
 
     /// Mouse button pressed (0 left, 1 right, 2 middle), mouse captured, no screen.
@@ -2207,7 +2213,7 @@ impl rc_sim::placement_prediction::ClientWorld for ClientWorld<'_> {
     }
     fn creaking_active(&self) -> bool {
         let day_time = self.0.env.env.clocks.total_of("minecraft:overworld");
-        self.0.dimension == "minecraft:overworld" && rc_sim::placement_prediction::creaking_active_at(day_time)
+        self.0.env.dimension_type == "minecraft:overworld" && rc_sim::placement_prediction::creaking_active_at(day_time)
     }
     fn frame_signal(&self, p: [i32; 3], face: u8) -> Option<i32> {
         click_blocks::frame_signal(self.0.entities.map.values().map(|e| (e, self.0.entity_box(e))), p, face)

@@ -32,7 +32,7 @@ use std::sync::Arc;
 pub use conn::connect;
 use rc_proto::BlockPos;
 use rc_proto_v777::chunk::ChunkPacket;
-use rc_proto_v777::config::{DimensionHeight, Login};
+use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo};
 
 #[derive(Debug, Clone, Default)]
 pub struct Config {
@@ -50,6 +50,9 @@ pub struct Config {
     pub uuid: Option<u128>,
     /// Access token (launcher account): without it, offline connection only.
     pub token: Option<auth::AccessToken>,
+    /// Server taken from the local network part of the list: an account that cannot be verified is
+    /// then no reason to give up, its host decides (`authentication.md` § 2).
+    pub lan: bool,
 }
 
 /// Cookies of a connection: key → bytes (≤ 5120), in memory only.
@@ -110,20 +113,24 @@ pub enum Event {
         height: DimensionHeight,
         /// Biomes in the order of their network identifier.
         biomes: Vec<String>,
-        /// Dimension type (registry name) and "flat" world.
+        /// Dimension type (registry name; the world's name is `login.spawn.dimension`) and
+        /// "flat" world.
         dimension: String,
         flat: bool,
     },
     Respawn {
+        /// World joined (its name, hashed seed, sea level), game mode, last death.
+        spawn: Box<SpawnInfo>,
         height: DimensionHeight,
+        /// Dimension type (registry name), several worlds may share it.
         dimension: String,
-        flat: bool,
         /// Retention flags: 1 = attributes, 2 = entity data (dimension
         /// change), 0 = death (new player).
         keep: u8,
-        /// Last death location of the player (dimension, block), from the spawn info.
-        last_death: Option<(String, [i32; 3])>,
     },
+    /// The server takes the session back to its configuration: the world is left, another `Joined`
+    /// follows on the same connection.
+    Reconfiguring,
     /// Time packet: game time and updated clocks (name, total ticks, fraction, speed).
     Time {
         game_time: i64,

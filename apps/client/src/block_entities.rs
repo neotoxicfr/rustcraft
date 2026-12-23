@@ -2108,6 +2108,27 @@ mod geyser_conduit_tests;
 mod tests {
     use super::*;
 
+    /// Column sent again over the one still held (respawn in the same world): the same list, neither
+    /// doubled nor left with a block entity that is no longer sent.
+    #[test]
+    fn a_column_loaded_again_has_the_list_it_is_sent() {
+        let d = std::sync::Arc::new(rc_data::load_cached("26.3").expect("26.3 data in cache"));
+        let chest = d.blocks.iter().find(|b| b.name == "minecraft:chest").expect("chest").default_state;
+        let sent = |x: u8| rc_proto_v777::chunk::BlockEntity { x, z: 3, y: 64, kind: 0, data: None };
+        let mut bes = BlockEntities::new(d);
+        let held = |bes: &BlockEntities| {
+            let mut all: Vec<_> = bes.chunks.values().flat_map(|c| c.keys().copied()).collect();
+            all.sort_unstable();
+            all
+        };
+        bes.load_chunk(1, 0, &[sent(2), sent(5)], |_, _, _| chest);
+        assert_eq!(held(&bes), [[18, 64, 3], [21, 64, 3]]);
+        bes.load_chunk(1, 0, &[sent(2), sent(5)], |_, _, _| chest);
+        assert_eq!(held(&bes), [[18, 64, 3], [21, 64, 3]]);
+        bes.load_chunk(1, 0, &[sent(5)], |_, _, _| chest);
+        assert_eq!(held(&bes), [[21, 64, 3]]);
+    }
+
     /// Wet potent sulfur (26.3 data): gas cloud at the centre of the first cell out
     /// of the water, every 20 ticks; dry: nothing.
     #[test]

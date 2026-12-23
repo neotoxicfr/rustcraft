@@ -66,6 +66,8 @@ mod tests_ecarts_m27; // vehicles pushed and boarded by a guest
 #[cfg(test)]
 mod tests_ecarts_m28; // a guest's tamed animals
 #[cfg(test)]
+mod tests_ecarts_m39; // a respawn at once: what the player no longer sees
+#[cfg(test)]
 mod tests_ecarts_m40;
 #[cfg(test)]
 mod tests_ecarts_m12; // thorns, fire and credits between players
