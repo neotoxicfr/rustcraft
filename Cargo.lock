@@ -2637,6 +2637,7 @@ dependencies = [
  "mimalloc",
  "rayon",
  "rc-data",
+ "rc-datafix",
  "rc-proto",
  "rc-testdata",
  "ring",
