@@ -550,7 +550,7 @@ impl Registry {
                 let falling = if property("falling") == Some("false") { 0 } else { 8 };
                 let level = if flowing { 7 - amount.unwrap_or(0) as i32 + falling } else { 0 };
                 Feature::Spring(Box::new(Spring {
-                    state: b.prop("level").map_or(b.default_state(bid), |p| b.with_int(b.default_state(bid), p, level)),
+                    state: b.with_int(b.default_state(bid), b.prop("level").ok_or_else(|| bad("level"))?, level),
                     requires_below: opt_bool(j, "requires_block_below", true)?,
                     rock_count: opt_i32(j, "rock_count", 4)?,
                     hole_count: opt_i32(j, "hole_count", 1)?,
