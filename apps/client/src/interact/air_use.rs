@@ -117,6 +117,13 @@ fn spear_raised_sound(item: &str) -> &'static str {
     if item == "minecraft:wooden_spear" { "minecraft:item.spear_wood.use" } else { "minecraft:item.spear.use" }
 }
 
+/// The use of `item` that just succeeded is over: nothing is held on (`held_on`), unless the item
+/// is one held for long whose click ends no use, a loaded crossbow. No cooldown then: the game
+/// starts it only for items used at once.
+pub(super) fn over_at_once(item: &str, held_on: bool) -> bool {
+    !held_on && item != "minecraft:crossbow"
+}
+
 /// A click puts wearable `item` on; carved pumpkins and heads go on the head from the inventory only.
 fn worn_by_a_click(item: &str) -> bool {
     !(item.ends_with("carved_pumpkin") || item.ends_with("_head") || item.ends_with("_skull"))
@@ -140,7 +147,7 @@ fn put_fuel(fuel: &mut i32, inventory: &mut PlayerInventory, slot: usize, infini
 
 #[cfg(test)]
 mod tests {
-    use super::{AtOnce, put_fuel, spear_raised_sound, worn_by_a_click};
+    use super::{AtOnce, over_at_once, put_fuel, spear_raised_sound, worn_by_a_click};
     use crate::inventory::PlayerInventory;
 
     #[test]
@@ -148,6 +155,16 @@ mod tests {
         let worn = |item: &str| worn_by_a_click(&format!("minecraft:{item}"));
         assert!(["iron_helmet", "turtle_helmet", "elytra", "golden_boots"].into_iter().all(worn));
         assert!(!["carved_pumpkin", "player_head", "wither_skeleton_skull"].into_iter().any(worn));
+    }
+
+    /// A pearl leaves its cooldown at the click; a bow being drawn and a crossbow, loaded or being
+    /// loaded, do not, even when the stack carries a cooldown of its own.
+    #[test]
+    fn a_shot_crossbow_leaves_no_cooldown() {
+        assert!(over_at_once("minecraft:ender_pearl", false));
+        assert!(!over_at_once("minecraft:bow", true));
+        assert!(!over_at_once("minecraft:crossbow", true));
+        assert!(!over_at_once("minecraft:crossbow", false));
     }
 
     /// A furnace minecart takes eight fuels from the hand, which keeps the ninth, and all of them

@@ -1519,8 +1519,10 @@ impl crate::App {
         let before = self.hand_stack(hand).cloned();
         let was_using = self.act.using.is_some();
         let r = self.use_in_air(hand);
-        let lasts = !was_using && self.act.using.as_ref().is_some_and(|u| u.duration > 0);
-        if let (UseRes::Success { .. }, false, Some(before)) = (r, lasts, before) {
+        let held_on = !was_using && self.act.using.as_ref().is_some_and(|u| u.duration > 0);
+        if let (UseRes::Success { .. }, Some(before)) = (r, before)
+            && air_use::over_at_once(self.item_name(before.item), held_on)
+        {
             self.after_use(&before);
         }
         r
