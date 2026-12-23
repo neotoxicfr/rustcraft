@@ -427,7 +427,7 @@ impl Server {
             Slot::Nbt(e, "Item", None) => {
                 let one = v.map(|s| Stack { count: 1, ..s });
                 self.write_entity_compound_slot(e, "Item", None, one.as_ref());
-                self.frame_item_reaction(self.ent_id(e), one.is_some());
+                self.frame_item_reaction(self.ent_id(e));
                 true
             }
             Slot::Nbt(e, k, sub) => {

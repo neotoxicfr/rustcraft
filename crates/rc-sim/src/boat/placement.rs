@@ -1,7 +1,6 @@
 //! Placing a boat or raft: by its item, aimed with the item ray (fluids included), and by a
 //! dispenser just outside its face.
 
-use rc_physics::Aabb;
 use rc_physics::ray::Fluids;
 use rc_proto::nbt::Nbt;
 
@@ -23,7 +22,7 @@ impl Server {
     /// `entity_place` event and the "used" statistic follow.
     pub(crate) fn boat_item_use(&mut self, slot: usize, item: &Stack, kind: CKind) {
         let hit = self.item_ray(Fluids::Any);
-        if hit.miss || self.eyes_inside_pickable_entity() {
+        if hit.miss || self.eyes_inside_aimable_entity() {
             return;
         }
         self.next_entity += 1;
@@ -89,13 +88,13 @@ impl Server {
         (c.id, c.uuid, c.first_tick) = (id, uuid, first);
     }
 
-    /// The player's eyes are inside an entity one can aim at (a mob, a vehicle): no boat is
-    /// placed from there.
-    fn eyes_inside_pickable_entity(&self) -> bool {
-        let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        let inside = |b: Aabb| (0..3).all(|k| eye[k] >= b.min[k] && eye[k] < b.max[k]);
-        self.mobs.list.iter().any(|m| !m.removed && inside(m.bbox()))
-            || self.carts.list.iter().flatten().any(|c| !c.removed && inside(c.bbox()))
+    /// The player's eyes are inside an entity one can aim at: no boat is placed from there.
+    pub(crate) fn eyes_inside_aimable_entity(&self) -> bool {
+        let (eye, ahead) = self.gaze_segment(5.0);
+        self.aimable_entity(&self.gaze_search_area(eye, ahead), |b, ease| {
+            let b = b.inflate([ease; 3]);
+            (0..3).all(|k| eye[k] >= b.min[k] && eye[k] < b.max[k])
+        })
     }
 }
 

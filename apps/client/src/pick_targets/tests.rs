@@ -12,6 +12,8 @@ use rc_data::Aabb;
 use rc_proto_v777::entity::{AddEntity, Meta};
 use rc_proto_v777::item::ItemStack;
 
+mod ecarts_m23;
+
 /// Fixed generator (xorshift 64): the scene depends only on the seed.
 struct Rng(u64);
 

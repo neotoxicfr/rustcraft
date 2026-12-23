@@ -8,9 +8,11 @@
 //! ticks. Rules recorded from game 26.3, in our own words.
 
 use rc_data::PropKey;
+use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
 use crate::player::Stack;
+use crate::projectiles::physics::aabb_clip;
 use crate::server::Server;
 
 /// Duration of a brush use.
@@ -65,17 +67,30 @@ impl Server {
     /// Brush used on a block (slot `slot`): the use starts if the aim touches a block.
     /// Always consumed.
     pub(crate) fn brush_use_on(&mut self, slot: usize) -> bool {
-        if self.pov_hit(false).is_some() {
+        if self.brush_aim().is_some() {
             let hand = if slot == 45 { 1 } else { 0 };
             self.start_using(hand, BRUSH_USE_TICKS);
         }
         true
     }
 
+    /// Block and face the brush aims at: the first collision shape along the gaze (what one walks
+    /// through does not count) or the world border, unless an entity one can aim at stands before
+    /// it. An entity around the eyes does not hide the block.
+    pub(crate) fn brush_aim(&self) -> Option<([i32; 3], usize)> {
+        let (eye, to) = self.gaze_segment(self.player_attribute("minecraft:block_interaction_range"));
+        let block = self.proj_clip_border(eye, to)?;
+        let before_the_block = |b: &Aabb, _ease: f64| aabb_clip(b, eye, block.loc).is_some();
+        if self.aimable_entity(&self.gaze_search_area(eye, to), before_the_block) {
+            return None;
+        }
+        Some((block.pos, block.face))
+    }
+
     /// Brush use tick (`left`: ticks remaining before this tick). With no targeted block,
     /// the use is released.
     pub(crate) fn brush_use_tick(&mut self, hand: i32, left: i32) {
-        let Some((p, face)) = self.pov_hit(false) else {
+        let Some((p, face)) = self.brush_aim() else {
             self.stop_using();
             return;
         };

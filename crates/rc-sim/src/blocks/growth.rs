@@ -108,6 +108,30 @@ fn bonemeal_feature(block: &str) -> Option<&'static str> {
     })
 }
 
+/// Type of a feature read from its file, without the game's namespace.
+fn feature_type(feature: &Value) -> &str {
+    let name = feature["type"].as_str().unwrap_or_default();
+    name.strip_prefix("minecraft:").unwrap_or(name)
+}
+
+/// The placed features that `feature` places or chooses among (empty for any feature but the
+/// selectors, the sequence and the overlay), in the order of its file; the default of a random
+/// selector comes last. A list given as a `#tag`, or as
+/// one feature without brackets, comes as that one entry.
+fn nested_placed_features(feature: &Value) -> Vec<&Value> {
+    let entries = || feature["features"].as_array().into_iter().flatten();
+    match feature_type(feature) {
+        "random_selector" => entries().map(|e| &e["feature"]).chain([&feature["default"]]).collect(),
+        "random_boolean_selector" => vec![&feature["feature_true"], &feature["feature_false"]],
+        "weighted_random_selector" => entries().map(|e| &e["data"]).collect(),
+        "simple_random_selector" | "sequence" | "overlay" => match &feature["features"] {
+            one @ (Value::String(_) | Value::Object(_)) => vec![one],
+            _ => entries().collect(),
+        },
+        _ => Vec::new(),
+    }
+}
+
 impl Server {
     /// State `name` with these properties (unknown ones ignored, absent ones default).
     pub(crate) fn state_with(&self, name: &str, props: &[(String, String)]) -> Option<u32> {
@@ -292,12 +316,7 @@ impl Server {
             }
             "minecraft:red_mushroom" | "minecraft:brown_mushroom" => {
                 let feature = bonemeal_feature(&name).unwrap_or_default();
-                let radius = self
-                    .life
-                    .pack
-                    .get("worldgen/feature", feature.trim_start_matches("minecraft:"))
-                    .and_then(|f| f["config"]["foliage_radius"].as_i64())
-                    .unwrap_or(2) as i32;
+                let Some(radius) = self.huge_mushroom_radius(feature) else { return false };
                 if !self.in_build_height(p[1] + 4 + radius) {
                     return false;
                 }
@@ -351,12 +370,7 @@ impl Server {
         let azalea = name == "minecraft:azalea" || name == "minecraft:flowering_azalea";
         if azalea {
             // Base height of the azalea tree trunk + 2, no fluid above.
-            let base = self
-                .life
-                .pack
-                .get("worldgen/feature", "azalea_tree")
-                .and_then(|f| f["config"]["trunk_placer"]["base_height"].as_i64())
-                .unwrap_or(0) as i32;
+            let base = self.trunk_base_height("azalea_tree");
             if !self.in_build_height(p[1] + base + 2) || !self.fluid_at(above(p)).is_empty() {
                 return false;
             }
@@ -372,7 +386,9 @@ impl Server {
                 return true;
             }
         }
-        if !azalea && !self.sapling_valid_target(p, s, name) {
+        // A propagule on the ground always takes the bone meal: neither the tree nor the height
+        // is looked at first.
+        if !azalea && name != "minecraft:mangrove_propagule" && !self.sapling_valid_target(p, s, name) {
             return false;
         }
         if self.bs.rng.next_float() < 0.45 {
@@ -410,7 +426,6 @@ impl Server {
         let shortest = match name.trim_start_matches("minecraft:") {
             "oak_sapling" => Some("oak"),
             "spruce_sapling" => Some("spruce"),
-            "mangrove_propagule" => Some("mangrove"),
             "birch_sapling" => Some("birch"),
             "jungle_sapling" => Some("jungle_tree_no_vine"),
             "acacia_sapling" => Some("acacia"),
@@ -418,11 +433,24 @@ impl Server {
             "poplar_sapling" => Some("red_poplar"),
             _ => None,
         };
-        let base = shortest
-            .and_then(|f| self.life.pack.get("worldgen/feature", f))
-            .and_then(|f| f["config"]["trunk_placer"]["base_height"].as_i64())
-            .unwrap_or(0) as i32;
-        self.in_build_height(p[1] + base)
+        self.in_build_height(p[1] + shortest.map_or(0, |tree| self.trunk_base_height(tree)))
+    }
+
+    /// Lowest trunk of the tree feature `tree`; 0 when a data pack made it something else.
+    fn trunk_base_height(&self, tree: &str) -> i32 {
+        let feature = self.life.pack.get("worldgen/feature", tree);
+        feature
+            .filter(|f| feature_type(f) == "tree")
+            .and_then(|f| f["trunk_placer"]["base_height"].as_i64())
+            .unwrap_or(0) as i32
+    }
+
+    /// Cap radius of the huge mushroom feature `id` (2 when its file gives none); `None` when a
+    /// data pack made it something else: the mushroom then takes no bone meal.
+    fn huge_mushroom_radius(&self, id: &str) -> Option<i32> {
+        let feature = self.life.pack.get("worldgen/feature", id.trim_start_matches("minecraft:"))?;
+        matches!(feature_type(&feature), "huge_brown_mushroom" | "huge_red_mushroom")
+            .then(|| feature["foliage_radius"].as_i64().unwrap_or(2) as i32)
     }
 
     /// Stage 0 → 1, otherwise the tree grows.
@@ -553,67 +581,43 @@ impl Server {
                 Value::Array(a) => a.clone(),
                 other => vec![other.clone()],
             };
-            for placed in list {
-                let Some(pid) = placed.as_str() else { continue };
-                let Some(pf) = self.life.pack.get("worldgen/placed_feature", pid.trim_start_matches("minecraft:"))
-                else {
-                    continue;
-                };
-                self.collect_features(&pf["feature"], &tag, &mut out, 0);
+            for placed in &list {
+                self.collect_placed_features(placed, &tag, &mut out, 0);
             }
         }
         out
     }
 
-    fn collect_features(&self, f: &Value, tag: &[String], out: &mut Vec<String>, depth: u32) {
+    /// The features of the placed feature `placed` (an identifier, a definition in place or a `#tag`) that
+    /// `tag` holds: its own, then those of the placed features a selector chooses among, in the
+    /// order of its file.
+    fn collect_placed_features(&self, placed: &Value, tag: &[String], out: &mut Vec<String>, depth: u32) {
         if depth > 8 {
             return;
         }
-        match f {
-            Value::String(id) => {
-                let id = if id.contains(':') { id.clone() } else { format!("minecraft:{id}") };
-                if tag.contains(&id) {
-                    out.push(id.clone());
-                }
-                if let Some(cf) = self.life.pack.get("worldgen/feature", id.trim_start_matches("minecraft:")) {
-                    self.nested_features(&cf["config"], tag, out, depth + 1);
-                }
+        // A list written as a tag: its members, in order. It is no nesting level of its own (tags
+        // of tags are already resolved).
+        if let Some(list) = placed.as_str().filter(|id| id.starts_with('#')) {
+            for member in self.life.pack.tag("worldgen/placed_feature", list).iter() {
+                self.collect_placed_features(&Value::String(member.clone()), tag, out, depth);
             }
-            Value::Object(_) => self.nested_features(&f["config"], tag, out, depth + 1),
-            _ => {}
+            return;
         }
-    }
-
-    /// Features referenced in a configuration (`feature` of nested placed features).
-    fn nested_features(&self, v: &Value, tag: &[String], out: &mut Vec<String>, depth: u32) {
-        match v {
-            Value::Object(m) => {
-                for (k, x) in m {
-                    if k == "feature" {
-                        match x {
-                            Value::String(pid) => {
-                                if let Some(pf) =
-                                    self.life.pack.get("worldgen/placed_feature", pid.trim_start_matches("minecraft:"))
-                                {
-                                    self.collect_features(&pf["feature"], tag, out, depth);
-                                }
-                            }
-                            Value::Object(o) if o.contains_key("feature") => {
-                                self.collect_features(&x["feature"], tag, out, depth);
-                            }
-                            _ => self.collect_features(x, tag, out, depth),
-                        }
-                    } else {
-                        self.nested_features(x, tag, out, depth);
-                    }
-                }
+        let read = |dir: &str, v: &Value| match v {
+            Value::String(id) => self.life.pack.get(dir, id),
+            v => Some(std::sync::Arc::new(v.clone())),
+        };
+        let Some(placed) = read("worldgen/placed_feature", placed) else { return };
+        // Only a feature named by its identifier can be in a tag.
+        if let Value::String(id) = &placed["feature"] {
+            let id = if id.contains(':') { id.clone() } else { format!("minecraft:{id}") };
+            if tag.contains(&id) {
+                out.push(id);
             }
-            Value::Array(a) => {
-                for x in a {
-                    self.nested_features(x, tag, out, depth);
-                }
-            }
-            _ => {}
+        }
+        let Some(feature) = read("worldgen/feature", &placed["feature"]) else { return };
+        for nested in nested_placed_features(&feature) {
+            self.collect_placed_features(nested, tag, out, depth + 1);
         }
     }
 
@@ -863,3 +867,8 @@ impl Server {
 #[cfg(test)]
 #[path = "w8b_tests.rs"]
 mod w8b_tests;
+
+// Bone meal: heights under the top of the world, flowers below the selectors of a biome.
+#[cfg(test)]
+#[path = "growth_height_tests.rs"]
+mod height_tests;

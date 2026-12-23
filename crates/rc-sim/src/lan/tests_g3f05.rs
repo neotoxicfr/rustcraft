@@ -17,7 +17,7 @@ use crate::server::Server;
 pub(super) struct T {
     pub(super) s: Server,
     pub(super) session: rc_client::Session,
-    dir: std::path::PathBuf,
+    pub(super) dir: std::path::PathBuf,
 }
 
 impl Drop for T {

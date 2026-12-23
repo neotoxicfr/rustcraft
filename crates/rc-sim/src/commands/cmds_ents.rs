@@ -221,19 +221,22 @@ impl Server {
         // text from the position written in the compound (origin if none).
         let load_pos = crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default();
         crate::nbtio::set(&mut n, "id", Nbt::String(ty.to_owned()));
+        self.new_frame_sound(&n); // likewise: not where the frame is summoned
         crate::nbtio::set(&mut n, "Pos", Nbt::List(pos.iter().map(|&x| Nbt::Double(x)).collect()));
         if n.get("UUID").is_none() {
             crate::nbtio::set(&mut n, "UUID", crate::nbtio::uuid_nbt(uuid));
         }
         // Display, interaction, marker: the compound the game writes for the entity it reads.
         self.normalize_kept_on_read(&mut n);
+        // Attached to the block it is summoned in, not to the one of its data.
+        self.put_kept_at(&mut n, pos);
         // Armor stand, mannequin: the living entity the game builds, saved with all its fields.
         if let Some(k @ (crate::decoration::DKind::Stand | crate::decoration::DKind::Mannequin)) =
             crate::decoration::DKind::from_name(ty)
         {
             n = crate::decoration::summoned(k, pos, crate::nbtio::uuid(n.get("UUID")).unwrap_or(uuid), &n);
         }
-        let chunk = crate::decoration::chunk_of(pos);
+        let chunk = crate::decoration::chunk_of(crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or(pos));
         self.entities.entry(chunk).or_default().push((id, n));
         self.life.drop_chunks.insert(chunk);
         self.display_resolve_text(id, load_pos, None); // G5-F05

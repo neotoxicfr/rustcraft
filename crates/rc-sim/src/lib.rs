@@ -28,6 +28,7 @@ pub mod mem_stats;
 pub mod nbtio;
 pub mod newworld;
 mod play;
+mod aimable; // entities a player can aim at (brush, boat placement)
 mod building_blockers; // entities in the way of a block placement or a mob spawn
 mod spectator_camera; // a spectator's camera on an entity: followed, given back on sneak, death, mode or teleport
 #[cfg(test)]
@@ -383,6 +384,8 @@ mod tests_ecarts_m22; // loot of blocks nobody breaks, looting, names, what pred
 mod tests_l10ent; // L10-ENT: pistons and shulkers on stands, mannequins, minecarts; item fields; raids per dimension
 #[cfg(test)]
 mod tests_combat_and_entity_commands; // smash and wind reach, hurt trigger, stand attributes, summon, profile cache
+#[cfg(test)]
+mod tests_ecarts_m23; // brush aim, boats placed from inside an entity, frames, bees in and out of a hive
 #[cfg(test)]
 mod tests_ecarts_m11; // hardcore death, waking of a sleeper, equip sounds of the swap key, player boxes
 #[cfg(test)]

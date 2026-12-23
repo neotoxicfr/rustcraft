@@ -5,6 +5,7 @@ use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_text::{Component, HoverEvent};
 
+use crate::decoration::synced_position;
 use crate::nbtio;
 use crate::server::Server;
 
@@ -410,6 +411,7 @@ impl Server {
                 }
                 // A display, interaction or marker reads the merged compound like the game.
                 self.normalize_kept_on_read(&mut new);
+                self.settle_hung(&mut new, self.other(i));
                 let old = self.other_mut(i).map(|o| std::mem::replace(o, new.clone()));
                 // A frame read with another item: the map it held forgets it.
                 if let Some((item, _)) = old.as_ref().and_then(crate::decoration::framed_map_of)
@@ -432,6 +434,7 @@ impl Server {
                     self.display_resolve_text(i, at, o.get("text").cloned());
                     new = self.other(i).cloned().unwrap_or(new);
                 }
+                self.frame_reread_sound(&new, old.as_ref());
                 // The game's reading sets the position: a new `Pos` files it under its new chunk.
                 // After the text resolution, so that an entity entering the view is announced
                 // with the resolved text, as the game reads the whole compound before showing it.
@@ -441,6 +444,12 @@ impl Server {
                     self.send_entity_meta_after(i, &new, old.as_ref());
                     if let Some(old) = old.as_ref().filter(|o| crate::decoration::tracked_position(o).is_some()) {
                         self.tell_deco_attributes_changed(i, old);
+                    }
+                    // Armor stands and mannequins: their own tracking tells the move.
+                    if crate::decoration::tracked_position(&new).is_none()
+                        && old.is_some_and(|o| synced_position(&o) != synced_position(&new))
+                    {
+                        self.send_kept_position(i, synced_position(&new), self.ent_rot(e));
                     }
                 }
                 self.drop_interpolation_start(i);
@@ -629,35 +638,62 @@ impl Server {
                 }
             }
             E::Other(i) => {
-                if let Some(o) = self.other_mut(i) {
-                    nbtio::set(o, "Pos", Nbt::List(pos.iter().map(|&x| Nbt::Double(x)).collect()));
-                    if let Some([y, p]) = rot {
-                        nbtio::set(o, "Rotation", Nbt::List(vec![Nbt::Float(y), Nbt::Float(p)]));
+                let mut shown = pos;
+                if let Some(mut o) = self.other_mut(i).map(|o| std::mem::replace(o, Nbt::Compound(Vec::new()))) {
+                    self.put_kept_at(&mut o, pos);
+                    shown = synced_position(&o);
+                    if let Some(kept) = self.other_mut(i) {
+                        *kept = o;
                     }
                 } else if let Some(b) = self.live_bolt_mut(i) {
                     b.pos = pos;
-                    b.rot = rot.unwrap_or(b.rot);
                 }
+                self.kept_rotate(i, rot);
                 let moved = self.refile_kept_entity(i);
-                if matches!(moved, KeptEntityMove::OutOfView | KeptEntityMove::ViewChanged) {
-                    return;
+                if matches!(moved, KeptEntityMove::SameChunk | KeptEntityMove::InView) {
+                    self.send_kept_position(i, shown, rot.unwrap_or_else(|| self.ent_rot(e)));
                 }
-                // A marker is unknown to the clients (G5-F05).
-                if self.other(i).is_some_and(|o| !crate::decoration::client_visible(o)) {
-                    return;
-                }
-                let [yaw, pitch] = rot.unwrap_or([0.0, 0.0]);
-                let _ = self.send(Event::Entity(EntityEvent::Teleport(rc_proto_v777::entity::TeleportEntity {
-                    id: i,
-                    pos,
-                    velocity: [0.0; 3],
-                    yaw,
-                    pitch,
-                    relative: 0,
-                    on_ground: false,
-                })));
             }
         }
+    }
+
+    /// Rotation alone of `e`, which stays where it is (a mob turns with `mob_rotate`): what is
+    /// attached to a block keeps it, even where its middle lies in the next one.
+    fn ent_rotate(&mut self, e: E, rot: [f32; 2]) {
+        match e {
+            E::Other(i) if self.cart_ref(i).is_none() => {
+                self.kept_rotate(i, Some(rot));
+                self.send_kept_position(i, self.other(i).map_or_else(|| self.e_pos(e), synced_position), rot);
+            }
+            _ => self.ent_teleport(e, self.e_pos(e), Some(rot)),
+        }
+    }
+
+    /// Writes the rotation of kept entity (or lightning bolt) `i`.
+    fn kept_rotate(&mut self, i: i32, rot: Option<[f32; 2]>) {
+        let Some([y, p]) = rot else { return };
+        if let Some(o) = self.other_mut(i) {
+            nbtio::set(o, "Rotation", Nbt::List(vec![Nbt::Float(y), Nbt::Float(p)]));
+        } else if let Some(b) = self.live_bolt_mut(i) {
+            b.rot = [y, p];
+        }
+    }
+
+    /// Tells the clients where kept entity (or lightning bolt) `i` stands. A marker is unknown to
+    /// them (G5-F05).
+    fn send_kept_position(&self, i: i32, pos: [f64; 3], [yaw, pitch]: [f32; 2]) {
+        if self.other(i).is_some_and(|o| !crate::decoration::client_visible(o)) {
+            return;
+        }
+        let _ = self.send(Event::Entity(EntityEvent::Teleport(rc_proto_v777::entity::TeleportEntity {
+            id: i,
+            pos,
+            velocity: [0.0; 3],
+            yaw,
+            pitch,
+            relative: 0,
+            on_ground: false,
+        })));
     }
 
     /// Whoever a command teleports stops trading, wherever it lands, and so does every trader it
@@ -770,8 +806,7 @@ impl Server {
         } else if let E::Mob(i) = e {
             self.mob_rotate(i, fy, fp, false);
         } else {
-            let pos = self.e_pos(e);
-            self.ent_teleport(e, pos, Some([fy, fp]));
+            self.ent_rotate(e, [fy, fp]);
         }
     }
 
@@ -880,8 +915,7 @@ impl Server {
         } else if let E::Mob(i) = e {
             self.mob_rotate(i, yaw, pitch, true);
         } else {
-            let pos = self.e_pos(e);
-            self.ent_teleport(e, pos, Some([yaw, pitch]));
+            self.ent_rotate(e, [yaw, pitch]);
         }
     }
 

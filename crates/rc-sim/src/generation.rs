@@ -1998,6 +1998,7 @@ impl crate::server::Server {
             if self.deco.adopted.contains(&p) {
                 for (id, e) in &list {
                     self.deco_register(*id, e);
+                    self.structure_frame_sound(e);
                 }
             }
             self.entities.entry(p).or_default().extend(list);

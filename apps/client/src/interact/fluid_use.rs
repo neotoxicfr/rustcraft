@@ -79,16 +79,6 @@ fn fluid_kind(data: &rc_data::VersionData, s: u32) -> u8 {
     }
 }
 
-/// Boat, raft or minecart: from the facts of its type (`RUSTCRAFT_OPT_KIND_ID_FILTERS`), or from
-/// its name (old path).
-fn vehicle_like(e: &crate::entities::Entity) -> bool {
-    if crate::entities::kind_id_filters_on() {
-        return e.facts.vehicle_like;
-    }
-    let k = e.kind.as_str();
-    k.ends_with("boat") || k.ends_with("raft") || k.ends_with("minecart")
-}
-
 /// Client world as seen by the items' ray.
 struct ClientRay<'a> {
     app: &'a crate::App,
@@ -172,24 +162,15 @@ impl crate::App {
             return UseRes::Pass;
         }
         let table = self.renderer.as_ref().and_then(|r| r.entities.as_ref()).map_or(&[][..], |e| e.dims.as_slice());
-        let eye = [self.player.pos[0], self.player.pos[1] + self.player.eye_height(), self.player.pos[2]];
+        if self.eyes_inside_target() {
+            return UseRes::Pass;
+        }
         let local = self.entities.local;
         let boxed = |e: &crate::entities::Entity| {
             let s = e.size(table);
             let hw = f64::from(s.w) / 2.0;
             ([e.pos[0] - hw, e.pos[1], e.pos[2] - hw], [e.pos[0] + hw, e.pos[1] + f64::from(s.h), e.pos[2] + hw])
         };
-        // A targetable entity enclosing the eyes: nothing.
-        let wrapped = self.entities.map.iter().any(|(&id, e)| {
-            if id == local || !(e.class != crate::entities::Kind::Other || vehicle_like(e)) {
-                return false;
-            }
-            let (lo, hi) = boxed(e);
-            (0..3).all(|i| eye[i] >= lo[i] && eye[i] < hi[i])
-        });
-        if wrapped {
-            return UseRes::Pass;
-        }
         // Boat box (1.375 × 0.5625) at the point touched: blocks and solid entities.
         let (hw, h) = (1.375 / 2.0, 0.5625);
         let lo = [hit.at[0] - hw, hit.at[1], hit.at[2] - hw];
@@ -227,6 +208,19 @@ impl crate::App {
             return UseRes::Fail;
         }
         UseRes::Success { swing: true }
+    }
+
+    /// The player's eyes are inside an entity one can aim at, looked for along 5 blocks of gaze: no
+    /// boat is placed from there.
+    fn eyes_inside_target(&self) -> bool {
+        let eye = self.player_eyes();
+        let view = rc_physics::ray::view_vector(self.pitch, self.yaw);
+        let to = [0, 1, 2].map(|a| eye[a] + view[a] * 5.0);
+        let camera_box = self.camera_box();
+        let search = crate::pick::along_search_box(eye, to, &camera_box);
+        let area = crate::pick_targets::TargetArea::of(&search, self.camera_root());
+        let local = self.entities.local;
+        crate::pick::holds_eyes(eye, self.pick_candidates(area).filter(|c| c.id != local))
     }
 
     /// A block collision shape overlaps the box (strict bounds).

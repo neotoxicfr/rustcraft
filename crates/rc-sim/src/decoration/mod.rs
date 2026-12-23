@@ -89,7 +89,7 @@ impl DKind {
     }
 
     /// Attached to a block: survival checked every 100 ticks.
-    fn attached(self) -> bool {
+    pub fn attached(self) -> bool {
         self.hanging() || matches!(self, DKind::Cushion | DKind::Knot)
     }
 }
@@ -110,6 +110,15 @@ pub(crate) fn tracked_position(e: &Nbt) -> Option<[f64; 3]> {
         return None;
     }
     nbtio::f64s::<3>(e.get("Pos"))
+}
+
+/// Position the clients are told for the kept compound `e`: a painting's is the corner of its block
+/// (the middle of an even one lies in the next block, where they would hang it), otherwise its own.
+pub(crate) fn synced_position(e: &Nbt) -> [f64; 3] {
+    if kind_of(e) == Some(DKind::Painting) {
+        return block_pos_of(e).map(f64::from);
+    }
+    nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default()
 }
 
 /// Push scans reach each compound from its registry entry (`RUSTCRAFT_OPT_DECOSCAN=0`: by
@@ -516,6 +525,7 @@ impl Server {
                     self.deco.mannequins += usize::from(kind == DKind::Mannequin);
                 }
             }
+            self.loaded_frame_sounds(*p);
         }
     }
 

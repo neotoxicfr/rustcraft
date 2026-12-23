@@ -905,10 +905,7 @@ impl Server {
     /// Aim from the eyes: block outlines, plus the fluid sources
     /// if `sources`. Slot and face hit.
     pub(crate) fn pov_hit(&self, sources: bool) -> Option<([i32; 3], usize)> {
-        let from = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        let view = crate::mobs::cubes::view_vector(self.pitch, self.yaw);
-        let range = self.player_attribute("minecraft:block_interaction_range");
-        let to = [from[0] + view[0] * range, from[1] + view[1] * range, from[2] + view[2] * range];
+        let (from, to) = self.gaze_segment(self.player_attribute("minecraft:block_interaction_range"));
         if from == to {
             return None;
         }

@@ -281,7 +281,7 @@ fn a_shelf_gives_a_quiet_stack_back_in_silence() {
     assert_eq!(heard, [2, 3], "put and taken; then put only");
 }
 
-/// A frame takes one item of the stack a command puts in it, with the sound of an item put in.
+/// A frame takes one item of the stack a command puts in it, with the sound of an item put in, once.
 #[test]
 fn a_frame_filled_by_a_command_holds_one_item() {
     let (mut p, _dir) = new_world("m20-frame");
@@ -292,7 +292,7 @@ fn a_frame_filled_by_a_command_holds_one_item() {
     assert!(ok, "{sent}");
     assert_eq!(result(&mut p, &format!("execute if items entity {frame} contents minecraft:apple")), 1);
     let id = p.s.sound_id("minecraft:entity.item_frame.add_item").expect("sound");
-    assert!(sent.contains(&format!("Id({id})")), "no sound: {sent}");
+    assert_eq!(sent.matches(&format!("Id({id})")).count(), 1, "one sound: {sent}");
 }
 
 /// `/item` reads and writes another player's slots, never the host's.

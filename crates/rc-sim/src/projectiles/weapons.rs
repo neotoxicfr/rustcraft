@@ -184,7 +184,8 @@ impl Server {
         true
     }
 
-    /// Click of a rocket on a block; true if handled.
+    /// Click of a rocket or a map on a block; true when the item was used (a map refused by the
+    /// banner is not, and does nothing else).
     pub(crate) fn proj_use_on(&mut self, hand: i32, pos: [i32; 3], face: usize, at: [f32; 3]) -> bool {
         let slot = self.hand_slot(hand);
         let Some(s) = self.slots[slot].clone() else { return false };
@@ -201,12 +202,12 @@ impl Server {
             return false;
         }
         if map {
-            let ok = self.map_use_on_banner(slot, pos);
-            if ok {
+            let used = self.map_use_on_banner(slot, pos);
+            if used == crate::maps::BannerUse::Done {
                 self.award_stat("minecraft:used", &s.id, 1);
                 self.apply_after_use_effects(slot, &s);
             }
-            return ok;
+            return used == crate::maps::BannerUse::Done;
         }
         let d = super::physics::FACES[face.min(5)];
         let c = [
