@@ -658,6 +658,15 @@ pub fn spider_corridor_over(
     })
 }
 
+/// One of `starts` has a spider corridor whose spawner is placed.
+pub fn spider_spawner_placed(starts: &[Start]) -> bool {
+    starts.iter().flat_map(|s| &s.pieces).any(|p| {
+        let Piece::Coded { data, .. } = p else { return false };
+        matches!(&**data, CodedPiece::MsCorridor { spider: true, spider_placed, .. }
+            if spider_placed.load(std::sync::atomic::Ordering::Relaxed))
+    })
+}
+
 /// A piece whose placement changed it: (start name, index among the start's pieces, compound).
 pub type PlacedPiece = (String, usize, Nbt);
 
