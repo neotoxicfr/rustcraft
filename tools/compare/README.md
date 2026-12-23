@@ -67,6 +67,9 @@ A difference proves nothing where our side draws from another place:
 
 - `@e[sort=random]`;
 - the player's own draws (its level's here);
+- what an item or an experience orb draws after its creation (its push out of a block, an orb thrown up by
+  lava, the pitch of their sounds): from its number and its age here, from its own generator in the game;
+- the draws of an armour stand or a mannequin: the generator of the entity in the game, a sequence of sounds here;
 - the angles tried for the long jump of a goat or a frog, shuffled apart on both sides, with other values.
 
 A villager and a copper golem do not take as many seeds of the counter as in the game: put `seed N` before

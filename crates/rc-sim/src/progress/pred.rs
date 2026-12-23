@@ -242,6 +242,11 @@ struct LocalRand {
 }
 
 impl LocalRand {
+    #[cfg(test)]
+    fn level(&self) -> Option<crate::compare_probe::LevelRandom> {
+        self.level
+    }
+
     /// One draw at a time: a provider being drawn may read another condition.
     fn draw<T>(&self, draw: impl FnOnce(&mut Rng) -> T) -> T {
         thread_local!(static SOURCE: std::cell::RefCell<Rng> = std::cell::RefCell::new(Rng::from_time()));
@@ -1754,7 +1759,7 @@ impl Server {
     fn local_rand(&self) -> LocalRand {
         LocalRand {
             #[cfg(test)]
-            level: self.life.rng.level,
+            level: self.life.rng.level(),
         }
     }
 

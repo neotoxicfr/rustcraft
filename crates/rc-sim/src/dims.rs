@@ -695,9 +695,7 @@ impl Server {
         swap(&mut self.life.weather.sleep, &mut w.sleep);
         // What `life` draws comes from the level worked in, as in the game.
         #[cfg(test)]
-        {
-            self.life.rng.level = crate::compare_probe::level_of(&self.dim.name);
-        }
+        self.life.rng.follow(crate::compare_probe::level_of(&self.dim.name));
     }
 
     pub(crate) fn world_seed(&self) -> i64 {

@@ -10,18 +10,11 @@ const MASK: i64 = (1 << 48) - 1;
 pub struct JRand {
     seed: i64,
     next_gaussian: Option<f64>,
-    #[cfg(test)]
-    pub(crate) level: Option<crate::compare_probe::LevelRandom>,
 }
 
 impl JRand {
     pub fn new(seed: i64) -> JRand {
-        JRand {
-            seed: (seed ^ MULT) & MASK,
-            next_gaussian: None,
-            #[cfg(test)]
-            level: None,
-        }
+        JRand { seed: (seed ^ MULT) & MASK, next_gaussian: None }
     }
 
     /// "Unique" seed drawn from the clock, like the game (not reproducible). In tests, a
@@ -44,6 +37,18 @@ impl JRand {
     #[cfg(test)]
     pub(crate) fn state(&self) -> i64 {
         self.seed
+    }
+
+    /// The level whose shared generator it draws from, during a scene of the comparison probe. Told by
+    /// the bits its state leaves free: neither the size nor the text of a mob may depend on the probe.
+    #[cfg(test)]
+    pub(crate) fn level(&self) -> Option<crate::compare_probe::LevelRandom> {
+        crate::compare_probe::LevelRandom::marked(self.seed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn follow(&mut self, level: Option<crate::compare_probe::LevelRandom>) {
+        self.seed = self.seed & MASK | level.map_or(0, |l| l.mark());
     }
 
     fn next(&mut self, bits: u32) -> i32 {

@@ -347,19 +347,24 @@ impl<V> JavaMap<V> {
 #[derive(Debug, Clone)]
 pub(crate) struct JavaRandom {
     seed: u64,
-    #[cfg(test)]
-    pub level: Option<crate::compare_probe::LevelRandom>,
 }
 
 impl JavaRandom {
     const MUL: u64 = 0x5DEE_CE66D;
 
     pub fn new(seed: i64) -> Self {
-        JavaRandom {
-            seed: (seed as u64 ^ Self::MUL) & ((1 << 48) - 1),
-            #[cfg(test)]
-            level: None,
-        }
+        JavaRandom { seed: (seed as u64 ^ Self::MUL) & ((1 << 48) - 1) }
+    }
+
+    /// Like those of `JRand`.
+    #[cfg(test)]
+    pub fn level(&self) -> Option<crate::compare_probe::LevelRandom> {
+        crate::compare_probe::LevelRandom::marked(self.seed as i64)
+    }
+
+    #[cfg(test)]
+    pub fn follow(&mut self, level: Option<crate::compare_probe::LevelRandom>) {
+        self.seed = self.seed & ((1 << 48) - 1) | level.map_or(0, |l| l.mark()) as u64;
     }
 
     fn next(&mut self, bits: u32) -> i32 {

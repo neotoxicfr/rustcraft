@@ -4,9 +4,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::compare_probe::play;
+use crate::blocks::JavaRandom;
+use crate::compare_probe::{LevelRandom, play};
 use crate::mobs::jrand::JRand;
 use crate::newworld::{NewWorld, Preset, create_world};
+use crate::rng::Rng;
 
 struct World {
     dir: PathBuf,
@@ -395,4 +397,47 @@ fn a_mistake_fails_the_scene() {
     }
     // A command which can be read but does nothing is part of the scene.
     assert_eq!(w.play(&format!("{region}kill @e[type=pig]\ntick 2\n")).expect("scene").1, 2);
+}
+
+/// The generators take the room and the text they have in the program delivered, a mark only shows in
+/// the state: recorded sizes and fingerprints of whole mobs hold them.
+#[test]
+fn the_probe_leaves_no_trace_in_a_generator() {
+    assert_eq!([size_of::<JRand>(), size_of::<JavaRandom>()], [24, 8]);
+    let texts = || {
+        let (mob, block, item) = (JRand::new(1), JavaRandom::new(1), Rng::new(1));
+        assert!(mob.level().is_none() && block.level().is_none() && item.level().is_none());
+        format!("{mob:?} {block:?} {item:?}")
+    };
+    assert!(!texts().contains("level"), "{}", texts());
+
+    for level in [LevelRandom::marked(1 << 48), LevelRandom::marked(5 << 48)] {
+        assert!(level.is_some());
+        // Every bit of the state set: none is read as a mark, none is lost.
+        for seed in [0, -1, 0x5_DEEC_E66D, !0x5_DEEC_E66D] {
+            let (mut mob, mut block) = (JRand::new(seed), JavaRandom::new(seed));
+            let before = format!("{mob:?} {block:?}");
+            mob.follow(level);
+            block.follow(level);
+            assert_eq!([mob.level(), block.level()], [level; 2]);
+            mob.follow(None);
+            block.follow(None);
+            assert_eq!([mob.level(), block.level()], [None; 2]);
+            assert_eq!(format!("{mob:?} {block:?}"), before);
+        }
+    }
+}
+
+/// An empty stack thrown at random draws nothing: the game stops before it creates the item.
+#[test]
+fn an_empty_stack_draws_nothing() {
+    let (mut p, _dir) = crate::other_dimension_send_tests::new_world("empty-stack");
+    let (drawn, items) = (p.s.life.rng, p.s.life.drops.len());
+    let mut throw = |count| {
+        let stack = crate::player::Stack { id: "minecraft:stone".into(), count, components: None };
+        p.s.spawn_item_random([0.5, -50.0, 0.5], stack, 10);
+        (p.s.life.rng == drawn, p.s.life.drops.len() - items)
+    };
+    assert_eq!(throw(0), (true, 0));
+    assert_eq!(throw(1), (false, 1));
 }

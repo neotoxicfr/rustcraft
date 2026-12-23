@@ -136,6 +136,16 @@ pub(crate) fn order_as_the_game(cells: &mut [[i32; 3]]) {
 }
 
 impl LevelRandom {
+    /// What a generator which draws from this one holds above the 48 bits of its own state.
+    pub(crate) fn mark(self) -> i64 {
+        (self.0 as i64) << 49 | 1 << 48
+    }
+
+    /// The generator a state marked so draws from; `None` for a state of 48 bits.
+    pub(crate) fn marked(state: i64) -> Option<LevelRandom> {
+        (state >> 48 != 0).then_some(LevelRandom((state >> 49) as usize))
+    }
+
     fn draw<T>(self, imposed: [T; 3], drawn: impl FnOnce(&mut JRand) -> T) -> T {
         OWN.with_borrow_mut(|own| {
             if let Some(own) = own {
@@ -254,8 +264,11 @@ impl Scene {
 
     /// Every generator of a level draws from the one its level shares.
     fn share_generators(&mut self) {
-        self.s.life.rng.level = level_of(&self.s.dim.name);
-        each_level(&mut self.s, |name, bs, mobs| (bs.rng.level, mobs.rng.level) = (level_of(name), level_of(name)));
+        self.s.life.rng.follow(level_of(&self.s.dim.name));
+        each_level(&mut self.s, |name, bs, mobs| {
+            bs.rng.follow(level_of(name));
+            mobs.rng.follow(level_of(name));
+        });
     }
 
     fn play(&mut self, name: &str, script: &str) -> Result<(), String> {
