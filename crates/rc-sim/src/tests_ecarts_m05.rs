@@ -245,8 +245,8 @@ fn a_mount_leaves_the_end_only_with_a_player_who_saw_the_credits() {
     assert!(p.s.mob_ref(pig).is_some(), "the pig arrived");
 }
 
-/// Riders whose own box alone touches the portal go nowhere and are not even marked, mob or player.
-/// Before: the player was marked (and a gateway shut, or the credits started) by its own box.
+/// Riders whose own box alone touches the portal go nowhere and leave it as it was, mob or player.
+/// Before: the player on a mount shut the gateway its own box touched.
 #[test]
 fn a_rider_never_takes_a_portal_alone() {
     let mut p = world("m05-rider-alone");
@@ -262,11 +262,16 @@ fn a_rider_never_takes_a_portal_alone() {
     let pig = spawn(&mut p, Kind::Pig, [-2.5, G, -2.5]);
     with_mob(&mut p.s, pig, |s, m| assert!(s.player_start_riding(m), "setup: on the pig"));
     let [x, y, z] = p.s.pos.map(|v| v.floor() as i32);
-    run(&mut p, &format!("setblock {x} {} {z} minecraft:end_portal", y + 1));
+    run(&mut p, &format!("setblock {x} {} {z} minecraft:end_gateway{{exit_portal:[I;12,-60,12]}}", y + 1));
+    let gateway = [x, y + 1, z];
+    let before = p.s.pos;
     p.s.player_portal_tick();
-    assert!(p.s.dims.player.proc.is_none(), "the player is not marked");
-    assert_eq!(p.s.dim.name, OVERWORLD, "the player stays on its pig");
-    assert_eq!(p.s.mobs.mounts.riding.vehicle, Some(pig));
+    assert!(!p.s.gateway_cooling_with(gateway, true), "the gateway stays open");
+    assert_eq!((p.s.pos, p.s.mobs.mounts.riding.vehicle), (before, Some(pig)), "the player stays on its pig");
+    // On foot at the same place it does take it.
+    p.s.mobs.mounts.riding.vehicle = None;
+    p.s.player_portal_tick();
+    assert!(p.s.gateway_cooling_with(gateway, true), "setup: the player does touch the gateway");
 }
 
 /// Through a gateway, within one world, a boat moves with the player and the mob it carries: nobody
@@ -430,8 +435,8 @@ fn a_lead_and_a_seat_exclude_each_other() {
 }
 
 /// A cow held by the player that goes to another world waits there for its player: 100 ticks, then
-/// its lead falls; the player who comes meanwhile holds it again. Before: it kept its holder across
-/// worlds.
+/// its lead falls; the player who comes meanwhile holds it again. The home the lead gave it travels
+/// too and outlives the lead (quirk of the game). Before: it kept its holder across worlds.
 #[test]
 fn a_leashed_animal_waits_for_its_player_in_the_other_world() {
     for player_comes in [false, true] {
@@ -440,8 +445,10 @@ fn a_leashed_animal_waits_for_its_player_in_the_other_world() {
         let cow = last_mob(&p, Kind::Cow);
         let me = Anchor::Uuid(p.s.uuid);
         let age = 4321;
+        let home = Some(([5, -60, 5], 5));
         let m = p.s.mobs.get_mut(cow).expect("cow");
         (m.leash, m.tick_count) = (Some(Leash::new(Some(Holder::Player), me)), age);
+        m.leash.as_deref_mut().expect("lead").home = home;
         p.s.mobs_portal_tick();
         assert_eq!(leads_dropped(&p.s), 0, "the lead goes with it");
         let tick = |s: &mut Server, waited: i32| {
@@ -462,6 +469,8 @@ fn a_leashed_animal_waits_for_its_player_in_the_other_world() {
         } else {
             let dropped = p.s.in_world(END, |s| (tick(s, 101), leads_dropped(s)));
             assert_eq!(dropped, (None, 1), "given up");
+            let kept = p.s.in_world(END, |s| s.mob_ref(cow).expect("cow").rec.restriction);
+            assert_eq!(kept, home, "home kept without the lead");
         }
     }
 }
