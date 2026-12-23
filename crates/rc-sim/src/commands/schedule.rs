@@ -276,7 +276,7 @@ fn read_event(event: &Nbt) -> Option<(i64, Entry)> {
 
 /// `ns:path` (`minecraft:` when the namespace is missing or empty); `None` if a character is not
 /// allowed (namespace `a-z 0-9 _ . -`, path the same and `/`).
-pub(super) fn identifier(text: &str) -> Option<String> {
+pub(crate) fn identifier(text: &str) -> Option<String> {
     let (namespace, path) = match text.split_once(':') {
         Some(("", path)) => ("minecraft", path),
         Some((namespace, path)) => (namespace, path),

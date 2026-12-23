@@ -718,7 +718,7 @@ impl Server {
             t.tracked_entities.push(u);
             t.total += 1;
             t.next_mob_spawns_at = self.time + i64::from(cfg.ticks_between_spawn);
-            if let Some(d) = super::spawn::pick_weighted(cfg.spawn_potentials(), &mut self.mobs.rng) {
+            if let Some(d) = self.trial_pick(cfg) {
                 t.spawn_data = Some(d);
                 tick.updated = true;
             }
@@ -831,6 +831,14 @@ impl Server {
         t.cooldown_ends_at = 0;
     }
 
+    /// Spawn data drawn from the potentials of `config`, settled: those of a data pack are read as
+    /// written.
+    fn trial_pick(&mut self, config: &TrialSpawnSettings) -> Option<Nbt> {
+        let mut data = super::spawn::pick_weighted(config.spawn_potentials(), &mut self.mobs.rng)?;
+        crate::loot::be::settle_spawn_data(&mut data);
+        Some(data)
+    }
+
     /// Spawn data drawn from the potentials when the spawner has none (`{entity: {}}` without
     /// potentials); the client then receives the block entity again.
     fn trial_draw_next_data(&mut self, tick: &mut TrialTick, ctx: &TrialCtx) {
@@ -838,7 +846,7 @@ impl Server {
             return;
         }
         // An empty list draws nothing (no random number either).
-        let picked = super::spawn::pick_weighted(ctx.config(tick.ominous).spawn_potentials(), &mut self.mobs.rng);
+        let picked = self.trial_pick(ctx.config(tick.ominous));
         tick.data.spawn_data = Some(picked.unwrap_or_else(empty_spawn_data));
         tick.updated = true;
     }
@@ -1023,17 +1031,23 @@ impl Server {
     /// event.
     fn trial_place_mob(&mut self, kind: Kind, ent: &Nbt, next: &Nbt, pos: [f64; 3]) -> Option<(u128, Src)> {
         let only_id = matches!(ent, Nbt::Compound(f) if f.len() == 1);
+        let type_name = kind.info().name;
         let mut riders = Vec::new();
-        let mut m = if only_id {
-            let mut m = self.new_mob_facing_south(kind, pos);
-            m.yaw = self.mobs.rng.next_float() * 360.0;
-            m
-        } else {
+        let read = (!only_id).then(|| {
             let mut full = ent.clone();
             self.join_teams_of_compound(&mut full);
             self.turn_riders(&mut full, false);
-            let type_name = kind.info().name;
-            self.loaded_mob(kind, type_name, pos, &full, crate::mobs::spawn::LoadedFacing::Drawn, &mut riders)
+            full
+        });
+        let mut m = match &read {
+            None => {
+                let mut m = self.new_mob_facing_south(kind, pos);
+                m.yaw = self.mobs.rng.next_float() * 360.0;
+                m
+            }
+            Some(full) => {
+                self.loaded_mob(kind, type_name, pos, full, crate::mobs::spawn::LoadedFacing::Drawn, &mut riders)
+            }
         };
         if !self.spawn_obstruction(&m, crate::mobs::spawn::SpawnRegion::LiveWorld) {
             return None;
@@ -1046,7 +1060,7 @@ impl Server {
         if let Some(eq) = next.get("equipment") {
             self.equip_from_table(&mut m, eq);
         }
-        if !self.uuids_free(kind.info().name, ent) {
+        if read.is_some_and(|full| !self.uuids_free(type_name, &full)) {
             return None;
         }
         let (id, uuid) = (m.id, m.uuid);

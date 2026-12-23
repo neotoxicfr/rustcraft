@@ -1839,3 +1839,118 @@ fn a_rider_that_changes_species_stays_on_its_horse() {
     assert_at(Some(new.pos()), [10.5, -60.0 + 1.44375 - 0.7, 0.5], "seated");
     finish(p, dir);
 }
+
+/// The type a spawn data names without its namespace is the game's: every kind of spawner works, and
+/// the clients and the save get the full name. Before: the type was unknown and nothing ever came.
+#[test]
+fn spawn_data_needs_no_namespace() {
+    let (mut p, dir) = open("m16-spawn-namespace");
+    cmd(&mut p, "gamerule spawn_mobs true");
+    cmd(&mut p, "gamerule tnt_explodes false");
+    let clear = |p: &mut Probe| {
+        cmd(p, "kill @e[type=!player]");
+        game_ticks(p, 25);
+    };
+    let tnt = |p: &Probe| p.s.bs.entities.list.iter().filter(|e| !e.removed).count();
+    let at = [20, -60, 0];
+    let id_at = |p: &Probe, key: &str| {
+        let entity = p.s.be_get(at).and_then(|be| be.get(key)).and_then(|d| d.get("entity")).cloned();
+        entity.and_then(|e| e.get("id").and_then(Nbt::as_str).map(str::to_owned))
+    };
+    let chicken = "{entity:{id:\"chicken\"},custom_spawn_rules:{}}";
+    let drawn = format!("SpawnPotentials:[{{weight:1,data:{chicken}}}]");
+    for data in
+        [format!("SpawnData:{chicken}"), "SpawnData:{entity:{id:\":chicken\"},custom_spawn_rules:{}}".to_owned(), drawn]
+    {
+        spawner(&mut p, at, &data);
+        spawn_now(&mut p, at);
+        assert!(!mobs(&p, Kind::Chicken).is_empty(), "{data}");
+        assert_eq!(id_at(&p, "SpawnData").as_deref(), Some("minecraft:chicken"), "{data}: kept in full");
+        let sent = p.s.be_update_tag(at, p.s.get(at)).expect("update tag");
+        let sent = sent.get("SpawnData").and_then(|d| d.get("entity")).and_then(|e| e.get("id")).cloned();
+        assert_eq!(sent.as_ref().and_then(Nbt::as_str), Some("minecraft:chicken"), "{data}: sent in full");
+        cmd(&mut p, "setblock 20 -60 0 minecraft:air");
+        clear(&mut p);
+    }
+    spawner(&mut p, at, "SpawnData:{entity:{id:\"tnt\",fuse:100s}}");
+    spawn_now(&mut p, at);
+    assert!(tnt(&p) > 0, "primed TNT");
+    // A name that cannot be one goes.
+    cmd(&mut p, "data modify block 20 -60 0 SpawnData.entity.id set value \"No Such\"");
+    assert_eq!(id_at(&p, "SpawnData"), None);
+    cmd(&mut p, "setblock 20 -60 0 minecraft:air");
+    clear(&mut p);
+
+    let cart = format!("{{Delay:0s,SpawnRange:1s,NoGravity:1b,SpawnData:{chicken}}}");
+    cmd(&mut p, &format!("summon minecraft:spawner_minecart 6.5 -60 0.5 {cart}"));
+    game_ticks(&mut p, 2);
+    assert!(!mobs(&p, Kind::Chicken).is_empty(), "from a minecart");
+    clear(&mut p);
+
+    // A spider needs no ground, which hides the spawner from what stands on it.
+    let spider = "{entity:{id:\"spider\"},custom_spawn_rules:{}}";
+    let config = "spawn_range:1,total_mobs:1f,simultaneous_mobs:1f,ticks_between_spawn:1";
+    let potentials =
+        |id: &str| format!("spawn_potentials:[{{weight:1,data:{{entity:{{id:\"{id}\"}},custom_spawn_rules:{{}}}}}}]");
+    p.s.life.pack.insert_test_file(
+        "trial_spawner/m16",
+        r#"{"spawn_range":1,"total_mobs":1.0,"simultaneous_mobs":1.0,"ticks_between_spawn":1,"spawn_potentials":
+           [{"weight":1,"data":{"entity":{"id":"spider"},"custom_spawn_rules":{}}}]}"#,
+    );
+    for (data, what) in [
+        ("normal_config:\"minecraft:m16\"".to_owned(), "spider"),
+        (format!("normal_config:{{{config},{}}}", potentials("spider")), "spider"),
+        (format!("normal_config:{{{config},{}}}", potentials("tnt")), "tnt"),
+        (format!("spawn_data:{spider},normal_config:{{{config}}}"), "spider"),
+    ] {
+        cmd(&mut p, &format!("setblock 6 -60 0 minecraft:trial_spawner[trial_spawner_state=active]{{{data}}}"));
+        let came = |p: &Probe| if what == "tnt" { tnt(p) > 0 } else { !mobs(p, Kind::Spider).is_empty() };
+        for _ in 0..400 {
+            if came(&p) {
+                break;
+            }
+            game_ticks(&mut p, 1);
+        }
+        assert!(came(&p), "trial spawner: {data}");
+        cmd(&mut p, "setblock 6 -60 0 minecraft:air");
+        clear(&mut p);
+    }
+    finish(p, dir);
+}
+
+/// What a marker carries never comes with it, so its UUID stops no spawner, whatever way the marker is
+/// written. Before: written without namespace, it did.
+#[test]
+fn what_a_marker_carries_stops_no_spawner() {
+    let (mut p, dir) = open("m16-marker-uuid");
+    cmd(&mut p, "gamerule spawn_mobs true");
+    cmd(&mut p, "summon minecraft:sheep 30.5 -60 0.5 {UUID:[I;1,2,3,4],NoAI:1b}");
+    let marker = "{id:\"marker\",Passengers:[{id:\"cow\",UUID:[I;1,2,3,4]}]}";
+    let data = format!("{{entity:{{id:\"minecraft:spider\",Passengers:[{marker}]}},custom_spawn_rules:{{}}}}");
+    let at = [20, -60, 0];
+    spawner(&mut p, at, &format!("SpawnCount:1s,SpawnData:{data}"));
+    // A try in the ground places nothing.
+    for _ in 0..20 {
+        if mobs(&p, Kind::Spider).is_empty() {
+            spawn_now(&mut p, at);
+        }
+    }
+    assert_eq!(mobs(&p, Kind::Spider).len(), 1, "monster spawner");
+    cmd(&mut p, "setblock 20 -60 0 minecraft:air");
+    cmd(&mut p, "kill @e[type=spider]");
+    game_ticks(&mut p, 25);
+    let config = format!(
+        "normal_config:{{spawn_range:1,total_mobs:1f,simultaneous_mobs:1f,ticks_between_spawn:1,\
+         spawn_potentials:[{{weight:1,data:{data}}}]}}"
+    );
+    cmd(&mut p, &format!("setblock 6 -60 0 minecraft:trial_spawner[trial_spawner_state=active]{{{config}}}"));
+    for _ in 0..400 {
+        if !mobs(&p, Kind::Spider).is_empty() {
+            break;
+        }
+        game_ticks(&mut p, 1);
+    }
+    assert_eq!(mobs(&p, Kind::Spider).len(), 1, "trial spawner");
+    assert_eq!(mobs(&p, Kind::Cow).len(), 0, "what the marker carries stays out");
+    finish(p, dir);
+}

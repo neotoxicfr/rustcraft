@@ -341,6 +341,9 @@ impl Cart {
             _ => Vec::new(),
         };
         self.nbt = Nbt::Compound(kept);
+        if self.kind == CKind::Spawner {
+            crate::loot::be::settle_cage(&mut self.nbt);
+        }
         self.sync_hurt();
         self.sync_display();
     }

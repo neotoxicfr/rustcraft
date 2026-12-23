@@ -2145,12 +2145,14 @@ impl Server {
         // one; anything more: the mob is read as saved.
         let species_only = matches!(spawn.compound, Nbt::Compound(fields) if fields.len() == 1);
         let mut riders = Vec::new();
-        let mut m = if species_only {
-            self.new_mob_facing_south(kind, pos)
-        } else {
+        let read = (!species_only).then(|| {
             let mut full = spawn.compound.clone();
             self.join_teams_of_compound(&mut full);
-            self.loaded_mob(kind, spawn.type_name, pos, &full, LoadedFacing::Read, &mut riders)
+            full
+        });
+        let mut m = match &read {
+            None => self.new_mob_facing_south(kind, pos),
+            Some(full) => self.loaded_mob(kind, spawn.type_name, pos, full, LoadedFacing::Read, &mut riders),
         };
         let near = self.mobs.of_kind(kind).filter(|o| !o.removed && o.touches(&spawn.area)).count();
         if near as i32 >= spawn.max_near {
@@ -2170,7 +2172,7 @@ impl Server {
         if let Some(equipment) = spawn.equipment {
             self.equip_from_table(&mut m, equipment);
         }
-        if !self.uuids_free(spawn.type_name, spawn.compound) {
+        if read.is_some_and(|full| !self.uuids_free(spawn.type_name, &full)) {
             return SpawnerAttempt::GaveUp;
         }
         let id = m.id;
