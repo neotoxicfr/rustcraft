@@ -408,6 +408,28 @@ fn settings_file(world: &Path) -> PathBuf {
     minecraft_data(world).join("world_gen_settings.dat")
 }
 
+/// The generation settings `root` with another generator for the overworld.
+fn with_generator(root: &Nbt, generator: &str) -> Nbt {
+    let mut root = root.clone();
+    let overworld = nbtio::get_mut(&mut root, "data")
+        .and_then(|d| nbtio::get_mut(d, "dimensions"))
+        .and_then(|d| nbtio::get_mut(d, OVERWORLD));
+    nbtio::set(overworld.expect("overworld"), "generator", snbt(generator));
+    root
+}
+
+/// A world pack giving dimensions of the game: their names and files.
+fn write_dimensions(world: &Path, files: &[(&str, &str)]) {
+    let pack = world.join("datapacks").join("t");
+    write(&pack.join("pack.mcmeta"), br#"{"pack":{"description":"t","min_format":107,"max_format":200}}"#);
+    for (name, text) in files {
+        write(&pack.join(format!("data/minecraft/dimension/{name}.json")), text.as_bytes());
+    }
+}
+
+const GOLD_OVERWORLD: &str = r#"{"type":"minecraft:overworld","generator":{"type":"minecraft:flat","settings":{
+    "biome":"minecraft:desert","layers":[{"block":"minecraft:gold_block","height":1}]}}}"#;
+
 /// Generation settings the game cannot read refuse the world, before anything is written: the host
 /// is told, the check before the opening says it too, the optimisation does not start. The old code
 /// opened the world with the seed 0 and no terrain to generate.
@@ -425,6 +447,9 @@ fn unreadable_generation_settings_refuse_the_world() {
         .and_then(|d| nbtio::get_mut(d, "dimensions"))
         .and_then(|d| nbtio::get_mut(d, OVERWORLD));
     nbtio::set(overworld.expect("overworld"), "type", Nbt::String("lost:type".into()));
+    // Of the shape the game deems stable, but made with a pack taken away since.
+    let named = |generator: &str| Some(dat(&with_generator(&good, generator)));
+    let safe_mode = crate::packs::OpenRules { safe_mode: true, ..Default::default() };
     // The world never opened: its folder holds what the creation wrote.
     let before = files_of(&minecraft_data(&dir));
     for (tag, content) in [
@@ -433,22 +458,48 @@ fn unreadable_generation_settings_refuse_the_world() {
         ("no seed", Some(without("seed"))),
         ("no dimensions", Some(without("dimensions"))),
         ("unknown type", Some(dat(&unknown))),
+        (
+            "unknown noise settings",
+            named(
+                r#"{type: "minecraft:noise", settings: "lost:noise",
+                    biome_source: {type: "minecraft:multi_noise", preset: "minecraft:overworld"}}"#,
+            ),
+        ),
+        (
+            "unknown single biome",
+            named(
+                r#"{type: "minecraft:noise", settings: "minecraft:overworld",
+                    biome_source: {type: "minecraft:fixed", biome: "lost:biome"}}"#,
+            ),
+        ),
+        (
+            "unknown layer",
+            named(r#"{type: "minecraft:flat", settings: {biome: "minecraft:plains", layers: [{block: "lost:block", height: 1}]}}"#),
+        ),
     ] {
         match &content {
             Some(bytes) => write(&settings_file(&dir), bytes),
             None => std::fs::remove_file(settings_file(&dir)).expect("removed"),
         }
         assert_told(&host_turned_away(&dir, &data), "world generation settings", tag);
-        let checked = crate::packs::check_world(&data, &dir, Default::default());
-        assert!(checked.is_err_and(|why| why.starts_with("world generation settings")), "{tag}: accepted");
+        for rules in [Default::default(), safe_mode] {
+            let checked = crate::packs::check_world(&data, &dir, rules);
+            assert!(checked.is_err_and(|why| why.starts_with("world generation settings")), "{tag}: accepted");
+        }
         assert!(crate::storage::refresh_level(&dir, Some(&data), Default::default()).is_err(), "{tag}: optimised");
         let mut expected = before.clone();
         expected.remove("world_gen_settings.dat");
         expected.extend(content.map(|bytes| ("world_gen_settings.dat".to_owned(), bytes)));
         assert_eq!(files_of(&minecraft_data(&dir)), expected, "{tag}: files changed");
     }
-    write(&settings_file(&dir), &dat(&good));
-    assert_eq!(crate::packs::check_world(&data, &dir, Default::default()), Ok(()));
+    let single_biome = r#"{type: "minecraft:noise", settings: "minecraft:overworld",
+        biome_source: {type: "minecraft:fixed", biome: "minecraft:desert"}}"#;
+    for root in [with_generator(&good, single_biome), good] {
+        write(&settings_file(&dir), &dat(&root));
+        for rules in [Default::default(), safe_mode] {
+            assert_eq!(crate::packs::check_world(&data, &dir, rules), Ok(()));
+        }
+    }
     drop(Probe::open(&dir, data));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -458,15 +509,21 @@ fn unreadable_generation_settings_refuse_the_world() {
 #[test]
 fn a_pack_overworld_stands_in_for_unreadable_settings() {
     let (dir, data) = flat_world("settings-pack");
-    let pack = dir.join("datapacks").join("t");
-    write(&pack.join("pack.mcmeta"), br#"{"pack":{"description":"t","min_format":107,"max_format":200}}"#);
-    write(
-        &pack.join("data/minecraft/dimension/overworld.json"),
-        br#"{"type":"minecraft:overworld","generator":{"type":"minecraft:flat","settings":{
-            "biome":"minecraft:desert","layers":[{"block":"minecraft:gold_block","height":1}]}}}"#,
-    );
+    write_dimensions(&dir, &[("overworld", GOLD_OVERWORLD)]);
     write(&settings_file(&dir), b"damaged");
     assert_eq!(crate::packs::check_world(&data, &dir, Default::default()), Ok(()));
+    // The backup is offered before the settings are made anew: neither Nether nor End is left.
+    let question = || crate::packs::backup_question(&dir, Default::default());
+    assert_eq!(question(), Some(crate::packs::Unstable::Experimental));
+    let nether = r#"{"type":"minecraft:the_nether","generator":{"type":"minecraft:noise","settings":"minecraft:nether",
+        "biome_source":{"type":"minecraft:multi_noise","preset":"minecraft:nether"}}}"#;
+    let end = r#"{"type":"minecraft:the_end","generator":{"type":"minecraft:noise","settings":"minecraft:end",
+        "biome_source":{"type":"minecraft:the_end"}}}"#;
+    write_dimensions(&dir, &[("the_nether", nether), ("the_end", end)]);
+    assert_eq!(question(), None, "the pack gives the three dimensions");
+    for name in ["the_nether", "the_end"] {
+        std::fs::remove_file(dir.join(format!("datapacks/t/data/minecraft/dimension/{name}.json"))).expect("removed");
+    }
     let seed_of = |p: Probe| p.s.world_seed();
     let seed = seed_of(Probe::open(&dir, data.clone()));
     let settings = world_gen_settings(&dir).expect("written anew");
@@ -474,6 +531,51 @@ fn a_pack_overworld_stands_in_for_unreadable_settings() {
     assert!(GenSettings::read(&dir).is_flat(OVERWORLD));
     assert_eq!(seed_of(Probe::open(&dir, data)), seed, "another seed at each opening");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Settings that list dimensions without an overworld the game can read refuse the world whatever its
+/// packs bring: the seed they hold is not lost. Another dimension that cannot be read, or an overworld
+/// of which something is left, only makes them unreadable. The old code put a random seed in the place
+/// of them all.
+#[test]
+fn a_pack_overworld_does_not_replace_a_missing_one() {
+    let (dir, data) = flat_world("settings-no-overworld");
+    write_dimensions(&dir, &[("overworld", GOLD_OVERWORLD)]);
+    let good = nbtio::read_dat(&settings_file(&dir)).expect("settings");
+    let edited = |edit: fn(&mut Nbt)| {
+        let mut root = good.clone();
+        edit(nbtio::get_mut(&mut root, "data").and_then(|d| nbtio::get_mut(d, "dimensions")).expect("dimensions"));
+        root
+    };
+    let lost_noise = r#"{type: "minecraft:noise", settings: "lost:noise",
+        biome_source: {type: "minecraft:multi_noise", preset: "minecraft:overworld"}}"#;
+    for (tag, root) in [
+        ("no overworld", edited(|dimensions| nbtio::remove(dimensions, OVERWORLD))),
+        ("unknown generator", with_generator(&good, r#"{type: "lost:generator"}"#)),
+        ("unknown noise settings", with_generator(&good, lost_noise)),
+    ] {
+        let bytes = dat(&root);
+        write(&settings_file(&dir), &bytes);
+        let checked = crate::packs::check_world(&data, &dir, Default::default());
+        assert!(checked.is_err_and(|why| why.starts_with("world generation settings")), "{tag}: accepted");
+        assert_told(&host_turned_away(&dir, &data), "world generation settings", tag);
+        assert!(std::fs::read(settings_file(&dir)).expect("settings") == bytes, "{tag}: written over");
+    }
+    let lost_block = r#"{type: "minecraft:flat", settings: {layers: [{block: "lost:block", height: 1}]}}"#;
+    for (tag, root) in [
+        ("another dimension", edited(|dimensions| nbtio::set(dimensions, "lost:world", snbt(r#"{type: "lost:type"}"#)))),
+        ("unknown layer", with_generator(&good, lost_block)),
+    ] {
+        write(&settings_file(&dir), &dat(&root));
+        assert_eq!(crate::packs::check_world(&data, &dir, Default::default()), Ok(()), "{tag}");
+        let settings = GenSettings::read_under(&dir, &game_jar(&data), &data);
+        assert_eq!(settings.dimension(OVERWORLD), None, "{tag}: read all the same");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn game_jar(data: &VersionData) -> crate::registries::Jar {
+    crate::registries::Jar::read(&crate::registries::client_jar(data).expect("client jar")).expect("jar read")
 }
 
 /// Settings that say nothing of the structures let them generate, for the generation as for the

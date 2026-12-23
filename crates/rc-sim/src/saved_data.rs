@@ -110,15 +110,28 @@ fn json_text(root: &Nbt) -> String {
 
 /// Generation settings of a world (the `data` of `data/minecraft/world_gen_settings.dat`), of which
 /// this is the one reading. Like the game: as they are, only the move of an old world's files brings
-/// them to this version; and whole, or not at all.
+/// them to this version; and whole, or not at all. [`Error::Refused`]: they list dimensions, but no
+/// overworld that can be read ([`refuses_the_world`]).
 pub fn world_gen_settings(world: &Path) -> Result<Nbt, Error> {
     let path = world.join("data").join("minecraft").join("world_gen_settings.dat");
-    let refused = |why: &str| Error::Format(format!("{}: {why}", path.display()));
+    let told = |why: &str| format!("{}: {why}", path.display());
+    let unread = |why: &str| Error::Format(told(why));
     let root = nbtio::read_dat(&path)?;
-    let settings = root.get("data").cloned().ok_or_else(|| refused("no data"))?;
-    nbtio::int(&settings, "seed").ok_or_else(|| refused("no seed"))?;
-    check_dimensions(settings.get("dimensions")).map_err(|why| refused(&why))?;
+    let settings = root.get("data").cloned().ok_or_else(|| unread("no data"))?;
+    let Some(Nbt::Compound(dimensions)) = settings.get("dimensions") else { return Err(unread("no dimensions")) };
+    let overworld = dimensions.iter().find(|(name, _)| name == crate::dims::OVERWORLD);
+    let (name, dimension) = overworld.ok_or_else(|| Error::Refused(told("no overworld")))?;
+    check_dimension(name, dimension).map_err(|why| Error::Refused(told(&why)))?;
+    nbtio::int(&settings, "seed").ok_or_else(|| unread("no seed"))?;
+    dimensions.iter().try_for_each(|(name, d)| check_dimension(name, d)).map_err(|why| unread(&why))?;
     Ok(settings)
+}
+
+/// Do generation settings that could not be read, for the reason `why`, refuse the world? In their
+/// place the game takes a random seed and the dimensions of the data packs, which need an overworld;
+/// but it does not get there when the settings list dimensions without a readable overworld.
+pub(crate) fn refuses_the_world(why: &Error, pack_overworld: impl FnOnce() -> bool) -> bool {
+    matches!(why, Error::Refused(_)) || !pack_overworld()
 }
 
 /// Do structures generate under these settings? A file that says nothing of it lets them.
@@ -126,36 +139,31 @@ pub(crate) fn generates_structures(settings: &Nbt) -> bool {
     nbtio::int(settings, "generate_structures") != Some(0)
 }
 
-/// The dimensions of a world's settings are read all or nothing: one without its type, or whose
-/// generator or biome source is unknown or lacks its settings, refuses them all, as does a missing
-/// overworld. What they name is checked against the packs elsewhere
-/// (`world_presets::check_dimensions`).
-fn check_dimensions(dimensions: Option<&Nbt>) -> Result<(), String> {
-    let Some(Nbt::Compound(dimensions)) = dimensions else { return Err("no dimensions".into()) };
-    for (name, dimension) in dimensions {
-        let field = |of: &'static str, value: Option<&'_ Nbt>| {
-            value.map(|_| ()).ok_or_else(|| format!("dimension {name} without {of}"))
-        };
-        field("type", dimension.get("type"))?;
-        let generator = dimension.get("generator");
-        field("generator", generator)?;
-        let part = |key: &str| generator.and_then(|g| g.get(key));
-        // Closed lists of the game (no pack adds to them), whose namespace may be left out.
-        let kind = |v: Option<&Nbt>| v.and_then(|v| v.get("type")?.as_str()).map(crate::packs::id_of);
-        match kind(generator).as_deref() {
-            Some("minecraft:noise") => {
-                field("generator settings", part("settings"))?;
-                let source = kind(part("biome_source"));
-                let known = ["fixed", "multi_noise", "checkerboard", "the_end"];
-                if !source.as_deref().and_then(|s| s.strip_prefix("minecraft:")).is_some_and(|s| known.contains(&s)) {
-                    return Err(format!("dimension {name}: unknown biome source {source:?}"));
-                }
+/// A dimension of a world's settings without its type, or whose generator or biome source is unknown
+/// or lacks its settings, cannot be read. What it names is checked against the packs elsewhere
+/// (`world_presets::check_settings`).
+fn check_dimension(name: &str, dimension: &Nbt) -> Result<(), String> {
+    let field = |of: &'static str, value: Option<&'_ Nbt>| {
+        value.map(|_| ()).ok_or_else(|| format!("dimension {name} without {of}"))
+    };
+    field("type", dimension.get("type"))?;
+    let generator = dimension.get("generator");
+    field("generator", generator)?;
+    let part = |key: &str| generator.and_then(|g| g.get(key));
+    // Closed lists of the game (no pack adds to them), whose namespace may be left out.
+    let kind = |v: Option<&Nbt>| v.and_then(|v| v.get("type")?.as_str()).map(crate::packs::id_of);
+    match kind(generator).as_deref() {
+        Some("minecraft:noise") => {
+            field("generator settings", part("settings"))?;
+            let source = kind(part("biome_source"));
+            let known = ["fixed", "multi_noise", "checkerboard", "the_end"];
+            if !source.as_deref().and_then(|s| s.strip_prefix("minecraft:")).is_some_and(|s| known.contains(&s)) {
+                return Err(format!("dimension {name}: unknown biome source {source:?}"));
             }
-            Some("minecraft:flat") => field("generator settings", part("settings"))?,
-            Some("minecraft:debug") => {}
-            other => return Err(format!("dimension {name}: unknown generator {other:?}")),
+            Ok(())
         }
+        Some("minecraft:flat") => field("generator settings", part("settings")),
+        Some("minecraft:debug") => Ok(()),
+        other => Err(format!("dimension {name}: unknown generator {other:?}")),
     }
-    let overworld = dimensions.iter().any(|(name, _)| name == crate::dims::OVERWORLD);
-    if overworld { Ok(()) } else { Err("no overworld".into()) }
 }

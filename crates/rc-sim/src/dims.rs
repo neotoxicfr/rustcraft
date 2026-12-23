@@ -165,8 +165,7 @@ impl GenSettings {
     /// pack holds are as good as unreadable.
     pub fn read_under(world: &std::path::Path, jar: &crate::registries::Jar, data: &rc_data::VersionData) -> GenSettings {
         Self::of(crate::saved_data::world_gen_settings(world).and_then(|settings| {
-            let check = |dimensions| crate::world_presets::check_dimensions(jar, data, dimensions);
-            settings.get("dimensions").map_or(Ok(()), check).map_err(Error::Refused)?;
+            crate::world_presets::check_settings(jar, data, &settings)?;
             Ok(settings)
         }))
     }
@@ -184,11 +183,11 @@ impl GenSettings {
         g
     }
 
-    /// Refuses a world whose settings could not be read when no data pack gives it an overworld
-    /// either.
+    /// Refuses a world whose settings could not be read, unless the overworld of a data pack stands in
+    /// for them ([`crate::saved_data::refuses_the_world`]).
     pub fn check(&self) -> Result<(), Error> {
         match &self.unread {
-            Some(why) if self.dimension(OVERWORLD).is_none() => {
+            Some(why) if crate::saved_data::refuses_the_world(why, || self.dimension(OVERWORLD).is_some()) => {
                 Err(Error::Refused(format!("world generation settings: {why}")))
             }
             _ => Ok(()),

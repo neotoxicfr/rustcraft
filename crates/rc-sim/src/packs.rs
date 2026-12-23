@@ -496,24 +496,46 @@ pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) 
     let level = crate::storage::read_level(world, false).ok();
     let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
     let stack = checked_stack(data, &avail, &sel.enabled, false)?;
-    let settings = crate::saved_data::world_gen_settings(world).map_err(|e| e.to_string());
-    let read = settings.and_then(|settings| {
-        let Some(dimensions @ Nbt::Compound(list)) = settings.get("dimensions") else { return Ok(()) };
+    let read = crate::saved_data::world_gen_settings(world).and_then(|settings| {
         let shipped = || crate::registries::client_jar(data).and_then(|jar| Jar::read(&jar).ok());
         let jar = match stack {
-            // The game's own dimensions name nothing a pack could lack.
-            None if list.iter().all(|(name, d)| vanilla_like(name, d)) => None,
+            None if names_the_games_own(&settings) => None,
             None => shipped(),
             stack => stack,
         };
-        jar.map_or(Ok(()), |jar| crate::world_presets::check_dimensions(&jar, data, dimensions))
+        jar.map_or(Ok(()), |jar| crate::world_presets::check_settings(&jar, data, &settings))
     });
+    let pack_overworld = || pack_dimension(&avail, &sel.enabled, crate::dims::OVERWORLD).is_some();
     match read {
-        Err(why) if pack_dimension(&avail, &sel.enabled, crate::dims::OVERWORLD).is_none() => {
+        Err(why) if crate::saved_data::refuses_the_world(&why, pack_overworld) => {
             Err(format!("world generation settings: {why}"))
         }
         _ => Ok(()),
     }
+}
+
+/// Do these generation settings name elements of the game alone, seen without reading the jar? Only
+/// its three dimensions as its noise world types write them do: a single biome, the layers of a flat
+/// world or noise settings of another name are looked up.
+fn names_the_games_own(settings: &Nbt) -> bool {
+    let Some(Nbt::Compound(dimensions)) = settings.get("dimensions") else { return false };
+    dimensions.iter().all(|(name, dimension)| {
+        let generator = dimension.get("generator");
+        let source = generator.and_then(|g| g.get("biome_source"));
+        let id = |of: Option<&Nbt>, key: &str| of?.get(key)?.as_str().map(id_of);
+        let noise = || {
+            let settings = id(generator, "settings");
+            id(generator, "type").as_deref() == Some("minecraft:noise")
+                && id(source, "type").as_deref() == Some("minecraft:multi_noise")
+                && matches!(
+                    settings.as_deref(),
+                    Some("minecraft:overworld" | "minecraft:large_biomes" | "minecraft:amplified")
+                )
+        };
+        vanilla_like(name, dimension)
+            && source.is_none_or(|s| s.get("biomes").is_none())
+            && (name != crate::dims::OVERWORLD || noise())
+    })
 }
 
 /// Can the game load a world with the packs `enabled` of `avail`, in this order (`new_world`: the
@@ -1180,7 +1202,8 @@ const BUILTIN_DIMS: [&str; 3] = ["minecraft:overworld", "minecraft:the_nether", 
 /// old customized world, otherwise unstable settings — a dimension that does not have the vanilla
 /// shape (type, generator, biome source; extra dimension), or a registry entry
 /// (world generation, variants, enchantments…) coming from a `datapacks` folder pack the opening
-/// chooses (only the game's packs are deemed stable; feature ones too).
+/// chooses (only the game's packs are deemed stable; feature ones too). Settings that cannot be read
+/// give no dimension: the world is made of those of its packs.
 pub fn backup_question(world: &Path, rules: OpenRules) -> Option<Unstable> {
     let settings = crate::saved_data::world_gen_settings(world).ok();
     if settings.as_ref().is_some_and(|d| d.get("legacy_custom_options").is_some()) {
@@ -1188,8 +1211,9 @@ pub fn backup_question(world: &Path, rules: OpenRules) -> Option<Unstable> {
     }
     let level = crate::storage::read_level(world, false).ok();
     let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
-    let dimensions = settings.as_ref().and_then(|d| d.get("dimensions"));
-    (dimensions.is_some_and(|d| unstable_dimensions(d, &avail, &sel.enabled)) || unstable_data(&avail, &sel.enabled))
+    let none = Nbt::Compound(Vec::new());
+    let dimensions = settings.as_ref().and_then(|d| d.get("dimensions")).unwrap_or(&none);
+    (unstable_dimensions(dimensions, &avail, &sel.enabled) || unstable_data(&avail, &sel.enabled))
         .then_some(Unstable::Experimental)
 }
 
