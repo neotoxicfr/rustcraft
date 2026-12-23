@@ -378,8 +378,10 @@ hard-wired as long as no resource pack touches them; those a pack replaces or ad
   feature → packet never received. Behaviour not verified in game.
 - `post_effects` in the configuration phase: error on the official client; our choice (ignore)
   deliberately differs.
-- Creeper, spider: a read that falls exactly between two rows of the image takes the one the card chooses; ours are
-  stored from the top, the game's from the bottom, so the other row may be taken (one pixel). An effect
-  drawn from the files of a pack is stored like the game's.
+- Creeper, spider: some reads fall right between two rows of the image (corner of every mosaic block; first eye of the spider
+  when the height is a multiple of 10). The rounding of the coordinate then decides, and it often gives the row below,
+  not the corner. Our work images are therefore laid out and drawn like the game's (first row at the bottom,
+  `post_fx.wgsl`), and the spider's coordinate is computed at the vertices: against the game's files, creeper and
+  invert give the same bytes, spider and blur one level at most (RTX 5080, Vulkan).
 - Observed-entity effect and server list: the same effect requested twice would be applied
   twice (no deduplication seen).
