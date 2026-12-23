@@ -1005,21 +1005,7 @@ impl Server {
         // player, then removal for the others.
         let left = self.as_guest(i, |sv| {
             sv.stop_sleep_in_bed(true, false);
-            sv.award_custom("leave_game", 1);
-            let mut jobs = Vec::new();
-            jobs.push(crate::save::Job::Dat {
-                path: sv.pdata.path.clone(),
-                nbt: crate::nbtio::encode_root(&sv.player_nbt()),
-                backup: true,
-            });
-            sv.progress_save_jobs(&mut jobs);
-            let written = Arc::new(std::sync::atomic::AtomicU64::new(0));
-            jobs.push(crate::save::Job::Ack(written.clone(), 1));
-            let w = sv.writer.get_or_insert_with(crate::save::Writer::new);
-            w.send(jobs);
-            sv.close_menu(true);
-            // Written to their file, their vehicle and their pearls leave with them.
-            sv.unload_with_leaving_player();
+            let written = sv.write_leaving_guest();
             (sv.uuid, sv.player_id, sv.player_display_name(), sv.pos, sv.dim.name.clone(), written)
         });
         let (uuid, id, shown, pos, world, written) = left;
@@ -1047,6 +1033,36 @@ impl Server {
         // One player less in the world it stood in: that world's sleepers list refreshed.
         self.in_world(&world, Server::update_sleeping_list);
         eprintln!("lan: {name} left the game");
+    }
+
+    /// The installed guest leaves the game: counted, written to its file, then its vehicle and its
+    /// pearls leave with it. Returns the number that becomes 1 once the file is written.
+    fn write_leaving_guest(&mut self) -> Arc<std::sync::atomic::AtomicU64> {
+        self.award_custom("leave_game", 1);
+        let mut jobs = vec![crate::save::Job::Dat {
+            path: self.pdata.path.clone(),
+            nbt: crate::nbtio::encode_root(&self.player_nbt()),
+            backup: true,
+        }];
+        self.progress_save_jobs(&mut jobs);
+        let written = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        jobs.push(crate::save::Job::Ack(written.clone(), 1));
+        self.writer.get_or_insert_with(crate::save::Writer::new).send(jobs);
+        self.close_menu(true);
+        self.unload_with_leaving_player();
+        written
+    }
+
+    /// The host closes the world: the guests in game leave first, in their order. Unlike one who
+    /// leaves by itself, a guest in bed stays there: its file keeps the bed, freed when it is back.
+    pub(crate) fn lan_leave_at_closing(&mut self) {
+        while let Some(i) = self.lan.as_ref().and_then(|l| l.guests.iter().position(|g| g.joined)) {
+            self.as_guest(i, |sv| sv.write_leaving_guest());
+            if let Some(l) = &mut self.lan {
+                l.guests.remove(i);
+            }
+            self.mobs_forget_guest_seat(i);
+        }
     }
 
     /// Guest seat `seat` freed: the mobs of every world forget that guest, and the guests seated

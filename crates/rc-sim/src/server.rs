@@ -1683,13 +1683,13 @@ impl Server {
 
     /// Closing (§ 8): full save waiting for the writes, then lock released.
     pub(crate) fn close(&mut self) {
-        // The host leaves its bed before anything is written. A guest in bed does not: its file
-        // keeps the bed, freed when it comes back.
+        // The host leaves its bed before anything is written (a guest in bed does not).
         self.in_players_world(|sv| sv.stop_sleep_in_bed(true, false));
         self.join_light(crate::light_async::Site::Close);
         self.lan_close(); // S9
         self.stop_gen();
         self.stop_parked(); // S6
+        self.lan_leave_at_closing();
         self.mount_unload_with_player(); // F04: the vehicle leaves with the player
         self.award_custom("leave_game", 1); // S9: leaving statistic (like removing a player from the list)
         self.save(true);
