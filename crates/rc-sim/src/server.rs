@@ -580,10 +580,9 @@ impl Server {
         };
         // A world of an older version opens converted (`Level::read`), one of a newer version
         // as it is (after the backup offered by the world list), like the game. A world whose
-        // files are still to be moved (`ready_to_open`), or older than the conversion covers, is
-        // refused.
+        // files are still to be moved (`ready_to_open`) is refused.
         let version = level.data_version;
-        if rc_datafix::requires_file_fixing(version) || version < rc_datafix::OLDEST_CONVERTIBLE {
+        if rc_datafix::requires_file_fixing(version) {
             let e = Error::Refused(format!("world with data version {version}: open it first with the official game 26.3"));
             return fail(peer, e);
         }

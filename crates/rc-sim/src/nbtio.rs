@@ -213,17 +213,12 @@ pub(crate) fn upgrade(
     context: &rc_datafix::Context<'_>,
 ) -> rc_datafix::Outcome {
     let from = rc_datafix::data_version(root, kind);
-    #[cfg(test)]
-    if let Some(outcome) = made_up(root, from, context) {
-        return outcome;
-    }
-    rc_datafix::upgrade_from(kind, root, from, context)
+    upgrade_from(kind, root, from, context)
 }
 
-/// [`upgrade`] of data the game leaves at the version they were last changed in, `from`
-/// ([`rc_datafix::upgrade_from_or_unchanged`]).
+/// [`upgrade`] of data whose version was read elsewhere.
 #[must_use]
-pub(crate) fn upgrade_or_unchanged(
+pub(crate) fn upgrade_from(
     kind: rc_datafix::FileKind,
     root: &mut Nbt,
     from: i32,
@@ -233,7 +228,7 @@ pub(crate) fn upgrade_or_unchanged(
     if let Some(outcome) = made_up(root, from, context) {
         return outcome;
     }
-    rc_datafix::upgrade_from_or_unchanged(kind, root, from, context)
+    rc_datafix::upgrade_from(kind, root, from, context)
 }
 
 /// [`rc_datafix::upgrade_to`], for the file moves.
@@ -258,7 +253,8 @@ fn made_up(root: &Nbt, from: i32, context: &rc_datafix::Context<'_>) -> Option<r
     (context.generator != Some(wanted)).then_some(rc_datafix::Outcome::Failed(failure))
 }
 
-/// Tests: data of this version, which no version of the game wrote, are too old to be converted.
+/// Tests: data of this version, which no version of the game wrote, are never converted, as those of
+/// before 1.13 when the tables of the game are not to be had.
 #[cfg(test)]
 pub(crate) const UNCONVERTED: i32 = 7;
 

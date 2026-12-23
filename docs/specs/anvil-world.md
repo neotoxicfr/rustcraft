@@ -375,7 +375,7 @@ from the default values, format of `item-components.md`).
 Reading: `.dat`; if it is there and cannot be read, it is copied to
 `<uuid>_corrupted_<YYYY-MM-DD_HH-MM-SS>.dat` (local time) and `.dat_old` is read. Missing
 file ⇒ new player (world spawn point, `GameType`). A file that is read but not converted keeps the
-player out of the world (`datafix.md`, "Too old" and "Failed"). Writing: temporary file
+player out of the world (`datafix.md`, "Without the tables" and "Failed"). Writing: temporary file
 `<uuid>-<random>.dat` in `players/data`, then safe replacement with `.dat_old` (§ 8.2). The
 `advancements/` and `stats/` files are not touched at milestone 1.
 
@@ -510,7 +510,7 @@ failure replacing the one shown. Its details go to
 `level.dat` is first read, converted and written back (the game would fall back on `level.dat_old`,
 we do not: the "Edit" screen does not open on a damaged file), its former version kept as
 `level.dat_old`: version fields and `LastPlayed` of now, no brand added. A damaged file, one whose
-conversion fails, or a version the conversion does not cover: nothing is written, back to the title
+conversion fails, or a world whose files are still to be moved: nothing is written, back to the title
 screen. The dimensions worked on are those of the world, data packs included. The chunks counted are
 those with a sound header: known compression, length from 1 to the reserved sectors + 1, or external
 stream present. The first chunk whose conversion fails, or whose data are damaged past their first
@@ -533,12 +533,9 @@ converted like any other.
   rule before the conversion existed):
   - 5023 ⇒ opened as it is;
   - 4899 to 5022 (e.g. 5000) ⇒ opened, its data converted as it is read;
-  - from `OLDEST_CONVERTIBLE` (1515, `datafix.md`) to 4898 ⇒ upgraded first, its files moved, then
-    opened;
-  - older ⇒ refuse to open and suggest going through the official 26.3 game first;
+  - 4898 or older, or none (before 1.9) ⇒ upgraded first, its files moved, then opened;
   - newer ⇒ opened as it is, like the game, after the backup the world list offers.
-- Chunk with `DataVersion` < 5023, whatever the world's own version: converted as it is read from
-  `OLDEST_CONVERTIBLE` on; an older one is treated as not loadable (empty), never rewritten.
+- Chunk with `DataVersion` < 5023, or none, whatever the world's own version: converted as it is read.
 - World data pack other than `vanilla` that adds registries (biomes, dimensions…): taken at the
   opening, terrain included (`integrated-server.md`, "Data packs and terrain"). The dimensions a
   pack declares are not written back to `world_gen_settings.dat`, unlike the game: a world whose

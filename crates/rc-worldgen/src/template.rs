@@ -1125,10 +1125,10 @@ impl Templates {
         let mut r = rc_proto::Reader::new(&raw);
         let (_, mut root) = rc_proto::nbt::read_named(&mut r).ok()??;
         // A data pack's may be older: brought to this version like the game's, or read as it is when
-        // the conversion does not cover it yet.
+        // that cannot be done.
         let kind = rc_datafix::FileKind::Structure;
         let from = rc_datafix::data_version(&root, kind);
-        let outcome = rc_datafix::upgrade_from_or_unchanged(kind, &mut root, from, &Default::default());
+        let outcome = rc_datafix::upgrade_from(kind, &mut root, from, &Default::default());
         if let rc_datafix::Outcome::Failed(failure) = outcome {
             eprintln!("structure template: {failure}");
             return None;

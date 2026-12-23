@@ -5,7 +5,7 @@ use rc_sim::lock::SessionLock;
 use rc_sim::world_upgrade::{Progress, UpgradeError, Work};
 use rc_text::{Arg, Content};
 
-use super::tests::{OLDEST, REFUSE_THREADS, list, settle, solo, summary, tmp, write_settings};
+use super::tests::{REFUSE_THREADS, list, settle, solo, summary, tmp, write_settings};
 use super::upgrade::{Counts, Outcome, Shown, Upgrade, cancel_button};
 use super::*;
 
@@ -113,7 +113,7 @@ fn a_summary_says_what_the_game_says() {
     assert_eq!((old.data_version, old.played_version, old.version_name.as_deref()), (-1, 0, None));
     assert_eq!((old.last_played, old.copy_offer()), (0, Some(CopyOffer::FileFixing)));
     assert!(old.commands && old.hardcore && !old.corrupted && old.requires_file_fixing());
-    assert!(!old.can_play() && !old.can_edit(), "not converted yet");
+    assert!(old.can_play() && !old.can_edit(), "upgraded first");
 
     // The data say whether the files move, the version that last played it whether a copy is offered.
     let id = |v: i32| version(vec![("Name", text("x")), ("Id", Nbt::Int(v))]);
@@ -149,7 +149,6 @@ fn a_summary_says_what_the_game_says() {
 /// now?". The world stays locked until the answer; "No" and Escape go back to the list.
 #[test]
 fn an_old_world_is_upgraded_then_entered() {
-    OLDEST.set(Some(0));
     for entered in [true, false] {
         let (dir, mut s) = world("upgraded", BEFORE);
         s.upgrade = |dir, lock, _| {
@@ -177,7 +176,6 @@ fn an_old_world_is_upgraded_then_entered() {
             assert!(!out.iter().any(|o| matches!(o, Out::Open(..))));
         }
     }
-    OLDEST.set(None);
 }
 
 /// A world whose files are in place goes straight to its data packs, without the progress screen.
@@ -349,17 +347,14 @@ fn a_quick_launch_asks_the_same_questions() {
     std::fs::write(dir.join("level.dat"), b"not nbt").expect("level.dat");
     assert!(matches!(open(&dir).stack.last(), Some(Scr::Recover(r)) if !r.can));
 
-    // Too old for us: refused by the upgrade itself, the world left as it was.
+    // From before 1.13, and the tables of the installed game are not to be had.
     write_level(&dir, 100);
-    let level = std::fs::read(dir.join("level.dat")).expect("level.dat");
-    if rc_datafix::OLDEST_CONVERTIBLE > 100 {
-        let mut s = open(&dir);
-        let _ = s.apply(&lang(), vec![Msg::Close, Msg::Open(dir.clone(), Stage::Upgrade)]);
-        let _ = upgraded(&mut s);
-        let (title, message, _) = said(&s);
-        assert!(title == "upgradeWorld.aborted.title" && message.contains("Rustcraft"));
-        assert_eq!(std::fs::read(dir.join("level.dat")).expect("level.dat"), level);
-    }
+    let mut s = open(&dir);
+    s.upgrade = |_, _, _| Err(UpgradeError::Unsupported("no tables".into()));
+    let _ = s.apply(&lang(), vec![Msg::Close, Msg::Open(dir.clone(), Stage::Upgrade)]);
+    let _ = upgraded(&mut s);
+    let (title, message, _) = said(&s);
+    assert!(title == "upgradeWorld.aborted.title" && message.contains("installed game"));
 }
 
 /// A restored `level.dat` is that of an older world perhaps: "Continue" looks at it from the start.

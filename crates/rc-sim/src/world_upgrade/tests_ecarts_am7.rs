@@ -1,9 +1,45 @@
 //! The oldest worlds (1.2.1 to 1.12.2), beyond the comparisons with the official game's conversion of
 //! `tests_ecarts_am5`: what the running game does with what the conversion leaves to it.
 
+use super::tests_ecarts_am5::{cases, written};
+use super::*;
+use crate::blocks::probe::{Probe, state_string};
 use crate::commands::cmds_s9e::Services;
-use crate::nbtio;
 use crate::old_world_tests::snbt;
+
+/// Before 1.13, how a block joins its neighbours was not saved: the blocks of a world of 1.12.2 join
+/// again once the chunks around are there, over the edge of their chunk too. The old code refused the
+/// world.
+#[test]
+fn blocks_of_1_12_join_again() {
+    let Some(data) = rc_testdata::version_data().map(std::sync::Arc::new) else { return };
+    let case = cases().into_iter().find(|case| case.name == "world_1343_flat").expect("the world of 1.12.2");
+    let world = written(&case, "joined");
+    unattended(&world).expect("upgraded");
+    let mut p = Probe::open(&world, data);
+    let around: Vec<(i32, i32)> = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))).collect();
+    p.s.load_now(&around);
+    p.s.wake_chunks();
+    for (at, expected) in [
+        // Two fences, then one and that of the next chunk.
+        ([2, 4, 14], "oak_fence[east=true,north=false,south=false,waterlogged=false,west=false]"),
+        ([3, 4, 14], "oak_fence[east=false,north=false,south=false,waterlogged=false,west=true]"),
+        ([15, 4, 5], "oak_fence[east=true,north=false,south=false,waterlogged=false,west=false]"),
+        ([16, 4, 5], "oak_fence[east=false,north=false,south=false,waterlogged=false,west=true]"),
+        ([5, 4, 14], "redstone_wire[east=side,north=none,power=7,south=none,west=side]"),
+        ([8, 4, 13], "oak_stairs[facing=south,half=bottom,shape=outer_left,waterlogged=false]"),
+        ([8, 4, 14], "oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]"),
+        // Said by the other half, or by the block entity, and found again as the file is converted.
+        ([0, 5, 6], "oak_door[facing=south,half=upper,hinge=left,open=false,powered=false]"),
+        ([0, 5, 8], "lilac[half=upper]"),
+        ([13, 4, 2], "blue_bed[facing=north,occupied=false,part=head]"),
+        ([0, 4, 4], "potted_spruce_sapling"),
+    ] {
+        assert_eq!(state_string(&p.s, p.s.get(at)), format!("minecraft:{expected}"), "{at:?}");
+    }
+    drop(p);
+    let _ = std::fs::remove_dir_all(world.ancestors().nth(2).unwrap());
+}
 
 /// An animal tamed before 1.8 knows its owner by name: it belongs to that player again, and is saved
 /// with the player's identifier. The old code read an animal without an owner, wild.

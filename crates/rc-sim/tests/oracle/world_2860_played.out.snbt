@@ -277,6 +277,19 @@
             ],
             block_ticks: [],
             PostProcessing: [],
+            Level: {
+                Structures: {
+                    Starts: {
+                        Monument: {
+                            ChunkZ: 0,
+                            id: "Monument",
+                            Children: [{BB: [I; -29, 39, -29, 28, 61, 28], id: "OMB", GD: 0, O: 0}],
+                            ChunkX: 0
+                        }
+                    },
+                    References: {Monument: [L; 0]}
+                }
+            },
             DataVersion: 5023,
             fluid_ticks: []
         },
@@ -292,6 +305,9 @@
             sections: [{biomes: {palette: ["minecraft:plains"]}, Y: -4b}],
             block_ticks: [],
             PostProcessing: [],
+            Level: {
+                Structures: {Starts: {}, References: {Monument: [L; 0], Desert_Pyramid: [L; 12884901897]}}
+            },
             DataVersion: 5023,
             fluid_ticks: []
         }

@@ -13,9 +13,8 @@ first brings it to its own version, then reads it as current data. Rustcraft doe
   advancements and the world's saved data; 500 for a structure template; 0 for the options; 4649
   for the debug screen profile. Any integer width is read, cut to 32 bits.
 - Data of a newer version is read as it is (the world list offers a backup first).
-- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 1515 for now:
-  1.13) is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
-  what the world list says of a `level.dat`, converted from any version.
+- Every older version is converted, back to the first one of this format of worlds (1.2.1, which wrote
+  no version). Data from before 1.13 need tables of the installed game: see "Without the tables" below.
 
 ## World list and file moves
 
@@ -26,10 +25,11 @@ italics; any newer world shows "Play" and has its data converted as it opens, wi
 re-creation available. The upgrade (`crates/rc-sim/src/world_upgrade`: the eight file rules, the new
 world prepared apart then swapped in) runs behind the screens of `world-screens.md` § 1. A world
 opened without them is upgraded by the server before anything else of it is read, without a question,
-its progress in the log (at the first operation, then at most once a second). Worlds older than
-`OLDEST_CONVERTIBLE` keep their play button off, with one extra tooltip line. So far a newer world is
-refused too, and left as it was, when its `data` folder still holds one of the structure lists of
-before 1.13 (`Monument.dat`, `Temple.dat`...), which the first file rule reads.
+its progress in the log (at the first operation, then at most once a second).
+
+The first file rule reads the structure lists of before 1.13 (`Monument.dat`, `Temple.dat`...) that the
+`data` folder may still hold, in a newer world too, and copies them into the chunks. A saved data file
+without a version counts there as older than any (-1), not as 1343.
 
 An upgrade cut in the middle of the swap can leave the world's folder without `level.dat` and the
 upgraded world beside it, in `<world> upgraded`. Then nothing is created or opened in the first one
@@ -55,14 +55,14 @@ it was (`Outcome::Failed`).
 The registry has 416 rules up to 4899 and 16 above. Of the first, 335 change data in a world and are
 all written, in one file per range of versions and subject (`src/ranges`); 63 only add identifiers,
 which is the map's business; 18 concern the client's options and are not written, since nothing
-imports the official client's options file. Those from `OLDEST_CONVERTIBLE` on are in use: it goes down
-one range at a time, once its rules give the game's results on the reference conversions and a whole
-world of that range becomes what the game makes of it (`crates/rc-sim/tests/oracle`).
+imports the official client's options file. The rules give the game's results on the reference
+conversions, and a whole world of every range of versions becomes what the game makes of it
+(`crates/rc-sim/tests/oracle`).
 
 The rules from before 1.13 need three tables taken out of the player's installed game (old block
 states, old items by damage value, item numbers: `src/tables.rs`,
 `tools/extractor/datafix_tables`), the first time a file needs them: about 3 s, once per version of the
-game (`rc_data::datafix_tables`). Without them, data of version 1451 or older is reported too old.
+game (`rc_data::datafix_tables`). Without them, data of version 1451 or older is left as it is (`Outcome::TooOld`).
 
 Rules above 4899, all written: 4996 pot decorations (list of four item ids to four sides, missing
 or non-text entry a brick, an empty id keeps the list), 4996.1 decorated pot sherds (same; a pot
@@ -155,12 +155,21 @@ checkerboard one some of its biomes, counts as read there, so the pack's takes i
 `multi_noise` one whose list of biomes lost any does not.
 
 The files other than chunks and players keep the version their content was last changed in, so an
-up-to-date world holds older ones. One older than the chain covers that no rule changes up to there
-is converted from there (`upgrade_from_or_unchanged`).
+up-to-date world holds older ones.
 
-## Too old
+Two things the conversion leaves to the running game:
 
-Data older than the chain covers is never misread:
+- How a block from before 1.13 joins its neighbours (fences, stairs, dust...) was not saved: the
+  chunk is marked, and its blocks take their shape once the chunks around are there.
+- An animal tamed before 1.8 gives its owner by name: the identifier comes from the name cache
+  (`usercache.json`), otherwise from the profile service, otherwise it is that of a player without an
+  account (`Server::owner_of_name`).
+
+## Without the tables
+
+Data from before 1.13 when the tables of the installed game cannot be read (`Outcome::TooOld`) are
+never misread nor written over. A world whose files are to be moved is refused, and left as it was.
+In a newer one:
 
 - a chunk is skipped (`Skip::OldVersion`) before its status is read: neither "unfinished" (which
   would have it generated again over the player's terrain) nor empty; it is never rewritten;
@@ -176,8 +185,6 @@ Data older than the chain covers is never misread:
 - a structure template is read as it is (nothing is ever written over it);
 - structure starts are none.
 
-Each older version the chain gains lowers `OLDEST_CONVERTIBLE`, with its rules and map changes.
-
 ## Failed
 
 Data that stop the conversion stop the game's too, and what follows is the game's, but for points of
@@ -190,7 +197,7 @@ interest and a player waiting for entities (see "Known differences"). Where the 
   as it was; `.dat_old` is not tried either.
 - A chunk is damaged: the host is told, a new one is generated in its place.
 - An entity chunk is not read, and its file is never written over.
-- A points of interest chunk is read as absent, as a too old one is, and never written over.
+- A points of interest chunk is read as absent, as one without its tables is, and never written over.
 - Saved data are as good as absent, and the next save takes their place.
 - Statistics or advancements turn the player away (`multiplayer.disconnect.invalid_player_data`),
   and their files stay as they were.

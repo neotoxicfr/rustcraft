@@ -907,9 +907,9 @@ pub fn refresh_level(
     rules: crate::packs::OpenRules,
 ) -> Result<(String, Optimize), Error> {
     let mut level = crate::level::Level::from_root(read_level(world, false)?)?;
-    // The same worlds as at opening: what the conversion does not cover is never written over.
+    // The same worlds as at opening.
     let version = level.data_version;
-    if rc_datafix::requires_file_fixing(version) || version < rc_datafix::OLDEST_CONVERTIBLE {
+    if rc_datafix::requires_file_fixing(version) {
         return Err(Error::Refused(format!(
             "world with data version {version}: open it first with the official game 26.3"
         )));

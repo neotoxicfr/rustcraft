@@ -20,16 +20,13 @@ fn chunk_too_old() -> Nbt {
 }
 
 /// A chunk older than the conversion covers is refused on its version before its status: never
-/// "unfinished" (which has it generated over the player's terrain), with or without a version.
-/// The old code read the status first: a 1.16 chunk, whose status sits under `Level`, was
+/// "unfinished" (which has it generated over the player's terrain). The old code read the status first: a 1.16 chunk, whose status sits under `Level`, was
 /// unfinished and generated again.
 #[test]
 fn old_chunks_are_refused_before_their_status() {
     let mut old = chunk_too_old();
     assert_eq!(crate::chunk::upgrade(&mut old, OVERWORLD, None), Err(Skip::OldVersion(i64::from(UNCONVERTED))));
     assert_eq!(old, chunk_too_old(), "an old chunk is left as it is");
-    let mut unversioned = Nbt::Compound(vec![("Status".into(), Nbt::String("minecraft:noise".into()))]);
-    assert_eq!(crate::chunk::upgrade(&mut unversioned, OVERWORLD, None), Err(Skip::OldVersion(-1)));
     let Some(data) = rc_testdata::version_data() else { return };
     let states = crate::states::States::new(&data, Vec::new());
     let h = crate::dimension_height(&data, OVERWORLD);
