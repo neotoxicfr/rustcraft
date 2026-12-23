@@ -224,7 +224,16 @@ impl GenSettings {
 
     /// Flat generator (`minecraft:flat`).
     pub fn is_flat(&self, name: &str) -> bool {
-        self.dimension(name).and_then(|d| d.get("generator")?.get("type")?.as_str()) == Some("minecraft:flat")
+        self.generator_type(name) == Some("minecraft:flat")
+    }
+
+    /// World of every block state: the main world's generator is `minecraft:debug`.
+    pub fn is_debug(&self) -> bool {
+        self.generator_type("minecraft:overworld") == Some("minecraft:debug")
+    }
+
+    fn generator_type(&self, name: &str) -> Option<&str> {
+        self.dimension(name)?.get("generator")?.get("type")?.as_str()
     }
 }
 

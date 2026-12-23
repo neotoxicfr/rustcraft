@@ -209,6 +209,9 @@ pub struct Server {
     pub(crate) world: PathBuf,
     /// World generation settings, read once at opening (`dims.rs`).
     pub(crate) wgs: crate::dims::GenSettings,
+    /// World of every block state (`minecraft:debug` generator): no block of any of its
+    /// dimensions changes.
+    pub(crate) debug_world: bool,
     /// Portal tickets of the world the server works in (swapped with each world).
     pub(crate) portal_tickets: crate::dims::PortalTickets,
     lock: Option<SessionLock>,
@@ -587,6 +590,7 @@ impl Server {
             pcart: crate::minecart::PlayerCart::default(),
             maps: Box::default(), // S8
             peer,
+            debug_world: wgs.is_debug(),
             wgs,
             portal_tickets: crate::commands::cmds_world::read_portal_tickets(&dim.dir),
             world,
