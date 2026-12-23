@@ -144,6 +144,8 @@ pub(crate) struct View<'a> {
     pub lights: [[f32; 3]; 2],
     /// The screens, where nothing gets smaller with the distance.
     pub flat: bool,
+    /// Height of the image that it is drawn in; `None`: the one of the frame.
+    pub rows: Option<u32>,
 }
 
 /// Image on the card, and where the one of the entity is in it: left, top, right, bottom.

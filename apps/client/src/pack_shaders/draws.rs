@@ -185,7 +185,12 @@ impl Draws {
         self.batch = 0;
         self.current.clear();
         self.set(Block::Globals(values));
-        self.set(Block::TargetHeight(values.size.1));
+        self.set_rows(None);
+    }
+
+    /// Height of the image that the draws that follow go to; `None`: the one of the frame.
+    pub fn set_rows(&mut self, rows: Option<u32>) {
+        self.set(Block::TargetHeight(rows.unwrap_or(self.size.1)));
     }
 
     /// The [`Vertices::World`] that follow are numbered from 0 again. The game empties their buffer several times in a

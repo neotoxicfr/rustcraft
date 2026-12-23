@@ -183,12 +183,14 @@ impl Renderer {
                     fog: Some(&env.fog),
                     lights: directions(world_lights(self.shade == rc_mesh::wire::SHADE_NETHER)),
                     flat: false,
+                    rows: None,
                 };
                 let hand = View { projection: perspective(self.view.hud_fov), ..world };
                 let still = View { rotation: glam::Mat4::IDENTITY, eye: glam::Vec3::ZERO, fog: None, ..hand };
                 let totem = View { lights: directions(items_3d_lights()), ..still };
                 let of_screens = directions(crate::special::entity_in_ui_lights());
-                let screen = View { lights: of_screens, flat: true, ..still };
+                let rows = self.gui.rows_of_models(&self.device);
+                let screen = View { lights: of_screens, flat: true, rows, ..still };
                 let screens = screen_projection.map(|projection| View { projection, ..screen });
                 let views = [Some(world), self.view.hand.then_some(hand), self.view.hand.then_some(totem), screens];
                 e.record_for_packs((&self.device, &self.queue), packs, &self.lightmap, views);

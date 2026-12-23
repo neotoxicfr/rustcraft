@@ -441,6 +441,7 @@ impl EntityRenderer {
             if part != WORLD {
                 packs.draws.new_batch();
             }
+            packs.draws.set_rows(view.rows);
             for part in [Some(part), (part == WORLD).then_some(SILHOUETTES)].into_iter().flatten() {
                 faces.vertices.clear();
                 faces.pieces.clear();
@@ -456,6 +457,7 @@ impl EntityRenderer {
                 record(&kept, packs, &lightmap.1, (part, view), glints, &mut faces);
             }
         }
+        packs.draws.set_rows(None);
         kept.lightmap = Some(lightmap);
         self.for_packs = Some(kept);
     }

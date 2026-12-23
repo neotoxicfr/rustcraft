@@ -107,6 +107,12 @@ impl Gui {
         }
     }
 
+    /// Height of the image that the models of the frame are drawn in; `None`: they go straight to the screen.
+    pub fn rows_of_models(&self, device: &wgpu::Device) -> Option<u32> {
+        let shown = self.packs.as_ref()?.asides.shown[Aside::Models as usize].as_ref()?;
+        Some(shown.size(device, self.scale).1)
+    }
+
     /// Draws the models with `draw`, up to the edges of their place.
     pub(super) fn cut_models(&self, pass: &mut wgpu::RenderPass<'_>, draw: impl FnOnce(&mut wgpu::RenderPass<'_>)) {
         let Some(place) = self.model_box else { return draw(pass) };
@@ -182,6 +188,15 @@ impl Gui {
     }
 }
 
+impl Shown {
+    /// Of its image.
+    fn size(&self, device: &wgpu::Device, scale: u32) -> (u32, u32) {
+        let largest = device.limits().max_texture_dimension_2d;
+        let size = |units: i32| (units as u32 * scale).min(largest);
+        (size(self.place[2]), size(self.place[3]))
+    }
+}
+
 impl Asides {
     /// Forgets the frame before.
     pub(super) fn begin(&mut self) {
@@ -224,9 +239,7 @@ impl Asides {
     ) {
         for (shown, image) in self.shown.iter().zip(&mut self.images) {
             let Some(shown) = shown else { continue };
-            let largest = device.limits().max_texture_dimension_2d;
-            let size = |units: i32| (units as u32 * scale).min(largest);
-            let size = (size(shown.place[2]), size(shown.place[3]));
+            let size = shown.size(device, scale);
             if image.as_ref().is_none_or(|image| image.size != size) {
                 *image = Some(Image::new(device, format, size));
             }
