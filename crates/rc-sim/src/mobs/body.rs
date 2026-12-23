@@ -520,10 +520,16 @@ impl Server {
     }
 
     fn speed_factor(&self, m: &Mob) -> f32 {
-        // Soul Speed active, movement efficiency 1: no slowdown.
-        if m.boots.soul_active {
-            return 1.0;
+        let factor = self.block_speed_factor(m);
+        if factor == 1.0 {
+            return factor;
         }
+        // Movement efficiency (Soul Speed: 1, no slowdown).
+        let efficiency = m.worn.unmodeled_attribute("minecraft:movement_efficiency", 0.0).clamp(0.0, 1.0) as f32;
+        factor + efficiency * (1.0 - factor)
+    }
+
+    fn block_speed_factor(&self, m: &Mob) -> f32 {
         let here = m.block_pos();
         let s = self.st(here);
         let f = self.phys.speed_factor.get(s as usize).copied().unwrap_or(1.0);

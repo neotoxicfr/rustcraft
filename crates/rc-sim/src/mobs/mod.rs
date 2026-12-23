@@ -161,6 +161,8 @@ pub struct Mobs {
     pub index: index::MobIndex,
     /// World random for mobs (spawns, finalisations, sounds).
     pub rng: jrand::JRand,
+    /// Functions enchantments asked for, run once the entities are back in their lists.
+    pub(crate) enchantment_calls: Vec<crate::ench_fx::FunctionCall>,
     /// Player: last attacker (mob, timestamp), last mob hit.
     pub player_hurt_by: Option<(Ent, i32)>,
     /// Player: last player who hurt it (entity id, timestamp), credited with its death for 100
@@ -264,6 +266,7 @@ impl Default for Mobs {
             list: list::MobList::default(),
             index: index::MobIndex::default(),
             rng: jrand::JRand::from_time(0x5345_4153),
+            enchantment_calls: Vec::new(),
             player_hurt_by: None,
             player_hurt_by_player: None,
             player_attacker_died: false,

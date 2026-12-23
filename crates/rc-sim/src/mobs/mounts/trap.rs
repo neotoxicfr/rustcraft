@@ -33,7 +33,7 @@ pub struct Bolt {
     visual: bool,
     /// Entity id of the player who called it (channeling): `channeled_lightning` progress on every
     /// strike.
-    cause: Option<i32>,
+    pub(crate) cause: Option<i32>,
     /// Cells set on fire, and living entities struck by entity id (players and mobs share them).
     fires: i32,
     hit: Vec<i32>,
@@ -188,10 +188,15 @@ impl Server {
         self.add_bolt(pos, true, None);
     }
 
-    /// Real lightning (channeling: `cause` = thrown by the installed player; `/summon`: no cause).
+    /// Real lightning (`cause` = called by the installed player; `/summon`: no cause).
     /// Returns its entity identifier.
     pub(crate) fn spawn_lightning(&mut self, pos: [f64; 3], cause: bool) -> i32 {
-        self.add_bolt(pos, false, cause.then_some(self.player_id))
+        self.spawn_lightning_by(pos, cause.then_some(self.player_id))
+    }
+
+    /// Real lightning called by the player of entity `cause` (Channeling).
+    pub(crate) fn spawn_lightning_by(&mut self, pos: [f64; 3], cause: Option<i32>) -> i32 {
+        self.add_bolt(pos, false, cause)
     }
 
     /// Lightning entity sent to the client, ticked by `bolts_tick`, removed at end of life.

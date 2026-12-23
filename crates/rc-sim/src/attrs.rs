@@ -188,7 +188,7 @@ pub(crate) fn group_has(group: &str, slot: &str) -> bool {
     }
 }
 
-fn op_of(s: Option<&str>) -> i32 {
+pub(crate) fn op_of(s: Option<&str>) -> i32 {
     match s {
         Some("add_multiplied_base") => 1,
         Some("add_multiplied_total") => 2,
@@ -222,6 +222,8 @@ pub struct EquipAttrs {
     scale: Option<f32>,
     /// The body whose velocity the server simulates: it takes the attributes as they are sent.
     pub(crate) motion: crate::mobs::player_velocity::PlayerMotion,
+    /// Enchantments of the worn items tied to where the player stands (Soul Speed, Frost Walker).
+    pub(crate) worn: crate::ench_fx::WornEffects,
 }
 
 impl EquipAttrs {
@@ -236,6 +238,7 @@ impl EquipAttrs {
     pub(crate) fn forget_worn_equipment(&mut self) {
         self.last = Default::default();
         self.mods.clear();
+        self.worn = Default::default();
     }
 
     /// The player's scale (1 by default).

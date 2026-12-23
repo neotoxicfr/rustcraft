@@ -6,9 +6,7 @@
 
 use serde_json::Value;
 
-use crate::items::Items;
 use crate::player::Stack;
-use crate::progress::pred;
 use crate::resource_id::id_eq;
 use crate::server::Server;
 
@@ -34,14 +32,6 @@ pub fn slot_in_group(group: &str, slot: &str) -> bool {
         "armor" => matches!(slot, "feet" | "legs" | "chest" | "head" | "body"),
         g => g == slot,
     }
-}
-
-/// Level of an enchantment on a stack (`enchantments` component, item default included).
-pub fn level(items: &Items, s: &Stack, id: &str) -> i32 {
-    crate::enchanting::read_comp(items, s, "minecraft:enchantments")
-        .into_iter()
-        .find(|(k, _)| k == id)
-        .map_or(0, |(_, l)| l)
 }
 
 /// Value per level.
@@ -171,9 +161,8 @@ impl Server {
             }
             "match_tool" => self.ench_item_matches(ctx.tool, &c["predicate"]),
             "weather_check" => {
-                let w = &self.life.weather;
-                c["raining"].as_bool().is_none_or(|r| r == w.raining)
-                    && c["thundering"].as_bool().is_none_or(|t| t == w.thundering)
+                c["raining"].as_bool().is_none_or(|r| r == self.world_raining())
+                    && c["thundering"].as_bool().is_none_or(|t| t == self.world_thundering())
             }
             _ => false,
         }
@@ -244,28 +233,6 @@ impl Server {
             }
         }
         best.map(|b| b.1)
-    }
-
-    /// Ignition duration granted to projectile `p` by the weapon (`projectile_spawned` →
-    /// `ignite`), the requirements read with the projectile as the entity (random draws on the
-    /// level's random).
-    pub(crate) fn ench_spawn_fire(&mut self, s: &Stack, p: &super::Proj) -> i32 {
-        let ctx = pred::Ctx { this: Some(pred::Who::Proj(p)), origin: Some(p.pos), ..Default::default() };
-        let mut rng = self.life.rng;
-        let mut ticks = 0;
-        for (lvl, def) in self.ench_defs(s) {
-            let Some(Value::Array(a)) = def["effects"].get("minecraft:projectile_spawned") else { continue };
-            for x in a {
-                if x["effect"]["type"].as_str().is_some_and(|ty| id_eq(ty, "minecraft:ignite"))
-                    && x.get("requirements").is_none_or(|r| self.ench_req(r, &ctx, lvl, &mut rng))
-                {
-                    let secs = level_value(&x["effect"]["duration"], lvl);
-                    ticks = ticks.max((secs * 20.0).floor() as i32);
-                }
-            }
-        }
-        self.life.rng = rng;
-        ticks
     }
 }
 

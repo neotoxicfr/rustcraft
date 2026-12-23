@@ -305,7 +305,7 @@ impl Server {
                 self.mobs.list.put(i, o);
                 // G5-F04: thorns of the struck mob on the llama.
                 if hurt {
-                    self.post_attack_by(Ent::Mob(id), Some(Ent::Mob(s.owner)), "minecraft:spit");
+                    self.post_attack_by(Ent::Mob(id), Some(Ent::Mob(s.owner)), "minecraft:spit", None);
                 }
             }
         }

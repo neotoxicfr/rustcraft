@@ -42,6 +42,7 @@ pub(crate) mod rules;
 pub(crate) mod sculk_catalyst; // deaths heard, charges spreading the sculk
 pub(crate) mod sculk_sensor;
 pub(crate) mod redstone;
+mod providers;
 pub(crate) mod shape;
 pub(crate) mod speleothem;
 pub(crate) mod table;

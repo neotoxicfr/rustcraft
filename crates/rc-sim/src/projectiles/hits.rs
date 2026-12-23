@@ -1,5 +1,5 @@
 //! Impacts (impact against an entity, impact against a block): damage and knockback of arrows (crit,
-//! piercing, flame, punch, effects), trident (loyalty, channeling), snowball, egg
+//! piercing, punch, effects), trident (loyalty), snowball, egg
 //! (chicks), pearl (teleport, endermite), potions (splash, cloud), experience
 //! bottle, rocket (explosion), fireball; reactions of the blocks hit.
 
@@ -267,7 +267,7 @@ impl Server {
             if self.target_kind(t) != Some(Kind::EnderDragon) {
                 self.arrow_knockback(p, t);
                 // G5-F02d, G5-F04: thorns of the struck player or mob on the shooter.
-                self.post_attack_by(t, owner, ty);
+                self.post_attack_by(t, owner, ty, Some(p));
                 self.arrow_post_hurt(p, t);
                 // S9: `killed_by_arrow`. Arrow that pierced: the cumulative list of the killed, at
                 // each hit landed (even without a death); otherwise the target alone, if it dies.
@@ -510,8 +510,8 @@ impl Server {
         let state = self.st(b.pos);
         p.last_state = Some(state);
         self.block_projectile_hit(p, b);
-        if p.kind == PKind::Trident {
-            self.channeling_block(p, b);
+        if p.kind == PKind::Trident || p.weapon.is_some() {
+            self.projectile_weapon_hits_block(p, b);
         }
         let s = |v: f64| {
             if v > 0.0 {
@@ -610,7 +610,7 @@ impl Server {
         p.sync_arrow_flags();
     }
 
-    /// 8 damage (+ impaling), channeling, bounce.
+    /// 8 damage (+ impaling), the enchantments of the trident, bounce.
     fn trident_hit_entity(&mut self, p: &mut Proj, t: Ent) {
         let owner = self.proj_owner(p);
         let dmg = self.ench_damage(&p.item, p.kind, self.target_kind(t), 8.0);
@@ -618,9 +618,8 @@ impl Server {
         let kb = (-p.vel[0], -p.vel[2]);
         let hurt = self.proj_damage(t, "minecraft:trident", dmg, owner, kb);
         if hurt {
-            // G5-F02d, G5-F04: thorns of the struck player or mob, before the weapon's channeling.
-            self.post_attack_by(t, owner, "minecraft:trident");
-            self.channeling_entity(p, t);
+            // Thorns of the struck player or mob, then the enchantments of the trident (Channeling).
+            self.post_attack_by(t, owner, "minecraft:trident", Some(p));
             self.arrow_knockback_trident(p, t);
         }
         // Dodged enderman: neither sound nor bounce, the trident keeps going.
@@ -635,42 +634,6 @@ impl Server {
     fn arrow_knockback_trident(&mut self, p: &Proj, t: Ent) {
         // The trident carries no shooting weapon: no punch.
         let _ = (p, t);
-    }
-
-    /// Channeling on a target (thunderstorm, visible sky): lightning and thunder.
-    fn channeling_entity(&mut self, p: &Proj, t: Ent) {
-        if super::ench::level(&self.life.items, &p.item, "minecraft:channeling") <= 0 || !self.world_thundering() {
-            return;
-        }
-        let Some(pos) = self.ent_pos(t) else { return };
-        let bp = pos.map(|v| v.floor() as i32);
-        if !self.can_see_sky(bp) {
-            return;
-        }
-        // Thrown by the player: the "channeling" advancement follows the lightning's strikes.
-        let cause = self.proj_owner(p) == Some(Ent::Player);
-        self.proj_lightning(pos, cause);
-    }
-
-    /// Channeling on a lightning rod (thunderstorm, visible sky).
-    fn channeling_block(&mut self, p: &Proj, b: BlockHit) {
-        if super::ench::level(&self.life.items, &p.item, "minecraft:channeling") <= 0 || !self.world_thundering() {
-            return;
-        }
-        let name = self.state_name(self.st(b.pos)).to_owned();
-        if !name.ends_with("lightning_rod") || !self.can_see_sky(b.pos.map(|v| v)) {
-            return;
-        }
-        // Impact point brought back into the block.
-        let c = std::array::from_fn(|i| b.loc[i].clamp(f64::from(b.pos[i]), f64::from(b.pos[i] + 1)));
-        let cause = self.proj_owner(p) == Some(Ent::Player);
-        self.proj_lightning(c, cause);
-    }
-
-    /// Channeling lightning and thunder sound (volume 5).
-    fn proj_lightning(&mut self, pos: [f64; 3], cause: bool) {
-        self.spawn_lightning(pos, cause);
-        self.world_sound("minecraft:item.trident.thunder", 6, pos, 5.0, 1.0);
     }
 
     // ---------- Other projectiles ----------
@@ -764,7 +727,7 @@ impl Server {
                 if !self.proj_damage(t, ty, 5.0, owner, kb) {
                     self.set_fire_ent(t, before);
                 } else {
-                    self.post_attack_by(t, owner, ty); // G5-F02d, G5-F04: player or mob
+                    self.post_attack_by(t, owner, ty, Some(p)); // G5-F02d, G5-F04: player or mob
                 }
             }
             PKind::WindCharge | PKind::BreezeWindCharge => {
@@ -779,11 +742,11 @@ impl Server {
                 self.proj_damage(t, ty, if reflected { 1000.0 } else { 6.0 }, owner, kb);
                 self.mobs.fireballs.direct_large = false;
                 // G5-F02d, G5-F04: even without a hit dealt, like the game; player or mob.
-                self.post_attack_by(t, owner, ty);
+                self.post_attack_by(t, owner, ty, Some(p));
             }
             PKind::ShulkerBullet => self.shulker_bullet_hit(p, t, owner), // F15
             // F16: wither skull.
-            PKind::WitherSkull => self.wither_skull_hit_entity(t, owner, kb),
+            PKind::WitherSkull => self.wither_skull_hit_entity(p, t, owner, kb),
             _ => {}
         }
     }
@@ -849,7 +812,11 @@ impl Server {
             // G5-F06: burning trident on a TNT minecart, explosion before the damage.
             self.burning_arrow_on_tnt_cart(p, t, owner);
             let burning = Some(p.fire > 0);
-            self.with_direct(burning, |s| s.hurt_other(t, "minecraft:trident", owner, 8.0));
+            let (Target::Crystal(id) | Target::Proj(id) | Target::Cart(id)) = t else { return };
+            let at = self.e_pos(crate::commands::ents::E::Other(id));
+            if self.with_direct(burning, |s| s.hurt_other(t, "minecraft:trident", owner, 8.0)) {
+                self.trident_post_attack(p, id, at, owner);
+            }
             if !p.silent {
                 self.world_sound("minecraft:item.trident.hit", 6, p.pos, 1.0, 1.0);
             }

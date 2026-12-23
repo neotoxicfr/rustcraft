@@ -723,7 +723,10 @@ impl Server {
             if banned {
                 continue;
             }
-            let Some(ns) = self.eval_state_provider(&data["block_state_provider"], p) else { continue };
+            let mut rng = self.mobs.rng;
+            let state = self.eval_state_provider(&data["block_state_provider"], p, &mut rng);
+            self.mobs.rng = rng;
+            let Some(ns) = state else { continue };
             let ns = if data["update_from_neighbors"].as_bool().unwrap_or(true) {
                 self.update_from_neighbour_shapes(ns, p)
             } else {
@@ -783,77 +786,6 @@ impl Server {
         let facing = v.facing(s);
         let d = if v.get(s, PropKey::Type) == Some("left") { facing.clockwise() } else { facing.counter_clockwise() };
         rel(p, d)
-    }
-
-    /// State provider of the transformers: `rule_based` (rules then fallback), simple state
-    /// `{id, properties}` or `copy_properties` (properties of the old state copied).
-    fn eval_state_provider(&self, v: &Value, p: P) -> Option<u32> {
-        match v["type"].as_str() {
-            Some("minecraft:rule_based") => {
-                for r in v["rules"].as_array()? {
-                    if self.eval_block_predicate(&r["if_true"], p) {
-                        return self.eval_state_provider(&r["then"], p);
-                    }
-                }
-                let fb = &v["fallback"];
-                if fb.is_null() { None } else { self.eval_state_provider(fb, p) }
-            }
-            Some("minecraft:copy_properties") => {
-                let src = &v["source"];
-                let name = src["id"].as_str()?;
-                let mut props: Vec<(String, String)> = src["properties"]
-                    .as_object()
-                    .map(|m| m.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_owned()))).collect())
-                    .unwrap_or_default();
-                for (k, x) in self.props_of(self.get(p)) {
-                    match props.iter_mut().find(|(n, _)| *n == k) {
-                        Some(e) => e.1 = x,
-                        None => props.push((k, x)),
-                    }
-                }
-                self.state_with(name, &props)
-            }
-            Some("minecraft:simple_state_provider") => self.eval_state_provider(&v["state"], p),
-            _ => {
-                let name = v["id"].as_str().or_else(|| v["Name"].as_str())?;
-                let props: Vec<(String, String)> = v["properties"]
-                    .as_object()
-                    .or_else(|| v["Properties"].as_object())
-                    .map(|m| m.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_owned()))).collect())
-                    .unwrap_or_default();
-                self.state_with(name, &props)
-            }
-        }
-    }
-
-    /// Block predicates of the transformers (`all_of`, `any_of`, `not`, `matching_blocks`,
-    /// `matching_block_tag`, `offset` shift).
-    fn eval_block_predicate(&self, v: &Value, p: P) -> bool {
-        let off = v["offset"]
-            .as_array()
-            .map_or([0, 0, 0], |a| [0, 1, 2].map(|i| a.get(i).and_then(Value::as_i64).unwrap_or(0) as i32));
-        let q = [p[0] + off[0], p[1] + off[1], p[2] + off[2]];
-        match v["type"].as_str() {
-            Some("minecraft:all_of") => {
-                v["predicates"].as_array().is_some_and(|a| a.iter().all(|x| self.eval_block_predicate(x, p)))
-            }
-            Some("minecraft:any_of") => {
-                v["predicates"].as_array().is_some_and(|a| a.iter().any(|x| self.eval_block_predicate(x, p)))
-            }
-            Some("minecraft:not") => !self.eval_block_predicate(&v["predicate"], p),
-            Some("minecraft:true") => true,
-            Some("minecraft:matching_blocks") => {
-                let name = self.state_name(self.get(q)).to_owned();
-                match &v["blocks"] {
-                    Value::String(b) if b.starts_with('#') => self.btag(q, &b[1..]),
-                    Value::String(b) => *b == name,
-                    Value::Array(a) => a.iter().any(|x| x.as_str() == Some(name.as_str())),
-                    _ => false,
-                }
-            }
-            Some("minecraft:matching_block_tag") => v["tag"].as_str().is_some_and(|t| self.btag(q, t)),
-            _ => false,
-        }
     }
 
     /// Interaction loot table with a block (tool = held item), drawn in its sequence.

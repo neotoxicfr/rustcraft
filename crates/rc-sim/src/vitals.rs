@@ -1371,7 +1371,7 @@ impl Server {
                 self.hurt("minecraft:starve", 1.0);
             }
         }
-        self.player_boots_tick(); // G5-F02e: Frost Walker, Soul Speed
+        self.player_worn_tick(); // Frost Walker, Soul Speed
         if self.game_mode != 3 {
             self.environment_damage();
         } else {

@@ -1,5 +1,4 @@
-//! Contacts of entities with the blocks they cross (G5-F02e) and boots enchantments tied to
-//! the block stepped on.
+//! Contacts of entities with the blocks they cross (G5-F02e).
 //!
 //! Blocks crossed, after the movement of the tick: the entity's box (shrunk by 1e-5) is
 //! swept from its position at the start of the tick to its final position, axis by axis (Y,
@@ -19,11 +18,6 @@
 //! - big dripleaf: every entity on the ground above 11/16 of the cell tilts a flat leaf
 //!   without signal (mobs, items, orbs, falling blocks, TNT; the player in its own pass);
 //! - cauldrons: in the crossed-block pass (`inside_blocks`), whose deferred effects they share.
-//!
-//! Boots: Frost Walker (frosted ice disc on water; its immunity to hot floors is read from its
-//! `damage_immunity` effect, `ench_fx`) and Soul
-//! Speed (speed and movement efficiency on soul sand and soul soil, wear, particles and
-//! sound), from the game's enchantment files.
 
 use rc_data::PropKey;
 use rc_physics::Aabb;
@@ -65,25 +59,6 @@ fn kind_of(name: &str) -> u8 {
     }
 }
 
-/// Id of the Soul Speed modifiers (feet slot).
-const SOUL_ID: &str = "minecraft:enchantment.soul_speed/feet";
-
-/// State of the block-tied boots enchantments (player or mob).
-#[derive(Debug, Clone, Default)]
-pub struct Boots {
-    /// Block of the last evaluation (block change = new evaluation).
-    last: Option<P>,
-    /// On the ground at the previous tick (a landing restarts the evaluation, like the game).
-    grounded: bool,
-    /// Levels read on the worn boots at the last evaluation.
-    soul: i32,
-    frost: i32,
-    /// Soul Speed modifiers applied.
-    pub(crate) soul_active: bool,
-    /// Spectator player at the previous tick.
-    spectator: bool,
-}
-
 /// Contact state held by the server.
 #[derive(Debug, Default)]
 pub struct Contact {
@@ -122,8 +97,6 @@ pub struct Contact {
     pub(crate) push_moves: Vec<rc_physics::body::Move>,
     /// The record of a pushed mob's push, lent in place of its tick's movements (reused).
     pub(crate) mob_push_moves: crate::inside_blocks::Moves,
-    /// Player's boots.
-    pub(crate) player: Boots,
 }
 
 /// A cell seen by the walk of a movement and the segment (start, end) that saw it: the shape
@@ -637,52 +610,9 @@ impl Server {
         self.cauldron_lower(p, s);
     }
 
-    // --- Boots: Frost Walker, Soul Speed. ---
-
-    /// Block under the feet that governs movement (0.500001 under the feet): soul sand or soul
-    /// soil.
-    fn soul_block_below(&self, pos: [f64; 3], support: Option<P>) -> bool {
-        let p = self.on_pos(pos, support, 0.500_001);
-        self.btag_id(p, crate::tag_bits::TagId::SoulSpeedBlocks)
-    }
-
-    /// Frosted ice disc of Frost Walker (radius 3 + level − 1, capped at 16) under the entity:
-    /// source water under air, with no entity in the way.
-    fn frost_disk(&mut self, pos: [f64; 3], level: i32, src: Ent) {
-        let dist = (3 + level - 1).clamp(0, 16);
-        let c = [pos[0].floor() as i32, pos[1].floor() as i32 - 1, pos[2].floor() as i32];
-        let ice = self.default_state("minecraft:frosted_ice");
-        let r2 = f64::from(dist * dist);
-        for z in c[2] - dist..=c[2] + dist {
-            for x in c[0] - dist..=c[0] + dist {
-                let p = [x, c[1], z];
-                let (dx, dz) = (f64::from(x) + 0.5 - pos[0], f64::from(z) + 0.5 - pos[2]);
-                if dx * dx + dz * dz >= r2 {
-                    continue;
-                }
-                let s = self.get(p);
-                if self.state_name(s) != "minecraft:water" || self.view().get_int(s, PropKey::Level) != 0 {
-                    continue;
-                }
-                if !matches!(
-                    self.bname([x, c[1] + 1, z]),
-                    "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
-                ) {
-                    continue;
-                }
-                if !self.frost_unobstructed(p) {
-                    continue;
-                }
-                if self.set_update(p, ice) {
-                    self.game_event_block("minecraft:block_place", p, Some(src), None);
-                }
-            }
-        }
-    }
-
     /// No entity that gets in the way of placement (living entities other than spectators,
     /// falling blocks, TNT, minecarts) intersects the cube `p`.
-    fn frost_unobstructed(&self, p: P) -> bool {
+    pub(crate) fn cube_unobstructed(&self, p: P) -> bool {
         let [x, y, z] = p.map(f64::from);
         let b = Aabb { min: [x, y, z], max: [x + 1.0, y + 1.0, z + 1.0] };
         let hit = |o: &Aabb| (0..3).all(|i| o.max[i] > b.min[i] && o.min[i] < b.max[i]);
@@ -695,193 +625,6 @@ impl Server {
         !self.bs.entities.list.iter().any(|e| !e.removed && hit(&Self::entity_box(e)))
             && !self.carts.list.iter().flatten().any(|c| !c.removed && hit(&c.bbox()))
     }
-
-    /// Player's boots, at the start of its tick: Soul Speed particles and sound, then
-    /// block-tied effects when it changes (or on landing, on a change of boots, on leaving
-    /// spectator mode).
-    pub(crate) fn player_boots_tick(&mut self) {
-        let spectator = self.game_mode == 3;
-        let (soul, frost) = self.slots[8].as_ref().map_or((0, 0), |b| {
-            let it = &self.life.items;
-            (it.enchantment(b, "minecraft:soul_speed"), it.enchantment(b, "minecraft:frost_walker"))
-        });
-        let mut st = std::mem::take(&mut self.contact.player);
-        // No relevant boots nor effect in progress: nothing to evaluate (common case, no query).
-        if soul == 0 && frost == 0 && !st.soul_active && st.soul == 0 && st.frost == 0 {
-            st.last = None;
-            st.grounded = self.on_ground;
-            st.spectator = spectator;
-            self.contact.player = st;
-            return;
-        }
-        let flying = self.flying || self.proj_player.fall_flying;
-        let support = self.player_support();
-        let on_soul = self.soul_block_below(self.pos, support);
-        let ground = self.on_ground;
-        // Tick effects (periodic, every 5 ticks).
-        if soul > 0 && !spectator && !self.life.vit.dead {
-            let k = self.player_known_movement();
-            let moving = (k[0] * 20.0).powi(2) + (k[2] * 20.0).powi(2) >= MIN_SPEED * MIN_SPEED;
-            let due = !flying && ground && moving && on_soul && self.life.vit.age.is_multiple_of(5);
-            if due {
-                let w = self.player_dims().0;
-                let rx = self.life.rng.next_double();
-                let rz = self.life.rng.next_double();
-                let at = [self.pos[0] + (rx - 0.5) * w, self.pos[1] + 0.1, self.pos[2] + (rz - 0.5) * w];
-                self.particles("minecraft:soul", at, [(k[0] * -0.2) as f32, 0.1, (k[2] * -0.2) as f32], 1.0, 0);
-            }
-            let chance = self.life.rng.next_float() < 0.35;
-            if chance && due {
-                let pitch = 0.6 + self.life.rng.next_float() * 0.4;
-                self.play_sound("minecraft:particle.soul_escape", 7, self.pos, 0.6, pitch);
-            }
-        }
-        // Block-tied evaluation.
-        let pos = self.pos.map(|v| v.floor() as i32);
-        let changed_boots = soul != st.soul || frost != st.frost;
-        if changed_boots && st.soul_active {
-            self.player_soul_mods(false, st.soul);
-            st.soul_active = false;
-        }
-        if spectator {
-            if st.soul_active {
-                self.player_soul_mods(false, st.soul);
-                st.soul_active = false;
-            }
-        } else if !self.life.vit.dead {
-            let landed = ground && !st.grounded;
-            if st.last != Some(pos) || landed || changed_boots || st.spectator {
-                let vehicle = self.player_riding_any();
-                if frost > 0 && ground && !vehicle {
-                    self.frost_disk(self.pos, frost, Ent::Player);
-                }
-                if soul > 0 {
-                    let want = soul_wanted(st.soul_active, vehicle, flying, on_soul, ground);
-                    if want != st.soul_active {
-                        self.player_soul_mods(want, soul);
-                        st.soul_active = want;
-                    }
-                    let wear = self.life.rng.next_float() < 0.04 * soul as f32;
-                    if wear && ground && on_soul {
-                        self.hurt_item(8, 1);
-                    }
-                }
-            }
-        }
-        st.last = Some(pos);
-        st.grounded = ground;
-        st.soul = soul;
-        st.frost = frost;
-        st.spectator = spectator;
-        self.contact.player = st;
-    }
-
-    /// Soul Speed modifiers of the player applied or removed.
-    fn player_soul_mods(&mut self, on: bool, level: i32) {
-        let mods = &mut self.life.attrs.mods;
-        mods.retain(|m| m.id != SOUL_ID);
-        if on {
-            for (attr, amount) in
-                [("minecraft:movement_speed", soul_speed_bonus(level)), ("minecraft:movement_efficiency", 1.0)]
-            {
-                mods.push(crate::attrs::EquipMod { attr: attr.to_owned(), id: SOUL_ID.to_owned(), amount, op: 0 });
-            }
-        }
-    }
-
-    /// Tick effects of a mob's boots (start of the base tick).
-    pub(crate) fn mob_boots_tick_effects(&mut self, m: &mut Mob) {
-        let Some(b) = m.equipment[2].as_ref() else { return };
-        let soul = self.life.items.enchantment(b, "minecraft:soul_speed");
-        if soul <= 0 {
-            return;
-        }
-        let v = m.vel;
-        let moving = (v[0] * 20.0).powi(2) + (v[2] * 20.0).powi(2) >= MIN_SPEED * MIN_SPEED;
-        let due = m.on_ground && moving && m.tick_count % 5 == 0 && self.soul_block_below(m.pos(), m.support);
-        if due {
-            let w = f64::from(m.width());
-            let rx = m.rng.next_double();
-            let rz = m.rng.next_double();
-            let at = [m.pos()[0] + (rx - 0.5) * w, m.pos()[1] + 0.1, m.pos()[2] + (rz - 0.5) * w];
-            self.particles("minecraft:soul", at, [(v[0] * -0.2) as f32, 0.1, (v[2] * -0.2) as f32], 1.0, 0);
-        }
-        let chance = self.life.rng.next_float() < 0.35;
-        if chance && due && !m.x.silent {
-            let pitch = 0.6 + m.rng.next_float() * 0.4;
-            self.mob_sound(m, "minecraft:particle.soul_escape", 0.6, pitch);
-        }
-    }
-
-    /// Block-tied effects of a mob's boots (after the air supply of the base tick).
-    pub(crate) fn mob_boots_location(&mut self, m: &mut Mob) {
-        let (soul, frost) = m.equipment[2].as_ref().map_or((0, 0), |b| {
-            let it = &self.life.items;
-            (it.enchantment(b, "minecraft:soul_speed"), it.enchantment(b, "minecraft:frost_walker"))
-        });
-        let st = m.boots.clone();
-        if soul == 0 && frost == 0 && !st.soul_active && st.soul == 0 && st.frost == 0 {
-            m.boots.last = None;
-            m.boots.grounded = m.on_ground;
-            return;
-        }
-        let pos = m.block_pos();
-        let changed_boots = soul != st.soul || frost != st.frost;
-        let mut active = st.soul_active;
-        if changed_boots && active {
-            m.attrs.speed.remove_mod(SOUL_ID);
-            active = false;
-        }
-        let landed = m.on_ground && !st.grounded;
-        if m.alive() && (st.last != Some(pos) || landed || changed_boots) {
-            let vehicle = m.mount.vehicle.is_some();
-            if frost > 0 && m.on_ground && !vehicle {
-                self.frost_disk(m.pos(), frost, Ent::Mob(m.id));
-            }
-            if soul > 0 {
-                // Mob gliding is not simulated: never "flying".
-                let flying = false;
-                let on_soul = self.soul_block_below(m.pos(), m.support);
-                let want = soul_wanted(active, vehicle, flying, on_soul, m.on_ground);
-                if want && !active {
-                    m.attrs.speed.set_mod(SOUL_ID, soul_speed_bonus(soul), 0);
-                } else if !want && active {
-                    m.attrs.speed.remove_mod(SOUL_ID);
-                }
-                active = want;
-                let wear = self.life.rng.next_float() < 0.04 * soul as f32;
-                if wear && m.on_ground && on_soul {
-                    self.mob_hurt_boots(m, 1);
-                }
-            }
-        }
-        m.boots.soul_active = active;
-        m.boots.last = Some(pos);
-        m.boots.grounded = m.on_ground;
-        m.boots.soul = soul;
-        m.boots.frost = frost;
-    }
-
-    /// Wear of a mob's boots (Unbreaking by the item's kind); broken: removed, event 52.
-    fn mob_hurt_boots(&mut self, m: &mut Mob, n: i32) {
-        self.mob_hurt_slot(m, 2, n);
-    }
-}
-
-/// Minimum speed (blocks per second) of the Soul Speed tick effects.
-const MIN_SPEED: f64 = 9.999_999_747_378_752e-6;
-
-/// Soul Speed speed bonus: 0.0405 + 0.0105 per level beyond the first (computed in single
-/// precision, like the game's per-level values).
-fn soul_speed_bonus(level: i32) -> f64 {
-    f64::from(0.0405f32 + 0.0105f32 * (level - 1) as f32)
-}
-
-/// Condition of the Soul Speed modifiers: never in a vehicle or flying; once active, they
-/// stay as long as the entity is on a soul block or in the air; inactive, they are applied on
-/// a soul block.
-fn soul_wanted(active: bool, vehicle: bool, flying: bool, on_soul: bool, ground: bool) -> bool {
-    !vehicle && !flying && (on_soul || (active && !ground))
 }
 
 /// Horizontal movement of the tick large enough for the berry bush to sting (0.003 on an

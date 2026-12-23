@@ -902,7 +902,9 @@ impl Server {
                 let air = self.view().is_air(state);
                 let mut progress = 1.0;
                 if !air {
-                    // Hit of the block (egg, note, ore), then progress from the previous state.
+                    // Enchantments of the main hand on the block, its own reaction to the hit (egg,
+                    // note, ore), then progress from the previous state.
+                    self.player_weapon_hits_block(pos, state);
                     self.block_attack(pos, state);
                     progress = self.mine_gain(state);
                 }

@@ -8,13 +8,20 @@
 //! Conditions: the loot condition evaluator (`progress::pred`), with `random_chance` drawn here
 //! on the world's random (chance by enchantment level). Value effects: the victim's random.
 
+mod location;
+mod world;
+
 use serde_json::Value;
+
+pub(crate) use location::WornEffects;
+pub(crate) use world::FunctionCall;
 
 use crate::commands::ents::E;
 use crate::mobs::mob::{Ent, Mob, SLOT_NAMES};
 use crate::player::Stack;
 use crate::progress::pred::{Ctx, Dmg, Who};
 use crate::projectiles::ench::level_value;
+use crate::projectiles::{PKind, Proj};
 use crate::randsrc::Rand;
 use crate::server::Server;
 
@@ -26,6 +33,8 @@ pub(crate) enum Side<'a> {
     Player,
     Mob(&'a mut Mob),
     Cart(&'a mut crate::minecart::Cart),
+    /// A projectile: through which a hit was dealt, or on which its weapon acts.
+    Proj(&'a mut Proj),
     Other(E, [f64; 3]),
     /// As the attacker only: the victim itself (hit by its own projectile). `Hit::side` and
     /// `Hit::split` resolve it to the victim.
@@ -37,7 +46,7 @@ impl Side<'_> {
         match self {
             Side::Player => Some(Ent::Player),
             Side::Mob(m) => Some(Ent::Mob(m.id)),
-            Side::Cart(_) | Side::Other(..) | Side::Itself => None,
+            Side::Cart(_) | Side::Proj(_) | Side::Other(..) | Side::Itself => None,
         }
     }
 
@@ -46,6 +55,7 @@ impl Side<'_> {
             Side::Player => Who::E(E::Player),
             Side::Mob(m) => Who::Mob(m),
             Side::Cart(c) => Who::E(E::Other(c.id)),
+            Side::Proj(p) => Who::Proj(p),
             Side::Other(e, _) => Who::E(*e),
             Side::Itself => unreachable!("resolved to the victim by Hit::side"),
         }
@@ -57,6 +67,8 @@ impl Side<'_> {
 enum Role {
     Victim,
     Attacker,
+    /// The projectile through which the hit was dealt.
+    Projectile,
 }
 
 /// A landed hit, for its after-hit effects.
@@ -65,6 +77,8 @@ pub(crate) struct Hit<'a> {
     pub victim: Side<'a>,
     /// Entity responsible for the hit (`attacker`); absent or gone: none.
     pub attacker: Option<Side<'a>>,
+    /// The projectile through which the hit was dealt, when it is one.
+    pub proj: Option<Side<'a>>,
     /// Hit dealt by the attacker itself (melee); false: through a projectile or another entity.
     pub direct: bool,
 }
@@ -74,17 +88,24 @@ impl<'a> Hit<'a> {
         match (r, &self.attacker) {
             (Role::Victim, _) | (Role::Attacker, Some(Side::Itself)) => Some(&self.victim),
             (Role::Attacker, a) => a.as_ref(),
+            (Role::Projectile, _) => self.proj.as_ref(),
         }
     }
 
     /// The side `r` mutable and the other side readable (none when both are the same entity).
     fn split(&mut self, r: Role) -> (Option<&mut Side<'a>>, Option<&Side<'a>>) {
         match (r, &mut self.attacker) {
+            (Role::Projectile, _) => (self.proj.as_mut(), None),
             (_, Some(Side::Itself)) => (Some(&mut self.victim), None),
             (Role::Victim, a) => (Some(&mut self.victim), a.as_ref()),
             (Role::Attacker, a) => (a.as_mut(), Some(&self.victim)),
         }
     }
+}
+
+/// The projectile carries the weapon it was shot with, or is that weapon (trident).
+fn carries_weapon(k: PKind) -> bool {
+    matches!(k, PKind::Arrow | PKind::SpectralArrow | PKind::Trident)
 }
 
 /// Equipment slot of the player for a slot index (`SLOT_NAMES`): none for body and saddle.
@@ -112,7 +133,8 @@ fn chance_of(v: &Value, lvl: i32) -> f32 {
     }
 }
 
-/// Float provider (constant or uniform: sound volume, contact damage), sampled on `rng`.
+/// Float provider (constant, uniform, clamped normal or trapezoid: sound volume, contact damage,
+/// particle speed), sampled on `rng`.
 pub(crate) fn sample(v: &Value, rng: &mut dyn Rand) -> f32 {
     if let Some(n) = v.as_f64() {
         return n as f32;
@@ -121,6 +143,18 @@ pub(crate) fn sample(v: &Value, rng: &mut dyn Rand) -> f32 {
         "uniform" => {
             let (lo, hi) = (v["min_inclusive"].as_f64().unwrap_or(0.0) as f32, v["max_exclusive"].as_f64().unwrap_or(0.0) as f32);
             rng.next_float() * (hi - lo) + lo
+        }
+        "clamped_normal" => {
+            let float = |k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
+            let drawn = float("mean") + rng.next_gaussian() as f32 * float("deviation");
+            drawn.max(float("min")).min(float("max"))
+        }
+        "trapezoid" => {
+            let float = |k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
+            let range = float("max") - float("min");
+            let start = (range - float("plateau")) / 2.0;
+            let end = range - start;
+            float("min") + rng.next_float() * end + rng.next_float() * start
         }
         _ => v["value"].as_f64().unwrap_or(1.0) as f32,
     }
@@ -320,7 +354,7 @@ impl Server {
 
     /// [`Self::blow_value`] of the installed player's blow of type `ty` on `victim`.
     pub(crate) fn player_blow_value(&mut self, victim: Side<'_>, ty: &str, w: Option<&Stack>, component: &str, base: f32) -> f32 {
-        self.blow_value(&mut Hit { ty, victim, attacker: Some(Side::Player), direct: true }, w, component, base)
+        self.blow_value(&mut Hit { ty, victim, attacker: Some(Side::Player), proj: None, direct: true }, w, component, base)
     }
 
     /// [`Self::blow_value`] of the blow of type `ty` of mob `m` (held outside the list) on `t`.
@@ -328,11 +362,11 @@ impl Server {
         let Some(w) = w.filter(|w| enchanted(&self.life.items, w)) else { return base };
         let attacker = Some(Side::Mob(m));
         match t {
-            Ent::Player => self.blow_value(&mut Hit { ty, victim: Side::Player, attacker, direct: true }, Some(w), component, base),
+            Ent::Player => self.blow_value(&mut Hit { ty, victim: Side::Player, attacker, proj: None, direct: true }, Some(w), component, base),
             Ent::Mob(id) => {
                 let Some(i) = self.mob_index(id) else { return base };
                 let Some(mut o) = self.mobs.list.take(i) else { return base };
-                let mut hit = Hit { ty, victim: Side::Mob(o.as_mut()), attacker, direct: true };
+                let mut hit = Hit { ty, victim: Side::Mob(o.as_mut()), attacker, proj: None, direct: true };
                 let value = self.blow_value(&mut hit, Some(w), component, base);
                 self.mobs.list.put(i, o);
                 value
@@ -372,23 +406,25 @@ impl Server {
     pub(crate) fn post_attack(&mut self, hit: &mut Hit<'_>, weapon: Option<&Stack>) {
         if let Side::Other(e, _) = hit.victim {
             for (k, s) in self.other_enchanted_gear(e) {
-                self.post_attack_item(hit, &s, Role::Victim, k);
+                self.post_attack_item(hit, &s, Role::Victim, Some(k));
             }
         }
         for k in 0..8 {
             let s = match &hit.victim {
                 Side::Player => player_slot(self.held, k).and_then(|i| self.slots[i].as_ref()),
                 Side::Mob(m) => m.equipment[k].as_ref(),
-                Side::Cart(_) | Side::Other(..) | Side::Itself => None,
+                Side::Cart(_) | Side::Proj(_) | Side::Other(..) | Side::Itself => None,
             };
             // Only an enchanted item is copied (the effects may change the slot while they run).
             let Some(s) = s.filter(|s| enchanted(&self.life.items, s)).cloned() else { continue };
-            self.post_attack_item(hit, &s, Role::Victim, k);
+            self.post_attack_item(hit, &s, Role::Victim, Some(k));
         }
-        if let Some(w) = weapon
-            && hit.attacker.is_some()
-        {
-            self.post_attack_item(hit, w, Role::Attacker, 0);
+        let Some(w) = weapon else { return };
+        if hit.attacker.is_some() {
+            self.post_attack_item(hit, w, Role::Attacker, Some(0));
+        } else if matches!(&hit.proj, Some(Side::Proj(p)) if p.kind == PKind::Trident) {
+            // A trident nobody threw acts by itself, whatever the slots of its enchantments.
+            self.post_attack_item(hit, w, Role::Attacker, None);
         }
     }
 
@@ -396,7 +432,7 @@ impl Server {
     /// (`victim` at `pos`: another local-network player, armor stand, mannequin, crystal): the
     /// victim's equipment (thorns), then the weapon.
     pub(crate) fn player_weapon_post_attack(&mut self, victim: E, pos: [f64; 3], ty: &str, weapon: Option<&Stack>) {
-        let mut hit = Hit { ty, victim: Side::Other(victim, pos), attacker: Some(Side::Player), direct: true };
+        let mut hit = Hit { ty, victim: Side::Other(victim, pos), attacker: Some(Side::Player), proj: None, direct: true };
         self.post_attack(&mut hit, weapon);
     }
 
@@ -405,26 +441,37 @@ impl Server {
     pub(crate) fn melee_post_attack(&mut self, m: &mut Mob, t: Ent, ty: &str, weapon: Option<&Stack>) {
         match t {
             Ent::Player => {
-                let mut hit = Hit { ty, victim: Side::Player, attacker: Some(Side::Mob(m)), direct: true };
+                let mut hit = Hit { ty, victim: Side::Player, attacker: Some(Side::Mob(m)), proj: None, direct: true };
                 self.post_attack(&mut hit, weapon);
             }
             Ent::Mob(id) => {
                 let Some(i) = self.mob_index(id) else { return };
                 let Some(mut o) = self.mobs.list.take(i) else { return };
-                let mut hit = Hit { ty, victim: Side::Mob(o.as_mut()), attacker: Some(Side::Mob(m)), direct: true };
+                let mut hit = Hit { ty, victim: Side::Mob(o.as_mut()), attacker: Some(Side::Mob(m)), proj: None, direct: true };
                 self.post_attack(&mut hit, weapon);
                 self.mobs.list.put(i, o);
             }
         }
     }
 
-    /// After-hit effects of a hit on `t` caused by `by` through a projectile or another entity: the
-    /// victim's equipment only (thorns on the shooter); the shooter is looked up in the list.
-    pub(crate) fn post_attack_by(&mut self, t: Ent, by: Option<Ent>, ty: &str) {
+    /// After-hit effects of a hit on `t` caused by `by` through the projectile `proj` or another
+    /// entity (fangs, spit): the victim's equipment (thorns on the shooter), then the weapon, which
+    /// is the one the arrow or the trident carries, and for the others what the shooter holds. The
+    /// shooter is looked up in the list.
+    pub(crate) fn post_attack_by(&mut self, t: Ent, by: Option<Ent>, ty: &str, proj: Option<&mut Proj>) {
         // The installed player as the victim of another player's projectile: that player, not
         // installed, is the attacker.
         let other_shooter = self.proj.other_player_hit.as_ref().filter(|_| by.is_none() && t == Ent::Player);
         let other_shooter = other_shooter.and_then(|h| h.author.as_ref()).map(|a| a.id);
+        let weapon = match (proj.as_deref().filter(|p| carries_weapon(p.kind)), by, other_shooter) {
+            (Some(p), ..) if p.kind == PKind::Trident => Some(&p.item),
+            (Some(p), ..) => p.weapon.as_ref(),
+            (None, Some(Ent::Player), _) => self.slots[36 + self.held as usize].as_ref(),
+            (None, Some(Ent::Mob(id)), _) => self.mob_ref(id).and_then(|m| m.equipment[0].as_ref()),
+            (None, None, Some(id)) => self.other_player(id).and_then(|c| c.slots[36 + c.held as usize].as_ref()),
+            (None, None, None) => None,
+        };
+        let weapon = weapon.filter(|w| enchanted(&self.life.items, w)).cloned();
         // Hit by its own projectile (`by == t`): the victim is its own attacker, like the game (its
         // thorns hurt it and wear the piece).
         let take = |s: &mut Server, id: i32| s.mob_index(id).and_then(|i| Some((i, s.mobs.list.take(i)?)));
@@ -450,13 +497,33 @@ impl Server {
             Some((_, v)) => Side::Mob(v.as_mut()),
             None => Side::Player,
         };
-        let mut hit = Hit { ty, victim: victim_side, attacker, direct: false };
-        self.post_attack(&mut hit, None);
+        let mut hit = Hit { ty, victim: victim_side, attacker, proj: proj.map(Side::Proj), direct: false };
+        self.post_attack(&mut hit, weapon.as_ref());
         if let Some((i, a)) = shooter {
             self.mobs.list.put(i, a);
         }
         if let Some((i, v)) = victim {
             self.mobs.list.put(i, v);
+        }
+    }
+
+    /// After-hit effects of the trident `p` on an entity at `pos` that is neither a player nor a mob
+    /// (minecart, crystal, shulker bullet): those of its own enchantments.
+    pub(crate) fn trident_post_attack(&mut self, p: &mut Proj, id: i32, pos: [f64; 3], by: Option<Ent>) {
+        let Some(weapon) = Some(p.item.clone()).filter(|w| enchanted(&self.life.items, w)) else { return };
+        let mut shooter = match by {
+            Some(Ent::Mob(id)) => self.mob_index(id).and_then(|i| Some((i, self.mobs.list.take(i)?))),
+            _ => None,
+        };
+        let attacker = match (by, shooter.as_mut()) {
+            (Some(Ent::Player), _) => Some(Side::Player),
+            (_, m) => m.map(|(_, m)| Side::Mob(m.as_mut())),
+        };
+        let victim = Side::Other(E::Other(id), pos);
+        let mut hit = Hit { ty: "minecraft:trident", victim, attacker, proj: Some(Side::Proj(p)), direct: false };
+        self.post_attack(&mut hit, Some(&weapon));
+        if let Some((i, m)) = shooter {
+            self.mobs.list.put(i, m);
         }
     }
 
@@ -483,8 +550,8 @@ impl Server {
                         continue;
                     }
                 }
-                let mut user = Hit { ty: "", victim: Side::Player, attacker: None, direct: false };
-                self.entity_effect(&mut user, &x["effect"], lvl, Role::Victim, 0, Role::Victim);
+                let mut user = Hit { ty: "", victim: Side::Player, attacker: None, proj: None, direct: false };
+                self.entity_effect(&mut user, &x["effect"], lvl, Role::Victim, 0, Role::Victim, self.pos);
             }
         }
     }
@@ -504,11 +571,13 @@ impl Server {
         }
     }
 
-    fn post_attack_item(&mut self, hit: &mut Hit<'_>, s: &Stack, owner: Role, k: usize) {
+    /// After-hit effects of the item `s` of the side `owner`, in the slot `k` (`None`: in none, its
+    /// enchantments act whatever their slots).
+    fn post_attack_item(&mut self, hit: &mut Hit<'_>, s: &Stack, owner: Role, k: Option<usize>) {
         let enchanted = if owner == Role::Victim { "victim" } else { "attacker" };
         for (ench, lvl) in crate::enchanting::read_comp(&self.life.items, s, "minecraft:enchantments") {
             let Some(def) = self.life.pack.get("enchantment", &ench) else { continue };
-            if !slot_matches(&def, SLOT_NAMES[k]) {
+            if k.is_some_and(|k| !slot_matches(&def, SLOT_NAMES[k])) {
                 continue;
             }
             let Some(Value::Array(list)) = def["effects"].get("minecraft:post_attack") else { continue };
@@ -529,23 +598,39 @@ impl Server {
                 }
                 let target = match x["affected"].as_str() {
                     Some("victim") => Role::Victim,
+                    // An arrow or a trident nobody shot is its own author.
+                    Some("attacker") if hit.attacker.is_none() && self.acts_by_itself(hit) => Role::Projectile,
                     Some("attacker") => Role::Attacker,
-                    // The damaging entity: the attacker itself on a direct hit (a projectile is
-                    // not held here).
+                    // The damaging entity: the attacker itself on a direct hit, otherwise the
+                    // projectile (fangs and spits are not held here).
                     Some("damaging_entity") if hit.direct => Role::Attacker,
+                    Some("damaging_entity") => Role::Projectile,
                     _ => continue,
                 };
-                if hit.side(target).is_none() {
-                    continue;
-                }
-                self.entity_effect(hit, &x["effect"], lvl, owner, k, target);
+                let Some(at) = hit.side(target).map(|s| self.side_pos(s)) else { continue };
+                self.entity_effect(hit, &x["effect"], lvl, owner, k.unwrap_or(0), target, at);
             }
         }
     }
 
+    /// An arrow or a trident without a living author, which the game then names as the author.
+    fn acts_by_itself(&self, hit: &Hit<'_>) -> bool {
+        matches!(&hit.proj, Some(Side::Proj(p)) if carries_weapon(p.kind))
+    }
+
     fn hit_ctx<'h>(&'h self, hit: &'h Hit<'_>) -> Ctx<'h> {
         let origin = self.side_pos(&hit.victim);
-        self.damage_ctx(hit.ty, hit.victim.who(), origin, hit.side(Role::Attacker).map(Side::who), hit.direct)
+        let proj = hit.side(Role::Projectile).map(Side::who);
+        let attacker = hit.side(Role::Attacker).map(Side::who);
+        let attacker = attacker.or_else(|| proj.filter(|_| self.acts_by_itself(hit)));
+        let mut ctx = self.damage_ctx(hit.ty, hit.victim.who(), origin, attacker, hit.direct);
+        if let Some(p) = proj {
+            ctx.direct_attacker = Some(p);
+            if let Some(d) = &mut ctx.damage {
+                d.direct = Some(p);
+            }
+        }
+        ctx
     }
 
     fn side_pos(&self, s: &Side<'_>) -> [f64; 3] {
@@ -553,22 +638,37 @@ impl Server {
             Side::Player => self.pos,
             Side::Mob(m) => m.pos(),
             Side::Cart(c) => c.pos,
+            Side::Proj(p) => p.pos,
             Side::Other(_, p) => *p,
             Side::Itself => unreachable!("resolved to the victim by Hit::side"),
         }
     }
 
-    /// Entity effect applied to the side `target`; the enchanted item belongs to `owner`, slot `k`.
-    fn entity_effect(&mut self, hit: &mut Hit<'_>, e: &Value, lvl: i32, owner: Role, k: usize, target: Role) {
+    /// Entity effect applied to the side `target`, at `at`; the enchanted item belongs to `owner`,
+    /// slot `k`.
+    #[allow(clippy::too_many_arguments)]
+    fn entity_effect(
+        &mut self,
+        hit: &mut Hit<'_>,
+        e: &Value,
+        lvl: i32,
+        owner: Role,
+        k: usize,
+        target: Role,
+        at: [f64; 3],
+    ) {
         match e["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
             "all_of" => {
                 for x in e["effects"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
-                    self.entity_effect(hit, x, lvl, owner, k, target);
+                    self.entity_effect(hit, x, lvl, owner, k, target, at);
                 }
             }
             "damage_entity" => self.fx_damage(hit, e, lvl, owner, target),
             "change_item_damage" => {
                 let n = level_value(&e["amount"], lvl) as i32;
+                if owner == Role::Attacker && self.fx_wear_thrown(hit, n) {
+                    return;
+                }
                 match hit.split(owner).0 {
                     Some(Side::Player) => {
                         if let Some(i) = player_slot(self.held, k)
@@ -597,6 +697,10 @@ impl Server {
                     Some(Side::Player) => self.player_ignite(ticks),
                     Some(Side::Mob(m)) => crate::inside_blocks::mob_ignite(m, ticks),
                     Some(Side::Cart(c)) => self.cart_ignite(c, ticks),
+                    Some(Side::Proj(p)) if p.fire < ticks => {
+                        p.fire = ticks;
+                        p.sync_fire_flag();
+                    }
                     Some(Side::Other(E::OtherPlayer(id), _)) => {
                         self.on_player_by_id(*id, |sv| sv.player_ignite(ticks));
                     }
@@ -605,8 +709,14 @@ impl Server {
                 }
             }
             "apply_mob_effect" => self.fx_mob_effect(hit, e, lvl, target),
-            "explode" => self.fx_explode(hit, e, lvl, target),
-            "play_sound" => self.fx_sound(hit, e, lvl, target),
+            "explode" => self.fx_explode(hit, e, lvl, at),
+            "play_sound" => self.fx_sound(hit, e, lvl, target, at),
+            "replace_block" => self.fx_replace_block(hit, e, target, at),
+            "replace_disk" => self.fx_replace_disk(hit, e, lvl, target, at),
+            "set_block_properties" => self.fx_block_properties(hit, e, target, at),
+            "spawn_particles" => self.fx_particles(hit, e, target, at),
+            "summon_entity" => self.fx_summon(hit, e, owner, target, at),
+            "run_function" => self.fx_run_function(hit, e, target, at),
             "apply_exhaustion" => {
                 let amount = level_value(&e["amount"], lvl);
                 let exhaust = |sv: &mut Server| {
@@ -622,10 +732,30 @@ impl Server {
                 }
             }
             "apply_impulse" => self.fx_impulse(hit, e, lvl, target),
-            // Not used by these effects in the game data (summoning is the trident's, handled at
-            // its hit): ignored.
             _ => {}
         }
+    }
+
+    /// Wear of the weapon the projectile of the hit carries, when it carries one: a broken trident is
+    /// gone, a broken bow is no longer the arrow's.
+    fn fx_wear_thrown(&mut self, hit: &mut Hit<'_>, n: i32) -> bool {
+        let thrown = match hit {
+            Hit { proj: Some(Side::Proj(p)), .. } | Hit { victim: Side::Proj(p), .. } => p,
+            _ => return false,
+        };
+        if !carries_weapon(thrown.kind) {
+            return false;
+        }
+        let trident = thrown.kind == PKind::Trident;
+        let weapon = if trident { Some(thrown.item.clone()) } else { thrown.weapon.clone() };
+        if let Some((left, _)) = weapon.and_then(|w| self.wear_stack(&w, n)) {
+            match left {
+                Some(w) if trident => thrown.item = w,
+                None if trident => thrown.removed = true,
+                left => thrown.weapon = left,
+            }
+        }
+        true
     }
 
     /// `apply_impulse`: velocity added along `direction` turned by the target's look, scaled per
@@ -653,6 +783,11 @@ impl Server {
                 let v = impulse(m.pitch, m.yaw);
                 m.vel = std::array::from_fn(|i| m.vel[i] + v[i]);
                 m.needs_sync = true;
+            }
+            Some(Side::Proj(p)) => {
+                let v = impulse(p.pitch, p.yaw);
+                p.vel = std::array::from_fn(|i| p.vel[i] + v[i]);
+                p.needs_sync = true;
             }
             _ => {}
         }
@@ -767,11 +902,7 @@ impl Server {
 
     /// `apply_mob_effect`: one effect of the set, duration and amplifier drawn on the target's random.
     fn fx_mob_effect(&mut self, hit: &mut Hit<'_>, e: &Value, lvl: i32, target: Role) {
-        let ids: Vec<String> = match &e["to_apply"] {
-            Value::String(s) => vec![crate::commands::args::id(s)],
-            Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(crate::commands::args::id)).collect(),
-            _ => Vec::new(),
-        };
+        let ids = self.listed_names("minecraft:mob_effect", &e["to_apply"]);
         if ids.is_empty() {
             return;
         }
@@ -802,14 +933,12 @@ impl Server {
         }
     }
 
-    /// `explode` without damage (Wind Burst): wind burst at the target, pushing the held mobs too.
-    fn fx_explode(&mut self, hit: &mut Hit<'_>, e: &Value, lvl: i32, target: Role) {
+    /// `explode` without damage (Wind Burst): wind burst at `p`, pushing the held mobs too.
+    fn fx_explode(&mut self, hit: &mut Hit<'_>, e: &Value, lvl: i32, p: [f64; 3]) {
         if e.get("damage_type").is_some() || e["block_interaction"].as_str() != Some("trigger") {
             return;
         }
-        let Some(t) = hit.side(target) else { return };
         let off = |i: usize| e["offset"].get(i).and_then(Value::as_f64).unwrap_or(0.0);
-        let p = self.side_pos(t);
         let center = [p[0] + off(0), p[1] + off(1), p[2] + off(2)];
         let radius = level_value(&e["radius"], lvl).max(0.0);
         let kb = e.get("knockback_multiplier").map_or(1.0, |v| f64::from(level_value(v, lvl)));
@@ -830,9 +959,9 @@ impl Server {
         self.prog.expl_cause_next = cause;
     }
 
-    /// `play_sound` at the target (not silent): sound of the level, volume and pitch drawn on its
-    /// random, its sound category.
-    fn fx_sound(&mut self, hit: &mut Hit<'_>, e: &Value, lvl: i32, target: Role) {
+    /// `play_sound` at `at`, by the target (not silent): sound of the level, volume and pitch drawn on
+    /// its random, its sound category.
+    fn fx_sound(&mut self, hit: &mut Hit<'_>, e: &Value, lvl: i32, target: Role, at: [f64; 3]) {
         let list: Vec<String> = match &e["sound"] {
             Value::String(s) => vec![crate::commands::args::id(s)],
             Value::Array(a) => a
@@ -845,30 +974,32 @@ impl Server {
             return;
         }
         let name = list[(lvl - 1).clamp(0, list.len() as i32 - 1) as usize].clone();
-        let (pos, cat, vol, pitch) = match hit.split(target).0 {
+        let (cat, vol, pitch) = match hit.split(target).0 {
             Some(Side::Player) => {
                 let mut r = self.life.rng;
                 let (v, p) = (sample(&e["volume"], &mut r), sample(&e["pitch"], &mut r));
                 self.life.rng = r;
-                (self.pos, 7, v, p)
+                (7, v, p)
             }
             Some(Side::Mob(m)) => {
                 if m.x.silent {
                     return;
                 }
                 let (v, p) = (sample(&e["volume"], &mut m.rng), sample(&e["pitch"], &mut m.rng));
-                (m.pos(), Self::mob_sound_source(m), v, p)
+                (Self::mob_sound_source(m), v, p)
             }
-            Some(Side::Cart(c)) => (c.pos, 6, sample(&e["volume"], &mut c.rng), sample(&e["pitch"], &mut c.rng)),
-            Some(Side::Other(o, pos)) => {
+            Some(Side::Cart(c)) => (6, sample(&e["volume"], &mut c.rng), sample(&e["pitch"], &mut c.rng)),
+            Some(Side::Proj(p)) if p.silent => return,
+            Some(Side::Proj(p)) => (6, sample(&e["volume"], &mut p.rng), sample(&e["pitch"], &mut p.rng)),
+            Some(Side::Other(o, _)) => {
                 let mut r = self.life.rng;
                 let (v, p) = (sample(&e["volume"], &mut r), sample(&e["pitch"], &mut r));
                 self.life.rng = r;
-                (*pos, if matches!(o, E::OtherPlayer(_)) { 7 } else { 6 }, v, p)
+                (if matches!(o, E::OtherPlayer(_)) { 7 } else { 6 }, v, p)
             }
             _ => return,
         };
-        self.world_sound(&name, cat, pos, vol, pitch);
+        self.world_sound(&name, cat, at, vol, pitch);
     }
 }
 

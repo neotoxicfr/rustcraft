@@ -107,9 +107,9 @@ fn a_projectile_burns_only_when_the_requirements_hold() {
         ],
     );
     let bow = |e: &str| enchanted("minecraft:bow", &[(e, 1)]);
-    p.s.life.weather.raining = false;
+    p.s.life.weather.rain_level = 0.0;
     assert_eq!(fire_when_shot(&mut p, PKind::Arrow, &bow("p:rain_fire")), 0, "dry weather");
-    p.s.life.weather.raining = true;
+    p.s.life.weather.rain_level = 1.0;
     assert_eq!(fire_when_shot(&mut p, PKind::Arrow, &bow("p:rain_fire")), 100, "rain");
     assert_eq!(fire_when_shot(&mut p, PKind::Arrow, &bow("p:arrow_fire")), 100, "an arrow");
     assert_eq!(fire_when_shot(&mut p, PKind::SpectralArrow, &bow("p:arrow_fire")), 0, "a spectral arrow");

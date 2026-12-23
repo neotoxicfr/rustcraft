@@ -1,5 +1,5 @@
 //! Combat, enchantments of a data pack: the blow and its knockback, the wear of an item, the
-//! crossbow of a creature. Fresh flat world; the 26.3 data cache and the client jar are required
+//! crossbow of a creature, the effects on the world, on the struck block and where the wearer stands. Fresh flat world; the 26.3 data cache and the client jar are required
 //! (absent: FAILURE).
 
 use rc_client::Event;
@@ -13,6 +13,8 @@ use crate::mobs::mob::{Ent, Mob};
 use crate::mobs::species::Kind;
 use crate::other_dimension_send_tests::{new_world, open_world};
 use crate::player::Stack;
+use crate::projectiles::physics::{BlockHit, EntityHit, Target};
+use crate::projectiles::{PKind, Proj};
 
 /// Height of the feet on the ground of the flat world.
 const G: f64 = -60.0;
@@ -204,4 +206,249 @@ fn a_creatures_quick_crossbow_has_its_sounds() {
     };
     assert_eq!(heard(0), (25, vec!["loading_start", "loading_middle", "loading_end"]));
     assert_eq!(heard(2), (15, vec!["quick_charge_2", "loading_end"]));
+}
+
+/// Name of the block at `p`.
+fn block(p: &Probe, at: [i32; 3]) -> String {
+    p.s.state_name(p.s.get(at)).trim_start_matches("minecraft:").to_owned()
+}
+
+/// Bolts of lightning in the world, by position.
+fn bolts(p: &Probe) -> Vec<[f64; 3]> {
+    p.s.mobs.mounts.bolts.iter().map(|b| b.pos).collect()
+}
+
+/// The effects a pack gives a weapon act on the world around its victim: block replaced, blocks of a
+/// disk, properties of the block, creature summoned, particles shown and function run by the victim.
+/// Fails on the code before: none of these effects existed.
+#[test]
+fn a_pack_enchantment_acts_on_the_world() {
+    let state = |id: &str| json!({"type": "minecraft:simple", "state": {"id": id}});
+    let below = json!([0, -1, 0]);
+    let on_victim = |effect: Value| json!({"minecraft:post_attack": [{"enchanted": "attacker", "affected": "victim", "effect": effect}]});
+    let particles = json!({
+        "type": "minecraft:spawn_particles", "particle": {"type": "minecraft:flame"},
+        "horizontal_position": {"type": "minecraft:entity_position"},
+        "vertical_position": {"type": "minecraft:entity_position", "offset": 0.5},
+        "horizontal_velocity": {}, "vertical_velocity": {"base": 0.25}, "speed": 1.0
+    });
+    let mut p = world(
+        "m12-world",
+        &[
+            ("golden", on_victim(json!({
+                "type": "minecraft:replace_block", "block_state": state("minecraft:gold_block"), "offset": below,
+                "predicate": {"type": "minecraft:matching_blocks", "blocks": "minecraft:grass_block"}
+            }))),
+            ("disk", on_victim(json!({
+                "type": "minecraft:replace_disk", "block_state": state("minecraft:stone"), "offset": below,
+                "radius": {"type": "minecraft:linear", "base": 1.0, "per_level_above_first": 1.0}, "height": 1.0
+            }))),
+            ("waxing", on_victim(json!({
+                "type": "minecraft:set_block_properties", "properties": {"age": "5", "unknown": "1"}
+            }))),
+            ("caller", on_victim(json!({"type": "minecraft:summon_entity", "entity": ["minecraft:chicken"]}))),
+            ("sparks", on_victim(particles)),
+            ("scribe", on_victim(json!({"type": "minecraft:run_function", "function": "test:mark"}))),
+        ],
+        &[("data/test/function/mark.mcfunction", "setblock ~ ~4 ~ minecraft:diamond_block\nsay hidden\n")],
+    );
+    let hit = |p: &mut Probe, name: &str, x: f64| {
+        let mut m = sturdy(p, Kind::Pig, [x, G, 2.5]);
+        arm(p, enchanted("minecraft:stick", &format!("test:{name}"), 2));
+        let _ = p.take_events();
+        p.s.player_attack_mob(&mut m);
+        let id = m.id;
+        p.s.add_mob(m);
+        id
+    };
+    hit(&mut p, "golden", 0.5);
+    assert_eq!(block(&p, [0, -61, 2]), "gold_block");
+    hit(&mut p, "golden", 0.5);
+    assert_eq!(block(&p, [0, -61, 2]), "gold_block", "no longer grass: left alone");
+    // Level 2: the cells whose centre is less than 2 blocks away.
+    hit(&mut p, "disk", 8.5);
+    let replaced = |p: &Probe, dx: i32, dz: i32| block(p, [8 + dx, -61, 2 + dz]) == "stone";
+    for (dx, dz, expected) in [(0, 0, true), (1, 1, true), (-1, 0, true), (2, 0, false), (0, -2, false), (2, 1, false)] {
+        assert_eq!(replaced(&p, dx, dz), expected, "disk {dx} {dz}");
+    }
+    p.run("setblock 16 -61 2 minecraft:farmland\nsetblock 16 -60 2 minecraft:wheat[age=1]");
+    hit(&mut p, "waxing", 16.5);
+    let wheat = crate::blocks::probe::state_string(&p.s, p.s.get([16, -60, 2]));
+    assert_eq!(wheat, "minecraft:wheat[age=5]");
+    let chickens = |p: &Probe| p.s.mobs.list.iter().filter(|m| m.kind == Kind::Chicken).map(|m| m.pos()).collect::<Vec<_>>();
+    let before = chickens(&p).len();
+    hit(&mut p, "caller", 3.25);
+    let born = chickens(&p);
+    assert_eq!(born.len(), before + 1, "{born:?}");
+    assert!(born.contains(&[3.25, G, 2.5]), "born where the victim stands: {born:?}");
+    hit(&mut p, "sparks", 0.5);
+    let shown: Vec<_> = p
+        .take_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::Particles(l) if l.count == 0 && l.delta[1] == 0.25 => Some((l.pos, l.speed)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [([0.5, G + 0.5, 2.5], [1.0; 3])]);
+    hit(&mut p, "scribe", 20.5);
+    assert_eq!(block(&p, [20, -56, 2]), "air", "run once the victim is back in the world");
+    p.s.game_tick();
+    assert_eq!(block(&p, [20, -56, 2]), "diamond_block");
+}
+
+/// `hit_block` effects: a player's item acts on the block it starts to break, a pack's bow on the
+/// block its arrow strikes; the conditions see that block. Fails on the code before: only the
+/// lightning of a trident on a lightning rod existed.
+#[test]
+fn a_pack_enchantment_acts_on_the_struck_block() {
+    let turned = |only: &str| {
+        json!({"minecraft:hit_block": [{
+            "effect": {"type": "minecraft:replace_block", "block_state": {"type": "minecraft:simple", "state": {"id": "minecraft:glass"}}},
+            "requirements": {"type": "minecraft:match_block", "block": only}
+        }]})
+    };
+    let mut p = world("m12-struck", &[("glazier", turned("minecraft:stone"))], &[]);
+    p.run("setblock 1 -60 2 minecraft:stone\nsetblock 2 -60 2 minecraft:bricks\nsetblock 6 -60 2 minecraft:stone");
+    p.s.loaded = true;
+    arm(&mut p, enchanted("minecraft:stick", "test:glazier", 1));
+    for x in [1, 2] {
+        p.s.on_action(0, [x, -60, 2], 1, 1);
+        p.s.on_action(1, [x, -60, 2], 1, 2);
+    }
+    assert_eq!((block(&p, [1, -60, 2]), block(&p, [2, -60, 2])), ("glass".to_owned(), "bricks".to_owned()));
+    let arrow = Stack { id: "minecraft:arrow".into(), count: 1, components: None };
+    let id = p.s.proj_new_id();
+    let mut shot = Proj::new(PKind::Arrow, id, [6.5, -59.5, 0.5], arrow);
+    shot.weapon = Some(enchanted("minecraft:bow", "test:glazier", 1));
+    p.s.proj_hit_block(&mut shot, BlockHit { loc: [6.5, -59.5, 2.0], pos: [6, -60, 2], face: 2, inside: false, border: false });
+    assert_eq!(block(&p, [6, -60, 2]), "glass", "struck by an arrow");
+}
+
+/// Channeling from the data: a thrown trident calls a bolt on its victim and on a lightning rod only
+/// during a thunderstorm and under the open sky, and a pack that changes the enchantment is obeyed.
+/// Fails on the code before for the pack's part: the bolt was written in the code.
+#[test]
+fn channeling_follows_its_definition() {
+    let storm = |p: &mut Probe, on: f32| {
+        p.s.life.weather.rain_level = on;
+        p.s.life.weather.thunder_level = on;
+    };
+    let throw = |p: &mut Probe, on_block: bool| {
+        p.s.mobs.mounts.bolts.clear();
+        let id = p.s.proj_new_id();
+        let mut t = Proj::new(PKind::Trident, id, [4.5, -58.5, 0.5], enchanted("minecraft:trident", "minecraft:channeling", 1));
+        t.owner = Some(p.s.uuid);
+        t.vel = [0.0, 0.0, 1.0];
+        if on_block {
+            let loc = [4.5, -59.5, 2.4];
+            p.s.proj_hit_block(&mut t, BlockHit { loc, pos: [4, -60, 2], face: 2, inside: false, border: false });
+        } else {
+            let pig = sturdy(p, Kind::Pig, [8.5, G, 2.5]);
+            let id = pig.id;
+            p.s.add_mob(pig);
+            p.s.proj_hit_entity(&mut t, EntityHit { ent: Target::Living(Ent::Mob(id)), loc: [8.5, -59.5, 2.5] });
+        }
+        bolts(p)
+    };
+    let mut p = world("m12-channeling", &[], &[]);
+    p.run("setblock 4 -60 2 minecraft:lightning_rod");
+    for on_block in [false, true] {
+        assert!(throw(&mut p, on_block).is_empty(), "dry weather, block {on_block}");
+    }
+    storm(&mut p, 1.0);
+    assert_eq!(throw(&mut p, false), [[8.5, G, 2.5]]);
+    assert_eq!(p.s.mobs.mounts.bolts[0].cause, Some(p.s.player_id), "called by the player");
+    let on_rod = throw(&mut p, true);
+    assert_eq!(on_rod.len(), 1, "on the lightning rod");
+    assert!((on_rod[0][2] - 2.4).abs() < 1e-9, "where it struck: {on_rod:?}");
+    p.run("setblock 8 -50 2 minecraft:stone\nsetblock 4 -50 2 minecraft:stone\nsetblock 4 -60 2 minecraft:stone");
+    assert!(throw(&mut p, true).is_empty(), "an ordinary block");
+    // The same enchantment redefined: a bolt in any weather.
+    let effect = json!({"type": "minecraft:summon_entity", "entity": "minecraft:lightning_bolt"});
+    let definition = json!({
+        "description": "test", "supported_items": "#minecraft:enchantable/trident", "weight": 1, "max_level": 1,
+        "min_cost": {"base": 1, "per_level_above_first": 0}, "max_cost": {"base": 2, "per_level_above_first": 0},
+        "anvil_cost": 1, "slots": ["mainhand"],
+        "effects": {"minecraft:post_attack": [{"enchanted": "attacker", "affected": "damaging_entity", "effect": effect}]}
+    });
+    let mut p = world("m12-channeling-pack", &[], &[("data/minecraft/enchantment/channeling.json", &definition.to_string())]);
+    assert_eq!(throw(&mut p, false), [[4.5, -58.5, 0.5]], "on the trident, without a storm");
+}
+
+/// Two attributes tied to the place, plus an effect of each tick, given by a pack.
+fn worn_effects() -> Value {
+    let on_gold = json!({"type": "minecraft:location_check", "offsetY": -1, "predicate": {"block": {"blocks": "minecraft:gold_block"}}});
+    json!({
+        "minecraft:location_changed": [{
+            "effect": {"type": "minecraft:all_of", "effects": [
+                {
+                    "type": "minecraft:attribute", "attribute": "minecraft:scale", "id": "test:tall",
+                    "amount": {"type": "minecraft:linear", "base": 0.5, "per_level_above_first": 0.25}, "operation": "add_value"
+                },
+                {
+                    "type": "minecraft:attribute", "attribute": "minecraft:armor_toughness", "id": "test:tough",
+                    "amount": 3.0, "operation": "add_value"
+                }
+            ]},
+            "requirements": on_gold
+        }],
+        "minecraft:tick": [{
+            "effect": {"type": "minecraft:ignite", "duration": 2.0},
+            "requirements": {"type": "minecraft:entity_properties", "entity": "this", "predicate": {"minecraft:location": {"block": {"blocks": "minecraft:short_grass"}}}}
+        }]
+    })
+}
+
+/// The effects `location_changed` and `tick` of a pack's enchantment, in any slot, on the player and
+/// on a creature: the attribute comes on the block its conditions name and leaves with it, with the
+/// item, or when the player becomes a spectator. Fails on the code before: only the boots' Soul Speed
+/// and Frost Walker existed, by their name.
+#[test]
+fn a_worn_pack_enchantment_acts_where_its_wearer_stands() {
+    let mut p = world("m12-worn", &[("tall", worn_effects())], &[]);
+    p.run("setblock 4 -61 4 minecraft:gold_block\nsetblock 6 -60 4 minecraft:short_grass");
+    let scale = |p: &Probe| p.s.player_attribute("minecraft:scale");
+    let stand = |p: &mut Probe, x: f64| {
+        p.s.pos = [x, G, 4.5];
+        p.s.on_ground = true;
+        p.s.vitals_tick();
+    };
+    const HEAD: usize = 5;
+    p.s.slots[HEAD] = Some(enchanted("minecraft:carved_pumpkin", "test:tall", 2));
+    stand(&mut p, 2.5);
+    assert_eq!(scale(&p), 1.0, "on grass");
+    stand(&mut p, 4.5);
+    assert_eq!(scale(&p), 1.75, "level 2, on gold");
+    stand(&mut p, 2.5);
+    assert_eq!(scale(&p), 1.0, "gold left");
+    stand(&mut p, 4.5);
+    p.s.slots[HEAD] = None;
+    stand(&mut p, 4.5);
+    assert_eq!(scale(&p), 1.0, "item removed");
+    // In the hand and the off hand at once: one modifier for each slot.
+    let hand = 36 + p.s.held as usize;
+    p.s.slots[hand] = Some(enchanted("minecraft:stick", "test:tall", 1));
+    p.s.slots[45] = Some(enchanted("minecraft:stick", "test:tall", 1));
+    stand(&mut p, 4.5);
+    assert_eq!(scale(&p), 2.0, "both hands");
+    p.s.game_mode = 3;
+    stand(&mut p, 4.5);
+    assert_eq!(scale(&p), 1.0, "spectator");
+    p.s.game_mode = 0;
+    stand(&mut p, 4.5);
+    assert_eq!(scale(&p), 2.0, "back in the game");
+    p.s.life.vit.fire = 0;
+    stand(&mut p, 6.5);
+    assert!(p.s.life.vit.fire > 0, "set alight by the effect of each tick");
+    // A creature, by its body slot.
+    const BODY: usize = 6;
+    let mut m = sturdy(&mut p, Kind::Wolf, [4.5, G, 4.5]);
+    m.equipment[BODY] = Some(enchanted("minecraft:wolf_armor", "test:tall", 1));
+    m.on_ground = true;
+    p.s.mob_worn_location(&mut m);
+    assert_eq!(m.attrs.toughness.value(), 3.0, "wolf on gold");
+    m.set_pos([2.5, G, 4.5]);
+    p.s.mob_worn_location(&mut m);
+    assert_eq!(m.attrs.toughness.value(), 0.0, "wolf off the gold");
 }

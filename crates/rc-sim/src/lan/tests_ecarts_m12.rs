@@ -230,3 +230,27 @@ fn a_hooked_player_is_pulled_once() {
     assert_eq!((count(known.entity_event), count(known.set_entity_motion)), (1, 0), "event 31 alone");
     assert!(guest(&mut t).player_vel[2] < before[2] - 0.1, "pulled on the server too");
 }
+
+/// The enchantments tied to the place act on the player who wears them: the host's Soul Speed boots on
+/// soul sand give nothing to the guest, and the guest standing on grass takes nothing from the host.
+/// Fails on the code before: both shared one state.
+#[test]
+fn worn_enchantments_belong_to_their_wearer() {
+    let (mut t, _g, _) = host_and_guest("m12-worn");
+    const BOOTS: usize = 8;
+    let soul = t.s.state_with("minecraft:soul_sand", &[]).expect("soul sand");
+    t.s.set_block([0, FLOOR, 0], soul, 3);
+    t.s.slots[BOOTS] = Some(enchanted("minecraft:diamond_boots", "minecraft:soul_speed", 1));
+    guest(&mut t).slots[BOOTS] = Some(enchanted("minecraft:diamond_boots", "minecraft:soul_speed", 1));
+    let efficiency = |s: &mut crate::server::Server| s.player_attribute("minecraft:movement_efficiency");
+    for tick in 0..3 {
+        for seat in [None, Some(0)] {
+            t.s.as_player(seat, |s| {
+                s.on_ground = true;
+                s.player_worn_tick();
+            });
+        }
+        assert_eq!(t.s.as_player(None, efficiency), 1.0, "host on soul sand, tick {tick}");
+        assert_eq!(t.s.as_player(Some(0), efficiency), 0.0, "guest off it, tick {tick}");
+    }
+}

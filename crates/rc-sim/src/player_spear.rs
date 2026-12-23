@@ -681,6 +681,7 @@ impl Server {
                 ty: &ty,
                 victim: crate::ench_fx::Side::Mob(m),
                 attacker: Some(crate::ench_fx::Side::Player),
+                proj: None,
                 direct: true,
             };
             self.post_attack(&mut hit, weapon.as_ref());

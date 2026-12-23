@@ -1446,6 +1446,7 @@ impl Server {
                 ty,
                 victim: crate::ench_fx::Side::Mob(m),
                 attacker: Some(crate::ench_fx::Side::Player),
+                proj: None,
                 direct: true,
             };
             self.post_attack(&mut hit, swing.weapon.as_ref());
@@ -1947,6 +1948,7 @@ impl Server {
                     ty,
                     victim: crate::ench_fx::Side::Mob(o.as_mut()),
                     attacker: Some(crate::ench_fx::Side::Player),
+                    proj: None,
                     direct: true,
                 };
                 self.post_attack(&mut hit, weapon);

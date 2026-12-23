@@ -656,8 +656,8 @@ pub struct Mob {
     pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// Slowdown (cobweb, berries) set by the crossed blocks, applied to the next movement.
     pub stuck: [f64; 3],
-    /// Block-tied boots enchantments (G5-F02e).
-    pub boots: crate::contact::Boots,
+    /// Enchantments of the worn items tied to where the mob stands (Soul Speed, Frost Walker).
+    pub worn: crate::ench_fx::WornEffects,
     pub move_dist: f32,
     pub next_step: f32,
     /// Amethyst chime of the steps and last seen size (refit after growth).
@@ -947,7 +947,7 @@ impl Mob {
             support: None,
             piston_deltas: Default::default(),
             stuck: [0.0; 3],
-            boots: Default::default(),
+            worn: Default::default(),
             move_dist: 0.0,
             next_step: 1.0,
             body_fx: Default::default(),
