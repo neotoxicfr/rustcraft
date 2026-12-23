@@ -14,7 +14,6 @@ use std::thread::JoinHandle;
 use hashbrown::{HashMap, HashSet};
 use rc_proto::nbt::Nbt;
 
-use crate::chunk::Skip;
 use crate::loader::{Read, Unread};
 use crate::server::Server;
 use crate::states::States;
@@ -295,7 +294,7 @@ impl Server {
                 false
             }
             // The generation answers for it.
-            Load::Absent | Load::Skipped(Skip::NotFull(_)) if self.generator.is_some() => {
+            l if l.is_made_again() && self.generator.is_some() => {
                 if self.unread.settled(p, self.tick) {
                     self.unread.generation_refused(p, self.tick);
                 }

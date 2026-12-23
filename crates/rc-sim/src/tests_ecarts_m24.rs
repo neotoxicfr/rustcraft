@@ -445,6 +445,164 @@ fn an_unreadable_chunk_tells_the_host() {
     crate::tests_g3f13::finish(p, dir);
 }
 
+/// A damaged chunk gets new terrain, as if it had never been saved, and the next save writes it over
+/// the damage: it was a hole in the world. What may be sound keeps its bytes: unknown compression,
+/// version too old to convert, newer version not readable here (a disk failure:
+/// `a_region_file_that_does_not_open_is_not_made_again`).
+#[test]
+fn a_damaged_chunk_is_generated_again() {
+    crate::save::TEST_WRITER_NO_THREAD.set(true);
+    let (mut p, dir) = crate::tests_g3f13::open("m24-made-again");
+    let east = |n: i32| (FAR.0 + n, FAR.1);
+    // Out of reach of the generation of the damaged ones.
+    let (cut, unknown, newer, old) = (east(1), east(12), east(18), east(24));
+    let slot = |(x, z): (i32, i32)| local_index(x, z);
+    // Sections in a form that is not ours.
+    let version = |(x, z): (i32, i32), version| {
+        let section = compound(&[("Y", Nbt::Int(0)), ("block_states", compound(&[("runs", Nbt::Int(1))]))]);
+        let fields = [
+            ("DataVersion", Nbt::Int(version)),
+            ("xPos", Nbt::Int(x)),
+            ("zPos", Nbt::Int(z)),
+            ("Status", text("minecraft:full")),
+            ("sections", Nbt::List(vec![section])),
+        ];
+        nbtio::zlib(&nbtio::encode_root(&compound(&fields)))
+    };
+    let (newer_stream, old_stream) = (version(newer, DATA_VERSION + 1), version(old, 3700));
+    let chunks = [
+        (slot(FAR), 2, &b"not a stream"[..], None),
+        (slot(cut), 2, b"cut", Some(9000)),
+        (slot(unknown), 9, b"unknown", None),
+        (slot(newer), 2, &newer_stream, None),
+        (slot(old), 2, &old_stream, None),
+    ];
+    raw_region(&far_region(&dir, "region"), &chunks);
+    let bytes = |at: (i32, i32)| {
+        let file = std::fs::read(far_region(&dir, "region")).expect("region file");
+        let word = u32::from_be_bytes(file[slot(at) * 4..slot(at) * 4 + 4].try_into().expect("slot"));
+        file[(word >> 8) as usize * 4096..][..4096].to_vec()
+    };
+    let kept = [unknown, newer, old];
+    let before = kept.map(bytes);
+    p.s.load_now(&[FAR, cut, unknown, newer, old]);
+    let told = [FAR, newer].map(|at| (true, "minecraft:overworld".to_owned(), "chunk", at));
+    assert_eq!(failures(&mut p), told, "the chunk cut short is taken as absent, not told");
+    let loaded = |at| p.s.chunks.get(&at).is_some_and(Option::is_some);
+    assert!(loaded(FAR) && loaded(cut), "damaged chunk left as a hole");
+    assert!(!kept.into_iter().any(loaded), "chunk made over one that may be sound");
+    p.s.save(true);
+    let read = |at| p.s.dim.load_one(at, &p.s.data, &p.s.states);
+    assert!(matches!(read(FAR), crate::world::Load::Loaded(_)), "the new terrain is saved");
+    assert!(matches!(read(cut), crate::world::Load::Loaded(_)), "the new terrain is saved");
+    assert!(kept.map(bytes) == before, "bytes of a chunk that may be sound changed");
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// A chunk saved by hand with a stone section: the generation keeps it whole unless `damage` spoils it.
+fn saved_chunk(at: (i32, i32), damage: impl FnOnce(&mut Vec<(String, Nbt)>)) -> Vec<u8> {
+    let stone = compound(&[("palette", Nbt::List(vec![text("minecraft:stone")]))]);
+    let Nbt::Compound(mut section) = compound(&[("Y", Nbt::Byte(0)), ("block_states", stone)]) else { unreachable!() };
+    damage(&mut section);
+    let root = compound(&[
+        ("DataVersion", Nbt::Int(DATA_VERSION)),
+        ("xPos", Nbt::Int(at.0)),
+        ("zPos", Nbt::Int(at.1)),
+        ("Status", text("minecraft:full")),
+        ("sections", Nbt::List(vec![Nbt::Compound(section)])),
+    ]);
+    nbtio::zlib(&nbtio::encode_root(&root))
+}
+
+/// Damaged chunks the generation meets first, next to the chunk the server asks for and farther than
+/// it loads: the host is told of each, once, whichever reads it again. New terrain was made and written
+/// over them without a word.
+#[test]
+fn damage_met_by_the_generation_alone_is_told() {
+    let (mut p, dir) = crate::tests_g3f13::open("m24-generation-first");
+    let east = |n: i32| (FAR.0 + n, FAR.1);
+    let (stream, nbt, section, light, sound) = (east(0), east(6), east(12), east(18), east(24));
+    let set = |key: &'static str, v: Nbt| move |s: &mut Vec<(String, Nbt)>| s.push((key.into(), v));
+    let not_nbt = nbtio::zlib(b"not a compound");
+    let two = compound(&[("palette", Nbt::List(vec![text("minecraft:stone"), text("minecraft:dirt")]))]);
+    let bad_section = saved_chunk(section, |s| s[1].1 = two);
+    let bad_light = saved_chunk(light, set("SkyLight", Nbt::ByteArray(vec![0; 10])));
+    let whole = saved_chunk(sound, |_| ());
+    let chunks = [
+        (local_index(stream.0, stream.1), 2, &b"not a stream"[..], None),
+        (local_index(nbt.0, nbt.1), 2, &not_nbt, None),
+        (local_index(section.0, section.1), 2, &bad_section, None),
+        (local_index(light.0, light.1), 2, &bad_light, None),
+        (local_index(sound.0, sound.1), 2, &whole, None),
+    ];
+    raw_region(&far_region(&dir, "region"), &chunks);
+    let damaged = [stream, nbt, section, light];
+    let west = |(x, z): (i32, i32)| (x - 1, z);
+    let asked: Vec<(i32, i32)> = damaged.into_iter().chain([sound]).map(west).collect();
+    p.s.load_now(&asked);
+    assert!(asked.iter().all(|at| p.s.chunks.get(at).is_some_and(Option::is_some)), "chunks next to them not made");
+    assert!(!damaged.iter().any(|at| p.s.chunks.contains_key(at)), "read by the server: nothing is shown here");
+    let mut told = failures(&mut p);
+    told.sort();
+    assert_eq!(told, damaged.map(|at| (true, "minecraft:overworld".to_owned(), "chunk", at)));
+    // The server reads them in turn, before anything was saved over them.
+    p.s.load_now(&damaged);
+    assert_eq!(failures(&mut p), []);
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// The same with a chunk the disk does not give: the generation reads it at each request around it, the
+/// host is told the first time. And the other way round, when the server was the first to read it.
+#[test]
+fn a_disk_failure_met_by_the_generation_is_told_once() {
+    let (mut p, dir) = crate::tests_g3f13::open("m24-generation-held");
+    let other = (FAR.0 + 12, FAR.1);
+    let path = far_region(&dir, "region");
+    raw_region(&path, &[FAR, other].map(|(x, z)| (local_index(x, z), 0x82, &b""[..], None)));
+    let held = [FAR, other].map(|(x, z)| {
+        let stream = path.with_file_name(format!("c.{x}.{z}.mcc"));
+        std::fs::write(&stream, b"sound").expect("stream");
+        hold(&stream)
+    });
+    if held.iter().all(Option::is_some) {
+        let told_for = |at| (true, "minecraft:overworld".to_owned(), "chunk", at);
+        let beside = |(x, z): (i32, i32), dz| (x - 1, z + dz);
+        p.s.load_now(&[beside(FAR, 0)]);
+        assert_eq!(failures(&mut p), [told_for(FAR)]);
+        p.s.load_now(&[beside(FAR, 1)]);
+        assert!(p.s.unread.refused.contains(&beside(FAR, 1)), "the generation did not reach it");
+        p.s.load_now(&[FAR]);
+        assert_eq!(failures(&mut p), [], "told twice");
+        p.s.load_now(&[other]);
+        p.s.load_now(&[beside(other, 0)]);
+        assert!(p.s.unread.refused.contains(&beside(other, 0)), "the generation did not reach it");
+        assert_eq!(failures(&mut p), [told_for(other)]);
+    }
+    drop(held);
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// Oddities the game reads without a word are not damage, or the player's terrain would be made again:
+/// a section without its height (0), a light layer or biomes of another type (left out), an entry that is
+/// not a section. For the server as for the generation.
+#[test]
+fn odd_sections_the_game_reads_are_kept() {
+    let (mut p, dir) = crate::tests_g3f13::open("m24-odd-sections");
+    let odd = saved_chunk(FAR, |s| {
+        s.remove(0);
+        s.push(("SkyLight".into(), Nbt::Int(3)));
+        s.push(("biomes".into(), Nbt::Int(3)));
+    });
+    raw_region(&far_region(&dir, "region"), &[(local_index(FAR.0, FAR.1), 2, &odd, None)]);
+    p.s.load_now(&[(FAR.0 - 1, FAR.1)]);
+    p.s.load_now(&[FAR]);
+    assert_eq!(failures(&mut p), []);
+    let at = [FAR.0 * 16 + 3, 5, 5];
+    let stone = p.s.states.state_of(&p.s.data, &text("minecraft:stone")).expect("stone");
+    assert_eq!(p.s.state_at(at), Some(stone), "new terrain made over the saved one");
+    crate::tests_g3f13::finish(p, dir);
+}
+
 /// A region file that is there but does not open (held by a backup program, too many files open): the
 /// host is told, nothing is generated in its place, and it is as it was once the world is left. It
 /// was taken as absent, new terrain made and saved over the player's.
@@ -696,8 +854,8 @@ fn chunks_the_disk_failed_to_give_come_back() {
     let sent = chunks_sent(&mut p);
     assert!(there(&p, refused), "chunk next to it still refused");
     assert!(sent.contains(&FAR) && sent.contains(&refused), "the player still sees a hole: {sent:?}");
-    assert_eq!(failures(&mut p), []);
-    // Farther than the view, the generation may still be at work.
+    // Farther than the view, the generation may still be at work, and meet others of that file.
+    assert!(failures(&mut p).iter().all(|(.., chunk)| !asked.contains(chunk)), "told twice");
     let unread = &p.s.unread;
     let empty = |at| unread.chunks.contains(at) || unread.refused.contains(at);
     assert!(unread.entities.is_empty() && !asked.iter().any(empty), "{unread:?}");

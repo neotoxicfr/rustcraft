@@ -852,10 +852,10 @@ pub fn optimize_cancels_at_once() -> bool {
 /// Passes of the optimisation in the game's order: (folder of the dimension, status key suffix).
 pub const OPTIMIZE_PASSES: [(&str, &str); 3] = [("entities", "entities"), ("poi", "poi"), ("region", "chunks")];
 
-/// What the game does to a world before it optimises it: its `level.dat` read (ours alone
-/// never falls back on its copy: the screen this starts from does not open on a damaged file), brought to this version and written back with the
-/// date of the day, the former file kept as `level.dat_old`. Returns the name of the world and its
-/// dimensions, those of its data packs included when the game's jar is at hand (`data`). An error
+/// What the game does to a world before it optimises it: its `level.dat` read (ours alone never
+/// falls back on its copy: the screen this starts from does not open on a damaged file), brought to
+/// this version and written back with the date of the day, the former file kept as `level.dat_old`.
+/// Returns the name of the world and its dimensions, those of its data packs included when the game's jar is at hand (`data`). An error
 /// leaves every file as it was: the world is not to be optimised.
 pub fn refresh_level(world: &Path, data: Option<&rc_data::VersionData>) -> Result<(String, Vec<String>), Error> {
     let mut level = crate::level::Level::from_root(read_level(world, false)?)?;

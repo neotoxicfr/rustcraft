@@ -48,6 +48,12 @@ pub(crate) fn before_terrain(root: &Nbt) -> bool {
     root.get("Status").and_then(Nbt::as_str).and_then(status_rank).is_some_and(|rank| rank < RANK_TERRAIN)
 }
 
+/// The saved chunk has blocks to read: status `terrain` or higher, or an old one converted.
+pub(crate) fn holds_terrain(root: &Nbt) -> bool {
+    let rank = root.get("Status").and_then(Nbt::as_str).and_then(status_rank);
+    rank.is_some_and(|rank| rank >= RANK_TERRAIN || root.get("below_zero_retrogen").is_some())
+}
+
 /// Proto-chunk at the "structure starts" status: its `structures`, nothing else generated.
 pub(crate) fn structure_starts_proto((cx, cz): (i32, i32), min_section: i32, time: i64, structures: Nbt) -> Nbt {
     Nbt::Compound(vec![
@@ -588,10 +594,10 @@ fn fill_absent_sections(dc: &mut DecoChunk, read: &[(bool, bool)], air: u32, pla
 }
 
 /// Values of a disk palette container (`data` absent: single value). An empty palette is
-/// unreadable (with or without `data`).
+/// unreadable (with or without `data`), like several entries without `data`.
 fn unpack(data: Option<&Nbt>, pal: &[u32], bits: u8, out: &mut [u32]) -> Option<()> {
     let first = *pal.first()?;
-    if pal.len() == 1 || data.is_none() {
+    if pal.len() == 1 {
         out.fill(first);
         return Some(());
     }

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use hashbrown::HashSet;
+use hashbrown::{HashMap, HashSet};
 
 use crate::server::Server;
 
@@ -54,18 +54,38 @@ pub(crate) struct FailedChunk {
     pub error: String,
 }
 
+/// Region file and position of a chunk.
+type Slot = (PathBuf, (i32, i32));
+
 /// Failures noted by the reads of a dimension or by the write thread, until the server picks them up.
 #[derive(Debug, Default)]
 pub(crate) struct FailedChunks {
     noted: Mutex<Vec<FailedChunk>>,
     /// Region file and position of the chunks known to be in the wrong place: the server may look
     /// at the same one again and again (the biome of a neighbour), it is told once.
-    misplaced: Mutex<HashSet<(PathBuf, (i32, i32))>>,
+    misplaced: Mutex<HashSet<Slot>>,
+    /// Region file and position of the chunks whose reading failed: the server and the generation
+    /// thread read them each on its own. True as long as only the generation did.
+    met: Mutex<HashMap<Slot, bool>>,
 }
 
 impl FailedChunks {
     pub(crate) fn note(&self, failed: FailedChunk) {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner).push(failed);
+    }
+
+    /// A chunk that could not be read, by the generation or by the server: whoever comes second says
+    /// nothing. The generation reads it at every batch around it.
+    pub(crate) fn note_read(&self, region: PathBuf, chunk: (i32, i32), error: String, by_generation: bool) {
+        let mut met = self.met.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = met.get(&(region.clone(), chunk)).copied();
+        if by_generation && known.is_some() {
+            return;
+        }
+        met.insert((region.clone(), chunk), by_generation);
+        if known != Some(true) {
+            self.note(FailedChunk { region, chunk, load: true, error });
+        }
     }
 
     /// A chunk that says it is chunk `stored`: used where it was found.

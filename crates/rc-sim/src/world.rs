@@ -13,7 +13,7 @@ use crate::region::{
     ReadPlan, RegionFile, SharedRegion, SharedRegions, Unreadable, if_there, local_index, region_name,
 };
 use crate::states::States;
-use crate::storage_alerts::{FailedChunk, FailedChunks};
+use crate::storage_alerts::FailedChunks;
 
 /// How a dimension reads its region folders (`RUSTCRAFT_OPT_REGION_*`, each read once; tests
 /// build their own).
@@ -72,10 +72,23 @@ type OpenRegions = HashMap<(i32, i32), Opened<std::sync::Arc<SharedRegion>>>;
 #[derive(Debug)]
 pub enum Load {
     Absent,
-    /// Present but not loadable (status, version, corruption): never rewritten.
+    /// Present but not loadable (status, version, corruption).
     Skipped(Skip),
     Unreadable(Unreadable),
     Loaded(Box<Chunk>),
+}
+
+impl Load {
+    /// New terrain is made there, like the game, and saved over what the disk held: nothing was
+    /// saved, the generation was not finished, or the data is damaged. Never over a chunk too old to
+    /// convert or that may be sound; the generation refuses those of a newer version by itself.
+    pub(crate) fn is_made_again(&self) -> bool {
+        match self {
+            Load::Absent | Load::Skipped(Skip::NotFull(_) | Skip::Corrupt(_)) => true,
+            Load::Unreadable(e) => !e.may_be_sound(),
+            Load::Skipped(Skip::OldVersion(_)) | Load::Loaded(_) => false,
+        }
+    }
 }
 
 /// What a world saves of one chunk, in its three region folders.
@@ -177,8 +190,7 @@ impl Dimension {
 
     /// A chunk of the folder `sub` that could not be read, noted for the player.
     pub(crate) fn note_failed_read(&self, sub: &str, chunk: (i32, i32), error: String) {
-        let region = self.region_path(sub, chunk);
-        self.failed_reads.note(FailedChunk { region, chunk, load: true, error });
+        self.failed_reads.note_read(self.region_path(sub, chunk), chunk, error, false);
     }
 
     /// The raw compound a read of the folder `sub` gave.

@@ -123,7 +123,7 @@ pub struct Chunk {
     pub dirty: bool,
 }
 
-/// Why a present chunk is not loaded (treated as absent, never rewritten).
+/// Why a present chunk is not loaded (what becomes of it: `Load::is_made_again`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Skip {
     /// Status other than `full` (unfinished generation).
@@ -922,20 +922,49 @@ impl SectionsInRoot {
 /// it is neither read as unfinished nor empty: never generated again, never rewritten.
 pub fn upgrade(root: &mut Nbt, dimension: &str) -> Result<bool, Skip> {
     let context = rc_datafix::Context { dimension: Some(dimension), generator: None };
-    match rc_datafix::upgrade(rc_datafix::FileKind::Chunk, root, &context) {
-        rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) => Ok(false),
-        rc_datafix::Outcome::Upgraded(_) => Ok(true),
-        rc_datafix::Outcome::TooOld(version) => Err(Skip::OldVersion(i64::from(version))),
+    let converted = match rc_datafix::upgrade(rc_datafix::FileKind::Chunk, root, &context) {
+        rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) => false,
+        rc_datafix::Outcome::Upgraded(_) => true,
+        rc_datafix::Outcome::TooOld(version) => return Err(Skip::OldVersion(i64::from(version))),
         // Not to be told apart from damaged data: the game treats both the same way.
         rc_datafix::Outcome::Failed(f) => {
             let (from, version, step, reason) = (f.from, f.version, f.step, f.reason);
-            Err(Skip::Corrupt(format!("data of version {from} not converted at {version}.{step}: {reason}")))
+            return Err(Skip::Corrupt(format!("data of version {from} not converted at {version}.{step}: {reason}")));
+        }
+    };
+    settle_sections(root)?;
+    Ok(converted)
+}
+
+/// The sections of a chunk as the game takes them before it looks at their blocks: what is not a
+/// compound is skipped, a missing height is 0, a field of another type is a field left out. A light
+/// layer of another size is damage, in any section.
+fn settle_sections(root: &mut Nbt) -> Result<(), Skip> {
+    let Some(Nbt::List(sections)) = crate::nbtio::get_mut(root, "sections") else { return Ok(()) };
+    sections.retain(|s| matches!(s, Nbt::Compound(_)));
+    for s in sections {
+        let Nbt::Compound(fields) = s else { continue };
+        let mut wrong_size = false;
+        fields.retain(|(key, v)| match key.as_str() {
+            "block_states" | "biomes" => matches!(v, Nbt::Compound(_)),
+            "BlockLight" | "SkyLight" => {
+                wrong_size |= matches!(v, Nbt::ByteArray(b) if b.len() != LIGHT_BYTES);
+                matches!(v, Nbt::ByteArray(_))
+            }
+            _ => true,
+        });
+        if wrong_size {
+            return Err(Skip::Corrupt("light layer of invalid size".into()));
+        }
+        if int(s, "Y").is_none() {
+            crate::nbtio::set(s, "Y", Nbt::Byte(0));
         }
     }
+    Ok(())
 }
 
 /// Reads a chunk (already at the current data version, see [`upgrade`]). Error: to be treated
-/// as absent (and never rewritten).
+/// as absent.
 pub fn parse(root: Nbt, data: &VersionData, states: &States, h: Height) -> Result<Chunk, Skip> {
     parse_with(root, data, states, h, section_one_pass_count(), DiskKeeping::from_switches())
 }
@@ -1309,7 +1338,9 @@ mod saved_biome_cell_tests {
 
     /// The cell as the whole chunk read and converted gives it.
     fn whole_read(root: &Nbt, data: &VersionData, states: &States, section_y: i32, cell: usize) -> Option<u32> {
-        let chunk = parse(root.clone(), data, states, H).ok()?;
+        let mut root = root.clone();
+        upgrade(&mut root, "minecraft:overworld").ok()?;
+        let chunk = parse(root, data, states, H).ok()?;
         Some(chunk.sections[(section_y - H.min_section()) as usize].biomes.get(cell))
     }
 

@@ -1174,16 +1174,14 @@ impl Server {
         let mut generate = Vec::new();
         for (p, l) in read.chunks {
             let settled = self.settle_unread_chunk(p, &l);
+            if l.is_made_again() {
+                generate.push(p);
+            }
             let slot = match l {
                 Load::Loaded(c) => Some(c),
-                Load::Absent | Load::Skipped(crate::chunk::Skip::NotFull(_)) => {
-                    generate.push(p);
-                    None
-                }
+                Load::Absent | Load::Skipped(crate::chunk::Skip::NotFull(_)) => None,
                 Load::Skipped(s) => {
-                    if !matches!(s, crate::chunk::Skip::NotFull(_)) {
-                        eprintln!("singleplayer: chunk {p:?} ignored: {s}");
-                    }
+                    eprintln!("singleplayer: chunk {p:?} ignored: {s}");
                     None
                 }
                 Load::Unreadable(e) => {

@@ -288,6 +288,9 @@ pub(crate) enum Out {
     /// conversion covers, or one that cannot be read here though it may be sound (left as it is on
     /// the disk). It stays empty; whether a later request may be granted: only the disk failed.
     Refused((i32, i32), bool),
+    /// Saved chunk that could not be read, and why, for the host. Sent at each reading: the server
+    /// may never read it itself (made again, or farther than it loads).
+    FailedRead((i32, i32), String),
     /// End of the numbered batch: all its outputs precede this message.
     Batch(u64),
 }
@@ -1493,8 +1496,15 @@ impl Worker {
             let dimension = self.dim.name.as_str();
             let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, raw)| read_for_generation(&conv, dimension, p, raw)).collect();
             drop(conv);
-            for DiskRead { pos: p, usable, saved_starts, converted, too_old } in read {
+            for DiskRead { pos: p, usable, saved_starts, converted, too_old, failed } in read {
+                if let Some(why) = failed {
+                    let _ = self.out.send(Out::FailedRead(p, why));
+                }
                 if let Some(later) = too_old {
+                    if later {
+                        // A file kept open on a drive that went away stays dead once the drive is back.
+                        self.dim.region_files.forget(&self.dim.region_path("region", p));
+                    }
                     self.too_old.insert(p, later);
                     continue;
                 }
@@ -1778,7 +1788,7 @@ pub fn generate_now(
                 }
             }
             Out::Disabled(e) => return Err(e),
-            Out::Batch(_) | Out::ChangesApplied(_) | Out::Refused(..) => {}
+            Out::Batch(_) | Out::ChangesApplied(_) | Out::Refused(..) | Out::FailedRead(..) => {}
         }
     }
     Ok((full, protos))
@@ -1907,6 +1917,9 @@ impl crate::server::Server {
                     if !told {
                         eprintln!("singleplayer: chunk {p:?} not generated: next to a chunk that cannot be read here");
                     }
+                }
+                Out::FailedRead(p, why) => {
+                    self.dim.failed_reads.note_read(self.dim.region_path("region", p), p, why, true);
                 }
                 Out::Batch(s) => g.seen = g.seen.max(s),
             }
@@ -2095,28 +2108,37 @@ struct DiskRead {
     /// given though it may be sound: never generated over nor written. Whether a later read may
     /// give it.
     too_old: Option<bool>,
+    /// Why it could not be read, when that is told to the host: also when it is made again.
+    failed: Option<String>,
 }
 
 /// Reads disk chunk `pos` of `dimension`, converted first when older.
 fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), raw: crate::world::RawRead) -> DiskRead {
-    let mut read = DiskRead { pos, usable: None, saved_starts: None, converted: false, too_old: None };
+    let mut read = DiskRead { pos, usable: None, saved_starts: None, converted: false, too_old: None, failed: None };
     let mut root = match raw {
         Ok(Some(root)) => root,
         Ok(None) => return read,
         Err(why) => {
             read.too_old = why.may_be_sound().then(|| why.may_pass());
+            read.failed = (!why.counts_as_absent()).then(|| why.to_string());
             return read;
         }
     };
     match crate::chunk::upgrade(&mut root, dimension) {
-        Ok(converted) => read.converted = converted,
+        Ok(converted) => {
+            read.converted = converted;
+            read.saved_starts = saved_starts_proto(&root);
+            read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
+            if read.usable.is_none() && crate::generation_nbt::holds_terrain(&root) {
+                read.failed = Some("damaged section".into());
+            }
+        }
+        Err(crate::chunk::Skip::Corrupt(why)) => read.failed = Some(why),
         Err(_) => {
             read.too_old = Some(false);
             return read;
         }
     }
-    read.saved_starts = saved_starts_proto(&root);
-    read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
     // Not usable: made again, unless a newer version wrote it and there is more to it than an
     // unfinished generation.
     let newer = || crate::nbtio::int(&root, "DataVersion").is_some_and(|v| v > i64::from(crate::chunk::DATA_VERSION));

@@ -201,6 +201,11 @@ treated as **empty** (air, full sky light, the dimension's default biome), it is
 **never rewritten** (its original NBT stays in place, byte for byte), and a block placed in it
 is refused (the chunk is not loaded on the server side).
 
+**With the generation**: a chunk absent, not `full` or damaged (stream, NBT or section unreadable,
+conversion stopped by its data, length beyond the sectors, external stream missing) is generated, and
+saved over what was there, like the game. Only a chunk too old to convert, or that may be sound
+(§ 8.4), is still left as above.
+
 ### 4.2 Section
 Compound: `Y` (byte, section index), `block_states` (§ 4.3), `biomes` (§ 4.3), `BlockLight`
 and `SkyLight` (optional, 2,048 bytes, § 4.4).
@@ -208,6 +213,8 @@ and `SkyLight` (optional, 2,048 bytes, § 4.4).
 - **Light** sections may exist outside the world bounds (`Y` = −5 and 20 at the
   surface): they only have `SkyLight`/`BlockLight`. To be kept.
 - Block section missing within the bounds ⇒ air, default biome.
+- An entry of the list that is not a compound is skipped, `Y` missing ⇒ 0, a field of another type than
+  the one expected ⇒ left out. A light layer of another size than 2,048 bytes ⇒ damaged chunk.
 
 ### 4.3 Paletted containers (disk)
 `{ palette: [...], data: long[]? }`.
@@ -443,7 +450,9 @@ failure replacing the one shown. Its details go to
 `debug/chunk-<world folder>-<date>-server.txt` in the game folder (layout of a crash report, title
 "Minecraft Chunk IO Error Report", section "Chunk Info": level, dimension, storage `chunk`,
 `entities` or `poi`, position), unless less than 8,192 bytes are left.
-- Reported: input/output errors, stream or NBT damaged, chunk in the wrong place.
+- Reported: input/output errors, stream, NBT or section damaged, conversion stopped by the data, chunk
+  in the wrong place. Rust singleplayer: also when the generation of a neighbour is the first to read the
+  chunk (then only its input/output errors and damage), once for both readers.
 - Only logged, the chunk being taken as absent: header cut, length beyond the sectors, unknown
   compression, external stream missing. The `.dat` files are only logged too.
 - An entity chunk that could not be read is never written over. Rust singleplayer: nor is one only
