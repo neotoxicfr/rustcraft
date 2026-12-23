@@ -87,6 +87,13 @@ impl Permutations {
         })
     }
 
+    /// Every (texture, name, palette) of this source, the last of a name winning.
+    pub(crate) fn all(&self) -> impl Iterator<Item = (&str, String, &str)> {
+        self.textures.iter().flat_map(move |t| {
+            self.perms.iter().map(move |(suffix, p)| (t.as_str(), format!("{t}{}{suffix}", self.separator), p.as_str()))
+        })
+    }
+
     /// (texture, palette) of the permutations named `name` (`minecraft:trims/items/helmet_trim_iron`),
     /// the texture written last first.
     fn named<'a, 'n>(&'a self, name: &'n str) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a, 'n> {
@@ -114,8 +121,9 @@ impl Permutations {
         let (ns, path) = split_id(texture);
         // The game recolours the whole base image (no frame cut, whatever its `.mcmeta`).
         let base = assets.image(&format!("assets/{ns}/textures/{path}.png"))?;
-        let map = mapping(&load_palette(assets, &self.key)?, &load_palette(assets, palette)?);
-        Some(apply(&base, &map))
+        let (key, palette) = (load_palette(assets, &self.key)?, load_palette(assets, palette)?);
+        // Palettes of different sizes: the game has no such image.
+        (key.len() == palette.len()).then(|| apply(&base, &mapping(&key, &palette)))
     }
 }
 

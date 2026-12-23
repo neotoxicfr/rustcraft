@@ -1,9 +1,14 @@
-//! Sprites of an atlas, found from its definition (`atlases/<atlas>.json`) like the game.
+//! Sprites of an atlas, found from its definition (`atlases/<atlas>.json`) like the game: one by name, or all of them
+//! ([`sprites`]) for the two-dimensional atlases that the shaders of packs read.
 
+use std::collections::BTreeMap;
+
+use rayon::prelude::*;
 use serde_json::Value;
 
+use crate::mip::Strategy;
 use crate::palette::Permutations;
-use crate::source::{Assets, read_id, split_id};
+use crate::source::{Assets, parse_id, read_id, read_int, split_id};
 use crate::texture::{Animation, Image};
 
 /// Definition of an atlas: the sources of the file of every pack, one after the other from the
@@ -173,5 +178,183 @@ impl Atlas {
             }
             Origin::Recoloured(p, texture, palette) => p.image(assets, texture, palette),
         }
+    }
+
+    /// Every sprite and its origin. `Err`: a source makes a name the game refuses, and the whole load with it.
+    fn all(&self, assets: &Assets) -> Result<BTreeMap<String, Origin<'_>>, String> {
+        let name = |made: String| parse_id(&made).ok_or_else(|| format!("sprite {made}: not an identifier"));
+        let mut all: BTreeMap<String, Origin<'_>> = BTreeMap::new();
+        for s in &self.sources {
+            match s {
+                Source::Filter(f) => all.retain(|sprite, _| {
+                    let (ns, path) = split_id(sprite);
+                    !f.hides(ns, path)
+                }),
+                Source::Directory { folder, prefix } => {
+                    let inside = format!("textures/{folder}/");
+                    for path in assets.list(&format!("assets/*/{inside}"), ".png") {
+                        let file = path.strip_prefix("assets/").and_then(|p| p.strip_suffix(".png")?.split_once('/'));
+                        let Some((ns, found)) = file.and_then(|(ns, p)| Some((ns, p.strip_prefix(&inside)?))) else {
+                            continue;
+                        };
+                        // A file whose path is not an identifier is not seen at all.
+                        if let Some(texture) = parse_id(&format!("{ns}:{folder}/{found}")) {
+                            all.insert(name(format!("{ns}:{prefix}{found}"))?, Origin::Texture(texture));
+                        }
+                    }
+                }
+                Source::Single { texture, sprite } if assets.has(&file(texture)) => {
+                    all.insert(sprite.clone(), Origin::Texture(texture.clone()));
+                }
+                Source::Unstitch { texture, size, regions } if assets.has(&file(texture)) => {
+                    let origin = |rect: &[f64; 4]| Origin::Region(texture, *rect, *size);
+                    all.extend(regions.iter().map(|(sprite, rect)| (sprite.clone(), origin(rect))));
+                }
+                Source::Permutations(p) => {
+                    for (texture, sprite, palette) in p.all().filter(|p| assets.has(&file(p.0))) {
+                        all.insert(name(sprite)?, Origin::Recoloured(p, texture, palette));
+                    }
+                }
+                Source::Single { .. } | Source::Unstitch { .. } => {}
+            }
+        }
+        Ok(all)
+    }
+}
+
+/// A sprite as the game reads it for an atlas of two dimensions.
+#[derive(Debug, Clone)]
+pub struct Sprite {
+    /// `<namespace>:<path>`.
+    pub name: String,
+    /// Size of a frame.
+    pub width: u32,
+    pub height: u32,
+    /// The whole file: its frames row by row.
+    pub image: Image,
+    /// `None`: the file shows a single frame.
+    pub animation: Option<Animation>,
+    mip: (Strategy, f32),
+}
+
+impl Sprite {
+    /// The missing texture, under its own name.
+    pub fn missing() -> Sprite {
+        Sprite::still(MISSING.to_owned(), Image::missing(16))
+    }
+
+    fn still(name: String, image: Image) -> Sprite {
+        Sprite { name, width: image.width, height: image.height, image, animation: None, mip: Default::default() }
+    }
+
+    /// The image, its empty pixels coloured, then `levels` reductions of it, each half the size of the one before.
+    pub fn levels(&self, levels: u32) -> Vec<Image> {
+        let fill = !split_id(&self.name).1.starts_with("item/");
+        crate::mip::generate_filled(self.image.clone(), levels, self.mip.0, self.mip.1, fill)
+    }
+}
+
+/// Name of the sprite shown for those an atlas does not have.
+pub const MISSING: &str = "minecraft:missingno";
+
+/// Every sprite of the atlas `id` (`minecraft:blocks`), the missing texture first. Those that the game does not read
+/// are left out, with a line in the log; `Err`: its whole load fails.
+pub fn sprites(assets: &Assets, id: &str) -> Result<Vec<Sprite>, String> {
+    let atlas = Atlas::load(assets, id);
+    let all: Vec<_> = atlas.all(assets)?.into_iter().collect();
+    let read = all.into_par_iter().map(|(name, origin)| read(assets, name, origin, id == "minecraft:gui"));
+    Ok([Some(Sprite::missing())].into_par_iter().chain(read).flatten().collect())
+}
+
+/// `gui`: sprite of the interface, whose stretching is read as well.
+fn read(assets: &Assets, name: String, origin: Origin<'_>, gui: bool) -> Option<Sprite> {
+    let refused = |why: &str| {
+        eprintln!("atlas: sprite {name} left out, {why}");
+        None
+    };
+    let texture = match origin {
+        Origin::Texture(texture) => file(&texture),
+        // An area out of the image gives a sprite under the name of the missing texture.
+        Origin::Region(..) => {
+            return Some(Atlas::image(assets, origin).map_or_else(Sprite::missing, |i| Sprite::still(name, i)));
+        }
+        Origin::Recoloured(..) => {
+            let Some(image) = Atlas::image(assets, origin) else {
+                return refused("no such palette, or of another size");
+            };
+            return Some(Sprite::still(name, image));
+        }
+    };
+    let meta = match assets.read(&format!("{texture}.mcmeta")) {
+        Some(bytes) => crate::packs::meta_json(&bytes).filter(|meta| conforming(meta, gui)),
+        None => Some(Value::Object(Default::default())),
+    };
+    let Some(meta) = meta else { return refused("non-conforming .mcmeta") };
+    let Some(image) = assets.image(&texture) else { return refused("unreadable image") };
+    let mip = crate::texture::mip_meta(Some(&meta));
+    let Some(section) = meta.get("animation") else { return Some(Sprite { mip, ..Sprite::still(name, image) }) };
+    let (width, height) = crate::texture::declared_frame_size(section, image.width, image.height);
+    if !image.width.is_multiple_of(width) || !image.height.is_multiple_of(height) {
+        return refused("size that is not a multiple of that of a frame");
+    }
+    let animation = crate::texture::steps(section, (image.width / width) * (image.height / height));
+    Some(Sprite { name, width, height, image, animation, mip })
+}
+
+/// The game reads what it knows of the `.mcmeta` of a sprite whole: one value it refuses, and it has no sprite.
+fn conforming(meta: &Value, gui: bool) -> bool {
+    let section = |name: &str, check: fn(&Value) -> bool| meta.get(name).is_none_or(check);
+    meta.is_object()
+        && section("animation", animation)
+        && section("texture", texture)
+        && (!gui || section("gui", |gui| optional(gui, "scaling", scaling)))
+}
+
+/// `v` is an object, and its field `key` passes `check` if it has one.
+fn optional(v: &Value, key: &str, check: impl Fn(&Value) -> bool) -> bool {
+    v.is_object() && v.get(key).filter(|v| !v.is_null()).is_none_or(check)
+}
+
+fn required(v: &Value, key: &str, check: impl Fn(&Value) -> bool) -> bool {
+    v.get(key).is_some_and(check)
+}
+
+fn positive(v: &Value) -> bool {
+    read_int(v).is_some_and(|n| n > 0)
+}
+
+fn natural(v: &Value) -> bool {
+    read_int(v).is_some_and(|n| n >= 0)
+}
+
+fn animation(v: &Value) -> bool {
+    let frame = |f: &Value| natural(f) || (required(f, "index", natural) && optional(f, "time", positive));
+    optional(v, "frames", |f| f.as_array().is_some_and(|f| f.iter().all(frame)))
+        && ["width", "height", "frametime"].iter().all(|key| optional(v, key, positive))
+        && optional(v, "interpolate", Value::is_boolean)
+}
+
+fn texture(v: &Value) -> bool {
+    ["blur", "clamp"].iter().all(|key| optional(v, key, Value::is_boolean))
+        && optional(v, "mipmap_strategy", |s| s.as_str().is_some_and(|s| Strategy::parse(s).is_some()))
+        && optional(v, "alpha_cutoff_bias", Value::is_number)
+}
+
+fn scaling(v: &Value) -> bool {
+    let size = || required(v, "width", positive) && required(v, "height", positive);
+    match v.get("type").and_then(Value::as_str) {
+        Some("stretch") => true,
+        Some("tile") => size(),
+        Some("nine_slice") => {
+            let int = |v: &Value, key: &str| v.get(key).and_then(read_int);
+            let middle = |border: &Value| {
+                let side =
+                    |key: &str| int(border, key).filter(|n| *n >= 0).or_else(|| read_int(border).filter(|n| *n > 0));
+                let between = |a: &str, b: &str, size: &str| Some(side(a)?.wrapping_add(side(b)?) < int(v, size)?);
+                between("left", "right", "width") == Some(true) && between("top", "bottom", "height") == Some(true)
+            };
+            size() && required(v, "border", middle) && optional(v, "stretch_inner", Value::is_boolean)
+        }
+        _ => false,
     }
 }
