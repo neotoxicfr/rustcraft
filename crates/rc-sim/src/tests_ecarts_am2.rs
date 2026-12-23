@@ -497,7 +497,7 @@ fn unreadable_generation_settings_refuse_the_world() {
     for root in [with_generator(&good, single_biome), good] {
         write(&settings_file(&dir), &dat(&root));
         for rules in [Default::default(), safe_mode] {
-            assert_eq!(crate::packs::check_world(&data, &dir, rules), Ok(()));
+            assert_eq!(crate::packs::check_world(&data, &dir, rules), Ok(None));
         }
     }
     drop(Probe::open(&dir, data));
@@ -511,9 +511,8 @@ fn a_pack_overworld_stands_in_for_unreadable_settings() {
     let (dir, data) = flat_world("settings-pack");
     write_dimensions(&dir, &[("overworld", GOLD_OVERWORLD)]);
     write(&settings_file(&dir), b"damaged");
-    assert_eq!(crate::packs::check_world(&data, &dir, Default::default()), Ok(()));
     // The backup is offered before the settings are made anew: neither Nether nor End is left.
-    let question = || crate::packs::backup_question(&dir, Default::default());
+    let question = || crate::packs::check_world(&data, &dir, Default::default()).expect("accepted");
     assert_eq!(question(), Some(crate::packs::Unstable::Experimental));
     let nether = r#"{"type":"minecraft:the_nether","generator":{"type":"minecraft:noise","settings":"minecraft:nether",
         "biome_source":{"type":"minecraft:multi_noise","preset":"minecraft:nether"}}}"#;
@@ -535,8 +534,8 @@ fn a_pack_overworld_stands_in_for_unreadable_settings() {
 
 /// Settings that list dimensions without an overworld the game can read refuse the world whatever its
 /// packs bring: the seed they hold is not lost. Another dimension that cannot be read, or an overworld
-/// of which something is left, only makes them unreadable. The old code put a random seed in the place
-/// of them all.
+/// of which something is left, only makes them unreadable: the world opens on a random seed, once the
+/// backup is offered. The old code put a random seed in the place of them all.
 #[test]
 fn a_pack_overworld_does_not_replace_a_missing_one() {
     let (dir, data) = flat_world("settings-no-overworld");
@@ -549,10 +548,28 @@ fn a_pack_overworld_does_not_replace_a_missing_one() {
     };
     let lost_noise = r#"{type: "minecraft:noise", settings: "lost:noise",
         biome_source: {type: "minecraft:multi_noise", preset: "minecraft:overworld"}}"#;
+    // A list of biomes that is not whole leaves nothing, even with a biome the game knows.
+    let climate = "{temperature: 0f, humidity: 0f, continentalness: 0f, erosion: 0f, weirdness: 0f, depth: 0f, offset: 0f}";
+    let lost_biome = format!(
+        r#"{{type: "minecraft:noise", settings: "minecraft:overworld", biome_source: {{type: "minecraft:multi_noise",
+            biomes: [{{biome: "minecraft:plains", parameters: {climate}}}, {{biome: "lost:biome", parameters: {climate}}}]}}}}"#
+    );
+    // Two faults: what the overworld names is looked up whatever else is wrong.
+    let data_of = |root: &mut Nbt, edit: fn(&mut Nbt)| edit(nbtio::get_mut(root, "data").expect("data"));
+    let mut without_seed = with_generator(&good, lost_noise);
+    data_of(&mut without_seed, |settings| nbtio::remove(settings, "seed"));
+    let mut without_type = with_generator(&good, lost_noise);
+    data_of(&mut without_type, |settings| {
+        let dimensions = nbtio::get_mut(settings, "dimensions").expect("dimensions");
+        nbtio::remove(nbtio::get_mut(dimensions, THE_END).expect("end"), "type");
+    });
     for (tag, root) in [
         ("no overworld", edited(|dimensions| nbtio::remove(dimensions, OVERWORLD))),
         ("unknown generator", with_generator(&good, r#"{type: "lost:generator"}"#)),
         ("unknown noise settings", with_generator(&good, lost_noise)),
+        ("unknown biome of a list", with_generator(&good, &lost_biome)),
+        ("unknown noise settings and no seed", without_seed),
+        ("unknown noise settings and End without type", without_type),
     ] {
         let bytes = dat(&root);
         write(&settings_file(&dir), &bytes);
@@ -562,12 +579,16 @@ fn a_pack_overworld_does_not_replace_a_missing_one() {
         assert!(std::fs::read(settings_file(&dir)).expect("settings") == bytes, "{tag}: written over");
     }
     let lost_block = r#"{type: "minecraft:flat", settings: {layers: [{block: "lost:block", height: 1}]}}"#;
+    let lost_square = r#"{type: "minecraft:noise", settings: "minecraft:overworld",
+        biome_source: {type: "minecraft:checkerboard", biomes: ["minecraft:plains", "lost:biome"]}}"#;
+    let offered = Ok(Some(crate::packs::Unstable::Experimental));
     for (tag, root) in [
         ("another dimension", edited(|dimensions| nbtio::set(dimensions, "lost:world", snbt(r#"{type: "lost:type"}"#)))),
         ("unknown layer", with_generator(&good, lost_block)),
+        ("unknown biome of a checkerboard", with_generator(&good, lost_square)),
     ] {
         write(&settings_file(&dir), &dat(&root));
-        assert_eq!(crate::packs::check_world(&data, &dir, Default::default()), Ok(()), "{tag}");
+        assert_eq!(crate::packs::check_world(&data, &dir, Default::default()), offered, "{tag}");
         let settings = GenSettings::read_under(&dir, &game_jar(&data), &data);
         assert_eq!(settings.dimension(OVERWORLD), None, "{tag}: read all the same");
     }

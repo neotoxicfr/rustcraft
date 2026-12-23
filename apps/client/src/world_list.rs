@@ -1167,8 +1167,7 @@ fn take_world(dir: &Path) -> Result<rc_sim::lock::SessionLock, Vec<Msg>> {
 /// Data packs of a world to open, read before anything is loaded.
 fn read_world_packs(data: &VersionData, dir: &Path, safe_mode: bool) -> PacksRead {
     let rules = rc_sim::packs::OpenRules { links: Some(crate::servers::allowed_symlinks()), safe_mode };
-    rc_sim::packs::check_world(data, dir, rules)?;
-    Ok(rc_sim::packs::backup_question(dir, rules))
+    rc_sim::packs::check_world(data, dir, rules)
 }
 
 /// Screen that the reading of a world's data packs calls for (`None`: the opening goes on).

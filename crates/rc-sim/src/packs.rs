@@ -491,26 +491,27 @@ fn opening_choice(builtin: &[Pack], world: &Path, data: Option<&Nbt>, rules: Ope
 }
 
 /// Can the game load `world` with its packs? `Err`: the log line naming what stops it. Generation
-/// settings it cannot read stop it too, unless a pack gives the world its overworld.
-pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) -> Result<(), String> {
+/// settings it cannot read stop it too, unless a pack gives the world its overworld. `Ok`: the backup
+/// to offer first ([`backup_question`]), judged on the settings as they were read here.
+pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) -> Result<Option<Unstable>, String> {
     let level = crate::storage::read_level(world, false).ok();
     let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
     let stack = checked_stack(data, &avail, &sel.enabled, false)?;
-    let read = crate::saved_data::world_gen_settings(world).and_then(|settings| {
+    let read = crate::saved_data::world_gen_settings_under(world, |settings| {
         let shipped = || crate::registries::client_jar(data).and_then(|jar| Jar::read(&jar).ok());
         let jar = match stack {
-            None if names_the_games_own(&settings) => None,
+            None if names_the_games_own(settings) => None,
             None => shipped(),
             stack => stack,
         };
-        jar.map_or(Ok(()), |jar| crate::world_presets::check_settings(&jar, data, &settings))
+        jar.map_or(Ok(()), |jar| crate::world_presets::check_settings(&jar, data, settings))
     });
     let pack_overworld = || pack_dimension(&avail, &sel.enabled, crate::dims::OVERWORLD).is_some();
     match read {
         Err(why) if crate::saved_data::refuses_the_world(&why, pack_overworld) => {
             Err(format!("world generation settings: {why}"))
         }
-        _ => Ok(()),
+        read => Ok(backup_question(read.ok().as_ref(), &avail, &sel.enabled)),
     }
 }
 
@@ -1198,23 +1199,20 @@ const REGISTRY_DIRS: [&str; 34] = [
 /// Dimensions provided by the game.
 const BUILTIN_DIMS: [&str; 3] = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"];
 
-/// Does the game offer a backup before opening this world, and which one? Like it does:
+/// Does the game offer a backup before opening a world of these `settings` with the packs `enabled` of
+/// `avail`, and which one? Like it does:
 /// old customized world, otherwise unstable settings — a dimension that does not have the vanilla
 /// shape (type, generator, biome source; extra dimension), or a registry entry
 /// (world generation, variants, enchantments…) coming from a `datapacks` folder pack the opening
 /// chooses (only the game's packs are deemed stable; feature ones too). Settings that cannot be read
-/// give no dimension: the world is made of those of its packs.
-pub fn backup_question(world: &Path, rules: OpenRules) -> Option<Unstable> {
-    let settings = crate::saved_data::world_gen_settings(world).ok();
-    if settings.as_ref().is_some_and(|d| d.get("legacy_custom_options").is_some()) {
+/// (`None`) give no dimension: the world is made of those of its packs.
+fn backup_question(settings: Option<&Nbt>, avail: &[Pack], enabled: &[String]) -> Option<Unstable> {
+    if settings.is_some_and(|d| d.get("legacy_custom_options").is_some()) {
         return Some(Unstable::Customized);
     }
-    let level = crate::storage::read_level(world, false).ok();
-    let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
     let none = Nbt::Compound(Vec::new());
-    let dimensions = settings.as_ref().and_then(|d| d.get("dimensions")).unwrap_or(&none);
-    (unstable_dimensions(dimensions, &avail, &sel.enabled) || unstable_data(&avail, &sel.enabled))
-        .then_some(Unstable::Experimental)
+    let dimensions = settings.and_then(|d| d.get("dimensions")).unwrap_or(&none);
+    (unstable_dimensions(dimensions, avail, enabled) || unstable_data(avail, enabled)).then_some(Unstable::Experimental)
 }
 
 /// Do the `dimensions` of a world's settings make them experimental? Each one is judged unless a
@@ -1396,7 +1394,12 @@ mod tests {
             c(vec![("DataPacks", c(vec![("Enabled", list(on)), ("Disabled", list(off))]))])
         };
         let enabled = |v: &[&str]| config(v, &[]);
-        let backup_question = |w: &Path| backup_question(w, OpenRules::default());
+        let backup_question = |w: &Path| {
+            let level = crate::storage::read_level(w, false).ok();
+            let level = level.as_ref().and_then(|l| l.get("Data"));
+            let (avail, sel) = opening_choice(&builtin_cards(), w, level, OpenRules::default());
+            backup_question(crate::saved_data::world_gen_settings(w).ok().as_ref(), &avail, &sel.enabled)
+        };
         let plain = root.join("vanilla");
         world(&plain, c(vec![("dimensions", c(vanilla_dims()))]), c(vec![]));
         assert_eq!(backup_question(&plain), None);

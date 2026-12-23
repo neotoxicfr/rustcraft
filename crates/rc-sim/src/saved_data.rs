@@ -113,6 +113,16 @@ fn json_text(root: &Nbt) -> String {
 /// them to this version; and whole, or not at all. [`Error::Refused`]: they list dimensions, but no
 /// overworld that can be read ([`refuses_the_world`]).
 pub fn world_gen_settings(world: &Path) -> Result<Nbt, Error> {
+    world_gen_settings_under(world, |_| Ok(()))
+}
+
+/// [`world_gen_settings`] of a world about to open: `named` checks what they name against its packs
+/// (`world_presets::check_settings`). An overworld lost that way refuses the world whatever else is
+/// wrong with them.
+pub(crate) fn world_gen_settings_under(
+    world: &Path,
+    named: impl FnOnce(&Nbt) -> Result<(), Error>,
+) -> Result<Nbt, Error> {
     let path = world.join("data").join("minecraft").join("world_gen_settings.dat");
     let told = |why: &str| format!("{}: {why}", path.display());
     let unread = |why: &str| Error::Format(told(why));
@@ -122,6 +132,7 @@ pub fn world_gen_settings(world: &Path) -> Result<Nbt, Error> {
     let overworld = dimensions.iter().find(|(name, _)| name == crate::dims::OVERWORLD);
     let (name, dimension) = overworld.ok_or_else(|| Error::Refused(told("no overworld")))?;
     check_dimension(name, dimension).map_err(|why| Error::Refused(told(&why)))?;
+    named(&settings)?;
     nbtio::int(&settings, "seed").ok_or_else(|| unread("no seed"))?;
     dimensions.iter().try_for_each(|(name, d)| check_dimension(name, d)).map_err(|why| unread(&why))?;
     Ok(settings)

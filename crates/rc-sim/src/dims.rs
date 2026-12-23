@@ -164,10 +164,8 @@ impl GenSettings {
     /// [`Self::read`] of a world about to open under the pack stack `jar`: settings naming what no
     /// pack holds are as good as unreadable.
     pub fn read_under(world: &std::path::Path, jar: &crate::registries::Jar, data: &rc_data::VersionData) -> GenSettings {
-        Self::of(crate::saved_data::world_gen_settings(world).and_then(|settings| {
-            crate::world_presets::check_settings(jar, data, &settings)?;
-            Ok(settings)
-        }))
+        let named = |settings: &Nbt| crate::world_presets::check_settings(jar, data, settings);
+        Self::of(crate::saved_data::world_gen_settings_under(world, named))
     }
 
     fn of(read: Result<Nbt, Error>) -> GenSettings {

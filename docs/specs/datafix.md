@@ -137,7 +137,11 @@ dimension its type, its generator and its biome source. A file that does not say
 generate lets them. When they cannot be read (missing or damaged file, a name no pack holds), the
 world has a random seed and the dimensions of its data packs: it opens, and keeps those settings, if
 a pack gives it an overworld; otherwise it is refused, by the check before the opening, by the
-opening and by the optimisation, and nothing is written.
+opening and by the optimisation, and nothing is written. It is refused even with such a pack when the
+settings list dimensions without an overworld that can be read (absent, damaged, or naming what no
+pack holds), whatever else is wrong with them. A flat overworld that lost some of its layers, or a
+checkerboard one some of its biomes, counts as read there, so the pack's takes its place; a
+`multi_noise` one whose list of biomes lost any does not.
 
 The files other than chunks and players keep the version their content was last changed in, so an
 up-to-date world holds older ones. One older than the chain covers that no rule changes up to there

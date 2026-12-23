@@ -187,8 +187,10 @@ impl Stack<'_> {
         }
     }
 
-    /// Does the game keep something of this dimension, which it cannot read whole? Of a list (layers,
-    /// biomes) it keeps the entries it can read, and with them the dimension.
+    /// Does the game keep something of this dimension, which it cannot read whole? Of the layers of a
+    /// flat world and the biomes of a checkerboard it keeps the entries it can read, and with them the
+    /// dimension. Not of the biomes of a `multi_noise` source: that one is read as a list or a preset,
+    /// and a list that is not whole, without a preset, leaves neither.
     fn read_in_part(&self, dimension: &Nbt) -> bool {
         let Some(generator) = dimension.get("generator") else { return false };
         let kind = |of: &Nbt| of.get("type").and_then(Nbt::as_str).map(id_of);
@@ -198,13 +200,8 @@ impl Stack<'_> {
                 matches!(generator.get("settings").and_then(|s| s.get("layers")), Some(Nbt::List(_)))
             }
             Some("minecraft:noise") if self.element(generator.get("settings"), "worldgen/noise_settings").is_ok() => {
-                match (source.and_then(kind).as_deref(), source.and_then(|s| s.get("biomes"))) {
-                    (Some("minecraft:checkerboard"), Some(Nbt::List(_))) => true,
-                    (Some("minecraft:multi_noise"), Some(Nbt::List(list))) => list
-                        .iter()
-                        .any(|entry| self.element(nbtio::unwrap_hetero(entry).get("biome"), "worldgen/biome").is_ok()),
-                    _ => false,
-                }
+                source.and_then(kind).as_deref() == Some("minecraft:checkerboard")
+                    && matches!(source.and_then(|s| s.get("biomes")), Some(Nbt::List(_)))
             }
             _ => false,
         };
