@@ -222,6 +222,10 @@ fn an_item_cooling_down_is_not_used_on_a_block() {
     assert_eq!((name(&p, [2, Y, 0]).as_str(), left(&p)), ("minecraft:stone", 4));
     click(&mut p, 0, [3, Y - 1, 0]);
     assert_eq!((name(&p, [3, Y, 0]).as_str(), left(&p)), ("minecraft:air", 4), "placed while cooling down");
+    let lever = [2, Y, 2];
+    set(&mut p, lever, "minecraft:lever[face=floor]");
+    click(&mut p, 0, lever);
+    assert!(is_on(&p, lever, PropKey::Powered), "the block still answers");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -295,6 +299,46 @@ fn any_block_use_sees_what_is_left_of_the_stack() {
     }
 }
 
+/// A shelf swaps whole stacks: the one told with this use of a block is the stack that clicked,
+/// still full, whatever the shelf gave back. Before, nothing was told when the shelf was empty or
+/// held another item, and the stack it gave back when it held the same one.
+#[test]
+fn any_block_use_sees_the_stack_a_shelf_took() {
+    let mut p = world("shelf-stack");
+    let holds = json!([{ "condition": "minecraft:match_tool", "predicate": { "items": "minecraft:glowstone", "count": 5 } }]);
+    let use_of = json!({ "trigger": "minecraft:any_block_use", "conditions": { "location": holds } });
+    let at = [2, Y, 0];
+    set(&mut p, [2, Y - 1, 0], "minecraft:redstone_block");
+    p.s.held = 7; // the slot a powered shelf on its own swaps with its middle
+    for powered in [false, true] {
+        for (inside, back) in [(None, 0), (Some("stick"), 1), (Some("glowstone"), 1)] {
+            only(&mut p, BTreeMap::from([("m02:took".to_owned(), json!({ "criteria": { "c": use_of } }))]));
+            let items = inside.map_or(String::new(), |i| format!("{{Slot:1b,id:\"minecraft:{i}\",count:1}}"));
+            set(&mut p, at, "minecraft:stone"); // the last shelf gone
+            set(&mut p, at, &format!("minecraft:oak_shelf[facing=west,powered={powered}]{{Items:[{items}]}}"));
+            hold(&mut p, 0, "minecraft:glowstone", 5);
+            click_face(&mut p, 0, at, Dir::West);
+            let case = format!("powered: {powered}, inside: {inside:?}");
+            assert_eq!(p.s.slots[36 + 7].as_ref().map_or(0, |s| s.count), back, "swapped, {case}");
+            assert!(done(&p, "m02:took"), "{case}");
+        }
+    }
+}
+
+/// Without hunger the carrot is not eaten either: that click does nothing and tells nothing.
+#[test]
+fn a_full_player_does_not_eat_off_a_block() {
+    let (mut p, dir) = world_and_folder("full");
+    count_triggers(&mut p, &dir);
+    let floor = [2, Y - 1, 0];
+    set(&mut p, floor, "minecraft:stone");
+    p.s.life.vit.food = 20;
+    hold(&mut p, 0, "minecraft:carrot", 3);
+    assert_eq!(heard(&mut p, floor), 0);
+    assert!(p.s.life.vit.using.is_none(), "eating");
+    assert_eq!((left(&p), p.s.stat_value("minecraft:used", "minecraft:carrot")), (3, 0));
+}
+
 /// A carrot that cannot be planted is eaten off the block: this click already counts as a use and
 /// starts the item's cooldown, the end of the meal counts again; no arm swings. Before, nothing was
 /// told and only the end counted.
@@ -351,6 +395,32 @@ fn scaffolding_is_placed_where_the_player_stands() {
         hold(&mut p, 0, item, 1);
         click(&mut p, 0, floor);
         assert_eq!(name(&p, [0, Y, 0]), expected, "{item} placed");
+    }
+}
+
+/// Wheat, the harvest, plants nothing, in what the client foresees as on the server: only its seeds
+/// do. Before, it was taken for the item of the crop, whose name it bears.
+#[test]
+fn wheat_is_not_planted() {
+    use crate::placement_prediction::{BlockClick, PlacementPredictor, PlacingPlayer};
+    let mut p = world("wheat");
+    let predictor = PlacementPredictor::new(&p.s.data);
+    let player = PlacingPlayer { yaw: 0.0, pitch: 90.0, sneaking: false, hit_inside: false, game_master: false };
+    for (x, item, planted) in [(2, "minecraft:wheat", false), (3, "minecraft:wheat_seeds", true)] {
+        let field = [x, Y - 1, 0];
+        set(&mut p, field, "minecraft:farmland");
+        let at = [f64::from(x) + 0.5, f64::from(Y), 0.5];
+        let foreseen = predictor.predict(
+            &p.s.data,
+            &crate::placement_prediction_tests::ServerWorldSeenByClient(&p.s),
+            &player,
+            &BlockClick { item, clicked: field, face: Dir::Up as u8, at },
+        );
+        assert_eq!(foreseen.is_some(), planted, "{item} foreseen by the client");
+        hold(&mut p, 0, item, 3);
+        click(&mut p, 0, field);
+        let expected = if planted { ("minecraft:wheat", 2) } else { ("minecraft:air", 3) };
+        assert_eq!((name(&p, [x, Y, 0]).as_str(), left(&p)), expected, "{item}");
     }
 }
 
@@ -415,6 +485,7 @@ fn build_limit_is_told_for_what_would_be_placed() {
         ("minecraft:sulfur_cube_bucket", 0),
         ("minecraft:bucket", 0),
         ("minecraft:stick", 0),
+        ("minecraft:wheat", 0),
         (cooling, 0),
     ] {
         hold(&mut p, 0, item, 1);
@@ -450,6 +521,29 @@ fn both_halves_of_a_tall_plant_test_their_support() {
         for y in [Y, Y + 1] {
             assert_eq!(name(&p, [2, y, z]), "minecraft:air", "{halves:?} on stone, y = {y}");
         }
+    }
+}
+
+/// A grown pitcher crop left without light goes at the first change beside it. Before, it waited for
+/// the block under it to change.
+#[test]
+fn a_grown_pitcher_crop_goes_in_the_dark() {
+    let mut p = world("pitcher");
+    for (z, wall, stays) in [(-4, "minecraft:stone", false), (4, "minecraft:glowstone", true)] {
+        let at = [2, Y, z];
+        set(&mut p, [2, Y - 1, z], "minecraft:farmland");
+        run(&mut p, &format!("fill 1 {Y} {} 3 {} {} {wall}", z - 1, Y + 2, z + 1));
+        for (y, half) in [(Y, "lower"), (Y + 1, "upper")] {
+            let v = p.s.view();
+            let crop = v.default_state(p.s.table().block_id("minecraft:pitcher_crop"));
+            let state = v.set_named(v.set_named(crop, "age", "4"), "half", half);
+            p.s.set_block([2, y, z], state, flag::CLIENTS | flag::KNOWN_SHAPE);
+        }
+        p.s.flush_block_changes(); // light included
+        assert_eq!(p.s.raw_brightness(at) >= 8, stays, "light within {wall}");
+        assert_eq!(name(&p, at), "minecraft:pitcher_crop");
+        set(&mut p, [3, Y, z], "minecraft:andesite");
+        assert_eq!(name(&p, at) == "minecraft:pitcher_crop", stays, "within {wall}");
     }
 }
 
@@ -506,6 +600,20 @@ fn buckets_follow_can_place_on_in_adventure() {
     assert_eq!(after_use(&mut p, &on("bucket", "stone")), "minecraft:bucket");
     assert_eq!(after_use(&mut p, &on("bucket", "water")), "minecraft:water_bucket");
     assert_eq!(name(&p, floor), "minecraft:air");
+    set(&mut p, floor, "minecraft:stone");
+    assert_eq!(after_use(&mut p, &on("sulfur_cube_bucket", "dirt")), "minecraft:sulfur_cube_bucket");
+    assert_eq!(after_use(&mut p, &on("sulfur_cube_bucket", "stone")), "minecraft:bucket");
+    for (accepted, cell) in [("dirt", "minecraft:air"), ("stone", "minecraft:water")] {
+        hold(&mut p, 0, &on("cod_bucket", accepted), 1);
+        assert!(p.s.w8c_use_item(0), "fish bucket not handled");
+        assert_eq!(name(&p, [0, Y, 2]), cell, "{accepted} accepted");
+    }
+    // An egg used on water asks for the block behind the water.
+    set(&mut p, [0, Y, 2], "minecraft:air");
+    set(&mut p, [0, Y - 2, 2], "minecraft:stone");
+    set(&mut p, floor, "minecraft:water");
+    assert_eq!(after_use(&mut p, &on("pig_spawn_egg", "water")), "minecraft:pig_spawn_egg");
+    assert_eq!(after_use(&mut p, &on("pig_spawn_egg", "stone")), "", "egg not used");
 }
 
 /// A sulfur cube comes out of its bucket by the ray of the item, heard at the cell's centre.
