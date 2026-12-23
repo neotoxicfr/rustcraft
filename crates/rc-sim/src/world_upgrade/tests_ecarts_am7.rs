@@ -183,3 +183,77 @@ fn the_file_of_the_last_owner_is_taken_over() {
     assert_eq!(nbtio::read_dat(&file(owner)).unwrap(), theirs, "the other account's file is left alone");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+fn stats_file(world: &Path, name: &str) -> PathBuf {
+    world.join("players").join("stats").join(format!("{name}.json"))
+}
+
+/// Times a player jumped, by the statistics file `name`.
+fn jumps(world: &Path, name: &str) -> Option<i64> {
+    let stats: serde_json::Value = serde_json::from_slice(&std::fs::read(stats_file(world, name)).ok()?).ok()?;
+    stats["stats"]["minecraft:custom"]["minecraft:jump"].as_i64()
+}
+
+/// Before 1.7.6 the statistics had the player's name: the host's and a guest's go on, under their
+/// identifier. The old code started them over, and saved the empty ones. A name with a capital is not
+/// looked for, as in the game.
+#[test]
+fn statistics_under_a_name_go_on() {
+    let Some(data) = rc_testdata::version_data().map(std::sync::Arc::new) else { return };
+    let mut case = cases().into_iter().find(|case| case.name == "world_-1_flat").expect("the world of 1.2.1");
+    for (name, count) in [("host_1", 4), ("guest-2", 5), ("Guest3", 6)] {
+        nbtio::set(&mut case.files, &format!("stats/{name}.json"), Nbt::String(format!(r#"{{"stat.jump":{count}}}"#)));
+    }
+    let world = written(&case, "stats");
+    let id = |name: &str| nbtio::uuid_text(rc_client::offline_uuid(name));
+
+    let (session, handle, _) = crate::tests::start_test_as("host_1", &world, data.clone());
+    session.link.disconnect();
+    handle.wait();
+    assert_eq!(jumps(&world, &id("host_1")), Some(4));
+    assert!(!stats_file(&world, "host_1").exists());
+
+    let mut p = Probe::open(&world, data);
+    let mut guest = |name: &str| {
+        let guest = p.s.new_player_ctx(name, rc_client::offline_uuid(name), 2, 0, None).expect("a guest");
+        guest.prog.stats.get("minecraft:custom", "minecraft:jump")
+    };
+    assert_eq!((guest("guest-2"), guest("Guest3")), (5, 0));
+    assert!(stats_file(&world, &id("guest-2")).is_file() && !stats_file(&world, "guest-2").exists());
+    assert!(stats_file(&world, "Guest3").is_file());
+    drop(p);
+    let _ = std::fs::remove_dir_all(world.ancestors().nth(2).unwrap());
+}
+
+/// The identifier's file goes first; the name's is then left alone.
+#[test]
+fn statistics_under_the_identifier_go_first() {
+    let world = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-am7-both-stats-{}", std::process::id())));
+    let uuid = rc_client::offline_uuid("host_1");
+    std::fs::create_dir_all(world.join("players/stats")).unwrap();
+    let old = r#"{"stat.jump":4}"#;
+    std::fs::write(stats_file(&world, "host_1"), old).unwrap();
+    std::fs::write(stats_file(&world, &nbtio::uuid_text(uuid)), r#"{"stat.jump":7}"#).unwrap();
+    let stats = crate::stats::Stats::read(&world, uuid, "host_1").expect("statistics");
+    assert_eq!(stats.get("minecraft:custom", "minecraft:jump"), 7);
+    assert_eq!(std::fs::read_to_string(stats_file(&world, "host_1")).unwrap(), old);
+}
+
+/// A name's file that cannot be renamed (held open by another program) is read, and goes on being the
+/// player's.
+#[cfg(windows)]
+#[test]
+fn statistics_that_cannot_be_renamed_stay_under_the_name() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let world = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-am7-held-stats-{}", std::process::id())));
+    let uuid = rc_client::offline_uuid("host_1");
+    std::fs::create_dir_all(world.join("players/stats")).unwrap();
+    let file = stats_file(&world, "host_1");
+    std::fs::write(&file, r#"{"stat.jump":4}"#).unwrap();
+    // Shared for reading and writing, not for renaming.
+    let held = std::fs::OpenOptions::new().read(true).share_mode(1 | 2).open(&file).unwrap();
+    let stats = crate::stats::Stats::read(&world, uuid, "host_1").expect("statistics");
+    drop(held);
+    assert_eq!((stats.get("minecraft:custom", "minecraft:jump"), &stats.path), (4, &file));
+    assert!(!stats_file(&world, &nbtio::uuid_text(uuid)).exists());
+}

@@ -220,7 +220,7 @@ fn statistics_are_converted() {
     };
     for (version, name) in [(OLD, "ocean_monument_map"), (4786, "ocean_monument_map"), (DATA_VERSION, "ocean_explorer_map")] {
         write(&stats_file(&world, "A"), file(version).as_bytes());
-        let stats = crate::stats::Stats::read(&world, rc_client::offline_uuid("A")).expect("statistics");
+        let stats = crate::stats::Stats::read(&world, rc_client::offline_uuid("A"), "A").expect("statistics");
         assert_eq!(stats.get("minecraft:used", &format!("minecraft:{name}")), 3, "version {version}");
     }
 }

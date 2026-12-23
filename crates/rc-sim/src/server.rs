@@ -702,7 +702,7 @@ impl Server {
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
-        let prog = match crate::progress::Progress::new(tree, &world, uuid) {
+        let prog = match crate::progress::Progress::new(tree, &world, uuid, &opts.name) {
             Ok(prog) => Box::new(prog), // S9
             Err(e) => return fail(peer, e),
         };

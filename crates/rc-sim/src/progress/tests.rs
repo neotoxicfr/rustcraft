@@ -83,7 +83,7 @@ fn visibility_and_completion() {
         ("x:e", adv(Some("x:d"), true, false)),
     ]));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-s9-{}", std::process::id())));
-    let mut p = Progress::new(t.clone(), &dir, 1).expect("no file yet");
+    let mut p = Progress::new(t.clone(), &dir, 1, "").expect("no file yet");
     // Nothing done: nothing visible, first send empty (not sent).
     assert!(p.flush().is_none());
     let r = t.get("x:r").unwrap();
