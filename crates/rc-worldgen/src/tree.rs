@@ -4,7 +4,9 @@
 use crate::Error;
 use crate::decor::Ctx;
 use crate::decor_blocks::{Blocks, Dir, State};
-use crate::decor_pred::{Blockset, IntP, ParseCtx, Provider, get_f32, get_i32, opt_bool, opt_f32, opt_i32};
+use crate::decor_pred::{
+    Blockset, IntP, ParseCtx, Provider, chance, i32_in, opt_i32, within,
+};
 use crate::decor_region::{BeData, Hm, Region, add, add_n};
 use crate::decor_rng::DecoRng;
 use crate::feature::Registry;
@@ -197,48 +199,44 @@ fn dirs(j: &Json) -> Result<Vec<Dir>, Error> {
     Ok(v)
 }
 
-/// An integer field that must lie in `lo..=hi`.
-fn ranged(j: &Json, k: &str, lo: i32, hi: i32) -> Result<i32, Error> {
-    let v = get_i32(j, k)?;
-    if !(lo..=hi).contains(&v) {
-        return Err(bad(format!("{k} out of {lo}..{hi}")));
-    }
-    Ok(v)
+/// Layer count or size of `minimum_size`, optional.
+fn size_field(j: &Json, k: &str, d: i32, max: i32) -> Result<i32, Error> {
+    within(k, opt_i32(j, k, d), 0..=max)
 }
 
 fn parse_decorator(j: &Json, c: &mut ParseCtx) -> Result<TreeDecorator, Error> {
     Ok(match ty(j)? {
         "trunk_vine" => TreeDecorator::TrunkVine,
-        "leave_vine" => TreeDecorator::LeaveVine(get_f32(j, "probability")?),
-        "cocoa" => TreeDecorator::Cocoa(get_f32(j, "probability")?),
-        "beehive" => TreeDecorator::Beehive(get_f32(j, "probability")?),
+        "leave_vine" => TreeDecorator::LeaveVine(chance(j, "probability")?),
+        "cocoa" => TreeDecorator::Cocoa(chance(j, "probability")?),
+        "beehive" => TreeDecorator::Beehive(chance(j, "probability")?),
         "alter_ground" => TreeDecorator::AlterGround(provider(j, "provider", c)?),
         "attached_to_leaves" => TreeDecorator::AttachedToLeaves {
-            prob: get_f32(j, "probability")?,
-            ex_xz: get_i32(j, "exclusion_radius_xz")?,
-            ex_y: get_i32(j, "exclusion_radius_y")?,
+            prob: chance(j, "probability")?,
+            ex_xz: i32_in(j, "exclusion_radius_xz", 0, 16)?,
+            ex_y: i32_in(j, "exclusion_radius_y", 0, 16)?,
             provider: provider(j, "block_provider", c)?,
-            required: get_i32(j, "required_empty_blocks")?,
+            required: i32_in(j, "required_empty_blocks", 1, 16)?,
             dirs: dirs(j.get("directions").ok_or_else(|| bad("directions"))?)?,
         },
         "attached_to_logs" => TreeDecorator::AttachedToLogs {
-            prob: get_f32(j, "probability")?,
+            prob: chance(j, "probability")?,
             provider: provider(j, "block_provider", c)?,
             dirs: dirs(j.get("directions").ok_or_else(|| bad("directions"))?)?,
         },
         "place_on_ground" => TreeDecorator::PlaceOnGround {
-            tries: opt_i32(j, "tries", 128),
-            radius: opt_i32(j, "radius", 2),
-            height: opt_i32(j, "height", 1),
+            tries: within("tries", opt_i32(j, "tries", 128), 1..=i32::MAX)?,
+            radius: within("radius", opt_i32(j, "radius", 2), 0..=i32::MAX)?,
+            height: within("height", opt_i32(j, "height", 1), 0..=i32::MAX)?,
             provider: provider(j, "block_state_provider", c)?,
         },
         "pale_moss" => TreeDecorator::PaleMoss {
-            leaves: get_f32(j, "leaves_probability")?,
-            trunk: get_f32(j, "trunk_probability")?,
-            ground: get_f32(j, "ground_probability")?,
+            leaves: chance(j, "leaves_probability")?,
+            trunk: chance(j, "trunk_probability")?,
+            ground: chance(j, "ground_probability")?,
         },
-        "creaking_heart" => TreeDecorator::CreakingHeart(get_f32(j, "probability")?),
-        "shelf_mushroom" => TreeDecorator::ShelfMushroom(get_f32(j, "probability")?),
+        "creaking_heart" => TreeDecorator::CreakingHeart(chance(j, "probability")?),
+        "shelf_mushroom" => TreeDecorator::ShelfMushroom(chance(j, "probability")?),
         t => return Err(bad(format!("decorator {t}"))),
     })
 }
@@ -246,13 +244,13 @@ fn parse_decorator(j: &Json, c: &mut ParseCtx) -> Result<TreeDecorator, Error> {
 /// `base_height` (0..=32), `height_rand_a` and `height_rand_b` (0..=24): outside, the height draw
 /// would take a bound below 1.
 fn trunk_heights(tp: &Json) -> Result<(i32, i32, i32), Error> {
-    Ok((ranged(tp, "base_height", 0, 32)?, ranged(tp, "height_rand_a", 0, 24)?, ranged(tp, "height_rand_b", 0, 24)?))
+    Ok((i32_in(tp, "base_height", 0, 32)?, i32_in(tp, "height_rand_a", 0, 24)?, i32_in(tp, "height_rand_b", 0, 24)?))
 }
 
 /// Start range of the cherry branches: two distinct values are needed, the two branches draw their
-/// starts apart.
+/// starts apart, at most 16 blocks below the top.
 fn cherry_start(s: &Json) -> Result<(i32, i32), Error> {
-    let start = (get_i32(s, "min_inclusive")?, get_i32(s, "max_inclusive")?);
+    let start = (i32_in(s, "min_inclusive", -16, 0)?, i32_in(s, "max_inclusive", -16, 0)?);
     if start.1 <= start.0 {
         return Err(bad("branch_start_offset_from_top needs max_inclusive > min_inclusive"));
     }
@@ -269,26 +267,27 @@ pub fn parse_tree(j: &Json, c: &mut ParseCtx, _reg: &mut Registry) -> Result<Tre
         "dark_oak_trunk_placer" => TrunkKind::DarkOak,
         "fancy_trunk_placer" => TrunkKind::Fancy,
         "bending_trunk_placer" => {
-            TrunkKind::Bending { min_leaves: opt_i32(tp, "min_height_for_leaves", 1), bend: int(tp, "bend_length")? }
+            let min_leaves = within("min_height_for_leaves", opt_i32(tp, "min_height_for_leaves", 1), 1..=i32::MAX)?;
+            TrunkKind::Bending { min_leaves, bend: IntP::field(tp, "bend_length", 1, 64)? }
         }
         "upwards_branching_trunk_placer" => TrunkKind::Upwards {
-            steps: int(tp, "extra_branch_steps")?,
-            prob: get_f32(tp, "place_branch_per_log_probability")?,
-            len: int(tp, "extra_branch_length")?,
+            steps: IntP::field(tp, "extra_branch_steps", 1, i32::MAX)?,
+            prob: chance(tp, "place_branch_per_log_probability")?,
+            len: IntP::field(tp, "extra_branch_length", 0, i32::MAX)?,
             through: Blockset::parse(tp.get("can_grow_through").ok_or_else(|| bad("can_grow_through"))?, c.b)?,
         },
         "cherry_trunk_placer" => {
             let s = tp.get("branch_start_offset_from_top").ok_or_else(|| bad("branch_start_offset_from_top"))?;
             let start = cherry_start(s)?;
             TrunkKind::Cherry {
-                count: int(tp, "branch_count")?,
-                hlen: int(tp, "branch_horizontal_length")?,
+                count: IntP::field(tp, "branch_count", 1, 3)?,
+                hlen: IntP::field(tp, "branch_horizontal_length", 2, 16)?,
                 start,
-                end: int(tp, "branch_end_offset_from_top")?,
+                end: IntP::field(tp, "branch_end_offset_from_top", -16, 16)?,
             }
         }
         "poplar_trunk_placer" => {
-            TrunkKind::Poplar { above: int(tp, "trunk_height_above_branches")?, amount: int(tp, "branch_amount")? }
+            TrunkKind::Poplar { above: IntP::field(tp, "trunk_height_above_branches", 0, 8)?, amount: IntP::field(tp, "branch_amount", 1, 4)? }
         }
         t => return Err(bad(format!("trunk placer {t}"))),
     };
@@ -296,38 +295,41 @@ pub fn parse_tree(j: &Json, c: &mut ParseCtx, _reg: &mut Registry) -> Result<Tre
     let trunk = Trunk { kind, base, a, b };
     let fp = j.get("foliage_placer").ok_or_else(|| bad("foliage_placer"))?;
     let fkind = match ty(fp)? {
-        "blob_foliage_placer" => FoliageKind::Blob(get_i32(fp, "height")?),
-        "bush_foliage_placer" => FoliageKind::Bush(get_i32(fp, "height")?),
-        "fancy_foliage_placer" => FoliageKind::Fancy(get_i32(fp, "height")?),
-        "spruce_foliage_placer" => FoliageKind::Spruce(int(fp, "trunk_height")?),
-        "pine_foliage_placer" => FoliageKind::Pine(int(fp, "height")?),
-        "mega_pine_foliage_placer" => FoliageKind::MegaPine(int(fp, "crown_height")?),
-        "jungle_foliage_placer" => FoliageKind::Jungle(get_i32(fp, "height")?),
+        "blob_foliage_placer" => FoliageKind::Blob(i32_in(fp, "height", 0, 16)?),
+        "bush_foliage_placer" => FoliageKind::Bush(i32_in(fp, "height", 0, 16)?),
+        "fancy_foliage_placer" => FoliageKind::Fancy(i32_in(fp, "height", 0, 16)?),
+        "spruce_foliage_placer" => FoliageKind::Spruce(IntP::field(fp, "trunk_height", 0, 24)?),
+        "pine_foliage_placer" => FoliageKind::Pine(IntP::field(fp, "height", 0, 24)?),
+        "mega_pine_foliage_placer" => FoliageKind::MegaPine(IntP::field(fp, "crown_height", 0, 24)?),
+        "jungle_foliage_placer" => FoliageKind::Jungle(i32_in(fp, "height", 0, 16)?),
         "acacia_foliage_placer" => FoliageKind::Acacia,
         "dark_oak_foliage_placer" => FoliageKind::DarkOak,
         "cherry_foliage_placer" => FoliageKind::Cherry {
-            height: int(fp, "height")?,
-            wide_hole: get_f32(fp, "wide_bottom_layer_hole_chance")?,
-            corner_hole: get_f32(fp, "corner_hole_chance")?,
-            hanging: get_f32(fp, "hanging_leaves_chance")?,
-            hanging_ext: get_f32(fp, "hanging_leaves_extension_chance")?,
+            height: IntP::field(fp, "height", 4, 16)?,
+            wide_hole: chance(fp, "wide_bottom_layer_hole_chance")?,
+            corner_hole: chance(fp, "corner_hole_chance")?,
+            hanging: chance(fp, "hanging_leaves_chance")?,
+            hanging_ext: chance(fp, "hanging_leaves_extension_chance")?,
         },
         "random_spread_foliage_placer" => FoliageKind::RandomSpread {
-            height: int(fp, "foliage_height")?,
-            attempts: get_i32(fp, "leaf_placement_attempts")?,
+            height: IntP::field(fp, "foliage_height", 1, 512)?,
+            attempts: i32_in(fp, "leaf_placement_attempts", 0, 256)?,
         },
         "poplar_foliage_placer" => {
-            FoliageKind::Poplar { height: int(fp, "height")?, side_hole: get_f32(fp, "side_hole_chance")? }
+            FoliageKind::Poplar { height: IntP::field(fp, "height", 5, 16)?, side_hole: chance(fp, "side_hole_chance")? }
         }
         t => return Err(bad(format!("foliage placer {t}"))),
     };
-    let foliage = Foliage { kind: fkind, radius: int(fp, "radius")?, offset: int(fp, "offset")? };
+    let foliage = Foliage { kind: fkind, radius: IntP::field(fp, "radius", 0, 16)?, offset: IntP::field(fp, "offset", 0, 16)? };
     let roots = match j.get("root_placer") {
         None => None,
         Some(rp) => {
+            if ty(rp)? != "mangrove_root_placer" {
+                return Err(bad("root placer"));
+            }
             let m = rp.get("mangrove_root_placement").ok_or_else(|| bad("mangrove_root_placement"))?;
             let above = match rp.get("above_root_placement") {
-                Some(a) => Some((provider(a, "above_root_provider", c)?, get_f32(a, "above_root_placement_chance")?)),
+                Some(a) => Some((provider(a, "above_root_provider", c)?, chance(a, "above_root_placement_chance")?)),
                 None => None,
             };
             Some(MangroveRoots {
@@ -340,28 +342,32 @@ pub fn parse_tree(j: &Json, c: &mut ParseCtx, _reg: &mut Registry) -> Result<Tre
                 )?,
                 muddy_in: Blockset::parse(m.get("muddy_roots_in").ok_or_else(|| bad("muddy_roots_in"))?, c.b)?,
                 muddy_provider: provider(m, "muddy_roots_provider", c)?,
-                max_width: get_i32(m, "max_root_width")?,
-                max_length: get_i32(m, "max_root_length")?,
-                skew: get_f32(m, "random_skew_chance")?,
+                max_width: i32_in(m, "max_root_width", 1, 12)?,
+                max_length: i32_in(m, "max_root_length", 1, 64)?,
+                skew: chance(m, "random_skew_chance")?,
             })
         }
     };
     let ms = j.get("minimum_size").ok_or_else(|| bad("minimum_size"))?;
-    let three = ty(ms)? == "three_layers_feature_size";
-    let size = if three {
-        (
-            opt_i32(ms, "limit", 1),
-            opt_i32(ms, "lower_size", 0),
-            opt_i32(ms, "middle_size", 1),
-            opt_i32(ms, "upper_size", 1),
-            opt_i32(ms, "upper_limit", 1),
+    let (lower, upper) = (size_field(ms, "lower_size", 0, 16)?, size_field(ms, "upper_size", 1, 16)?);
+    let size = match ty(ms)? {
+        "three_layers_feature_size" => (
+            size_field(ms, "limit", 1, 80)?,
+            lower,
+            size_field(ms, "middle_size", 1, 16)?,
+            upper,
+            size_field(ms, "upper_limit", 1, 80)?,
             true,
-        )
-    } else {
-        (opt_i32(ms, "limit", 1), opt_i32(ms, "lower_size", 0), 0, opt_i32(ms, "upper_size", 1), 0, false)
+        ),
+        "two_layers_feature_size" => (size_field(ms, "limit", 1, 81)?, lower, 0, upper, 0, false),
+        t => return Err(bad(format!("feature size {t}"))),
+    };
+    let min_clipped = match ms.get("min_clipped_height") {
+        Some(_) => Some(i32_in(ms, "min_clipped_height", 0, 80)?),
+        None => None,
     };
     let mut decorators = Vec::new();
-    for d in j.get("decorators").and_then(Json::as_array).unwrap_or(&[]) {
+    for d in j.get("decorators").and_then(Json::as_array).ok_or_else(|| bad("decorators"))? {
         decorators.push(parse_decorator(d, c)?);
     }
     Ok(Tree {
@@ -371,20 +377,22 @@ pub fn parse_tree(j: &Json, c: &mut ParseCtx, _reg: &mut Registry) -> Result<Tre
         foliage,
         roots,
         size,
-        min_clipped: ms.get("min_clipped_height").and_then(Json::as_i32),
+        min_clipped,
         decorators,
-        ignore_vines: opt_bool(j, "ignore_vines", false),
+        // The one field the game forgives: written wrong, it is false.
+        ignore_vines: j.get("ignore_vines").and_then(Json::as_bool).unwrap_or(false),
         below_trunk: provider(j, "below_trunk_provider", c)?,
     })
 }
 
 pub fn parse_fallen(j: &Json, c: &mut ParseCtx) -> Result<FallenTree, Error> {
     let list = |k: &str, c: &mut ParseCtx| -> Result<Vec<TreeDecorator>, Error> {
-        j.get(k).and_then(Json::as_array).unwrap_or(&[]).iter().map(|d| parse_decorator(d, c)).collect()
+        let written = j.get(k).and_then(Json::as_array).ok_or_else(|| bad(k.to_owned()))?;
+        written.iter().map(|d| parse_decorator(d, c)).collect()
     };
     Ok(FallenTree {
         trunk_provider: provider(j, "trunk_provider", c)?,
-        log_length: int(j, "log_length")?,
+        log_length: IntP::field(j, "log_length", 0, 16)?,
         stump_decorators: list("stump_decorators", c)?,
         log_decorators: list("log_decorators", c)?,
     })
@@ -2053,11 +2061,6 @@ fn can_place_fallen_at(r: &Region, p: [i32; 3]) -> bool {
 fn run_fallen_decorator(cx: &mut Ctx, d: &TreeDecorator, rng: &mut DecoRng) {
     cx.tree.decorations.clear();
     run_decorator(cx, d, rng);
-}
-
-#[allow(dead_code)]
-fn unused(_: f32) -> f32 {
-    opt_f32(&Json::Null, "", 0.0)
 }
 
 #[cfg(test)]

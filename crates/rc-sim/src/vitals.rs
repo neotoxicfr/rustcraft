@@ -819,6 +819,11 @@ impl Server {
             self.play_sound(info.hurt_sound, 7, self.pos, 1.0, pitch);
             self.thorns_hit_sound(ty, 7, self.pos);
         }
+        // Any full hurt, fire and hunger included, sends the player its velocity at the next
+        // tracking; drowning does not, nor a hit parried whole.
+        if full && (!blocked || dealt > 0.0) && !self.damage_tag(ty, "no_impact") {
+            self.request_player_velocity();
+        }
         // Effects on injury (infestation): any hit that landed. The silverfish appear in the world
         // handed to the hit, like the game's.
         if !blocked || dealt > 0.0 {
@@ -922,16 +927,11 @@ impl Server {
     }
 
     /// Entity credited with the death without an author: the player who hurt the player at most
-    /// 100 ticks ago (none if it left this world: the game then names no mob either), otherwise the
+    /// 100 ticks ago (none if it left the game: the game then names no mob either), otherwise the
     /// last mob that hurt it at most 100 ticks ago, still alive.
     fn kill_credit(&self) -> Option<rc_text::Component> {
         if let Some(id) = self.recent_player_attacker() {
-            let killer = if id == self.player_id {
-                crate::commands::ents::E::Player
-            } else {
-                crate::commands::ents::E::OtherPlayer(id)
-            };
-            return self.player_in_this_world(id).then(|| self.ent_display(killer));
+            return self.player_in_game(id).map(|killer| self.ent_display(killer));
         }
         let (who, ts) = self.mobs.player_hurt_by?;
         if self.mobs.player_ticks - ts > 100 {
@@ -1090,7 +1090,7 @@ impl Server {
     pub(crate) fn mob_kill_credit(&self, m: &crate::mobs::mob::Mob) -> Option<rc_text::Component> {
         use crate::mobs::mob::Ent as E;
         if m.last_hurt_by_player > 0 {
-            return Some(self.player_display_name());
+            return self.credited_player(m).map(|player| self.ent_display(player));
         }
         match m.last_hurt_by_mob?.0 {
             E::Player => Some(self.player_display_name()),
@@ -1130,7 +1130,7 @@ impl Server {
                 if i == 0 {
                     continue;
                 }
-                if self.life.items.enchantment(&s, "minecraft:vanishing_curse") > 0 {
+                if self.ench_has(&s, "minecraft:prevent_equipment_drop") {
                     continue;
                 }
                 self.drop_from_player_with(s, true);
@@ -1384,7 +1384,7 @@ impl Server {
                 self.hurt("minecraft:starve", 1.0);
             }
         }
-        self.player_boots_tick(); // G5-F02e: Frost Walker, Soul Speed
+        self.player_worn_tick(); // Frost Walker, Soul Speed
         if self.game_mode != 3 {
             self.environment_damage();
         } else {
@@ -1854,6 +1854,8 @@ impl Server {
         v.crit = Default::default(); // new game player: criteria all rewritten
         // A kept score goes out again, like the game's copy onto the new player.
         v.sent_score = None;
+        self.mobs.player_vel = [0.0; 3];
+        self.life.attrs.motion.forget_request();
         self.mobs.wild.player_stingers = 0;
         self.mobs.wild.remove_stinger_time = 0;
         self.proj_player.arrow_count = 0;

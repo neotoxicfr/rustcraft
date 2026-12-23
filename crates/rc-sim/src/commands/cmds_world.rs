@@ -222,6 +222,9 @@ impl Server {
         let Some(b) = self.block_input(&p.arg(seg, "block").unwrap_or_default()) else {
             return Err(Fail(tr!("commands.setblock.failed")));
         };
+        if self.debug_world {
+            return Err(Fail(tr!("commands.setblock.failed")));
+        }
         let mode = seg.path.get(3).map(String::as_str).unwrap_or("replace");
         let strict = mode == "strict";
         if mode == "keep" && !self.view().is_air(self.get(pos)) {
@@ -256,6 +259,9 @@ impl Server {
         let Some(b) = self.block_input(&p.arg(seg, "block").unwrap_or_default()) else {
             return Err(Fail(tr!("commands.fill.failed")));
         };
+        if self.debug_world {
+            return Err(Fail(tr!("commands.fill.failed")));
+        }
         let mode = FillMode::of(&seg.path);
         let mut filter = self.block_filter(p.arg(seg, "filter"));
         let strict = mode == FillMode::Strict;
@@ -307,19 +313,14 @@ impl Server {
     pub(crate) fn cmd_clone(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
         let a = |n: &str| p.arg(seg, n).unwrap_or_default();
         let w: Vec<&str> = seg.path.iter().map(String::as_str).collect();
-        let start = args::block_pos(self, s, &a("begin"));
-        let end = args::block_pos(self, s, &a("end"));
-        let dest = args::block_pos(self, s, &a("destination"));
-        // Source dimension: the one named after `from`, otherwise the source's; target: the one
-        // named after `to`, otherwise the source dimension.
-        let here = self.dim.name.clone();
-        let src_dim = p.arg(seg, "sourceDimension").map_or_else(|| here.clone(), |d| args::id(&d));
-        let dst_dim = p.arg(seg, "targetDimension").map_or_else(|| src_dim.clone(), |d| args::id(&d));
-        for d in [&src_dim, &dst_dim] {
-            if *d != here && !self.world_dimensions().contains(d) {
-                return Err(Fail(tr!("argument.dimension.invalid", d.clone())));
-            }
-        }
+        // Read in the game's order, which decides the error reported when several are wrong: source
+        // dimension, begin and end in it, target dimension, destination in it. Each dimension left
+        // out is the command's: `from` alone copies INTO the dimension the command runs in.
+        let src_dim = self.clone_dimension(p.arg(seg, "sourceDimension"))?;
+        let start = self.in_world(&src_dim, |me| me.loaded_pos(s, &a("begin")))?;
+        let end = self.in_world(&src_dim, |me| me.loaded_pos(s, &a("end")))?;
+        let dst_dim = self.clone_dimension(p.arg(seg, "targetDimension"))?;
+        let dest = self.in_world(&dst_dim, |me| me.loaded_pos(s, &a("destination")))?;
         let (min, max) = bbox(start, end);
         let len = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
         let dmax = [dest[0] + len[0], dest[1] + len[1], dest[2] + len[2]];
@@ -335,12 +336,32 @@ impl Server {
         if area > limit {
             return Err(Fail(tr!("commands.clone.toobig", limit, area)));
         }
+        // The game walks the chunks from the first corner to the second as typed: corners given
+        // from high to low check nothing in between, and the scan then loads what it reads.
         let loaded = |me: &Server, a: [i32; 3], b: [i32; 3]| {
             (a[0] >> 4..=b[0] >> 4).all(|cx| (a[2] >> 4..=b[2] >> 4).all(|cz| me.is_loaded([cx << 4, 0, cz << 4])))
         };
-        if !self.in_world(&src_dim, |me| loaded(me, min, max)) || !self.in_world(&dst_dim, |me| loaded(me, dest, dmax))
+        if !self.in_world(&src_dim, |me| loaded(me, start, end))
+            || !self.in_world(&dst_dim, |me| loaded(me, dest, dmax))
         {
             return Err(Fail(tr!("argument.pos.unloaded")));
+        }
+        // One that can be neither read nor generated would be copied as air: nothing is written.
+        let all_loaded = self.in_world(&src_dim, |me| {
+            let missing: Vec<(i32, i32)> = (min[0] >> 4..=max[0] >> 4)
+                .flat_map(|cx| (min[2] >> 4..=max[2] >> 4).map(move |cz| (cx, cz)))
+                .filter(|&(cx, cz)| !me.is_loaded([cx << 4, 0, cz << 4]))
+                .collect();
+            if !missing.is_empty() {
+                me.load_now(&missing);
+            }
+            missing.iter().all(|&c| me.chunk_present(c))
+        });
+        if !all_loaded {
+            return Err(Fail(tr!("argument.pos.unloaded")));
+        }
+        if self.debug_world {
+            return Err(Fail(tr!("commands.clone.failed")));
         }
         let mut filter = self.block_filter(p.arg(seg, "filter"));
         let source = self.in_world(&src_dim, |me| me.clone_scan(min, max, dest, mask, filter.as_mut()));
@@ -397,6 +418,15 @@ impl Server {
         Ok(count)
     }
 
+    /// Dimension named in `clone … from` or `… to`, the command's when left out.
+    fn clone_dimension(&self, named: Option<String>) -> Result<String, Fail> {
+        let Some(name) = named.map(|d| args::id(&d)) else { return Ok(self.dim.name.clone()) };
+        if name != self.dim.name && !self.world_dimensions().contains(&name) {
+            return Err(Fail(tr!("argument.dimension.invalid", name)));
+        }
+        Ok(name)
+    }
+
     /// Source side of `clone`: the blocks the mask keeps, sorted like the game.
     fn clone_scan(
         &self,
@@ -406,7 +436,6 @@ impl Server {
         mask: &str,
         mut filter: Option<&mut BlockFilter>,
     ) -> CloneSource {
-        let air_block = self.table().block_id("air");
         let mut out = CloneSource::default();
         for z in min[2]..=max[2] {
             for y in min[1]..=max[1] {
@@ -415,7 +444,8 @@ impl Server {
                     let to = [dest[0] + x - min[0], dest[1] + y - min[1], dest[2] + z - min[2]];
                     let state = self.get(from);
                     let kept = match mask {
-                        "masked" => self.view().block(state) != air_block,
+                        // Every air: a dug cave (`cave_air`) no longer hollows the destination.
+                        "masked" => !self.view().is_air(state),
                         "filtered" => filter.as_deref_mut().is_some_and(|f| self.filter_matches(f, from)),
                         _ => true,
                     };
@@ -614,7 +644,7 @@ impl Server {
         let r = match w.get(1).copied() {
             Some("get") => {
                 let size = b.size;
-                self.ok_with(s, |_| tr!("commands.worldborder.get", format!("{size:.0}")));
+                self.ok_with(s, |_| tr!("commands.worldborder.get", text::fixed(size, 0)));
                 return Ok((size + 0.5).floor() as i32);
             }
             Some("center") => {
@@ -633,18 +663,19 @@ impl Server {
             Some("damage") => {
                 let v: f32 =
                     a(if w.get(2) == Some(&"amount") { "damagePerBlock" } else { "distance" }).parse().unwrap_or(0.0);
+                let kept = f64::from(v);
                 if w.get(2) == Some(&"amount") {
-                    if b.damage == v {
+                    if b.damage == kept {
                         return Err(Fail(tr!("commands.worldborder.damage.amount.failed")));
                     }
-                    b.damage = v;
-                    self.ok_with(s, |_| tr!("commands.worldborder.damage.amount.success", format!("{v:.2}")));
+                    b.damage = kept;
+                    self.ok_with(s, |_| tr!("commands.worldborder.damage.amount.success", f2(kept)));
                 } else {
-                    if b.buffer == v {
+                    if b.buffer == kept {
                         return Err(Fail(tr!("commands.worldborder.damage.buffer.failed")));
                     }
-                    b.buffer = v;
-                    self.ok_with(s, |_| tr!("commands.worldborder.damage.buffer.success", format!("{v:.2}")));
+                    b.buffer = kept;
+                    self.ok_with(s, |_| tr!("commands.worldborder.damage.buffer.success", f2(kept)));
                 }
                 v as i32
             }
@@ -695,7 +726,7 @@ impl Server {
                     b.lerp = None;
                     b.size = target;
                 }
-                let dist = format!("{target:.1}");
+                let dist = text::fixed(target, 1);
                 if t > 0 {
                     let _ = self.send(Event::Border(rc_proto_v777::border::BorderPacket::Lerp {
                         old_size: old,
@@ -719,7 +750,7 @@ impl Server {
 }
 
 fn secs(t: i32) -> String {
-    format!("{:.2}", f64::from(t) / 20.0)
+    f2(f64::from(t) / 20.0)
 }
 
 impl Server {
@@ -777,11 +808,11 @@ impl Server {
             return None;
         }
         let (x, z) = (self.pos[0], self.pos[2]);
-        let dist = (x - min_x).min(max_x - x).min(z - min_z).min(max_z - z) + f64::from(b.buffer);
+        let dist = (x - min_x).min(max_x - x).min(z - min_z).min(max_z - z) + b.buffer;
         if dist >= 0.0 || b.damage <= 0.0 {
             return None;
         }
-        Some(((-dist * f64::from(b.damage)).floor() as i32).max(1) as f32)
+        Some(((-dist * b.damage).floor() as i32).max(1) as f32)
     }
 }
 

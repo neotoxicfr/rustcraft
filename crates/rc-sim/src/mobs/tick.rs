@@ -247,7 +247,7 @@ impl Server {
         m.pitch_o = m.pitch;
         m.head_yaw_o = m.head_yaw;
         m.tick_count += 1;
-        self.mob_boots_tick_effects(m); // Soul Speed particles and sound
+        self.mob_worn_tick_effects(m); // Soul Speed particles and sound
         // A sleeper read back, or converted in its sleep, starts on top of its bed.
         if m.tick_count == 1
             && let Some(bed) = m.sleeping_in()
@@ -334,7 +334,7 @@ impl Server {
                 m.air =
                     super::brainy::max_air(m).map_or_else(|| super::sealife::increase_air(m), |x| (m.air + 4).min(x));
             }
-            self.mob_boots_location(m); // Frost Walker, Soul Speed
+            self.mob_worn_location(m); // Frost Walker, Soul Speed
         }
         if m.hurt_time > 0 {
             m.hurt_time -= 1;
@@ -474,7 +474,7 @@ impl Server {
         super::recent::ambient_interval(m).unwrap_or_else(|| m.kind.info().ambient_interval)
     }
 
-    fn ambient_sound(&mut self, m: &mut Mob) -> Option<String> {
+    pub(crate) fn ambient_sound(&mut self, m: &mut Mob) -> Option<String> {
         Some(match m.kind {
             Kind::Enderman => {
                 if m.creepy { "minecraft:entity.enderman.scream" } else { "minecraft:entity.enderman.ambient" }.into()

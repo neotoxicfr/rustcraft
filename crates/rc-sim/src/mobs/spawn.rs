@@ -2633,19 +2633,6 @@ impl Server {
         }
         self.mobs.attack_ticker += 1;
         self.arm_swing_tick();
-        // Server-known speed for the player (damped as outside the simulation).
-        let v = &mut self.mobs.player_vel;
-        *v = v.map(|x| x * 0.98);
-        if v[0].abs() < 0.003 {
-            v[0] = 0.0;
-        }
-        if v[1].abs() < 0.003 {
-            v[1] = 0.0;
-        }
-        if v[2].abs() < 0.003 {
-            v[2] = 0.0;
-        }
-        let _ = Ent::Player;
     }
 }
 

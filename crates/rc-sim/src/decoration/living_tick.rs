@@ -199,9 +199,7 @@ impl Server {
         }
         if !self.deco.live[i].removed {
             self.living_freezing(i, stand);
-            if !stand {
-                self.mannequin_pushes_vehicles(i);
-            }
+            self.living_pushes(i, stand);
             self.living_track(i, stand);
         }
     }
@@ -347,7 +345,7 @@ impl Server {
     }
 
     /// In a climbable block (ladder, vines, scaffolding: the `climbable` tag).
-    fn living_on_climbable(&self, pos: [f64; 3]) -> bool {
+    pub(super) fn living_on_climbable(&self, pos: [f64; 3]) -> bool {
         self.phys.climbable(self.st(pos.map(|c| c.floor() as i32)))
     }
 

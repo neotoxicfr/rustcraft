@@ -8,7 +8,7 @@ use rc_proto::nbt::Nbt;
 
 use crate::decor::Ctx;
 use crate::decor_blocks::{Dir, State};
-use crate::decor_pred::{IntP, Rule};
+use crate::decor_pred::{Blockset, IntP, Rule};
 use crate::decor_region::{BeData, Hm, Region};
 use crate::decor_rng::DecoRng;
 use crate::json::Json;
@@ -245,11 +245,13 @@ pub fn ruined_portal(g: &mut GenStart, setups: &[PortalSetup]) -> Option<([i32; 
             BeMod::Pass,
         ));
     }
+    let protected = Json::Str("#minecraft:features_cannot_replace".into());
+    let protected = Blockset::parse(&protected, b).unwrap_or_default();
     let mut procs = vec![
         ignore(g, !air_pocket),
         Proc::Rules(rules),
         Proc::Age { mossiness: setup.mossiness },
-        Proc::Protected(b.tag("minecraft:features_cannot_replace")),
+        Proc::Protected(protected),
         Proc::LavaSubmerged,
     ];
     if setup.blackstone {

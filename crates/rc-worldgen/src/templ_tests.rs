@@ -1420,7 +1420,7 @@ fn linear_pos_rule_uses_the_manhattan_distance() {
     let lists = ProcLists::new(&w.decor);
     let rule = |kind: &str| {
         let text = format!(
-            r#"{{"processors":[{{"processor_type":"minecraft:rule","rules":[{{"input_predicate":{{"predicate_type":"minecraft:always_true"}},"location_predicate":{{"predicate_type":"minecraft:always_true"}},"position_predicate":{{"predicate_type":"{kind}","axis":"x","min_chance":0.0,"max_chance":1.0,"min_dist":0,"max_dist":8}},"output_state":{{"Name":"minecraft:stone"}}}}]}}]}}"#
+            r#"{{"processors":[{{"processor_type":"minecraft:rule","rules":[{{"input_predicate":{{"predicate_type":"minecraft:always_true"}},"location_predicate":{{"predicate_type":"minecraft:always_true"}},"position_predicate":{{"predicate_type":"{kind}","axis":"x","min_chance":0.0,"max_chance":1.0,"min_dist":0,"max_dist":8}},"output_state":{{"id":"minecraft:stone"}}}}]}}]}}"#
         );
         let j = crate::json::parse(&text).expect("json");
         match lists.get(&j, &w.blocks).first() {

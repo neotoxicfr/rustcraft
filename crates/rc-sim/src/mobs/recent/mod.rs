@@ -737,17 +737,6 @@ impl Server {
         let _ = self.send(rc_client::Event::Particles(Box::new(p)));
     }
 
-    /// Player push (`push`): velocity added, sent back to the client.
-    pub(crate) fn player_push(&mut self, d: [f64; 3]) {
-        let v = self.mobs.player_vel;
-        let nv = [v[0] + d[0], v[1] + d[1], v[2] + d[2]];
-        self.mobs.player_vel = nv;
-        let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Motion {
-            id: self.player_id,
-            velocity: super::track::lp_quantize(nv),
-        }));
-    }
-
     /// Is the entity a passenger of a vehicle?
     pub(crate) fn ent_riding(&self, e: Ent) -> bool {
         match e {
