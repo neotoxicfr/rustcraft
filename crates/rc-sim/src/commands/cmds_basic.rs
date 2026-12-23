@@ -218,14 +218,11 @@ impl Server {
             }
             "defaultgamemode" => {
                 let mode = mode_id(&a("gamemode"));
-                self.level.game_type = mode;
-                if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
-                    crate::nbtio::set(d, "GameType", Nbt::Int(mode));
-                }
+                let changed = self.command_default_mode(mode);
                 self.ok_with(s, |_| {
                     tr!("commands.defaultgamemode.success", tr!(&format!("gameMode.{}", mode_name(mode))))
                 });
-                Ok(0)
+                Ok(changed)
             }
             "difficulty" => self.cmd_difficulty(s, seg.path.get(1).map(String::as_str)),
             "seed" => {

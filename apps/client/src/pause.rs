@@ -197,7 +197,7 @@ impl App {
     /// Once per frame, before the ticks: new pause state, applied to the integrated server,
     /// the render clock and, on entering pause, the sounds (music and interface continue).
     pub(crate) fn update_pause(&mut self) {
-        let on = paused(self.solo.is_some(), self.menus.world.published.is_some(), self.pause_top());
+        let on = paused(self.solo.is_some(), self.open_to_lan(), self.pause_top());
         if self.pause.update(on, &mut self.tick_acc)
             && let Some(a) = self.audio.get()
         {

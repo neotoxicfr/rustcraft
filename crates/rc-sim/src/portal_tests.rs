@@ -806,8 +806,7 @@ fn anchor_deplete_sound_goes_to_the_respawning_player_only() {
     let Some((mut s, session, dir)) = open_new_world_session("g4f05-anchor", 80) else { return };
     ready(&mut s);
     crate::lan::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
-    let req = crate::lan::Publish { open: true, port: 0, guest_commands: false, force_mode: Some(0) };
-    s.lan_publish(&req).expect("opening");
+    s.lan_publish(0).expect("opening");
     let uuid = rc_client::offline_uuid("Guest");
     let mut ctx = s.new_player_ctx("Guest", uuid, 2, 0, Some(0));
     ctx.loaded = true;

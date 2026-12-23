@@ -115,8 +115,7 @@ fn cmd(s: &mut Server, c: &str) {
 fn add_guest(s: &mut Server, name: &str) -> crossbeam_channel::Sender<Vec<u8>> {
     crate::lan::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     if s.lan.is_none() {
-        let req = crate::lan::Publish { open: true, port: 0, guest_commands: false, force_mode: Some(0) };
-        s.lan_publish(&req).expect("opening");
+        s.lan_publish(0).expect("opening");
     }
     let uuid = rc_client::offline_uuid(name);
     let mut ctx = s.new_player_ctx(name, uuid, 2, 0, Some(0));

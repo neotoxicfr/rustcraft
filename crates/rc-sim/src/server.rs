@@ -52,8 +52,10 @@ pub struct Handle {
     thread: Option<JoinHandle<()>>,
     paused: Arc<AtomicBool>,
     saving: Arc<AtomicBool>,
-    /// S9: LAN opening request, read by the server.
-    publish: Arc<std::sync::Mutex<Option<crate::lan::Publish>>>,
+    /// Changes of the world options screen, applied by the server in their order.
+    world_options: WorldOptionsRequests,
+    /// Rights, modes and local network of the server, as of its last loop turn.
+    host_state: SharedHostState,
     /// Simulation distance requested by the client (setting changed in game).
     sim: Arc<AtomicI32>,
     /// World preparation (loading screen: progress, chunk map).
@@ -68,6 +70,9 @@ pub struct Handle {
 
 /// A language table the client hands to its integrated server (`None`: nothing new).
 type LanguageRequest = Arc<std::sync::Mutex<Option<Arc<rc_text::Lang>>>>;
+/// World options applied by the client and not yet read by the server.
+type WorldOptionsRequests = Arc<std::sync::Mutex<Vec<crate::lan::rights::WorldOptions>>>;
+type SharedHostState = Arc<std::sync::Mutex<crate::lan::rights::HostState>>;
 
 impl Handle {
     /// The client's language changed (or its resource packs reloaded): like the game's
@@ -112,11 +117,15 @@ impl Handle {
         self.paused.store(paused, Ordering::Release);
     }
 
-    /// S9: opening to the local network (world options); result in the host's chat.
-    pub fn publish(&self, req: crate::lan::Publish) {
-        if let Ok(mut g) = self.publish.lock() {
-            *g = Some(req);
-        }
+    /// Changes of the world options screen (rights, modes, local network, whose result goes to
+    /// the host's chat).
+    pub fn change_world_options(&self, changes: crate::lan::rights::WorldOptions) {
+        self.world_options.lock().unwrap_or_else(|e| e.into_inner()).push(changes);
+    }
+
+    /// Rights, modes and local network of the server.
+    pub fn host_state(&self) -> crate::lan::rights::HostState {
+        *self.host_state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Waits for the server to finish (closing save included); to call after having
@@ -155,8 +164,10 @@ pub fn start_in_language(
     let p = paused.clone();
     let saving = Arc::new(AtomicBool::new(false));
     let sv = saving.clone();
-    let publish = Arc::new(std::sync::Mutex::new(None));
-    let pb = publish.clone();
+    let world_options = WorldOptionsRequests::default();
+    let wo = world_options.clone();
+    let host_state = SharedHostState::default();
+    let hs = host_state.clone();
     let sim = Arc::new(AtomicI32::new(opts.sim_distance.max(2)));
     let sm = sim.clone();
     let prep = Arc::new(crate::prep::Prep::default());
@@ -173,7 +184,9 @@ pub fn start_in_language(
             Ok(mut s) => {
                 s.saving = sv;
                 s.language_req = lr;
-                s.publish_req = pb; // S9
+                s.world_options_req = wo;
+                s.host_state = hs;
+                s.publish_host_state();
                 s.sim_req = sm; // W9: tracked simulation distance
                 s.gen_debug = gd;
                 s.debug_report = dr;
@@ -191,7 +204,8 @@ pub fn start_in_language(
         thread: Some(thread),
         paused,
         saving,
-        publish,
+        world_options,
+        host_state,
         sim,
         prep,
         gen_debug,
@@ -387,7 +401,10 @@ pub struct Server {
     pub(crate) prog: Box<crate::progress::Progress>,
     /// Local network (S9, `lan/`): open world, opening request.
     pub(crate) lan: Option<Box<crate::lan::Lan>>,
-    pub(crate) publish_req: Arc<std::sync::Mutex<Option<crate::lan::Publish>>>,
+    pub(crate) world_options_req: WorldOptionsRequests,
+    pub(crate) host_state: SharedHostState,
+    /// Guests' command access, imposed mode.
+    pub(crate) rights: crate::lan::rights::SessionRights,
     /// The client's new language table ([`Handle::set_language`]).
     pub(crate) language_req: LanguageRequest,
     /// Tracked preparation for the loading screen, until the player enters (`prep.rs`).
@@ -572,7 +589,9 @@ impl Server {
             prog,
             prep: None,
             lan: None,
-            publish_req: Arc::new(std::sync::Mutex::new(None)),
+            world_options_req: Arc::default(),
+            host_state: Arc::default(),
+            rights: Default::default(),
             language_req: Arc::default(),
             cmd,
             life,
@@ -1652,6 +1671,7 @@ impl Server {
         self.load_zone();
         self.stage_log.lap(TickStage::ChunkSend);
         self.prep_tick(); // loading screen: progress and map
+        self.publish_host_state();
         self.stage_log.lap(TickStage::LoadingScreen);
         // (4) automatic save (§ 8).
         if !paused {
@@ -1942,7 +1962,8 @@ mod handle_tests {
             thread: Some(std::thread::spawn(server)),
             paused: Arc::default(),
             saving: Arc::default(),
-            publish: Arc::default(),
+            world_options: Arc::default(),
+            host_state: Arc::default(),
             sim: Arc::default(),
             prep: Arc::default(),
             gen_debug: Arc::default(),
