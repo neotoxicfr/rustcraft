@@ -140,8 +140,9 @@ Each older version the chain gains lowers `OLDEST_CONVERTIBLE`, with its rules a
 
 ## Failed
 
-Data that stop the conversion stop the game's too, and what follows is the game's. Where the
-conversion stopped (`version.step`) and why is always in the log. No rule above 4899 is known to fail.
+Data that stop the conversion stop the game's too, and what follows is the game's, but for points of
+interest and a player waiting for entities (see "Known differences"). Where the conversion stopped
+(`version.step`) and why is always in the log. No rule above 4899 is known to fail.
 
 - `level.dat`: the world does not open and is not optimised; `level.dat_old` is only for a file the
   disk does not give.
@@ -149,7 +150,9 @@ conversion stopped (`version.step`) and why is always in the log. No rule above 
   as it was; `.dat_old` is not tried either.
 - A chunk is damaged: the host is told, a new one is generated in its place.
 - An entity chunk is not read, and its file is never written over.
-- "Optimize World" stops there: what was rewritten before that chunk stays so.
+- A points of interest chunk is read as absent, as a too old one is, and never written over.
+- "Optimize World" stops there: what was rewritten before that chunk stays so. A chunk whose data are
+  damaged past their first bytes does the same (`anvil-world.md` § 8.5).
 
 ## Known differences
 
@@ -162,6 +165,10 @@ conversion stopped (`version.step`) and why is always in the log. No rule above 
   chunk is lost; here it is converted.
 - A converted chunk is written back at the next save even when nothing else changes in it (the
   game keeps the old version on the disk until something does); the data read are the same.
+- Points of interest whose conversion fails make the game generate their chunk again, over the
+  player's terrain, then stop its server. Here the chunk is kept and its blocks give the points again.
+- A player who arrives next to entities whose conversion fails waits for them without end in the
+  game. Here they enter, without those entities.
 
 ## Proof
 
