@@ -1063,6 +1063,7 @@ impl Server {
     /// The installed guest leaves the game: counted, written to its file, then its vehicle and its
     /// pearls leave with it. Returns the number that becomes 1 once the file is written.
     fn write_leaving_guest(&mut self) -> Arc<std::sync::atomic::AtomicU64> {
+        self.maps_forget_player();
         self.award_custom("leave_game", 1);
         let mut jobs = vec![crate::save::Job::Dat {
             path: self.pdata.path.clone(),

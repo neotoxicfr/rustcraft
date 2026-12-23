@@ -1850,6 +1850,7 @@ impl Server {
         // The new player looks through its own eyes. Nothing to send: the respawn packet already
         // puts the client's camera back on the player.
         self.prog.cmds.camera = None;
+        self.maps_forget_player();
         self.forget_the_old_player();
     }
 

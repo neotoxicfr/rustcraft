@@ -416,3 +416,73 @@ fn a_growing_block_lifts_every_player_on_it() {
     let expected = [p.s.teleport.is_some(), guest_ctx(&mut p, 0).teleport.is_some(), guest_ctx(&mut p, 1).teleport.is_some()];
     assert_eq!(expected, [true, true, false], "teleports under way; heights {heights:?}");
 }
+
+/// The guest of `seat` holds map `map` in its first hotbar slot; the pumpkin on its head or not.
+fn hold_map(p: &mut Probe, seat: usize, map: i32, pumpkin: bool) {
+    let mut stack = crate::player::Stack { id: "minecraft:filled_map".into(), count: 1, components: None };
+    crate::items::set_component(&mut stack, "minecraft:map_id", rc_proto::nbt::Nbt::Int(map));
+    let head = crate::player::Stack { id: "minecraft:carved_pumpkin".into(), count: 1, components: None };
+    let ctx = guest_ctx(p, seat);
+    ctx.slots[36] = Some(stack);
+    ctx.slots[5] = pumpkin.then_some(head);
+}
+
+/// Colour squares the guest received since the last call: their width and height.
+fn map_squares(p: &Probe, g: &Guest) -> Vec<(u8, u8)> {
+    let read = |b: &Vec<u8>| {
+        let data = rc_proto_v777::map::read_map_item_data(&mut rc_proto::Reader::new(b)).expect("map read back");
+        data.patch.map(|square| (square.width, square.height))
+    };
+    bodies(g, p.s.peer.ids().map_item_data).iter().filter_map(read).collect()
+}
+
+/// A guest who leaves and comes back while the world stays open has a new client: the map it holds
+/// is sent whole again. Fails on the code before: it was known as already sent, the map stayed
+/// blank.
+#[test]
+fn a_guest_who_comes_back_is_sent_its_map_whole() {
+    let (mut p, _dir) = open("m09-map-back");
+    let map = p.s.map_create(0.0, 0.0, 0, true, false);
+    let whole = (128, 128);
+    let first = add_guest(&mut p, "Guest", [0.5, -60.0, 0.5]);
+    hold_map(&mut p, 0, map, false);
+    step(&mut p, 1);
+    assert!(map_squares(&p, &first).contains(&whole), "setup: sent whole the first time");
+    step(&mut p, 1);
+    assert!(!map_squares(&p, &first).contains(&whole), "setup: only the changes after that");
+    p.s.lan_leave(0);
+    let again = add_guest(&mut p, "Guest", [0.5, -60.0, 0.5]);
+    hold_map(&mut p, 0, map, false);
+    step(&mut p, 1);
+    assert!(map_squares(&p, &again).contains(&whole), "sent whole to the new client");
+}
+
+/// Markers of the players on map `map`, by name.
+fn players_on_map(p: &Probe, map: i32) -> Vec<String> {
+    let m = p.s.maps.maps.get(&map).expect("map");
+    let mut names: Vec<String> = m.decorations.iter().map(|(key, _)| key.clone()).collect();
+    names.sort_unstable();
+    names
+}
+
+/// Two guests with the same map: the second is hidden from the first by its carved pumpkin, then
+/// leaves the map in its crafting grid, which is not on it. Fails on the code before: its marker
+/// stayed in both cases.
+#[test]
+fn a_map_follows_who_has_it_on_them() {
+    let (mut p, _dir) = open("m09-map-carriers");
+    let map = p.s.map_create(0.0, 0.0, 0, true, false);
+    let _guests = ["Ann", "Bob"].map(|name| add_guest(&mut p, name, [0.5, -60.0, 0.5]));
+    hold_map(&mut p, 0, map, false);
+    hold_map(&mut p, 1, map, true);
+    p.s.as_guest(1, |s| s.maps_tick());
+    p.s.as_guest(0, |s| s.maps_tick());
+    assert_eq!(players_on_map(&p, map), ["Ann"], "Bob wears a carved pumpkin");
+    hold_map(&mut p, 1, map, false);
+    p.s.as_guest(1, |s| s.maps_tick());
+    assert_eq!(players_on_map(&p, map), ["Ann", "Bob"]);
+    let bob = guest_ctx(&mut p, 1);
+    bob.slots[1] = bob.slots[36].take();
+    p.s.as_guest(0, |s| s.maps_tick());
+    assert_eq!(players_on_map(&p, map), ["Ann"], "Bob's map is in its crafting grid");
+}
