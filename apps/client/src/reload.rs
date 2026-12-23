@@ -593,6 +593,7 @@ impl App {
         r.enable_overlays(self.assets.clone(), self.models.clone(), self.data.clone());
         r.load_block_fx(&self.assets);
         let shaders = self.packs.shaders.clone();
+        r.load_pack_shaders(shaders.as_deref());
         r.pack_effects = shaders.and_then(|s| PackEffects::new(s, self.assets.clone()));
         crate::memstats::step("renderer creation");
         if !r.wireframe {

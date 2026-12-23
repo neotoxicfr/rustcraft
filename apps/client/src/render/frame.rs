@@ -20,6 +20,9 @@ use super::{
 };
 use crate::entity_render::{items_3d_lights, world_lights};
 use crate::gpu_time::Role;
+use crate::pack_shaders::PackShaderSources;
+use crate::pack_shaders::draws::Layer;
+use crate::pack_shaders::pipelines::{self, Family, PackShaders};
 use crate::pack_shaders::uniforms::FrameValues;
 use crate::perf_log::ListStage;
 use crate::present_watch::Stage;
@@ -137,6 +140,12 @@ impl Renderer {
         self.debug_lines.upload(&self.device, &self.queue, &mut self.up, size, &self.gui);
         self.particles.upload(&self.device, &self.queue, &mut self.up);
         self.weather.upload(&self.device, &self.queue, &mut self.up);
+        let values = self.pack_shaders.is_some().then(|| self.frame_values(eye));
+        if let (Some(packs), Some(values)) = (&mut self.pack_shaders, &values) {
+            packs.draws.begin(values);
+            // The families drawn this way are recorded here.
+            packs.draws.upload(&self.queue, &mut self.up);
+        }
         // Appearance fade: visibilities of the recent columns (0 → 1 over `fade_secs`), or
         // only births and ends of fade on the GPU (`RUSTCRAFT_OPT_FADEGPU`).
         match self.fade_ring.frame(frame_now, self.fade_secs) {
@@ -194,7 +203,8 @@ impl Renderer {
         // A world icon is copied between the hand and the interface: their own passes then.
         let mut world_icon = self.world_icon_request.take();
         let world_icon_copied = world_icon.is_some();
-        let hand_pass = if world_icon_copied {
+        // The shaders of the packs read the depth they draw at: the whole range for the world, then for the hand.
+        let hand_pass = if world_icon_copied || self.pack_shaders.is_some() {
             HandPass::Own
         } else {
             HandPass::of_frame(PassMerges::from_switches(), oit_on, glow, post)
@@ -242,7 +252,8 @@ impl Renderer {
                 world_viewport.set(&mut pass);
             }
             let sky = WorldSky { parts: SkyParts::of_frame(env), world_viewport };
-            let sky_after_opaque = self.sky.order() == SkyOrder::AfterOpaque;
+            // The shaders of the packs draw the sky without testing the depth, like the game: before everything.
+            let sky_after_opaque = self.sky.order() == SkyOrder::AfterOpaque && !self.drawn_by_packs(Family::Sky);
             if !sky_after_opaque {
                 self.draw_sky(&mut pass, sky);
             }
@@ -367,24 +378,36 @@ impl Renderer {
                 }
                 // Translucent particles after the translucent terrain.
                 pass.set_bind_group(0, &self.bind, &[]);
-                self.particles.draw_translucent(&mut pass);
-                self.cracks.draw(&mut pass, true);
-                self.outline.draw(&mut pass, true);
+                if !self.pack_draws(Family::Particles, Layer::Translucent, &mut pass) {
+                    self.particles.draw_translucent(&mut pass);
+                }
+                if !self.pack_draws(Family::Cracks, Layer::Translucent, &mut pass) {
+                    self.cracks.draw(&mut pass, true);
+                }
+                if !self.pack_draws(Family::Lines, Layer::Translucent, &mut pass) {
+                    self.outline.draw(&mut pass, true);
+                }
                 // Debug: "always in front" traces (cube of the current section).
                 self.debug_lines.draw(&mut pass, crate::debug_render::Layer::Front);
                 // "See-through" labels after the translucent (and the outlines).
-                self.tags.draw_see_through(&mut pass);
-                self.text_displays.draw_see_through(&mut pass);
+                if !self.pack_draws(Family::WorldText, Layer::Front, &mut pass) {
+                    self.tags.draw_see_through(&mut pass);
+                    self.text_displays.draw_see_through(&mut pass);
+                }
                 // Clouds after the translucent terrain, then the interface.
-                self.sky.draw_clouds(&mut pass);
+                if !self.pack_draws(Family::Clouds, Layer::Translucent, &mut pass) {
+                    self.sky.draw_clouds(&mut pass);
+                }
                 // Weather after the clouds (`sky.md` § 1).
                 pass.set_bind_group(0, &self.bind, &[]);
-                self.weather.draw(&mut pass);
-                self.weather.wall.draw(&mut pass);
-                // Panorama of the out-of-world screens: covers everything, under the interface.
-                if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
-                    p.draw(&mut pass);
+                if !self.pack_draws(Family::Weather, Layer::Translucent, &mut pass) {
+                    self.weather.draw(&mut pass);
                 }
+                if !self.pack_draws(Family::WorldBorder, Layer::Translucent, &mut pass) {
+                    self.weather.wall.draw(&mut pass);
+                }
+                // Panorama of the out-of-world screens: covers everything, under the interface.
+                self.draw_panorama(&mut pass);
             }
             // Pipeline statistics of the world alone: closed before the hand.
             if let Some(t) = &self.timer {
@@ -412,9 +435,7 @@ impl Renderer {
             let mut pass = self.begin_frame_pass(&mut enc, &view, label, depth, role);
             pass.set_bind_group(0, &self.bind, &[]);
             self.draw_after_oit(&mut pass);
-            if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
-                p.draw(&mut pass);
-            }
+            self.draw_panorama(&mut pass);
             if holds_hand {
                 self.encode_hand_and_interface(&mut pass, post);
             }
@@ -458,20 +479,8 @@ impl Renderer {
             if let Some(file) = world_icon.take() {
                 self.encode_world_icon_copy(&mut enc, &frame.texture, file);
             }
+            let values = self.frame_values(eye);
             let blur = &mut self.blur;
-            let totem = self.entities.as_ref().is_some_and(|e| e.totem_drawn());
-            let nether = self.shade == rc_mesh::wire::SHADE_NETHER;
-            let lights = if totem { items_3d_lights() } else { world_lights(nether) };
-            let values = FrameValues {
-                camera: eye,
-                glint_strength: self.entities.as_ref().map_or(0.0, |e| e.glint.1),
-                game_time: self.post_time.0,
-                partial_tick: self.post_time.1,
-                size,
-                menu_blur: self.post_blur,
-                rgss: self.rgss,
-                lights: lights.map(|[x, y, z, _]| [x, y, z]),
-            };
             self.post_fx.run(
                 &self.device,
                 &self.queue,
@@ -548,6 +557,52 @@ impl Renderer {
         let acquire_next = rc_data::opt_switch!("RUSTCRAFT_OPT_ACQUIRE_BEFORE_INPUT");
         self.surface.present(&self.queue, frame, acquire_next);
         true
+    }
+
+    /// Values that the shaders and the effects of the packs read, for a frame seen from `eye`.
+    fn frame_values(&self, eye: [f64; 3]) -> FrameValues {
+        let totem = self.entities.as_ref().is_some_and(|e| e.totem_drawn());
+        let nether = self.shade == rc_mesh::wire::SHADE_NETHER;
+        let lights = if totem { items_3d_lights() } else { world_lights(nether) };
+        FrameValues {
+            camera: eye,
+            glint_strength: self.entities.as_ref().map_or(0.0, |e| e.glint.1),
+            game_time: self.post_time.0,
+            partial_tick: self.post_time.1,
+            size: (self.config.width, self.config.height),
+            menu_blur: self.post_blur,
+            rgss: self.rgss,
+            lights: lights.map(|[x, y, z, _]| [x, y, z]),
+        }
+    }
+
+    /// Puts the shaders of the packs on the card, if they replace something that is drawn their way.
+    pub fn load_pack_shaders(&mut self, shaders: Option<&PackShaderSources>) {
+        let made = shaders.and_then(|s| PackShaders::new(&self.device, s, self.config.format, pipelines::DRAWN));
+        self.pack_shaders = made;
+    }
+
+    /// Draws this part of `family` with the shaders of the packs; `false`, and nothing done, if our own draw it. Leaves
+    /// the camera of the world in group 0.
+    pub(super) fn pack_draws(&self, family: Family, layer: Layer, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        let drawn = self.drawn_by_packs(family);
+        if let Some(packs) = self.pack_shaders.as_ref().filter(|_| drawn) {
+            packs.draws.replay(family, layer, pass);
+            pass.set_bind_group(0, &self.bind, &[]);
+        }
+        drawn
+    }
+
+    fn drawn_by_packs(&self, family: Family) -> bool {
+        self.pack_shaders.as_ref().is_some_and(|packs| packs.family(family).is_some())
+    }
+
+    fn draw_panorama(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama)
+            && !self.pack_draws(Family::Panorama, Layer::Front, pass)
+        {
+            p.draw(pass);
+        }
     }
 
     /// Pass over the frame image as drawn so far and the depth target (`depth`), timed as `label`.
@@ -667,6 +722,9 @@ impl Renderer {
     /// Sky of the frame at its place in the world pass ([`encode_sky`], [`encode_sky_behind_terrain`]);
     /// group 0 holds the world camera before and after.
     pub(super) fn draw_sky(&self, pass: &mut wgpu::RenderPass<'_>, sky: WorldSky) {
+        if self.pack_draws(Family::Sky, Layer::Solid, pass) {
+            return;
+        }
         match self.sky.order() {
             SkyOrder::BeforeTerrain => encode_sky(pass, &self.sky_pipeline, &self.sky, &self.bind, sky.parts),
             SkyOrder::AfterOpaque => encode_sky_behind_terrain(pass, &self.sky_pipeline, &self.sky, &self.bind, sky),
@@ -674,10 +732,11 @@ impl Renderer {
     }
 
     /// Distance from `eye` (frame of the world camera), in blocks, of the farthest fog-piercing
-    /// draw the frame uploaded (`fog_cull`): 0 without one. The world border wall and the filled
-    /// debug faces are not measured: infinite as soon as one is drawn.
+    /// draw the frame uploaded (`fog_cull`): 0 without one. The world border wall, the filled
+    /// debug faces and what the packs draw are not measured: infinite as soon as one is drawn.
     fn farthest_fog_piercing_draw(&self, eye: glam::Vec3) -> f64 {
-        if !self.weather.wall.order.is_empty() || self.debug_lines.draws_filled_faces() {
+        let of_packs = self.pack_shaders.as_ref().is_some_and(PackShaders::draw_the_world);
+        if of_packs || !self.weather.wall.order.is_empty() || self.debug_lines.draws_filled_faces() {
             return f64::INFINITY;
         }
         let additive_entities = self.entities.as_ref().map_or(0.0, |entities| entities.farthest_additive_draw());
