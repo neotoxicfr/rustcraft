@@ -291,9 +291,10 @@ Fields: `host: string(32767)`, `port: varint`.
    `connect.failed.transfer`) toward `host:port`, **with the same server entry** (pack
    preferences, code of conduct) and handshake intention **3**. Return after failure: the original
    screen (server list) or the title screen.
-4. Data passed to the new connection: cookies (§8), players already seen (player-list
-   profiles) and "insecure chat warning already seen". Everything else starts from zero:
-   server brand, links, report details, chat state, world.
+4. Data passed to the new connection: cookies (§8) and players already seen (player-list
+   profiles). The "insecure chat warning already seen" mark is put in that data too but never read
+   back: the warning comes again after every transfer, only a reconfiguration keeps the mark.
+   Everything else starts from zero: server brand, links, report details, chat state, world.
 - Vanilla target server: refuses intention 3 if `accepts-transfers=false` (disconnect).
 - Singleplayer game: error (not applicable to Rustcraft).
 
