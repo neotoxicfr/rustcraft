@@ -501,7 +501,7 @@ impl Mob {
         self.cube.fuse >= 0
     }
 
-    fn can_explode(&self) -> bool {
+    pub(crate) fn can_explode(&self) -> bool {
         self.cube.explosion.is_some() && self.alive() && !self.is_primed()
     }
 }
@@ -1094,7 +1094,7 @@ impl Server {
 
     /// Fuse (short and random if imminent), priming sound and event. The cube becomes invulnerable
     /// for good, by the flag every mob saves (`Invulnerable`): the fuse alone does not protect it.
-    fn sulfur_prime(&mut self, m: &mut Mob, imminent: bool) -> bool {
+    pub(crate) fn sulfur_prime(&mut self, m: &mut Mob, imminent: bool) -> bool {
         let Some((_, _, fuse)) = m.cube.explosion else { return false };
         if !m.alive() || !self.rule("minecraft:tnt_explodes", true) || m.is_primed() {
             return false;
@@ -1214,13 +1214,8 @@ impl Server {
         if current == m.cube.last_body {
             return;
         }
-        let previous = std::mem::replace(&mut m.cube.last_body, current.clone());
+        let previous = std::mem::replace(&mut m.cube.last_body, current);
         self.sulfur_body_changed(m, previous.as_ref());
-        if m.track.paired() {
-            let net = self.net(current.as_ref());
-            let slots: rc_proto_v777::entity::Equipment = vec![(BODY as u8, net)];
-            let _ = self.send(Event::Entity(EntityEvent::Equipment { id: m.id, slots }));
-        }
     }
 
     fn sulfur_body_changed(&mut self, m: &mut Mob, previous: Option<&Stack>) {
@@ -1391,26 +1386,21 @@ impl Server {
             self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
             return Some(true);
         }
-        if item == "minecraft:shears" && m.has_body_item() {
-            let s = self.mob_set_item_slot(m, BODY, None).expect("body item");
-            self.sulfur_eject(m, s);
-            self.cube_sound(m, "minecraft:entity.sulfur_cube.eject", 1.0, 1.0);
-            m.cube.pickup_timer = 100;
+        if item == "minecraft:shears"
+            && let Some(removed) = m.equipment[BODY].clone()
+        {
+            self.mob_shear(m, 7, held.as_ref());
+            self.sheared_by_player(m);
             self.hurt_item(slot, 1);
+            self.trig_sheared_equipment(&removed, crate::progress::pred::Who::Mob(m));
             return Some(true);
         }
         if let Some(h) = held.as_ref()
             && self.item_tag(&h.id, "minecraft:sulfur_cube_swallowable")
         {
-            if let Some(cur) = m.equipment[BODY].clone() {
-                if cur.id == h.id {
-                    return Some(false);
-                }
-                self.sulfur_eject(m, cur);
+            if !self.sulfur_swallow(m, h) {
+                return Some(false);
             }
-            self.mob_set_item_slot(m, BODY, Some(Stack { count: 1, ..h.clone() }));
-            m.drop_chance[BODY] = 2.0;
-            self.cube_sound(m, "minecraft:entity.sulfur_cube.absorb", 1.0, 1.0);
             self.sulfur_consume(slot);
             // Heard twice: once from the cube, once from the player like any click on a mob.
             self.mob_game_event(m, "minecraft:entity_interact");
@@ -1423,6 +1413,33 @@ impl Server {
             return Some(true);
         }
         None
+    }
+
+    /// One `item` into the cube, given by hand or by a dispenser: a small cube takes nothing, a
+    /// full one only another item, and drops the one it had. True if it took it.
+    pub(crate) fn sulfur_swallow(&mut self, m: &mut Mob, item: &Stack) -> bool {
+        if m.is_baby() {
+            return false;
+        }
+        if let Some(current) = m.equipment[BODY].clone() {
+            if current.id == item.id {
+                return false;
+            }
+            self.sulfur_eject(m, current);
+        }
+        self.mob_set_item_slot(m, BODY, Some(Stack { count: 1, ..item.clone() }));
+        m.drop_chance[BODY] = 2.0;
+        self.cube_sound(m, "minecraft:entity.sulfur_cube.absorb", 1.0, 1.0);
+        true
+    }
+
+    /// Shearing of a full cube: its item falls, and it picks nothing up for 5 seconds.
+    pub(super) fn sulfur_shear(&mut self, m: &mut Mob) {
+        if let Some(removed) = self.mob_set_item_slot(m, BODY, None) {
+            self.sulfur_eject(m, removed);
+        }
+        self.cube_sound(m, "minecraft:entity.sulfur_cube.eject", 1.0, 1.0);
+        m.cube.pickup_timer = 100;
     }
 
     fn sulfur_consume(&mut self, slot: usize) {

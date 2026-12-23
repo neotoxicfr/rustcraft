@@ -42,18 +42,22 @@ pub fn post_ai_step(s: &mut Server, m: &mut Mob) {
 
 /// Shears: pumpkin removed, shearing loot dropped at eye height.
 pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
-    if item != "minecraft:shears" || !m.golem.pumpkin {
+    if item != "minecraft:shears" || !s.mob_shear(m, 7, None) {
         return None;
     }
-    s.entity_sound(m.id, "minecraft:entity.snow_golem.shear", 7, 1.0, 1.0);
+    s.sheared_by_player(m);
+    s.hurt_item(slot, 1);
+    Some(true)
+}
+
+/// The pumpkin removed, its loot dropped at eye height.
+pub(in crate::mobs) fn shear(s: &mut Server, m: &mut Mob, category: i32) {
+    s.entity_sound(m.id, "minecraft:entity.snow_golem.shear", category, 1.0, 1.0);
     m.golem.pumpkin = false;
     for d in s.simple_loot("minecraft:shearing/snow_golem", None) {
         let eye = m.eye_height();
         s.drop_at_height(m, d, eye);
     }
-    s.sheared_by_player(m);
-    s.hurt_item(slot, 1);
-    Some(true)
 }
 
 impl Server {

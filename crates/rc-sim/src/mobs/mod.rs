@@ -63,6 +63,7 @@ pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf, polar 
 pub(crate) mod piglins; // F13: piglins and hoglins
 mod phantom;
 pub(crate) mod sealife;
+mod shearing; // what can be sheared, by hand or by a dispenser
 pub(crate) mod recent; // F14: warden, breeze, creaking, happy ghast
 pub(crate) mod spawn;
 pub(crate) mod species;

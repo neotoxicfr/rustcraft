@@ -786,12 +786,9 @@ impl Server {
 
     // ---------- Placement ----------
 
-    /// Placement of a minecart by its item on the block `clicked`: a rail
-    /// is required; centre of the rail, + 0.5 on a slope. Returns the identifier of the placed minecart
-    /// (the caller removes the item, except in creative), `None` if refused.
-    // Called by the use of an item on a block (`item_use_on`, blocks/growth.rs).
-    pub(crate) fn place_minecart(&mut self, item: &Stack, clicked: [i32; 3]) -> Option<i32> {
-        let kind = match item.id.as_str() {
+    /// The minecart an item places.
+    pub(crate) fn cart_kind_of_item(id: &str) -> Option<CKind> {
+        Some(match id {
             "minecraft:minecart" => CKind::Rideable,
             "minecraft:chest_minecart" => CKind::Chest,
             "minecraft:furnace_minecart" => CKind::Furnace,
@@ -799,7 +796,15 @@ impl Server {
             "minecraft:hopper_minecart" => CKind::Hopper,
             "minecraft:command_block_minecart" => CKind::Command,
             _ => return None,
-        };
+        })
+    }
+
+    /// Placement of a minecart by its item on the block `clicked`: a rail
+    /// is required; centre of the rail, + 0.5 on a slope. Returns the identifier of the placed minecart
+    /// (the caller removes the item, except in creative), `None` if refused.
+    // Called by the use of an item on a block (`item_use_on`, blocks/growth.rs).
+    pub(crate) fn place_minecart(&mut self, item: &Stack, clicked: [i32; 3]) -> Option<i32> {
+        let kind = Self::cart_kind_of_item(&item.id)?;
         if !self.btag_id(clicked, crate::tag_bits::TagId::Rails) {
             return None;
         }
@@ -809,7 +814,7 @@ impl Server {
         self.next_entity += 1;
         let mut c = Cart::new(kind, self.next_entity, pos);
         // Stack components: custom name, custom data, entity data.
-        self.apply_stack_to_vehicle(&mut c, item);
+        self.apply_stack_to_vehicle(&mut c, item, self.cmd.op > 0);
         let id = c.id;
         let below = self.st([clicked[0], clicked[1] - 1, clicked[2]]);
         self.cart_add(c);

@@ -1027,7 +1027,7 @@ impl Server {
                 return true;
             }
             Kind::Sheep if item == "minecraft:shears" => {
-                self.sheep_shear(m, 7);
+                self.mob_shear(m, 7, None);
                 self.sheared_by_player(m);
                 self.hurt_item(slot, 1);
                 // The client cannot tell the sheep was ready: the server swings the arm.
@@ -1036,12 +1036,7 @@ impl Server {
             }
             // Bogged: shearing (mushrooms dropped at box height, saved state).
             Kind::Bogged if item == "minecraft:shears" && !m.sheared => {
-                self.entity_sound(m.id, "minecraft:entity.bogged.shear", 7, 1.0, 1.0);
-                let drops = self.simple_loot("minecraft:shearing/bogged", None);
-                for d in drops {
-                    self.drop_at_height(m, d, f64::from(m.height()));
-                }
-                m.sheared = true;
+                self.mob_shear(m, 7, None);
                 self.sheared_by_player(m);
                 self.hurt_item(slot, 1);
                 return true;

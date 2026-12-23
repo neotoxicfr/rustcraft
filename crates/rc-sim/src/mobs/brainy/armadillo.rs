@@ -296,16 +296,24 @@ pub fn after_hurt(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) {
 /// Loot table drawn when an adult armadillo is brushed (one scute, its own random sequence).
 pub(crate) const ARMADILLO_BRUSH_LOOT: &str = "minecraft:brush/armadillo";
 
+/// An adult brushed, by hand or by a dispenser: its scute falls. False for a baby.
+pub(crate) fn brush_off(s: &mut Server, m: &mut Mob) -> bool {
+    if m.is_baby() {
+        return false;
+    }
+    let drops = s.simple_loot(ARMADILLO_BRUSH_LOOT, None);
+    for d in drops {
+        spawn_at_location(s, m, d);
+    }
+    s.mob_sound(m, "minecraft:entity.armadillo.brush", 1.0, 1.0);
+    // The brushed armadillo vibrates like any interaction (a sculk sensor hears it).
+    s.mob_game_event(m, "minecraft:entity_interact");
+    true
+}
+
 /// Brush (adult: scute, brush −16), refusal when rolled up, otherwise animal.
 pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
-    if item == "minecraft:brush" && !m.is_baby() {
-        let drops = s.simple_loot(ARMADILLO_BRUSH_LOOT, None);
-        for d in drops {
-            spawn_at_location(s, m, d);
-        }
-        s.mob_sound(m, "minecraft:entity.armadillo.brush", 1.0, 1.0);
-        // The brushed armadillo vibrates like any interaction (a sculk sensor hears it).
-        s.mob_game_event(m, "minecraft:entity_interact");
+    if item == "minecraft:brush" && brush_off(s, m) {
         s.hurt_item(slot, 16);
         return Some(true);
     }
