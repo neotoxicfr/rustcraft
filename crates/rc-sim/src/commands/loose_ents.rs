@@ -107,7 +107,7 @@ impl<'a> Loose<'a> {
             Loose::Cloud(c) => c.rot,
             Loose::Bolt(b) => b.rot,
             Loose::Fang(f) => [f.yaw, 0.0],
-            Loose::Ominous(_) => [0.0; 2],
+            Loose::Ominous(o) => o.rot,
         }
     }
 
@@ -269,12 +269,13 @@ impl Server {
             });
         }
         let o = mobs.spawners.blocks.items.iter_mut().find(|o| o.id == id && !o.removed)?;
+        let [yaw, pitch] = &mut o.rot;
         Some(LooseMut {
             pos: &mut o.pos,
             old_pos: None,
-            vel: None,
-            yaw: None,
-            pitch: None,
+            vel: Some(&mut o.vel),
+            yaw: Some(yaw),
+            pitch: Some(pitch),
             on_ground: None,
             kept: &mut o.kept,
             tracked: false,
@@ -313,7 +314,8 @@ impl Server {
             // A bobber writes nothing of its own.
             Loose::Hook(h) => self.proj_common_nbt(&h.p, FISHING_BOBBER),
             Loose::Bolt(_) => still([0.0; 3]),
-            Loose::Fang(_) | Loose::Ominous(_) => still([0.0; 3]),
+            Loose::Fang(_) => still([0.0; 3]),
+            Loose::Ominous(o) => still(o.vel),
         };
         match l {
             Loose::Fang(x) => {
@@ -321,7 +323,9 @@ impl Server {
                 owner(&mut f);
             }
             Loose::Ominous(o) => {
-                f.push(("item".into(), o.item.to_nbt(None)));
+                if let Some(item) = &o.item {
+                    f.push(("item".into(), item.to_nbt(None)));
+                }
                 f.push(("spawn_item_after_ticks".into(), Nbt::Long(o.after)));
             }
             _ => {}
@@ -399,11 +403,10 @@ impl Server {
         if let Some(k) = self.mobs.spawners.blocks.items.iter().position(|o| o.id == id) {
             let o = &mut self.mobs.spawners.blocks.items[k];
             o.after = nbtio::int(n, "spawn_item_after_ticks").unwrap_or(0);
-            if let Some(item) = n.get("item").and_then(crate::player::Stack::from_nbt)
-                && item != o.item
-            {
+            let item = n.get("item").and_then(crate::player::Stack::from_nbt);
+            if item != o.item {
                 o.item = item;
-                let net = self.net(Some(&self.mobs.spawners.blocks.items[k].item));
+                let net = self.net(self.mobs.spawners.blocks.items[k].item.as_ref());
                 values.push((8, Meta::Item(net)));
             }
         }
@@ -427,6 +430,7 @@ impl Server {
             Loose::Proj(p) => p.track.observers,
             Loose::Cloud(c) if !c.seen => return,
             Loose::Fang(f) if !f.seen => return,
+            Loose::Ominous(o) if !o.seen => return,
             _ => return send(),
         };
         if own.any() {
@@ -479,7 +483,8 @@ impl Server {
             Loose::Proj(p) => (p.vel, p.on_ground),
             Loose::Hook(h) => (h.p.vel, h.p.on_ground),
             Loose::Cloud(c) => (c.vel, c.on_ground),
-            Loose::Fang(_) | Loose::Bolt(_) | Loose::Ominous(_) => ([0.0; 3], false),
+            Loose::Ominous(o) => (o.vel, false),
+            Loose::Fang(_) | Loose::Bolt(_) => ([0.0; 3], false),
         };
         let without_tracking = matches!(l, Loose::Fang(_) | Loose::Ominous(_));
         if command.is_some() || without_tracking {

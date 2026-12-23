@@ -553,6 +553,7 @@ fn forget_parked_world_tracking(w: &mut World) {
     for f in &mut w.fangs {
         f.seen = false;
     }
+    w.mobs.spawners.blocks.forget_seen_items();
     // L10-ORDER.
     w.swept = 0;
 }

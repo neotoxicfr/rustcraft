@@ -539,6 +539,9 @@ impl Server {
         if ty == "minecraft:evoker_fangs" {
             return Some(self.fangs_summon(&e));
         }
+        if ty == "minecraft:ominous_item_spawner" {
+            return Some(self.ominous_item_summon(&e));
+        }
         if ty != "minecraft:end_crystal" {
             return None;
         }

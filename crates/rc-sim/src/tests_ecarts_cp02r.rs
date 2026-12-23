@@ -2,6 +2,8 @@
 //! cubes, first moves of a rabbit, an ominous item spawner left to itself, the beam data of the
 //! guardians, the draws of a blown-up TNT, movements too small to see. Fresh flat world each time.
 
+use rc_client::{EntityEvent, Event};
+use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use crate::blocks::probe::Probe;
@@ -35,6 +37,11 @@ fn saved_and_reopened(p: Probe, dir: &std::path::Path) -> Probe {
     let data = p.s.data.clone();
     drop(p);
     reopen(dir, data)
+}
+
+fn entity_events(p: &Probe) -> Vec<EntityEvent> {
+    let own = |e| if let Event::Entity(e) = e { Some(e) } else { None };
+    p.take_events().into_iter().filter_map(own).collect()
 }
 
 /// Angle between two headings, whatever the number of turns.
@@ -124,5 +131,64 @@ fn a_new_rabbit_turns_to_the_origin_of_the_world() {
     let rabbit = the(&p, Kind::Rabbit);
     let wanted = to_origin(rabbit);
     assert!(turn_between(rabbit.yaw, wanted) < 0.5, "facing {}, the origin is at {wanted}", rabbit.yaw);
+    finish(p, dir);
+}
+
+/// An ominous item spawner summoned alone holds nothing and waits for nothing: gone at its first
+/// tick, heard as a death. Before: it stayed for ever.
+#[test]
+fn an_empty_ominous_item_spawner_leaves_at_its_first_tick() {
+    let (mut p, dir) = open("cp02r-ominous");
+    let _ = p.take_events();
+    cmd(&mut p, "summon minecraft:ominous_item_spawner 4.5 -58 0.5");
+    let added = entity_events(&p).into_iter().find_map(|e| if let EntityEvent::Add(a) = e { Some(a.id) } else { None });
+    let id = added.expect("announced");
+    p.s.mobs.rec.vib.log.clear();
+    game_ticks(&mut p, 1);
+    let died = p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:entity_die").count();
+    assert_eq!(died, 1, "death events");
+    assert!(p.s.loose_ent(id).is_none(), "still in the world");
+    let gone = entity_events(&p).iter().any(|e| matches!(e, EntityEvent::Remove(ids) if ids.contains(&id)));
+    assert!(gone, "removal not sent");
+    assert!(p.s.life.drops.is_empty(), "it held nothing");
+    finish(p, dir);
+}
+
+/// Given an item and a delay, it keeps them, its turn and its speed across a save; read back, it
+/// waits its whole delay again, then drops its item. Before: one from a command never dropped it, and
+/// one placed by a trial spawner was lost with the save.
+#[test]
+fn an_ominous_item_spawner_goes_through_a_save() {
+    let (mut p, dir) = open("cp02r-ominous-save");
+    let data = "{item:{id:\"minecraft:diamond\",count:2},spawn_item_after_ticks:30L,Rotation:[30.0f,10.0f],\
+                Motion:[0.5d,0.0d,0.0d],Tags:[\"kept\"]}";
+    cmd(&mut p, &format!("summon minecraft:ominous_item_spawner 4.5 -58 0.5 {data}"));
+    let bread = crate::player::Stack { id: "minecraft:bread".into(), count: 1, components: None };
+    p.s.ominous_item_add([6.5, -58.0, 0.5], bread);
+    game_ticks(&mut p, 20);
+    let mut p = saved_and_reopened(p, &dir);
+    let _ = p.take_events();
+    game_ticks(&mut p, 1);
+    let shown = entity_events(&p);
+    let items = shown.iter().filter_map(|e| match e {
+        EntityEvent::Data { values, .. } => values.iter().find(|v| v.0 == 8 && matches!(v.1, Meta::Item(Some(_)))),
+        _ => None,
+    });
+    assert_eq!(items.count(), 2, "both announced again with their item: {shown:?}");
+    for (path, value) in [
+        ("Rotation", Nbt::List(vec![Nbt::Float(30.0), Nbt::Float(10.0)])),
+        ("Motion", Nbt::List(vec![Nbt::Double(0.5), Nbt::Double(0.0), Nbt::Double(0.0)])),
+        ("spawn_item_after_ticks", Nbt::Long(30)),
+    ] {
+        let kept = p.s.entity_lists().loose().find(|l| l.pos()[0] == 4.5).expect("read back");
+        assert_eq!(p.s.loose_nbt(kept).get(path), Some(&value), "{path}");
+    }
+    let diamonds = |p: &Probe| {
+        p.s.life.drops.iter().filter(|d| d.stack.id == "minecraft:diamond").map(|d| d.stack.count).sum::<i32>()
+    };
+    game_ticks(&mut p, 28);
+    assert_eq!(diamonds(&p), 0, "released before the whole delay");
+    game_ticks(&mut p, 1);
+    assert_eq!(diamonds(&p), 2, "released at the end of the delay");
     finish(p, dir);
 }

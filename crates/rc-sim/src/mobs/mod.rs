@@ -444,6 +444,7 @@ impl Server {
         }
         self.end_adopt(loaded); // F15: crystals, clouds, dragon balls, bullets
         self.fangs_adopt(loaded);
+        self.ominous_items_adopt(loaded);
     }
 
     /// Mobs to write into the entity chunks (with the dropped items of S2).
@@ -462,6 +463,7 @@ impl Server {
         }
         self.end_into_chunks(by_chunk); // F15
         self.fangs_into_chunks(by_chunk);
+        self.ominous_items_into_chunks(by_chunk);
     }
 
     /// Mob read (and its simulated passengers, recursively); the others stay as NBT.
