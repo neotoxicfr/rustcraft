@@ -2347,12 +2347,11 @@ passengers, llama, camel brain, trap, menu) and `mobs/goals/mount_goals.rs` (goa
   the land position draw towards a point.
 - **Wandering trader**: enters the world, then its two llamas ("event", never babies).
 - **Dimensions**: POI registry, spits, trap lightning bolts and snowballs specific to
-  each dimension; POIs of parked dimensions written on save. Portal: a passenger
-  does not go through, nor does a loaded vehicle here; the mob's real box.
+  each dimension; POIs of parked dimensions written on save. Portal: a passenger never goes
+  through alone, a vehicle or a mount takes everything it carries along; the mob's real box.
 - **Differences**: thrown potions (entity not simulated, no mob hit), absorption of a
   mob (effect kept, reserve not simulated), "on hit" and "on death" effects (infested,
-  oozing, weaving, wind charged), trader llamas' leash, mount that crosses a
-  portal with its passengers, parked dimensions without mob ticks (wandering trader and phantom
+  oozing, weaving, wind charged), trader llamas' leash, parked dimensions without mob ticks (wandering trader and phantom
   spawners only when the Overworld is active), two enchantment draws
   (table S7 for equipment, copy of F05 for offers).
 

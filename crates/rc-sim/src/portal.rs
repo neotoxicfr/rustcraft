@@ -1,7 +1,8 @@
 //! Portals (S6) like the official 26.3 server: lighting the Nether portal (flint and steel, fire
 //! charge, placed fire), frame breaking, search and creation of the exit portal (radius 16
 //! towards the Nether, 128 towards the surface, coordinate scale, obsidian platform),
-//! passage of the player (delay, return), of items, falling blocks and mobs;
+//! passage of the player (delay, return), of items, falling blocks, mobs and vehicles with what
+//! they carry;
 //! End portal frame (eyes), arrival platform, exit portal and credits,
 //! End gateways. The dragon fight lives in `mobs/`; it creates the exit portal and
 //! the gateways with the game's blocks, which this module knows how to cross.
@@ -10,11 +11,13 @@ use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_physics::{Aabb, collide};
 use rc_proto::nbt::Nbt;
+use rc_proto_v777::entity::TeleportEntity;
 
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, Kind, P, flag};
 use crate::dims::{END, EntPortal, NETHER, OVERWORLD, PortalKind, Proc, TicketSpot, Transition, rel};
 use crate::mobs::brains::InteractSwing;
+use crate::mobs::mob::{Ent, Mob, Passenger};
 use crate::portal_shape::{self as ps, Axis, Cell, Rect, Shape};
 use crate::portal_site::{SitePaths, dist_sqr};
 use crate::server::Server;
@@ -26,6 +29,48 @@ pub(crate) const ENTITY_COOLDOWN: i32 = 300;
 pub(crate) const PLAYER_COOLDOWN: i32 = 10;
 /// Return delay of a vehicle (minecart, boat).
 const CART_COOLDOWN: i32 = 10;
+
+/// Where an entity stands and looks.
+#[derive(Clone, Copy)]
+struct Stance {
+    pos: [f64; 3],
+    yaw: f32,
+    pitch: f32,
+}
+
+impl Stance {
+    fn of(m: &Mob) -> Stance {
+        Stance { pos: m.pos(), yaw: m.yaw, pitch: m.pitch }
+    }
+}
+
+/// What a vehicle going through a portal takes along.
+#[derive(Default)]
+struct Aboard {
+    /// Its riders and theirs, each after those it carries, out of the world they leave.
+    mobs: Vec<Box<Mob>>,
+    players: Vec<PlayerAboard>,
+}
+
+struct PlayerAboard {
+    id: i32,
+    /// What it rides, and where that arrives.
+    vehicle: i32,
+    vehicle_at: [f64; 3],
+    to: Transition,
+}
+
+/// Passage of a rider standing at `rider`, whose vehicle stands at `vehicle` and passes by `t`: its
+/// offset to it is kept, and so is the difference of their rotations when the passage sets one.
+fn rider_passage(t: &Transition, vehicle: Stance, rider: Stance) -> Transition {
+    let difference = |flag: i32, d: f32| if t.relative & flag != 0 { 0.0 } else { d };
+    Transition {
+        pos: std::array::from_fn(|k| t.pos[k] + (rider.pos[k] - vehicle.pos[k])),
+        yaw: t.yaw + difference(rel::Y_ROT, rider.yaw - vehicle.yaw),
+        pitch: t.pitch + difference(rel::X_ROT, rider.pitch - vehicle.pitch),
+        ..t.clone()
+    }
+}
 
 fn floor3(p: [f64; 3]) -> P {
     [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32]
@@ -913,8 +958,9 @@ impl Server {
             return;
         }
         let alive = !self.life.vit.dead;
-        // Spectator: no block effects (no portal).
-        if alive && self.game_mode != 3 {
+        // Spectator: no block effects (no portal). F04: a passenger player is not in a portal, it
+        // passes with what it rides (no credits either).
+        if alive && self.game_mode != 3 && !self.player_riding_any() {
             let b = self.player_aabb();
             for t in self.portals_touched(&b) {
                 match t.kind {
@@ -1545,30 +1591,25 @@ impl Server {
         }
     }
 
-    /// Minecarts in a portal (G5-F06, return delay 10 like any vehicle): passage, the
-    /// passenger player changes dimension with it (seat offset kept) and stays seated.
-    /// A minecart carrying a mob does not pass (same difference as loaded mounts).
+    /// Minecarts and boats in a portal (return delay 10 like any vehicle): the vehicle passes with
+    /// everything it carries, mobs and players, who stay seated.
     pub(crate) fn carts_portal_tick(&mut self) {
-        use crate::mobs::mob::Passenger;
         let mut i = 0;
         while i < self.carts.list.len() {
-            let Some(c) = self.carts.list[i].as_ref() else {
+            let Some((id, at, (width, height))) = self.carts.list[i]
+                .as_ref()
+                .filter(|c| !c.removed)
+                .map(|c| (c.id, Stance { pos: c.pos, yaw: c.yaw, pitch: c.pitch }, c.kind.size()))
+            else {
                 i += 1;
                 continue;
             };
-            if c.removed || c.passengers.iter().any(|p| matches!(p, Passenger::Mob(_))) {
-                i += 1;
-                continue;
-            }
-            let (id, pos) = (c.id, c.pos);
-            // Minecart or boat: its own box.
-            let (width, height) = c.kind.size();
             // Part of the minecart's tick: frozen outside the "ticking entities" chunks.
-            if !self.entity_ticks_at(pos) {
+            if !self.entity_ticks_at(at.pos) {
                 i += 1;
                 continue;
             }
-            let touched = self.portals_touched(&ent_box(pos, width, height));
+            let touched = self.portals_touched(&ent_box(at.pos, width, height));
             if touched.is_empty() && !self.dims.ents.contains_key(&id) {
                 i += 1;
                 continue;
@@ -1577,78 +1618,215 @@ impl Server {
                 i += 1;
                 continue;
             };
-            let Some(t) = self.entity_destination(pr, pos, width, height, false) else {
+            let Some(t) = self.entity_destination(pr, at.pos, width, height, false) else {
                 i += 1;
                 continue;
             };
-            let Some(mut c) = self.carts.list[i].take() else {
+            let may_pass = self.carts.list[i].as_ref().is_some_and(|c| self.vehicle_may_pass(&c.passengers, &t.dim));
+            let Some(mut c) = self.carts.list[i].take_if(|_| may_pass) else {
                 i += 1;
                 continue;
             };
-            if std::mem::take(&mut c.track.seen) {
-                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![c.id])));
-            }
-            let (vel, yaw, pitch) = transition_motion(&t, c.vel, c.yaw, c.pitch);
-            c.pos = t.pos;
-            c.old_pos = t.pos;
-            c.vel = vel;
-            c.yaw = yaw;
-            c.yaw_o = yaw;
-            c.pitch = pitch;
-            let same = t.dim == self.dim.name;
-            // Every player aboard goes through with the vehicle, not only the installed one: each
-            // other player (a LAN guest) is moved first, from its own state, its offset to the
-            // vehicle kept, so its seat still names the vehicle where it arrives.
-            let me = self.player_passenger();
-            let others: Vec<i32> = c
-                .passengers
-                .iter()
-                .filter_map(|&p| match p {
-                    Passenger::Player(other) if p != me => Some(other),
-                    _ => None,
-                })
-                .collect();
-            for other in others {
-                let _ = self.on_player_by_id(other, |sv| {
-                    let mut pt = t.clone();
-                    pt.pos = std::array::from_fn(|k| t.pos[k] + (sv.pos[k] - pos[k]));
-                    sv.teleport_cart_passenger(pt);
-                });
-            }
-            if c.passengers.contains(&me) {
-                // Same offset, rotation of the passage.
-                let mut pt = t.clone();
-                pt.pos = std::array::from_fn(|k| t.pos[k] + (self.pos[k] - pos[k]));
-                if same {
-                    self.carts.list[i] = Some(c);
-                    self.teleport_cart_passenger(pt);
-                    i += 1;
-                    continue;
+            let leaves = t.dim != self.dim.name;
+            let mut aboard = Aboard::default();
+            let riders = c.passengers.clone();
+            self.riders_pass(id, &riders, at, &t, leaves, &mut aboard);
+            if leaves {
+                if std::mem::take(&mut c.track.seen) {
+                    let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
                 }
-                // The active world becomes the destination: the minecart is put back there afterwards.
-                self.carts.list.remove(i);
-                self.teleport_cart_passenger(pt);
-                self.cart_push(c);
-                return;
+                self.boat_leash_leave_world(&mut c);
             }
-            if same {
-                self.carts.list[i] = Some(c);
-                i += 1;
-            } else {
+            (c.vel, c.yaw, c.pitch) = transition_motion(&t, c.vel, c.yaw, c.pitch);
+            (c.pos, c.old_pos, c.yaw_o) = (t.pos, t.pos, c.yaw);
+            for p in aboard.players.iter_mut().filter(|p| p.vehicle == id) {
+                p.vehicle_at = t.pos;
+                if leaves {
+                    p.to.pos = Server::cart_seat(&c, Passenger::Player(p.id), None);
+                }
+            }
+            if leaves {
                 self.carts.list.remove(i);
-                let dim = t.dim.clone();
-                self.in_world(&dim, move |s| s.cart_push(c));
+                let Aboard { mobs, players } = aboard;
+                if !mobs.is_empty() {
+                    self.mobs.drop_empty_slots();
+                }
+                self.in_world(&t.dim, move |s| {
+                    mobs.into_iter().for_each(|m| s.mobs.push(m));
+                    s.cart_push(c);
+                });
                 self.place_transition_ticket(&t);
+                if self.players_pass(players) {
+                    return;
+                }
+                continue;
+            }
+            let seen = TeleportEntity {
+                id,
+                pos: c.pos,
+                velocity: c.vel,
+                yaw: c.yaw,
+                pitch: c.pitch,
+                relative: 0,
+                on_ground: c.on_ground,
+            };
+            let pilot = riders.first().filter(|_| crate::boat::riding::player_pilots(&c)).map(|p| p.id());
+            self.carts.list[i] = Some(c);
+            self.vehicle_passed_here(&t, aboard.players, seen, pilot);
+            i += 1;
+        }
+    }
+
+    /// From the End to the surface, a vehicle does not pass while a player riding it (it, not one
+    /// of its riders) has not seen the end credits.
+    fn vehicle_may_pass(&self, riders: &[Passenger], to: &str) -> bool {
+        let seen_credits = |id: i32| {
+            if id == self.player_id {
+                self.dims.seen_credits
+            } else {
+                self.other_player(id).is_none_or(|c| c.seen_credits)
+            }
+        };
+        self.dim.name != END
+            || to != OVERWORLD
+            || riders.iter().all(|p| !matches!(*p, Passenger::Player(id) if !seen_credits(id)))
+    }
+
+    /// The riders of vehicle `vehicle`, which stands at `at` and passes by `t`, pass before it, their
+    /// own riders with them: each keeps its offset to it. To another world (`leaves`) they get off it
+    /// first, the last one first, telling the world they leave; the mobs are then taken out of that
+    /// world (their slots stay empty) into `aboard`, and nothing is told when they are seated again.
+    /// In the same world they stay seated and the mobs are moved in place. The players only are
+    /// listed in `aboard`: they follow once the vehicle has arrived.
+    fn riders_pass(
+        &mut self,
+        vehicle: i32,
+        riders: &[Passenger],
+        at: Stance,
+        t: &Transition,
+        leaves: bool,
+        aboard: &mut Aboard,
+    ) {
+        const DISMOUNT: &str = "minecraft:entity_dismount";
+        for rider in riders.iter().rev().filter(|_| leaves) {
+            match *rider {
+                Passenger::Mob(id) => self.game_event_at(DISMOUNT, at.pos, Some(Ent::Mob(id))),
+                Passenger::Player(id) => {
+                    let _ = self.on_player_by_id(id, |s| s.game_event_at(DISMOUNT, at.pos, Some(Ent::Player)));
+                }
+            }
+        }
+        for rider in riders {
+            match *rider {
+                Passenger::Mob(id) => {
+                    let Some(slot) = self.mob_index(id) else { continue };
+                    let Some(m) = self.mobs.list.take(slot) else { continue };
+                    let to = rider_passage(t, at, Stance::of(&m));
+                    let m = self.mob_passes(m, &to, leaves, aboard);
+                    if leaves {
+                        aboard.mobs.push(m);
+                    } else {
+                        self.mobs.list.put(slot, m);
+                    }
+                }
+                Passenger::Player(id) => {
+                    let from = if id == self.player_id {
+                        Stance { pos: self.pos, yaw: self.yaw, pitch: self.pitch }
+                    } else {
+                        let Some(c) = self.other_player(id) else { continue };
+                        Stance { pos: c.pos, yaw: c.yaw, pitch: c.pitch }
+                    };
+                    let to = rider_passage(t, at, from);
+                    aboard.players.push(PlayerAboard { id, vehicle, vehicle_at: t.pos, to });
+                }
             }
         }
     }
 
-    /// Passenger player of a minecart going through a portal: moved with it, they stay seated
-    /// (a vehicle's passage takes its passengers along, without the vehicle dismount).
-    fn teleport_cart_passenger(&mut self, t: Transition) {
-        let seat = self.pcart.vehicle.take();
+    /// Mob `m`, out of its slot, passes by `t` after its riders; it forgets the world it leaves.
+    fn mob_passes(&mut self, mut m: Box<Mob>, t: &Transition, leaves: bool, aboard: &mut Aboard) -> Box<Mob> {
+        let riders = m.mount.passengers.clone();
+        self.riders_pass(m.id, &riders, Stance::of(&m), t, leaves, aboard);
+        if leaves {
+            self.unpair(&mut m);
+            self.leash_leave_world(&mut m);
+        }
+        m.set_pos(t.pos);
+        m.old = t.pos;
+        m.inside.clear();
+        let (vel, yaw, pitch) = transition_motion(t, m.vel, m.yaw, m.pitch);
+        if t.relative & rel::Y_ROT != 0 {
+            m.body_yaw += t.yaw;
+        }
+        (m.vel, m.yaw, m.head_yaw, m.pitch) = (vel, yaw, yaw, pitch);
+        for p in aboard.players.iter_mut().filter(|p| p.vehicle == m.id) {
+            p.vehicle_at = t.pos;
+            if leaves {
+                let rank = riders.iter().position(|r| r.id() == p.id).unwrap_or(0);
+                p.to.pos = self.seat_of(&m, rank, None);
+            }
+        }
+        m
+    }
+
+    /// The players aboard a vehicle that has passed follow it, each in its own state, the installed
+    /// one last. True when its passage took the server to another world.
+    fn players_pass(&mut self, players: Vec<PlayerAboard>) -> bool {
+        let me = self.player_id;
+        let from = self.dim.name.clone();
+        let (mine, others): (Vec<_>, Vec<_>) = players.into_iter().partition(|p| p.id == me);
+        for p in others {
+            let _ = self.on_player_by_id(p.id, |s| s.player_passes_aboard(p.to, p.vehicle_at));
+            // The host, moved while a guest ticks its world, took the server along.
+            self.go_back_to_world(&from);
+        }
+        for p in mine {
+            self.player_passes_aboard(p.to, p.vehicle_at);
+        }
+        self.dim.name != from
+    }
+
+    /// The installed player, aboard a vehicle that has passed to `vehicle_at`, follows it by `t`
+    /// and stays seated.
+    fn player_passes_aboard(&mut self, t: Transition, vehicle_at: [f64; 3]) {
+        // Set aside: a player who teleports gets off its vehicle.
+        let cart = self.pcart.vehicle.take();
+        let mount = self.mobs.mounts.riding.vehicle.take();
         self.teleport_player(t);
-        self.pcart.vehicle = seat;
+        self.pcart.vehicle = cart;
+        self.mobs.mounts.riding.vehicle = mount;
+        self.mobs.mounts.riding.last_good = vehicle_at;
+    }
+
+    /// End of the passage of a vehicle within one world (gateway), back in its list: its players
+    /// follow, and their clients, which would not move the vehicle they ride by themselves, are
+    /// told where it is: `pilot`, whose client is the authority, by the passage itself, the others
+    /// by its new state `seen`. Everyone else learns it from the ordinary tracking.
+    fn vehicle_passed_here(
+        &mut self,
+        t: &Transition,
+        players: Vec<PlayerAboard>,
+        seen: TeleportEntity,
+        pilot: Option<i32>,
+    ) {
+        let riders: Vec<i32> = players.iter().map(|p| p.id).collect();
+        self.players_pass(players);
+        for id in riders {
+            let told = if pilot == Some(id) {
+                TeleportEntity {
+                    pos: t.pos,
+                    velocity: [0.0; 3],
+                    yaw: t.yaw,
+                    pitch: t.pitch,
+                    relative: t.relative,
+                    ..seen.clone()
+                }
+            } else {
+                seen.clone()
+            };
+            let _ = self.on_player_by_id(id, |s| s.send_to_current(Event::Entity(EntityEvent::Teleport(told))));
+        }
+        self.place_transition_ticket(t);
     }
 
     /// Marks then handles in the same tick (items, mobs, falling block).
@@ -1733,40 +1911,40 @@ impl Server {
         }
     }
 
-    /// Mobs in a portal: passage (same rules as items).
+    /// Mobs in a portal: passage (same rules as items), with everything they carry, mobs and
+    /// players, who stay seated. A mount ridden first by a player returns as soon as that player
+    /// could (10 ticks).
     pub(crate) fn mobs_portal_tick(&mut self) {
         let mut i = 0;
         while i < self.mobs.list.len() {
-            let Some(m) = self.mobs.list.get(i) else {
+            let Some(m) = self.mobs.list.get(i).filter(|m| !m.removed && !m.dead) else {
                 i += 1;
                 continue;
             };
-            // F04: a passenger does not pass alone; a loaded vehicle neither
-            // here (passage of passengers with their mount is not simulated).
-            if m.removed || m.dead || m.mount.vehicle.is_some() || !m.mount.passengers.is_empty() {
-                i += 1;
-                continue;
-            }
-            // The portal-use test false: wither, dragon, creaking tied to its heart, sleeping villager
-            // (never marked in a portal).
-            if !self.mob_can_use_portal(m) {
-                i += 1;
-                continue;
-            }
+            // A rider passes only with what it rides, never alone. The portal-use test false:
+            // wither, dragon, creaking tied to its heart, sleeping villager. Neither is ever
+            // marked in a portal, but a return delay runs out all the same.
+            let marked = m.mount.vehicle.is_none() && self.mob_can_use_portal(m);
             let (id, pos) = (m.id, m.pos());
+            if !marked && !self.dims.ents.contains_key(&id) {
+                i += 1;
+                continue;
+            }
+            let ridden_by_player = m.mount.passengers.first().is_some_and(|p| p.is_player());
+            let cooldown = if ridden_by_player { PLAYER_COOLDOWN } else { ENTITY_COOLDOWN };
+            // Real box (babies, cube sizes, postures).
+            let (w, h) = (f64::from(m.width()), f64::from(m.height()));
             // Part of the mob's tick: frozen outside the "ticking entities" chunks.
             if !self.entity_ticks_at(pos) {
                 i += 1;
                 continue;
             }
-            // Real box (babies, cube sizes, postures).
-            let (w, h) = (f64::from(m.width()), f64::from(m.height()));
-            let touched = self.portals_touched(&ent_box(pos, w, h));
+            let touched = if marked { self.portals_touched(&ent_box(pos, w, h)) } else { Vec::new() };
             if touched.is_empty() && !self.dims.ents.contains_key(&id) {
                 i += 1;
                 continue;
             }
-            let Some(pr) = self.entity_portal_step(id, &touched, ENTITY_COOLDOWN) else {
+            let Some(pr) = self.entity_portal_step(id, &touched, cooldown).filter(|_| marked) else {
                 i += 1;
                 continue;
             };
@@ -1774,24 +1952,38 @@ impl Server {
                 i += 1;
                 continue;
             };
-            let Some(mut m) = self.mobs.list.take(i) else { continue };
-            self.unpair(&mut m);
-            m.set_pos(t.pos);
-            m.old = t.pos;
-            let (vel, yaw, pitch) = transition_motion(&t, m.vel, m.yaw, m.pitch);
-            if t.relative & rel::Y_ROT != 0 {
-                m.body_yaw += t.yaw;
-            }
-            (m.vel, m.yaw, m.head_yaw, m.pitch) = (vel, yaw, yaw, pitch);
-            if t.dim == self.dim.name {
-                self.mobs.list.put(i, m);
-            } else {
-                self.mobs.remove_slot(i);
-                let dim = t.dim.clone();
-                self.in_world(&dim, move |s| s.mobs.push(m));
-                self.place_transition_ticket(&t);
+            if !self.mobs.list.get(i).is_some_and(|m| self.vehicle_may_pass(&m.mount.passengers, &t.dim)) {
+                i += 1;
                 continue;
             }
+            let Some(m) = self.mobs.list.take(i) else { continue };
+            let leaves = t.dim != self.dim.name;
+            let mut aboard = Aboard::default();
+            let m = self.mob_passes(m, &t, leaves, &mut aboard);
+            if leaves {
+                // Its slot and those of its riders go; the walk goes on after them.
+                i -= self.mobs.list.slots()[..i].iter().filter(|s| s.is_none()).count();
+                self.mobs.drop_empty_slots();
+                let Aboard { mobs, players } = aboard;
+                self.in_world(&t.dim, move |s| mobs.into_iter().chain([m]).for_each(|m| s.mobs.push(m)));
+                self.place_transition_ticket(&t);
+                if self.players_pass(players) {
+                    return;
+                }
+                continue;
+            }
+            let seen = TeleportEntity {
+                id,
+                pos: m.pos(),
+                velocity: m.vel,
+                yaw: m.yaw,
+                pitch: m.pitch,
+                relative: 0,
+                on_ground: m.on_ground,
+            };
+            let pilot = m.mount.passengers.first().filter(|_| Server::player_controls(&m)).map(|p| p.id());
+            self.mobs.list.put(i, m);
+            self.vehicle_passed_here(&t, aboard.players, seen, pilot);
             i += 1;
         }
     }

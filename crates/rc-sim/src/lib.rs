@@ -377,6 +377,8 @@ mod tests_ecarts_m08; // chunks becoming active: marked fluids, saved ticks, for
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
+mod tests_ecarts_m05; // portals taken with everything a vehicle carries, leads of boats and across worlds
+#[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization
 #[cfg(test)]
 mod world_clock_tests; // world clocks: registry clocks, pace steps, save file, time packets, wake-up

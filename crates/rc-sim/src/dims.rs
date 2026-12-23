@@ -1107,10 +1107,15 @@ impl Server {
 
     /// The server back in the current player's world, if it works elsewhere.
     fn return_to_players_world(&mut self) {
-        if self.client_world != self.dim.name {
+        let world = self.client_world.clone();
+        self.go_back_to_world(&world);
+    }
+
+    /// The server back in world `world`, if it works elsewhere, without a word to the players.
+    pub(crate) fn go_back_to_world(&mut self, world: &str) {
+        if self.dim.name != world {
             let muted = std::mem::replace(&mut self.muted, true);
-            let world = self.client_world.clone();
-            self.enter_world(&world);
+            self.enter_world(world);
             self.muted = muted;
         }
     }
