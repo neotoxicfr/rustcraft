@@ -421,12 +421,14 @@ fn parse_flat(text: &str, base: &Nbt, biomes: &[String]) -> Option<Nbt> {
 }
 
 /// Displayed name of a layer block: the name of its [`layer_item`] (a block's item is named after
-/// the block, so the block key comes first; the buckets only have an item key).
+/// the block, so the block key comes first; the buckets only have an item key). Nether wart and resin
+/// have both keys and their item its own, translated otherwise in some languages.
 fn block_name(lang: &rc_text::Lang, id: &str) -> String {
     let item = layer_item(id);
     let short = item.strip_prefix("minecraft:").unwrap_or(&item);
     let block_key = format!("block.minecraft.{short}");
-    let key = if lang.map.contains_key(&block_key) { block_key } else { format!("item.minecraft.{short}") };
+    let own_name = matches!(short, "nether_wart" | "resin_clump");
+    let key = if !own_name && lang.map.contains_key(&block_key) { block_key } else { format!("item.minecraft.{short}") };
     crate::widgets::tr(lang, &key, &[])
 }
 
@@ -2755,6 +2757,12 @@ mod tests {
             ("block.minecraft.water", "Water"),
             ("item.minecraft.water_bucket", "Water Bucket"),
             ("item.minecraft.lava_bucket", "Lava Bucket"),
+            ("block.minecraft.nether_wart", "Warts (block)"),
+            ("item.minecraft.nether_wart", "Wart (item)"),
+            ("block.minecraft.resin_clump", "Resin (block)"),
+            ("item.minecraft.resin_clump", "Resin (item)"),
+            ("block.minecraft.cauldron", "Cauldron"),
+            ("item.minecraft.cauldron", "Old Cauldron"),
         ] {
             lang.map.insert(k.into(), v.into());
         }
@@ -2763,6 +2771,9 @@ mod tests {
             "Water Bucket".to_owned()
         ));
         assert_eq!(block_name(&lang, "lava"), "Lava Bucket");
+        assert_eq!(block_name(&lang, "minecraft:nether_wart"), "Wart (item)");
+        assert_eq!(block_name(&lang, "resin_clump"), "Resin (item)");
+        assert_eq!(block_name(&lang, "cauldron"), "Cauldron", "item named after its block");
         assert_eq!((layer_item("stone"), block_name(&lang, "minecraft:stone")), ("minecraft:stone".to_owned(), "Stone".to_owned()));
     }
 
