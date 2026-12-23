@@ -428,9 +428,11 @@ fn a_generator_written_in_place_is_read() {
         panic!("climate list lost: {named:?}")
     };
     assert_eq!(settings, "minecraft:overworld");
-    let written = read(&format!(r#"{{"type":"minecraft:noise","settings":{{"sea_level":12}},{climate}}}"#));
+    let written = read(&format!(r#"{{"type":"minecraft:noise","settings":{{"sea_level":1,"aquifers_enabled":true}},{climate}}}"#));
     let Some(GenSpec::Noise { settings, .. }) = written else { panic!("settings in place lost: {written:?}") };
-    assert!(settings.starts_with('{') && settings.contains("sea_level"), "{settings}");
+    // The world's file holds a byte for the boolean: only it becomes one again.
+    let settings: serde_json::Value = serde_json::from_str(&settings).expect("settings");
+    assert_eq!(settings, serde_json::json!({ "sea_level": 1, "aquifers_enabled": true }));
 }
 
 /// Nether: the spawn point of a column is looked for from y 64 down, whatever its sea level.

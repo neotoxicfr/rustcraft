@@ -204,9 +204,20 @@ pub fn structures_enabled(world: &Path) -> bool {
         .is_some_and(|v| v != 0)
 }
 
+/// Settings written in place in the world's file, back to what a pack's file holds: a boolean is
+/// a byte there, and nothing else is.
+fn file_json(n: &Nbt) -> serde_json::Value {
+    match n {
+        Nbt::Byte(v) => (*v != 0).into(),
+        Nbt::List(l) => l.iter().map(file_json).collect(),
+        Nbt::Compound(c) => serde_json::Value::Object(c.iter().map(|(k, v)| (k.clone(), file_json(v))).collect()),
+        _ => rc_client::world_types::nbt_json(n),
+    }
+}
+
 /// Settings of a generator (`generator` compound).
 pub fn spec_from_nbt(g: &Nbt) -> Option<GenSpec> {
-    let json_text = |n: &Nbt| rc_client::world_types::nbt_json(n).to_string();
+    let json_text = |n: &Nbt| file_json(n).to_string();
     match &*crate::commands::args::id(g.get("type")?.as_str()?) {
         "minecraft:noise" => {
             let settings = match g.get("settings")? {

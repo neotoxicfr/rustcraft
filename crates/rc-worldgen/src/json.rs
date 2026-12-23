@@ -97,8 +97,6 @@ impl Json {
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Json::Bool(b) => Some(*b),
-            // Settings read from a world's file: a boolean there is a byte.
-            Json::Num(n) if n == "0" || n == "1" => Some(n == "1"),
             Json::Tag(_) => self.as_f64().map(|v| v != 0.0),
             _ => None,
         }
