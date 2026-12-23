@@ -23,9 +23,11 @@ pub const HEADER: usize = 8192;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unreadable {
     Io(String),
-    /// Length announced beyond the reserved sectors.
+    /// Length announced beyond the reserved sectors, or header cut by the end of the file.
     Truncated,
-    /// Unknown or unsupported compression (LZ4, custom).
+    /// Its external `.mcc` stream is not there.
+    NoExternal,
+    /// Unknown or unsupported compression (custom).
     Compression(u8),
     Inflate(String),
 }
@@ -35,9 +37,18 @@ impl std::fmt::Display for Unreadable {
         match self {
             Unreadable::Io(e) => write!(f, "read: {e}"),
             Unreadable::Truncated => f.write_str("truncated"),
+            Unreadable::NoExternal => f.write_str("external stream missing"),
             Unreadable::Compression(t) => write!(f, "compression {t} not supported"),
             Unreadable::Inflate(e) => write!(f, "decompression: {e}"),
         }
+    }
+}
+
+impl Unreadable {
+    /// The game finds nothing there: it says so in its log and goes on as if the chunk had never
+    /// been saved, whereas any other failure is reported to the player.
+    pub(crate) fn counts_as_absent(&self) -> bool {
+        matches!(self, Unreadable::Truncated | Unreadable::NoExternal | Unreadable::Compression(_))
     }
 }
 
@@ -329,12 +340,21 @@ impl Compressed {
 
 /// External stream `c.<x>.<z>.mcc` of a chunk.
 fn read_external(dir: &Path, cx: i32, cz: i32, kind: u8) -> Result<Option<Compressed>, Unreadable> {
-    let bytes = std::fs::read(dir.join(external_name(cx, cz))).map_err(io_error)?;
+    let path = dir.join(external_name(cx, cz));
+    if !path.is_file() {
+        return Err(Unreadable::NoExternal);
+    }
+    let bytes = std::fs::read(path).map_err(io_error)?;
     Ok(Some(Compressed::whole(kind & 0x7f, bytes)))
 }
 
 fn io_error(e: std::io::Error) -> Unreadable {
     Unreadable::Io(e.to_string())
+}
+
+/// Failed read of the 5 bytes a chunk starts with.
+fn head_error(e: std::io::Error) -> Unreadable {
+    if e.kind() == std::io::ErrorKind::UnexpectedEof { Unreadable::Truncated } else { io_error(e) }
 }
 
 /// Under the region lock: the slot word read again (a writer may have moved the chunk since
@@ -370,7 +390,7 @@ fn fetch_sequential(
     let (sector, count) = (u64::from(known.slot >> 8), u64::from(known.slot & 0xff));
     file.seek(SeekFrom::Start(sector * SECTOR)).map_err(io_error)?;
     let mut head = [0u8; 5];
-    file.read_exact(&mut head).map_err(io_error)?;
+    file.read_exact(&mut head).map_err(head_error)?;
     let length = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
     if length == 0 {
         return Ok(None);
@@ -422,7 +442,7 @@ fn fetch_positioned(
     buf.truncate(got);
     let mut head = [0u8; 5];
     // Fewer than 5 bytes left: the same error as the old read of the head.
-    (&buf[..]).read_exact(&mut head).map_err(io_error)?;
+    (&buf[..]).read_exact(&mut head).map_err(head_error)?;
     let length = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
     if length == 0 {
         return Ok(None);

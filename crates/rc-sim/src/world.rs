@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 use rc_data::VersionData;
+use rc_proto::nbt::Nbt;
 
 use crate::chunk::{self, Chunk, Height, Skip};
 use crate::region::{ReadPlan, RegionFile, SharedRegion, SharedRegions, Unreadable, local_index, region_name};
 use crate::states::States;
+use crate::storage_alerts::{FailedChunk, FailedChunks};
 
 /// How a dimension reads its region folders (`RUSTCRAFT_OPT_REGION_*`, each read once; tests
 /// build their own).
@@ -90,6 +92,9 @@ pub struct Dimension {
     /// Region files kept open for reading between loads (`RUSTCRAFT_OPT_REGION_HANDLE_CACHE`),
     /// shared by the clones; closed with the last clone or by [`Dimension::close_region_files`].
     pub(crate) region_files: std::sync::Arc<SharedRegions>,
+    /// Chunks that could not be read, or found in the wrong place, shared by the clones until the
+    /// server tells the player.
+    pub(crate) failed_reads: std::sync::Arc<FailedChunks>,
     /// What its type says of its time, read once at first use (`RUSTCRAFT_OPT_DIMFLAGS`).
     pub(crate) day_cycle: std::sync::OnceLock<DayCycle>,
 }
@@ -152,8 +157,45 @@ impl Dimension {
             height,
             kind: std::sync::OnceLock::new(),
             region_files: Default::default(),
+            failed_reads: Default::default(),
             day_cycle: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Region file of a chunk in the folder `sub` (`region`, `entities`, `poi`).
+    pub(crate) fn region_path(&self, sub: &str, (x, z): (i32, i32)) -> PathBuf {
+        self.dir.join(sub).join(region_name(x, z))
+    }
+
+    /// A chunk of the folder `sub` that could not be read, noted for the player.
+    pub(crate) fn note_failed_read(&self, sub: &str, chunk: (i32, i32), error: String) {
+        let region = self.region_path(sub, chunk);
+        self.failed_reads.note(FailedChunk { region, chunk, load: true, used: false, error });
+    }
+
+    /// The raw compound a read of the folder `sub` gave: absent, unreadable or damaged, `None`. The
+    /// last two are noted for the player, except for block chunks (their loading does it, the
+    /// generation thread only looks at them).
+    fn raw_chunk(&self, sub: &str, p: (i32, i32), read: Result<Option<ParsedRoot>, Unreadable>) -> Option<Nbt> {
+        let error = match read {
+            Ok(None) => return None,
+            Ok(Some(Ok(mut root))) => {
+                if sub == "region" {
+                    chunk::settle_at(&mut root, p);
+                }
+                return Some(root);
+            }
+            Ok(Some(Err(e))) => e.to_string(),
+            Err(e) if e.counts_as_absent() => {
+                eprintln!("chunk {p:?} of {}: {e}, taken as absent", self.dir.join(sub).display());
+                return None;
+            }
+            Err(e) => e.to_string(),
+        };
+        if sub != "region" {
+            self.note_failed_read(sub, p, error);
+        }
+        None
     }
 
     /// Renames the dimension in a test (its day cycle is read again).
@@ -216,7 +258,7 @@ impl Dimension {
         }
         let file = self.region_files.get(&self.region_dir().join(region_name(x, z)))?;
         let root = file.read_then(local_index(x, z), x, z, plan.read, crate::nbtio::parse_root).ok()??.ok()?;
-        crate::chunk::saved_biome_cell(root, (x, z), section_y, cell, states, self.height, &self.name)
+        crate::chunk::saved_biome_cell(root, section_y, cell, states, self.height, &self.name)
     }
 
     /// Loads chunks: grouped by region, one task per region.
@@ -273,9 +315,10 @@ impl Dimension {
         let [blocks, entities, poi] =
             ["region", "entities", "poi"].map(|sub| self.open_regions(&self.dir.join(sub), &tasks, plan));
         let nothing_saved = none_open(&blocks) && none_open(&entities) && none_open(&poi);
+        let raw = |sub, f: Option<&SharedRegion>, p| self.raw_chunk(sub, p, read_raw_shared(f?, p, plan.read));
         self.read_tasks(tasks, plan, nothing_saved, |r, (x, z)| Saved {
-            entities: file_of(&entities, r).and_then(|f| read_raw_shared(f, x, z, plan.read)),
-            poi: file_of(&poi, r).and_then(|f| read_raw_shared(f, x, z, plan.read)),
+            entities: raw("entities", file_of(&entities, r), (x, z)),
+            poi: raw("poi", file_of(&poi, r), (x, z)),
             chunk: file_of(&blocks, r)
                 .map_or(Load::Absent, |f| read_one_shared(f, x, z, plan.read, data, states, self)),
         })
@@ -337,10 +380,10 @@ impl Dimension {
                     let mut file = open_for_reading(&dir.join(format!("r.{rx}.{rz}.mca")), plan.read);
                     list.into_iter()
                         .map(|(x, z)| {
-                            let nbt = file
-                                .as_mut()
-                                .and_then(|f| f.read(local_index(x, z), x, z).ok().flatten())
-                                .and_then(|b| crate::nbtio::parse_root(&b).ok());
+                            let nbt = file.as_mut().and_then(|f| {
+                                let read = f.read(local_index(x, z), x, z);
+                                self.raw_chunk(sub, (x, z), read.map(|b| b.map(|b| crate::nbtio::parse_root(&b))))
+                            });
                             ((x, z), nbt)
                         })
                         .collect::<Vec<_>>()
@@ -348,8 +391,8 @@ impl Dimension {
                 .collect();
         }
         let files = self.open_regions(&dir, &tasks, plan);
-        self.read_tasks(tasks, plan, none_open(&files), |r, (x, z)| {
-            file_of(&files, r).and_then(|f| read_raw_shared(f, x, z, plan.read))
+        self.read_tasks(tasks, plan, none_open(&files), |r, p| {
+            file_of(&files, r).and_then(|f| self.raw_chunk(sub, p, read_raw_shared(f, p, plan.read)))
         })
     }
 
@@ -492,9 +535,12 @@ fn read_one_shared(
     }
 }
 
-/// Raw compound of a chunk in a shared file; absent, unreadable or damaged: `None`.
-fn read_raw_shared(f: &SharedRegion, x: i32, z: i32, plan: ReadPlan) -> Option<rc_proto::nbt::Nbt> {
-    f.read_then(local_index(x, z), x, z, plan, crate::nbtio::parse_root).ok()??.ok()
+/// Root compound of a chunk, or why its bytes are not one.
+type ParsedRoot = Result<Nbt, crate::Error>;
+
+/// Raw compound of a chunk in a shared file (see [`Dimension::raw_chunk`]).
+fn read_raw_shared(f: &SharedRegion, (x, z): (i32, i32), plan: ReadPlan) -> Result<Option<ParsedRoot>, Unreadable> {
+    f.read_then(local_index(x, z), x, z, plan, crate::nbtio::parse_root)
 }
 
 fn chunk_of(
@@ -513,13 +559,15 @@ fn chunk_of(
         Ok(converted) => converted,
         Err(s) => return Load::Skipped(s),
     };
+    if let Some(stored) = chunk::settle_at(&mut root, (x, z)) {
+        dim.failed_reads.note_misplaced(dim.region_path("region", (x, z)), (x, z), Some(stored));
+    }
     match chunk::parse(root, data, states, dim.height) {
         // A converted chunk is written back at the next save: converted once.
-        Ok(mut c) if (c.x, c.z) == (x, z) => {
+        Ok(mut c) => {
             c.dirty |= converted;
             Load::Loaded(Box::new(c))
         }
-        Ok(c) => Load::Skipped(Skip::Corrupt(format!("position ({}, {}) instead of ({x}, {z})", c.x, c.z))),
         Err(s) => Load::Skipped(s),
     }
 }

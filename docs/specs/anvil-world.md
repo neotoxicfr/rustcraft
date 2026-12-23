@@ -131,6 +131,10 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
   in the region's folder); the sector then contains only a stub (`length = 1`,
   type `| 0x80`). The `.mcc` contains the compressed stream alone, with no header.
 - Length 0 ⇒ "allocated but empty" (absent). Length − 1 > reserved space ⇒ truncated (unreadable).
+- `xPos`/`zPos` differing from the place of the chunk (region file renamed or copied by hand, or no
+  position at all): the chunk is used **where it is stored**, its block entities follow, its
+  scheduled ticks are dropped, and the failure is told (§ 8.4). Same for the `Position` of an
+  entity chunk.
 - The choice of write type comes from the server property `region-file-compression`
   (`deflate`, `lz4`, `none`); Rust singleplayer writes **2 (zlib)**, and reads all four.
 
@@ -429,6 +433,30 @@ deleted.
 ### 8.3 Order of a full save (like the game)
 Players → chunks of each dimension (blocks, entities, poi) → `level.dat` → `data/`. On
 closing: same, then closing the regions (padding, § 3.3.6), then releasing the lock.
+
+### 8.4 What the host is told
+A failure to read or write a chunk (blocks, entities, points of interest) is shown to the host
+alone, over any screen, and goes on being shown once the world is left (closing save): system
+notification with a red title `chunk.toast.loadFailure` or `chunk.toast.saveFailure` (argument
+`[x, z]`), message `chunk.toast.checkLog`, 5 s; one for the reads and one for the writes, a new
+failure replacing the one shown. Its details go to
+`debug/chunk-<world folder>-<date>-server.txt` in the game folder (layout of a crash report, title
+"Minecraft Chunk IO Error Report", section "Chunk Info": level, dimension, storage `chunk`,
+`entities` or `poi`, position), unless less than 8,192 bytes are left.
+- Reported: input/output errors, stream or NBT damaged, chunk in the wrong place.
+- Only logged, the chunk being taken as absent: header cut, length beyond the sectors, unknown
+  compression, external stream missing. The `.dat` files are only logged too.
+- An entity chunk that could not be read is never written over.
+- Less than 64 MiB left under the world: "low disk space" notification (`miscellaneous.md` § 5.7)
+  when the world opens, after each save of a running world (not the closing one) and after each
+  failure. The free space is unknown (never low) outside Windows and 64-bit Linux.
+
+### 8.5 "Optimize World"
+`level.dat` is first read (never `level.dat_old`), converted and written back, its former version
+kept as `level.dat_old`: version fields and `LastPlayed` of now, no brand added. A damaged file, or a
+version the conversion does not cover: nothing is written, back to the title screen. The dimensions
+worked on are those of the world, data packs included. The chunks counted are those with a sound
+header: known compression, length from 1 to the reserved sectors + 1, or external stream present.
 
 ---
 

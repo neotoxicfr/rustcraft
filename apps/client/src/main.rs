@@ -123,6 +123,7 @@ mod small_layers;
 mod item_regs;
 mod spear_anim;
 mod stack;
+mod storage_notices;
 mod subtitles;
 mod symlink_notice;
 mod tablist;
@@ -362,6 +363,8 @@ struct App {
     hotbars: hotbars::Hotbars,
     recipe_book: recipe_book::RecipeBook,
     toasts: toasts::Toasts,
+    /// Alerts of the singleplayer world's storage.
+    storage: storage_notices::StorageNotices,
     /// World effects, jukebox, music notification (`world_fx.rs`).
     fx: world_fx::WorldFx,
     /// Local effects of the entity events, totem animation (`entity_events.rs`).

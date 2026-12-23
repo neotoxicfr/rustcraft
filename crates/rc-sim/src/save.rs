@@ -73,6 +73,8 @@ impl Job {
 }
 
 pub(crate) struct Writer {
+    /// Chunks this writer could not write, until the server reports them.
+    pub(crate) failed: std::sync::Arc<crate::storage_alerts::FailedChunks>,
     tx: Option<crossbeam_channel::Sender<Vec<Job>>>,
     thread: Option<JoinHandle<()>>,
     /// The write thread could not be started: the batches are written here, on the sending
@@ -107,8 +109,11 @@ impl Writer {
     pub(crate) fn with_plan(plan: WriterPlan) -> Writer {
         let (tx, rx) = crossbeam_channel::unbounded::<Vec<Job>>();
         let delay = writer_delay();
+        let failed: std::sync::Arc<crate::storage_alerts::FailedChunks> = Default::default();
+        let noted = failed.clone();
         let run = move || {
             let mut state = WriteThread::new(plan);
+            state.failed = noted;
             for jobs in rx {
                 if !delay.is_zero() {
                     std::thread::sleep(delay);
@@ -129,11 +134,13 @@ impl Writer {
         #[cfg(not(test))]
         let spawned = builder.spawn(run);
         match spawned {
-            Ok(thread) => Writer { tx: Some(tx), thread: Some(thread), inline: None },
+            Ok(thread) => Writer { failed, tx: Some(tx), thread: Some(thread), inline: None },
             Err(e) => {
                 // The receiver went with the closure: a send would be lost. Written here instead.
                 eprintln!("singleplayer: write thread not started ({e}), saves written on the server thread");
-                Writer { tx: None, thread: None, inline: Some(std::sync::Mutex::new(WriteThread::new(plan))) }
+                let mut state = WriteThread::new(plan);
+                state.failed = failed.clone();
+                Writer { failed, tx: None, thread: None, inline: Some(std::sync::Mutex::new(state)) }
             }
         }
     }
@@ -368,6 +375,8 @@ impl Server {
 
     /// Full save (§ 8). `wait`: closing, writes awaited and regions closed.
     pub(crate) fn save(&mut self, wait: bool) {
+        // First: the entity chunks that could not be read are not to be written over.
+        self.report_storage_failures();
         // Layers and dirty marks go to disk.
         self.join_light(crate::light_async::Site::Save);
         #[cfg(test)]
@@ -378,8 +387,12 @@ impl Server {
         let snapshot = t.elapsed();
         let writer = self.writer.get_or_insert_with(Writer::new);
         writer.send(jobs);
-        if wait && let Some(w) = self.writer.take() {
+        let failed = writer.failed.clone();
+        if !wait {
+            self.warn_on_low_disk();
+        } else if let Some(w) = self.writer.take() {
             w.finish();
+            self.tell_storage_failures(failed.take());
         }
         eprintln!(
             "singleplayer: {}save: {written} chunks, snapshot {:.2} ms{}",

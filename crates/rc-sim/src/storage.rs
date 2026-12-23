@@ -197,15 +197,50 @@ pub fn usable_space(dir: &Path) -> u64 {
         let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, std::ptr::null_mut(), std::ptr::null_mut()) };
         if ok != 0 { avail } else { u64::MAX }
     }
-    #[cfg(not(windows))]
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    {
+        use std::ffi::{c_char, c_int};
+        use std::os::unix::ffi::OsStrExt;
+        /// Figures of a file system as the C library gives them (same layout for the GNU library
+        /// and musl on 64 bits): size of a block and of a fragment, fragments in all, free, usable
+        /// by us, then the files, the identifier, the flags, the longest name and room to spare.
+        #[repr(C)]
+        struct FileSystem {
+            block: u64,
+            fragment: u64,
+            all: u64,
+            free: u64,
+            usable: u64,
+            rest: [u64; 16],
+        }
+        unsafe extern "C" {
+            fn statvfs(path: *const c_char, out: *mut FileSystem) -> c_int;
+        }
+        let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return u64::MAX };
+        let mut fs = FileSystem { block: 0, fragment: 0, all: 0, free: 0, usable: 0, rest: [0; 16] };
+        // SAFETY: zero-terminated string, structure at least as large as the one the call fills in.
+        let known = unsafe { statvfs(path.as_ptr(), &mut fs) } == 0;
+        if known { fs.usable.saturating_mul(fs.fragment) } else { u64::MAX }
+    }
+    #[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64"))))]
     {
         let _ = dir;
         u64::MAX
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the free space [`low_disk_space`] finds, on this thread.
+    pub(crate) static TEST_FREE_SPACE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 /// Less than `LOW_DISK` free under the world: warning before opening it.
 pub fn low_disk_space(dir: &Path) -> bool {
+    #[cfg(test)]
+    if let Some(free) = TEST_FREE_SPACE.get() {
+        return is_low(free);
+    }
     is_low(usable_space(dir))
 }
 

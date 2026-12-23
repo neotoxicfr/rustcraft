@@ -313,6 +313,14 @@ fn folder_names_follow_the_case_of_the_file_system() {
     assert_eq!(storage::find_available_name(&dir, "Linked", ""), "Linked (1)");
 }
 
+/// Free space of a volume that surely has some.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[test]
+fn the_free_space_is_known_on_linux() {
+    let free = storage::usable_space(Path::new("/"));
+    assert!(free > 0 && free < u64::MAX, "{free}");
+}
+
 /// Offset of a zone an hour ahead of UTC, two in summer (the European rule of 2026).
 fn central_europe(ms: i64) -> i64 {
     if (1_774_746_000_000..1_792_890_000_000).contains(&ms) { 7200 } else { 3600 }
@@ -333,4 +341,124 @@ fn dates_of_the_other_season_keep_their_hour() {
         assert_eq!(crate::progress::parse_date(&crate::progress::format_date(ms)), Some(ms));
     }
     storage::TEST_ZONE.set(None);
+}
+
+/// Far from the spawn: no chunk of this region file is there otherwise.
+const FAR: (i32, i32) = (320, 0);
+
+fn failures(p: &mut crate::blocks::probe::Probe) -> Vec<(bool, String, &'static str, (i32, i32))> {
+    p.s.report_storage_failures();
+    p.s.alerts.take_failures().into_iter().map(|f| (f.load, f.dimension, f.storage, f.chunk)).collect()
+}
+
+fn stone() -> crate::player::Stack {
+    crate::player::Stack { id: "minecraft:stone".into(), count: 1, components: None }
+}
+
+fn far_region(dir: &Path, folder: &str) -> PathBuf {
+    dimension_folder(dir, "minecraft:overworld", folder).join("r.10.0.mca")
+}
+
+/// Chunks that cannot be written (a folder in the place of the region file): the host is told, at
+/// a save under way as at the closing one, once the world is left.
+#[test]
+fn a_failed_chunk_write_tells_the_host() {
+    crate::save::TEST_WRITER_NO_THREAD.set(true);
+    let (mut p, dir) = crate::tests_g3f13::open("m24-write-failure");
+    std::fs::create_dir_all(far_region(&dir, "entities")).expect("folder");
+    let stone = stone();
+    let at = [f64::from(FAR.0 * 16) + 0.5, 64.0, 0.5];
+    p.s.spawn_item(at, [0.0; 3], stone, 0);
+    assert!(failures(&mut p).is_empty());
+    p.s.save(false);
+    let told = (false, "minecraft:overworld".to_owned(), "entities", FAR);
+    assert_eq!(failures(&mut p), [told]);
+    assert!(failures(&mut p).is_empty(), "told once");
+    p.s.save(true);
+    let last = p.s.alerts.take_failures();
+    assert_eq!(last.len(), 1, "the closing save tells before the server is gone");
+    assert_eq!(Some(last[0].level.as_str()), dir.file_name().and_then(|n| n.to_str()));
+    assert!(!last[0].error.is_empty());
+    crate::save::TEST_WRITER_NO_THREAD.set(false);
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// A chunk whose stream is damaged: the host is told for each folder, and the entities that could
+/// not be read are not written over by the next save. What the game takes as absent (unknown
+/// compression, length beyond the sectors) is not reported.
+#[test]
+fn an_unreadable_chunk_tells_the_host() {
+    let (mut p, dir) = crate::tests_g3f13::open("m24-read-failure");
+    let next = (FAR.0 + 1, FAR.1);
+    let (i, j) = (local_index(FAR.0, FAR.1), local_index(next.0, next.1));
+    for folder in ["region", "entities", "poi"] {
+        raw_region(&far_region(&dir, folder), &[(i, 2, b"not a stream", None), (j, 9, b"unknown", None)]);
+    }
+    let before = std::fs::read(far_region(&dir, "entities")).expect("entities");
+    p.s.load_now(&[FAR, next]);
+    let mut told = failures(&mut p);
+    told.sort();
+    let told_for = |storage| (true, "minecraft:overworld".to_owned(), storage, FAR);
+    assert_eq!(told, ["chunk", "entities", "poi"].map(told_for));
+    let stone = stone();
+    p.s.spawn_item([f64::from(FAR.0 * 16) + 0.5, 64.0, 0.5], [0.0; 3], stone, 0);
+    p.s.save(true);
+    assert_eq!(std::fs::read(far_region(&dir, "entities")).expect("entities"), before);
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// A region file renamed by hand moves its terrain: each chunk is used where it is stored, with its
+/// block entities, and the host is told once per chunk. It was a hole in the world. Same for the
+/// entities of another chunk.
+#[test]
+fn a_misplaced_chunk_is_used_where_it_is() {
+    let (mut p, dir) = crate::tests_g3f13::open("m24-misplaced");
+    let c = p.s.chunks.get(&(0, 0)).and_then(Option::as_deref).expect("chunk of the spawn");
+    let mut moved = c.clone();
+    moved.block_entities =
+        vec![compound(&[("id", text("minecraft:chest")), ("x", Nbt::Int(5)), ("y", Nbt::Int(-60)), ("z", Nbt::Int(23))])];
+    let root = moved.encode(&p.s.data, &p.s.states, p.s.dim.height, p.s.time).expect("encoded");
+    let mut r = RegionFile::open_or_create(&far_region(&dir, "region")).expect("region");
+    r.write(local_index(FAR.0, FAR.1), FAR.0, FAR.1, &nbtio::encode_root(&root)).expect("written");
+    r.close().expect("closed");
+    let next = (FAR.0 + 1, FAR.1);
+    let root = compound(&[
+        ("DataVersion", Nbt::Int(DATA_VERSION)),
+        ("Position", Nbt::IntArray(vec![1, 0])),
+        ("Entities", Nbt::List(Vec::new())),
+    ]);
+    let stream = nbtio::zlib(&nbtio::encode_root(&root));
+    raw_region(&far_region(&dir, "entities"), &[(local_index(next.0, next.1), 2, &stream, None)]);
+    let floor = p.s.state_at([3, -61, 5]).expect("floor of the spawn");
+    p.s.load_now(&[FAR, next]);
+    let _ = p.s.dim.load_one(FAR, &p.s.data, &p.s.states);
+    let c = p.s.chunks.get(&FAR).and_then(Option::as_deref).expect("the chunk is there");
+    assert_eq!((c.x, c.z), FAR);
+    assert_eq!(p.s.state_at([FAR.0 * 16 + 3, -61, 5]), Some(floor));
+    let at = |axis| c.block_entities.first().and_then(|e| nbtio::int(e, axis));
+    assert_eq!((at("x"), at("y"), at("z")), (Some(i64::from(FAR.0) * 16 + 5), Some(-60), Some(7)));
+    let told_for = |storage, chunk| (true, "minecraft:overworld".to_owned(), storage, chunk);
+    assert_eq!(failures(&mut p), [told_for("chunk", FAR), told_for("entities", next)]);
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// A disk nearly full is told after each save of the running world, not only before it opens, and
+/// after each chunk that failed.
+#[test]
+fn a_nearly_full_disk_is_told_after_a_save() {
+    let (mut p, dir) = crate::tests_g3f13::open("m24-low-disk");
+    storage::TEST_FREE_SPACE.set(Some(storage::LOW_DISK));
+    p.s.save(false);
+    assert!(!p.s.alerts.take_low_disk(), "enough room");
+    storage::TEST_FREE_SPACE.set(Some(storage::LOW_DISK - 1));
+    p.s.save(false);
+    assert!(p.s.alerts.take_low_disk());
+    assert!(!p.s.alerts.take_low_disk(), "told once per save");
+    p.s.dim.note_failed_read("region", FAR, "test".into());
+    p.s.report_storage_failures();
+    assert!(p.s.alerts.take_low_disk());
+    p.s.save(true);
+    assert!(!p.s.alerts.take_low_disk(), "the closing save says nothing, like the game");
+    storage::TEST_FREE_SPACE.set(None);
+    crate::tests_g3f13::finish(p, dir);
 }

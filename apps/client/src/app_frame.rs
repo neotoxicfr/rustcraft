@@ -566,6 +566,7 @@ impl App {
             let (now, mult) =
                 (self.started.elapsed().as_secs_f64() * 1000.0, self.options.f("notificationDisplayTime"));
             self.toasts.periodic_tick(&r.gui, now);
+            self.storage.show(&mut self.toasts, &r.gui);
             self.toasts.update(now, mult);
             self.fx.music.follow(self.audio.peek(), self.world_sounds.music(), &self.options, now);
             for s in self.toasts.sounds.drain(..) {

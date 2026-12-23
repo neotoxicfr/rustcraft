@@ -64,6 +64,8 @@ pub struct Handle {
     debug_report: Arc<crate::debug_report::DebugReport>,
     /// The client's new language table, picked up by the server on its next loop turn.
     language: LanguageRequest,
+    /// What the world's storage has to tell the player.
+    alerts: Arc<crate::storage_alerts::StorageAlerts>,
 }
 
 /// A language table the client hands to its integrated server (`None`: nothing new).
@@ -105,6 +107,12 @@ impl Handle {
     /// automatic save.
     pub fn saving(&self) -> bool {
         self.saving.load(Ordering::Acquire)
+    }
+
+    /// Chunks that could not be read or written, disk nearly full. To be kept after the world is
+    /// closed: its last save may fail too.
+    pub fn storage_alerts(&self) -> Arc<crate::storage_alerts::StorageAlerts> {
+        self.alerts.clone()
     }
 
     /// Singleplayer pause (pause screen open), `integrated-server.md` § 9.
@@ -165,6 +173,8 @@ pub fn start_in_language(
     let gd = gen_debug.clone();
     let debug_report: Arc<crate::debug_report::DebugReport> = Arc::default();
     let dr = debug_report.clone();
+    let alerts: Arc<crate::storage_alerts::StorageAlerts> = Arc::default();
+    let al = alerts.clone();
     let thread = std::thread::Builder::new().name("singleplayer".into()).stack_size(SOLO_STACK).spawn(move || {
         // Before the world opens: its load functions already speak the client's language.
         crate::commands::cmds_ents::set_client_language(language);
@@ -177,6 +187,8 @@ pub fn start_in_language(
                 s.sim_req = sm; // W9: tracked simulation distance
                 s.gen_debug = gd;
                 s.debug_report = dr;
+                s.alerts = al;
+                s.warn_on_low_disk();
                 s.prep_open(pr);
                 s.run()
             }
@@ -197,6 +209,7 @@ pub fn start_in_language(
         gen_debug,
         debug_report,
         language: language_request,
+        alerts,
     }))
 }
 
@@ -226,8 +239,8 @@ pub struct Server {
     pub(crate) entities: HashMap<(i32, i32), Vec<(i32, Nbt)>>,
     /// Where each compound of `entities` sits, checked at every read (`kept_entity_index`).
     pub(crate) kept_index: crate::commands::kept_entity_index::KeptEntityIndex,
-    /// Entity chunks on disk older than the conversion covers: their entities are not read and
-    /// their file is never written over.
+    /// Entity chunks on disk older than the conversion covers, or damaged: their entities are not
+    /// read and their file is never written over.
     pub(crate) too_old_entity_chunks: HashSet<(i32, i32)>,
     pub(crate) next_entity: i32,
     pub(crate) paused: Arc<AtomicBool>,
@@ -240,6 +253,8 @@ pub struct Server {
     pub(crate) gen_debug: Arc<crate::gen_debug::GenDebug>,
     /// F3 server values requested by the client (`debug_report.rs`).
     pub(crate) debug_report: Arc<crate::debug_report::DebugReport>,
+    /// What the world's storage has to tell the host (`storage_alerts.rs`).
+    pub(crate) alerts: Arc<crate::storage_alerts::StorageAlerts>,
     was_paused: bool,
     pub(crate) tick: u64,
     // Player.
@@ -607,6 +622,7 @@ impl Server {
             sim_req: Arc::new(AtomicI32::new(opts.sim_distance.max(2))),
             gen_debug: Arc::default(),
             debug_report: Arc::default(),
+            alerts: Arc::default(),
             was_paused: false,
             tick: 0,
             player_id: 1,
@@ -1577,6 +1593,7 @@ impl Server {
         crate::commands::cmds_ents::debug_profiler_tick_start(self.tick); // `/debug start`
         // (0 bis) chunks read on the separate thread, adopted before everything else in the tick.
         self.poll_loader();
+        self.report_storage_failures();
         self.stage_log.lap(TickStage::ChunkAdoption);
         // (1) client messages, after its language change (a command typed next is read in it).
         self.take_language_change();
@@ -1948,6 +1965,7 @@ mod handle_tests {
             gen_debug: Arc::default(),
             debug_report: Arc::default(),
             language: Arc::default(),
+            alerts: Arc::default(),
         }
     }
 

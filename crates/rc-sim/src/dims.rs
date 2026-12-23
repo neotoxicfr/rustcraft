@@ -62,7 +62,7 @@ pub(crate) struct World {
     /// Hints into `entities`, parked with them (one index for two dimensions' lists kept the
     /// entries of both and rebuilt for each).
     pub kept_index: crate::commands::kept_entity_index::KeptEntityIndex,
-    /// Entity chunks too old to convert, parked with the entities.
+    /// Entity chunks too old to convert, or damaged, parked with the entities.
     pub too_old_entity_chunks: hashbrown::HashSet<(i32, i32)>,
     pub bs: crate::blocks::level::Sim,
     pub generator: Option<crate::generation::Gen>,

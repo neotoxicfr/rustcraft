@@ -12,6 +12,7 @@ use rayon::prelude::*;
 use super::{Job, save_pool, timings_enabled};
 use crate::nbtio;
 use crate::region::{RegionFile, local_index};
+use crate::storage_alerts::{FailedChunk, FailedChunks};
 
 /// How the write thread works (`RUSTCRAFT_OPT_*`, read when the writer starts; tests and benches
 /// build their own). Every plan leaves the same files.
@@ -97,6 +98,8 @@ pub(crate) struct WriteThread {
     plan: WriterPlan,
     regions: OpenRegions,
     stats: WriteStats,
+    /// Where the chunks that could not be written are noted ([`super::Writer::failed`]).
+    pub(crate) failed: std::sync::Arc<FailedChunks>,
     /// Tests: the regions each sync forced.
     #[cfg(test)]
     pub(crate) synced: Vec<Vec<PathBuf>>,
@@ -108,6 +111,7 @@ impl WriteThread {
             plan,
             regions: OpenRegions::default(),
             stats: WriteStats::starting_now(),
+            failed: Default::default(),
             #[cfg(test)]
             synced: Vec::new(),
         }
@@ -175,10 +179,16 @@ impl WriteThread {
                     s
                 });
                 let t = Instant::now();
-                let region = self.regions.get(&path, &self.plan)?;
-                let result = region.write_compressed(local_index(cx, cz), cx, cz, &stream);
+                let result = self
+                    .regions
+                    .get(&path, &self.plan)
+                    .and_then(|region| region.write_compressed(local_index(cx, cz), cx, cz, &stream));
                 self.stats.chunks += 1;
                 self.stats.region_writes += t.elapsed();
+                if let Err(e) = &result {
+                    let error = e.to_string();
+                    self.failed.note(FailedChunk { region: path, chunk: (cx, cz), load: false, used: false, error });
+                }
                 result
             }
             Job::Dat { .. } | Job::Raw { .. } => {

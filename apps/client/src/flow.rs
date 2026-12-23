@@ -149,6 +149,7 @@ impl App {
             };
             let (now, mult) = (time * 1000.0, self.options.f("notificationDisplayTime"));
             self.toasts.periodic_tick(&r.gui, now);
+            self.storage.show(&mut self.toasts, &r.gui);
             self.toasts.update(now, mult);
             self.fx.music.follow(self.audio.peek(), self.world_sounds.music(), &self.options, now);
             // The HUD hidden in the last world hides them here too, like the game.
@@ -791,6 +792,7 @@ impl App {
                 // Loading screen right away, map and bar of the preparation (the game
                 // does not open a connection screen in singleplayer).
                 self.front.open_solo_loading(handle.prep());
+                self.storage.world = Some(handle.storage_alerts());
                 self.local_uuid = uuid;
                 self.local_name = name;
                 self.last_info = info;

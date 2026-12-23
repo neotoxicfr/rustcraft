@@ -935,15 +935,37 @@ pub fn parse(root: Nbt, data: &VersionData, states: &States, h: Height) -> Resul
     parse_with(root, data, states, h, section_one_pass_count(), DiskKeeping::from_switches())
 }
 
-/// Biome (registry index) of cell `cell` of section `section_y` in the compound of chunk `pos` as
+/// The compound of a chunk put at (`x`, `z`), where it was found, when it says it belongs elsewhere
+/// (a position left out is 0): a region file renamed or copied by hand moves its terrain, the game
+/// uses each chunk in the place it is stored at. Its block entities follow; its scheduled ticks,
+/// which name blocks of the other place, are left out when they are read. The position it had, if
+/// it is moved.
+pub(crate) fn settle_at(root: &mut Nbt, (x, z): (i32, i32)) -> Option<(i32, i32)> {
+    let stored = (int(root, "xPos").unwrap_or(0) as i32, int(root, "zPos").unwrap_or(0) as i32);
+    if stored == (x, z) {
+        return None;
+    }
+    crate::nbtio::set(root, "xPos", Nbt::Int(x));
+    crate::nbtio::set(root, "zPos", Nbt::Int(z));
+    if let Some(Nbt::List(entities)) = crate::nbtio::get_mut(root, "block_entities") {
+        for e in entities {
+            for (axis, chunk) in [("x", x), ("z", z)] {
+                let inside = int(e, axis).unwrap_or(0) as i32 & 15;
+                crate::nbtio::set(e, axis, Nbt::Int(chunk * 16 + inside));
+            }
+        }
+    }
+    Some(stored)
+}
+
+/// Biome (registry index) of cell `cell` of section `section_y` in the compound of a chunk as
 /// saved, the same answer as a full [`parse`] read there, without converting the chunk: the
-/// status, version and position are checked like a full read, then only that section's biome
+/// status and version are checked like a full read, then only that section's biome
 /// container is resolved (the last section at that height, like the full read; a missing one
 /// holds the default biome). `None` where the full read would skip the chunk: every section is
 /// checked as the full read checks it, without resolving any palette.
 pub(crate) fn saved_biome_cell(
     mut root: Nbt,
-    pos: (i32, i32),
     section_y: i32,
     cell: usize,
     states: &States,
@@ -953,9 +975,7 @@ pub(crate) fn saved_biome_cell(
     // Converted first when older, as the full read does.
     upgrade(&mut root, dimension).ok()?;
     let status = root.get("Status").and_then(Nbt::as_str).unwrap_or("");
-    if status.strip_prefix("minecraft:").unwrap_or(status) != "full"
-        || (int(&root, "xPos")? as i32, int(&root, "zPos")? as i32) != pos
-    {
+    if status.strip_prefix("minecraft:").unwrap_or(status) != "full" {
         return None;
     }
     let Some(Nbt::List(sections)) = crate::nbtio::get_mut(&mut root, "sections") else {
@@ -1341,7 +1361,7 @@ mod saved_biome_cell_tests {
         for (label, root) in cases {
             for section_y in H.min_section()..H.min_section() + H.sections as i32 {
                 for cell in 0..SECTION_BIOMES {
-                    let alone = saved_biome_cell(root.clone(), (3, -2), section_y, cell, &states, H, "minecraft:overworld");
+                    let alone = saved_biome_cell(root.clone(), section_y, cell, &states, H, "minecraft:overworld");
                     let whole = whole_read(&root, &data, &states, section_y, cell);
                     assert_eq!(alone, whole, "{label}, section {section_y}, cell {cell}");
                     answers.insert(alone);
@@ -1349,9 +1369,7 @@ mod saved_biome_cell_tests {
             }
         }
         assert!(answers.len() >= 4, "several biomes and no answer: {answers:?}");
-        assert!(saved_biome_cell(with(section(0, broken.clone())), (3, -2), -4, 0, &states, H, "minecraft:overworld").is_none(), "skipped");
-        let complete = chunk_root("minecraft:full", sections);
-        assert_eq!(saved_biome_cell(complete, (3, -1), 0, 0, &states, H, "minecraft:overworld"), None, "another chunk's position");
+        assert!(saved_biome_cell(with(section(0, broken.clone())), -4, 0, &states, H, "minecraft:overworld").is_none(), "skipped");
     }
 }
 

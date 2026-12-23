@@ -185,7 +185,26 @@ impl Read {
             let (entities, poi) = (raw("entities"), raw("poi"));
             (dim.load_split_with(list, data, states, per_task, plan), entities, poi)
         };
+        for (p, load) in &chunks {
+            let error = match load {
+                Load::Unreadable(e) if !e.counts_as_absent() => e.to_string(),
+                Load::Skipped(crate::chunk::Skip::Corrupt(e)) => e.clone(),
+                _ => continue,
+            };
+            dim.note_failed_read("region", *p, error);
+        }
         let (entities, too_old_entities) = upgraded(entities, rc_datafix::FileKind::EntityChunk);
+        // Entities stored in the place of another chunk's: used there, like the game, which says so.
+        for (p, nbt) in &entities {
+            let Some(nbt) = nbt else { continue };
+            let stored = match nbt.get("Position") {
+                Some(Nbt::IntArray(at)) if at.len() == 2 => Some((at[0], at[1])),
+                _ => None,
+            };
+            if stored != Some(*p) {
+                dim.failed_reads.note_misplaced(dim.region_path("entities", *p), *p, stored);
+            }
+        }
         // Points of interest too old to convert are read as absent: the loaded chunk's blocks
         // give them again (only the claims are lost).
         let (poi, _) = upgraded(poi, rc_datafix::FileKind::PoiChunk);
