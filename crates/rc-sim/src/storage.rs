@@ -913,8 +913,8 @@ pub fn refresh_level(
 /// heights and light and rewrites the chunk ("converted") when any was there. Data from an older
 /// version is converted and rewritten ("converted", `rc-datafix`). A chunk left unchanged (and one
 /// older than the conversion covers, left as is) is "skipped", which ends that file (see
-/// [`optimize_file`]). A chunk whose conversion fails stops everything, like the game: what was
-/// rewritten before it stays so. Cancelling leaves the region files being processed as they were.
+/// [`optimize_file`]). A chunk whose conversion fails, or damaged past its first bytes, stops
+/// everything, like the game: what was rewritten before it stays so. Cancelling leaves the region files being processed as they were.
 /// The region files of a dimension are shared among `RUSTCRAFT_THREADS` threads (default: the
 /// logical cores), one file per thread at a time; the dimensions stay one after the other, like the
 /// game's progress bars. `RUSTCRAFT_OPT_PARALLEL_WORLD_OPTIMIZE=0`: a single thread (the old path).
@@ -1042,6 +1042,9 @@ fn write_held(r: &mut RegionFile, held: &mut Vec<Held>) {
 /// then, would end it at once. The game never leaves one, cancelling waits for the file. Here the
 /// chunks are written together at the end, so cancelling before leaves the file untouched for the
 /// next optimisation (`false`). Past `pass.hold` bytes they are written and the file is finished.
+/// A chunk that does not convert, or whose data are damaged past their first bytes, stops the whole
+/// optimisation, neither converted nor skipped (`false` too, those before it written). Where there is
+/// nothing to read from the start, it is one more chunk "skipped".
 fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Optimize) -> bool {
     let Some((rx, rz)) = region_coords(path) else { return true };
     let Ok(mut r) = RegionFile::open(path, true) else {
@@ -1051,23 +1054,31 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Opti
     let mut held: Vec<Held> = Vec::new();
     let mut held_bytes = 0;
     let mut writing = pass.hold == 0;
+    let mut finished = true;
     let mut encoder = nbtio::RootEncoder::default();
     for &i in chunks {
         if !writing && p.stopped() {
             return false;
         }
         let (cx, cz) = (rx * 32 + (i % 32) as i32, rz * 32 + (i / 32) as i32);
-        let converted = match r.read(i, cx, cz) {
+        let stop = |why: &dyn std::fmt::Display| {
+            eprintln!("world optimisation stopped at chunk {cx} {cz} of {}: {why}", path.display());
+            p.failed.store(true, Ordering::Release);
+        };
+        let read = match r.read(i, cx, cz) {
+            Err(crate::region::Unreadable::Inflate(_)) => r.read_until_damage(i, cx, cz),
+            read => read,
+        };
+        let converted = match read {
             Ok(Some(bytes)) => match nbtio::parse_root(&bytes) {
                 Ok(mut root) => {
                     let upgraded = match nbtio::upgrade(pass.kind, &mut root, &pass.context) {
                         rc_datafix::Outcome::Upgraded(_) => Some(true),
                         rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) => Some(false),
                         rc_datafix::Outcome::TooOld(_) => None,
-                        // Neither converted nor skipped: those before it are written below.
                         rc_datafix::Outcome::Failed(failure) => {
-                            eprintln!("world optimisation stopped at chunk {cx} {cz} of {}: {failure}", path.display());
-                            p.failed.store(true, Ordering::Release);
+                            stop(&failure);
+                            finished = false;
                             break;
                         }
                     };
@@ -1086,7 +1097,12 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Opti
                     }
                     changed
                 }
-                Err(_) => false,
+                Err(_) if nbtio::holds_no_root(&bytes) => false,
+                Err(damage) => {
+                    stop(&damage);
+                    finished = false;
+                    break;
+                }
             },
             _ => false,
         };
@@ -1099,7 +1115,7 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Opti
     write_held(&mut r, &mut held);
     // A file whose first chunk was skipped was never written: nothing to force.
     let _ = r.close_with(crate::save::skip_clean_region_sync());
-    true
+    finished
 }
 
 /// Region of a file named exactly `r.<x>.<z>.mca` (optional minus sign and digits only).

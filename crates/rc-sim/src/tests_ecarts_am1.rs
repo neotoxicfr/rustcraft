@@ -201,6 +201,91 @@ fn a_failed_conversion_stops_the_optimisation() {
     assert_eq!(version_on_disk(&nether, (0, 0)), Some(i64::from(OLD)), "went on with the next dimension");
 }
 
+/// What a damaged chunk is to "Optimize World".
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Damage {
+    /// Everything stops there.
+    Stops,
+    /// Nothing to read from the start: "skipped", which ends its file only.
+    Skipped,
+    /// Past what the game reads: converted.
+    Unseen,
+}
+
+/// A chunk whose data are damaged past their first bytes stops everything too, like the game, which
+/// decompresses as it reads: 512 compressed bytes at a time, the piece that fails giving nothing. The
+/// old code counted every damaged chunk as skipped and went on.
+#[test]
+fn a_chunk_damaged_midway_stops_the_optimisation() {
+    // A chunk of more than 512 compressed bytes: noise, from a fixed seed.
+    let mut state = 1u32;
+    let mut noise = || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 24) as u8
+    };
+    let mut large = chunk((0, 1));
+    nbtio::set(&mut large, "noise", Nbt::ByteArray((0..2000).map(|_| noise()).collect()));
+    let (large, small) = (nbtio::encode_root(&large), nbtio::encode_root(&chunk((0, 1))));
+    let wrong_sum = |root: &[u8]| {
+        let mut stream = nbtio::zlib(root);
+        *stream.last_mut().expect("checksum") ^= 1;
+        stream
+    };
+    let cut = |stream: Vec<u8>, left: usize| stream[..stream.len() - left].to_vec();
+    let mut unknown_tag = small.clone();
+    unknown_tag[3] = 99;
+    let blocks = crate::tests_ecarts_m24::lz4_two_blocks();
+    let damaged_at = |at: usize| {
+        let mut stream = blocks.clone();
+        stream[at] ^= 1;
+        stream
+    };
+    let cases = [
+        ("NBT cut", 2, nbtio::zlib(&small[..small.len() / 2]), Damage::Stops),
+        ("NBT cut right after its name", 3, small[..3].to_vec(), Damage::Stops),
+        ("unknown tag", 3, unknown_tag, Damage::Stops),
+        ("stream cut", 2, cut(nbtio::zlib(&large), 1000), Damage::Stops),
+        ("wrong sum, large", 2, wrong_sum(&large), Damage::Stops),
+        ("second LZ4 block", 4, damaged_at(blocks.len() - 30), Damage::Stops),
+        ("nothing", 2, nbtio::zlib(&[]), Damage::Skipped),
+        ("name cut", 3, small[..2].to_vec(), Damage::Skipped),
+        ("end mark", 3, vec![0, 0, 0], Damage::Skipped),
+        ("a number", 3, vec![3, 0, 0, 0, 0, 0, 7], Damage::Skipped),
+        ("wrong sum, small", 2, wrong_sum(&small), Damage::Skipped),
+        ("not of its compression", 1, nbtio::zlib(&small), Damage::Skipped),
+        ("first LZ4 block", 4, damaged_at(0), Damage::Skipped),
+        ("sum cut", 2, cut(nbtio::zlib(&small), 4), Damage::Unseen),
+    ];
+    let good = |at| nbtio::zlib(&nbtio::encode_root(&chunk(at)));
+    let (first, last) = (good((0, 0)), good((0, 2)));
+    let index = |z| crate::region::local_index(0, z);
+    for (what, kind, stream, damage) in cases {
+        let world = scratch("optimize-damage");
+        let region = |dimension| crate::world::dimension_dir(&world, dimension).join("region").join(region_name(0, 0));
+        let (overworld, nether) = (region(OVERWORLD), region(NETHER));
+        crate::tests_ecarts_m24::raw_region(
+            &overworld,
+            &[(index(0), 2, &first, None), (index(1), kind, &stream, None), (index(2), 2, &last, None)],
+        );
+        write_raw(&nether, (0, 0), &chunk((0, 0)));
+        let p = storage::Optimize::default();
+        storage::optimize(&world, false, &p);
+        let counts = [&p.converted, &p.skipped, &p.total].map(|c| c.load(Ordering::Relaxed));
+        let (stage, progress) = (p.stage.load(Ordering::Relaxed), f32::from_bits(p.progress.load(Ordering::Relaxed)));
+        let converted = [(&overworld, (0, 0)), (&overworld, (0, 2)), (&nether, (0, 0))]
+            .map(|(path, at)| version_on_disk(path, at) == Some(i64::from(DATA_VERSION)));
+        let got = (counts, stage, progress, converted);
+        // The file that stops the work is not counted as done.
+        let want = match damage {
+            Damage::Stops => ([1, 0, 4], 3, 0.0, [true, false, false]),
+            Damage::Skipped => ([2, 1, 4], 2, 1.0, [true, false, true]),
+            Damage::Unseen => ([4, 0, 4], 2, 1.0, [true, true, true]),
+        };
+        assert_eq!(got, want, "{what}: {damage:?}");
+        let _ = std::fs::remove_dir_all(&world);
+    }
+}
+
 /// The optimisation tells the conversion of a block chunk the type of its dimension's generator, as
 /// the world's settings have it. The old code told none.
 #[test]

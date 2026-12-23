@@ -92,6 +92,11 @@ const LZ4_TWO_BLOCKS: &str = "4c5a34426c6f636b201d0000004000000094a561046f68656c
 const LZ4_EMPTY: &str = "4c5a34426c6f636b16000000000000000000000000";
 const TEXT: &str = "hello hello hello hello hello hello hello hello, stone stone stone stone stone";
 
+/// The stream of two blocks, for other test files.
+pub(crate) fn lz4_two_blocks() -> Vec<u8> {
+    bytes(LZ4_TWO_BLOCKS)
+}
+
 /// The four shapes of a stream: a block kept as it is, a compressed one with its repeats, several
 /// blocks, nothing.
 #[test]

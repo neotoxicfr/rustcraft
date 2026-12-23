@@ -483,9 +483,17 @@ we do not: the "Edit" screen does not open on a damaged file), its former versio
 conversion fails, or a version the conversion does not cover: nothing is written, back to the title
 screen. The dimensions worked on are those of the world, data packs included. The chunks counted are
 those with a sound header: known compression, length from 1 to the reserved sectors + 1, or external
-stream present. The first chunk whose conversion fails ends the whole work (status
-`optimizeWorld.stage.failed`, then back to the list as when it is finished): it is neither
-"converted" nor "skipped", those before it stay rewritten.
+stream present. The first chunk whose conversion fails, or whose data are damaged past their first
+bytes, ends the whole work (status `optimizeWorld.stage.failed`, then back to the list as when it is
+finished): it is neither "converted" nor "skipped", its file does not move the bar on, those before
+it stay rewritten.
+
+Damaged, but only "skipped" (the end of its file, not of the work), is a chunk the disk does not give,
+or one with nothing to read from the start: no data, an end mark, a root that is not a compound, a
+stream that fails at once. The game decompresses as it reads, 512 compressed bytes and at most 8 KiB
+of result at a time (LZ4: a block), and a piece that fails gives nothing: a small chunk with a wrong
+checksum is "skipped", a large one stops everything, and one whose data end before the damage is
+converted like any other.
 
 ---
 

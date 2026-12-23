@@ -29,6 +29,13 @@ pub fn parse_root(bytes: &[u8]) -> Result<Nbt, Error> {
     }
 }
 
+/// Of bytes [`parse_root`] refuses: whether the game finds no compound there (cut before its content,
+/// an end mark, another kind of tag read whole), which it takes for a failed read of the disk. A root
+/// damaged further on is worse to it: a failure of the program.
+pub(crate) fn holds_no_root(bytes: &[u8]) -> bool {
+    bytes.len() < 3 || nbt::read_named(&mut Reader::new(bytes)).is_ok()
+}
+
 /// Starting capacity of an encoded root when nothing better is known.
 const DEFAULT_ROOT_CAPACITY: usize = 4096;
 
