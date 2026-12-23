@@ -594,9 +594,11 @@ fn write_player(s: &Server, tick: u32, said: &[String], out: &mut String) {
         PlayerPose::SpinAttack => "spin_attack",
         PlayerPose::Crouching => "crouching",
     };
-    let bed = v.sleeping.map_or("none".into(), |[x, y, z]| format!("{x},{y},{z}"));
-    let respawn =
-        v.respawn.as_ref().map_or("none".into(), |(dim, [x, y, z], .., forced)| format!("{dim},{x},{y},{z},{forced}"));
+    let bed = v.sleeping.map_or_else(|| "none".into(), |[x, y, z]| format!("{x},{y},{z}"));
+    let respawn = v
+        .respawn
+        .as_ref()
+        .map_or_else(|| "none".into(), |(dim, [x, y, z], .., forced)| format!("{dim},{x},{y},{z},{forced}"));
     let time = s.clocks.iter().find(|(name, _)| name == "minecraft:overworld").map_or(s.time, |c| c.1);
     let said = if said.is_empty() { "nothing".into() } else { said.join("|") };
     let [x, y, z] = s.pos.map(d);
