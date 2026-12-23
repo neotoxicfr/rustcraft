@@ -773,6 +773,13 @@ impl Front {
         !self.stack.is_empty() || self.save.is_some()
     }
 
+    /// A notification sent now would be lost: hidden by a screen of the world (terrain loading), or by the one that a
+    /// connection or a world being prepared is about to open.
+    pub(crate) fn covers_notifications(&self) -> bool {
+        let leads_to_world = |s: &Screen| matches!(s, Screen::Connecting(_) | Screen::Loading(_));
+        self.in_world && self.is_open() || self.stack.iter().any(leads_to_world)
+    }
+
     /// The top screen gives way to one opened over it (F3+F6): the title screen and those Escape
     /// closes, neither the questions nor the waits.
     pub fn gives_way(&self) -> bool {

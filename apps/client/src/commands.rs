@@ -362,9 +362,9 @@ const POST_EFFECTS: [&str; 5] = ["blur", "creeper", "entity_outline", "invert", 
 
 impl CommandUi {
     /// Screen effects of the resources in use: the game's, or all those left and added by the packs `shaders`
-    /// comes from.
+    /// comes from, unless they cannot be drawn with.
     pub fn set_post_effects(&mut self, shaders: Option<&PackShaderSources>) {
-        self.data.post_effects = match shaders {
+        self.data.post_effects = match shaders.filter(|shaders| shaders.unjudged.is_none()) {
             Some(shaders) => shaders.replaced.sources.chains.keys().cloned().collect(),
             None => POST_EFFECTS.map(|name| format!("minecraft:{name}")).to_vec(),
         };

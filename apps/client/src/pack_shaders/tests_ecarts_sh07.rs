@@ -23,9 +23,13 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 /// A folder of a pack: paths and texts.
 type Files<'a> = &'a [(&'a str, &'a str)];
 
+fn sources(replaced: Replaced, unjudged: Option<Unjudged>) -> PackShaderSources {
+    PackShaderSources { replaced, unjudged, left_out: BTreeSet::new() }
+}
+
 fn effects_of(assets: Assets) -> PackEffects {
     let replaced = rc_pack_shaders::scan(&assets).expect("something replaced");
-    PackEffects::new(Arc::new(PackShaderSources { replaced, judged: true }), Arc::new(assets)).expect("effects")
+    PackEffects::new(Arc::new(sources(replaced, None)), Arc::new(assets)).expect("effects")
 }
 
 /// Values of the file one after the other, each at the next multiple of its alignment; a matrix is written column
@@ -107,10 +111,11 @@ fn the_list_of_a_frame_with_packs() {
 fn nothing_exists_without_an_effect() {
     let g = SmallGame::new("sh07-none");
     let effect = [("assets/mine/post_effect/own.json", r#"{"passes":[]}"#)];
-    for (name, files, judged) in [("world", super::tests::GOOD_SHADER, true), ("not judged", &effect[..], false)] {
+    let cases = [("world", super::tests::GOOD_SHADER, None), ("not judged", &effect[..], Some(Unjudged::NoCompiler))];
+    for (name, files, unjudged) in cases {
         let assets = g.assets(&[g.pack(name, files)]);
         let replaced = rc_pack_shaders::scan(&assets).expect("something replaced");
-        let shaders = Arc::new(PackShaderSources { replaced, judged });
+        let shaders = Arc::new(sources(replaced, unjudged));
         assert!(PackEffects::new(shaders, Arc::new(assets)).is_none(), "{name}");
     }
 }
@@ -123,8 +128,10 @@ fn effects_offered_with_packs() {
     let replaced = rc_pack_shaders::scan(&g.assets(&[pack])).expect("something replaced");
     let mut ui = CommandUi::with_data(&Arc::new(rc_data::VersionData::default()));
     let game = ui.data.post_effects.clone();
-    ui.set_post_effects(Some(&PackShaderSources { replaced, judged: true }));
+    ui.set_post_effects(Some(&sources(replaced.clone(), None)));
     assert_eq!(ui.data.post_effects, ["mine:own"], "the small game has none");
+    ui.set_post_effects(Some(&sources(replaced, Some(Unjudged::NoCompiler))));
+    assert_eq!(ui.data.post_effects, game, "none of the packs is drawn");
     ui.set_post_effects(None);
     assert_eq!(ui.data.post_effects, game);
 }
@@ -181,25 +188,16 @@ impl Rig {
 }
 
 /// The game's own effects, drawn from its files by the path of the packs, and by ours: the same images, but for the
-/// rounding of a byte. With a frame of odd sides too: the blocks of the creeper start from the bottom.
-///
-/// The creeper always, and the spider at 320 × 240, read exactly between two rows: the card chooses, not the same
-/// one in an image laid out like the game's and in ours. These two rows are the same in the image drawn over.
-/// The spider goes through ten images, each rounded: a few bytes in a million are two levels away.
+/// rounding of a byte. With a frame of odd sides too: the blocks of the creeper start from the bottom. The creeper
+/// always, and the spider at 320 × 240, read right between two rows: 11 % of the bytes changed when our images started
+/// from the top.
 #[test]
 fn the_effects_of_the_game_draw_like_ours() {
     let (Some(install), Some(mut rig)) = (installed(), Rig::new()) else { return };
     let mut packs = effects_of(over(&install, &witness_pack(&install, "sh07")));
     for (n, size) in [(320, 240), (853, 479), (320, 240)].into_iter().enumerate() {
-        for (id, same_as_below, most) in
-            [("invert", None, 1), ("creeper", Some(0), 1), ("spider", Some(1), 2), ("blur", None, 1)]
-        {
-            let mut image = test_image(size, 0x2545_f491 + n as u64);
-            let row = size.0 as usize * 4;
-            for from_bottom in (1..size.1 as usize).filter(|from_bottom| Some(from_bottom % 2) == same_as_below) {
-                let start = (size.1 as usize - from_bottom) * row;
-                image.copy_within(start..start + row, start - row);
-            }
+        for id in ["invert", "creeper", "spider", "blur"] {
+            let image = test_image(size, 0x2545_f491 + n as u64);
             let (list, ours) = rig.draw(None, size, &image, &[id]);
             assert_eq!(list, [Effect::from_id(id).expect("one of ours")]);
             let (list, theirs) = rig.draw(Some(&mut packs), size, &image, &[id]);
@@ -207,7 +205,7 @@ fn the_effects_of_the_game_draw_like_ours() {
             let (differing, largest) = difference(&theirs, &ours);
             let share = 100.0 * differing as f64 / ours.len() as f64;
             eprintln!("{id}, {size:?}: {share:.3} % of the bytes differ, by {largest} at most");
-            assert!(largest <= most && share < 1.0, "{id}, {size:?}: {largest} levels, {share:.3} % of the bytes");
+            assert!(largest <= 1 && share < 1.0, "{id}, {size:?}: {largest} levels, {share:.3} % of the bytes");
             assert!(difference(&ours, &image).0 > 0, "{id} draws something");
         }
     }
@@ -495,6 +493,47 @@ fn what_follows_an_effect_that_fails() {
             (0, refusal != Some(Compile)),
             "{name}: given up once"
         );
+    }
+}
+
+/// Effects the player is told are not drawn the way of the pack: those the game draws and we do not. An effect the game
+/// ignores or gives up the packs for is none of them.
+#[test]
+fn the_effects_left_out_are_told() {
+    let Some(install) = installed() else { return };
+    let red = fragment("", "vec4(1.0, 0.0, 0.0, 1.0)");
+    let depth = fragment("uniform sampler2D ASampler;", "texture(ASampler, at)");
+    let level = fragment("uniform sampler2D ASampler;", "vec4(textureQueryLod(ASampler, at), 0.0, 1.0)");
+    let main = "minecraft:main";
+    let of_the_frame = ["A~minecraft:main"];
+    let red_pass = || pass("mine:red", &[], main, "");
+    let cases = [
+        ("drawn", effect("", &[red_pass()]), false),
+        ("no pass", effect("", &[]), false),
+        ("depth", effect("", &[pass("mine:depth", &of_the_frame, main, "")]), true),
+        (
+            "depth in a pass that never runs",
+            effect(r#""mine:a":{}"#, &[pass("mine:depth", &of_the_frame, "mine:a", ""), red_pass()]),
+            false,
+        ),
+        ("not translated", effect("", &[pass("mine:level", &["A=minecraft:main"], main, "")]), true),
+        ("faulty", effect("", &[pass("mine:faulty", &[], main, "")]), false),
+        ("image of the outlines", effect("", &[pass("mine:red", &["A=entity_outline"], main, "")]), false),
+    ];
+    for (n, (name, text, left_out)) in cases.into_iter().enumerate() {
+        let files = [
+            ("assets/mine/shaders/red.fsh", red.as_str()),
+            ("assets/mine/shaders/depth.fsh", &depth),
+            ("assets/mine/shaders/level.fsh", &level),
+            ("assets/mine/shaders/faulty.fsh", "mistake"),
+            ("assets/mine/post_effect/own.json", &text),
+        ];
+        let folder = pack(&format!("told-{n}"), &files);
+        let replaced = rc_pack_shaders::scan(&over(&install, &folder)).expect("an effect");
+        let expected = BTreeSet::from_iter(left_out.then(|| "mine:own".to_owned()));
+        assert_eq!(post_chain::left_out(&replaced), expected, "{name}");
+        let told = left_out.then_some(warning::Case::PartlyIgnored);
+        assert_eq!(warning::case_of_pack(&folder), told, "{name}");
     }
 }
 

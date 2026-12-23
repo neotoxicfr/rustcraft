@@ -5,15 +5,15 @@
 //! An effect is compiled on its first use, once per load of the resources. Its images are laid out like the game's,
 //! first row at the bottom: the frame is turned over before the first pass and back after the last one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use rc_assets::Assets;
 use rc_assets::texture::Image as Pixels;
 use rc_data::shader_table::Pipeline;
 use rc_pack_shaders::{
-    Chain, Content, FRAME, FRAME_BLOCK, InputSource, Judge, Orientation, Pass, SIZES_BLOCK, SlotKind, Sources,
-    Translated,
+    Chain, Content, FRAME, FRAME_BLOCK, InputSource, Judge, Orientation, Pass, Replaced, SIZES_BLOCK, SlotKind,
+    Sources, Translated,
 };
 use wgpu::util::DeviceExt;
 
@@ -81,7 +81,7 @@ impl PackEffects {
         let ids: Vec<String> = shaders.replaced.chains.iter().cloned().collect();
         let states = ids.iter().map(|_| State::Unused).collect();
         let (compiler, give_up, turn) = (None, GiveUp::default(), None);
-        let used = shaders.judged && !ids.is_empty();
+        let used = shaders.unjudged.is_none() && !ids.is_empty();
         used.then_some(PackEffects { shaders, assets, ids, states, compiler, give_up, turn })
     }
 
@@ -239,6 +239,30 @@ fn playable<'a>(sources: &'a Sources, id: &str) -> Result<&'a Chain, Refused> {
         Some(image) => Err(ignored(format!("no image {image} for an effect of the frame"))),
         None => Ok(chain),
     }
+}
+
+/// Effects of `replaced` that the game would draw and that would end in [`Refusal::NotOurs`], but for what only a card can
+/// tell. Compiles them: not for the thread that draws.
+pub(super) fn left_out(replaced: &Replaced) -> BTreeSet<String> {
+    let compiler = OnceLock::new();
+    let left_out = |id: &&String| {
+        let Ok(chain) = playable(&replaced.sources, id) else { return false };
+        if chain.passes.is_empty() {
+            return false;
+        }
+        let Some(compiler) = compiler.get_or_init(Compiler::open) else { return false };
+        match compiler.passes(id, chain, &replaced.sources, false) {
+            Ok(run) => run.iter().any(|(rank, ..)| {
+                chain.passes[*rank].inputs.iter().any(|input| reads_the_depth_of_the_frame(chain, &input.source))
+            }),
+            Err((refusal, _)) => refusal == Refusal::NotOurs,
+        }
+    };
+    replaced.chains.iter().filter(left_out).cloned().collect()
+}
+
+fn reads_the_depth_of_the_frame(chain: &Chain, source: &InputSource) -> bool {
+    matches!(source, InputSource::Target { id, depth: true } if !chain.targets.contains_key(id))
 }
 
 /// A pass that the game runs: its rank, its pipeline and its modules for our card.
@@ -427,7 +451,7 @@ impl Ready {
             }
             for input in &pass.inputs {
                 match &input.source {
-                    InputSource::Target { id, depth: true } if !chain.targets.contains_key(id) => {
+                    source if reads_the_depth_of_the_frame(chain, source) => {
                         return Err(not_ours(format!("pass {rank}: it reads the depth of the frame")));
                     }
                     InputSource::Texture { location, .. } if !files.contains_key(location) => {

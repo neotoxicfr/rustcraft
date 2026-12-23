@@ -250,6 +250,30 @@ server told **0**: refusing would shut the player out of a server that requires 
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
 effects are drawn with them yet.
 
+**Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
+loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
+sent and nothing waits for it. As it is shown once, it waits until it can be seen: not with the interface hidden, nor
+while something is drawn over the notifications (packs screen, prompt of the server, dialog, question on a link, debug
+options, end screen, terrain loading), nor during a connection or the preparation of a world, which end under the terrain
+loading screen. The most serious case, of the highest pack:
+
+1. compiler of the game not found: repeated at every load, since the player can repair it;
+2. some of the shaders are not drawn with: for now every program of `shaders/core/`, and the effects told apart below;
+3. the terrain is drawn the way of the pack: fewer frames, more memory;
+4. another costly family is (interface, text, entities, items...).
+
+Effects not drawn from their files: `entity_outline` and `blur` (the outlines and the menus keep our own drawing), those
+that read the depth of the frame, those with a program we cannot translate (their passes are compiled while the
+resources load, to know). One the game itself ignores, or gives up the packs for, is not counted.
+
+Nothing for what costs nothing (screen effects, light, sky), nor for shaders the game does not draw with either: left
+from another version, or an effect that cannot be read. A pack is spoken of once per case: the fingerprint of its shaders
+and effects (neither its name nor its other files) and the case are added to `shader_warnings.txt` in the cache folder,
+so that a pack left out in part is spoken of again once its terrain is drawn. The sentence is in French when the language
+of the game is a French one, in English otherwise; the packs screen shows it over the name of the pack, whose files are
+looked at and judged on another thread the first time the mouse gets there. Nothing there for a pack the game refuses:
+choosing it fails the load.
+
 **Drawing** (`Judge::translate`): an accepted pipeline is compiled a second time by the same compiler (Vulkan 1.1, optimized
 for speed: every function is merged into `main`), its SPIR-V is changed, then naga reads and checks it before wgpu
 writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot draw with this program.
@@ -291,7 +315,8 @@ the first use of the effect, once per load of the resources.
 - Blocks (std140): `SamplerInfo`, size of the output then of each input in the order of the file; `Globals`, 48 bytes: block of the
   camera, strength of the glint, camera to its block (negative), part of the day gone by, size of the screen, menu blur
   radius, RGSS; then those of the file. A pass with two resources of one name: effect ignored. So is an effect
-  one of whose passes reads a block declared with an empty list, or one with an image too large for the card.
+  one of whose passes reads a block declared with an empty list, or one with an image too large for the card. The part of
+  the day counts the fraction of the current tick, 1 in a frozen world (`/tick freeze`): the hour stands still.
 - A program that does not compile: the pass is built with the files of the game alone. If this fails too, the packs are
   given up, once per load: the player's packs are taken away as in a failed load, the resources loaded again behind an opaque screen, and
   the notification has a second line, `resourcePack.runtime_failure`. If only packs of the server or of the world are left,
@@ -299,7 +324,7 @@ the first use of the effect, once per load of the resources.
 - Ours: the frame is turned over into an image laid out like the game's and back after the last pass; a pass that reads the image it
   draws into reads it as it was before the pass. When the game draws an effect and we cannot (program not translated,
   depth of the frame), the hard-wired one stands in if there is one, with a line in the log.
-- `/posteffect` offers the effects of the stack.
+- `/posteffect` offers the effects of the stack, those of the game alone without a compiler: they are the ones drawn.
 
 ## 7. Known differences in Rustcraft
 

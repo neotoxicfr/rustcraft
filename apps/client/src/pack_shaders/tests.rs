@@ -49,7 +49,7 @@ impl SmallGame {
 
     /// A load of `packs` (top first) whose judge refuses a text with the word `mistake`. Gives the number of packs.
     pub(crate) fn load(&self, packs: &[PathBuf]) -> Option<(Option<Arc<PackShaderSources>>, usize)> {
-        judged_beside(&self.assets(packs), |replaced| Some(refuse_mistakes(replaced)), || Some(packs.len()))
+        judged_beside(&self.assets(packs), |replaced| Ok(refuse_mistakes(replaced)), || Some(packs.len()))
     }
 }
 
@@ -63,7 +63,7 @@ fn refuse_mistakes(replaced: &Replaced) -> Verdict {
     Verdict { refused: refused.collect(), ..Default::default() }
 }
 
-fn never(_: &Replaced) -> Option<Verdict> {
+fn never(_: &Replaced) -> Result<Verdict, Unjudged> {
     panic!("nothing to judge")
 }
 
@@ -108,19 +108,19 @@ fn two_includes_of_the_same_name_fail_without_a_judge() {
 fn a_missing_compiler_or_an_optional_shader_keeps_the_packs() {
     let g = SmallGame::new("kept");
     let bad = g.assets(&[g.pack("bad", REFUSED_SHADER)]);
-    let (shaders, ()) = judged_beside(&bad, |_| None, || Some(())).expect("kept");
+    let (shaders, ()) = judged_beside(&bad, |_| Err(Unjudged::NoCompiler), || Some(())).expect("kept");
     let shaders = shaders.expect("shaders of the pack");
-    assert!(!shaders.judged);
+    assert_eq!(shaders.unjudged, Some(Unjudged::NoCompiler));
     assert_eq!(
         shaders.to_string(),
         "shaders of packs: 1 programs and 0 screen effects replaced by bad, only the effects are drawn yet (not judged)"
     );
 
     let optional = |_: &Replaced| {
-        Some(Verdict { optional_refused: vec![("wireframe".into(), "mistake".into())], ..Default::default() })
+        Ok(Verdict { optional_refused: vec![("wireframe".into(), "mistake".into())], ..Default::default() })
     };
     let (shaders, ()) = judged_beside(&bad, optional, || Some(())).expect("kept");
-    assert!(shaders.expect("shaders of the pack").judged);
+    assert_eq!(shaders.expect("shaders of the pack").unjudged, None);
 }
 
 /// Packs without shaders, and none at all: no judge, no thread (the resources are loaded on this one either way), and
@@ -137,7 +137,7 @@ fn packs_without_shaders_are_not_judged() {
         assert!(judged_beside(&closed(&packs), never, || None::<()>).is_none());
     }
     let good = g.assets(&[g.pack("good", GOOD_SHADER)]);
-    assert!(judged_beside(&good, |_| Some(Verdict::default()), || None::<()>).is_none(), "failed fonts");
+    assert!(judged_beside(&good, |_| Ok(Verdict::default()), || None::<()>).is_none(), "failed fonts");
 }
 
 /// The installed game, if its compiler is there too.
@@ -173,7 +173,7 @@ fn the_witness_pack_is_accepted() {
     let judge = |replaced: &_| verdict_of_the_game(&install, replaced);
     let (shaders, ()) = judged_beside(&assets, judge, || Some(())).expect("accepted");
     let shaders = shaders.expect("everything replaced");
-    assert!(shaders.judged);
+    assert_eq!(shaders.unjudged, None);
     let Replaced { sources, programs, chains, .. } = &shaders.replaced;
     assert_eq!((programs.len(), chains.len()), (72, 5));
     assert!(programs.iter().eq(sources.programs.keys()) && chains.iter().eq(sources.chains.keys()));
