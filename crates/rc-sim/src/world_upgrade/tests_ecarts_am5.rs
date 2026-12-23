@@ -275,3 +275,25 @@ fn older_worlds_are_played_and_saved_with_what_they_held() {
         let _ = std::fs::remove_dir_all(world.ancestors().nth(2).unwrap());
     }
 }
+
+/// A world played since before 1.13 may still hold the lists of structures of that time, which the
+/// first file move reads: as long as we do not, it is refused, and left as it was.
+#[test]
+fn a_world_with_the_structure_lists_of_before_1_13_is_kept() {
+    let case = cases().remove(0);
+    let world = written(&case, "lists");
+    let list = crate::old_world_tests::snbt("{DataVersion: 1343, data: {Features: {}}}");
+    std::fs::write(world.join("data").join("Monument.dat"), nbtio::gzip(&nbtio::encode_root(&list))).unwrap();
+    let content = || {
+        let everything = read_back(&world, &case.files);
+        (everything, std::fs::read(world.join("data").join("Monument.dat")).unwrap())
+    };
+    let before = content();
+    assert_eq!(before.0.0, case.files);
+    let refused = upgrade(&world, SessionLock::take(&world).unwrap(), &Progress::default());
+    assert!(matches!(refused.map(SessionLock::release), Err(UpgradeError::Unsupported(_))));
+    let mut after = content();
+    after.0.1.retain(|name| name != "session.lock");
+    assert_eq!(after, before);
+    let _ = std::fs::remove_dir_all(world.ancestors().nth(2).unwrap());
+}

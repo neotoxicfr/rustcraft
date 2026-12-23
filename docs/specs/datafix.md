@@ -13,8 +13,8 @@ first brings it to its own version, then reads it as current data. Rustcraft doe
   advancements and the world's saved data; 500 for a structure template; 0 for the options; 4649
   for the debug screen profile. Any integer width is read, cut to 32 bits.
 - Data of a newer version is read as it is (the world list offers a backup first).
-- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 4773 for now:
-  26.1) is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
+- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 4314 for now:
+  1.21.5) is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
   what the world list says of a `level.dat`, converted from any version.
 
 ## World list and file moves
@@ -27,7 +27,9 @@ re-creation available. The upgrade (`crates/rc-sim/src/world_upgrade`: the eight
 world prepared apart then swapped in) runs behind the screens of `world-screens.md` § 1. A world
 opened without them is upgraded by the server before anything else of it is read, without a question,
 its progress in the log (at the first operation, then at most once a second). Worlds older than
-`OLDEST_CONVERTIBLE` keep their play button off, with one extra tooltip line.
+`OLDEST_CONVERTIBLE` keep their play button off, with one extra tooltip line. So far a newer world is
+refused too, and left as it was, when its `data` folder still holds one of the structure lists of
+before 1.13 (`Monument.dat`, `Temple.dat`...), which the first file rule reads.
 
 An upgrade cut in the middle of the swap can leave the world's folder without `level.dat` and the
 upgraded world beside it, in `<world> upgraded`. Then nothing is created or opened in the first one
