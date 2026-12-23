@@ -385,6 +385,8 @@ mod tests_ecarts_m08; // chunks becoming active: marked fluids, saved ticks, for
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
+mod tests_ecarts_m16; // spawners read all their data, riders and vehicles of every family, spawn yaw
+#[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization
 #[cfg(test)]
 mod world_clock_tests; // world clocks: registry clocks, pace steps, save file, time packets, wake-up

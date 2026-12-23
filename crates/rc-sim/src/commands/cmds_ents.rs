@@ -13,6 +13,7 @@ use super::text::{jf, lit};
 use super::{Parsed, R, Seg, args};
 use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
+use crate::mobs::spawn::LoadedFacing;
 use crate::mobs::species::Kind;
 use crate::server::Server;
 use crate::tr;
@@ -20,6 +21,14 @@ use crate::tr;
 /// Instant effects (duration in raw ticks).
 fn instant(id: &str) -> bool {
     crate::effects::def(id).is_some_and(|d| d.instant)
+}
+
+/// A summoned mob without a `Rotation`: yaw, head and body turned the same random way.
+fn face_any_way(m: &mut Mob) {
+    let yaw = m.rng.next_float() * std::f32::consts::TAU;
+    m.yaw = yaw;
+    m.head_yaw = yaw;
+    m.body_yaw = yaw;
 }
 
 impl Server {
@@ -136,7 +145,14 @@ impl Server {
             }
             self.summon_uuids_free(nbt.as_ref())?;
             let mut riders = Vec::new();
-            let mut m = self.summoned_mob(kind, ty, pos, nbt.as_ref(), &mut riders);
+            let mut m = match &nbt {
+                Some(n) => self.loaded_mob(kind, ty, pos, n, LoadedFacing::Summoned, &mut riders),
+                None => {
+                    let mut m = self.new_mob(kind, pos, 0.0);
+                    face_any_way(&mut m);
+                    m
+                }
+            };
             if finalize {
                 // F11: reread of the `{id}` compound done by the game before finalization.
                 crate::mobs::wild::summon_loaded(&mut m);
@@ -242,28 +258,37 @@ impl Server {
     /// carries the UUID of an entity already in the world (`commands.summon.failed.uuid`); before
     /// that check, a second entity kept the same UUID under another network identifier.
     fn summon_uuids_free(&self, nbt: Option<&Nbt>) -> Result<(), Fail> {
-        fn taken(sv: &Server, n: &Nbt) -> bool {
-            crate::nbtio::uuid(n.get("UUID")).is_some_and(|u| sv.ent_by_uuid(u).is_some())
-                || matches!(n.get("Passengers"), Some(Nbt::List(l)) if l.iter().any(|p| taken(sv, p)))
-        }
         match nbt {
-            Some(n) if taken(self, n) => Err(Fail(tr!("commands.summon.failed.uuid"))),
+            Some(n) if !self.uuids_free(n) => Err(Fail(tr!("commands.summon.failed.uuid"))),
             _ => Ok(()),
         }
     }
 
-    /// A mob read from a `/summon` compound, at `pos`. Its passengers that are mobs are read the same
-    /// way, placed at `pos` too and put on it (the game loads every passenger with the summon's
-    /// position, then forces it to ride, without the mount event); they are pushed to `riders` in
-    /// the game's order (a passenger, then its own passengers). Other passengers stay in its
-    /// compound, as a chunk load keeps them.
-    fn summoned_mob(&mut self, kind: Kind, ty: &str, pos: [f64; 3], nbt: Option<&Nbt>, riders: &mut Vec<Mob>) -> Mob {
+    /// No entity of the world has the UUID an entity compound, or one of its passengers, brings.
+    pub(crate) fn uuids_free(&self, entity: &Nbt) -> bool {
+        crate::nbtio::uuid(entity.get("UUID")).is_none_or(|u| self.ent_by_uuid(u).is_none())
+            && crate::nbtio::list(entity.get("Passengers")).iter().all(|p| self.uuids_free(p))
+    }
+
+    /// A mob read from the compound of a summon or of a spawner, at `pos`. Its passengers that are
+    /// mobs are read the same way, placed at `pos` too and put on it (the game loads every passenger
+    /// with the summon's position, then forces it to ride, without the mount event); they are pushed
+    /// to `riders` in the game's order (a passenger, then its own passengers). In peaceful, those it
+    /// does not allow stay out with everything they carry. Other passengers stay in its compound, as
+    /// a chunk load keeps them.
+    pub(crate) fn loaded_mob(
+        &mut self,
+        kind: Kind,
+        ty: &str,
+        pos: [f64; 3],
+        n: &Nbt,
+        facing: LoadedFacing,
+        riders: &mut Vec<Mob>,
+    ) -> Mob {
         let mut m = self.new_mob(kind, pos, 0.0);
-        let yaw = m.rng.next_float() * std::f32::consts::TAU;
-        m.yaw = yaw;
-        m.head_yaw = yaw;
-        m.body_yaw = yaw;
-        let Some(n) = nbt else { return m };
+        if facing == LoadedFacing::Summoned {
+            face_any_way(&mut m);
+        }
         let mut full = n.clone();
         let passengers = crate::mobs::mounts::riding::take_passengers(&mut full);
         crate::nbtio::set(&mut full, "id", Nbt::String(ty.to_owned()));
@@ -272,15 +297,23 @@ impl Server {
         self.load_portal_cooldown(m.id, &full);
         m.set_pos(pos);
         m.old = pos;
+        if facing == LoadedFacing::Drawn {
+            m.yaw = crate::mobs::mth::wrap(self.mobs.rng.next_float() * 360.0);
+            m.pitch = 0.0;
+        }
         m.sync_data();
+        let peaceful = self.level.difficulty_id() == 0;
         for p in passengers {
             let passenger_type = p.get("id").and_then(Nbt::as_str).unwrap_or_default().to_owned();
             let Some(passenger_kind) = Kind::from_name(&passenger_type) else {
                 m.mount.foreign_passengers.push(p);
                 continue;
             };
+            if peaceful && passenger_kind.info().not_in_peaceful {
+                continue;
+            }
             let mut its_riders = Vec::new();
-            let mut rider = self.summoned_mob(passenger_kind, &passenger_type, pos, Some(&p), &mut its_riders);
+            let mut rider = self.loaded_mob(passenger_kind, &passenger_type, pos, &p, facing, &mut its_riders);
             rider.mount.vehicle = Some(m.id);
             m.mount.passengers.push(crate::mobs::mob::Passenger::Mob(rider.id));
             if passenger_kind.non_controlling_rider() {

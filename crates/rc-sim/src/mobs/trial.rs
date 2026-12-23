@@ -951,7 +951,7 @@ impl Server {
         let type_name = ent.get("id").and_then(Nbt::as_str)?;
         let kind = Kind::from_name(type_name);
         let [width, height] = match kind {
-            Some(kind) => [kind.info().width, kind.info().height],
+            Some(kind) => super::spawn::spawn_size(kind),
             None => self.type_dims(type_name).map(|d| [d[0], d[1]])?,
         };
         let pos = match nbtio::list(ent.get("Pos")) {
@@ -994,22 +994,20 @@ impl Server {
     }
 
     /// The mob of a trial spawner's spawn data, placed at `pos` facing a random way: read from
-    /// its compound (or finalised when only its id is given), a spot free of other mobs and
-    /// liquids, persistent, equipped. Its UUID and the source of its placement event.
+    /// its compound with its riders (or finalised when only its id is given), a spot free of other
+    /// mobs and liquids, persistent, equipped (the riders are neither). Nothing is placed when an
+    /// entity of the world has the UUID of one of them. Its UUID and the source of its placement
+    /// event.
     fn trial_place_mob(&mut self, kind: Kind, ent: &Nbt, next: &Nbt, pos: [f64; 3]) -> Option<(u128, Src)> {
         let only_id = matches!(ent, Nbt::Compound(f) if f.len() == 1);
-        let yaw = self.mobs.rng.next_float() * 360.0;
-        let mut m = self.new_mob(kind, pos, yaw);
-        if !only_id {
-            let mut full = ent.clone();
-            nbtio::set(&mut full, "Pos", Nbt::List(pos.iter().map(|&v| Nbt::Double(v)).collect()));
-            self.load_mob(&mut m, &full);
-            m.set_pos(pos);
-            m.old = pos;
-            m.yaw = super::mth::wrap(yaw);
-            m.pitch = 0.0;
-            m.sync_data();
-        }
+        let mut riders = Vec::new();
+        let mut m = if only_id {
+            let yaw = self.mobs.rng.next_float() * 360.0;
+            self.new_mob(kind, pos, yaw)
+        } else {
+            let type_name = kind.info().name;
+            self.loaded_mob(kind, type_name, pos, ent, crate::mobs::spawn::LoadedFacing::Drawn, &mut riders)
+        };
         m.head_yaw = m.yaw;
         m.body_yaw = m.yaw;
         if !self.spawn_obstruction(&m, crate::mobs::spawn::SpawnRegion::LiveWorld) {
@@ -1023,8 +1021,14 @@ impl Server {
         if let Some(eq) = next.get("equipment") {
             self.equip_from_table(&mut m, eq);
         }
+        if !self.uuids_free(ent) {
+            return None;
+        }
         let (id, uuid) = (m.id, m.uuid);
         self.add_mob(m);
+        for rider in riders {
+            self.add_mob(rider);
+        }
         Some((uuid, Src::Living(Ent::Mob(id))))
     }
 
