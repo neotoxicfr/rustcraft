@@ -154,7 +154,10 @@ fn the_most_serious_case_is_told() {
     let packs = || vec![pack("text", &["minecraft:core/text"], &[]), pack("ground", &["minecraft:core/terrain"], &[])];
     let drawn = &["terrain", "text"][..];
     for _ in 0..2 {
-        assert_eq!(to_tell(&shaders(packs(), Some(Unjudged::NoCompiler)), &told, drawn), Some((Case::NoCompiler, Path::new("text"))));
+        assert_eq!(
+            to_tell(&shaders(packs(), Some(Unjudged::NoCompiler)), &told, drawn),
+            Some((Case::NoCompiler, Path::new("text")))
+        );
     }
     assert!(!told.exists());
     let s = shaders(packs(), None);
