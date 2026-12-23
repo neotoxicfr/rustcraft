@@ -250,6 +250,26 @@ server told **0**: refusing would shut the player out of a server that requires 
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use, but nothing draws
 with them yet.
 
+**Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
+loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
+sent and nothing waits for it. As it is shown once, it waits until it can be seen: not with the interface hidden, nor
+while something is drawn over the notifications (packs screen, prompt of the server, dialog, question on a link, debug
+options, end screen, terrain loading), nor during a connection or the preparation of a world, which end under the terrain
+loading screen. The most serious case, of the highest pack:
+
+1. compiler of the game not found: repeated at every load, since the player can repair it;
+2. some of the shaders are not drawn with (all of them for now);
+3. the terrain is drawn the way of the pack: fewer frames, more memory;
+4. another costly family is (interface, text, entities, items...).
+
+Nothing for what costs nothing (screen effects, light, sky), nor for shaders the game does not draw with either: left
+from another version, or an effect that cannot be read. A pack is spoken of once per case: the fingerprint of its shaders
+and effects (neither its name nor its other files) and the case are added to `shader_warnings.txt` in the cache folder,
+so that a pack left out in part is spoken of again once its terrain is drawn. The sentence is in French when the language
+of the game is a French one, in English otherwise; the packs screen shows it over the name of the pack, whose files are
+looked at and judged on another thread the first time the mouse gets there. Nothing there for a pack the game refuses:
+choosing it fails the load.
+
 **Drawing** (`Judge::translate`): an accepted pipeline is compiled a second time by the same compiler (Vulkan 1.1, optimized
 for speed: every function is merged into `main`), its SPIR-V is changed, then naga reads and checks it before wgpu
 writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot draw with this program.
