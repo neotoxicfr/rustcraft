@@ -1,7 +1,6 @@
 //! Resource packs (`docs/specs/resource-packs.md`): `pack.mcmeta` meta, compatibility with
 //! the version's format, discovery of the `resourcepacks` folder, files at the root of a pack.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -46,10 +45,8 @@ pub fn read_root(pack: &Path, name: &str) -> Option<Vec<u8>> {
     }
     let file = std::fs::File::open(pack).ok()?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
-    let mut e = zip.by_name(name).ok()?;
-    let mut out = Vec::with_capacity(e.size().min(1 << 20) as usize);
-    e.read_to_end(&mut out).ok()?;
-    Some(out)
+    let index = zip.index_for_name(name)?;
+    rc_data::pack_zip::read_entry(&mut zip, index)
 }
 
 /// Pack found in a folder.

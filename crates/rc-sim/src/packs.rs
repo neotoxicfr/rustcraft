@@ -7,7 +7,6 @@
 //! tags, recipes and loot, functions, advancements) therefore sees the stack.
 
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -751,15 +750,11 @@ fn zip_files(path: &Path) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
     let Ok(f) = std::fs::File::open(path) else { return out.into_iter() };
     let Ok(mut z) = zip::ZipArchive::new(f) else { return out.into_iter() };
     for i in 0..z.len() {
-        let Ok(mut e) = z.by_index(i) else { continue };
-        let Ok(name) = e.name().map(|n| n.into_owned()) else { continue };
+        let Some(Ok(name)) = z.name_for_index(i).map(|n| n.map(|n| n.into_owned())) else { continue };
         if !(name.ends_with(".json") || name.ends_with(".mcfunction")) {
             continue;
         }
-        // The size the archive declares is not trusted: the reservation stays small, reading
-        // grows the buffer with what really comes.
-        let mut v = Vec::with_capacity(e.size().min(1 << 20) as usize);
-        if e.read_to_end(&mut v).is_ok() {
+        if let Some(v) = rc_data::pack_zip::read_entry(&mut z, i) {
             let v = decoded(&name, &v);
             out.push((name, v));
         }
@@ -807,10 +802,8 @@ pub(crate) fn stack_file(
 
 fn zip_entry(path: &Path, name: &str) -> Option<Vec<u8>> {
     let mut z = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
-    let mut e = z.by_name(name).ok()?;
-    let mut v = Vec::new();
-    e.read_to_end(&mut v).ok()?;
-    Some(v)
+    let index = z.index_for_name(name)?;
+    rc_data::pack_zip::read_entry(&mut z, index)
 }
 
 /// Tag entry: id (without `#`), reference to a tag, required.
@@ -1191,6 +1184,8 @@ fn registry_data(p: &Pack) -> bool {
 
 #[cfg(test)]
 mod tests_ecarts_m31;
+#[cfg(test)]
+mod tests_ecarts_sh02;
 
 #[cfg(test)]
 mod tests {

@@ -140,10 +140,8 @@ fn raw_read(kind: &Kind, path: &str) -> Option<Vec<u8>> {
     match kind {
         Kind::Zip(z) => {
             let mut z = z.clone();
-            let mut e = z.by_name(path).ok()?;
-            let mut out = Vec::with_capacity(e.size() as usize);
-            e.read_to_end(&mut out).ok()?;
-            Some(out)
+            let index = z.index_for_name(path)?;
+            rc_data::pack_zip::read_entry(&mut z, index)
         }
         Kind::Dir(root) => std::fs::read(file_in(root, path)?).ok(),
         Kind::Index { objects, map } => {
@@ -233,12 +231,37 @@ impl Source {
             .as_ref()
     }
 
+    /// A resource pack (player, server, world), not the game's own files.
+    pub fn is_pack(&self) -> bool {
+        self.pack
+    }
+
+    /// Folder or archive this source reads.
+    pub fn path(&self) -> &Path {
+        match &self.spec {
+            Spec::Zip(p) | Spec::Dir(p) | Spec::Index(p, _) => p,
+        }
+    }
+
+    /// A namespace of this source has one of these `folders` (`shaders`, ...), overlays included. Reads the
+    /// list of an archive; an unpacked pack is not walked through.
+    pub fn has_folder(&self, folders: &[&str]) -> bool {
+        let Some(o) = self.opened() else { return false };
+        let Kind::Dir(root) = &o.kind else {
+            return folders.iter().any(|folder| !self.list(&format!("assets/*/{folder}/"), "").is_empty());
+        };
+        o.layers.overlays.iter().map(String::as_str).chain([""]).any(|overlay| {
+            let namespaces = std::fs::read_dir(root.join(overlay).join("assets")).into_iter().flatten().flatten();
+            namespaces.map(|ns| ns.path()).any(|ns| folders.iter().any(|folder| ns.join(folder).is_dir()))
+        })
+    }
+
     /// The filter of this pack hides `path` in the lower packs.
-    fn hides(&self, path: &str) -> bool {
+    pub fn hides(&self, path: &str) -> bool {
         self.pack && self.opened().and_then(|o| o.layers.filter.as_ref()).is_some_and(|f| f.hides_file(path))
     }
 
-    fn has_filter(&self) -> bool {
+    pub fn has_filter(&self) -> bool {
         self.pack && self.opened().is_some_and(|o| o.layers.filter.is_some())
     }
 
@@ -256,7 +279,7 @@ impl Source {
         }
     }
 
-    fn read(&self, path: &str) -> Option<Vec<u8>> {
+    pub fn read(&self, path: &str) -> Option<Vec<u8>> {
         let got = self.read_inner(path);
         let found = if got.is_some() { "found" } else { "absent" };
         crate::cache::trace(format_args!("read {} {path}: {found} ({})", self.tag(), self.name));
@@ -274,7 +297,7 @@ impl Source {
     }
 
     /// Paths of the root and the overlays (overlay prefix removed), duplicates possible.
-    fn list(&self, prefix: &str, suffix: &str) -> Vec<String> {
+    pub fn list(&self, prefix: &str, suffix: &str) -> Vec<String> {
         crate::cache::trace(format_args!("list {} {prefix}*{suffix} ({})", self.tag(), self.name));
         let Some(o) = self.opened() else { return Vec::new() };
         let overlays = &o.layers.overlays;
@@ -622,6 +645,11 @@ impl Assets {
         all
     }
 
+    /// The stack itself, top first: reads straight from it are neither recorded nor served by the cache.
+    pub fn sources(&self) -> &[Source] {
+        &self.shared.sources
+    }
+
     pub fn source_names(&self) -> impl Iterator<Item = &str> {
         self.shared.sources.iter().map(|s| s.name.as_str())
     }
@@ -634,14 +662,23 @@ pub fn split_id(id: &str) -> (&str, &str) {
 
 /// Identifier read like the game, as `<namespace>:<path>`; `None` if it is not one.
 pub fn read_id(v: Option<&serde_json::Value>) -> Option<String> {
-    let id = v?.as_str().filter(|id| crate::font::valid_id(id))?;
+    parse_id(v?.as_str()?)
+}
+
+/// Same as [`read_id`], from a text.
+pub fn parse_id(id: &str) -> Option<String> {
+    if !crate::font::valid_id(id) {
+        return None;
+    }
     let (ns, path) = split_id(id);
     Some(format!("{}:{path}", if ns.is_empty() { "minecraft" } else { ns }))
 }
 
-/// Integer read like the game: truncated number, never a boolean.
+/// Integer read like the game: truncated number, never a boolean. Too large, only its 32 low bits stay:
+/// the colour `4294967295` is -1.
 pub fn read_int(v: &serde_json::Value) -> Option<i32> {
-    v.as_f64().map(|x| x as i32)
+    let n = v.as_number()?;
+    n.as_i128().or_else(|| n.as_f64().map(|x| (x % 4_294_967_296.0) as i128)).map(|n| n as i32)
 }
 
 /// Test packs written in the temporary folder (the worktree's under the build queue).
