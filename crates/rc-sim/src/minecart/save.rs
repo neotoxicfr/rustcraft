@@ -238,7 +238,7 @@ impl Server {
     /// closing).
     pub(crate) fn carts_into_chunks(&self, by_chunk: &mut BTreeMap<(i32, i32), Vec<Nbt>>) {
         for c in self.carts.list.iter().flatten().filter(|c| !c.removed) {
-            if self.pcart.unloading && self.pcart.vehicle == Some(c.id) {
+            if self.leaves_under_player(c.id) {
                 continue;
             }
             let ch = ((c.pos[0].floor() as i32) >> 4, (c.pos[2].floor() as i32) >> 4);

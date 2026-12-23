@@ -53,7 +53,8 @@ official launcher), encryption, `join`, chat keys and signatures. Not tested wit
 The game pushes every entity whose piston reaction is "push" (the default). Rustcraft pushes, on
 the server side, mobs, minecarts and boats, projectiles and fishing bobbers, items, orbs, primed
 TNT, falling blocks, End crystals, armor stands (markers ignored, a weightless stand placed without
-collisions or cap) and mannequins, each with its own cap of 0.51 block per axis and per tick (L10-ENT); what
+collisions or cap), mannequins and players (nothing is told to the pushed one, whose client replays
+the push; its next movement is checked from the pushed place), each with its own cap of 0.51 block per axis and per tick (L10-ENT); what
 hangs on a block (frame, painting, knot, cushion) is knocked off with its item by the first
 non-zero push, a fixed frame excepted. A pushed mob then feels the blocks the push carried it
 through (the block stepped on, then cobweb, berries, fire, plates…), the push itself kept out of

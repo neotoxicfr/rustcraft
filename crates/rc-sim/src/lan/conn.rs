@@ -212,6 +212,11 @@ impl KeepAlive {
     }
 }
 
+/// What a client of another version reads: only one older than 1.16.5 is called outdated.
+pub(super) fn wrong_version(protocol: i32) -> &'static str {
+    if protocol < 754 { "multiplayer.disconnect.outdated_client" } else { "multiplayer.disconnect.incompatible" }
+}
+
 fn timed_out(why: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::TimedOut, why)
 }
@@ -373,12 +378,7 @@ fn handle(
     let _ = read_varint(&mut r);
     let name = read_str(&mut r, 16).map_err(std::io::Error::other)?.to_owned();
     if protocol != rc_proto_v777::PROTOCOL {
-        let key = if protocol < rc_proto_v777::PROTOCOL {
-            "multiplayer.disconnect.outdated_client"
-        } else {
-            "multiplayer.disconnect.incompatible"
-        };
-        let msg = serde_json::json!({ "translate": key, "with": ["26.3"] }).to_string();
+        let msg = serde_json::json!({ "translate": wrong_version(protocol), "with": ["26.3"] }).to_string();
         io.send_with(ids.login_disconnect, |w| write_str(w, &msg))?;
         return Ok(());
     }

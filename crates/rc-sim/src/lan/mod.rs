@@ -14,6 +14,7 @@ pub mod ctx;
 pub mod encode;
 pub(crate) mod entity_data;
 pub mod recipes;
+pub mod rights;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -67,6 +68,8 @@ mod tests_ecarts_m14; // the arm swing of a player as the others see it
 #[cfg(test)]
 mod tests_ecarts_m11; // a guest saved asleep
 #[cfg(test)]
+mod tests_ecarts_m10; // rights and modes, arrivals and departures, waypoints of every world
+#[cfg(test)]
 mod tests_world_events_reach_guests; // spawners, fight and raid bars, roar, summons, projectile owners
 
 use hashbrown::{HashMap, HashSet};
@@ -82,19 +85,6 @@ use smallvec::SmallVec;
 
 use crate::player::Stack;
 use crate::server::Server;
-
-/// Opening request coming from the client (world options).
-#[derive(Debug, Clone)]
-pub struct Publish {
-    /// Open (`false`: close to the local network).
-    pub open: bool,
-    /// Wanted port (0: free port chosen by the system).
-    pub port: u16,
-    /// Commands allowed to the guests.
-    pub guest_commands: bool,
-    /// Mode imposed on the guests (`None`: the one from their file or the world).
-    pub force_mode: Option<i32>,
-}
 
 /// Connected guest.
 pub struct Guest {
@@ -174,6 +164,8 @@ pub struct GuestNet {
     pub pending: Option<i64>,
     /// The player's choice to appear in server lists.
     pub allow_listing: bool,
+    /// A position received since the end of its client's last tick: it sends one per tick at most.
+    pub position_this_client_tick: bool,
 }
 
 /// Player-list actions on a player's arrival (like those of the host, `join`).
@@ -276,8 +268,6 @@ pub struct Lan {
     pub guests: Vec<Guest>,
     /// Guest whose state is installed (`None`: the host).
     pub active: Option<usize>,
-    pub guest_op: u8,
-    pub force_mode: Option<i32>,
     /// Last broadcast position of each player (entity id).
     seen: HashMap<i32, Placed>,
     /// Last broadcast equipment of each player.
@@ -629,8 +619,9 @@ impl Server {
         seats
     }
 
-    /// Opening to the local network (`publish`): listening, announcement; returns the port.
-    pub(crate) fn lan_publish(&mut self, req: &Publish) -> Result<u16, String> {
+    /// Opening to the local network: listening, announcement; returns the port (`port` 0: a free
+    /// one chosen by the system). The guests' rights are the session's (`rights.rs`).
+    pub(crate) fn lan_publish(&mut self, port: u16) -> Result<u16, String> {
         if self.lan.is_some() {
             return Err("already open".into());
         }
@@ -660,7 +651,7 @@ impl Server {
             auth::VERIFY.store(false, Ordering::Relaxed);
         }
         let (tx, rx) = crossbeam_channel::unbounded();
-        let port = conn::listen(req.port, shared.clone(), tx).map_err(|e| e.to_string())?;
+        let port = conn::listen(port, shared.clone(), tx).map_err(|e| e.to_string())?;
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         announce::start(motd, port, stop.clone());
         let commands = if crate::commands::packet_kept_as_bytes() {
@@ -674,8 +665,6 @@ impl Server {
             joined: rx,
             guests: Vec::new(),
             active: None,
-            guest_op: guest_level(self.level.allow_commands, req.guest_commands),
-            force_mode: req.force_mode,
             seen: HashMap::new(),
             equip: HashMap::new(),
             pairs: HashSet::new(),
@@ -910,12 +899,12 @@ impl Server {
             self.refuse_guest_beyond_seats(&j);
             return;
         }
-        let (op, force) =self.lan.as_ref().map_or((0, None), |l| (l.guest_op, l.force_mode));
+        let (op, imposed) = (self.level_of_seat(Some(0)), self.mode_imposed_on_arrival());
         // Requested view capped by the server's (the host's).
         let req_view = i32::from(j.info.view_distance);
         let view = req_view.clamp(2, self.lan_server_view());
         self.await_left_save(Some(j.uuid));
-        let mut ctx = self.new_player_ctx(&j.name, j.uuid, view, op, force);
+        let mut ctx = self.new_player_ctx(&j.name, j.uuid, view, op, imposed);
         ctx.model = (j.info.skin_parts, j.info.main_hand);
         // Saved asleep: the bed is freed in its world, seen by the players already in the game.
         if let Some(bed) = ctx.vit.sleeping.take() {
@@ -1001,14 +990,19 @@ impl Server {
 
     pub(crate) fn lan_leave(&mut self, i: usize) {
         let Some(name) = self.lan.as_ref().and_then(|l| l.guests.get(i)).map(|g| g.name.clone()) else { return };
+        // Told first, before anything of the player goes away.
+        let shown = self.as_guest(i, |sv| sv.player_display_name());
+        let mut left = rc_text::Component::translate("multiplayer.player.left", vec![rc_text::Arg::Component(shown)]);
+        left.style.color = Some(0xFFFF55);
+        let _ = self.send(Event::Chat { component: Box::new(left), tag: ChatTag::System });
         // Forced wake-up of the sleeper (bed freed, list refreshed after the removal), save of the
         // player, then removal for the others.
         let left = self.as_guest(i, |sv| {
             sv.stop_sleep_in_bed(true, false);
             let written = sv.write_leaving_guest();
-            (sv.uuid, sv.player_id, sv.player_display_name(), sv.pos, sv.dim.name.clone(), written)
+            (sv.uuid, sv.player_id, sv.pos, sv.dim.name.clone(), written)
         });
-        let (uuid, id, shown, pos, world, written) = left;
+        let (uuid, id, pos, world, written) = left;
         // A test run started by them keeps laying its grid around where they were.
         self.tests_player_left(uuid, pos);
         let Some(l) = &mut self.lan else { return };
@@ -1027,9 +1021,6 @@ impl Server {
         // Its entity leaves the world it stood in: the players standing there are told.
         let _ = self.in_world(&world, |s| s.send(Event::Entity(EntityEvent::Remove(vec![id]))));
         let _ = self.send(Event::PlayersRemoved(vec![uuid]));
-        let mut left = rc_text::Component::translate("multiplayer.player.left", vec![rc_text::Arg::Component(shown)]);
-        left.style.color = Some(0xFFFF55);
-        let _ = self.send(Event::Chat { component: Box::new(left), tag: ChatTag::System });
         // One player less in the world it stood in: that world's sleepers list refreshed.
         self.in_world(&world, Server::update_sleeping_list);
         eprintln!("lan: {name} left the game");
@@ -1359,7 +1350,7 @@ impl Server {
     }
 
     /// Event to everyone except guest `skip` (host included).
-    fn send_others(&self, skip: usize, e: Event) {
+    pub(crate) fn send_others(&self, skip: usize, e: Event) {
         let Some(l) = &self.lan else { return };
         let mut out = Vec::new();
         self.encode_event(&mut encode::EncState::default(), &e, &mut out);
@@ -1763,61 +1754,38 @@ impl Server {
         }
     }
 
-    /// World options request: close, (re)open, guest settings. The message
-    /// to the player is that of the game's screen (`menu.multiplayerOptions.publish.*`).
+    /// Requests of the world options screen, then the guests' network.
     pub(crate) fn lan_requests(&mut self) {
-        let req = self.publish_req.lock().ok().and_then(|mut g| g.take());
-        if let Some(req) = req {
-            // Guests receive chunks and their light as soon as the world opens.
-            self.join_light(crate::light_async::Site::Lan);
-            let port_changed = self.lan.as_ref().is_some_and(|l| req.port != 0 && req.port != l.port);
-            if self.lan.is_some() && (!req.open || port_changed) {
-                self.lan_unpublish();
-                self.publish_message(rc_text::Component::translate(
-                    "menu.multiplayerOptions.publish.stopped",
-                    Vec::new(),
-                ));
-            }
-            let op = guest_level(self.level.allow_commands, req.guest_commands);
-            if let Some(l) = &mut self.lan {
-                let changed = l.guest_op != op;
-                l.guest_op = op;
-                l.force_mode = req.force_mode;
-                if changed {
-                    self.lan_send_permissions();
-                }
-            } else if req.open {
-                let msg = match self.lan_publish(&req) {
-                    Ok(port) => rc_text::Component::translate(
-                        "menu.multiplayerOptions.publish.started.lan",
-                        vec![rc_text::Arg::Component(crate::commands::text::copy_text(&port.to_string()))],
-                    ),
-                    Err(e) => {
-                        eprintln!("lan: cannot open to the local network: {e}");
-                        rc_text::Component::translate("commands.publish.failed", Vec::new())
-                    }
-                };
-                self.publish_message(msg);
-            }
+        let asked = std::mem::take(&mut *self.world_options_req.lock().unwrap_or_else(|e| e.into_inner()));
+        for changes in &asked {
+            self.apply_world_options(changes);
         }
         if self.lan.is_some() {
             self.lan_poll();
         }
     }
 
-    /// Permissions returned to each player after a change of command access for the guests:
-    /// level event (24 + level) and command tree, host included.
-    fn lan_send_permissions(&mut self) {
-        let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: crate::lan::op_event(self.cmd.op) }));
-        self.send_commands();
-        let (n, op) = self.lan.as_ref().map_or((0, 0), |l| (l.guests.len(), l.guest_op));
-        for i in 0..n {
-            self.as_guest(i, |sv| {
-                sv.cmd.op = op;
-                let _ = sv.send(Event::Entity(EntityEvent::Event { id: sv.player_id, event: crate::lan::op_event(op) }));
-                sv.send_commands();
-            });
+    /// Local network closed, opened, or moved to another port by the world options screen, whose
+    /// messages these are.
+    pub(crate) fn change_local_network(&mut self, to: rights::Lan) {
+        // Guests receive chunks and their light as soon as the world opens.
+        self.join_light(crate::light_async::Site::Lan);
+        if self.lan.is_some() {
+            self.lan_unpublish();
+            self.publish_message(rc_text::Component::translate("menu.multiplayerOptions.publish.stopped", Vec::new()));
         }
+        let rights::Lan::Open(port) = to else { return };
+        let msg = match self.lan_publish(port) {
+            Ok(port) => rc_text::Component::translate(
+                "menu.multiplayerOptions.publish.started.lan",
+                vec![rc_text::Arg::Component(crate::commands::text::copy_text(&port.to_string()))],
+            ),
+            Err(e) => {
+                eprintln!("lan: cannot open to the local network: {e}");
+                rc_text::Component::translate("commands.publish.failed", Vec::new())
+            }
+        };
+        self.publish_message(msg);
     }
 
     fn publish_message(&self, c: rc_text::Component) {
@@ -1851,8 +1819,8 @@ impl Server {
         }
         let guest_commands = p.arg(seg, "allowCommands").is_some_and(|b| b == "true");
         let port = p.arg(seg, "port").and_then(|x| x.parse().ok()).unwrap_or(0);
-        let req = Publish { open: true, port, guest_commands, force_mode: None };
-        match self.lan_publish(&req) {
+        self.set_guest_commands(guest_commands);
+        match self.lan_publish(port) {
             Ok(port) => {
                 let c = rc_text::Component::translate(
                     "commands.publish.started.lan",

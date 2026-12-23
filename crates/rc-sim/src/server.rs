@@ -52,8 +52,10 @@ pub struct Handle {
     thread: Option<JoinHandle<()>>,
     paused: Arc<AtomicBool>,
     saving: Arc<AtomicBool>,
-    /// S9: LAN opening request, read by the server.
-    publish: Arc<std::sync::Mutex<Option<crate::lan::Publish>>>,
+    /// Changes of the world options screen, applied by the server in their order.
+    world_options: WorldOptionsRequests,
+    /// Rights, modes and local network of the server, as of its last loop turn.
+    host_state: SharedHostState,
     /// Simulation distance requested by the client (setting changed in game).
     sim: Arc<AtomicI32>,
     /// World preparation (loading screen: progress, chunk map).
@@ -68,6 +70,9 @@ pub struct Handle {
 
 /// A language table the client hands to its integrated server (`None`: nothing new).
 type LanguageRequest = Arc<std::sync::Mutex<Option<Arc<rc_text::Lang>>>>;
+/// World options applied by the client and not yet read by the server.
+type WorldOptionsRequests = Arc<std::sync::Mutex<Vec<crate::lan::rights::WorldOptions>>>;
+type SharedHostState = Arc<std::sync::Mutex<crate::lan::rights::HostState>>;
 
 impl Handle {
     /// The client's language changed (or its resource packs reloaded): like the game's
@@ -112,11 +117,15 @@ impl Handle {
         self.paused.store(paused, Ordering::Release);
     }
 
-    /// S9: opening to the local network (world options); result in the host's chat.
-    pub fn publish(&self, req: crate::lan::Publish) {
-        if let Ok(mut g) = self.publish.lock() {
-            *g = Some(req);
-        }
+    /// Changes of the world options screen (rights, modes, local network, whose result goes to
+    /// the host's chat).
+    pub fn change_world_options(&self, changes: crate::lan::rights::WorldOptions) {
+        self.world_options.lock().unwrap_or_else(|e| e.into_inner()).push(changes);
+    }
+
+    /// Rights, modes and local network of the server.
+    pub fn host_state(&self) -> crate::lan::rights::HostState {
+        *self.host_state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Waits for the server to finish (closing save included); to call after having
@@ -155,8 +164,10 @@ pub fn start_in_language(
     let p = paused.clone();
     let saving = Arc::new(AtomicBool::new(false));
     let sv = saving.clone();
-    let publish = Arc::new(std::sync::Mutex::new(None));
-    let pb = publish.clone();
+    let world_options = WorldOptionsRequests::default();
+    let wo = world_options.clone();
+    let host_state = SharedHostState::default();
+    let hs = host_state.clone();
     let sim = Arc::new(AtomicI32::new(opts.sim_distance.max(2)));
     let sm = sim.clone();
     let prep = Arc::new(crate::prep::Prep::default());
@@ -173,7 +184,9 @@ pub fn start_in_language(
             Ok(mut s) => {
                 s.saving = sv;
                 s.language_req = lr;
-                s.publish_req = pb; // S9
+                s.world_options_req = wo;
+                s.host_state = hs;
+                s.publish_host_state();
                 s.sim_req = sm; // W9: tracked simulation distance
                 s.gen_debug = gd;
                 s.debug_report = dr;
@@ -191,7 +204,8 @@ pub fn start_in_language(
         thread: Some(thread),
         paused,
         saving,
-        publish,
+        world_options,
+        host_state,
         sim,
         prep,
         gen_debug,
@@ -260,6 +274,9 @@ pub struct Server {
     pub(crate) slots: Vec<Option<Stack>>,
     pub(crate) loaded: bool,
     pub(crate) joined_tick: u64,
+    /// Tick the player entity was made in (arrival in the game, respawn): it goes from one world
+    /// to another without a new one.
+    pub(crate) entity_born_tick: u64,
     /// Mining ticks lived by this player (the game's own counter): advances on every mining
     /// tick, restarts from zero only with a new player (connection, respawn).
     pub(crate) mine_ticks: i64,
@@ -284,8 +301,8 @@ pub struct Server {
     pub(crate) stage_log: crate::tick_stages::TickStageLog,
     /// Read thread of the send queue (`RUSTCRAFT_OPT_ASYNC_LOAD`), created on first use.
     pub(crate) loader: Option<crate::loader::Loader>,
-    /// Locator bar waypoints of the world's players (`waypoints.rs`): never swapped.
-    pub(crate) waypoints: crate::waypoints::Waypoints,
+    /// Locator bar waypoints of the active world (`waypoints.rs`), swapped with it.
+    pub(crate) waypoints: Box<crate::waypoints::Waypoints>,
     // Time.
     pub(crate) time: i64,
     /// World clocks (`world_clocks.rs`): name and total ticks, in registry order.
@@ -387,7 +404,10 @@ pub struct Server {
     pub(crate) prog: Box<crate::progress::Progress>,
     /// Local network (S9, `lan/`): open world, opening request.
     pub(crate) lan: Option<Box<crate::lan::Lan>>,
-    pub(crate) publish_req: Arc<std::sync::Mutex<Option<crate::lan::Publish>>>,
+    pub(crate) world_options_req: WorldOptionsRequests,
+    pub(crate) host_state: SharedHostState,
+    /// Guests' command access, imposed mode.
+    pub(crate) rights: crate::lan::rights::SessionRights,
     /// The client's new language table ([`Handle::set_language`]).
     pub(crate) language_req: LanguageRequest,
     /// Tracked preparation for the loading screen, until the player enters (`prep.rs`).
@@ -572,7 +592,9 @@ impl Server {
             prog,
             prep: None,
             lan: None,
-            publish_req: Arc::new(std::sync::Mutex::new(None)),
+            world_options_req: Arc::default(),
+            host_state: Arc::default(),
+            rights: Default::default(),
             language_req: Arc::default(),
             cmd,
             life,
@@ -629,6 +651,7 @@ impl Server {
             slots: pdata.slots.clone(),
             loaded: false,
             joined_tick: 0,
+            entity_born_tick: 0,
             mine_ticks: 0,
             demo_world: crate::demo::launch_demo(),
             demo: crate::demo::Demo::default(),
@@ -767,6 +790,24 @@ impl Server {
         }
     }
 
+    /// The current player's arrival as the chat tells it: game display name (team, entity hover,
+    /// insertion, "/tell" click). The name cache of the game folder records the player; another
+    /// name it held there is recalled ("formerly known as").
+    pub(crate) fn arrival_message(&mut self) -> rc_text::Component {
+        let mut joined = match self.user_cache_join() {
+            None => rc_text::Component::translate(
+                "multiplayer.player.joined",
+                vec![rc_text::Arg::Component(self.player_display_name())],
+            ),
+            Some(old) => rc_text::Component::translate(
+                "multiplayer.player.joined.renamed",
+                vec![rc_text::Arg::Component(self.player_display_name()), rc_text::Arg::Text(old)],
+            ),
+        };
+        joined.style.color = Some(0xFFFF55);
+        joined
+    }
+
     /// Entering the game (§ 2.1 to 2.4): registries, tags, `login` and world information.
     pub(crate) fn join(&mut self) {
         // The host saved asleep (a guest: `lan_join`). Its client is not in the game yet: it hears
@@ -805,7 +846,9 @@ impl Server {
                 portal_cooldown: self.dims.player.cooldown, // S6
                 sea_level: self.spawn_info_sea_level(),
             },
-            online_mode: false,
+            // The host's server checks its players' accounts (a guest's was, or not in the tests).
+            online_mode: self.installed_seat().is_none()
+                || crate::lan::auth::VERIFY.load(std::sync::atomic::Ordering::Relaxed),
             enforces_secure_chat: false,
         };
         let _ = self.send(Event::Joined {
@@ -822,21 +865,12 @@ impl Server {
         let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: crate::lan::op_event(self.cmd.op) }));
         self.send_commands(); // S5: command tree of the player's level
         self.send_scoreboard(); // S5: displayed teams and objectives
-        // Game display name: team, entity hover, insertion, "/tell" click. The name cache of the
-        // game folder records the player; another name it held there is recalled ("formerly
-        // known as").
-        let mut joined = match self.user_cache_join() {
-            None => rc_text::Component::translate(
-                "multiplayer.player.joined",
-                vec![rc_text::Arg::Component(self.player_display_name())],
-            ),
-            Some(old) => rc_text::Component::translate(
-                "multiplayer.player.joined.renamed",
-                vec![rc_text::Arg::Component(self.player_display_name()), rc_text::Arg::Text(old)],
-            ),
-        };
-        joined.style.color = Some(0xFFFF55);
-        let _ = self.send(Event::Chat { component: Box::new(joined), tag: ChatTag::System });
+        // The players already there read who arrives; the newcomer, not among them yet, does not:
+        // nobody reads the host's arrival.
+        let joined = self.arrival_message();
+        if let Some(seat) = self.installed_seat() {
+            self.send_others(seat, Event::Chat { component: Box::new(joined), tag: ChatTag::System });
+        }
         self.teleport_to(self.pos);
         use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
         let _ = self.send(Event::PlayerInfo(InfoUpdate {
@@ -875,6 +909,7 @@ impl Server {
         self.progress_join(); // S9: advancements (first packet), statistics to resend
         self.load_root_vehicle(); // F04: remounts the saved vehicle
         self.joined_tick = self.tick;
+        self.entity_born_tick = self.tick;
     }
 
     /// Player attributes changed since the last send (W8a, `attrs.rs`): file bases,
@@ -1371,6 +1406,9 @@ impl Server {
                 }
             }
             Input::Move { pos, rot, on_ground, horizontal_collision } => {
+                if self.kicked_for_movement(pos, rot) {
+                    return;
+                }
                 // The game updates the player's waypoint connections on each accepted movement
                 // packet (loaded client, no teleport awaited), even one that changes nothing.
                 if self.loaded && self.teleport.is_none() {
@@ -1388,6 +1426,9 @@ impl Server {
             }
             Input::TickEnd => {
                 self.moved_this_tick = false;
+                if let Some(g) = self.lan.as_mut().and_then(|l| l.active.and_then(|i| l.guests.get_mut(i))) {
+                    g.net.position_this_client_tick = false;
+                }
                 self.proj_tick_end(); // S8
             }
             Input::Loaded => self.loaded = true,
@@ -1629,7 +1670,7 @@ impl Server {
                 self.lan_tick(); // S9: guests
             }
             // Every move of the tick done (host, guests, entities): locator bar waypoints.
-            self.waypoints_sync();
+            self.waypoints_tick();
             self.stage_log.lap(TickStage::LanGuests);
             self.tick += 1;
         }
@@ -1652,6 +1693,7 @@ impl Server {
         self.load_zone();
         self.stage_log.lap(TickStage::ChunkSend);
         self.prep_tick(); // loading screen: progress and map
+        self.publish_host_state();
         self.stage_log.lap(TickStage::LoadingScreen);
         // (4) automatic save (§ 8).
         if !paused {
@@ -1942,7 +1984,8 @@ mod handle_tests {
             thread: Some(std::thread::spawn(server)),
             paused: Arc::default(),
             saving: Arc::default(),
-            publish: Arc::default(),
+            world_options: Arc::default(),
+            host_state: Arc::default(),
             sim: Arc::default(),
             prep: Arc::default(),
             gen_debug: Arc::default(),

@@ -61,6 +61,8 @@ pub struct Vitals {
     /// grace ticks before a landing can forget it.
     pub impulse_impact: Option<[f64; 3]>,
     pub impulse_grace: i32,
+    /// Cap of the piston pushes of the tick.
+    pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// G5-F04: a smash on a target on the ground: block particles on the next landing.
     pub extra_fall_particles: bool,
     /// Invulnerability window (§ 2.3 step 7) and last hit.
@@ -228,6 +230,7 @@ impl Vitals {
                 _ => None,
             },
             impulse_grace: int(p, "current_impulse_context_reset_grace_time").unwrap_or(0) as i32,
+            piston_deltas: Default::default(),
             extra_fall_particles: int(p, "spawn_extra_particles_on_fall").is_some_and(|v| v != 0),
             in_water: false,
             cooldown: 0,
@@ -1825,6 +1828,7 @@ impl Server {
     /// not on fire, no stinger or arrow stuck), no fall, attack or impulse in progress, and every value
     /// kept (health, experience, score) goes out again.
     pub(crate) fn start_new_player_entity(&mut self) {
+        self.entity_born_tick = self.tick;
         let v = &mut self.life.vit;
         v.air = 300;
         v.sent_air = None;

@@ -1074,6 +1074,7 @@ impl App {
         if since < 1.0 {
             return;
         }
+        let open_to_lan = self.open_to_lan();
         let Some(r) = &mut self.renderer else { return };
         let fps = f64::from(self.fps_frames) / since;
         let stats = perf_log::SecondStats::read(r, fps, self.world.grid.len(), self.in_flight, self.block_entities.len());
@@ -1108,7 +1109,7 @@ impl App {
         // Title like the official one ("<name> <version>", plus " - <mode>" in a world), name
         // Rustcraft (decided on 12/10/2026); the readings stay in the log above.
         let title = if in_world {
-            let mode = front::title_mode_key(self.solo.is_some(), self.menus.world.published.is_some());
+            let mode = front::title_mode_key(self.solo.is_some(), open_to_lan);
             let mode = r.gui.lang.map.get(mode).map_or(mode, String::as_str);
             format!("Rustcraft {} - {mode}", front::VERSION_NAME)
         } else {

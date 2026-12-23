@@ -261,8 +261,8 @@ impl Server {
         } else if id == ids.edit_book {
             let _ = self.read_edit_book(r);
         } else if id == ids.pick_item_from_entity {
-            if let (Ok(eid), Ok(_data)) = (read_varint(r), bool::decode(r)) {
-                self.pick_from_entity(eid);
+            if let (Ok(eid), Ok(with_data)) = (read_varint(r), bool::decode(r)) {
+                self.pick_from_entity(eid, with_data);
             }
         } else if id == ids.teleport_to_entity {
             if let Ok(b) = r.take(16) {
@@ -880,7 +880,13 @@ impl Server {
                         if let Some(it) = n.get("Item").and_then(Stack::from_nbt) {
                             return Some(Stack { count: 1, ..it });
                         }
-                        ty.clone()
+                        // Empty: the frame itself, under its name.
+                        self.life.items.id(&ty)?;
+                        let mut frame = Stack { id: ty, count: 1, components: None };
+                        if let Some(name) = n.get("CustomName") {
+                            crate::items::set_component(&mut frame, "minecraft:custom_name", name.clone());
+                        }
+                        return Some(frame);
                     }
                     "leash_knot" => "minecraft:lead".to_owned(),
                     // Cushion: the item of its color.
@@ -897,10 +903,14 @@ impl Server {
         Some(Stack { id: item, count: 1, components: None })
     }
 
-    fn pick_from_entity(&mut self, id: i32) {
+    /// Middle click on an entity; `with_data`: with Ctrl, an operator in creative also reads the
+    /// profile of a player or a mannequin.
+    fn pick_from_entity(&mut self, id: i32, with_data: bool) {
         // A dragon part gives what the dragon gives, reached by its own box.
         let part = || self.dragon_part_box(id).map(|(dragon, bb)| (E::Mob(dragon), bb));
-        let Some((e, bb)) = self.e_of_net(id).map(|e| (e, self.e_bbox(e))).or_else(part) else { return };
+        let player = || self.lan_player(id).map(|p| (E::OtherPlayer(id), p.2));
+        let known = self.e_of_net(id).map(|e| (e, self.e_bbox(e)));
+        let Some((e, bb)) = known.or_else(part).or_else(player) else { return };
         if e == E::Player {
             return;
         }
@@ -918,6 +928,10 @@ impl Server {
         }
         if let Some(st) = self.entity_pick_stack(e) {
             self.try_pick_item(st);
+        }
+        if with_data && self.can_use_game_master_blocks() {
+            let src = self.player_source();
+            self.report_entity_profile(&src, e);
         }
     }
 

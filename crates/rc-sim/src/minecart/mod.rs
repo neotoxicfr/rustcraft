@@ -266,8 +266,6 @@ pub(crate) fn skip_vehicles_without_boats() -> bool {
 pub struct PlayerCart {
     /// Minecart ridden by the player.
     pub vehicle: Option<i32>,
-    /// Closing in progress: the player's minecart is not written into the chunks.
-    pub unloading: bool,
 }
 
 impl Cart {

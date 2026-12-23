@@ -274,7 +274,7 @@ impl App {
     }
 
     /// Lids of the shulker boxes after this tick's step: an opening one pushes what it sweeps on
-    /// this side too, the local player first (the server leaves that to their client), then the
+    /// this side too, the local player first, then the
     /// bodies simulated here and the tracked entities, by an ordinary movement (no cap).
     fn tick_lids(&mut self) {
         let zones = self.block_entities.tick_lids();
