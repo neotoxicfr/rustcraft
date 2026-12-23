@@ -23,3 +23,17 @@ fn creative_search_click_places_the_cursor() {
     c.search_motion(corner, at(0, 0));
     assert_eq!(c.search.selection(), (4, 4), "opened again: nothing held");
 }
+
+/// A resized window: the game makes the search field again with its text, so the end of a long search is
+/// shown with the cursor, even if the field was scrolled back to its start.
+#[test]
+fn a_resized_window_shows_the_end_of_the_search() {
+    let data = rc_testdata::version_data().expect("version data missing (extraction)");
+    let mut c = CreativeScreen::default();
+    c.search.set_value(&"a".repeat(30));
+    assert_eq!(c.search.first_shown(60), 20);
+    c.search.key(winit::keyboard::KeyCode::Home, winit::keyboard::ModifiersState::empty());
+    assert_eq!((c.search.selection(), c.search.first_shown(60)), ((0, 0), 0));
+    c.laid_out_again(&data, &[]);
+    assert_eq!((c.search.selection(), c.search.first_shown(60)), ((30, 30), 20));
+}

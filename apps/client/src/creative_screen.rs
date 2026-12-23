@@ -527,6 +527,12 @@ impl CreativeScreen {
         self.reload_at(data, hotbars, row);
     }
 
+    /// Window resized: the screen is made again, its grid at the same row and its search field too.
+    pub fn laid_out_again(&mut self, data: &rc_data::VersionData, hotbars: &[Option<ItemStack>]) {
+        self.reload(data, hotbars, true);
+        self.search.made_again();
+    }
+
     /// [`Self::reload`] starting at `row` (`None`: at the top).
     fn reload_at(&mut self, data: &rc_data::VersionData, hotbars: &[Option<ItemStack>], row: Option<i32>) {
         crate::bundle::forget_grid();

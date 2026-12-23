@@ -71,9 +71,7 @@ impl App {
         self.bundle_resize();
         if self.creative_ui.open {
             let rows = self.hotbar_rows();
-            self.creative_ui.reload(&self.data, &rows, true);
-            let search = &mut self.creative_ui.search;
-            (search.cursor, search.anchor) = (search.text.len(), search.text.len());
+            self.creative_ui.laid_out_again(&self.data, &rows);
         }
     }
 

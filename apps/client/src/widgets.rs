@@ -253,6 +253,14 @@ impl TextField {
         }
     }
 
+    /// The screen made its field again with the text of the old one: its end shown, cursor there.
+    pub(crate) fn made_again(&mut self) {
+        self.offset.set(0);
+        let text = std::mem::take(&mut self.text);
+        let end = text.len();
+        self.replace(text, end);
+    }
+
     /// First character shown at the next draw in `inner` px, 6 px a character.
     #[cfg(test)]
     pub(crate) fn first_shown(&self, inner: i32) -> usize {
