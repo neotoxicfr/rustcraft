@@ -720,3 +720,50 @@ fn the_animals_of_a_guests_boat_leave_and_return_with_it() {
         assert_eq!(boat.passengers.len(), if on_the_pig { 1 } else { 2 }, "{on}");
     }
 }
+
+// ---- middle click ---------------------------------------------------------------------------
+
+/// Middle click on an entity: an empty frame gives the frame under its name, and an operator in
+/// creative holding Ctrl reads the profile of a player or a mannequin. Before: the frame lost its
+/// name and Ctrl was ignored.
+#[test]
+fn middle_click_on_a_named_frame_and_on_a_player() {
+    let (mut t, _g) = with_guests("m10-pick", &[[2.5, NEAR[1], 0.5]]);
+    let guest = t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().player_id;
+    (t.s.loaded, t.s.game_mode, t.s.cmd.op) = (true, 1, 4);
+    let summon = |t: &mut T, what: &str| {
+        assert!(command(t, &format!("summon {what}")).0, "{what}");
+        let kind = what.split(' ').next().unwrap();
+        let e = t.s.all_ents().into_iter().find(|e| t.s.ent_type(*e) == kind).unwrap();
+        t.s.ent_id(e)
+    };
+    let frame = summon(&mut t, "minecraft:item_frame ~1 ~1 ~ {Facing:1b,Fixed:1b,CustomName:\"A\"}");
+    let mannequin = summon(&mut t, "minecraft:mannequin ~ ~ ~2 {profile:\"Somebody\"}");
+    let pick = |t: &mut T, id: i32, ctrl: bool| {
+        let held = 36 + t.s.held as usize;
+        t.s.slots[held] = None;
+        let mut packet = Vec::new();
+        rc_proto::varint::write_varint(&mut packet, id);
+        packet.push(u8::from(ctrl));
+        drain(t);
+        let packet_id = ids(t).pick_item_from_entity;
+        assert!(t.s.solo_packet(packet_id, &mut rc_proto::Reader::new(&packet)));
+        let profile = first(&drain(t), |e| says(e, "commands.fetchprofile.entity.success")).is_some();
+        (t.s.slots[36 + t.s.held as usize].clone(), profile)
+    };
+    let (item, _) = pick(&mut t, frame, false);
+    let item = item.expect("frame");
+    assert_eq!(item.id, "minecraft:item_frame");
+    assert!(crate::items::component(&item, "minecraft:custom_name").is_some(), "name lost");
+    for id in [mannequin, guest] {
+        assert_eq!(pick(&mut t, id, true), (None, true));
+        assert_eq!(pick(&mut t, id, false), (None, false), "without Ctrl");
+        t.s.cmd.op = 0;
+        assert_eq!(pick(&mut t, id, true), (None, false), "without the rights");
+        (t.s.cmd.op, t.s.game_mode) = (4, 0);
+        assert_eq!(pick(&mut t, id, true), (None, false), "in survival");
+        t.s.game_mode = 1;
+    }
+    let (_, profile) = pick(&mut t, frame, true);
+    assert!(!profile, "a frame has none");
+}
