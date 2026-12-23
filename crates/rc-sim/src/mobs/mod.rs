@@ -514,8 +514,12 @@ impl Server {
                 v.mount.passive_riders.push(m.id);
             }
         }
+        let peaceful = self.level.difficulty_id() == 0;
         for p in passengers {
-            if p.get("id").and_then(Nbt::as_str).and_then(Kind::from_name).is_some() {
+            if let Some(kind) = p.get("id").and_then(Nbt::as_str).and_then(Kind::from_name) {
+                if peaceful && kind.info().not_in_peaceful {
+                    continue; // never created, nor what it carries
+                }
                 self.next_entity += 1;
                 let pid = self.next_entity;
                 self.adopt_with_passengers(pid, &p, Some(&mut m));
