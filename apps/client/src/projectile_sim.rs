@@ -130,6 +130,8 @@ fn take_body(e: &mut Entity, dims: &[[f32; 4]], fast_lava: bool) -> Box<Body> {
     b.on_ground = e.on_ground;
     b.no_gravity = e.meta_bool(5);
     b.fast_lava = fast_lava;
+    // The game limits a pearl's speed in a bubble column, no other projectile's.
+    b.uncapped_columns = e.kind != "ender_pearl";
     b
 }
 
