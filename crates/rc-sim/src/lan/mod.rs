@@ -1152,7 +1152,11 @@ impl Server {
         self.mobs_forget_guest_seat(i);
         self.lan_note_client_worlds();
         // Its entity leaves the world it stood in: the players standing there are told.
-        let _ = self.in_world(&world, |s| s.send(Event::Entity(EntityEvent::Remove(vec![id]))));
+        self.in_world(&world, |s| {
+            let _ = s.send(Event::Entity(EntityEvent::Remove(vec![id])));
+            s.waypoints_sync();
+            s.life.sign_editors.retain(|_, u| *u != uuid);
+        });
         let _ = self.send(Event::PlayersRemoved(vec![uuid]));
         // One player less in the world it stood in: that world's sleepers list refreshed.
         self.in_world(&world, Server::update_sleeping_list);
@@ -1625,6 +1629,8 @@ impl Server {
         self.life.vit.warden_tracker.tick(); // F14
         self.player_world_rest();
         self.vitals_tick();
+        self.sign_editors_tick();
+        self.sync_attributes(); // changed by its equipment, its mode or a command
         self.player_velocity_tick();
         self.mobs_player_tick(); // S4: hand, memory, parrots, swimming, darts
         if self.player_stands_here() {

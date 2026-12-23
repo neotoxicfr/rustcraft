@@ -81,9 +81,8 @@ fn host_and_guest_see_each_other() {
     assert_eq!(about(&guest_waypoints(&t, &g.from), host), vec![(WaypointOp::Track, block(t.s.pos))], "standing up shows again");
 
     let guest = guest_uuid(&t);
-    t.s.lan_leave(0);
     let _ = drain(&t);
-    t.s.waypoints_sync();
+    t.s.lan_leave(0);
     assert_eq!(about(&host_waypoints(&t), guest), vec![(WaypointOp::Untrack, WaypointPos::Empty)], "guest left");
 }
 
