@@ -25,10 +25,11 @@ A table without a difference is worth nothing if the comparison is blind. So, ea
 
 - a record of the game is only kept once two starts of the game, which play the scenes in opposite orders, gave the
   same bytes; kept (`target/compare/cache`), it is not made again until the scene, the game or its server changes;
-- each domain names a fault, a repeater one step slower for instance: put in the scene on our side only, it must
+- each domain names a fault, an item less in a chain of hoppers for instance: put in the scene on our side only, it must
   come out as a difference;
 - a scene in which nothing changes after the first record is not comparable;
-- what our side does not hold (the generator of an item...) is not compared, and `report.md` lists it.
+- what a side does not hold (ours, the generator of an item...) is not compared: the line of the scene counts these
+  fields, and `report.md` lists them.
 
 Our side is always played. `run.py` builds it with `cargo`, or with the command `COMPARE_CARGO` names (`/` in its
 paths); `--probe PROGRAM` plays the tests of rc-sim already built, and tells when the sources have changed since. Working copies which give `COMPARE_CACHE` the same

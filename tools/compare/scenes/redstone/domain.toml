@@ -2,8 +2,8 @@
 scenes = "../../../testmap/scenarios-blocks"
 before = "../before/builds.txt"
 
-# A repeater one step slower.
+# An item less in a chain of hoppers: no block says it, only the tick at which a comparator goes out.
 [fault]
-scene = "clock"
-replace = "delay=1"
-by = "delay=2"
+scene = "hopper"
+replace = "count:12"
+by = "count:11"

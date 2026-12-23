@@ -5,7 +5,7 @@
 
 Numbers are compared to the last bit; only 0 and -0 are the same. The number of an entity is not
 compared: the first pig met on one side is compared with the first pig met on the other, and so on.
-`-` stands for what a side does not hold, and is not compared: `not_held` lists what ours lacks.
+`-` stands for what a side does not hold, and is not compared: `not_held` lists what one side alone lacks.
 A line which is not understood stops the comparison: what cannot be read is never taken as equal.
 """
 
@@ -127,9 +127,9 @@ def compare(reference: str, ours: str) -> Comparison:
                 continue
             seen = set()
             for (name, axis), u, v in zip(VALUES, x[when], y[when]):
-                if v == "-" != u:
-                    not_held.add(f"{kind}.{name}")
-                elif u != v and u != "-" and name not in seen:
+                if u != v and "-" in (u, v):
+                    not_held.add(f"{kind}.{name}" + (" (by the game)" if u == "-" else ""))
+                elif u != v and name not in seen:
                     seen.add(name)
                     differs(f"{kind}.{name}", when[0], f"{where} {axis}".strip(), shown(name, u), shown(name, v))
     return Comparison(dict(sorted(found.items(), key=lambda f: f[1].tick)), sorted(not_held), a.events)
@@ -148,7 +148,7 @@ def main() -> int:
     result = compare(*(Path(p).read_text(encoding="utf-8") for p in sys.argv[1:]))
     for name, d in result.differences.items():
         print(f"{name}: tick {d.tick}, {d.where}: {d.reference} / {d.ours} ({d.count} in all)")
-    print(f"{len(result.differences)} fields differ, {result.events} events; not held by ours: {', '.join(result.not_held) or 'nothing'}")
+    print(f"{len(result.differences)} fields differ, {result.events} events; not held by a side: {', '.join(result.not_held) or 'nothing'}")
     return bool(result.differences)
 
 

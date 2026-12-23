@@ -5,5 +5,6 @@
 # [[known]]
 # scene = "redstone/clock"
 # fields = ["block"]        # as the report names them: "block", "pig.rot", "pig.present"...
+#                           # a field covers all the scene: "block" also hides the next fault of any block of it
 # reason = "why it was chosen"
 # date = 2026-12-23

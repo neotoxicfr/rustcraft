@@ -271,12 +271,13 @@ def build_probe() -> Path:
 
 def play_ours(program: Path, world: Path, scripts: list[Path], out: Path, before: Path | None, scratch: Path) -> dict[str, str]:
     """Plays the scripts on Rustcraft; gives, by file name, why some left no record."""
-    said = ""
+    problems = {}
     for i in range(0, len(scripts), AT_ONCE):
+        batch = scripts[i : i + AT_ONCE]
         given = {
             "COMPARE_WORLD": world.resolve(),
             "COMPARE_OUT": out.resolve(),
-            "COMPARE_SCRIPT": os.pathsep.join(str(s.resolve()) for s in scripts[i : i + AT_ONCE]),
+            "COMPARE_SCRIPT": os.pathsep.join(str(s.resolve()) for s in batch),
             "COMPARE_BEFORE": before,
             # Copies of the world.
             **dict.fromkeys(("TMP", "TEMP", "TMPDIR"), scratch.resolve()),
@@ -294,16 +295,27 @@ def play_ours(program: Path, world: Path, scripts: list[Path], out: Path, before
                 errors="replace",
                 timeout=reference.LIMIT,
             )
-            said += played.stdout
+            said = played.stdout
         except subprocess.TimeoutExpired as e:
-            said += (e.stdout or b"").decode("utf-8", "replace") + f"\nstopped after {reference.LIMIT} s\n"
-    with open(out / "log.txt", "a", encoding="utf-8") as log:
-        log.write(said)
-    problems = {}
-    for script in scripts:
-        if not (out / script.name).is_file():
+            # Text on Windows, bytes elsewhere, whatever the encoding asked for.
+            said = e.stdout or ""
+            if isinstance(said, bytes):
+                said = said.decode("utf-8", "replace")
+            said += f"\nstopped after {reference.LIMIT} s\n"
+        with open(out / "log.txt", "a", encoding="utf-8") as log:
+            log.write(said)
+        stopped = None
+        for script in batch:
+            if (out / script.name).is_file():
+                continue
             told = re.search(rf"^\[ours\] .*{re.escape(script.name)}: failed: (.*)$", said, re.MULTILINE)
-            problems[script.name] = one_line(told[1] if told else "it stopped: " + said[-200:])
+            if told:
+                problems[script.name] = one_line(told[1])
+            elif stopped:
+                problems[script.name] = f"not reached: it stopped in {stopped}"
+            else:
+                stopped = script.name
+                problems[script.name] = one_line("it stopped: " + said[-200:])
     return problems
 
 

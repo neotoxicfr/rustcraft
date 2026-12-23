@@ -118,6 +118,16 @@ class Records(unittest.TestCase):
         # What the game does not have either: nothing to tell.
         self.assertEqual(diff_state.compare(text(line(1, "item", 1)), text(line(1, "item", 1))).not_held, [])
 
+        # What our side alone holds is not compared either, and is told too.
+        found = diff_state.compare(text(line(1, "item", 1)), text(line(1, "item", 1, hp=single(5))))
+        self.assertEqual((found.differences, found.not_held), ({}, ["item.hp (by the game)"]))
+
+    def test_the_first_difference_comes_first(self):
+        # Blocks are compared before the entities.
+        one = text("0 b 0 0 0 minecraft:air", line(1, "pig", 1), line(1, "cow", 2), line(2, "pig", 1), line(2, "cow", 2), "5 b 0 0 0 minecraft:stone")
+        other = text("0 b 0 0 0 minecraft:air", line(1, "pig", 1, x=1.0), line(1, "cow", 2), line(2, "pig", 1), line(2, "cow", 2, x=1.0))
+        self.assertEqual(list(diff_state.compare(one, other).differences), ["pig.pos", "cow.pos", "block"])
+
     def test_what_happens_in_a_scene(self):
         still = [f"0 b 0 0 {z} minecraft:air" for z in range(3)] + [line(tick, "armor_stand", 1) for tick in range(3)]
         self.assertEqual(diff_state.read(text(*still)).events, 0)
@@ -198,6 +208,16 @@ class Worlds(InFolder):
         cells = [n * 7 % 17 for n in range(4096)]
         longs = [sum(n << 5 * k for k, n in enumerate(cells[i : i + 12])) for i in range(0, 4096, 12)]
         self.assertEqual(diff_world.cells({"palette": palette, "data": nbt.Array("L", longs)}, 16, 4), [palette[n] for n in cells])
+
+    def test_biomes_take_as_few_bits_as_they_can(self):
+        for count, bits in ((2, 1), (3, 2), (4, 2), (5, 3), (7, 3)):
+            palette = [f"minecraft:b{n}" for n in range(count)]
+            cells = [n * 5 % count for n in range(64)]
+            a_long = 64 // bits
+            longs = [sum(n << bits * k for k, n in enumerate(cells[i : i + a_long])) for i in range(0, 64, a_long)]
+            stored = {"palette": palette, "data": nbt.Array("L", longs)}
+            with self.subTest(count=count):
+                self.assertEqual(diff_world.cells(stored, *diff_world.CELLS["biomes"]), [palette[n] for n in cells])
 
 
 KNOWN = """
@@ -452,11 +472,30 @@ class Run(InFolder):
         failed, statuses, shown = self.run_it()
         self.assertEqual((failed, statuses), (True, self.SAME | {"torch": "not comparable"}))
         self.assertIn("the game does not play it: redstone.torch.txt, line 1: no such block", shown)
+        # Refused by the first start, not asked again of the second.
+        self.assertEqual(self.starts[1:], [["redstone.clock.txt", "redstone.torch.txt"], ["redstone.clock.txt"]])
         self.game.clear()
         self.ours["redstone.clock.txt"] = None
         failed, statuses, shown = self.run_it()
         self.assertEqual((failed, statuses), (True, self.SAME | {"clock": "different"}))
         self.assertIn("our side does not play it: stopped by a panic", shown)
+
+    def test_what_is_not_compared_is_told_on_the_line(self):
+        self.write("scenes/redstone/torch.txt", "pig")
+        for side, rng in ((self.game, "1"), (self.ours, "-")):
+            side["redstone.torch.txt"] = lambda script, rng=rng: text(line(0, "pig", 1), line(1, "pig", 1, x=1.0, rng=rng))
+        failed, statuses, shown = self.run_it()
+        self.assertEqual((failed, statuses), (False, self.SAME))
+        self.assertRegex(shown, r"(?m)^redstone/torch +identical +1 events, 1 fields not compared$")
+        self.assertRegex(shown, r"(?m)^redstone/clock +identical +2 events$")
+
+    def test_no_game(self):
+        def none():
+            raise FileNotFoundError("no 26.3.jar")
+
+        self.patch(reference, installed=none)
+        with self.assertRaisesRegex(SystemExit, "the official game is not installed: no 26.3.jar"):
+            self.run_it()
 
     def test_a_scene_in_which_nothing_happens(self):
         self.write("scenes/redstone/torch.txt", "")
@@ -495,6 +534,35 @@ class OurSide(InFolder):
         self.assertEqual(problems["torch.txt"], "torch.txt, line 1, tick 1: bad")
         self.assertRegex(problems["wire.txt"], "^it stopped: .*panicked$")
 
+    def test_a_side_which_never_ends(self):
+        scripts = [self.write(f"a/{name}.txt", "tick 1") for name in ("clock", "torch", "wire", "zero")]
+        # Windows gives what was said as text, the others as bytes.
+        for n, said in enumerate(("torch starts\n", b"torch starts\n", None)):
+            out = self.dir / f"out{n}"
+            out.mkdir()
+
+            def hangs(command, env, timeout, **_):
+                if "clock" not in env["COMPARE_SCRIPT"]:
+                    (out / "zero.txt").write_text("0 b 0 0 0 minecraft:air\n")
+                    return subprocess.CompletedProcess(command, 0, "")
+                (out / "clock.txt").write_text("0 b 0 0 0 minecraft:air\n")
+                raise subprocess.TimeoutExpired(command, timeout, output=said)
+
+            with self.subTest(said=said), mock.patch.object(run.subprocess, "run", hangs), mock.patch.object(run, "AT_ONCE", 3):
+                problems = run.play_ours(Path("rc_sim"), self.dir, scripts, out, None, self.dir)
+                # The scene which hangs, then those it kept from being played; the next start plays its own.
+                told = "torch starts " if said else ""
+                expected = {"torch.txt": f"it stopped: {told}stopped after 1800 s", "wire.txt": "not reached: it stopped in torch.txt"}
+                self.assertEqual(problems, expected)
+                self.assertIn("stopped after 1800 s", (out / "log.txt").read_text())
+
+    def test_a_side_which_does_not_build(self):
+        with (
+            mock.patch.object(run.subprocess, "run", return_value=subprocess.CompletedProcess([], 101, "")),
+            self.assertRaisesRegex(SystemExit, "our side does not build"),
+        ):
+            run.build_probe()
+
     def test_the_program_cargo_builds(self):
         said = 'cargo-file: waiting\n{"reason":"compiler-artifact","executable":null}\n{"executable":"D:/rc_sim.exe"}\n{"reason":"build-finished"}\ndone\n'
         with (
@@ -524,6 +592,25 @@ class Reference(InFolder):
         with mock.patch.dict(os.environ, {"RUSTCRAFT_JAVA_LOCK": str(path)}), open(path, "a+b") as other:
             with reference.alone():
                 self.assertFalse(reference.taken(other))
+            self.assertTrue(reference.taken(other))
+
+    def test_a_start_of_the_game_holds_the_lock(self):
+        path = self.dir / "java.lock"
+        with open(path, "a+b") as other:
+
+            def build(java, classpath):
+                self.assertFalse(reference.taken(other))
+                return self.dir
+
+            says = [sys.executable, "-c", "print('[ref]\\tscene\\tone')"]
+            with (
+                mock.patch.dict(os.environ, {"RUSTCRAFT_JAVA_LOCK": str(path)}),
+                mock.patch.multiple(reference, TARGET=self.dir, installed=lambda: ("", ""), build=build, command=lambda *_: says),
+            ):
+                game = reference.run(self.dir / "java.log", "scene")
+                self.assertEqual(next(game), ["scene", "one"])
+                self.assertFalse(reference.taken(other))
+                self.assertEqual(list(game), [])
             self.assertTrue(reference.taken(other))
 
 

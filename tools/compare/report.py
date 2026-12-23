@@ -98,7 +98,9 @@ def table(rows: list[list[str]]) -> list[str]:
 
 
 def scene_rows(results: list[Result]) -> list[list[str]]:
-    return [[r.name, r.status, f"{r.events} events", r.says] for r in results]
+    # What a side does not hold is not part of "identical": said on the line itself.
+    held = [f", {len(r.not_held)} fields not compared" if r.not_held else "" for r in results]
+    return [[r.name, r.status, f"{r.events} events{less}", r.says] for r, less in zip(results, held)]
 
 
 def domain_rows(results: list[Result], faults: list[Fault]) -> list[list[str]]:
@@ -136,7 +138,7 @@ def write(folder: Path, about: dict, results: list[Result], faults: list[Fault],
         if r.differences:
             lines += [f"## {r.name}", "", f"`{replay(r.name)}`", ""]
             lines += [f"- {describe(name, d)}; {d.count} in all" for name, d in r.differences.items()] + [""]
-    lines += ["## Not compared: not held by our side", ""]
+    lines += ["## Not compared: not held by our side, or by the game where it is said", ""]
     lines += [f"- {r.name}: {', '.join(r.not_held)}" for r in results if r.not_held] + [""]
     lines += ["## Failures", "", *(f"- {line}" for line in failed or ["none"]), ""]
     (folder / "report.md").write_text("\n".join(lines), encoding="utf-8")
