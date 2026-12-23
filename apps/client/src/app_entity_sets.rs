@@ -43,6 +43,7 @@ pub(crate) fn name_tags(
     ents: &entities::Entities,
     players: &players::PlayerList,
     world: &World,
+    leashes: &hashbrown::HashMap<i32, i32>,
     eye: [f64; 3],
     (yaw, pitch): (f32, f32),
     pt: f32,
@@ -61,7 +62,19 @@ pub(crate) fn name_tags(
         return;
     }
     let painting = |variant| er.painting_size(variant);
-    let drawn = DrawnRule { ents, eye, pt, view_scale: er.view_scale, dims: &er.dims, painting: &painting, in_view, ids };
+    let view = environ::WorldView { grid: &world.grid, min_y: world.min_y, height: world.height };
+    let drawn = DrawnRule {
+        ents,
+        leashes,
+        state: &|x, y, z| view.state(x, y, z),
+        eye,
+        pt,
+        view_scale: er.view_scale,
+        dims: &er.dims,
+        painting: &painting,
+        in_view,
+        ids,
+    };
     let drawn = |e: &entities::Entity| drawn.drawn(e);
     let frame = TagFrame { eye, pt, target, hud_hidden: hidden, spectator, camera, detached, drawn: &drawn };
     let early = name_tag_early_reject_on();
@@ -74,7 +87,6 @@ pub(crate) fn name_tags(
     if picked.is_empty() {
         return;
     }
-    let view = environ::WorldView { grid: &world.grid, min_y: world.min_y, height: world.height };
     let light = |x, y, z| view.light_pair(x, y, z);
     let (right, up, _) = camera::axes(yaw, pitch);
     let queue = r.queue_handle();
@@ -91,6 +103,10 @@ pub(crate) fn name_tags(
 /// What tells whether the game draws an entity this frame: one it does not draw has no name.
 struct DrawnRule<'a> {
     ents: &'a entities::Entities,
+    /// Holder of each leashed entity.
+    leashes: &'a hashbrown::HashMap<i32, i32>,
+    /// Block state of the world.
+    state: &'a dyn Fn(i32, i32, i32) -> u32,
     eye: [f64; 3],
     pt: f32,
     /// Factor of the display distances (render distance and entity distance options).
@@ -102,8 +118,9 @@ struct DrawnRule<'a> {
 }
 
 impl DrawnRule<'_> {
-    /// Display distance of `e`, then its box widened by 0.5 in the field of view (what carries the
-    /// local player skips both), then the section of its block compiled and appeared.
+    /// Display distance of `e`, then its box widened by 0.5 in the field of view, or on a leash the
+    /// box around it and its holder (what carries the local player skips both), then the section of
+    /// its block compiled and appeared. A falling block is not drawn over the same block placed.
     fn drawn(&self, e: &entities::Entity) -> bool {
         if !e.passengers.is_empty() && self.ents.carries(e.id, self.ents.local, &[]) {
             return self.in_view.section_shown(e.pos.map(|v| v.floor() as i32));
@@ -113,6 +130,28 @@ impl DrawnRule<'_> {
         if !entity_render::within_render_distance(e, d2, self.view_scale, self.dims) {
             return false;
         }
+        if e.kind == "falling_block" {
+            let [x, y, z] = e.pos.map(|v| v.floor() as i32);
+            if (self.state)(x, y, z) == u32::try_from(e.data).unwrap_or(0) {
+                return false;
+            }
+        }
+        let bb = self.cull_box(e);
+        if crate::debug_render::cull_box_drawn(e, &bb, self.eye, self.in_view) {
+            return true;
+        }
+        let Some(holder) = self.leashes.get(&e.id).and_then(|&id| crate::misc::entity(self.ents, id)) else { return false };
+        // Only the box of the leashed entity is inflated by the 0.5 the test adds.
+        let held_by = self.cull_box(holder);
+        let both = rc_physics::Aabb {
+            min: std::array::from_fn(|i| bb.min[i].min(held_by.min[i] + 0.5)),
+            max: std::array::from_fn(|i| bb.max[i].max(held_by.max[i] - 0.5)),
+        };
+        crate::debug_render::cull_box_drawn(e, &both, self.eye, self.in_view)
+    }
+
+    /// Box of `e` as drawn this frame, that the game looks for in the field of view.
+    fn cull_box(&self, e: &entities::Entity) -> rc_physics::Aabb {
         let bb = match entity_render::display_cull_box(e) {
             Some((w, h)) => {
                 let (r, [x, y, z]) = (f64::from(w) / 2.0, e.pos);
@@ -120,8 +159,8 @@ impl DrawnRule<'_> {
             }
             None => e.bounding_box(self.dims, self.painting, crate::debug_render::framed_map(e, self.ids)).1,
         };
-        let bb = bb.offset(p[0] - e.pos[0], p[1] - e.pos[1], p[2] - e.pos[2]);
-        crate::debug_render::box_drawn_with_entity(e, &bb, self.eye, self.in_view)
+        let p = e.render_pos(self.pt);
+        entity_render::widened_cull_box(e, bb.offset(p[0] - e.pos[0], p[1] - e.pos[1], p[2] - e.pos[2]))
     }
 }
 

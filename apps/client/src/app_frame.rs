@@ -1041,6 +1041,7 @@ impl App {
             &self.entities,
             &self.players,
             &self.world,
+            &self.misc.leashes,
             shot.pos,
             (shot.yaw, shot.pitch),
             pt,

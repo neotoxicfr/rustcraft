@@ -182,24 +182,104 @@ fn neighbours_have_their_scaled_box() {
     assert!((cow.bb.max[0] - 6.0 - 2.0 * f64::from(DIMS[0])).abs() < 1e-5, "{:?}", cow.bb);
 }
 
+/// Tagged entities among those drawn from `eye`; `held`: leashed entities and their holder. The
+/// world is made of block state 5 at y = 64, empty elsewhere.
+fn shown_held(w: &World, eye: [f64; 3], view_scale: f64, in_view: &FrameVisibility, held: &[(i32, i32)]) -> Vec<i32> {
+    let leashes = held.iter().copied().collect();
+    let rule = DrawnRule {
+        ents: &w.ents,
+        leashes: &leashes,
+        state: &|_, y, _| if y == 64 { 5 } else { 0 },
+        eye,
+        pt: 1.0,
+        view_scale,
+        dims: &w.ents.dims,
+        painting: &|_| None,
+        in_view,
+        ids: &w.ids,
+    };
+    w.tagged(&TagFrame { eye, drawn: &|e| rule.drawn(e), ..FRAME })
+}
+
+fn shown_from(w: &World, eye: [f64; 3], view_scale: f64, in_view: &FrameVisibility) -> Vec<i32> {
+    shown_held(w, eye, view_scale, in_view, &[])
+}
+
+/// A leashed entity out of the field is still drawn, with its name, while its holder or the box
+/// around both shows; the section of its own block must be compiled all the same.
+#[test]
+fn leashed_entity_keeps_its_name_while_its_holder_shows() {
+    let eye = [8.5, 64.0, 8.5];
+    let (in_view, _) = FrameVisibility::scripted_for_tests(eye, &[], &[((0, 0), 8)], 8);
+    let mut w = World::new();
+    // Behind the camera; in front of it; behind it too; in front, in a section never compiled.
+    w.add(1, "cow", [8.5, 64.0, 2.5], vec![]);
+    w.add(2, "cow", [8.5, 64.0, 12.5], vec![]);
+    w.add(3, "cow", [10.5, 64.0, 2.5], vec![]);
+    w.add(4, "cow", [8.5, 64.0, 20.5], vec![]);
+    let shown = |held: &[(i32, i32)]| shown_held(&w, eye, 1.0, &in_view, held);
+    assert_eq!(shown(&[]), [2]);
+    assert_eq!(shown(&[(1, 2)]), [1, 2], "the holder shows");
+    assert_eq!(shown(&[(1, 3)]), [2], "neither shows");
+    assert_eq!(shown(&[(1, 99)]), [2], "holder not in the world");
+    assert_eq!(shown(&[(4, 2)]), [2], "section not compiled");
+    // To the right and to the left of the field: only the box around both crosses it.
+    w.add(5, "cow", [15.5, 64.0, 9.5], vec![]);
+    w.add(6, "cow", [1.5, 64.0, 9.5], vec![]);
+    assert_eq!(shown_held(&w, eye, 1.0, &in_view, &[]), [2]);
+    assert_eq!(shown_held(&w, eye, 1.0, &in_view, &[(5, 6)]), [2, 5], "between them");
+}
+
+/// The models that reach out of their box are looked for in a wider one; a plain minecart is not,
+/// one that shows a block is, upwards.
+#[test]
+fn wide_models_are_looked_for_in_a_wider_box() {
+    let widened = |kind: &str, values: Vec<(u8, Meta)>| {
+        let mut w = World::new();
+        w.add(1, kind, [0.0; 3], values);
+        let bb = rc_physics::Aabb { min: [-1.0, 0.0, -1.0], max: [1.0, 4.0, 1.0] };
+        let b = entity_render::widened_cull_box(&w.ents.map[&1], bb);
+        [b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2]].map(|v| (v * 1000.0).round() / 1000.0)
+    };
+    let plain = [-1.0, 0.0, -1.0, 1.0, 4.0, 1.0];
+    assert_eq!(widened("cow", vec![]), plain);
+    assert_eq!(widened("illusioner", vec![]), [-4.0, 0.0, -4.0, 4.0, 4.0, 4.0]);
+    assert_eq!(widened("sniffer", vec![]), [-1.6, -0.6, -1.6, 1.6, 4.6, 1.6]);
+    assert_eq!(widened("trident", vec![]), [-2.5, -1.5, -2.5, 2.5, 5.5, 2.5]);
+    assert_eq!(widened("happy_ghast", vec![]), [-1.0, -2.0, -1.0, 1.0, 4.0, 1.0]);
+    assert_eq!(widened("minecart", vec![]), plain);
+    assert_eq!(widened("chest_minecart", vec![]), [-1.0, 0.0, -1.0, 1.0, 4.375, 1.0]);
+    let shows = |offset| vec![(11, Meta::State(1)), (12, Meta::Int(offset))];
+    assert_eq!(widened("minecart", shows(16)), [-1.0, 0.0, -1.0, 1.0, 4.75, 1.0]);
+    assert_eq!(widened("minecart", shows(-16)), [-1.0, -0.75, -1.0, 1.0, 4.0, 1.0]);
+
+    // Just past the left side of the field: a sniffer still shows there, a cow no longer.
+    let eye = [8.5, 64.0, 8.5];
+    let (in_view, _) = FrameVisibility::scripted_for_tests(eye, &[], &[((0, 0), 8)], 8);
+    let mut w = World::new();
+    w.add(1, "cow", [15.5, 64.0, 12.1], vec![]);
+    w.add(2, "sniffer", [15.5, 64.0, 12.1], vec![]);
+    assert_eq!(shown_from(&w, eye, 1.0, &in_view), [2]);
+}
+
+/// A falling block that reached the cell where the same block is already placed is not drawn.
+#[test]
+fn landed_falling_block_has_no_name() {
+    let mut w = World::new();
+    w.add(1, "falling_block", [4.5, 64.2, 0.5], vec![]);
+    w.add(2, "falling_block", [4.5, 65.2, 0.5], vec![]);
+    w.add(3, "falling_block", [4.5, 64.2, 2.5], vec![]);
+    for (id, state) in [(1, 5), (2, 5), (3, 6)] {
+        w.ents.map.get_mut(&id).expect("block").data = state;
+    }
+    assert_eq!(shown_from(&w, FRAME.eye, 1.0, &FrameVisibility::everything()), [2, 3]);
+}
+
 /// Only what the game draws has a name: within its display distance (24 blocks for a ground item
 /// at view scale 1.5), in the field of view, in a section compiled and appeared. What carries the
 /// player keeps its name out of the field.
 #[test]
 fn name_tag_needs_a_drawn_entity() {
-    let shown_from = |w: &World, eye: [f64; 3], view_scale: f64, in_view: &FrameVisibility| {
-        let rule = DrawnRule {
-            ents: &w.ents,
-            eye,
-            pt: 1.0,
-            view_scale,
-            dims: &w.ents.dims,
-            painting: &|_| None,
-            in_view,
-            ids: &w.ids,
-        };
-        w.tagged(&TagFrame { eye, drawn: &|e| rule.drawn(e), ..FRAME })
-    };
     let mut w = World::new();
     w.add(1, "item", [30.5, 64.0, 0.5], vec![]);
     w.add(2, "item", [20.5, 64.0, 0.5], vec![]);

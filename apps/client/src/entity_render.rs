@@ -91,7 +91,7 @@ mod tests_state_textures;
 mod tests_block_entity_cracks;
 #[cfg(test)]
 mod tests_ecarts_m33;
-pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick};
+pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick, widened_cull_box};
 pub(crate) use objects::{DisplaySub, ObjectsFrame, TerrainLook, TextDraw};
 use transparency::EntityOit;
 

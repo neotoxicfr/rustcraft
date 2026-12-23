@@ -1799,18 +1799,18 @@ impl EntityRenderer {
             * Mat4::from_rotation_y(deg(180.0 - yaw))
             * Mat4::from_rotation_z(deg(-pitch))
             * hurt_shake(e, pt);
-        let (default, offset) = match k {
-            "chest_minecart" => (Some(self.default_state("minecraft:chest")), 8),
-            "furnace_minecart" => (Some(self.furnace_state(e.meta_bool(13))), 6),
-            "hopper_minecart" => (Some(self.default_state("minecraft:hopper")), 1),
-            "tnt_minecart" => (Some(self.default_state("minecraft:tnt")), 6),
-            "spawner_minecart" => (Some(self.default_state("minecraft:spawner")), 6),
-            "command_block_minecart" => (Some(self.default_state("minecraft:command_block")), 6),
-            _ => (None, 6),
+        let default = match k {
+            "chest_minecart" => Some(self.default_state("minecraft:chest")),
+            "furnace_minecart" => Some(self.furnace_state(e.meta_bool(13))),
+            "hopper_minecart" => Some(self.default_state("minecraft:hopper")),
+            "tnt_minecart" => Some(self.default_state("minecraft:tnt")),
+            "spawner_minecart" => Some(self.default_state("minecraft:spawner")),
+            "command_block_minecart" => Some(self.default_state("minecraft:command_block")),
+            _ => None,
         };
         let state = meta_state(e, 11).filter(|&s| s != 0).or(default);
         if let Some(state) = state {
-            let off = e.meta_int(12).unwrap_or(offset) as f32;
+            let off = e.meta_int(12).unwrap_or_else(|| minecart_block_offset(k)) as f32;
             let mut bm = m
                 * Mat4::from_scale(Vec3::splat(0.75))
                 * Mat4::from_translation(Vec3::new(-0.5, (off - 8.0) / 16.0, 0.5))
@@ -2147,6 +2147,40 @@ pub(crate) fn display_tick(e: &mut Entity) {
         });
     }
     e.display = Some(ds);
+}
+
+/// Box the game looks for in the field of view, from the box `bb` of the entity: wider for the
+/// models that reach out of it.
+pub(crate) fn widened_cull_box(e: &Entity, mut bb: rc_physics::Aabb) -> rc_physics::Aabb {
+    let sides = match e.kind.as_str() {
+        "illusioner" => [3.0, 0.0, 3.0],
+        "sniffer" => [f64::from(0.6f32); 3],
+        "trident" => [1.5; 3],
+        "happy_ghast" => {
+            bb.min[1] -= (bb.max[1] - bb.min[1]) / 2.0;
+            return bb;
+        }
+        k if is_minecart(k) => {
+            // Towards the block it shows.
+            let block = meta_state(e, 11).is_some_and(|s| s != 0) || k != "minecart";
+            let offset = e.meta_int(12).unwrap_or_else(|| minecart_block_offset(k));
+            return if block { bb.expand_towards([0.0, f64::from(offset) * 0.75 / 16.0, 0.0]) } else { bb };
+        }
+        _ => return bb,
+    };
+    rc_physics::Aabb {
+        min: std::array::from_fn(|i| bb.min[i] - sides[i]),
+        max: std::array::from_fn(|i| bb.max[i] + sides[i]),
+    }
+}
+
+/// Height of the block a minecart shows, in sixteenths, when the data does not say.
+fn minecart_block_offset(kind: &str) -> i32 {
+    match kind {
+        "chest_minecart" => 8,
+        "hopper_minecart" => 1,
+        _ => 6,
+    }
 }
 
 /// Box (width, height) of a display subject to out-of-view culling; `None` (never culled) while one of the two is 0, which is the default.

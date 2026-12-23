@@ -1105,10 +1105,15 @@ fn shown_by_renderer(
     box_drawn_with_entity(e, bb, s.eye, in_view)
 }
 
-/// The game's entity test on the box inflated by 0.5, the one the entity renderer asks
+/// The game's entity test on the box `bb` of the entity, widened for some models, then inflated by 0.5: the one the entity renderer asks
 /// (`FrameVisibility::entity_shown`): the box shows exactly when its entity is drawn. `eye`: camera
 /// position, whose integer part is the origin of the frame.
 pub(crate) fn box_drawn_with_entity(e: &Entity, bb: &Aabb, eye: [f64; 3], in_view: &FrameVisibility) -> bool {
+    cull_box_drawn(e, &crate::entity_render::widened_cull_box(e, *bb), eye, in_view)
+}
+
+/// [`box_drawn_with_entity`] from the box already widened.
+pub(crate) fn cull_box_drawn(e: &Entity, bb: &Aabb, eye: [f64; 3], in_view: &FrameVisibility) -> bool {
     let rel = Rel { origin: [eye[0].floor() as i32, eye[2].floor() as i32] };
     let (lo, hi) = rel.b(&Aabb { min: bb.min.map(|v| v - 0.5), max: bb.max.map(|v| v + 0.5) });
     let always = crate::entity_render::drawn_outside_the_field(e);
