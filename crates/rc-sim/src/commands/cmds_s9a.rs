@@ -635,7 +635,9 @@ impl Server {
         self.player_stands_up_to_ride();
         self.tell_players_aboard(veh.id, None);
         let me = self.player_passenger();
+        let first = veh.mount.passengers.is_empty();
         crate::mobs::mob::add_player_passenger(&mut veh.mount.passengers, me);
+        crate::mobs::recent::happy_ghast::on_passenger_added(self, &mut veh, first);
         let rank = veh.mount.passengers.iter().position(|p| *p == me).unwrap_or(0);
         let seat = self.seat_of(&veh, rank, None);
         self.mobs.mounts.riding.start_from(veh.pos());

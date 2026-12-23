@@ -348,7 +348,9 @@ impl Server {
             let mut rider = self.loaded_mob(passenger_kind, &passenger_type, pos, &p, facing, &mut its_riders);
             crate::mobs::end::shulker::asked_to_ride(&mut rider);
             rider.mount.vehicle = Some(m.id);
+            let first = m.mount.passengers.is_empty();
             m.mount.passengers.push(crate::mobs::mob::Passenger::Mob(rider.id));
+            crate::mobs::recent::happy_ghast::on_passenger_added(self, &mut m, first);
             if passenger_kind.non_controlling_rider() {
                 m.mount.passive_riders.push(rider.id);
             }

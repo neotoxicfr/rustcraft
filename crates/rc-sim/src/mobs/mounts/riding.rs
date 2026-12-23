@@ -317,7 +317,9 @@ impl Server {
             return false;
         }
         rider.mount.vehicle = Some(v.id);
+        let first = v.mount.passengers.is_empty();
         v.mount.passengers.push(Passenger::Mob(rider.id));
+        super::super::recent::happy_ghast::on_passenger_added(self, v, first);
         // G4-F07a: a mob that starts riding drops its lead (item on the ground).
         if super::super::leash::is_leashed(rider) {
             self.leash_drop(rider, true, true);

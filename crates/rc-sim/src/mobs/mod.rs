@@ -509,7 +509,9 @@ impl Server {
         if let Some(v) = vehicle {
             end::shulker::asked_to_ride(&mut m);
             m.mount.vehicle = Some(v.id);
+            let first = v.mount.passengers.is_empty();
             v.mount.passengers.push(mob::Passenger::Mob(m.id));
+            recent::happy_ghast::on_passenger_added(self, v, first);
             if kind.non_controlling_rider() {
                 v.mount.passive_riders.push(m.id);
             }
