@@ -336,6 +336,17 @@ fn the_ground_of_a_new_player_takes_a_tick() {
     assert_eq!(seen, [false, true]);
 }
 
+/// A bolt draws its UUID from its own generator, as every entity of the game: two bolts are told
+/// apart by it from one world to the next.
+#[test]
+fn a_bolt_draws_its_uuid() {
+    let (mut p, _dir) = new_world("cp09-bolt");
+    let _ = run(&mut p, "summon lightning_bolt 9.5 -60 9.5");
+    let uuid = p.s.mobs.mounts.bolts.last().expect("struck").uuid;
+    assert_eq!((uuid >> 76 & 15, uuid >> 62 & 3), (4, 2), "version and variant of a drawn one: {uuid:032x}");
+    assert_ne!(uuid as u64 & (u64::MAX >> 2), 0);
+}
+
 /// The next movement its client tells takes the player out of what holds it for the server too: its
 /// velocity is lost, so its body finds no ground in that tick.
 #[test]
