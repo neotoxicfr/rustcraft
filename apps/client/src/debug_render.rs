@@ -1094,6 +1094,7 @@ pub fn fill(r: &mut crate::render::Renderer, s: &Scene<'_>, in_view: &FrameVisib
     }
 }
 
+/// The frame carries a map (the box then covers the whole block).
 pub(crate) fn framed_map(e: &Entity, ids: &crate::stack::ComponentIds) -> bool {
     matches!(e.kind.as_str(), "item_frame" | "glow_item_frame")
         && matches!(e.meta.get(&9), Some(rc_proto_v777::entity::Meta::Item(Some(st)))
