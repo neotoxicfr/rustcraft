@@ -539,9 +539,9 @@ fn main() {
 }
 
 #[cfg(test)]
-mod tests_ecarts_m33;
-#[cfg(test)]
 mod tests_ecarts_m42;
+#[cfg(test)]
+mod tests_ecarts_m33;
 
 #[cfg(test)]
 mod tests {
