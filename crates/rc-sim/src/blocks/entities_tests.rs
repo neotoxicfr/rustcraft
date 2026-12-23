@@ -13,7 +13,9 @@ fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     Some((p, dir))
 }
 
-const BASE: &str = "fill 100 -60 100 131 -60 131 minecraft:stone\nfill 100 -59 100 131 -40 131 minecraft:air\n";
+/// Floor of the scenes, and the player above it: a chunk ticks only near a player (its view distance
+/// is 2 here), or forced, and the copy of the test world has no forced chunk.
+const BASE: &str = "fill 100 -60 100 131 -60 131 minecraft:stone\nfill 100 -59 100 131 -40 131 minecraft:air\nplayer 116 -30 116 0 0\n";
 
 fn name_at(p: &Probe, at: P) -> String {
     state_string(&p.s, p.s.get(at))
