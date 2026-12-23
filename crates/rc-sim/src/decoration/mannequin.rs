@@ -216,7 +216,7 @@ impl Server {
         }
         // Any hurt whose source is the player, once past the cooldown.
         if by == Some(Ent::Player) {
-            self.s9_player_hurt_living(Some(Who::E(E::Other(id))), ty, amount.max(0.0), damage, false);
+            self.s9_player_hurt_living(Who::E(E::Other(id)), ty, amount.max(0.0), damage, false);
         }
         true
     }

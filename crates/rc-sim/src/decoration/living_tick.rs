@@ -160,6 +160,8 @@ impl Server {
     pub(super) fn living_tick(&mut self, i: usize, pos: [f64; 3], first_tick: bool) {
         let live = &mut self.deco.live[i];
         live.tick_count += 1;
+        let last = live.last_known.replace(pos).unwrap_or(pos);
+        live.known_speed = std::array::from_fn(|k| pos[k] - last[k]);
         let stand = live.kind == DKind::Stand;
         let wet = self.living_fluids(i, stand, first_tick);
         self.living_fire_tick(i, stand, wet.lava > 0.0);

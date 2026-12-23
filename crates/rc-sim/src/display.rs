@@ -732,17 +732,7 @@ impl Server {
             }
         }
         for (c, k, kb) in hits {
-            let Some((id, n)) = self.entities.get_mut(&c).and_then(|l| l.get_mut(k)) else { continue };
-            let id = *id;
-            let old = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
-            let new = [old[0] + kb[0], old[1] + kb[1], old[2] + kb[2]];
-            crate::nbtio::set(n, "Motion", Nbt::List(new.iter().map(|&v| Nbt::Double(v)).collect()));
-            let visible = crate::decoration::client_visible(n);
-            self.life.drop_chunks.insert(c);
-            if visible && crate::mobs::track::velocity_changed(old, new) {
-                let velocity = crate::mobs::track::lp_quantize(new);
-                let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity }));
-            }
+            self.push_still(c, k, kb);
         }
         for i in 0..self.proj.clouds.len() {
             let c = &self.proj.clouds[i];
@@ -797,19 +787,41 @@ impl Server {
         }
     }
 
-    /// Player hit on entity `id`; true if it is an interaction entity (handled). The hit is
-    /// recorded and `player_hurt_entity` fires (generic damage, 1 dealt and taken); without
-    /// `response` the attack stops there, otherwise it goes on as on a target that takes no
-    /// damage (charge spent, knockback sound when sprinting at full charge, "no damage" sound).
-    pub(crate) fn interaction_attacked(&mut self, id: i32) -> bool {
-        let Some((c, i)) = self.interaction_target(id) else { return false };
-        if self.game_mode == 3 || self.life.vit.dead {
-            return true;
+    /// Motion `kb` added to the compound of slot `k` of chunk `c`, an entity that never moves by
+    /// itself (`blast_push_still`).
+    pub(crate) fn push_still(&mut self, c: (i32, i32), k: usize, kb: [f64; 3]) {
+        let Some((id, n)) = self.entities.get_mut(&c).and_then(|l| l.get_mut(k)) else { return };
+        let id = *id;
+        let old = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
+        let new = [old[0] + kb[0], old[1] + kb[1], old[2] + kb[2]];
+        crate::nbtio::set(n, "Motion", Nbt::List(new.iter().map(|&v| Nbt::Double(v)).collect()));
+        let visible = crate::decoration::client_visible(n);
+        self.life.drop_chunks.insert(c);
+        if visible && crate::mobs::track::velocity_changed(old, new) {
+            let velocity = crate::mobs::track::lp_quantize(new);
+            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity }));
         }
+    }
+
+    /// The player's attack reaches interaction entity `id` (`None`: not one): recorded, and
+    /// `player_hurt_entity` fires (generic damage, 1 dealt and taken). True if the attack goes on
+    /// (`response`).
+    pub(crate) fn interaction_struck(&mut self, id: i32) -> Option<bool> {
+        let (c, i) = self.interaction_target(id)?;
         self.interaction_record(c, i, "attack");
         let dmg = crate::progress::pred::Dmg::plain("minecraft:generic");
         self.trig_player_hurt_entity(Some(crate::progress::pred::Who::E(E::Other(id))), &dmg, 1.0, 1.0, false);
-        if !get_bool(&self.entities[&c][i].1, "response") {
+        Some(get_bool(&self.entities[&c][i].1, "response"))
+    }
+
+    /// Player hit on entity `id`; true if it is an interaction entity (handled). Without
+    /// `response` the attack stops there, otherwise it goes on as on a target that takes no
+    /// damage (charge spent, knockback sound when sprinting at full charge, "no damage" sound).
+    pub(crate) fn interaction_attacked(&mut self, id: i32) -> bool {
+        if self.interaction_target(id).is_none() {
+            return false;
+        }
+        if self.game_mode == 3 || self.life.vit.dead || self.interaction_struck(id) != Some(true) {
             return true;
         }
         // Damage of a charge-weighted hit (enchantment bonus only counts when the base is

@@ -438,6 +438,7 @@ impl Server {
             .crystals
             .iter()
             .filter(|c| !c.removed && Some(c.id) != exclude && super::mth::dist2(c.pos, center).sqrt() / reach <= 1.0)
+            .filter(|c| self.blast_may_hurt_object(c.uuid))
             .map(|c| c.id)
             .collect();
         for id in ids {
@@ -451,6 +452,7 @@ impl Server {
                 !p.removed
                     && p.kind == crate::projectiles::PKind::ShulkerBullet
                     && super::mth::dist2(p.pos, center).sqrt() / reach <= 1.0
+                    && self.blast_may_hurt_object(p.uuid)
             })
             .map(|p| p.id)
             .collect();

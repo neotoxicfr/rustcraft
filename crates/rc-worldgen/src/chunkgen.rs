@@ -1123,8 +1123,8 @@ impl DimGen {
                 // neighbours, always in the region of whoever places them: their recorded state
                 // (kept height) is re-read before, the current state rewritten after, both on the
                 // start lists held here, which the placement uses too. Another task's insertion
-                // can empty the start cache at any time: a list read from it again would hold
-                // fresh pieces, never restored, whose placement is not seen.
+                // can empty the start cache at any time: a list it let go before this one was
+                // taken holds other pieces, never restored, whose placement is not seen.
                 // The spider corridors of a mineshaft come from farther: the caller has read back
                 // the flag of those born outside the region (generation thread,
                 // `read_back_far_corridors`), and writes it again after.
@@ -1493,8 +1493,8 @@ mod tests {
     }
 
     /// The start cache emptied at each insertion (another task's work, here made constant), on a
-    /// swamp hut whose chunk loses its list that way before the end of its own decoration: the
-    /// height kept when the hut was placed is still recorded.
+    /// swamp hut: the list its decoration holds stays the cache's, and the height kept when the hut
+    /// was placed is recorded.
     #[test]
     fn placement_state_recorded_when_the_start_cache_empties() {
         let Some(w) = world_data() else { return };
@@ -1504,21 +1504,23 @@ mod tests {
         sg.reset_start_cache(false);
         sg.set_start_table_capacity(0);
         let (sg, t) = (dg.structures.clone().unwrap(), dg.structure_terrain().unwrap());
-        // Does the cache, after the walk of the references, hold another list than the walk's?
-        let dropped = |s: &Start| {
-            let walked = sg.references(s.cx, s.cz, t, &dg.blocks);
-            let cached = sg.starts(s.cx, s.cz, t, &dg.blocks);
-            !walked.values().flatten().any(|l| Arc::ptr_eq(l, &cached))
-        };
         let (cx, cz) = (0..200)
             .flat_map(|r: i32| {
                 (-r..=r).flat_map(move |x| (-r..=r).map(move |z| (x, z))).filter(move |(x, z)| x.abs() == r || z.abs() == r)
             })
             .find(|&(x, z)| {
                 let starts = dg.structure_starts(x, z);
-                starts.iter().any(|s| sg.defs[s.structure].id == "minecraft:swamp_hut" && dropped(s))
+                starts.iter().any(|s| sg.defs[s.structure].id == "minecraft:swamp_hut")
             })
-            .expect("swamp hut dropped from the cache");
+            .expect("a swamp hut");
+        // The list held stays through the emptyings of a whole walk; let go, it leaves.
+        let held = dg.structure_starts(cx, cz);
+        let alone = Arc::downgrade(&held);
+        drop(sg.references(cx, cz, t, &dg.blocks));
+        assert!(Arc::ptr_eq(&held, &dg.structure_starts(cx, cz)), "a held list left the cache");
+        drop(held);
+        drop(sg.references(cx + 40, cz, t, &dg.blocks));
+        assert!(alone.upgrade().is_none(), "a list nobody holds stayed in the cache");
         let ring: [(i32, i32); 9] = std::array::from_fn(|i| (cx + i as i32 % 3 - 1, cz + i as i32 / 3 - 1));
         let mut cache = BiomeCache::default();
         dg.prepare_biomes(&mut cache, &ring);

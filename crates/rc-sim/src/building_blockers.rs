@@ -6,15 +6,16 @@
 use rc_physics::Aabb;
 
 use crate::blocks::Kind;
+use crate::blocks::entities::FALLING_SIZE;
 use crate::server::Server;
 
 /// No entity to leave out of the search (a placement is made for no entity).
 pub(crate) const NO_ENTITY: i32 = -1;
 
-/// Box of a falling block or of primed TNT at `p` (both 0.98 wide and high).
+/// Box of a falling block or of primed TNT at `p`.
 pub(crate) fn moving_block_box(p: [f64; 3]) -> Aabb {
-    const HALF: f64 = 0.98 / 2.0;
-    Aabb { min: [p[0] - HALF, p[1], p[2] - HALF], max: [p[0] + HALF, p[1] + 0.98, p[2] + HALF] }
+    const HALF: f64 = FALLING_SIZE / 2.0;
+    Aabb { min: [p[0] - HALF, p[1], p[2] - HALF], max: [p[0] + HALF, p[1] + FALLING_SIZE, p[2] + HALF] }
 }
 
 impl Server {

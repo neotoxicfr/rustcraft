@@ -227,6 +227,10 @@ struct Live {
     stuck: [f64; 3],
     /// In powder snow at its last crossed-block pass (its freezing does not thaw).
     in_powder_snow: bool,
+    /// Armor stand, mannequin: where its last tick started, and how far it had moved since the one
+    /// before (the speed a spear reads).
+    last_known: Option<[f64; 3]>,
+    known_speed: [f64; 3],
 }
 
 impl Live {
@@ -254,6 +258,8 @@ impl Live {
             was_in_water: false,
             stuck: [0.0; 3],
             in_powder_snow: false,
+            last_known: None,
+            known_speed: [0.0; 3],
         }
     }
 }
@@ -481,7 +487,7 @@ fn named(id: &str, e: &Nbt) -> Stack {
 }
 
 /// Invulnerable for good or for the ticks it has left: every ordinary hit is refused.
-fn invulnerable(e: &Nbt) -> bool {
+pub(crate) fn invulnerable(e: &Nbt) -> bool {
     flag(e, "Invulnerable") || int(e, "invulnerable_time").is_some_and(|left| left > 0)
 }
 
@@ -1129,9 +1135,12 @@ impl Server {
             let o = [pos[0] - center[0], pos[1] + eye - center[1], pos[2] - center[2]];
             let olen = (o[0] * o[0] + o[1] * o[1] + o[2] * o[2]).sqrt();
             let exposure = f64::from(self.seen_percent(center, &b));
-            let refused = (by_mob && !griefing) || self.deco_refuses_blast(k, &e, ty, by);
+            let spared = !self.blast_may_hurt_object(nbtio::uuid(e.get("UUID")).unwrap_or(0));
+            let refused = spared || (by_mob && !griefing) || self.deco_refuses_blast(k, &e, ty, by);
             if matches!(k, DKind::Stand | DKind::Mannequin) {
-                if k == DKind::Mannequin {
+                if k == DKind::Mannequin && spared {
+                    // Unhurt, still pushed below.
+                } else if k == DKind::Mannequin {
                     let pow = (1.0 - dist) * exposure;
                     let dmg = ((pow * pow + pow) / 2.0 * 7.0 * double + 1.0) as f32;
                     self.mannequin_hurt(id, ty, dmg, by, Some(center));
@@ -1223,7 +1232,8 @@ impl Server {
             return None;
         }
         let reach = self.deco_blast_reach(compound, blast.center, blast.diameter)?;
-        let refused = blast.refused_by_rule || self.deco_refuses_blast(kind, compound, blast.ty, blast.by);
+        let spared = !self.blast_may_hurt_object(nbtio::uuid(compound.get("UUID")).unwrap_or(0));
+        let refused = spared || blast.refused_by_rule || self.deco_refuses_blast(kind, compound, blast.ty, blast.by);
         let living = matches!(kind, DKind::Stand | DKind::Mannequin);
         // A smashed stand or a killed attached decoration does not read its exposure: deciding
         // these first spares the rays cast towards its box (the blast's dominant cost).
@@ -1240,7 +1250,7 @@ impl Server {
             // by the resistance read before any hurt (as the former copy did).
             let strength = (1.0 - dist) * exposure * (1.0 - self.deco_knockback_resistance(kind, compound));
             let knockback = crate::mobs::mth::normalize(to_eye).map(|v| v * strength);
-            if kind == DKind::Mannequin {
+            if kind == DKind::Mannequin && !spared {
                 let power = (1.0 - dist) * exposure;
                 let damage = ((power * power + power) / 2.0 * 7.0 * blast.diameter + 1.0) as f32;
                 return Some(DecoBlastEffect::HurtMannequin { damage, knockback });
@@ -1754,6 +1764,21 @@ impl Server {
             }
         }
         true
+    }
+
+    /// What a player's attack does first to the attached entity `id`: nothing where the player may
+    /// not interact, otherwise a hit of 0, which is enough to bring it down. True: the attack ends
+    /// there; false: the hit was refused, the attack goes on.
+    pub(crate) fn attached_skips_player_attack(&mut self, id: i32) -> bool {
+        let Some(e) = self.deco_nbt(id).cloned() else { return true };
+        let Some(k) = kind_of(&e) else { return true };
+        !self.may_interact(self.attached_pos(k, &e))
+            || self.attached_hurt(id, k, &e, "minecraft:player_attack", Some(crate::mobs::mob::Ent::Player))
+    }
+
+    /// Speed known to the server of armor stand or mannequin `id`, per tick.
+    pub(crate) fn deco_known_speed(&self, id: i32) -> Option<[f64; 3]> {
+        self.deco.live.iter().find(|l| l.id == id && !l.removed).map(|l| l.known_speed)
     }
 
     /// Player right click on a decoration; true if the entity is one (handled).

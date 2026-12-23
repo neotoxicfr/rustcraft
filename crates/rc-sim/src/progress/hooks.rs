@@ -172,13 +172,13 @@ impl Server {
         }
     }
 
-    /// `player_hurt_entity` for a hit of type `ty` from the current player on another LAN player
-    /// (whom the entity predicates do not describe yet): damage received, after the shield,
-    /// parried, as the victim's hurt reported them.
-    pub(crate) fn s9_player_hurt_player(&mut self, ty: &str, original: f32, taken: f32, blocked: bool) {
+    /// `player_hurt_entity` for a hit of type `ty` from the current player on the other LAN player
+    /// of entity id `victim`: damage received, after the shield, parried, as the victim's hurt
+    /// reported them.
+    pub(crate) fn s9_player_hurt_player(&mut self, victim: i32, ty: &str, original: f32, taken: f32, blocked: bool) {
         let dmg =
             Dmg { ty: ty.into(), source: Some(Who::E(E::Player)), direct: Some(Who::E(E::Player)), pos: Some(self.pos) };
-        self.trig_player_hurt_entity(None, &dmg, original, taken, blocked);
+        self.trig_player_hurt_entity(Some(Who::E(E::OtherPlayer(victim))), &dmg, original, taken, blocked);
     }
 
     /// The current player killed another player (`victim`: their score name): statistic,

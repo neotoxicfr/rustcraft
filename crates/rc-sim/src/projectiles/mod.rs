@@ -401,6 +401,13 @@ pub struct Projs {
     pub blast_next: Option<(i32, rc_proto::nbt::Nbt)>,
     /// That entity during its explosion (out of its list: found by identifier through it).
     pub blast_ent: Option<(i32, rc_proto::nbt::Nbt)>,
+    /// Entity about to explode that is still on its scoreboard team by then (TNT minecart, fireball,
+    /// wither skull, crystals of the dragon ritual; an End crystal set off and a primed TNT leave the
+    /// world first, and their team with it): taken by the explosion.
+    pub blast_by_next: Option<u128>,
+    /// That entity, or the exploding mob, during its explosion: it spares the members of its team
+    /// without friendly fire.
+    pub blast_by: Option<u128>,
     /// Local network: a hit on another player while it is resolved on that player's side
     /// (`other_players.rs`).
     pub other_player_hit: Option<Box<other_players::OtherPlayerHit>>,
@@ -742,6 +749,16 @@ impl Proj {
         self.set_meta(8, Meta::Byte(f));
         self.set_meta(9, Meta::Byte(self.pierce as i8));
         self.set_meta(10, Meta::Bool(self.in_ground));
+    }
+
+    /// A push (blast, stab) added to the velocity and told at the next tracking. Nothing pushes a
+    /// wind charge, nor an arrow stuck in a block.
+    pub(crate) fn push(&mut self, by: [f64; 3]) {
+        if self.kind.wind() || self.in_ground {
+            return;
+        }
+        self.vel = std::array::from_fn(|k| self.vel[k] + by[k]);
+        self.needs_sync = true;
     }
 
     /// On fire for the game's rules: a wither skull and a shulker bullet never are, even while

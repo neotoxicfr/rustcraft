@@ -1170,6 +1170,7 @@ impl Server {
                 self.prog.expl_cause_next = Some("minecraft:fireball"); // W8c
                 self.carts.blast_direct = Some(true); // G5-F06: the ball burns
                 self.deco.blast_wet = p.in_water; // direct source: the fireball
+                self.proj.blast_by_next = Some(p.uuid);
                 self.explode_core(None, by, None, p.pos, p.power as f32, griefing, ty);
                 self.prog.expl_cause_next = None;
                 self.mobs.fireballs.direct_large = false;

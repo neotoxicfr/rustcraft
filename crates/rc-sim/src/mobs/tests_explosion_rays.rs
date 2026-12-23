@@ -274,17 +274,19 @@ fn run_scenes(tag: &str, before: impl FnOnce() + Send + 'static) -> Option<Vec<(
         .ok()
 }
 
-/// Digests of the code before the shared walker (recorded on Windows, on `main` 2e768c2f).
+/// Digests of the code before the shared walker (recorded on Windows, on `main` 2e768c2f), then with
+/// the size and the drag of TNT in single precision (all of them the former ones again without it,
+/// measured).
 const FROZEN: &[(&str, &str)] = &[
-    ("primed tnt", "14b14d27de93c87f"),
-    ("cells", "f8f3aca12fd38e89"),
-    ("items", "d4a59b02c01ac18f"),
-    ("mobs", "efe03ced8e874517"),
+    ("primed tnt", "3b0354af9d506a88"),
+    ("cells", "2af87e7b2ea293f0"),
+    ("items", "805529d2f9557a75"),
+    ("mobs", "e171a3bd019b21db"),
     ("decorations", "eb3c7dd8ef42a80d"),
     // Player boxes in single precision; with the former double sizes c57c813a84dd981a again. Then
     // ECART-M12: the player's velocity on the server is simulated at each tick; with the former
     // damping and sending alone put back 7dc2629fbc8f8e6f again (measured).
-    ("player", "43cdee8cfb633846"),
+    ("player", "5f8fd7391320a3c4"),
     ("blocks", "8034538fd1394bb7"),
 ];
 

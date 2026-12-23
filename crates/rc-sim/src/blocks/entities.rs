@@ -457,7 +457,8 @@ fn leak_name(n: &str) -> &'static str {
     g.entry(n.to_owned()).or_insert_with(|| Box::leak(format!("minecraft:{n}").into_boxed_str()))
 }
 
-const FALLING_SIZE: f64 = 0.98;
+/// Width and height of a falling block and of primed TNT (single precision, as the game holds them).
+pub(crate) const FALLING_SIZE: f64 = 0.98f32 as f64;
 
 /// Primed TNT or falling block of slot `i` pushed by a moving block, its body `b` taken out of
 /// it; the slot follows each push, then the blocks the push crossed act on it.
@@ -911,7 +912,8 @@ impl Server {
                 }
             }
         }
-        e.vel = [e.vel[0] * 0.98, e.vel[1] * 0.98, e.vel[2] * 0.98];
+        // Single-precision drag, like the one the client foresees.
+        e.vel = e.vel.map(|v| v * f64::from(0.98f32));
     }
 
     /// The data the falling block `e` carried go to the block entity it became at `p`, over what
@@ -1340,14 +1342,16 @@ impl Server {
             let kb = o.dir.map(|v| v * kp);
             match o.slot {
                 BlastObjectSlot::Sim(i) => {
+                    let hurt = hurt.is_some() && self.blast_may_hurt_object(self.bs.entities.list[i].uuid);
                     let e = &mut self.bs.entities.list[i];
                     e.vel = [e.vel[0] + kb[0], e.vel[1] + kb[1], e.vel[2] + kb[2]];
                     e.track.needs_sync = true;
                     // The falling block registers a hit (velocity returned right away); the TNT does not.
-                    e.track.sync_velocity |= !matches!(e.kind, EntKind::Tnt(_)) && hurt.is_some();
+                    e.track.sync_velocity |= !matches!(e.kind, EntKind::Tnt(_)) && hurt;
                 }
                 BlastObjectSlot::Item(k) => {
                     let damage = blast_damage(o.dist, exposure, double);
+                    let hurt = hurt.filter(|_| self.blast_may_hurt_object(self.life.drops[k].uuid));
                     let hit = hurt.is_some_and(|(ty, by)| self.item_hurt_at(k, ty, damage, by));
                     if let Some(d) = self.life.drops.get_mut(k).filter(|d| !d.is_removed()) {
                         d.push_sync(kb, hit);
@@ -1355,6 +1359,7 @@ impl Server {
                 }
                 BlastObjectSlot::Orb(k) => {
                     let damage = blast_damage(o.dist, exposure, double);
+                    let hurt = hurt.filter(|_| self.blast_may_hurt_object(self.life.orbs[k].uuid));
                     let hit = hurt.is_some_and(|(ty, by)| self.orb_hurt_at(k, ty, damage, by));
                     if let Some(orb) = self.life.orbs.get_mut(k).filter(|orb| !orb.is_removed()) {
                         orb.push_sync(kb, hit);
@@ -1438,26 +1443,28 @@ impl Server {
             };
             let kp = (1.0 - dist) * exposure * mult;
             let kb = dir.map(|v| v * kp);
+            let hurt = hurt.is_some() && self.blast_may_hurt_object(e.uuid);
             let e = &mut self.bs.entities.list[i];
             e.vel = [e.vel[0] + kb[0], e.vel[1] + kb[1], e.vel[2] + kb[2]];
             e.track.needs_sync = true;
             // The falling block registers a hit (velocity returned right away); the TNT does not.
-            e.track.sync_velocity |= !tnt && hurt.is_some();
+            e.track.sync_velocity |= !tnt && hurt;
         }
         // Only the item on the ground escapes the blast when neither the rule nor the explosion touch
         // the blocks; the falling block and the orb always take it.
-        let items: Vec<(i32, [f64; 3])> = if blocklike {
-            self.life.drops.iter().filter(|d| !d.is_removed()).map(|d| (d.id, d.pos)).collect()
+        let items: Vec<(i32, u128, [f64; 3])> = if blocklike {
+            self.life.drops.iter().filter(|d| !d.is_removed()).map(|d| (d.id, d.uuid, d.pos)).collect()
         } else {
             Vec::new()
         };
-        for (id, pos) in items {
+        for (id, uuid, pos) in items {
             let h = 0.125;
             let b = Aabb { min: [pos[0] - h, pos[1], pos[2] - h], max: [pos[0] + h, pos[1] + 0.25, pos[2] + h] };
             let Some((dist, dir, exposure)) = blast(self, pos, [pos[0], pos[1] + f64::from(0.2125f32), pos[2]], &b)
             else {
                 continue;
             };
+            let hurt = hurt.filter(|_| self.blast_may_hurt_object(uuid));
             let hit = hurt.is_some_and(|(ty, by)| self.item_hurt(id, ty, damage(dist, exposure), by));
             let kp = (1.0 - dist) * exposure * mult;
             let kb = dir.map(|v| v * kp);
@@ -1465,15 +1472,16 @@ impl Server {
                 d.push_sync(kb, hit);
             }
         }
-        let orbs: Vec<(i32, [f64; 3])> =
-            self.life.orbs.iter().filter(|o| !o.is_removed()).map(|o| (o.id, o.pos)).collect();
-        for (id, pos) in orbs {
+        let orbs: Vec<(i32, u128, [f64; 3])> =
+            self.life.orbs.iter().filter(|o| !o.is_removed()).map(|o| (o.id, o.uuid, o.pos)).collect();
+        for (id, uuid, pos) in orbs {
             let h = 0.25;
             let b = Aabb { min: [pos[0] - h, pos[1], pos[2] - h], max: [pos[0] + h, pos[1] + 0.5, pos[2] + h] };
             let Some((dist, dir, exposure)) = blast(self, pos, [pos[0], pos[1] + f64::from(0.425f32), pos[2]], &b)
             else {
                 continue;
             };
+            let hurt = hurt.filter(|_| self.blast_may_hurt_object(uuid));
             let hit = hurt.is_some_and(|(ty, by)| self.orb_hurt(id, ty, damage(dist, exposure), by));
             let kp = (1.0 - dist) * exposure * mult;
             let kb = dir.map(|v| v * kp);

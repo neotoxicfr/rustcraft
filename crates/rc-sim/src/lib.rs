@@ -165,6 +165,7 @@ mod tests_kept_entity_chunks; // kept compounds: dirty chunk on change, refiled 
 mod ench_fx; // G5-F04: enchantment effects (protection, armor effectiveness, after-hit effects)
 mod mace; // G5-F04: smash attack
 mod player_spear; // the player's spear: stab, charge of a held use
+mod spear_objects; // what a spear does to everything that is neither a mob nor a player
 #[cfg(test)]
 mod tests_g5f04;
 #[cfg(test)]
@@ -429,6 +430,8 @@ mod tests_ecarts_m05; // portals taken with everything a vehicle carries, leads 
 mod tests_ecarts_m21; // clone, place, locate poi, structure and test blocks, border precision
 #[cfg(test)]
 mod tests_ecarts_m39; // name and type of the world told on login and on a change of world
+#[cfg(test)]
+mod tests_ecarts_m43; // team damage, a player's own boat, summoned yaw, spears on what is no creature
 #[cfg(test)]
 mod tests_ecarts_m34; // a tamed animal is in the team of its owner
 #[cfg(test)]
