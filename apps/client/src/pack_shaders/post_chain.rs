@@ -120,6 +120,8 @@ pub(crate) struct PackEffects {
     /// Effects of the packs; the place of one is its number ([`Effect::Pack`]).
     ids: Vec<String>,
     states: Vec<State>,
+    /// Numbers of those in the list of the last frame.
+    applied: Vec<u16>,
     /// Opened for the first effect asked for; `Some(None)`: missing.
     compiler: Option<Option<Compiler>>,
     give_up: GiveUp,
@@ -136,7 +138,8 @@ impl PackEffects {
         let (compiler, give_up, turn) = (None, GiveUp::default(), None);
         let copies = Copies::new(&shaders.replaced);
         let used = shaders.unjudged.is_none() && (!ids.is_empty() || copies.any());
-        used.then_some(PackEffects { shaders, assets, ids, states, compiler, give_up, turn, copies })
+        let applied = Vec::new();
+        used.then_some(PackEffects { shaders, assets, ids, states, applied, compiler, give_up, turn, copies })
     }
 
     /// Number of the effect `id` if the packs decide of it, even by hiding it.
@@ -162,8 +165,8 @@ impl PackEffects {
 
     /// Before a frame of this format, of the size in `values`, that applies `effects`: builds what the packs draw in it
     /// on its first use, takes out of the list the effects the game ignores, and gives back the images of those no longer
-    /// asked for. What the effects of the [`Moments`] keep from one frame to the next outlives that, like in the game;
-    /// what the others keep does not.
+    /// asked for. What the effects of the [`Moments`] keep from one frame to the next outlives that, like in the game,
+    /// unless they leave the list; what the others keep does not.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
@@ -185,6 +188,7 @@ impl PackEffects {
             let State::Ready(ready) = state else { continue };
             match own_moment(id) {
                 _ if effects.contains(&Effect::Pack(number)) => {}
+                _ if self.applied.contains(&number) => ready.images = None,
                 Some(true) => {}
                 Some(false) => ready.keep_only_the_kept(&self.shaders.replaced.sources.chains[id]),
                 None => ready.images = None,
@@ -193,9 +197,11 @@ impl PackEffects {
         effects.retain_mut(|effect| {
             let Effect::Pack(number) = *effect else { return true };
             let n = usize::from(number);
-            // The silhouettes are not for the effects of the frame.
+            // An effect of the frame is only given the frame. One that names another image is ignored: for those that
+            // have a moment of their own, that says nothing of what happens then.
             let chain = self.shaders.replaced.sources.chains.get(&self.ids[n]);
-            if chain.is_some_and(|chain| self.ids[n] == OUTLINE && chain.images_of_the_game().contains(OUTLINE)) {
+            let given = |chain: &Chain| chain.images_of_the_game().iter().all(|image| *image == FRAME);
+            if own_moment(&self.ids[n]).is_some() && chain.is_some_and(|chain| !given(chain)) {
                 return false;
             }
             self.make_ready(n, device, queue, frame);
@@ -205,6 +211,11 @@ impl PackEffects {
                 _ => false,
             }
         });
+        self.applied.clear();
+        self.applied.extend(effects.iter().filter_map(|effect| match effect {
+            Effect::Pack(number) => Some(*number),
+            _ => None,
+        }));
         for (id, asked) in [(OUTLINE, moments.outline), (MENU_BLUR, moments.menu)] {
             if let Some(n) = self.number(id).filter(|_| asked) {
                 self.make_ready(usize::from(n), device, queue, frame);

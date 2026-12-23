@@ -22,7 +22,7 @@ use crate::entity_render::{items_3d_lights, world_lights};
 use crate::gpu_time::Role;
 use crate::pack_shaders::copies::FullScreen;
 use crate::pack_shaders::post_chain::{DepthsRead, Drawn, GameImages, Moments};
-use crate::pack_shaders::uniforms::FrameValues;
+use crate::pack_shaders::uniforms::{FrameValues, time_for_effects};
 use crate::perf_log::ListStage;
 use crate::present_watch::Stage;
 use crate::sky::SkyOrder;
@@ -171,11 +171,12 @@ impl Renderer {
         let directions = |lights: [[f32; 4]; 2]| lights.map(|[x, y, z, _]| [x, y, z]);
         let fog = &env.fog;
         let ([r, g, b, a], [sky_end, cloud_end]) = (fog.color, [fog.sky_end, fog.cloud_end]);
+        let (game_time, partial_tick) = time_for_effects(self.post_time, self.show_panorama);
         let values = FrameValues {
             camera: eye,
             glint_strength: self.entities.as_ref().map_or(0.0, |e| e.glint.1),
-            game_time: self.post_time.0,
-            partial_tick: self.post_time.1,
+            game_time,
+            partial_tick,
             size,
             menu_blur: self.post_blur,
             rgss: self.rgss,

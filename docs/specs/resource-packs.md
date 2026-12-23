@@ -335,7 +335,9 @@ the first use of the effect, once per load of the resources.
   the notification has a second line, `resourcePack.runtime_failure`. If only packs of the server or of the world are left,
   the session ends on the title screen with `resourcePack.load_fail` alone.
 - Two effects have a moment of their own; their persistent images are kept from one use to the next (new size or reload
-  apart), and one that does not compile, or that names an image it is not given, gives up the packs:
+  apart), and one that does not compile, or that names an image it is not given, gives up the packs. Asked for by
+  `/posteffect`, they are effects of the frame like the others: one that names another image is only ignored, and one
+  that leaves the list loses its persistent images:
   - `entity_outline`, once the world is drawn: it may name `minecraft:entity_outline`, the silhouettes, which it has to turn
     into the outlines, and `minecraft:main`, whose depth is the world's alone. The result is laid over the frame (red, green
     and blue only) after the hand and the picture for the icon of the world, before the effects of the frame. Without
@@ -405,6 +407,8 @@ of the twelve atlases, under every setting, are those of our tests, along with 3
   re-sent); skins are requested again from the disk cache, placed player heads come back on
   their next update.
 - An unreadable server pack meta is no reload failure (loading falls back to default values).
+- The "always in front" traces of the debug overlays (cube of the current section) are not in the depth that effects
+  read: the game draws them in a depth of their own and lays it over the world's as soon as an effect is applied.
 - An effect of a pack that asks to blend between the texels of a depth reads the nearest one on the rare cards that cannot
   blend floats of 32 bits.
 - Bench: `crates/rc-client/examples/pack_mock.rs` (fake server that pushes packs in

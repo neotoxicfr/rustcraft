@@ -89,3 +89,9 @@ impl FrameValues {
         ])
     }
 }
+
+/// Hour of the world and fraction of its tick (`of_the_world`) as the programs of the packs read them: 0 on the screens
+/// out of a world, whatever world was left before.
+pub(crate) fn time_for_effects(of_the_world: (i64, f32), out_of_world: bool) -> (i64, f32) {
+    if out_of_world { (0, 0.0) } else { of_the_world }
+}

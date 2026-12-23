@@ -8,7 +8,7 @@ use super::copies::FullScreen;
 use super::post_chain::{DepthsRead, Drawn, GameImages, Moments, PackEffects, Refusal};
 use super::tests::{installed, over, witness_pack};
 use super::tests_ecarts_sh07::{FORMAT, Files, VALUES, effect, effects_of, fragment, pack, pass, texel};
-use super::uniforms::FrameValues;
+use super::uniforms::{FrameValues, time_for_effects};
 use crate::blur::tests::{TestFrame, difference, test_image};
 use crate::blur::{Blur, work_texture};
 use crate::entity_outline::{EntityOutline, TARGET_FORMAT};
@@ -583,6 +583,46 @@ fn the_menu_blur_keeps_its_images_between_menus() {
         assert_eq!(texel(&drawn, SIZE, (5, 5)), [red, 0, 0, 255], "frame {n}");
         assert_eq!(packs.images(number), images, "frame {n}: images on the card");
     }
+    // Asked for as an effect of the frame too, then dropped: what it kept goes, menu open or not.
+    for open in [false, true] {
+        rig.menu(Some(&mut packs), &black(), true);
+        rig.prepare(&mut packs, &mut vec![Effect::Pack(number)], Moments::default());
+        if !open {
+            rig.prepare(&mut packs, &mut Vec::new(), Moments::default());
+            assert_eq!(packs.images(number), 0);
+        }
+        let (_, drawn) = rig.menu(Some(&mut packs), &black(), true);
+        assert_eq!(texel(&drawn, SIZE, (5, 5)), [10, 0, 0, 255], "menu open meanwhile: {open}");
+    }
+}
+
+/// `/posteffect` with an effect that has a moment of its own and names an image it is not given: only ignored. The
+/// packs go when its moment comes.
+#[test]
+fn an_effect_of_the_frame_that_names_another_image_is_only_ignored() {
+    let (Some(install), Some(mut rig)) = (installed(), Rig::new()) else { return };
+    let red = fragment("", "vec4(1.0, 0.0, 0.0, 1.0)");
+    let stranger = effect("", &[pass("mine:red", &["A=mine:stranger"], MAIN, "")]);
+    let moments = [
+        (OUTLINE, OUTLINE_FILE, Moments { outline: true, ..Default::default() }),
+        ("minecraft:blur", BLUR_FILE, Moments { menu: true, ..Default::default() }),
+    ];
+    for (n, (id, file, moment)) in moments.into_iter().enumerate() {
+        let files = [(file, stranger.as_str()), ("assets/mine/shaders/red.fsh", &red)];
+        let mut packs = effects_from(&install, &format!("stranger-{n}"), &files);
+        let mut list = vec![Effect::Pack(packs.number(id).expect("effect of the pack"))];
+        rig.prepare(&mut packs, &mut list, Moments::default());
+        assert_eq!((list, packs.take_failure()), (Vec::new(), None), "{id}");
+        rig.prepare(&mut packs, &mut Vec::new(), moment);
+        assert!(packs.take_failure().is_some(), "{id}: packs kept");
+    }
+}
+
+/// Out of a world, the programs read the hour 0, not that of the world left last.
+#[test]
+fn the_hour_is_nought_out_of_a_world() {
+    assert_eq!(time_for_effects((6000, 0.5), false), (6000, 0.5));
+    assert_eq!(time_for_effects((6000, 0.5), true), (0, 0.0));
 }
 
 /// The copies of improved transparency with the programs of a pack: those of the game copy every number where it was, and
