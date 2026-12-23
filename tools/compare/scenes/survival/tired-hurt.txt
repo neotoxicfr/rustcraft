@@ -1,0 +1,22 @@
+# Each kind of damage costs its own hunger.
+region 4 -61 4 12 -54 12
+damage AgentS6 1 minecraft:generic
+tick 21
+damage AgentS6 1 minecraft:player_attack
+tick 21
+damage AgentS6 1 minecraft:in_fire
+tick 21
+damage AgentS6 1 minecraft:cactus
+tick 21
+damage AgentS6 1 minecraft:fall
+tick 21
+damage AgentS6 1 minecraft:drown
+tick 21
+damage AgentS6 1 minecraft:sonic_boom
+tick 21
+damage AgentS6 1 minecraft:wither
+tick 21
+damage AgentS6 1 minecraft:magic
+tick 21
+damage AgentS6 1 minecraft:freeze
+tick 21

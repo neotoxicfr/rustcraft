@@ -1,0 +1,13 @@
+# The rule which skips the death screen, and a player dead for long.
+region 0 -61 0 16 -54 16
+random mid
+gamerule immediate_respawn true
+kill AgentS6
+tick 5
+client respawn
+tick 5
+gamerule immediate_respawn false
+kill AgentS6
+tick 80
+client respawn
+tick 30

@@ -1,0 +1,12 @@
+# Peaceful: health, saturation and food come back by themselves.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:hunger 100000 199
+settle 81
+effect clear AgentS6 minecraft:hunger
+tick 1
+damage AgentS6 9 minecraft:magic
+difficulty peaceful
+tick 260
+gamerule natural_health_regeneration false
+damage AgentS6 9 minecraft:magic
+tick 60

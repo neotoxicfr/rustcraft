@@ -1,0 +1,41 @@
+# Ten blocks onto a bed: half the damage.
+region 4 -61 4 12 -54 12
+setblock 8 -60 8 minecraft:red_bed[part=foot,facing=south]
+setblock 8 -60 9 minecraft:red_bed[part=head,facing=south]
+tick 2
+tp AgentS6 8.5 -49.4375 8.5
+tick 1
+client move 8.5 -49.5159 8.5 air
+tick 1
+client move 8.5 -49.671132 8.5 air
+tick 1
+client move 8.5 -49.90165936 8.5 air
+tick 1
+client move 8.5 -50.2059761728 8.5 air
+tick 1
+client move 8.5 -50.582606649344 8.5 air
+tick 1
+client move 8.5 -51.030104516357 8.5 air
+tick 1
+client move 8.5 -51.54705242603 8.5 air
+tick 1
+client move 8.5 -52.132061377509 8.5 air
+tick 1
+client move 8.5 -52.783770149959 8.5 air
+tick 1
+client move 8.5 -53.50084474696 8.5 air
+tick 1
+client move 8.5 -54.281977852021 8.5 air
+tick 1
+client move 8.5 -55.12588829498 8.5 air
+tick 1
+client move 8.5 -56.031320529081 8.5 air
+tick 1
+client move 8.5 -56.997044118499 8.5 air
+tick 1
+client move 8.5 -58.021853236129 8.5 air
+tick 1
+client move 8.5 -59.104566171407 8.5 air
+tick 1
+client move 8.5 -59.4375 8.5 ground
+tick 20

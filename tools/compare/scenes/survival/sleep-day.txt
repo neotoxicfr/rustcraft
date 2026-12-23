@@ -1,0 +1,17 @@
+# Refused by day, at dusk, then allowed; the bed is remembered all the same; up at sunrise.
+region 4 -61 4 12 -54 14
+setblock 8 -60 10 minecraft:red_bed[part=foot,facing=south]
+setblock 8 -60 11 minecraft:red_bed[part=head,facing=south]
+tick 1
+client click 8 -60 11 up main
+tick 5
+time set 12541
+tick 1
+client click 8 -60 11 up main
+tick 5
+time set 12600
+tick 1
+client click 8 -60 11 up main
+tick 20
+time set 1000
+tick 10

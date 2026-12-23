@@ -1,0 +1,169 @@
+# What walking, sprinting and sneaking cost.
+region 4 -61 4 12 -54 12
+tp AgentS6 4.5 -60 8.5
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.7 -60.0 8.5 ground
+tick 1
+client move 4.9 -60.0 8.5 ground
+tick 1
+client move 5.1 -60.0 8.5 ground
+tick 1
+client move 5.3 -60.0 8.5 ground
+tick 1
+client move 5.5 -60.0 8.5 ground
+tick 1
+client move 5.7 -60.0 8.5 ground
+tick 1
+client move 5.9 -60.0 8.5 ground
+tick 1
+client move 6.1 -60.0 8.5 ground
+tick 1
+client move 6.3 -60.0 8.5 ground
+tick 1
+client move 6.5 -60.0 8.5 ground
+tick 1
+client move 6.7 -60.0 8.5 ground
+tick 1
+client move 6.9 -60.0 8.5 ground
+tick 1
+client move 7.1 -60.0 8.5 ground
+tick 1
+client move 7.3 -60.0 8.5 ground
+tick 1
+client move 7.5 -60.0 8.5 ground
+tick 1
+client move 7.7 -60.0 8.5 ground
+tick 1
+client move 7.9 -60.0 8.5 ground
+tick 1
+client move 8.1 -60.0 8.5 ground
+tick 1
+client move 8.3 -60.0 8.5 ground
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 1
+client move 8.7 -60.0 8.5 ground
+tick 1
+client move 8.9 -60.0 8.5 ground
+tick 1
+client move 9.1 -60.0 8.5 ground
+tick 1
+client move 9.3 -60.0 8.5 ground
+tick 1
+client move 9.5 -60.0 8.5 ground
+tick 1
+client move 9.7 -60.0 8.5 ground
+tick 1
+client move 9.9 -60.0 8.5 ground
+tick 1
+client move 10.1 -60.0 8.5 ground
+tick 1
+client move 10.3 -60.0 8.5 ground
+tick 1
+client move 10.5 -60.0 8.5 ground
+tick 1
+tp AgentS6 4.5 -60 8.5
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client sprint on
+client move 4.78 -60.0 8.5 ground
+tick 1
+client move 5.06 -60.0 8.5 ground
+tick 1
+client move 5.34 -60.0 8.5 ground
+tick 1
+client move 5.62 -60.0 8.5 ground
+tick 1
+client move 5.9 -60.0 8.5 ground
+tick 1
+client move 6.18 -60.0 8.5 ground
+tick 1
+client move 6.46 -60.0 8.5 ground
+tick 1
+client move 6.74 -60.0 8.5 ground
+tick 1
+client move 7.02 -60.0 8.5 ground
+tick 1
+client move 7.3 -60.0 8.5 ground
+tick 1
+client move 7.58 -60.0 8.5 ground
+tick 1
+client move 7.86 -60.0 8.5 ground
+tick 1
+client move 8.14 -60.0 8.5 ground
+tick 1
+client move 8.42 -60.0 8.5 ground
+tick 1
+client move 8.7 -60.0 8.5 ground
+tick 1
+client move 8.98 -60.0 8.5 ground
+tick 1
+client move 9.26 -60.0 8.5 ground
+tick 1
+client move 9.54 -60.0 8.5 ground
+tick 1
+client move 9.82 -60.0 8.5 ground
+tick 1
+client move 10.1 -60.0 8.5 ground
+tick 1
+client move 10.38 -60.0 8.5 ground
+tick 1
+client move 10.66 -60.0 8.5 ground
+tick 1
+client move 10.94 -60.0 8.5 ground
+tick 1
+client move 11.22 -60.0 8.5 ground
+tick 1
+client move 11.5 -60.0 8.5 ground
+tick 1
+client sprint off
+tp AgentS6 4.5 -60 8.5
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client sneak on
+client move 4.56 -60.0 8.5 ground
+tick 1
+client move 4.62 -60.0 8.5 ground
+tick 1
+client move 4.68 -60.0 8.5 ground
+tick 1
+client move 4.74 -60.0 8.5 ground
+tick 1
+client move 4.8 -60.0 8.5 ground
+tick 1
+client move 4.86 -60.0 8.5 ground
+tick 1
+client move 4.92 -60.0 8.5 ground
+tick 1
+client move 4.98 -60.0 8.5 ground
+tick 1
+client move 5.04 -60.0 8.5 ground
+tick 1
+client move 5.1 -60.0 8.5 ground
+tick 1
+client move 5.16 -60.0 8.5 ground
+tick 1
+client move 5.22 -60.0 8.5 ground
+tick 1
+client move 5.28 -60.0 8.5 ground
+tick 1
+client move 5.34 -60.0 8.5 ground
+tick 1
+client move 5.4 -60.0 8.5 ground
+tick 1
+client move 5.46 -60.0 8.5 ground
+tick 1
+client move 5.52 -60.0 8.5 ground
+tick 1
+client move 5.58 -60.0 8.5 ground
+tick 1
+client move 5.64 -60.0 8.5 ground
+tick 1
+client move 5.7 -60.0 8.5 ground
+tick 1
+client sneak off
+tick 2

@@ -15,8 +15,9 @@ without window, account, download or dedicated server (development tool, `tools/
 A scene is a text file, one step a line, `#` for a comment; what is not a word below is a command of
 the game, run by the server (`/tick`, `/seed`: with their slash). A step which cannot be read fails the
 scene, whose record is then removed. The player (creative) must be sent near the scene, or its chunks
-do not tick. It lives as on any server (it picks up items, gets hungry, pushes what it touches...) but its
-client only accepts teleports: it stays where it was put, even in the air, and once dead stays dead.
+do not tick. It lives as on any server (it picks up items, gets hungry, pushes what it touches...), in a
+single player world, but its client only accepts teleports and does what `client` says: without it the
+player stays where it was put, even in the air, and once dead stays dead.
 
     distance N                view and simulation distances, in chunks; 12 without this word. Each chunk
                               which ticks draws from its level's generator: two sides to compare must
@@ -32,12 +33,30 @@ client only accepts teleports: it stays where it was put, even in the air, and o
                               0, 1/2 or just under 1; false, true or true; -2, 0 or 2 for a Gaussian. The
                               entities keep drawing from their own generators. Two sides which do not draw
                               in the same order then only differ by their rules
+    watch player              the player itself is recorded too, from here on
+    client WHAT               what the player's client sends before the next tick, once it has accepted the
+                              teleport it was sent, in the order of the lines (HAND: main or off; FACE:
+                              down, up, north, south, west or east):
+                                move X Y Z ground|air     its position; the world's owner is believed, how
+                                                          fast it falls is up to the scene
+                                look YAW PITCH            where it looks
+                                use HAND                  uses the item held
+                                release                   stops using it
+                                click X Y Z FACE HAND     uses a block, in the middle of its face
+                                dig X Y Z FACE start|abort|stop   mines a block
+                                sprint|sneak on|off       starts or stops running, holds or lets go of sneak
+                                glide                     opens the elytra
+                                wake                      leaves the bed
+                                respawn                   leaves the death screen
     settle N                  N ticks, not recorded
     tick N (or wait N)        N ticks, recorded
 
 A record is a line per change of a block, `TICK b X Y Z STATE`, and per entity (players aside) and
 tick, `TICK e KIND id N pos X Y Z mot X Y Z rot YAW PITCH ground BOOL hp HEALTH rng STATE`: numbers as
-the bits of the game's own, and the state of the entity's generator after the tick.
+the bits of the game's own, and the state of the entity's generator after the tick. The player's line,
+`TICK p NAME VALUE NAME VALUE...`, holds its place, health, food, air, fire, frost, fall, bed, experience,
+effects (`ID:AMPLIFIER:TICKS`), items (`SLOT=ID*COUNT~DAMAGE`), respawn point, the time of day and what the
+tick showed it (`chat:`, `bar:` above the hotbar, `died:` on the death screen; the keys of the texts).
 
 Two runs give the same bytes: seeds, dates, clock and orders are fixed (`tools/compare/README.md`),
 and a tick only starts when the work of the one before is over. A scene gives the same record alone or

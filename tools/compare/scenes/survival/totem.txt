@@ -1,0 +1,13 @@
+# A totem in the off hand, then in the main one, then a damage it does not stop.
+region 4 -61 4 12 -54 12
+random mid
+item replace entity AgentS6 weapon.offhand with minecraft:totem_of_undying
+item replace entity AgentS6 weapon.mainhand with minecraft:totem_of_undying
+tick 1
+damage AgentS6 100
+tick 60
+damage AgentS6 100
+tick 60
+item replace entity AgentS6 weapon.mainhand with minecraft:totem_of_undying
+damage AgentS6 1000 minecraft:out_of_world
+tick 30

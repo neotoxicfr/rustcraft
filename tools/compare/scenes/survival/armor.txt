@@ -1,0 +1,67 @@
+# What armour takes of each kind of damage, and how it wears.
+region 4 -61 4 12 -54 12
+item replace entity AgentS6 armor.head with minecraft:iron_helmet
+item replace entity AgentS6 armor.chest with minecraft:diamond_chestplate
+item replace entity AgentS6 armor.legs with minecraft:golden_leggings
+item replace entity AgentS6 armor.feet with minecraft:netherite_boots
+tick 1
+damage AgentS6 8 minecraft:generic
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 8 minecraft:player_attack
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 8 minecraft:in_fire
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 8 minecraft:magic
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 8 minecraft:sonic_boom
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 8 minecraft:fall
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 8 minecraft:explosion
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 3 minecraft:cactus
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 19 minecraft:mob_attack
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 8 minecraft:falling_anvil
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 2 minecraft:sting
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 8 minecraft:freeze
+tick 21
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1

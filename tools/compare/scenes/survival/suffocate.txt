@@ -1,0 +1,11 @@
+# The head in a block: sand, then glass, then stone while sneaking.
+region 4 -61 4 12 -54 12
+setblock 8 -60 8 minecraft:torch
+setblock 8 -59 8 minecraft:sand
+tp AgentS6 8.5 -60 8.5
+tick 25
+setblock 8 -59 8 minecraft:glass
+tick 25
+setblock 8 -59 8 minecraft:stone
+client sneak on
+tick 25

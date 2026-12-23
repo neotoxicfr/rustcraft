@@ -504,6 +504,9 @@ fn a_mistake_fails_the_scene() {
         ("tick\n", "line 1"),
         ("summon minecraft:no_such_animal\n", "cannot be read"),
         ("load 100 100 100 100\n", "does not tick"),
+        ("watch pig\n", "player expected"),
+        ("client jump\n", "not something a client does here"),
+        ("client move 1 2 ground\n", "not something a client does here"),
     ] {
         let script = if told.contains("region") || script.starts_with("region") {
             script.into()
@@ -515,6 +518,54 @@ fn a_mistake_fails_the_scene() {
     }
     // A command which can be read but does nothing is part of the scene.
     assert_eq!(w.play(&format!("{region}kill @e[type=pig]\ntick 2\n")).expect("scene").1, 2);
+}
+
+/// What a client sends, and the line of the player: a fall of 4 blocks, a loaf eaten, a death and the
+/// way back (`test_reference.py` asks the same of the game).
+#[test]
+fn the_player_does_what_its_client_says() {
+    let w = flat("client");
+    let record = w.record(
+        "gamerule minecraft:send_command_feedback false
+gamerule minecraft:respawn_radius 0
+tp AgentS6 8.5 -56 8.5
+gamemode survival AgentS6
+load 0 0 1 0
+watch player
+region 0 -60 0 0 -60 0
+tick 1
+client move 8.5 -58 8.5 air
+tick 1
+client move 8.5 -60 8.5 ground
+client look 90 45
+tick 1
+give AgentS6 bread
+effect give AgentS6 minecraft:hunger 1 255
+tick 20
+client use main
+tick 33
+kill AgentS6
+tick 1
+client respawn
+tick 2
+",
+    );
+    let lines: Vec<Vec<&str>> =
+        record.lines().map(|l| l.split(' ').collect()).filter(|w: &Vec<&str>| w[1] == "p").collect();
+    let field = |tick: usize, name: &str| {
+        let w = &lines[tick];
+        assert_eq!(w[0], tick.to_string());
+        w[2..].chunks(2).find(|f| f[0] == name).expect("a field of the line")[1]
+    };
+    let life = |tick| f32::from_bits(u32::from_str_radix(field(tick, "health"), 16).expect("bits"));
+    assert_eq!([0, 1, 2, 3].map(life), [20.0, 20.0, 20.0, 19.0]);
+    assert_eq!(["yaw", "pitch", "ground"].map(|n| field(3, n)), ["42b40000", "42340000", "true"]);
+    assert_eq!([23, 24, 56].map(|t| field(t, "using")), ["0", "31", "0"]);
+    assert!(field(23, "items").contains("0=minecraft:bread*1~0"));
+    assert_eq!(field(56, "items"), "none");
+    let said = field(57, "said");
+    assert_eq!(said, "died:death.attack.genericKill(AgentS6)|chat:death.attack.genericKill(AgentS6)");
+    assert_eq!([57, 58, 59].map(life), [0.0, 20.0, 20.0]);
 }
 
 /// The generators take the room and the text they have in the program delivered, a mark only shows in

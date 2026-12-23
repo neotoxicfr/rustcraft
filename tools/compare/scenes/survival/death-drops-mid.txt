@@ -1,0 +1,16 @@
+# What falls from a dead player, every draw at its middle: items, experience, the curse of vanishing.
+region 0 -61 0 16 -54 16
+random mid
+item replace entity AgentS6 hotbar.0 with minecraft:diamond_sword[damage=3]
+item replace entity AgentS6 hotbar.5 with minecraft:dirt 40
+item replace entity AgentS6 inventory.4 with minecraft:bread 7
+item replace entity AgentS6 armor.head with minecraft:iron_helmet
+item replace entity AgentS6 armor.feet with minecraft:iron_boots[enchantments={vanishing_curse:1}]
+item replace entity AgentS6 weapon.offhand with minecraft:torch 9
+xp set AgentS6 7 levels
+xp add AgentS6 9 points
+tick 2
+damage AgentS6 100
+tick 70
+client respawn
+tick 20

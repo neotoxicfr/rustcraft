@@ -1,0 +1,55 @@
+# Three and six blocks onto the point of a stalagmite: more than twice the damage.
+region 4 -61 4 12 -54 12
+setblock 8 -60 8 minecraft:pointed_dripstone[thickness=tip,vertical_direction=up]
+tick 2
+tp AgentS6 8.5 -56.3125 8.5
+tick 1
+client move 8.5 -56.3909 8.5 air
+tick 1
+client move 8.5 -56.546132 8.5 air
+tick 1
+client move 8.5 -56.77665936 8.5 air
+tick 1
+client move 8.5 -57.0809761728 8.5 air
+tick 1
+client move 8.5 -57.457606649344 8.5 air
+tick 1
+client move 8.5 -57.905104516357 8.5 air
+tick 1
+client move 8.5 -58.42205242603 8.5 air
+tick 1
+client move 8.5 -59.007061377509 8.5 air
+tick 1
+client move 8.5 -59.3125 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -53.3125 8.5
+tick 1
+client move 8.5 -53.3909 8.5 air
+tick 1
+client move 8.5 -53.546132 8.5 air
+tick 1
+client move 8.5 -53.77665936 8.5 air
+tick 1
+client move 8.5 -54.0809761728 8.5 air
+tick 1
+client move 8.5 -54.457606649344 8.5 air
+tick 1
+client move 8.5 -54.905104516357 8.5 air
+tick 1
+client move 8.5 -55.42205242603 8.5 air
+tick 1
+client move 8.5 -56.007061377509 8.5 air
+tick 1
+client move 8.5 -56.658770149959 8.5 air
+tick 1
+client move 8.5 -57.37584474696 8.5 air
+tick 1
+client move 8.5 -58.156977852021 8.5 air
+tick 1
+client move 8.5 -59.00088829498 8.5 air
+tick 1
+client move 8.5 -59.3125 8.5 ground
+tick 20
