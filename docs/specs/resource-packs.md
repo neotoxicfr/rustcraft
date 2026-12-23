@@ -248,7 +248,7 @@ depend on the video settings: a fault that only improved transparency would show
 Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
-effects and the full-screen copies are drawn with them yet.
+effects, the full-screen copies, and the sky, light and small things of the world (§ 6.3) are drawn with them yet.
 
 **Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
 loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
@@ -258,15 +258,15 @@ options, end screen, terrain loading), nor during a connection or the preparatio
 loading screen. The most serious case, of the highest pack:
 
 1. compiler of the game not found: repeated at every load, since the player can repair it;
-2. some of the shaders are not drawn with: for now every program of `shaders/core/` but `blit_screen`, `blit_depth` and
-   `integrate_depth`, and what is told apart below;
+2. some of the shaders are not drawn with: the programs of `shaders/core/` that are not in `warning::DRAWN`, and what
+   is told apart below;
 3. the terrain is drawn the way of the pack: fewer frames, more memory;
 4. another costly family is (interface, text, entities, items...).
 
 Not drawn from their files: the effects and the full-screen copies with a program we cannot translate (they are compiled
 while the resources load, to know). An effect the game itself ignores, or gives up the packs for, is not counted.
 `screenquad`, the vertex program of all the copies, also draws the light map and the last steps of improved
-transparency: it counts as not drawn with until those are.
+transparency: it counts as not drawn with until these steps are.
 
 Nothing for what costs nothing (screen effects, light, sky), nor for shaders the game does not draw with either: left
 from another version, or an effect that cannot be read. A pack is spoken of once per case: the fingerprint of its shaders
@@ -471,6 +471,7 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
 - The same traces, drawn by the shaders of a pack, are put at the nearest depth, one over the other in their order: the game
   tests them among themselves on an empty depth. An effect that reads the depth finds that value.
 - The size of a point (`gl_PointSize`, points of the debug displays) is one pixel on DX12, which has none.
+- The chart of the light levels (F3+4) shows ours, even when a pack draws them.
 - With "show invisible blocks" of structure blocks, the cubes stay ours beyond 32768 of them, whatever the packs.
 - An effect of a pack that asks to blend between the texels of a depth reads the nearest one on the rare cards that cannot
   blend floats of 32 bits.
