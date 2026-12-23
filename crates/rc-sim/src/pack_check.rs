@@ -594,7 +594,9 @@ impl Check<'_> {
         match folder {
             TABLE => self.fields(object(v)?, LOOT_TABLE),
             FLOATS | INTS if v.is_number() || v.is_boolean() => Ok(()),
-            MODIFIER | SLOTS if v.is_array() || v.as_str().is_some_and(|s| s.starts_with('#')) => self.several(folder, v),
+            MODIFIER | SLOTS if v.is_array() || v.as_str().is_some_and(|s| s.starts_with('#')) => {
+                self.several(folder, v)
+            }
             _ => self.typed(folder, v),
         }
     }
@@ -845,7 +847,9 @@ mod tests {
         // The dynamic registries stay those of the base pack.
         let synced: Vec<(String, Vec<String>)> = ["enchantment", "trim_pattern", "instrument"]
             .iter()
-            .map(|dir| (format!("minecraft:{dir}"), vanilla.0.resources_in(dir).into_iter().map(|(id, ..)| id).collect()))
+            .map(|dir| {
+                (format!("minecraft:{dir}"), vanilla.0.resources_in(dir).into_iter().map(|(id, ..)| id).collect())
+            })
             .collect();
         let tags = crate::registries::tags_for(&jar, &vanilla.1, &synced);
         refusal(&jar, &vanilla.1, &synced, &tags)
@@ -873,16 +877,34 @@ mod tests {
         }
         for (path, json) in [
             ("recipe/a", "\u{feff}{\"type\":\"stonecutting\",\"ingredient\":\"stone\",\"result\":\"stone\"}"),
-            ("recipe/a", r#"{"type":"stonecutting","ingredient":["stone","dirt"],"result":{"id":"stone","count":99},"x":1}"#),
-            ("recipe/a", r##"{"type":"crafting_transmute","input":"#planks","material":"stick","result":{"count":2}}"##),
+            (
+                "recipe/a",
+                r#"{"type":"stonecutting","ingredient":["stone","dirt"],"result":{"id":"stone","count":99},"x":1}"#,
+            ),
+            (
+                "recipe/a",
+                r##"{"type":"crafting_transmute","input":"#planks","material":"stick","result":{"count":2}}"##,
+            ),
             ("loot_table/a", "{}"),
             ("loot_table/a", r#"{"type":"no_such_context","pools":null}"#),
-            ("loot_table/a", r#"{"pools":[{"rolls":{"type":"uniform","min":1,"max":2},"entries":[],"bonus_rolls":0.5}]}"#),
-            ("loot_table/a", r#"{"pools":[{"rolls":1,"entries":[{"type":"item","name":"stone","modifier":[{"type":"set_count","count":2}]}]}]}"#),
+            (
+                "loot_table/a",
+                r#"{"pools":[{"rolls":{"type":"uniform","min":1,"max":2},"entries":[],"bonus_rolls":0.5}]}"#,
+            ),
+            (
+                "loot_table/a",
+                r#"{"pools":[{"rolls":1,"entries":[{"type":"item","name":"stone","modifier":[{"type":"set_count","count":2}]}]}]}"#,
+            ),
             // A provider that is refused may still be read as bounds, all optional.
             ("predicate/a", r#"{"type":"int_value_check","value":1,"test":{"type":"no_such_type","min":1}}"#),
-            ("advancement/a", r#"{"parent":"t:absent","criteria":{"c":{"trigger":"impossible","conditions":{"player":1}}}}"#),
-            ("advancement/a", r#"{"criteria":{"c":{"trigger":"tick"}},"rewards":{"recipes":["t:absent"],"function":"t:absent"}}"#),
+            (
+                "advancement/a",
+                r#"{"parent":"t:absent","criteria":{"c":{"trigger":"impossible","conditions":{"player":1}}}}"#,
+            ),
+            (
+                "advancement/a",
+                r#"{"criteria":{"c":{"trigger":"tick"}},"rewards":{"recipes":["t:absent"],"function":"t:absent"}}"#,
+            ),
             ("tags/recipe/a", r##"{"values":["#t:absent",{"id":"t:absent","required":false}]}"##),
         ] {
             assert_eq!(with(&v, &[(path, json)]), None, "{path}: {json}");
@@ -894,29 +916,63 @@ mod tests {
     fn what_the_game_refuses_is_refused() {
         let v = vanilla();
         let root = |rest: &str| {
-            format!(r#"{{"display":{{"icon":"stone","title":"t","description":"d"{rest}}},"criteria":{{"c":{{"trigger":"tick"}}}}}}"#)
+            format!(
+                r#"{{"display":{{"icon":"stone","title":"t","description":"d"{rest}}},"criteria":{{"c":{{"trigger":"tick"}}}}}}"#
+            )
         };
         for (path, json, why) in [
             ("recipe/a", "", "EOF"),
             ("recipe/a", "{} x", "trailing"),
             ("recipe/a", "[]", "not an object"),
             ("recipe/a", r#"{"ingredient":"stone","result":"stone"}"#, "no type"),
-            ("recipe/a", r#"{"type":"cutting","ingredient":"stone","result":"stone"}"#, "unknown minecraft:recipe_serializer"),
+            (
+                "recipe/a",
+                r#"{"type":"cutting","ingredient":"stone","result":"stone"}"#,
+                "unknown minecraft:recipe_serializer",
+            ),
             ("recipe/a", r#"{"type":"stonecutting","ingredient":"stone"}"#, "no result"),
             ("recipe/a", r#"{"type":"stonecutting","ingredient":"stone","result":"stoone"}"#, "unknown minecraft:item"),
             ("recipe/a", r#"{"type":"stonecutting","ingredient":"air","result":"stone"}"#, "air"),
             ("recipe/a", r#"{"type":"stonecutting","ingredient":[],"result":"stone"}"#, "no item"),
             ("recipe/a", r##"{"type":"stonecutting","ingredient":"#t:absent","result":"stone"}"##, "missing tag"),
-            ("recipe/a", r#"{"type":"stonecutting","ingredient":"stone","result":{"id":"stone","count":100}}"#, "between 1 and 99"),
+            (
+                "recipe/a",
+                r#"{"type":"stonecutting","ingredient":"stone","result":{"id":"stone","count":100}}"#,
+                "between 1 and 99",
+            ),
             ("recipe/a", r#"{"type":"smelting","ingredient":"stone","result":"stone"}"#, "no cookingtime"),
             ("recipe/a", r#"{"type":"crafting_shapeless","ingredients":[],"result":"stone"}"#, "0 ingredients"),
-            ("recipe/a", r#"{"type":"crafting_shaped","pattern":["ab"],"key":{"a":"stone"},"result":"stone"}"#, "same symbols"),
-            ("recipe/a", r#"{"type":"crafting_shaped","pattern":["a"],"key":{"a":"stone","b":"dirt"},"result":"stone"}"#, "same symbols"),
-            ("recipe/a", r#"{"type":"crafting_shaped","pattern":["aa","a"],"key":{"a":"stone"},"result":"stone"}"#, "wrong size"),
+            (
+                "recipe/a",
+                r#"{"type":"crafting_shaped","pattern":["ab"],"key":{"a":"stone"},"result":"stone"}"#,
+                "same symbols",
+            ),
+            (
+                "recipe/a",
+                r#"{"type":"crafting_shaped","pattern":["a"],"key":{"a":"stone","b":"dirt"},"result":"stone"}"#,
+                "same symbols",
+            ),
+            (
+                "recipe/a",
+                r#"{"type":"crafting_shaped","pattern":["aa","a"],"key":{"a":"stone"},"result":"stone"}"#,
+                "wrong size",
+            ),
             ("loot_table/a", r#"{"pools":[{"entries":[]}]}"#, "no rolls"),
-            ("loot_table/a", r#"{"pools":[{"rolls":1,"entries":[{"type":"itm","name":"stone"}]}]}"#, "unknown minecraft:loot_pool_entry_type"),
-            ("loot_table/a", r#"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"t:absent"}]}]}"#, "does not exist"),
-            ("loot_table/a", r#"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"t:a"}]}]}"#, "reaches itself"),
+            (
+                "loot_table/a",
+                r#"{"pools":[{"rolls":1,"entries":[{"type":"itm","name":"stone"}]}]}"#,
+                "unknown minecraft:loot_pool_entry_type",
+            ),
+            (
+                "loot_table/a",
+                r#"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"t:absent"}]}]}"#,
+                "does not exist",
+            ),
+            (
+                "loot_table/a",
+                r#"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"t:a"}]}]}"#,
+                "reaches itself",
+            ),
             ("loot_table/a", r#"{"pools":[{"rolls":1,"entries":[],"modifier":{"type":"set_count"}}]}"#, "no count"),
             ("predicate/a", r#"{"type":"inverted","term":"t:a"}"#, "reaches itself"),
             ("predicate/a", r#"{"type":"random_chance","chance":"high"}"#, "does not exist"),
@@ -928,7 +984,11 @@ mod tests {
             ("advancement/a", r#"{"criteria":{}}"#, "no criterion"),
             ("advancement/a", r#"{"criteria":{"c":{"trigger":"ticks"}}}"#, "unknown minecraft:trigger_type"),
             ("advancement/a", r#"{"criteria":{"c":{"trigger":"tick"}},"requirements":[["d"]]}"#, "requirements"),
-            ("advancement/a", r#"{"criteria":{"c":{"trigger":"recipe_unlocked","conditions":{"recipes":"t:absent"}}}}"#, "does not exist"),
+            (
+                "advancement/a",
+                r#"{"criteria":{"c":{"trigger":"recipe_unlocked","conditions":{"recipes":"t:absent"}}}}"#,
+                "does not exist",
+            ),
             ("advancement/a", root("").as_str(), "without a background"),
             ("advancement/a", root(r#","background":"block/stone"},"parent":"t:b","x":{"y":1"#).as_str(), "not a root"),
         ] {
@@ -936,8 +996,14 @@ mod tests {
             assert!(refused.as_ref().is_some_and(|r| r.contains(why)), "{path}: {json}\n{refused:?}");
         }
         // Through one another.
-        let table = |value: &str| format!(r#"{{"pools":[{{"rolls":1,"entries":[{{"type":"loot_table","value":"{value}"}}]}}]}}"#);
-        let loop_ = [("loot_table/a", table("#t:both")), ("loot_table/b", table("t:a")), ("tags/loot_table/both", r#"{"values":["t:b"]}"#.into())];
+        let table = |value: &str| {
+            format!(r#"{{"pools":[{{"rolls":1,"entries":[{{"type":"loot_table","value":"{value}"}}]}}]}}"#)
+        };
+        let loop_ = [
+            ("loot_table/a", table("#t:both")),
+            ("loot_table/b", table("t:a")),
+            ("tags/loot_table/both", r#"{"values":["t:b"]}"#.into()),
+        ];
         let refused = with(&v, &loop_.each_ref().map(|(path, json)| (*path, json.as_str())));
         assert!(refused.is_some_and(|r| r.contains("reaches itself")));
     }

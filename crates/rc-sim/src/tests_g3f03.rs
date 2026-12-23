@@ -336,6 +336,8 @@ fn reload_keeps_the_frozen_registries() {
     write(&p.join("data/a/enchantment/aaa.json"), "{}");
     write(&p.join("data/a/tags/enchantment/uses_new.json"), r#"{"values":["a:aaa"]}"#);
     write(&p.join("data/a/tags/enchantment/old_only.json"), r#"{"values":["minecraft:sharpness"]}"#);
+    // A pack placed while the world runs is known once listed.
+    assert!(run(&mut t.s, "datapack list").0);
     assert!(run(&mut t.s, "datapack enable \"file/x\"").0, "activation");
     assert_eq!(strings(t.s.level.root.get("Data").and_then(|d| d.get("DataPacks")).and_then(|x| x.get("Enabled"))), ["vanilla", "file/x"]);
     assert_eq!(t.s.regs.synced, synced, "frozen registries");

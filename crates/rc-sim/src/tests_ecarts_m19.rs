@@ -231,11 +231,7 @@ fn a_pack_goes_next_to_one_that_could_be_disabled() {
     p.s.features.push("minecraft:trade_rebalance".into());
     p.s.cmd.packs.selected.push("trade_rebalance".into());
     accepted(&mut p, "datapack disable \"file/a\"");
-    refused(
-        &mut p,
-        "datapack enable \"file/a\" after trade_rebalance",
-        "commands.datapack.disable.failed.feature",
-    );
+    refused(&mut p, "datapack enable \"file/a\" after trade_rebalance", "commands.datapack.disable.failed.feature");
 }
 
 // ---- Refused reloads --------------------------------------------------------------------------
@@ -248,7 +244,8 @@ fn one_wrong_file_cancels_the_reload() {
     let failure = "commands.reload.failure";
     // The item alone for the stack, and ids without their namespace: read too.
     let recipe = r#"{"type":"stonecutting","ingredient":"stone","result":"stick"}"#;
-    let shown = r#"{"display":{"icon":"stone","title":"t","description":"d"},"criteria":{"c":{"trigger":"impossible"}}}"#;
+    let shown =
+        r#"{"display":{"icon":"stone","title":"t","description":"d"},"criteria":{"c":{"trigger":"impossible"}}}"#;
     let root = shown.replace(r#""title""#, r#""background":"block/stone","title""#);
     let known = |p: &Probe, id: &str| p.s.life.recipes.index(id).is_some();
 

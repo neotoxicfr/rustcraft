@@ -255,8 +255,9 @@ pub(crate) fn fingerprint(traces: &[String]) -> u64 {
     h
 }
 
-/// Fingerprint of the corpus traces recorded with the former path (`RUSTCRAFT_OPT_SUGGESTFAST=0`).
-pub(crate) const FORMER_CORPUS_FINGERPRINT: u64 = 9_088_245_089_966_813_590;
+/// Fingerprint of the corpus traces recorded with the former path (`RUSTCRAFT_OPT_SUGGESTFAST=0`),
+/// recorded again when the errors of cut data (`dust{color:[1.`) became the game's.
+pub(crate) const FORMER_CORPUS_FINGERPRINT: u64 = 10_371_681_501_233_660_194;
 
 #[test]
 fn corpus_suggestions_match_the_former_path() {
