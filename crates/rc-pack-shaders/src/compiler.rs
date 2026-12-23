@@ -67,8 +67,14 @@ const DEPTH_FROM_ZERO: &str = "RENDERPEARL_DEPTH_IS_ZERO_TO_ONE";
 const BASE_INSTANCE_INCLUDED: &str = "RENDERPEARL_INSTANCE_INDEX_INCLUDES_BASE_INSTANCE";
 
 const VULKAN: c_int = 0;
-const VULKAN_1_2: u32 = 1 << 22 | 2 << 12;
-const NO_OPTIMIZATION: c_int = 0;
+
+/// Version of Vulkan, level of optimization.
+type Settings = (u32, c_int);
+/// Those of the game.
+const VERDICT: Settings = (1 << 22 | 2 << 12, 0);
+/// For [`crate::rewrite`]. Optimizing for speed puts every function in its caller, so that no image is an argument any
+/// more; SPIR-V 1.3 is the newest that naga reads in full.
+const DRAWING: Settings = (1 << 22 | 1 << 12, 2);
 
 /// Only for one thread at a time, like in the game.
 pub(crate) struct Compiler<'a> {
@@ -101,6 +107,28 @@ impl Compiler<'_> {
         sources: &Sources,
     ) -> Result<Vec<u8>, String> {
         let text = sources.programs.get(program).ok_or("no such file")?;
+        self.run(program, text, defines, sources, VERDICT)
+    }
+
+    /// The program once more, optimized, to be drawn by us; `text`: its own, or a completed one.
+    pub(crate) fn optimized(
+        &self,
+        program: &Program,
+        text: &str,
+        defines: &[(String, Option<String>)],
+        sources: &Sources,
+    ) -> Result<Vec<u8>, String> {
+        self.run(program, text, defines, sources, DRAWING)
+    }
+
+    fn run(
+        &self,
+        program: &Program,
+        text: &str,
+        defines: &[(String, Option<String>)],
+        sources: &Sources,
+        (vulkan, optimization): Settings,
+    ) -> Result<Vec<u8>, String> {
         let name = CString::new(program.id.as_str()).map_err(|e| e.to_string())?;
         let kind = match program.stage {
             Stage::Vertex => 0,
@@ -112,11 +140,12 @@ impl Compiler<'_> {
         // and `result` are released once, after their last use.
         unsafe {
             let options = (l.compile_options_initialize)();
-            (l.compile_options_set_target_env)(options, VULKAN, VULKAN_1_2);
+            (l.compile_options_set_target_env)(options, VULKAN, vulkan);
             (l.compile_options_set_auto_bind_uniforms)(options, true);
             (l.compile_options_set_preserve_bindings)(options, false);
+            // Also keeps the names, which the links go by, from the optimizer.
             (l.compile_options_set_generate_debug_info)(options);
-            (l.compile_options_set_optimization_level)(options, NO_OPTIMIZATION);
+            (l.compile_options_set_optimization_level)(options, optimization);
             let own = CONSTANTS.iter().map(|name| (*name, ""));
             let given = defines.iter().map(|(name, value)| (name.as_str(), value.as_deref().unwrap_or_default()));
             for (name, value) in own.chain(given) {
