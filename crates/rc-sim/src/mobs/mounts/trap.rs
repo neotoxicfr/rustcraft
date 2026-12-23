@@ -174,6 +174,7 @@ impl Server {
 
     /// Real lightning (`cause` = called by the installed player).
     /// Returns its entity identifier.
+    #[cfg(test)]
     pub(crate) fn spawn_lightning(&mut self, pos: [f64; 3], cause: bool) -> i32 {
         self.spawn_lightning_by(pos, cause.then_some(self.player_id))
     }
