@@ -8,6 +8,7 @@ use rc_assets::gui::{GuiAtlas, Scaling, Sprite};
 use rc_text::StyledChar;
 use wgpu::util::DeviceExt;
 
+pub mod aside;
 pub(crate) mod game_faces;
 #[cfg(test)]
 pub(crate) mod tests_opt;
@@ -693,7 +694,6 @@ pub struct Gui {
     corners: &'static [usize],
     /// Pipelines of the instances (created on demand) and what is needed to create them.
     inst_pipelines: Option<[wgpu::RenderPipeline; 7]>,
-    #[cfg_attr(not(test), allow(dead_code))]
     pipe_src: (wgpu::ShaderModule, wgpu::PipelineLayout, wgpu::TextureFormat),
     /// Static index buffer and number of quads covered.
     ib: Option<(wgpu::Buffer, u32)>,
@@ -749,6 +749,8 @@ pub struct Gui {
     /// Layer before which the interface's 3D models are interleaved (`special.rs`).
     model_layer: Option<usize>,
     model_vertex: u32,
+    /// Where they may show (left, top, right, bottom); `None`: everywhere.
+    model_box: Option<[f32; 4]>,
     /// First tooltip layer of the frame: the IME composition is interleaved before it.
     tooltip_layer: Option<usize>,
     /// First layer after the veil of an in-game screen: the subtitles are interleaved before it.
@@ -984,6 +986,7 @@ impl Gui {
             overlay_layer: None,
             overlay_vertex: 0,
             model_layer: None,
+            model_box: None,
             model_vertex: 0,
             tooltip_layer: None,
             veil_layer: None,
@@ -1096,7 +1099,7 @@ impl Gui {
         self.pose = 1.0;
         self.blur = None;
         self.overlay_layer = None;
-        self.model_layer = None;
+        (self.model_layer, self.model_box) = (None, None);
         self.tooltip_layer = None;
         self.veil_layer = None;
         if let Some(packs) = &mut self.packs {
@@ -2544,6 +2547,7 @@ impl Gui {
         between: impl FnOnce(&mut wgpu::RenderPass<'_>),
         models: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) {
+        let models = |pass: &mut wgpu::RenderPass<'_>| self.cut_models(pass, models);
         let s = self.blur_split;
         let part = if after { s..u32::MAX } else { 0..s };
         let at = |layer: Option<usize>, vertex: u32| if layer.is_some() { vertex } else { u32::MAX };

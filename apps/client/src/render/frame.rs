@@ -239,6 +239,7 @@ impl Renderer {
         // Last pass of the frame: that of the interface after the blur if there is one.
         let last_pass = blur_radius.is_none();
         self.gui.encode_items(&self.queue, &mut self.up, &mut enc, self.timer.as_ref());
+        self.gui.encode_asides(&mut enc, self.pack_draws_lists(), |pass| self.draw_models_of_screens(pass));
         // The pass that draws the hand and the interface.
         let post = !effects.is_empty() && self.can_capture;
         // A world icon is copied between the hand and the interface: their own passes then.
@@ -827,7 +828,6 @@ impl Renderer {
     fn encode_interface(&self, pass: &mut wgpu::RenderPass<'_>) {
         // Like the hand, not over the panorama.
         let overlays = self.overlays.as_ref().filter(|_| !self.show_panorama);
-        let (entities, gui_bind) = (self.entities.as_ref(), &self.gui_bind);
         self.gui.draw_among_faces(
             pass,
             false,
@@ -837,13 +837,15 @@ impl Renderer {
                     o.draw_gui(p);
                 }
             },
-            |p| {
-                if let Some(e) = entities {
-                    p.set_bind_group(0, gui_bind, &[]);
-                    e.draw_gui(p);
-                }
-            },
+            |p| self.draw_models_of_screens(p),
         );
+    }
+
+    fn draw_models_of_screens(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(e) = &self.entities {
+            pass.set_bind_group(0, &self.gui_bind, &[]);
+            e.draw_gui(pass);
+        }
     }
 
     /// Sky of the frame at its place in the world pass ([`encode_sky`], [`encode_sky_behind_terrain`]);

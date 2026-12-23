@@ -450,8 +450,11 @@ panorama.
     the whole sprite behind a scissor.
   - Items are images that the game has drawn itself: their first row is at the bottom, so their coordinates are turned over.
   - Panorama: a cube of six faces, its veil being the first shape of the interface.
-  - Ours still: the text with what is in it (program `text`), the models in the screens, which the game
-    draws aside and then shows as an image, and the pie chart of the debug screen.
+  - Drawn aside in an image of their place times the interface scale, one image for each, then shown as one face of
+    `gui_textured_premultiplied_alpha` with its first row at the bottom: the models in the screens, the banner of the loom
+    and the pie chart of the debug screen. The edges of the image cut them, without packs too. The slices of the pie chart
+    are fans (`debug_triangle_fan`) and quads (`debug_quads`) of the program `position_color`.
+  - Ours still: the text with what is in it (program `text`).
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
 
@@ -470,6 +473,9 @@ panorama.
   before drawing them, and an `entity_outline` of a pack that reads it then finds nothing but them; ours finds the world too.
 - An effect of a pack that asks to blend between the texels of a depth reads the nearest one on the rare cards that cannot
   blend floats of 32 bits.
+- The flag shown in the loom is a flat drawing of ours, in an image that the program of the pack shows (§ 6.3), but it does not go
+  through `entity`; the slices of the pie chart of the debug screen go through `position_color` only when the pack also
+  replaces a program of the interface.
 - Bench: `crates/rc-client/examples/pack_mock.rs` (fake server that pushes packs in
   configuration), demonstrations `RUSTCRAFT_RELOADTEST`, `RUSTCRAFT_PACKPROMPT`,
   `RUSTCRAFT_PACKSCREEN`.

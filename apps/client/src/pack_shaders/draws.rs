@@ -166,7 +166,6 @@ impl Draws {
     /// The [`Vertices::World`] that follow are numbered from 0 again. The game empties their buffer several times in a
     /// frame: the world, the hand, what covers the eyes, each icon of an item, each model in a screen are a batch each.
     /// To be recorded one after the other: nothing can be added to a batch once another is started.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the families that are not drawn yet"))]
     pub fn new_batch(&mut self) {
         self.batch = self.vertices[WORLD].bytes.len();
     }

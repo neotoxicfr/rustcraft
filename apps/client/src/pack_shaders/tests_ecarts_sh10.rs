@@ -95,6 +95,11 @@ impl Screen {
 
     /// The frame begun in `gui`, and how many times the overlays and the models were called for.
     fn draw(&mut self) -> (Vec<u8>, [u32; 2]) {
+        self.draw_with(None)
+    }
+
+    /// The same with these models.
+    fn draw_with(&mut self, sheet: Option<&Sheet>) -> (Vec<u8>, [u32; 2]) {
         let Screen { env: Env { device, queue, .. }, gui, packs, up, .. } = self;
         gui.upload(device, queue, up);
         let values = FrameValues { size: (W, H), ..Default::default() };
@@ -102,13 +107,78 @@ impl Screen {
         gui.record_game_faces(packs, &values);
         packs.draws.upload(queue, up);
         draw_icons(device, queue, gui, up);
-        let [mut overlays, mut models] = [0; 2];
+        let (mut overlays, models) = (0, std::cell::Cell::new(0));
+        let draw_models = |pass: &mut wgpu::RenderPass<'_>| {
+            models.set(models.get() + 1);
+            if let Some(sheet) = sheet {
+                sheet.draw(pass);
+            }
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        gui.encode_asides(&mut encoder, Some(&packs.draws), draw_models);
+        up.submit(queue, encoder.finish());
         let image = picture(device, queue, up, |pass| {
             for after in [false, true] {
-                gui.draw_among_faces(pass, after, Some(&packs.draws), |_| overlays += 1, |_| models += 1);
+                gui.draw_among_faces(pass, after, Some(&packs.draws), |_| overlays += 1, draw_models);
             }
         });
-        (image, [overlays, models])
+        (image, [overlays, models.get()])
+    }
+}
+
+/// Stands for the models of the screens: half see-through over the whole screen, with a colour that tells the place.
+struct Sheet(wgpu::RenderPipeline);
+
+impl Sheet {
+    fn new(device: &wgpu::Device) -> Sheet {
+        let text = "
+            struct Out { @builtin(position) at: vec4<f32>, @location(0) place: vec2<f32> }
+            @vertex fn vs(@builtin(vertex_index) i: u32) -> Out {
+                let place = vec2<f32>(f32(i & 1u), f32(i >> 1u)) * 2.0;
+                return Out(vec4<f32>(place * 2.0 - 1.0, 0.5, 1.0), place);
+            }
+            @fragment fn fs(o: Out) -> @location(0) vec4<f32> { return vec4<f32>(o.place, 0.0, 0.5); }
+        ";
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(text.into()),
+        });
+        Sheet(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: None,
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: None,
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        }))
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(&self.0);
+        pass.draw(0..3, 0..1);
     }
 }
 
@@ -120,11 +190,21 @@ fn draw_icons(device: &wgpu::Device, queue: &wgpu::Queue, gui: &mut Gui, up: &mu
 
 /// Our way.
 fn draw_ours(env: &Env, gui: &mut Gui, up: &mut Uploader) -> Vec<u8> {
+    draw_ours_with(env, gui, up, None)
+}
+
+fn draw_ours_with(env: &Env, gui: &mut Gui, up: &mut Uploader, sheet: Option<&Sheet>) -> Vec<u8> {
     gui.upload(&env.device, &env.queue, up);
     draw_icons(&env.device, &env.queue, gui, up);
     picture(&env.device, &env.queue, up, |pass| {
         for after in [false, true] {
-            gui.draw_among_faces(pass, after, None, |_| {}, |_| {});
+            gui.draw_among_faces(
+                pass,
+                after,
+                None,
+                |_| {},
+                |pass| sheet.into_iter().for_each(|sheet| sheet.draw(pass)),
+            );
         }
     })
 }
@@ -474,10 +554,15 @@ fn clipping_becomes_the_scissor_of_the_game() {
 
 /// Text of a program of the game that moves the vertices of one colour by half a window to the right.
 fn moving(install: &Install, name: &str) -> String {
+    ending(install, name, "if (ivec3(round(Color.rgb * 255.0)) == ivec3(10, 20, 30)) gl_Position.x += 1.0;\n")
+}
+
+/// A program of the game with something more to do in the end.
+fn ending(install: &Install, name: &str, more: &str) -> String {
     let text = game(install).read(&format!("assets/minecraft/shaders/core/{name}")).expect("program of the game");
     let mut text = String::from_utf8(text).expect("text");
     let end = text.rfind('}').expect("end of the program");
-    text.insert_str(end, "if (ivec3(round(Color.rgb * 255.0)) == ivec3(10, 20, 30)) gl_Position.x += 1.0;\n");
+    text.insert_str(end, more);
     text
 }
 
@@ -841,5 +926,200 @@ fn moving_images_and_written_ones_are_followed() {
         assert_eq!(seen(1, None), (GREEN, WHITE), "the clock did not move");
         // Three ticks in a frame count for one.
         assert_eq!(seen(4, Some(RED)), (RED, RED));
+    }
+}
+
+/// The channels that a pack puts in the place of each other.
+fn turned([r, g, b, a]: [u8; 4]) -> [u8; 4] {
+    [g, b, r, a]
+}
+
+const TURNED: &str = "fragColor = fragColor.gbra;\n";
+
+/// The models of the screens are seen through an image: cut at the edges of their place whoever draws them, under what
+/// comes next, and in the colours that the packs give to that image.
+#[test]
+fn models_are_seen_through_an_image() {
+    let Some(install) = installed() else { return };
+    let witness = accepted_pack(&install, &witness_pack(&install, "models"));
+    let changed = ending(&install, "position_tex_color.fsh", TURNED);
+    let changed = accepted_pack(&install, &pack("models", &[("position_tex_color.fsh", &changed)]));
+    let place = [30.0, 40.0, 79.0, 110.0];
+    for card in cards() {
+        let sheet = Sheet::new(&card.1);
+        let mut theirs = Screen::new(&card, game(&install), &witness, DRAWN);
+        let mut ours = our_gui(&theirs.env);
+        for scale in 1..=6 {
+            let draw = |gui: &mut Gui| {
+                gui.scale_option = scale;
+                gui.begin(W, H);
+                gui.fill(20.0, 30.0, 60.0, 120.0, 0xff00_ff00);
+                gui.models_in(place);
+                gui.fill(25.0, 35.0, 40.0, 50.0, 0xffff_0000);
+            };
+            let what = format!("{:?}, scale {scale}", card.0);
+            draw(&mut theirs.gui);
+            let (found, calls) = theirs.draw_with(Some(&sheet));
+            assert_eq!(calls, [1, 1], "{what}: the models are drawn once");
+            let faces = theirs.gui.recorded_faces();
+            assert_eq!(
+                faces.iter().map(|face| face.0).collect::<Vec<_>>(),
+                ["gui", "gui_textured_premultiplied_alpha", "gui"]
+            );
+            assert_eq!(corners(&faces[1].2), around([30.0, 40.0, 49.0, 70.0]));
+            assert!(faces[1].2.iter().all(|vertex| vertex.color == WHITE));
+            draw(&mut ours);
+            let expected = draw_ours_with(&theirs.env, &mut ours, &mut theirs.up, Some(&sheet));
+            assert_near(&what, &found, &expected, 2, |_, _| true);
+
+            let k = ours.scale;
+            let [left, top, right, bottom] = place.map(|v| v as u32 * k);
+            for (x, y) in [(left - 1, bottom - 1), (right - 1, top - 1), (right, bottom - 1), (right - 1, bottom)] {
+                let behind = if x < 60 * k && y < 120 * k && y >= 30 * k { GREEN } else { BEHIND };
+                assert_eq!(texel(&expected, x, y), behind, "{what}: nothing goes past the edge, {x} {y}");
+            }
+            let at = |v: u32, size: u32| (f64::from(v) + 0.5) / f64::from(size) * 255.0;
+            for (x, y) in [(right - 1, top), (right - 1, bottom - 1), (left + 45 * k, top + 30 * k)] {
+                let [r, g, ..] = texel(&found, x, y).map(f64::from);
+                let wanted = [at(x, W), 255.0 - at(y, H)].map(|c| c * 0.5);
+                let behind = [BEHIND[0], BEHIND[1]].map(|c| f64::from(c) * 0.5);
+                assert!((r - wanted[0] - behind[0]).abs() < 2.0, "{what}: {r} at {x} {y}");
+                assert!((g - wanted[1] - behind[1]).abs() < 2.0, "{what}: {g} at {x} {y}");
+            }
+            assert_eq!(texel(&found, 32 * k, 42 * k), RED, "{what}: what comes next is over them");
+        }
+
+        // Nothing behind, to see the colours of the image alone.
+        let mut theirs = Screen::new(&card, game(&install), &changed, DRAWN);
+        let draw = |gui: &mut Gui| {
+            gui.scale_option = 2;
+            gui.begin(W, H);
+            gui.fill(0.0, 0.0, 200.0, 200.0, 0xff00_0000);
+            gui.models_in(place);
+        };
+        draw(&mut ours);
+        let expected = draw_ours_with(&theirs.env, &mut ours, &mut theirs.up, Some(&sheet));
+        draw(&mut theirs.gui);
+        let (found, _) = theirs.draw_with(Some(&sheet));
+        let there = turned(texel(&expected, 100, 200));
+        assert!(there[1] < 3 && there[2] > 5, "{there:?}");
+        assert!(texel(&found, 100, 200).iter().zip(there).all(|(a, b)| a.abs_diff(b) <= 1), "{:?}: colours", card.0);
+    }
+}
+
+/// Every screen that shows a model gives the place of its image.
+#[test]
+fn every_model_of_a_screen_has_its_place() {
+    use crate::special::{ModelReq, request_model};
+    let Some(install) = installed() else { return };
+    let Some(card) = cards().into_iter().next() else { return };
+    let shaders = accepted_pack(&install, &witness_pack(&install, "requests"));
+    let mut screen = Screen::new(&card, game(&install), &shaders, DRAWN);
+    let rect = [30.0, 40.0, 79.0, 110.0];
+    let requests = [
+        ModelReq::Entity { id: 1, rect, size: 30.0, offset: 0.0, mouse: (0.0, 0.0) },
+        ModelReq::Book { rect, open: 1.0, flip: [0.0; 2] },
+        ModelReq::Stand { rect, equipment: Vec::new() },
+    ];
+    for request in requests {
+        let faces = screen.faces(|gui| request_model(gui, request));
+        assert_eq!(faces.len(), 1);
+        assert_eq!(
+            (faces[0].0, corners(&faces[0].2)),
+            ("gui_textured_premultiplied_alpha", around([30.0, 40.0, 49.0, 70.0]))
+        );
+    }
+}
+
+/// The pie chart of the profiler and the banner of the loom are drawn aside too: what they show does not change, at any
+/// scale of the interface, and the packs see one image.
+#[test]
+fn the_pie_chart_and_the_banner_are_images_too() {
+    use crate::debug_charts::{draw_pie_disc, pie_slices};
+    use crate::gui::aside::Aside;
+    use crate::profiler::Field;
+    let Some(install) = installed() else { return };
+    let share = |(i, percentage): (usize, f64)| Field { name: format!("part {i}"), percentage, global: 0.0, count: 1 };
+    let fields: Vec<Field> = [41.0, 3.5, 25.5, 17.0, 13.0].into_iter().enumerate().map(share).collect();
+    let chart = |gui: &mut Gui| {
+        gui.draw_pie_aside([20.0, 100.0, 280.0, 214.0], pie_slices(&fields), |gui, slices| {
+            draw_pie_disc(gui, slices, 150.0, 100.0, 214.0);
+        });
+    };
+    let flag = |gui: &mut Gui| {
+        gui.draw_aside(Aside::Banner, [300.0, 20.0, 320.0, 60.0], |gui| {
+            let part = [1.0, 1.0, 20.0, 40.0];
+            gui.sprite_stretch("banner/base", (64.0, 64.0), part, [300.0, 20.0, 20.0, 40.0], 0xffb0_2e26);
+            gui.sprite_stretch("banner/creeper", (64.0, 64.0), part, [300.0, 20.0, 20.0, 40.0], 0xfff9_fffe);
+        });
+    };
+    let draw = |gui: &mut Gui, scale: u32| {
+        gui.scale_option = scale;
+        gui.begin(W, H);
+        gui.fill(10.0, 90.0, 290.0, 220.0, 0x9050_5050);
+        chart(gui);
+        gui.fill(140.0, 150.0, 160.0, 170.0, 0xff00_ff00);
+        flag(gui);
+    };
+    let witness = accepted_pack(&install, &witness_pack(&install, "charts"));
+    let slices = game(&install).read("assets/minecraft/shaders/core/position_color.fsh").expect("program of the game");
+    let slices = String::from_utf8(slices).expect("text").replace("color = vertexColor;", "color = vertexColor.gbra;");
+    let gui = ending(&install, "gui.vsh", "// changed\n");
+    let changed = pack("charts", &[("position_color.fsh", &slices), ("gui.vsh", &gui)]);
+    let changed = accepted_pack(&install, &changed);
+    let with_debug = [Family::Interface, Family::Debug];
+    for card in cards() {
+        for (shaders, drawn, turns) in
+            [(&witness, DRAWN, false), (&witness, &with_debug[..], false), (&changed, &with_debug[..], true)]
+        {
+            let mut theirs = Screen::new(&card, game(&install), shaders, drawn);
+            let mut ours = our_gui(&theirs.env);
+            for scale in 1..=3 {
+                let what = format!("{:?}, {drawn:?}, scale {scale}", card.0);
+                draw(&mut ours, scale);
+                let mut expected = draw_ours(&theirs.env, &mut ours, &mut theirs.up);
+                draw(&mut theirs.gui, scale);
+                let (found, _) = theirs.draw();
+                let names: Vec<_> = theirs.gui.recorded_faces().iter().map(|face| face.0).collect();
+                let image = "gui_textured_premultiplied_alpha";
+                assert_eq!(names, ["gui", image, "gui", image], "{what}");
+                let k = ours.scale;
+                let over = |x: u32, y: u32| (140 * k..160 * k).contains(&x) && (150 * k..170 * k).contains(&y);
+                assert_eq!(texel(&found, 150 * k, 160 * k), GREEN, "{what}: what comes next is over the chart");
+                let chart = |x: u32, y: u32| (20 * k..280 * k).contains(&x) && (100 * k..214 * k).contains(&y);
+                // Of the slices alone: the rest of the image is empty, the background shows.
+                let background = texel(&expected, 21 * k, 101 * k);
+                if turns {
+                    let texels = expected.as_chunks_mut().0.iter_mut().enumerate();
+                    for (i, texel) in texels {
+                        let (x, y) = (i as u32 % W, i as u32 / W);
+                        if chart(x, y) && !over(x, y) && *texel != background {
+                            *texel = turned(*texel);
+                        }
+                    }
+                }
+                // Along a side of a slice, a pixel is of one or of the other.
+                let far = far(&found, &expected, 2);
+                assert!(far.iter().all(|&(x, y)| chart(x, y)), "{what}: outside the chart");
+                assert!(far.len() < 40, "{what}: {} pixels", far.len());
+                let slices = found.as_chunks::<4>().0.iter().enumerate();
+                let slices = slices.filter(|(i, texel)| {
+                    chart(*i as u32 % W, *i as u32 / W) && **texel != background && **texel != GREEN
+                });
+                assert!(slices.count() as u32 > 15000 * k * k, "{what}: no chart");
+            }
+        }
+
+        // Smaller on the screen than its image, whose size does not follow.
+        let mut theirs = Screen::new(&card, game(&install), &witness, DRAWN);
+        theirs.gui.scale_option = 2;
+        theirs.gui.begin(W, H);
+        theirs.gui.pose = 0.5;
+        chart(&mut theirs.gui);
+        let (found, _) = theirs.draw();
+        assert_eq!(corners(&theirs.gui.recorded_faces()[0].2), around([10.0, 50.0, 130.0, 57.0]));
+        assert_eq!(theirs.gui.size_of(Aside::PieChart), Some((520, 228)));
+        assert_ne!(texel(&found, 150, 156), BEHIND, "{:?}: slices under the centre", card.0);
+        assert_eq!(texel(&found, 24, 104), BEHIND, "{:?}: a corner", card.0);
     }
 }

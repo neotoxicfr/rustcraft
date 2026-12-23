@@ -7,6 +7,7 @@ use std::ops::Range;
 use glam::{Mat4, Vec3};
 use rc_assets::texture::Image;
 
+use super::aside::{Aside, Asides};
 use super::{Blend, Gui, Scaling, Sprite, Vertex, argb};
 use crate::overlays::GuiOverlay;
 use crate::pack_shaders::atlas::Atlases;
@@ -26,6 +27,8 @@ enum Reads {
     Items,
     /// The two images of the portals of the End.
     End,
+    /// What was drawn aside.
+    Aside(Aside),
 }
 
 /// What the faces of a draw share.
@@ -63,6 +66,7 @@ pub(crate) struct GameFaces {
     steps: Vec<(usize, Step)>,
     /// First rank of each of `draws` in the list of the packs, then the end of the list.
     ranks: Vec<usize>,
+    pub(super) asides: Asides,
 }
 
 /// Where the draws of the interface are recorded, whatever their family: they have one order.
@@ -84,6 +88,9 @@ fn pipeline(blend: Blend, image: bool) -> &'static str {
 }
 
 const WHITE: [f32; 4] = [1.0; 4];
+/// How the game reads the images that it has drawn itself.
+const REPEATED: Sampling =
+    Sampling { repeat: true, smooth_when_small: false, smooth_when_large: false, mipmaps: false };
 /// Corners of a whole image, in the order of the game.
 const WHOLE: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
 
@@ -118,6 +125,7 @@ impl Gui {
                 by_layer: Vec::new(),
                 steps: Vec::new(),
                 ranks: Vec::new(),
+                asides: Asides::default(),
             })
         });
     }
@@ -276,6 +284,12 @@ impl Gui {
         self.game_face("gui_textured_premultiplied_alpha", Reads::Items, p, uv, [WHITE; 4]);
     }
 
+    /// Image of something drawn aside, first row at the bottom too.
+    pub(super) fn game_aside(&mut self, kind: Aside, [x0, y0, x1, y1]: [f32; 4]) {
+        let (p, uv) = (Self::rect_quad(x0, y0, x1, y1), [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]);
+        self.game_face("gui_textured_premultiplied_alpha", Reads::Aside(kind), p, uv, [WHITE; 4]);
+    }
+
     /// `false`: the portals of the End are not the packs'.
     pub(super) fn game_end_portal(&mut self, [x0, y0, x1, y1]: [f32; 4]) -> bool {
         let of_packs = self.packs.as_ref().is_some_and(|packs| packs.end.is_some());
@@ -389,12 +403,15 @@ impl Gui {
             shapes.clear();
             packs.by_layer.push((rank, first..packs.draws.len()));
         }
+        packs.asides.append(&mut self.layers);
     }
 
     /// The faces of the frame go to the lists of the packs. After [`Gui::upload`].
     pub fn record_game_faces(&mut self, shaders: &mut PackShaders, values: &FrameValues) {
         let items = self.items.as_ref().and_then(crate::item_atlas::ItemAtlas::view);
         let Some(packs) = &mut self.packs else { return };
+        packs.asides.record((&self.device, self.pipe_src.2), self.scale, shaders);
+        shaders.draws.set(Block::TargetHeight(values.size.1));
         let scale = self.scale as i32;
         let window = [values.size.0 as i32, values.size.1 as i32];
         shaders.draws.set(Block::Projection(projection(self.proj)));
@@ -415,7 +432,8 @@ impl Gui {
             let given = match kind.reads {
                 Reads::Nothing => [None, None],
                 Reads::Image(rank) => [image(rank), None],
-                Reads::Items => [items.map(|view| (view, Sampling { repeat: true, ..Default::default() })), None],
+                Reads::Items => [items.map(|view| (view, REPEATED)), None],
+                Reads::Aside(kind) => [packs.asides.view(kind).map(|view| (view, REPEATED)), None],
                 Reads::End => packs.end.map_or([None, None], |end| end.map(image)),
             };
             let named = ["Sampler0", "Sampler1"].into_iter().zip(given);
@@ -424,7 +442,7 @@ impl Gui {
             let given: Vec<Texture<'_>> = given.collect();
             let wanted = match kind.reads {
                 Reads::Nothing => 0,
-                Reads::Image(_) | Reads::Items => 1,
+                Reads::Image(_) | Reads::Items | Reads::Aside(_) => 1,
                 Reads::End => 2,
             };
             let Some(pipeline) = pipelines.and_then(|pipelines| pipelines.get(kind.pipeline)).cloned() else {
@@ -445,7 +463,8 @@ impl Gui {
         packs.ranks.push(shaders.draws.len(LIST.0, LIST.1));
     }
 
-    /// [`Gui::draw_blur_part_models`], each face that went to `draws`, the lists of the packs, in its place.
+    /// [`Gui::draw_blur_part_models`], each face that went to `draws`, the lists of the packs, in its place. Models that are
+    /// one of these faces are drawn before ([`Gui::encode_asides`]), and not asked for here.
     pub fn draw_among_faces(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -460,7 +479,7 @@ impl Gui {
         let (mut between, mut models) = (Some(between), Some(models));
         let (mut next, mut blurred, mut bound) = (0, false, false);
         let steps = packs.steps.iter().map(|(before, step)| (*before, Some(step)));
-        for (before, step) in steps.chain([(self.ranges.len(), None)]) {
+        for (before, step) in steps.chain([(packs.asides.before(self.ranges.len()), None)]) {
             let ours = &self.ranges[std::mem::replace(&mut next, before)..before];
             if blurred == after {
                 for (blend, range) in ours {
@@ -486,8 +505,8 @@ impl Gui {
                     }
                 }
                 Some(Step::Models) => {
-                    if let Some(models) = models.take() {
-                        models(pass);
+                    if let Some(models) = models.take().filter(|_| !packs.asides.shows(Aside::Models)) {
+                        self.cut_models(pass, models);
                         bound = false;
                     }
                 }
@@ -508,6 +527,7 @@ impl GameFaces {
     /// Forgets the frame before.
     pub(super) fn begin(&mut self) {
         self.kinds.clear();
+        self.asides.begin();
     }
 
     /// New texels of the sprite of ours at this place.
@@ -531,7 +551,7 @@ impl GameFaces {
         if let Ok(i) = self.by_layer.binary_search_by_key(&rank, |(layer, _)| *layer) {
             self.steps.push((ranges, Step::Faces(self.by_layer[i].1.clone())));
         }
-        self.steps.len() > before
+        self.asides.reach(rank, ranges) || self.steps.len() > before
     }
 }
 

@@ -10,6 +10,7 @@ use rc_text::StyledChar;
 use winit::keyboard::{KeyCode, ModifiersState};
 
 use crate::gui::Gui;
+use crate::gui::aside::Aside;
 use crate::inventory::Container;
 use crate::kept_text::Kept;
 use crate::menu_special::Sp;
@@ -541,24 +542,15 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
         cx.gui.sprite("container/loom/error", f(gx + 138), f(gy + 52), 26.0, 26.0, 0xffff_ffff);
     } else if let Some(res) = c.slots.get(3).and_then(Option::as_ref) {
         let base = dye_index(name_of(cx.it, res)).unwrap_or(0);
-        let (x, y) = (gx + 141, gy + 8);
-        cx.gui.sprite_stretch(
-            "banner/base",
-            (64.0, 64.0),
-            [1.0, 1.0, 20.0, 40.0],
-            [f(x), f(y), 20.0, 40.0],
-            tint(DYE_RGB[base]),
-        );
-        banner_layers(cx.it, res, |p, color| {
-            if let Some(sp) = p.and_then(pattern_sprite) {
-                cx.gui.sprite_stretch(
-                    &sp,
-                    (64.0, 64.0),
-                    [1.0, 1.0, 20.0, 40.0],
-                    [f(x), f(y), 20.0, 40.0],
-                    tint(DYE_RGB[color]),
-                );
-            }
+        let (x, y) = (f(gx + 141), f(gy + 8));
+        cx.gui.draw_aside(Aside::Banner, [x, y, x + 20.0, y + 40.0], |gui| {
+            let flag = [1.0, 1.0, 20.0, 40.0];
+            gui.sprite_stretch("banner/base", (64.0, 64.0), flag, [x, y, 20.0, 40.0], tint(DYE_RGB[base]));
+            banner_layers(cx.it, res, |p, color| {
+                if let Some(sp) = p.and_then(pattern_sprite) {
+                    gui.sprite_stretch(&sp, (64.0, 64.0), flag, [x, y, 20.0, 40.0], tint(DYE_RGB[color]));
+                }
+            });
         });
     }
     if !w.show_patterns {
