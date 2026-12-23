@@ -67,6 +67,28 @@ pub enum MotionFamily {
     FishingBobber,
 }
 
+/// What turns the body of a mob type besides the common rule (`entity_render::body_turn` reads
+/// the state of the entity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BodyRule {
+    #[default]
+    Common,
+    /// Silverfish, endermite: the body starts every tick on the entity's yaw.
+    FollowsYaw,
+    /// Shulker: nothing turns it.
+    Still,
+    /// Creaking: nothing turns it while it is watched.
+    Creaking,
+    /// Armadillo: nothing turns it while it hides in its shell.
+    Armadillo,
+    /// Camels: nothing turns them while they sit, sit down or stand up.
+    Camel,
+    /// Happy ghast: faces its yaw while it carries somebody.
+    HappyGhast,
+    /// Phantom: the head takes the yaw the body leaves.
+    Phantom,
+}
+
 /// Facts of one entity type, stored in each entity at spawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct KindFacts {
@@ -96,6 +118,10 @@ pub struct KindFacts {
     pub motion: MotionFamily,
     /// Size, age and render-distance rules (`size_rules.rs`).
     pub size_rules: SizeRules,
+    /// How a mob of this type turns its body.
+    pub body_rule: BodyRule,
+    /// Largest angle between the head and the body of a mob of this type (degrees).
+    pub head_limit: u8,
 }
 
 impl KindFacts {
@@ -118,6 +144,8 @@ impl KindFacts {
             box_cacheable: !matches!(name, "painting" | "shulker" | "polar_bear"),
             motion: motion_family(name),
             size_rules: SizeRules::of(name),
+            body_rule: body_rule(name),
+            head_limit: head_limit(name),
         }
     }
 }
@@ -137,6 +165,33 @@ fn pick_rule(name: &str, living: bool, vehicle_like: bool) -> PickRule {
         }
         _ if vehicle_like || living => PickRule::Always,
         _ => PickRule::Never,
+    }
+}
+
+fn body_rule(name: &str) -> BodyRule {
+    match name {
+        "silverfish" | "endermite" => BodyRule::FollowsYaw,
+        "shulker" => BodyRule::Still,
+        "creaking" => BodyRule::Creaking,
+        "armadillo" => BodyRule::Armadillo,
+        "camel" | "camel_husk" => BodyRule::Camel,
+        "happy_ghast" => BodyRule::HappyGhast,
+        "phantom" => BodyRule::Phantom,
+        _ => BodyRule::Common,
+    }
+}
+
+fn head_limit(name: &str) -> u8 {
+    match name {
+        "axolotl" | "dolphin" => 1,
+        "frog" => 5,
+        "goat" => 15,
+        "camel" | "camel_husk" | "breeze" => 30,
+        "armadillo" => 32,
+        "ravager" => 45,
+        "sniffer" => 50,
+        "shulker" => 180,
+        _ => 75,
     }
 }
 

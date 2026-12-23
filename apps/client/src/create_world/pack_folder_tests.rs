@@ -18,16 +18,24 @@ fn pack(dir: &Path, name: &str, description: &str) {
     std::fs::write(dir.join(name).join("pack.mcmeta"), meta).unwrap();
 }
 
-fn screen(folder: &Path) -> (PackSelect, Instant) {
-    let s = PackSelect::new(&["vanilla".into()], Some(folder.to_owned()));
-    let now = Instant::now();
-    (s, now)
+/// Creation whose data pack screen has just been opened on `folder`.
+fn screen(folder: &Path) -> (CreateWorld, Instant) {
+    let mut c = CreateWorld::base(Arc::new(VersionData::default()));
+    c.pack_folder = PackFolder(Some(folder.to_owned()));
+    assert!(c.open_chooser(Chooser::Packs, &["vanilla".into()]).is_empty());
+    (c, Instant::now())
 }
 
-fn ids(s: &PackSelect) -> Vec<&str> {
-    let mut v: Vec<&str> = s.folder_packs.iter().map(|p| p.id.as_str()).collect();
-    v.sort();
-    v
+fn pack_screen_of(c: &mut CreateWorld) -> &mut PackScreen {
+    match c.sub.last_mut() {
+        Some(Sub::Packs(s)) => s,
+        _ => panic!("data pack screen expected"),
+    }
+}
+
+/// Packs of the folder as last read.
+fn ids(c: &CreateWorld) -> Vec<&str> {
+    c.read.iter().map(|p| p.id.as_str()).filter(|id| id.starts_with("file/")).collect()
 }
 
 fn ms(n: u64) -> Duration {
@@ -42,11 +50,11 @@ fn untouched_pack_folder_is_not_read_again() {
     pack(&folder, "alpha", "Mine");
     let (mut s, t) = screen(&folder);
     assert_eq!(ids(&s), ["file/alpha"]);
-    s.folder_packs.clear();
+    s.read.clear();
     for k in 1..=40 {
-        s.refresh(t + ms(250 * k));
+        s.reread_packs(t + ms(250 * k));
     }
-    assert!(s.folder_packs.is_empty(), "read again without a change");
+    assert!(s.read.is_empty(), "read again without a change");
 }
 
 /// Packs added and removed from outside: listed one second after the last change, not in the middle of a
@@ -57,16 +65,16 @@ fn pack_folder_change_is_listed_one_second_after_the_last_one() {
     pack(&folder, "alpha", "Mine");
     let (mut s, t) = screen(&folder);
     pack(&folder, "beta", "Mine");
-    s.refresh(t + ms(300));
+    s.reread_packs(t + ms(300));
     std::fs::write(folder.join("gamma.zip"), b"being copied").unwrap();
-    s.refresh(t + ms(900));
-    s.refresh(t + ms(1850));
+    s.reread_packs(t + ms(900));
+    s.reread_packs(t + ms(1850));
     assert_eq!(ids(&s), ["file/alpha"], "less than a second after the last change");
-    s.refresh(t + ms(1900));
+    s.reread_packs(t + ms(1900));
     assert_eq!(ids(&s), ["file/alpha", "file/beta"]);
     std::fs::remove_dir_all(folder.join("alpha")).unwrap();
-    s.refresh(t + ms(2900));
-    s.refresh(t + ms(3900));
+    s.reread_packs(t + ms(2900));
+    s.reread_packs(t + ms(3900));
     assert_eq!(ids(&s), ["file/beta"]);
 }
 
@@ -82,9 +90,9 @@ fn pack_folder_edited_in_place_is_seen() {
     assert!(!watch.due(t + ms(250)), "seen, not settled yet");
     assert!(watch.due(t + ms(1250)));
     assert!(!watch.due(t + ms(9000)), "once per change");
-    s.refresh(t + ms(250));
-    s.refresh(t + ms(1250));
-    assert_eq!(s.folder_packs[0].description, "Mine, second version");
+    s.reread_packs(t + ms(250));
+    s.reread_packs(t + ms(1250));
+    assert_eq!(s.read[0].description, "Mine, second version");
 }
 
 /// Two packs edited in place, one of them selected: only the available one takes its new description. The
@@ -95,21 +103,23 @@ fn selected_data_pack_stays_as_first_shown() {
     pack(&folder, "alpha", "Mine");
     pack(&folder, "beta", "Mine");
     let (mut s, t) = screen(&folder);
-    s.selected.insert(0, "file/alpha".into());
-    let texts = |s: &PackSelect| {
-        ["file/alpha", "file/beta"].map(|id| s.folder_pack(id).unwrap().description.as_str().unwrap().to_owned())
+    pack_screen_of(&mut s).toggle("file/alpha");
+    let mut lang = rc_text::Lang::default();
+    lang.map.insert("pack.nameAndSource".into(), "%s".into());
+    let texts = |c: &mut CreateWorld| {
+        ["file/alpha", "file/beta"].map(|id| pack_screen_of(c).card(id, &lang).expect("pack listed").1)
     };
     pack(&folder, "alpha", "Second version");
     pack(&folder, "beta", "Second version");
-    s.refresh(t + ms(250));
-    s.refresh(t + ms(1250));
-    assert_eq!(texts(&s), ["Mine", "Second version"]);
-    s.selected.remove(0);
-    assert_eq!(texts(&s), ["Mine", "Second version"], "not before the next reading");
+    s.reread_packs(t + ms(250));
+    s.reread_packs(t + ms(1250));
+    assert_eq!(texts(&mut s), ["Mine", "Second version"]);
+    pack_screen_of(&mut s).toggle("file/alpha");
+    assert_eq!(texts(&mut s), ["Mine", "Second version"], "not before the next reading");
     pack(&folder, "beta", "Its third version");
-    s.refresh(t + ms(1500));
-    s.refresh(t + ms(2500));
-    assert_eq!(texts(&s), ["Second version", "Its third version"]);
+    s.reread_packs(t + ms(1500));
+    s.reread_packs(t + ms(2500));
+    assert_eq!(texts(&mut s), ["Second version", "Its third version"]);
 }
 
 /// Packs the screen copied itself after a drop: listed at the next image, then not read a second time for
@@ -120,16 +130,15 @@ fn dropped_pack_is_listed_at_once() {
     let folder = root.join("mcworld-test");
     std::fs::create_dir_all(&folder).unwrap();
     pack(&root, "alpha", "Mine");
-    let (mut s, _) = screen(&folder);
-    s.copy_dropped(&[root.join("alpha")]);
-    let t = Instant::now();
-    s.refresh(t);
+    let (mut s, t) = screen(&folder);
+    pack_screen_of(&mut s).accept_drop(&rc_text::Lang::default(), &[root.join("alpha")], t);
+    s.reread_packs(t);
     assert_eq!(ids(&s), ["file/alpha"]);
-    s.folder_packs.clear();
+    s.read.clear();
     for k in 1..=20 {
-        s.refresh(t + ms(250 * k));
+        s.reread_packs(t + ms(250 * k));
     }
-    assert!(s.folder_packs.is_empty(), "read twice for one drop");
+    assert!(s.read.is_empty(), "read twice for one drop");
 }
 
 /// Asset index: decoded once, its packs still known when it is gone; an index not there yet is not

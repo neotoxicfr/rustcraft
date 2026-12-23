@@ -2,7 +2,9 @@
 
 use std::time::Instant;
 
-use crate::app_entity_sets::{fill_ghost_set, fill_glow_colors, fill_team_colors, name_tags, refresh_player_sets};
+use crate::app_entity_sets::{
+    add_player_outlines, fill_ghost_set, fill_glow_colors, fill_team_colors, name_tags, refresh_player_sets,
+};
 use crate::grid_world::{draws_local_player, hides_followed};
 use crate::{
     App, FIRST_DRAWN, alloc_trace, camera, capseq, debug_render, debug_switcher, entity_render, environ, first_frame,
@@ -429,13 +431,18 @@ impl App {
             // HUD effects hidden when the inventory screen shows them (`inv_effects.rs`).
             if !self.hud.hidden {
                 if inv_effects::screen_column(&r.gui, self.creative_ui.open, &self.screens, &self.inventory).is_none() {
-                    self.hud_extra.draw_effects(&mut r.gui);
+                    self.hud_extra.draw_effects(&mut r.gui, rc_sim::demo::launch_demo());
                 }
                 self.hud_extra.draw_bosses(&mut r.gui, &q);
             }
             // Sleep fade (even with the HUD hidden), under the sidebar and the titles.
             self.hud.more.draw_sleep(&mut r.gui);
             if !self.hud.hidden {
+                if rc_sim::demo::launch_demo() {
+                    let bg = hud::background_color(self.hud.text_background, 0);
+                    let time = self.env.env.clocks.game_time;
+                    crate::hud_extra::draw_demo(&mut r.gui, &q, time, self.exact.rate.rate, bg);
+                }
                 self.scores.draw_sidebar(&mut r.gui, &q, &self.local_name, self.hud.text_background);
                 // Action bar then title (the title covers it), text background outside the chat.
                 let bg = hud::background_color(self.hud.text_background, 0);
@@ -548,7 +555,13 @@ impl App {
                 d.draw(&mut r.gui, &q, mouse, tips, backdrop);
             }
             if self.menus.is_open() && self.packs.screen.is_none() && self.progress.screen.is_none() {
-                self.menus.draw(&mut r.gui, &q, &self.options, screen_mouse, self.started.elapsed().as_secs_f64());
+                let (faces, tab_list) = (&self.spectator, &mut self.tab_list);
+                let mut heads = |gui: &mut gui::Gui, q: &wgpu::Queue, row: (usize, u128), (x, y): (i32, i32)| {
+                    let default = |u| spectator::default_face(&assets, u);
+                    tab_list.social_head(gui, q, row, faces.face(row.1), &default, (x, y, 24));
+                };
+                let time = self.started.elapsed().as_secs_f64();
+                self.menus.draw(&mut r.gui, &q, &self.options, screen_mouse, time, &mut heads);
                 let audible = self.options.f("soundCategory_master") * self.options.f("soundCategory_music") > 0.0;
                 if self.menus.top() == Some(menus::Id::Pause) && self.options.s("musicToast") != "never" && audible {
                     self.fx.music.draw_pause(&mut r.gui, &q, self.started.elapsed().as_secs_f64() * 1000.0);
@@ -734,6 +747,7 @@ impl App {
                 er.set_variants(&name, &entries);
             }
             er.set_camera(shot.yaw, shot.pitch);
+            er.kinetic_hits.clone_from(&self.ev.kinetic);
             // Skins of the placed player heads.
             let mut patched = Vec::new();
             for (key, value) in self
@@ -779,6 +793,17 @@ impl App {
                 }
                 er.set_skin(uuid, s.skin, s.cape, s.elytra);
             }
+            entity_render::podium_track(&mut self.entities, &|| {
+                let w = crate::particles::TickWorld {
+                    grid: &self.world.grid,
+                    min_y: self.world.min_y,
+                    height: self.world.height,
+                    phys: &self.phys,
+                    player: None,
+                    scope: None,
+                };
+                self.block_anim.no_leaves_height(&w, &self.data, 0, 0)
+            });
             let items = r.gui.items.as_ref().map(|a| &a.models);
             // Local player only in third person (no name above oneself).
             // Camera on another entity: the local player is not drawn, nor the followed
@@ -796,6 +821,9 @@ impl App {
             });
             let local_spectator = self.env.game_mode == 3;
             fill_glow_colors(&mut er.glow, &self.entities, &self.players, &self.scores);
+            if self.binds.outlines_players(self.env.game_mode) {
+                add_player_outlines(&mut er.glow, &self.entities, &self.players, &self.scores);
+            }
             if items.is_some_and(rc_assets::item::ItemModels::uses_team_tint) {
                 fill_team_colors(&mut er.team_rgb, &self.entities, &self.players, &self.scores);
             } else {

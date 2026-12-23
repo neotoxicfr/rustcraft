@@ -24,9 +24,16 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
   `level.dat_old`, "Try to restore" if only the old one is readable: zip copy then
   restore, then "Proceed" / "Back").
 - More recent version: screen "backup then play / play without backup / cancel".
-- As soon as "Play" is clicked, before any reading of the world (recovery, offered backup, pack): a
-  disallowed symbolic link in the folder → symlink warning, "Back" (and Escape) to the title
-  screen, nothing loaded.
+- As soon as "Play" is clicked, before any reading of the world (recovery, offered backup, pack): the
+  lock is taken; world open elsewhere or folder unreadable → notification `selectWorld.access_failure`
+  with the folder name, and the title screen; a disallowed symbolic link in the folder → symlink
+  warning, "Back" (and Escape) to the title screen, nothing loaded.
+- Data packs of the world that stop the loading (`rc_sim::packs::check_world`: a file of a registry
+  that is not readable JSON or not an object, a registry left empty) → `datapackFailure.title`, "Safe
+  Mode" / "Back" (y = h/6 + 96, 150 wide), without an answer to Escape. Safe mode opens the world with
+  `vanilla` and the feature packs its features need, and saves that choice, nothing disabled (quirk:
+  the packs of the folder turn themselves on again at the next opening); failing too →
+  `datapackFailure.safeMode.failed.*`, "Back".
 - Then, in the game's order (`rc_sim::packs::backup_question`, `world_list.rs` `open_step`):
   old customized world or experimental settings (non-vanilla dimension, one of the three
   dimensions of the game missing from the settings and from an enabled world pack, registry entry of a
@@ -61,20 +68,48 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
   Amplified), "Customize" (flat and single biome), seed (308, hint "leave empty…"),
   "Structures" and "Bonus Chest" (inactive in hardcore) as switches of 44.
 - More: game rules (same screen as the in-game version, game defaults), experiments (three
-  feature packs), data packs (available / selected; "Default" fixed; adding
-  an experimental pack → warning).
+  feature packs), data packs.
+- Data packs: the screen of the resource packs (`resource-packs.md` § 4) on the temporary folder of
+  the creation, title `dataPack.title`. Titles: raw id of the feature packs, folder name of the
+  others; description followed by the source (`pack.nameAndSource`). Compatibility against the data
+  format. "Default" can be removed and moved; chosen again, it goes to the bottom. The world stores
+  the list from the lowest to the highest priority, i.e. the screen's order reversed.
+- "Done" (data packs or experiments): same list → nothing. Otherwise, from the data pack screen only,
+  a chosen pack asking for non-vanilla features (`features.enabled` of any pack) → warning, whose
+  "Back" and Escape open the screen again on the packs kept so far. Then the packs are loaded in the
+  background under `dataPack.validation.working`; failure → `dataPack.validation.failed`, "Go Back"
+  (packs kept so far) or "Reset to Default" (`vanilla` alone, Escape too), both opening the screen
+  again. The features of the world are those of the packs kept.
+- That load reads the folder again: a pack gone since is no longer chosen, one added since and not yet
+  listed is. No pack left (even `vanilla` removed; "Done" stays active) → `vanilla` alone, without a
+  question; a list that is not empty but lacks `vanilla` fails.
+- Temporary folder that cannot be made → notification `pack.copyFailure`, creation left.
 - Folder: name sanitized (forbidden characters and `.`, `/`, `"` → `_`, reserved Windows names
-  surrounded by `_`), free "(n)" suffix. Empty name → "New World".
+  surrounded by `_`), free "(n)" suffix. Empty name → folder "New World", the world's name staying
+  empty. Blanks cut at both ends: U+0020 and below only.
+- Seed: blanks cut the same way, decimal digits of any script.
 - "Create": screen "Preparing to create the world…", generation in a background task
-  (`rc_sim::newworld::create_world`, then packs and features in `level.dat`), then opening.
-- Re-create: name, mode, difficulty, cheats, seed, structures, chest, rules and packs carried over;
+  (`rc_sim::newworld::create_world`, then packs and features in `level.dat`), then opening. Asked
+  first (`selectWorld.warning.experimental.*`) when a chosen pack brings registry entries or changes
+  one of the three dimensions, and for a re-creation with non-vanilla features. Folder of the world
+  that cannot be made, or packs that cannot be copied → notification `pack.copyFailure` with the
+  folder name, creation left.
+- Copy of the packs: a linked folder arrives empty, a linked file as its content.
+- Re-create: name (even empty: only a new world starts with the default one), mode, difficulty,
+  cheats, seed, structures, chest, rules and packs carried over;
   type deduced from the generator like the game: flat → "Superflat" (layers kept), debug → debug,
   any noise generator → "Default" reset (quirk: an amplified, large biomes or single biome world
   is re-created as a normal world). Generation settings that cannot be read refuse the re-creation
   with the "cannot re-create" alert, like the game: file missing, no seed, no Overworld, or any
   dimension without its type, with an unknown generator (a mod's), a generator without its settings,
   or a noise generator whose biome source is missing, has no type or an unknown one (only `fixed`,
-  `multi_noise`, `checkerboard` and `the_end` exist: no pack can add any).
+  `multi_noise`, `checkerboard` and `the_end` exist: no pack can add any). Packs chosen like the
+  opening of the world would (new ones of its folder turned on, those needing other features left
+  out). Their copy failing → notification `pack.copyFailure` with the original folder, creation shown
+  without them. Old "customized" world → `selectWorld.recreate.customized.*` first; "Cancel" goes back
+  to the list.
+- Single biome: typing in the search outlines no row any more; the chosen biome stays the one "Done"
+  gives. Flat presets: the arrows only outline, a click, Enter or Space takes the settings.
 - Changing the type resets the setting of the chosen type to its default (flat layers, single biome
   "Plains"): a customized setting is lost when cycling through the types.
 - Enter creates the world when no component uses it (name field focus included).
@@ -107,10 +142,15 @@ cannot yet open itself to the network (reason in the tooltip).
 - Conversion of worlds from old versions not done: "Upgrade & Play" inactive.
 - Flat world lists: a layer block whose item has another name than the block shows no icon (no
   block-to-item table in our data; the layers of the game's presets all have one).
-- Data packs at creation: the packs of the screen's temporary folder (opened by "Open Pack Folder",
-  filled by a confirmed drop, or from the original world on a re-creation) are offered and copied
-  into the new world; the world types and biomes are not read again from the chosen packs (no
-  "validation failed" screen), a dropped file is only checked to be a folder or a `.zip`; no
-  search, generic icon.
-- "Debug Mode" type (Alt key) not offered; "old customized" worlds not handled.
+- Lists of worlds, servers, layers, presets and biomes: neither Tab nor the arrows of the other
+  components enter them, and the arrows stop at the first and last rows (the game drops the outline
+  there, which greys out the buttons that need a row, and moves on to the next component).
+- Data packs at creation: the world types and biomes are not read again from the chosen packs.
+- Loading of the data packs before they are kept or a world opened: unreadable files and emptied
+  registries are refused like in the game, wrong values inside a readable file and references to
+  missing elements are not (the entry is left out, or logged).
+- JSON of a data pack: decoded like the game (invalid UTF-8 replaced, one byte order mark skipped); a
+  file the game reads with more than 127 nested levels, an escaped half character or a number too
+  large for a double does not stop the load, but its entry is left out.
+- A failed creation removes the folder it had begun (the game leaves it).
 - "Report Bug" link opened without a confirmation screen.

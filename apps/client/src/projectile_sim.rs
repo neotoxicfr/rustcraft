@@ -220,7 +220,7 @@ fn thrower_eye(ents: &Entities, me: &Follow, id: i32) -> Option<[f64; 3]> {
         return me.eligible().then(|| [me.pos[0], me.pos[1] + me.eye, me.pos[2]]);
     }
     let o = ents.map.get(&id)?;
-    (o.death_time == 0).then(|| [o.pos[0], o.pos[1] + f64::from(o.size(&ents.dims).eye), o.pos[2]])
+    o.alive().then(|| [o.pos[0], o.pos[1] + f64::from(o.size(&ents.dims).eye), o.pos[2]])
 }
 
 /// Hooked entity of a bobber (id + 1 in data 8): its feet raised by 0.8 of its current height (scale

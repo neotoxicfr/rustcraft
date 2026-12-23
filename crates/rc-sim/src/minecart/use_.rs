@@ -2,7 +2,6 @@
 //! breaking, contents dropped, menus, loot, passengers
 //! (player and mobs), dismounting, placing on a rail.
 
-use rc_client::Event;
 use rc_data::PropKey;
 use smallvec::SmallVec;
 
@@ -56,8 +55,13 @@ impl Server {
             }
             return;
         }
+        let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
         match c.kind {
-            CKind::Boat(_) => self.boat_use(c),
+            CKind::Boat(_) => {
+                if !self.boat_leash_interact(c, slot) {
+                    self.boat_use(c);
+                }
+            }
             CKind::Rideable => {
                 if !self.sneaking && !c.is_vehicle() && self.player_start_riding_cart(c) {
                     self.mobs.interaction_swing = InteractSwing::ServerOnly;
@@ -73,7 +77,6 @@ impl Server {
             }
             CKind::Furnace => {
                 self.mobs.interaction_swing = InteractSwing::Predicted;
-                let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
                 let fuel = self.slots[slot].as_ref().is_some_and(|s| self.item_tag(&s.id, "minecraft:furnace_minecart_fuel"));
                 if fuel && c.fuel + 3600 <= 32000 {
                     c.fuel += 3600;
@@ -111,73 +114,48 @@ impl Server {
         true
     }
 
+    /// Player hit on minecart `c` (held outside its list), the game's player attack on an entity that
+    /// is not a living one: no critical hit, no statistic nor weapon wear, a plain push instead of
+    /// the knockback.
     fn player_attack_cart(&mut self, c: &mut Cart) {
-        let weapon = self.player_weapon();
-        let mut base = self.player_base_damage();
-        let speed = self.player_attribute("minecraft:attack_speed");
-        let delay = (1.0 / speed * 20.0) as f32;
-        let scale = ((self.mobs.attack_ticker as f32 + 0.5) / delay).clamp(0.0, 1.0);
-        // Sharpness: the only weapon bonus valid against any entity.
-        let sharp = weapon.as_ref().map_or(0, |w| self.life.items.enchantment(w, "minecraft:sharpness"));
-        let ench = if sharp > 0 { 0.5 * sharp as f32 + 0.5 } else { 0.0 };
-        let magic = scale * ench;
-        base *= 0.2 + scale * scale * 0.8;
-        self.mobs.attack_ticker = 0;
-        if base <= 0.0 && magic <= 0.0 {
-            return;
-        }
-        let full = scale > 0.9;
-        let sprint_kb = self.life.vit.sprinting && full;
-        if sprint_kb {
-            self.world_sound("minecraft:entity.player.attack.knockback", 7, self.pos, 1.0, 1.0);
-        }
-        // G5-F04: damage source of the weapon; the mace's fall bonus counts against any entity (its
-        // smash effects and fall reset only follow a hit on a living one).
-        let fall = self.life.vit.fall;
-        let smash = weapon.as_ref().is_some_and(|w| w.id == crate::mace::MACE)
-            && crate::mace::can_smash(fall, self.proj_player.fall_flying);
-        let ty = self.weapon_damage_type(weapon.as_ref(), smash, "minecraft:player_attack");
-        if smash {
+        let Some(mut swing) = self.player_swing_start(crate::ench_fx::Side::Cart(c)) else { return };
+        // G5-F04: the mace's fall bonus counts against any entity (its smash effects and fall reset
+        // only follow a hit on a living one).
+        if swing.smash {
             let me = crate::progress::pred::Who::E(crate::commands::ents::E::Player);
             let mut own = self.life.rng;
-            let ctx = self.damage_ctx(&ty, me, c.pos, Some(me), true);
-            base += self.mace_bonus(weapon.as_ref(), fall, true, &ctx, &mut own);
+            let ctx = self.damage_ctx(&swing.ty, me, c.pos, Some(me), true);
+            swing.base += self.mace_bonus(swing.weapon.as_ref(), swing.fall, true, &ctx, &mut own);
         }
-        let total = base + magic;
-        // Never a critical hit against a non-living entity.
-        let sweep = self.sweep_allowed(full, false, sprint_kb, weapon.as_ref());
-        let hurt = self.cart_hurt(c, &ty, total, Some(Ent::Player));
-        if hurt {
-            let kb_ench = weapon.as_ref().map_or(0, |w| self.life.items.enchantment(w, "minecraft:knockback")) as f32;
-            let kb = kb_ench + if sprint_kb { 0.5 } else { 0.0 };
-            if kb > 0.0 {
-                let r = self.yaw * crate::mobs::mth::DEG;
-                let (s, co) = (crate::mobs::mth::sin(r), crate::mobs::mth::cos(r));
-                c.vel[0] += f64::from(-s * kb);
-                c.vel[1] += 0.1;
-                c.vel[2] += f64::from(co * kb);
-                c.needs_sync = true;
-                self.life.vit.sprinting = false;
-            }
-            if sweep {
-                self.world_sound("minecraft:entity.player.attack.sweep", 7, self.pos, 1.0, 1.0);
-                self.sweep_attack(&c.bbox(), None, base, scale, &ty, weapon.as_ref());
-            } else {
-                let s = if full { "minecraft:entity.player.attack.strong" } else { "minecraft:entity.player.attack.weak" };
-                self.world_sound(s, 7, self.pos, 1.0, 1.0);
-            }
-            if magic > 0.0 {
-                let _ = self.send(Event::Entity(rc_client::EntityEvent::Animate { id: c.id, action: 2 }));
-            }
-            // Non-living target: the player forgets their last victim (wolf that helps them).
-            self.set_last_hurt_mob(Some(Ent::Player), None);
-            // G5-F04: the weapon's after-hit effects still run on a non-living target (Wind Burst).
-            self.player_weapon_post_attack(crate::commands::ents::E::Other(c.id), c.pos, &ty, weapon.as_ref());
-            let invul = self.abilities().invulnerable;
-            self.life.vit.exhaust(0.1, invul);
-        } else {
+        swing.sweep = self.sweep_allowed(swing.full, false, swing.sprint_knockback, swing.weapon.as_ref());
+        if !self.cart_hurt(c, &swing.ty, swing.total(), Some(Ent::Player)) {
             self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
+            return;
         }
+        let kb = self.player_swing_knockback(&swing, crate::ench_fx::Side::Cart(c));
+        if kb > 0.0 {
+            let r = self.yaw * crate::mobs::mth::DEG;
+            let (s, co) = (crate::mobs::mth::sin(r), crate::mobs::mth::cos(r));
+            c.vel[0] += f64::from(-s * kb);
+            c.vel[1] += 0.1;
+            c.vel[2] += f64::from(co * kb);
+            c.needs_sync = true;
+            self.player_gave_knockback();
+        }
+        self.player_swing_feedback(&swing, c.id, &c.bbox());
+        // Non-living target: the player forgets their last victim (wolf that helps them).
+        self.set_last_hurt_mob(Some(Ent::Player), None);
+        // G5-F04: the weapon's after-hit effects still run on a non-living target (fire, wind burst).
+        let mut hit = crate::ench_fx::Hit {
+            ty: &swing.ty,
+            victim: crate::ench_fx::Side::Cart(c),
+            attacker: Some(crate::ench_fx::Side::Player),
+            proj: None,
+            direct: true,
+        };
+        self.post_attack(&mut hit, swing.weapon.as_ref());
+        let invul = self.abilities().invulnerable;
+        self.life.vit.exhaust(0.1, invul);
     }
 
     /// A lightning bolt strikes `area`: each minecart whose box touches it takes the common strike
@@ -272,7 +250,7 @@ impl Server {
 
     /// Item dropped at the minecart's position (no offset), default
     /// delay.
-    fn cart_spawn_at_location(&mut self, c: &Cart, s: Stack) {
+    pub(crate) fn cart_spawn_at_location(&mut self, c: &Cart, s: Stack) {
         self.spawn_item_random(c.pos, s, 10);
     }
 
@@ -282,7 +260,8 @@ impl Server {
         self.game_event_src("minecraft:entity_die", c.pos, Some(Src::Other), None);
     }
 
-    /// Removal that destroys (killed or discarded): contents dropped by a container.
+    /// Removal that destroys (killed or discarded): contents dropped by a container, then the lead
+    /// of a held boat.
     pub(crate) fn cart_discard(&mut self, c: &mut Cart) {
         if c.removed {
             return;
@@ -295,6 +274,7 @@ impl Server {
                 self.drop_contents(c.pos, s);
             }
         }
+        self.boat_leash_drop(c, true);
     }
 
     // ---------- Menus and loot ----------
@@ -479,9 +459,11 @@ impl Server {
         }
         m.mount.vehicle = Some(c.id);
         c.passengers.push(Passenger::Mob(m.id));
+        self.game_event_src("minecraft:entity_mount", c.pos, Some(Src::Living(Ent::Mob(m.id))), None);
+        // Its lead falls where it stood.
+        self.leash_drop(m, true, true);
         m.set_pos(Self::cart_seat(c, Passenger::Mob(m.id), Some(m)));
         m.old = m.pos();
-        self.game_event_src("minecraft:entity_mount", c.pos, Some(Src::Living(Ent::Mob(m.id))), None);
         self.tell_players_aboard(c.id, Some(m));
         true
     }
@@ -510,6 +492,7 @@ impl Server {
                 Some((i, mut m)) => {
                     m.mount.vehicle = Some(c.id);
                     c.passengers.push(Passenger::Mob(m.id));
+                    self.leash_drop(&mut m, true, true);
                     m.set_pos(Self::cart_seat(&c, Passenger::Mob(m.id), Some(&m)));
                     m.old = m.pos();
                     m.needs_sync = true;

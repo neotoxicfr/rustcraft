@@ -440,7 +440,7 @@ fn sheared_mooshroom_hands_over_the_conversion_state_but_not_the_hit_delay() {
     m.temporary_invulnerability_ticks = 30;
     assert!(p.s.give_mob_effect(&mut m, "minecraft:speed", 200, 0), "effect refused");
     let anchor = Anchor::Uuid(p.s.uuid);
-    m.leash = Some(Box::new(Leash { holder: Some(Holder::Player), anchor, angular: 0.0, home: None }));
+    m.leash = Some(Leash::new(Some(Holder::Player), anchor));
     m.nbt = Some(Nbt::Compound(vec![("Tags".into(), Nbt::List(vec![Nbt::String("marked".into())]))]));
     p.s.mobs.list.put(i, m);
 
