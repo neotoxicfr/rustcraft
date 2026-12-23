@@ -148,14 +148,9 @@ pub fn define_data(m: &mut Mob) {
 /// Own values, called after the common values (the drowned has none: its swimming and its raised
 /// trident are common flags).
 pub fn sync_data(m: &mut Mob) {
-    match m.kind {
-        Kind::Guardian | Kind::ElderGuardian => {
-            m.set(16, Meta::Bool(m.aqua.moving));
-            let id = if m.aqua.beam.is_some() { m.aqua.beam_id } else { 0 };
-            m.set(17, Meta::Int(id));
-        }
-        _ => {}
-    }
+    m.set(16, Meta::Bool(m.aqua.moving));
+    let id = if m.aqua.beam.is_some() { m.aqua.beam_id } else { 0 };
+    m.set(17, Meta::Int(id));
 }
 
 /// Own NBT read: the elder guardian's residence zone (`home_pos`, `home_radius`).

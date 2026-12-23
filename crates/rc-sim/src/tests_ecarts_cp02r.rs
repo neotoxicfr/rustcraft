@@ -192,3 +192,21 @@ fn an_ominous_item_spawner_goes_through_a_save() {
     assert_eq!(diamonds(&p), 2, "released at the end of the delay");
     finish(p, dir);
 }
+
+/// A guardian that swims, or aims its beam, tells it once. Before: its two values were written
+/// twice a tick, first as those of a young animal, and sent again on every tick.
+#[test]
+fn a_guardian_does_not_resend_what_did_not_change() {
+    for kind in [Kind::Guardian, Kind::ElderGuardian] {
+        let mut m = Mob::new(kind, 7, 1, [0.5, 64.0, 0.5], 0.0, JRand::new(42));
+        m.define_data();
+        m.aqua.moving = true;
+        m.aqua.beam = Some(crate::mobs::mob::Ent::Player);
+        m.aqua.beam_id = 31;
+        m.sync_data();
+        let first = m.take_dirty();
+        assert!(first.contains(&(16, Meta::Bool(true))) && first.contains(&(17, Meta::Int(31))), "{first:?}");
+        m.sync_data();
+        assert_eq!(m.take_dirty(), Vec::new(), "{kind:?}");
+    }
+}

@@ -1775,6 +1775,7 @@ impl Mob {
                 self.set(17, Meta::Bool(self.creepy));
                 self.set(18, Meta::Bool(self.stared_at));
             }
+            k if super::aquatic::is_guardian(k) => super::aquatic::sync_data(self),
             k if super::golems::handles(k) => super::golems::sync_data(self),
             k if super::surface::handles(k) => super::surface::sync_data(self),
             k if super::mounts::handles(k) => super::mounts::sync_data(self),
@@ -1822,7 +1823,6 @@ impl Mob {
             }
         }
         super::villager::sync_data(self); // F05: traders
-        super::aquatic::sync_data(self); // F08: swimming, trident, beam
     }
 
     /// Custom name (index 2), compared where it lies: a named mob used to copy its name on
