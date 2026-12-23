@@ -844,6 +844,9 @@ impl Server {
     pub fn data_of_block(&self, p: [i32; 3]) -> Option<Nbt> {
         let mut n = self.live_block_data(p)?;
         crate::nbtio::remove(&mut n, "keepPacked");
+        if crate::solo_packets::sign_lacks_fields(&n) {
+            crate::solo_packets::settle_sign(&mut n);
+        }
         Some(n)
     }
 
@@ -940,8 +943,10 @@ impl Server {
     /// or brewing stand to write in, no `keepPacked` to drop.
     pub(crate) fn block_data_view(&self, p: [i32; 3]) -> Option<Cow<'_, Nbt>> {
         let be = self.be_get(p)?;
-        let rewritten =
-            be.get("keepPacked").is_some() || self.life.furnaces.contains_key(&p) || self.life.brewers.contains_key(&p);
+        let rewritten = be.get("keepPacked").is_some()
+            || self.life.furnaces.contains_key(&p)
+            || self.life.brewers.contains_key(&p)
+            || crate::solo_packets::sign_lacks_fields(be);
         if rewritten { self.data_of_block(p).map(Cow::Owned) } else { Some(Cow::Borrowed(be)) }
     }
 

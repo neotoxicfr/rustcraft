@@ -748,6 +748,105 @@ fn sign_lines_take_the_game_form() {
     }
 }
 
+/// A face the game refuses whole (fewer than four lines) or that nobody wrote is blank, on screen
+/// as in `data get`; the wax is always told.
+#[test]
+fn refused_or_absent_sign_faces_are_blank() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-faces");
+    let face = |lines: &str| written(&format!("{{messages:{lines},color:\"black\",has_glowing_text:0b}}"));
+    let blank = face("[\"\",\"\",\"\",\"\"]");
+    let same = |p: &crate::blocks::probe::Probe, key: &str, want: &Nbt, what: &str| {
+        let shown = p.s.data_of_block([2, -60, 2]).and_then(|b| b.get(key).cloned()).unwrap_or_else(|| panic!("{what}: no {key}"));
+        assert!(crate::items::nbt_eq(&shown, want), "{what}: {key} is {shown:?}");
+    };
+    assert!(run(&mut p, "setblock 2 -60 2 minecraft:oak_sign"));
+    for (key, want) in [("front_text", &blank), ("back_text", &blank), ("is_waxed", &Nbt::Byte(0))] {
+        same(&p, key, want, "bare sign");
+    }
+    for refused in ["{messages:[\"a\"]}", "{messages:[\"a\",\"b\",\"c\"],color:\"red\"}", "{color:\"red\"}", "{}"] {
+        assert!(run(&mut p, "setblock 2 -60 2 minecraft:stone"));
+        assert!(run(&mut p, &format!("setblock 2 -60 2 minecraft:oak_sign{{front_text:{refused},is_waxed:1b}}")));
+        assert!(crate::items::nbt_eq(&contents(&p, [2, -60, 2], "front_text"), &blank), "{refused} kept");
+        assert!(crate::items::nbt_eq(&contents(&p, [2, -60, 2], "back_text"), &blank), "{refused}: no back");
+        same(&p, "is_waxed", &Nbt::Byte(1), refused);
+    }
+    // One line too many: the first four stay, like the game.
+    assert!(run(&mut p, "data modify block 2 -60 2 back_text.messages set value [\"a\",\"b\",\"c\",\"d\",\"e\"]"));
+    same(&p, "back_text", &face("[\"a\",\"b\",\"c\",\"d\"]"), "five lines");
+    assert!(run(&mut p, "data modify block 2 -60 2 back_text.messages set value [\"a\"]"));
+    same(&p, "back_text", &blank, "one line");
+}
+
+/// Bounds and flags of a partial predicate read as the game reads them, whatever the number type:
+/// `{damage:0b}` asks for 0 (it was a boolean, so no bound: `clear` took every tool), an int is a
+/// flag, a real bound is cut to an int.
+#[test]
+fn partial_predicates_read_every_number_type() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-numbers");
+    let of = |id: &str, component: &str, value: &str| stack(id, vec![(component, written(value))]);
+    let (new, worn) = (stack("iron_pickaxe", vec![]), of("iron_pickaxe", "damage", "5"));
+    let sharp = |level: i32| of("iron_sword", "enchantments", &format!("{{\"minecraft:sharpness\":{level}}}"));
+    let (empty, full) = (
+        stack("shulker_box", vec![]),
+        of("shulker_box", "container", "[{slot:0,item:{id:\"minecraft:stick\",count:2}}]"),
+    );
+    let star = |twinkle: &str| of("firework_star", "firework_explosion", &format!("{{shape:\"star\"{twinkle}}}"));
+    let (plain, twinkling) = (star(""), star(",has_twinkle:1b"));
+    let rocket = |flight: i32| of("firework_rocket", "fireworks", &format!("{{flight_duration:{flight}b}}"));
+    let armor = |amount: &str| {
+        let list = format!("[{{type:\"minecraft:armor\",id:\"a:b\",amount:{amount},operation:\"add_value\"}}]");
+        of("stick", "attribute_modifiers", &list)
+    };
+    let amount = "attribute_modifiers~{modifiers:{contains:[{amount:1b}]}}";
+    for (pred, yes, no) in [
+        ("damage~{damage:0b}", &new, &worn),
+        ("damage~{damage:{max:1b}}", &new, &worn),
+        ("damage~{damage:{min:1b}}", &worn, &new),
+        ("damage~{damage:{min:5.9}}", &worn, &new),
+        ("enchantments~[{enchantments:\"sharpness\",levels:1b}]", &sharp(1), &sharp(3)),
+        ("enchantments~[{levels:{max:1b}}]", &sharp(1), &sharp(3)),
+        ("container~{items:{size:0b}}", &empty, &full),
+        ("container~{items:{size:1b}}", &full, &empty),
+        ("container~{items:{contains:[{count:{min:1b}}]}}", &full, &empty),
+        ("firework_explosion~{has_twinkle:1}", &twinkling, &plain),
+        ("firework_explosion~{has_twinkle:0}", &plain, &twinkling),
+        ("fireworks~{flight_duration:1b}", &rocket(1), &rocket(3)),
+        (amount, &armor("1.0d"), &armor("2.0d")),
+    ] {
+        let test = |s: &Stack| p.s.item_pred_test(&ItemPred::parse(&format!("*[{pred}]")), s);
+        assert!(test(yes), "{pred} refused {yes:?}");
+        assert!(!test(no), "{pred} took {no:?}");
+    }
+    // A count nested in the contents: the box holds two sticks, not one.
+    let one = ItemPred::parse("*[container~{items:{contains:[{count:1b}]}}]");
+    assert!(!p.s.item_pred_test(&one, &full), "a nested count was no bound");
+    // The same in a predicate and a function written in a command.
+    p.s.slots[36 + p.s.held as usize] = Some(Stack { count: 64, ..stack("stick", vec![]) });
+    let holds = |count: &str| {
+        format!(
+            "execute as @a if predicate {{condition:\"minecraft:entity_properties\",entity:\"this\",\
+             predicate:{{\"minecraft:equipment\":{{mainhand:{{count:{count}}}}}}}}}"
+        )
+    };
+    assert!(run(&mut p, &holds("64b")));
+    assert!(!run(&mut p, &holds("1b")), "count:1b took a stack of 64");
+    assert!(!run(&mut p, &holds("{max:1b}")), "max:1b took a stack of 64");
+    assert!(run(&mut p, "item modify entity @a weapon.mainhand {type:\"minecraft:set_count\",count:1b}"));
+    assert!(run(&mut p, &holds("1b")), "set_count to 1b");
+}
+
+/// A map of a creative packet with very many keys, twice the same one: read in one go, the first
+/// value kept.
+#[test]
+fn a_map_of_very_many_keys_keeps_the_first_of_two() {
+    let names = (0..200_000).map(|i| (format!("k{}", i % 100_000), Nbt::String(i.to_string())));
+    let read = component("block_state", &Nbt::Compound(names.collect()), None).expect("saved component");
+    let Some(Nbt::Compound(kept)) = read.value else { panic!("lost") };
+    assert_eq!(kept.len(), 100_000);
+    assert_eq!(kept[5], ("k5".to_owned(), Nbt::String("5".into())));
+    assert!(read.error.is_some_and(|e| e.contains("Duplicate entry for key")));
+}
+
 /// Children and arguments of a text: one level each, up to the hundredth (a list used to count
 /// for one more, half as deep).
 #[test]

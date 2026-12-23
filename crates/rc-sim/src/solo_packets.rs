@@ -239,15 +239,22 @@ fn face_key(front: bool) -> &'static str {
     if front { "front_text" } else { "back_text" }
 }
 
-/// Faces of a sign written by a command in the form the game keeps them: a plain line as a string,
-/// colour and glow always there. One the game would refuse stays as written, it shows nothing.
-fn settle_sign(n: &mut Nbt) {
-    let Nbt::Compound(fields) = n else { return };
-    for (_, face) in fields.iter_mut().filter(|(k, _)| k == "front_text" || k == "back_text") {
-        if let Some(kept) = crate::items::canonical("minecraft:sign_text_front", face) {
-            *face = kept;
-        }
+/// Data of a sign written by a command in the form the game keeps them: both faces and the wax
+/// always there, a plain line as a string, colour and glow always given. A face absent, or refused
+/// whole by the game (fewer than four lines), is blank.
+pub(crate) fn settle_sign(n: &mut Nbt) {
+    for front in [true, false] {
+        let face = n.get(face_key(front)).and_then(|f| crate::items::canonical("minecraft:sign_text_front", f));
+        crate::nbtio::set(n, face_key(front), face.unwrap_or_else(|| full_text(None, messages(None))));
     }
+    let waxed = n.get("is_waxed").and_then(Nbt::as_i64).is_some_and(|v| v != 0);
+    crate::nbtio::set(n, "is_waxed", Nbt::Byte(i8::from(waxed)));
+}
+
+/// Sign of which only some fields are held (placed, written by hand): the game always saves them.
+pub(crate) fn sign_lacks_fields(be: &Nbt) -> bool {
+    be.get("is_waxed").is_none()
+        && matches!(be.get("id").and_then(Nbt::as_str), Some("minecraft:sign" | "minecraft:hanging_sign"))
 }
 
 /// Angle of a horizontal direction.
