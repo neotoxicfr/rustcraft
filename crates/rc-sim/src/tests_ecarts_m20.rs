@@ -1240,3 +1240,31 @@ fn saved_effect_modifiers_without_a_namespace() {
     let left = crate::nbtio::list(crate::nbtio::list(file.get("attributes"))[0].get("modifiers")).to_vec();
     assert_eq!(left, [modifier("t:a")]);
 }
+
+/// A worn item that hides its wearer from a species works in each of the eight equipment slots, the
+/// body and the saddle of a player included, and only in the slot it is made for. Before: it had no
+/// effect on the body nor as a saddle.
+#[test]
+fn an_item_hides_the_player_from_every_slot_it_goes_in() {
+    let (mut p, _dir) = new_world("m20-visibility-slots");
+    let zombie = crate::mobs::mob::Mob::new(Kind::Zombie, 98, 98, [4.5, -60.0, 0.5], 0.0, crate::mobs::jrand::JRand::new(3));
+    let hides = compound(&[
+        ("targeting_entity_types", Nbt::String("minecraft:zombie".into())),
+        ("visibility", Nbt::Float(0.25)),
+    ]);
+    let made_for = |slot: &str| {
+        let equippable = compound(&[("slot", Nbt::String(slot.into()))]);
+        let components = compound(&[("minecraft:mob_visibility", hides.clone()), ("minecraft:equippable", equippable)]);
+        Stack { components: Some(components), ..stack("stick", 1) }
+    };
+    for (k, name) in crate::mobs::mob::SLOT_NAMES.iter().enumerate() {
+        let worn = crate::player::equipment_slot(p.s.held, k);
+        let mut seen = |made: &str| {
+            p.s.slots[worn] = Some(made_for(made));
+            p.s.visibility(crate::mobs::mob::Ent::Player, &zombie)
+        };
+        assert_eq!(seen(name), 0.25, "{name}");
+        assert_eq!(seen(if *name == "head" { "body" } else { "head" }), 1.0, "{name}: made for another slot");
+        p.s.slots[worn] = None;
+    }
+}

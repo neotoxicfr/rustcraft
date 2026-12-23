@@ -803,10 +803,7 @@ impl Server {
         let mut gear: [Option<&Stack>; 8] = [None; 8];
         let (discrete, invisible) = match target {
             Ent::Player => {
-                let sel = 36 + self.held as usize;
-                for (k, idx) in [(0, sel), (1, 45), (2, 8), (3, 7), (4, 6), (5, 5)] {
-                    gear[k] = self.slots.get(idx).and_then(Option::as_ref);
-                }
+                gear = std::array::from_fn(|k| self.equip_stack(k));
                 (self.sneaking, self.life.fx.has("minecraft:invisibility"))
             }
             Ent::Mob(id) => {
