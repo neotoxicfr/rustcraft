@@ -269,7 +269,9 @@ Follow-up for an accepted pack (on every client tick):
   all the other packs not yet active (even successful ones);
 - when no download is in progress any more: resource reload with the server
   packs on top of the stack; success → `0` for each loaded pack; failure → `6` for the packs
-  being activated, `7` for the inactive ones.
+  being activated (nothing for those being removed), `7` for the inactive ones. The player's packs
+  are then removed and the resources loaded once more with the packs already in use, which are told
+  `0` again; if that fails too, the session is left for the title screen.
 - `pop`: removes the pack (or all) and reloads; **no message** sent for a requested removal.
 
 Vanilla server: in configuration, it waits for a **terminal** response before continuing (without a

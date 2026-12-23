@@ -267,6 +267,7 @@ impl App {
         }
         let (data, (server, player), lang) =
             (self.data.clone(), self.packs.stack.split_paths(), self.options.s("lang").to_owned());
+        let in_use = self.server_packs_in_use();
         // Kept if the new translations fail, like the game.
         let lang_in_use = self.renderer.as_ref().map(|r| r.gui.lang.clone());
         eprintln!("resource reload: {} pack(s)", server.len() + player.len());
@@ -284,7 +285,7 @@ impl App {
             let make = rc_audio::AudioEngine::with_device;
             let lang = resources::LanguageToLoad { code: &lang, in_use: lang_in_use.as_ref() };
             let _ = tx.send(audio_slot::load_with_engine(audio, make, |hook| {
-                resources::load_recovering(&data, &server, &player, &lang, &steps, hook)
+                resources::load_recovering(&data, &server, &player, &in_use, &lang, &steps, hook)
             }));
         });
         if let Err(e) = spawned {
@@ -342,12 +343,12 @@ impl App {
             let Ok(((l, dropped), audio)) = rx.try_recv() else { return };
             let received = Instant::now();
             r.done = Some(received);
+            let session_lost = dropped == resources::Dropped::All;
             if dropped != resources::Dropped::Nothing {
                 // Like the game: packs removed from the settings, notification after the reload.
-                let all = dropped == resources::Dropped::All;
-                self.packs.stack.drop_after_failure(all, &mut self.options);
-                if all {
-                    self.server_packs_dropped();
+                self.packs.stack.drop_after_failure(session_lost, &mut self.options);
+                if !session_lost {
+                    self.server_packs_failed();
                 }
                 self.save_options();
                 self.packs.load_failed = true;
@@ -359,6 +360,12 @@ impl App {
                 r.done = Some(fade_start(received, Instant::now(), fade_after_apply()));
             }
             self.packs.generation += 1;
+            if session_lost {
+                // Even the server packs in use fail: like the game, the session is left for the
+                // title screen.
+                self.disconnect_to_menu();
+                self.front.open_title(&self.options, false);
+            }
             if std::mem::take(&mut self.packs.again) {
                 self.packs.reload = None;
                 self.reload_resources();
