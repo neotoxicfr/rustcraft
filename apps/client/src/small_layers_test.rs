@@ -397,7 +397,8 @@ impl Scene {
             let mut pass = target.pass(&mut enc, true);
             if drawn[0] {
                 // The panorama binds its own group 0: the camera is bound again after it.
-                self.panorama.draw(&mut pass);
+                self.panorama.draw_cube(&mut pass);
+                self.panorama.draw_veil(&mut pass);
                 pass.set_bind_group(0, &target.cam_bind, &[]);
             }
             if drawn[1] {

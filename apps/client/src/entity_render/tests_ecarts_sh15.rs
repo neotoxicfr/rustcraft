@@ -43,7 +43,8 @@ fn on_card(
     let (packs, left_out) = PackShaders::new(device, shaders, format, &[Family::Entities]);
     let mut packs = packs.expect("entities");
     let settings = atlas::settings(&crate::options::Options::default(), 8192);
-    let without_atlas = packs.load_atlases((device, queue), &shaders.replaced, assets, settings);
+    let read = atlas::read(assets, atlas::read_by(Family::Entities), settings).expect("atlases");
+    let without_atlas = packs.load_atlases((device, queue), &shaders.replaced, read, settings);
     assert_eq!((left_out, without_atlas), (BTreeSet::new(), BTreeSet::new()));
     packs
 }
@@ -606,7 +607,8 @@ fn the_atlases_follow_the_choices_of_the_player() {
 
     // Too small for what goes in them.
     let small = rc_pack_shaders::AtlasSettings { max_size: 16, ..settings };
-    let left_out = packs.load_atlases((&device, &queue), &loaded.0.replaced, &loaded.1, small);
+    assert!(atlas::read(&loaded.1, atlas::read_by(Family::Entities), small).is_err());
+    let left_out = packs.load_atlases((&device, &queue), &loaded.0.replaced, Default::default(), small);
     assert!(packs.families.is_empty() && left_out.contains("minecraft:core/entity"), "{left_out:?}");
 }
 

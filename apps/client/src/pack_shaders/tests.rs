@@ -111,11 +111,7 @@ fn a_missing_compiler_or_an_optional_shader_keeps_the_packs() {
     let (shaders, ()) = judged_beside(&bad, |_| Err(Unjudged::NoCompiler), || Some(())).expect("kept");
     let shaders = shaders.expect("shaders of the pack");
     assert_eq!(shaders.unjudged, Some(Unjudged::NoCompiler));
-    assert_eq!(
-        shaders.to_string(),
-        "shaders of packs: 1 programs and 0 screen effects replaced by bad, only the effects, the full-screen copies and the \
-         entities are drawn yet (not judged)"
-    );
+    assert_eq!(shaders.to_string(), "shaders of packs: 1 programs and 0 screen effects replaced by bad (not judged)");
 
     let optional = |_: &Replaced| {
         Ok(Verdict { optional_refused: vec![("wireframe".into(), "mistake".into())], ..Default::default() })
@@ -203,7 +199,10 @@ fn a_fault_under_improved_transparency_fails_the_load() {
     assert_eq!(verdict.refused.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), expected);
 
     let data = Arc::new(rc_data::load_or_prepare(VERSION, |_| {}).expect("26.3 data"));
-    let lang = crate::resources::LanguageToLoad { code: "en_us", in_use: None };
-    let loaded = crate::resources::load(&data, &[pack], &lang, &Default::default(), &mut |_| {});
+    let options = crate::resources::LoadOptions {
+        lang: crate::resources::LanguageToLoad { code: "en_us", in_use: None },
+        atlases: super::atlas::settings(&Default::default(), 16384),
+    };
+    let loaded = crate::resources::load(&data, &[pack], &options, &Default::default(), &mut |_| {});
     assert!(loaded.is_none(), "loaded with a refused shader");
 }

@@ -71,6 +71,12 @@ impl SpriteAnim {
         })
     }
 
+    /// The animation of an image file, its frames at the size they have there; `None`: a still image.
+    pub fn load(assets: &rc_assets::Assets, file: &str) -> Option<Self> {
+        let (frames, animation) = rc_assets::texture::load_frames(assets, file)?;
+        SpriteAnim::new(frames.into_iter().map(|frame| vec![frame]).collect(), &animation?)
+    }
+
     /// True if the animation fades each frame into the next one (rewritten on every tick).
     #[cfg(test)]
     pub fn is_blended(&self) -> bool {
