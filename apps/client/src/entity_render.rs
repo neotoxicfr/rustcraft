@@ -3172,7 +3172,7 @@ fn shadow_of(kind: &str) -> (f32, f32) {
 }
 
 /// Entity lights of the world (`entities.md` part 2 § 3.3).
-fn world_lights(nether: bool) -> [[f32; 4]; 2] {
+pub(crate) fn world_lights(nether: bool) -> [[f32; 4]; 2] {
     let n = |v: Vec3| {
         let v = v.normalize();
         [v.x, v.y, v.z, 0.0]
@@ -7087,6 +7087,11 @@ impl EntityRenderer {
     /// drawn by [`Self::draw_totem`], with the fixed lights of the items.
     pub fn begin_totem(&mut self) {
         self.totem_from = Some(std::array::from_fn(|i| self.instances[i].len()));
+    }
+
+    /// The frame shows the totem animation.
+    pub fn totem_drawn(&self) -> bool {
+        self.totem_from.is_some()
     }
 
     /// Start of the interface models: what is added next, after the hand, is drawn

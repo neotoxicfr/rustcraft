@@ -103,7 +103,7 @@ pub(crate) fn game_under_a_copy(test: &str) -> Option<(ShaderTable, Replaced)> {
 
 /// Passes of a screen effect, with the resources the game gives them.
 pub(crate) fn passes(id: &str, chain: &Chain) -> Vec<Pipeline> {
-    let one = |(i, pass): (usize, &Pass)| pass.pipeline(&format!("{id}/{i}")).expect("names of its own");
+    let one = |(i, pass): (usize, &Pass)| pass.pipeline(&format!("{id}/{i}"));
     chain.passes.iter().enumerate().map(one).collect()
 }
 

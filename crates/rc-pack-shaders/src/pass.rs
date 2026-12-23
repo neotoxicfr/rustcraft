@@ -51,20 +51,17 @@ impl Pass {
         read.chain([self.output.as_str()])
     }
 
-    /// Pipeline `name` of the pass: three vertices without data, over the whole output, nothing blended. `Err`: two of
-    /// its resources have the same name, which the game refuses before it compiles anything.
-    pub fn pipeline(&self, name: &str) -> Result<Pipeline, String> {
-        let block = |name: &str| Resource { name: name.to_owned(), kind: ResourceKind::UniformBlock };
-        let image = |sampler: &str| Resource { name: resource_of(sampler), kind: ResourceKind::Texture };
-        let mut resources = vec![block(FRAME_BLOCK), block(SIZES_BLOCK)];
-        resources.extend(self.uniforms.keys().map(|name| block(name)));
-        resources.extend(self.inputs.iter().map(|input| image(&input.sampler)));
-        resources.sort_by(|a, b| a.name.cmp(&b.name));
-        if let Some(twice) = resources.windows(2).find(|pair| pair[0].name == pair[1].name) {
-            return Err(format!("{name}: two resources named {}", twice[0].name));
-        }
+    /// Pipeline `name` of the pass: three vertices without data, over the whole output, nothing blended. One resource per
+    /// name, like in the game: a block of the file takes the place of an image or of a block of the game.
+    pub fn pipeline(&self, name: &str) -> Pipeline {
+        let images = self.inputs.iter().map(|input| (resource_of(&input.sampler), ResourceKind::Texture));
+        let of_the_game = [FRAME_BLOCK, SIZES_BLOCK].map(str::to_owned);
+        let blocks = of_the_game.into_iter().chain(self.uniforms.keys().cloned());
+        // The last one of a name stays.
+        let resources: BTreeMap<_, _> = images.chain(blocks.map(|name| (name, ResourceKind::UniformBlock))).collect();
+        let resources = resources.into_iter().map(|(name, kind)| Resource { name, kind }).collect();
         let format = Format { component: Component::Unorm8, count: 4 };
-        Ok(Pipeline {
+        Pipeline {
             name: name.to_owned(),
             required: true,
             vertex: self.vertex.clone(),
@@ -78,7 +75,7 @@ impl Pass {
             wireframe: false,
             topology: Topology::Triangles,
             push_constants: 0,
-        })
+        }
     }
 }
 

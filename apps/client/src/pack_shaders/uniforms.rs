@@ -1,6 +1,6 @@
 //! Bytes of the uniform blocks that the passes of a screen effect read, laid out like the game does (std140).
 
-use rc_pack_shaders::Uniform;
+use rc_pack_shaders::{FRAME_BLOCK, Uniform};
 
 /// Values of the file of the effect, in their order.
 pub(super) fn block(values: &[Uniform]) -> Vec<u8> {
@@ -42,15 +42,38 @@ pub(crate) struct FrameValues {
     pub menu_blur: i32,
     /// Option "Texture Filtering" on RGSS.
     pub rgss: bool,
+    /// Directions of the two lights of what was drawn last.
+    pub lights: [[f32; 3]; 2],
 }
 
 impl FrameValues {
-    pub(super) const BYTES: usize = 48;
+    /// Block `name`, one of those the game gives to every pass that declares them; `None`: it has none by that name.
+    pub(super) fn block(&self, name: &str) -> Option<Vec<u8>> {
+        Some(match name {
+            FRAME_BLOCK => self.globals(),
+            // Texels of the frame, from its bottom left corner; the depth goes from 1 at 0.1 to 0 at 1000.
+            "Projection" => {
+                let (w, h) = (self.size.0.max(1) as f32, self.size.1.max(1) as f32);
+                let depth = 1.0 / (1000.0 - 0.1);
+                let rows = [
+                    [2.0 / w, 0.0, 0.0, -1.0],
+                    [0.0, 2.0 / h, 0.0, -1.0],
+                    [0.0, 0.0, depth, 1000.0 * depth],
+                    [0.0, 0.0, 0.0, 1.0],
+                ];
+                block(&[Uniform::Mat4(std::array::from_fn(|i| rows[i / 4][i % 4]))])
+            }
+            // The world is drawn: no fog any more.
+            "Fog" => [[0.0; 4].as_slice(), &[f32::MAX; 6]].concat().iter().flat_map(|f| f.to_le_bytes()).collect(),
+            "Lighting" => block(&self.lights.map(Uniform::Vec3)),
+            _ => return None,
+        })
+    }
 
-    pub(super) fn bytes(&self) -> Vec<u8> {
+    fn globals(&self) -> Vec<u8> {
         let floor = self.camera.map(f64::floor);
         let day = ((self.game_time % 24000) as f32 + self.partial_tick) / 24000.0;
-        let bytes = block(&[
+        block(&[
             Uniform::IVec3(floor.map(|c| c as i32)),
             Uniform::Float(self.glint_strength),
             Uniform::Vec3(std::array::from_fn(|i| (floor[i] - self.camera[i]) as f32)),
@@ -58,8 +81,6 @@ impl FrameValues {
             Uniform::Vec2([self.size.0 as f32, self.size.1 as f32]),
             Uniform::Int(self.menu_blur),
             Uniform::Int(i32::from(self.rgss)),
-        ]);
-        debug_assert_eq!(bytes.len(), Self::BYTES);
-        bytes
+        ])
     }
 }

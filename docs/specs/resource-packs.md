@@ -314,9 +314,14 @@ the first use of the effect, once per load of the resources.
   depends on are run, but all of them are compiled.
 - Blocks (std140): `SamplerInfo`, size of the output then of each input in the order of the file; `Globals`, 48 bytes: block of the
   camera, strength of the glint, camera to its block (negative), part of the day gone by, size of the screen, menu blur
-  radius, RGSS; then those of the file. A pass with two resources of one name: effect ignored. So is an effect
-  one of whose passes reads a block declared with an empty list, or one with an image too large for the card. The part of
-  the day counts the fraction of the current tick, 1 in a frozen world (`/tick freeze`): the hour stands still.
+  radius, RGSS; then those of the file. One resource per name: a block of the file goes over the one of the game, with its
+  values, or with those of the game if its list is empty. Declared that way, three more blocks have values of the game:
+  `Projection` (texels of the frame from its bottom left corner, near 0.1, far 1000), `Fog` (none: no colour, distances at
+  the largest float) and `Lighting` (the lights of the dimension, those of the 3D items under the totem animation). A block
+  named like the image of an input (`InSampler`) hides it: a program that reads the image does not compile, one that reads
+  the block makes the effect ignored, one that reads neither is drawn. Ignored too: an effect one of whose passes reads any
+  other block declared with an empty list, or one with an image too large for the card. The part of the day counts
+  the fraction of the current tick, 1 in a frozen world (`/tick freeze`): the hour stands still.
 - A program that does not compile: the pass is built with the files of the game alone. If this fails too, the packs are
   given up, once per load: the player's packs are taken away as in a failed load, the resources loaded again behind an opaque screen, and
   the notification has a second line, `resourcePack.runtime_failure`. If only packs of the server or of the world are left,

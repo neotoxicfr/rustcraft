@@ -18,6 +18,7 @@ use super::{
     CAM_GUI, CAM_HAND, CAM_TOTEM, CAM_WORLD, CameraUniform, DEPTH_CLEAR, DrawArgs, DrawIndexedArgs, DrawKey, FrameEnv,
     Renderer, VisSnapshot, WalkKey, WalkResult, lists, perspective,
 };
+use crate::entity_render::{items_3d_lights, world_lights};
 use crate::gpu_time::Role;
 use crate::pack_shaders::uniforms::FrameValues;
 use crate::perf_log::ListStage;
@@ -458,6 +459,9 @@ impl Renderer {
                 self.encode_world_icon_copy(&mut enc, &frame.texture, file);
             }
             let blur = &mut self.blur;
+            let totem = self.entities.as_ref().is_some_and(|e| e.totem_drawn());
+            let nether = self.shade == rc_mesh::wire::SHADE_NETHER;
+            let lights = if totem { items_3d_lights() } else { world_lights(nether) };
             let values = FrameValues {
                 camera: eye,
                 glint_strength: self.entities.as_ref().map_or(0.0, |e| e.glint.1),
@@ -466,6 +470,7 @@ impl Renderer {
                 size,
                 menu_blur: self.post_blur,
                 rgss: self.rgss,
+                lights: lights.map(|[x, y, z, _]| [x, y, z]),
             };
             self.post_fx.run(
                 &self.device,

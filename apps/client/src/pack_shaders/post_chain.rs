@@ -12,8 +12,7 @@ use rc_assets::Assets;
 use rc_assets::texture::Image as Pixels;
 use rc_data::shader_table::Pipeline;
 use rc_pack_shaders::{
-    Chain, Content, FRAME, FRAME_BLOCK, InputSource, Judge, Orientation, Pass, Replaced, SIZES_BLOCK, SlotKind,
-    Sources, Translated,
+    Chain, Content, FRAME, InputSource, Judge, Orientation, Pass, Replaced, SIZES_BLOCK, SlotKind, Sources, Translated,
 };
 use wgpu::util::DeviceExt;
 
@@ -190,7 +189,9 @@ impl PackEffects {
         if passes.is_empty() {
             return;
         }
-        up.write(queue, frame_values, 0, &values.bytes());
+        for (name, buffer) in frame_values {
+            up.write(queue, buffer, 0, &values.block(name).unwrap_or_default());
+        }
         if let Some((copy, over, _)) = &images.frame {
             enc.copy_texture_to_texture(frame.as_image_copy(), copy.as_image_copy(), copy.size());
             draw(enc, &turn.over, over, &images.by_id[FRAME].view, timer);
@@ -294,7 +295,7 @@ impl Compiler {
     pub fn passes(&self, id: &str, chain: &Chain, sources: &Sources, dx12: bool) -> Result<Vec<Compiled>, Refused> {
         let mut accepted = Vec::new();
         for (rank, pass) in chain.passes.iter().enumerate() {
-            let pipeline = pass.pipeline(&format!("{id}/{rank}")).map_err(ignored)?;
+            let pipeline = pass.pipeline(&format!("{id}/{rank}"));
             let from = match self.judge.pipeline(&pipeline, sources) {
                 Ok(()) => sources,
                 Err(why) => {
@@ -338,7 +339,8 @@ struct ReadyPass {
 /// An effect whose programs are on the card.
 struct Ready {
     passes: Vec<ReadyPass>,
-    frame_values: wgpu::Buffer,
+    /// Blocks written on every frame ([`FrameValues::block`]), by name.
+    frame_values: Vec<(String, wgpu::Buffer)>,
     /// Images read from the files, by identifier.
     files: BTreeMap<String, Image>,
     linear: wgpu::Sampler,
@@ -394,18 +396,7 @@ impl Ready {
             let usage = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(name), contents: &bytes, usage })
         };
-        let blocks = |name: &'static str| {
-            compiled.iter().flat_map(move |(_, pipeline, translated)| {
-                let named = move |i: usize| pipeline.resources[i].name == name;
-                translated.slots.iter().filter_map(move |slot| match slot.kind {
-                    SlotKind::Block { size } if slot.resource.is_some_and(named) => Some(size),
-                    _ => None,
-                })
-            })
-        };
-        let frame_values =
-            uniform(FRAME_BLOCK, vec![0; FrameValues::BYTES], blocks(FRAME_BLOCK).max().unwrap_or_default());
-
+        let mut frame_values = Vec::new();
         let mut files = BTreeMap::new();
         let mut passes = Vec::new();
         for (rank, pipeline, translated) in compiled {
@@ -420,15 +411,25 @@ impl Ready {
                     min_binding_size: None,
                 };
                 let (ty, what) = match (slot.kind, input()) {
-                    (SlotKind::Block { .. }, _) if name == FRAME_BLOCK => (buffer, Given::Buffer(frame_values.clone())),
-                    (SlotKind::Block { size }, _) if name == SIZES_BLOCK => {
-                        let bytes = vec![0; 8 * (1 + pass.inputs.len())];
-                        (buffer, Given::Sizes(uniform(name, bytes, size)))
+                    // The game gives the image last, where the program expects the block.
+                    (SlotKind::Block { .. }, Some(_)) => {
+                        return Err(ignored(format!("pass {rank}: {name}: an image given for a block")));
                     }
-                    (SlotKind::Block { size }, _) => {
+                    (SlotKind::Block { size }, None) => {
+                        // The values of the file go over those of the game.
                         let values = pass.uniforms.get(name).filter(|values| !values.is_empty());
-                        let values = values.ok_or_else(|| ignored(format!("pass {rank}: no value for {name}")))?;
-                        (buffer, Given::Buffer(uniform(name, uniforms::block(values), size)))
+                        let given = if let Some(values) = values {
+                            Given::Buffer(uniform(name, uniforms::block(values), size))
+                        } else if name == SIZES_BLOCK {
+                            Given::Sizes(uniform(name, vec![0; 8 * (1 + pass.inputs.len())], size))
+                        } else if let Some(bytes) = FrameValues::default().block(name) {
+                            let of_the_frame = uniform(name, bytes, size);
+                            frame_values.push((name.to_owned(), of_the_frame.clone()));
+                            Given::Buffer(of_the_frame)
+                        } else {
+                            return Err(ignored(format!("pass {rank}: no value for {name}")));
+                        };
+                        (buffer, given)
                     }
                     (SlotKind::Image { cube: false, content: Content::Float }, Some(input)) => {
                         let ty = wgpu::BindingType::Texture {

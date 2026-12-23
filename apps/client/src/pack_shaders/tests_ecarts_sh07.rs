@@ -69,11 +69,24 @@ fn blocks_are_laid_out_like_the_game_does() {
         size: (640, 360),
         menu_blur: 5,
         rgss: true,
+        lights: [[0.25, 0.5, 0.75], [1.0, 2.0, 3.0]],
     };
     let bits = |words: Vec<f32>| words.into_iter().map(f32::to_bits).collect::<Vec<_>>();
     let expected =
         [[int(-1), int(64), int(10), 0.75], [-0.75, -0.5, 0.0, 6000.5 / 24000.0], [640.0, 360.0, int(5), int(1)]];
-    assert_eq!(bits(words(values.bytes().to_vec())), bits(expected.concat()));
+    let block = |name: &str| bits(words(values.block(name).unwrap_or_else(|| panic!("no block {name}"))));
+    assert_eq!(block("Globals"), bits(expected.concat()));
+    assert_eq!(block("Lighting"), bits(vec![0.25, 0.5, 0.75, 0.0, 1.0, 2.0, 3.0]));
+    assert_eq!(block("Fog"), bits([vec![0.0; 4], vec![f32::MAX; 6]].concat()));
+    let projection = words(values.block("Projection").expect("matrix"));
+    let on_screen = |at: [f32; 3]| -> [f32; 3] {
+        std::array::from_fn(|row| (0..3).map(|i| projection[4 * i + row] * at[i]).sum::<f32>() + projection[12 + row])
+    };
+    for (at, expected) in [([0.0, 0.0, -0.1], [-1.0, -1.0, 1.0]), ([640.0, 90.0, -1000.0], [1.0, -0.5, 0.0])] {
+        let found = on_screen(at);
+        assert!(found.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-6), "{at:?}: {found:?}");
+    }
+    assert_eq!(values.block("Mine"), None);
 }
 
 /// The effect the packs may add to every frame, those of the server in their order, then the one of the entity watched:
@@ -153,6 +166,7 @@ const VALUES: FrameValues = FrameValues {
     size: (0, 0),
     menu_blur: 5,
     rgss: false,
+    lights: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
 };
 
 impl Rig {
@@ -372,6 +386,48 @@ layout(std140) uniform SamplerInfo { vec2 target; vec2 a; vec2 b; vec2 c; vec2 d
     assert_eq!(at(60, 3), [248, 0, 248, 255], "missing texture");
 }
 
+/// A pass that declares a block the game knows is given the values of the file, or those of the game if the list is
+/// empty. Such an effect was not drawn at all.
+#[test]
+fn blocks_of_the_game_declared_by_the_file() {
+    let (Some(install), Some(mut rig)) = (installed(), Rig::new()) else { return };
+    let size = (64, 48);
+    let program = fragment(
+        "layout(std140) uniform Globals { ivec3 block; float glint; vec3 offset; float day; vec2 screen; int blur; int rgss; };
+layout(std140) uniform SamplerInfo { vec2 target; };
+layout(std140) uniform Projection { mat4 projection; };
+layout(std140) uniform Fog { vec4 fog; float start; };
+layout(std140) uniform Lighting { vec3 light0; vec3 light1; };",
+        "at.x < 0.5 ? vec4(glint, screen.x / 255.0, target.x / 255.0, target.y / 255.0)
+        : vec4(projection[0][0] * 8.0, start > 1e38 ? 1.0 : start, light0.x, light1.y)",
+    );
+    let empty = r#""Globals":[],"SamplerInfo":[],"Projection":[],"Fog":[],"Lighting":[]"#;
+    let zeros = r#"{"type":"vec3","value":[0,0,0]}"#;
+    let filled = format!(
+        r#""Globals":[{{"type":"ivec3","value":[0,0,0]}},{{"type":"float","value":0.2}},{zeros},
+            {{"type":"float","value":0}},{{"type":"vec2","value":[51,0]}}],
+        "SamplerInfo":[{{"type":"vec2","value":[102,153]}}],
+        "Projection":[{{"type":"float","value":0.025}}],
+        "Fog":[{{"type":"vec4","value":[0,0,0,0]}},{{"type":"float","value":0.4}}],
+        "Lighting":[{{"type":"vec3","value":[0.6,0,0]}},{{"type":"vec3","value":[0,0.8,0]}}]"#
+    );
+    let effects = [empty, &filled].map(|blocks| effect("", &[pass("mine:blocks", &[], "minecraft:main", blocks)]));
+    let files = [
+        ("assets/mine/shaders/blocks.fsh", program.as_str()),
+        ("assets/mine/post_effect/empty.json", &effects[0]),
+        ("assets/mine/post_effect/filled.json", &effects[1]),
+    ];
+    let mut packs = effects_of(over(&install, &pack("blocks", &files)));
+    let image = test_image(size, 11);
+    for (id, left, right) in [
+        ("mine:empty", [191, 64, 64, 48], [64, 255, 255, 255]),
+        ("mine:filled", [51, 51, 102, 153], [51, 102, 153, 204]),
+    ] {
+        let (_, drawn) = rig.draw(Some(&mut packs), size, &image, &[id]);
+        assert_eq!((texel(&drawn, size, (3, 20)), texel(&drawn, size, (60, 20))), (left, right), "{id}");
+    }
+}
+
 /// What becomes of an effect that cannot be drawn: ignored until the resources are loaded again, the packs given up
 /// (once), the game's own programs in place of a faulty one, or our own drawing.
 #[test]
@@ -384,6 +440,8 @@ fn what_follows_an_effect_that_fails() {
     let main = "minecraft:main";
     let red_pass = || pass("mine:red", &[], main, "");
     let one = |pass: String| effect("", &[pass]);
+    let block = fragment("layout(std140) uniform ASampler { float amount; };", "vec4(amount)");
+    let same_name = r#""ASampler":[{"type":"float","value":1.0}]"#;
     let mistake = "mistake";
     let hidden = r#"{"pack":{"description":"t"},"filter":{"block":[{"path":"post_effect/invert.json"}]}}"#;
     let wide = r#""mine:wide":{"width":1000000}"#;
@@ -393,7 +451,7 @@ fn what_follows_an_effect_that_fails() {
     let own = Some(Effect::Pack(0));
     let (invert, invert_file) = ("minecraft:invert", "assets/minecraft/post_effect/invert.json");
     let (mine, mine_file) = ("mine:own", "assets/mine/post_effect/own.json");
-    let cases: [(&str, Case<'_>); 16] = [
+    let cases: [(&str, Case<'_>); 18] = [
         ("drawn", (mine, mine_file, one(red_pass()), None, own)),
         ("hidden by the pack", (invert, "pack.mcmeta", hidden.into(), Some(Ignored), None)),
         ("unreadable", (invert, invert_file, "{".into(), Some(Ignored), None)),
@@ -402,8 +460,16 @@ fn what_follows_an_effect_that_fails() {
             (mine, mine_file, one(pass("mine:red", &["A=entity_outline"], main, "")), Some(Ignored), None),
         ),
         (
-            "two resources of one name",
-            (mine, mine_file, one(pass("mine:red", &[], main, r#""Globals":[]"#)), Some(Ignored), None),
+            "image named like a block, read as an image",
+            (mine, mine_file, one(pass("mine:depth", &["A=minecraft:main"], main, same_name)), Some(Compile), None),
+        ),
+        (
+            "image named like a block, read as a block",
+            (mine, mine_file, one(pass("mine:block", &["A=minecraft:main"], main, same_name)), Some(Ignored), None),
+        ),
+        (
+            "image named like a block, not read",
+            (mine, mine_file, one(pass("mine:red", &["A=minecraft:main"], main, same_name)), None, own),
         ),
         ("no such program", (mine, mine_file, one(pass("mine:none", &[], main, "")), Some(Compile), None)),
         ("faulty program", (mine, mine_file, one(pass("mine:faulty", &[], main, "")), Some(Compile), None)),
@@ -466,6 +532,7 @@ fn what_follows_an_effect_that_fails() {
         let common = [
             ("assets/mine/shaders/red.fsh", red.as_str()),
             ("assets/mine/shaders/reads.fsh", &reads),
+            ("assets/mine/shaders/block.fsh", &block),
             ("assets/mine/shaders/depth.fsh", &depth),
             ("assets/mine/shaders/faulty.fsh", mistake),
             // Fails too, to see that the packs are given up once.

@@ -62,9 +62,10 @@ fn images_an_effect_does_not_declare() {
     assert_eq!(images, ["minecraft:entity_outline", FRAME, "other:b"]);
 }
 
-/// Two resources of a pass with one name: the game stops there, before any program is compiled.
+/// One resource per name: a block of the file takes the place of a block of the game, or of an image. The effect was
+/// refused before its programs were compiled.
 #[test]
-fn two_resources_of_one_name() {
+fn a_block_of_the_file_takes_the_name() {
     let pass = |sampler: &str, block: &str| {
         let text = format!(
             r#"{{"passes":[{{"vertex_shader":"v","fragment_shader":"f","output":"main",
@@ -73,24 +74,19 @@ fn two_resources_of_one_name() {
         );
         Chain::parse(&text).expect("readable").passes.remove(0).pipeline("mine:e/0")
     };
-    for (sampler, block, twice) in [
-        ("In", "Mine", None),
-        ("In", "Globals", Some("Globals")),
-        ("In", "SamplerInfo", Some("SamplerInfo")),
-        ("In", "InSampler", Some("InSampler")),
-        ("In", "In", None),
+    let (image, block) = (ResourceKind::Texture, ResourceKind::UniformBlock);
+    let of_the_game = [("Globals", block), ("InSampler", image), ("SamplerInfo", block)];
+    for (name, expected) in [
+        ("Mine", [&of_the_game[..2], &[("Mine", block)], &of_the_game[2..]].concat()),
+        ("Globals", of_the_game.to_vec()),
+        ("SamplerInfo", of_the_game.to_vec()),
+        ("InSampler", [&of_the_game[..1], &[("InSampler", block)], &of_the_game[2..]].concat()),
+        ("In", [&of_the_game[..1], &[("In", block)], &of_the_game[1..]].concat()),
     ] {
-        match (pass(sampler, block), twice) {
-            (Ok(pipeline), None) => {
-                let names: Vec<&str> = pipeline.resources.iter().map(|r| r.name.as_str()).collect();
-                assert!(names.is_sorted() && names.len() == 4, "{names:?}");
-                let image = pipeline.resources.iter().find(|r| r.name == "InSampler").expect("image");
-                assert_eq!(image.kind, ResourceKind::Texture);
-                assert!(pipeline.cull && pipeline.depth.is_none() && pipeline.vertex_buffers.is_empty());
-            }
-            (Err(why), Some(name)) => assert_eq!(why, format!("mine:e/0: two resources named {name}")),
-            (found, _) => panic!("{sampler}, {block}: {found:?}"),
-        }
+        let pipeline = pass("In", name);
+        let resources: Vec<_> = pipeline.resources.iter().map(|r| (r.name.as_str(), r.kind)).collect();
+        assert_eq!(resources, expected, "{name}");
+        assert!(pipeline.cull && pipeline.depth.is_none() && pipeline.vertex_buffers.is_empty());
     }
 }
 
