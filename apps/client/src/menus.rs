@@ -13,6 +13,8 @@ use crate::options::{self, Cat, KEYS, Options, Ty, Val, java_double};
 use crate::tech_blocks::java_fixed;
 use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
 
+mod narration;
+
 /// Request from the screen to the application.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -51,9 +53,13 @@ pub enum Action {
     HidePlayer(bool, String),
     /// World options changed (singleplayer): rights, modes, local network.
     ChangeWorld(rc_sim::lan::rights::WorldOptions),
+    /// Narrator option changed: said, and shown in a notification.
+    Narrator,
+    /// Text to say at once.
+    Say(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Id {
     Pause,
     Options,
@@ -79,7 +85,7 @@ pub enum Id {
 }
 
 /// Confirmations (`world_options.rs`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Confirm {
     /// Locking of the difficulty (window over the world options).
     LockDifficulty,
@@ -153,6 +159,8 @@ enum Opt {
     Off(&'static str),
     /// Inactive setting "name: value".
     OffValue(&'static str, &'static str),
+    /// Narrator: what it is allowed to say, inactive without a voice (`narrator.rs`).
+    Narrator,
     /// Sound output device (`soundDevice`): default then the devices present.
     Device,
     /// Button to a link (opening confirmation): label, address.
@@ -352,7 +360,7 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
             Slider("chatWidth", "options.chat.width"),
             Slider("chatHeightFocused", "options.chat.height.focused"),
             Slider("chatHeightUnfocused", "options.chat.height.unfocused"),
-            OffValue("options.narrator", "options.narrator.notavailable"),
+            Narrator,
             Bool("autoSuggestions", "options.autoSuggestCommands"),
             Bool("hideMatchedNames", "options.hideMatchedNames"),
             Bool("reducedDebugInfo", "options.reducedDebugInfo"),
@@ -360,10 +368,7 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
             Bool("saveChatDrafts", "options.chat.drafts"),
         ]),
         Id::Accessibility => {
-            let mut r = vec![Row::Pair(
-                OffValue("options.narrator", "options.narrator.notavailable"),
-                Some(Nav(Id::Controls, "options.controls")),
-            )];
+            let mut r = vec![Row::Pair(Narrator, Some(Nav(Id::Controls, "options.controls")))];
             r.extend(pairs(&[
                 Bool("showSubtitles", "options.showSubtitles"),
                 Bool(HIGH_CONTRAST, HIGH_CONTRAST_LABEL),
@@ -736,6 +741,7 @@ fn opt_label(lang: &rc_text::Lang, o: &Options, opt: &Opt, pending: Option<&Val>
         }
         Opt::Nav(_, name) | Opt::Packs(name) | Opt::Off(name) | Opt::Link(name, _) => t(name, &[]),
         Opt::OffValue(name, value) => gv(name, t(value, &[])),
+        Opt::Narrator => narrator_label(lang, o, true),
         Opt::Device => match o.s("soundDevice") {
             "" => gv("options.audioDevice", t("options.audioDevice.default", &[])),
             d => gv("options.audioDevice", d.strip_prefix("OpenAL Soft on ").unwrap_or(d).to_owned()),
@@ -871,6 +877,8 @@ pub struct Menus {
     pub roll: Option<crate::credits_roll::CreditsRoll>,
     /// The built-in high contrast pack is available (the "High Contrast" switch is active).
     pub high_contrast_pack: bool,
+    /// The narrator has a voice (its button is active).
+    pub voice: bool,
 }
 
 impl Menus {
@@ -1012,6 +1020,7 @@ impl Menus {
         if !self.high_contrast_pack {
             disable_high_contrast(s, gui);
         }
+        narrator_button(s, gui, o, self.voice);
         if let Some(l) = &mut s.panel.list {
             l.inworld = !self.outside;
         }
@@ -1152,6 +1161,9 @@ impl Menus {
                             if opt == Opt::Bool(HIGH_CONTRAST, HIGH_CONTRAST_LABEL) {
                                 out.push(Action::HighContrast(o.b(HIGH_CONTRAST)));
                             }
+                            if opt == Opt::Narrator {
+                                out.push(Action::Narrator);
+                            }
                             // Skin parts: written when the screen closes (§ 3.11).
                             if id != Id::Skin {
                                 out.push(Action::Save);
@@ -1217,6 +1229,7 @@ impl Menus {
         if let Some(s) = self.stack.last_mut() {
             self.clicks += std::mem::take(&mut s.panel.clicks);
             refresh_labels(s, gui, o);
+            narrator_button(s, gui, o, self.voice);
         }
         out
     }
@@ -1478,6 +1491,7 @@ fn cycle(o: &mut Options, opt: &Opt, dir: i32, max_scale: u32) {
             let next = list.swap_remove(step(list.len(), cur));
             o.set("soundDevice", Val::S(next));
         }
+        Opt::Narrator => crate::narrator::Status::step(o, dir),
         _ => {}
     }
 }
@@ -1604,6 +1618,25 @@ fn opt_widget(gui: &Gui, o: &Options, opt: &Opt, id: u32, x: i32, y: i32, w: i32
         wd.set_tooltip(gui, &tr(&gui.lang, &tip, &[]));
     }
     wd
+}
+
+/// Label of the narrator button: its value, or that no voice is available.
+pub(crate) fn narrator_label(lang: &rc_text::Lang, o: &Options, voice: bool) -> String {
+    let value = if voice {
+        crate::narrator::Status::of(o).name(lang)
+    } else {
+        tr(lang, "options.narrator.notavailable", &[])
+    };
+    tr(lang, "options.generic_value", &[tr(lang, "options.narrator", &[]), value])
+}
+
+/// Narrator button of the screen, if it has one: its value, inactive without a voice.
+fn narrator_button(s: &mut Screen, gui: &Gui, o: &Options, voice: bool) {
+    let Some(i) = s.opts.iter().position(|o| *o == Opt::Narrator) else { return };
+    if let Some(w) = s.panel.get_mut(OPT_BASE + i as u32) {
+        w.active = voice;
+        w.msg = chars(&narrator_label(&gui.lang, o, voice));
+    }
 }
 
 /// "High Contrast" switch without its pack: inactive, with the error tooltip instead of its own.
@@ -1809,20 +1842,15 @@ fn build(
             for &i in &order {
                 if cat != Some(KEYS[i].2) {
                     cat = Some(KEYS[i].2);
-                    let label = chars(&format!("§l§n{}", t(KEYS[i].2.key())));
-                    let mut lw = Widget::new(
-                        0,
-                        Kind::Label { color: 0xffff_ffff, centered: true },
-                        0,
-                        2 + top + 10,
-                        w,
-                        9,
-                        label,
-                    );
+                    // It takes the focus, like the titles of the other lists.
+                    let label = chars(&t(KEYS[i].2.key()));
+                    let mut lw = Widget::new(0, Kind::Title, left, 2 + top + 6, 340, 17, label);
                     lw.in_list = true;
                     widgets.push(lw);
+                    l.rows.push((2 + top, 20));
                     top += 20;
                 }
+                l.rows.push((2 + top, 20));
                 let key = bound(i);
                 let mut nl = Widget::new(
                     0,
@@ -1923,6 +1951,7 @@ fn build(
                     widgets.push(wd);
                 };
                 let (y, height) = row_layout(&row, top, first);
+                l.rows.push((2 + top, height));
                 match row {
                     Row::Header(k) => {
                         let mut tw = Widget::new(0, Kind::Title, x0, y, 310, 17, chars(&t(k)));

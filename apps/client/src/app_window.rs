@@ -36,10 +36,11 @@ impl ApplicationHandler for App {
             return;
         }
         // Resource reload (`reload.rs`): the loading screen takes the input.
-        if self.reload_blocks_input(&event)
-            || self.links_window_event(&event)
-            || self.pack_prompt_window_event(&event)
-        {
+        if self.reload_blocks_input(&event) {
+            return;
+        }
+        self.narrator_event(&event);
+        if self.links_window_event(&event) || self.pack_prompt_window_event(&event) {
             return;
         }
         // A server dialog takes the place of the packs, advancements, statistics and F3 options screens

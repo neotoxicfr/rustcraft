@@ -20,6 +20,10 @@ use crate::options::Options;
 use crate::server_list::Column;
 use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
 
+mod narration;
+#[cfg(test)]
+pub(crate) use narration::{long_date, world_info};
+
 // ---------- Global singleplayer state ----------
 
 static SOLO_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1673,6 +1677,8 @@ pub struct SelectWorld {
     row_texts: Vec<Option<RowText>>,
     /// Keep the row texts between frames (see [`row_text_cache_on`]).
     cache_row_texts: bool,
+    /// The rows changed since the narrator was told so.
+    rows_changed: bool,
 }
 
 impl SelectWorld {
@@ -1689,6 +1695,7 @@ impl SelectWorld {
             loaded: false,
             row_texts: Vec::new(),
             cache_row_texts: row_text_cache_on(),
+            rows_changed: false,
         };
         list.reload();
         list
@@ -1741,6 +1748,7 @@ impl SelectWorld {
     }
 
     fn refilter(&mut self) {
+        self.rows_changed = true;
         let f = self.filter.to_lowercase();
         self.shown = (0..self.worlds.len())
             .filter(|&i| {
@@ -1780,7 +1788,8 @@ impl SelectWorld {
         let (y1, y2) = (h - 52, h - 28);
         let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "gui.selectWorld.search"))));
         field.replace(self.filter.chars().collect(), usize::MAX);
-        let search = Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 21, 200, 20, Vec::new());
+        let search = Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 21, 200, 20, Vec::new())
+            .named(t(gui, "selectWorld.search"));
         let focus = self.panel.focus.and_then(|i| self.panel.widgets.get(i)).map(|wd| wd.id);
         let keyboard = self.panel.keyboard;
         self.panel = Panel::new(vec![
@@ -1816,7 +1825,7 @@ impl SelectWorld {
             }
             if let Some(p) = self.panel.get_mut(PLAY) {
                 p.msg = chars(&t(gui, "selectWorld.select"));
-                p.tooltip.clear();
+                p.set_tooltip(gui, "");
             }
             return;
         };
@@ -1848,7 +1857,7 @@ impl SelectWorld {
                     }
                     wd.set_tooltip(gui, &tip);
                 } else {
-                    wd.tooltip.clear();
+                    wd.set_tooltip(gui, "");
                 }
             }
         }
@@ -2292,6 +2301,7 @@ mod tests {
             reading: None,
             loaded: true,
             cache_row_texts: true,
+            rows_changed: false,
         }
     }
 

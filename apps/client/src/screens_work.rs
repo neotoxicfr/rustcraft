@@ -15,6 +15,10 @@ use crate::kept_text::Kept;
 use crate::menu_special::Sp;
 use crate::special::{Ctx, ModelReq, inside, tr};
 
+mod narration;
+
+pub(crate) use narration::{names_an_item, told_widgets};
+
 /// A drawn text kept as long as the menu data it was made from (`from`) and the text context stay
 /// the same.
 #[derive(Default)]
@@ -1184,6 +1188,16 @@ fn beacon_buttons(w: &Work, gx: i32, gy: i32) -> impl Iterator<Item = BeaconButt
     primaries.chain([regeneration]).chain(upgrade)
 }
 
+/// Name of the effect of a button.
+fn beacon_effect(w: &Work, b: &BeaconButton) -> rc_text::Component {
+    let name = if b.upgrade { b.effect.map_or("", |e| effect_name(w, e)) } else { b.name };
+    let mut c = rc_text::Component::translate(format!("effect.minecraft.{name}"), vec![]);
+    if b.upgrade {
+        c.extra.push(rc_text::Component::text(" II"));
+    }
+    c
+}
+
 fn beacon_state(w: &Work, levels: i32, b: &BeaconButton, rank: usize) -> (bool, bool) {
     if b.primary {
         (rank < levels as usize, b.effect.is_some() && w.primary == b.effect)
@@ -1293,12 +1307,7 @@ fn beacon_tooltip(cx: &mut Ctx<'_, '_>, c: &Container, m: (f32, f32)) {
         if !inside(Some(m), b.x, b.y, 22, 22) {
             continue;
         }
-        let name = if b.upgrade { b.effect.map_or("", |e| effect_name(w, e)) } else { b.name };
-        let mut c = rc_text::Component::translate(format!("effect.minecraft.{name}"), vec![]);
-        if b.upgrade {
-            c.extra.push(rc_text::Component::text(" II"));
-        }
-        let l = crate::special::chars(cx.gui, &c);
+        let l = crate::special::chars(cx.gui, &beacon_effect(w, &b));
         widget_tip(cx, l, b.x, b.y);
         return;
     }

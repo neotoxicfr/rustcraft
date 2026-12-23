@@ -19,6 +19,8 @@ use crate::pack_stack::{self, FolderWatch, PackEntry};
 use crate::server_list::Column;
 use crate::widgets::{self, Event, Kind, Panel, TextField, Widget, chars, tr};
 
+mod narration;
+
 const SEARCH: u32 = 1;
 const OPEN_FOLDER: u32 = 2;
 const DONE: u32 = 3;

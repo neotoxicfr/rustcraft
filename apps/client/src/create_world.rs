@@ -23,6 +23,9 @@ use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, c
 use crate::world_list::{In, Job, Msg, background, colored, feed, italic, saves_dir, t};
 use crate::world_options::{RulesEditor, RulesOut};
 
+mod narration;
+use narration::name_switch;
+
 // ---------- Shared data ----------
 
 static SHARED: Mutex<Option<Arc<VersionData>>> = Mutex::new(None);
@@ -471,6 +474,8 @@ enum MainKey {
 const TAB_H: i32 = 24;
 const FOOT_H: i32 = 33;
 
+const TABS: [&str; 3] = ["createWorld.tab.game.title", "createWorld.tab.world.title", "createWorld.tab.more.title"];
+
 const NAME: u32 = 1;
 const MODE: u32 = 2;
 const DIFFICULTY: u32 = 3;
@@ -513,6 +518,8 @@ pub struct CreateWorld {
     target: String,
     /// Origin of the tab grid layers (for the labels).
     origin: (i32, i32),
+    /// Tab under the mouse at the last draw.
+    tab_hover: Option<usize>,
 }
 
 /// Sub-screens of the creation.
@@ -559,6 +566,7 @@ impl CreateWorld {
             recreated: false,
             target: String::new(),
             origin: (0, 0),
+            tab_hover: None,
         }
     }
 
@@ -857,6 +865,7 @@ impl CreateWorld {
                 v.push(Widget::button(DATA_PACKS, x0, y0 + 56, 210, &t(gui, "selectWorld.dataPacks")));
             }
         }
+        self.name_components(gui, &mut v);
         v.push(Widget::button(CREATE, w / 2 - 154, h - 26, 150, &t(gui, "selectWorld.create")));
         v.push(Widget::button(CANCEL, w / 2 + 4, h - 26, 150, &t(gui, "gui.cancel")));
         let keyboard = self.panel.keyboard;
@@ -876,7 +885,7 @@ impl CreateWorld {
         let mut line = chars(a);
         line.extend(italic(chars(&self.target)));
         line.extend(chars(b));
-        wd.tooltip = rc_text::wrap(gui, &line, 170.0);
+        wd.set_tooltip_chars(gui, &line);
     }
 
     fn relayout(&mut self) {
@@ -1018,7 +1027,7 @@ impl CreateWorld {
                     if let Some(wd) = &mut wd {
                         self.name_tooltip(gui, wd);
                         if let Some(n) = self.panel.get_mut(NAME) {
-                            n.tooltip = wd.tooltip.clone();
+                            (n.tooltip, n.tip) = (wd.tooltip.clone(), wd.tip.clone());
                         }
                     }
                 }
@@ -1225,9 +1234,9 @@ impl CreateWorld {
         let (x0, tw) = tab_bar(w);
         gui.sprite_tiled("bg/header_separator", 0.0, f(TAB_H - 2), f(x0), f(TAB_H), 32.0, 2.0, 0.0, 0.0);
         gui.sprite_tiled("bg/header_separator", f(x0 + 3 * tw), f(TAB_H - 2), f(w), f(TAB_H), 32.0, 2.0, 0.0, 0.0);
-        let keys = ["createWorld.tab.game.title", "createWorld.tab.world.title", "createWorld.tab.more.title"];
         let hovered = mouse.and_then(|m| self.tab_at(w, m));
-        for (i, key) in keys.iter().enumerate() {
+        self.tab_hover = hovered;
+        for (i, key) in TABS.iter().enumerate() {
             let x = x0 + tw * i as i32;
             let selected = i == self.tab;
             let hl = hovered == Some(i);
@@ -1406,9 +1415,7 @@ impl Experiments {
         let gy = self.top + 9 * self.info.len() as i32 + 15 + 4;
         let mut v = Vec::new();
         for (k, on) in self.on.iter().enumerate() {
-            let desc = t(gui, &format!("dataPack.{}.description", FEATURE_PACKS[k]));
-            let _ = desc;
-            v.push(Widget::new(
+            let mut switch = Widget::new(
                 E_SWITCH + k as u32,
                 Kind::Cycle,
                 x0 + 299 - 44,
@@ -1416,7 +1423,10 @@ impl Experiments {
                 44,
                 20,
                 chars(&on_off(gui, *on)),
-            ));
+            );
+            let [name, info] = ["name", "description"].map(|x| t(gui, &format!("dataPack.{}.{x}", FEATURE_PACKS[k])));
+            name_switch(gui, &mut switch, &name, &info, !*on);
+            v.push(switch);
         }
         v.push(Widget::button(E_DONE, w / 2 - 154, h - 26, 150, &t(gui, "gui.done")));
         v.push(Widget::button(E_CANCEL, w / 2 + 4, h - 26, 150, &t(gui, "gui.cancel")));
@@ -1689,6 +1699,8 @@ struct PackSelect {
     folder: Option<PathBuf>,
     folder_packs: Vec<rc_sim::packs::Pack>,
     watch: Option<FolderWatch>,
+    /// Pack under the mouse at the last draw (selected list or not, rank).
+    hover: Option<(bool, usize)>,
     /// Files dropped on the screen, waiting for the confirmation that copies them.
     drop_confirm: Option<(Vec<PathBuf>, Box<Column>)>,
 }
@@ -1712,6 +1724,7 @@ impl PackSelect {
             folder,
             folder_packs: Vec::new(),
             watch,
+            hover: None,
             drop_confirm: None,
         };
         s.rescan();
@@ -1960,6 +1973,7 @@ impl PackSelect {
         widgets::centered(gui, q, &chars(&t(gui, "dataPack.title")), w / 2, 4, 0xffff_ffff);
         widgets::centered(gui, q, &chars(&t(gui, "pack.dropInfo")), w / 2, 17, 0xffaa_aaaa);
         let bottom = self.list_bottom();
+        self.hover = mouse.and_then(|m| self.hit(m));
         for right in [false, true] {
             let x = self.list_x(right);
             let k = usize::from(right);
@@ -2212,6 +2226,11 @@ const PR_CANCEL: u32 = 3;
 /// `FlatPresets::size` once a preset of the list is picked, until the next layout.
 const PRESET_PICKED: (i32, i32) = (-2, -2);
 
+fn preset_name(gui: &Gui, p: &rc_sim::storage::FlatPreset) -> String {
+    let k = format!("flat_world_preset.{}", p.id.replace(':', "."));
+    if gui.lang.map.contains_key(&k) { t(gui, &k) } else { t(gui, "flat_world_preset.unknown") }
+}
+
 struct FlatPresets {
     panel: Panel,
     size: (i32, i32),
@@ -2245,7 +2264,8 @@ impl FlatPresets {
         let picked = self.size == PRESET_PICKED;
         self.size = size;
         let (w, h) = size;
-        let export = Widget::new(PR_EXPORT, Kind::Field(Box::new(self.export_field(picked))), 50, 40, w - 100, 20, Vec::new());
+        let export = Widget::new(PR_EXPORT, Kind::Field(Box::new(self.export_field(picked))), 50, 40, w - 100, 20, Vec::new())
+            .named(t(gui, "createWorld.customize.presets.share"));
         let mut sel =
             Widget::button(PR_SELECT, w / 2 - 155, h - 28, 150, &t(gui, "createWorld.customize.presets.select"));
         let old = self.panel.list.take();
@@ -2335,13 +2355,7 @@ impl FlatPresets {
         widgets::centered(gui, q, &chars(&t(gui, "createWorld.customize.presets.title")), w / 2, 8, 0xffff_ffff);
         gui.text(q, &chars(&t(gui, "createWorld.customize.presets.share")), 51.0, 30.0, 0xffa0_a0a0, true, 0);
         gui.text(q, &chars(&t(gui, "createWorld.customize.presets.list")), 51.0, 68.0, 0xffa0_a0a0, true, 0);
-        let names: Vec<String> = presets
-            .iter()
-            .map(|p| {
-                let k = format!("flat_world_preset.{}", p.id.replace(':', "."));
-                if gui.lang.map.contains_key(&k) { t(gui, &k) } else { t(gui, "flat_world_preset.unknown") }
-            })
-            .collect();
+        let names: Vec<String> = presets.iter().map(|p| preset_name(gui, p)).collect();
         let selected = self.panel.list.as_ref().and_then(|l| l.selected);
         let focused = self.panel.focus.is_none();
         let icons = list_icons(&mut self.icons);
@@ -2459,6 +2473,7 @@ impl Buffet {
         self.size = size;
         self.refill(gui, biomes);
         let (w, h) = size;
+        // The game gives no name to this field.
         let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "createWorld.customize.buffet.search"))));
         field.replace(self.filter.chars().collect(), usize::MAX);
         // Header of 40: title (9) + 3 + search (15) centred, rounded to nearest (y 7, 19).

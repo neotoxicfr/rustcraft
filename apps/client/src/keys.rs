@@ -446,6 +446,11 @@ impl App {
         self.options.b("quitShortcuts") || !(self.mods.alt_key() && self.binds.phys.contains(&KeyCode::F4))
     }
 
+    /// The window has the keyboard.
+    pub(crate) fn window_focused(&self) -> bool {
+        self.binds.focused
+    }
+
     /// Mouse captured or released (screen open): state of the actions (§ 1.3).
     pub(crate) fn keys_grab(&mut self, on: bool) {
         if on {

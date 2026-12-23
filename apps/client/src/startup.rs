@@ -11,7 +11,7 @@ use winit::event_loop::{ControlFlow, EventLoop};
 use crate::{
     App, World, alloc_trace, audio_slot, block_anim, block_entities, boot, camera, chat, commands, crash_report,
     debug_screen, debug_sys, entities, environ, flow, front, gpu_backend, hud, hud_extra, interact, inventory, launch,
-    level_events, light_engine, memstats, menus, options, pack_stack, particles, players, pool_threads, present_watch,
+    level_events, light_engine, memstats, menus, narrator, options, pack_stack, particles, players, pool_threads, present_watch,
     quickplay, recipe_book, reload, resources, riding, scoreboard, screens, servers, skins, stack, tablist,
     tech_blocks, video, weather, world_sounds,
 };
@@ -225,7 +225,16 @@ pub(crate) fn run() {
         front.open_title(&opts, true);
     }
     let (meshes_tx, meshes_rx) = crossbeam_channel::unbounded();
+    let narrator = narrator::Narrator::start();
+    // The option asks for a voice this machine does not have: better known now than never heard.
+    if narrator::Status::of(&opts) != narrator::Status::Off
+        && !narrator.wait_available()
+        && !video::ask_box(narrator::NO_VOICE)
+    {
+        return;
+    }
     let mut app = App {
+        narrator,
         session,
         tables,
         clocks: vec![rc_assets::AnimationClock::default(); models.animations.len()],

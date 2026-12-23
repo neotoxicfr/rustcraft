@@ -1,0 +1,801 @@
+//! Narrator (`docs/specs/narrator.md`): who may talk, what is said again, the moments a screen is read,
+//! the component chosen in it, the rule of each kind, then the sentences of the screens. The first ones
+//! need nothing; those of the screens lay out the real interface, so an installed game and a GPU:
+//! skipped without them (`RUSTCRAFT_OPT_REQUIRE=1`: failure). The expected sentences are made of the
+//! translation keys, never of the texts of the game.
+
+use std::time::{Duration, Instant};
+
+use rc_text::{Component, Lang};
+use winit::keyboard::{KeyCode, ModifiersState};
+
+use crate::gui::{Gui, tests_opt};
+use crate::menus::{Id, Menus};
+use crate::narrator::{Due, Key, Narrator, Part, Priority, Reader, Source, Status, Trigger};
+use crate::options::{Options, Val};
+use crate::widgets::{Extra, Kind, Panel, TextField, Widget, chars, tr};
+
+const NONE: ModifiersState = ModifiersState::empty();
+const OPENED: Due = Due::Whole { back: false };
+const BACK: Due = Due::Whole { back: true };
+const KEYBOARD: Due = Due::Changed(Trigger::Keyboard);
+const MOUSE: Due = Due::Changed(Trigger::Mouse);
+
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+fn options(status: i32) -> Options {
+    let mut o = Options::default();
+    o.set("narrator", Val::I(status));
+    o
+}
+
+fn key(kind: u32) -> Key {
+    Key { layer: 0, depth: 0, kind }
+}
+
+/// A narrator in front of one screen, that notes what it would say.
+struct Ears(Narrator, Options);
+
+impl Ears {
+    fn new() -> Ears {
+        let mut n = Narrator::noted(true);
+        n.due(Some(key(1)), Instant::now());
+        Ears(n, options(1))
+    }
+
+    /// What a reading says, nothing being an empty text.
+    fn hear(&mut self, lang: &Lang, due: Due, describe: impl FnOnce(&mut Reader<'_>)) -> String {
+        self.0.read(&self.1, lang, due, describe);
+        match &self.0.heard()[..] {
+            [] => String::new(),
+            [silence, text] if silence == "--" => text.strip_prefix('!').expect("said at once").to_owned(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn panel(&mut self, lang: &Lang, due: Due, p: &Panel) -> String {
+        self.hear(lang, due, |out| p.narrate(out, true))
+    }
+}
+
+/// Table of the test: each key gives its last word and its arguments.
+fn words() -> Lang {
+    let entry = |(key, text): &(&str, &str)| format!("\"{key}\":\"{text}\"");
+    let table = [
+        ("gui.narrate.button", "button(%s)"),
+        ("gui.narrate.slider", "slider(%s)"),
+        ("gui.narrate.editBox", "field(%s,%s)"),
+        ("gui.narrate.tab", "tab(%s)"),
+        ("narrator.select", "entry(%s)"),
+        ("narrator.position.screen", "element %s/%s"),
+        ("narrator.position.list", "row %s/%s"),
+        ("narrator.position.object_list", "in row %s/%s"),
+        ("narrator.position.tab", "tab %s/%s"),
+        ("narrator.screen.usage", "around"),
+        ("narration.component_list.usage", "next"),
+        ("narration.selection.usage", "arrows"),
+        ("narration.button.usage.focused", "enter"),
+        ("narration.button.usage.hovered", "click"),
+        ("narration.cycle_button.usage.focused", "enter->%s"),
+        ("narration.cycle_button.usage.hovered", "click->%s"),
+        ("narration.checkbox.usage.focused.check", "enter+"),
+        ("narration.checkbox.usage.focused.uncheck", "enter-"),
+        ("narration.checkbox.usage.hovered.check", "click+"),
+        ("narration.checkbox.usage.hovered.uncheck", "click-"),
+        ("narration.slider.usage.focused", "left right"),
+        ("narration.slider.usage.focused.keyboard_cannot_change_value", "enter first"),
+        ("narration.slider.usage.hovered", "drag"),
+        ("options.narrator", "voice"),
+        ("options.narrator.off", "off"),
+        ("options.narrator.all", "all"),
+        ("options.narrator.chat", "chat"),
+        ("options.narrator.system", "system"),
+    ];
+    let json = format!("{{{}}}", table.iter().map(entry).collect::<Vec<_>>().join(","));
+    Lang::load(json.as_bytes(), None, None)
+}
+
+#[test]
+fn the_option_says_who_may_talk() {
+    let n = Narrator::noted(true);
+    let said = |status: i32, source: Source| {
+        n.queue(&options(status), source, "text");
+        n.heard() == ["text"]
+    };
+    let allowed = |status| [Source::Chat, Source::SystemChat, Source::System].map(|s| said(status, s));
+    assert_eq!(allowed(0), [false; 3], "off");
+    assert_eq!(allowed(1), [true; 3], "all");
+    assert_eq!(allowed(2), [true, true, false], "chat");
+    assert_eq!(allowed(3), [false, true, true], "system");
+
+    // The text of a screen drops what was waiting, and is said only by the values that read them.
+    let at_once = |status| {
+        n.say_now(&options(status), "text");
+        n.heard()
+    };
+    assert_eq!(at_once(1), ["--", "!text"]);
+    assert_eq!(at_once(3), ["--", "!text"]);
+    assert!(at_once(0).is_empty() && at_once(2).is_empty());
+    n.say_now(&options(1), "");
+    n.queue(&options(1), Source::System, "");
+    assert!(n.heard().is_empty(), "empty texts");
+    n.clear(&options(0));
+    assert!(n.heard().is_empty());
+    n.clear(&options(2));
+    assert_eq!(n.heard(), ["--"]);
+}
+
+#[test]
+fn the_new_value_of_the_option_is_always_said() {
+    let (n, lang, mut o) = (Narrator::noted(true), words(), options(0));
+    let mut next = |dir: i32| {
+        Status::step(&mut o, dir);
+        n.status_changed(&o, &lang);
+        (o.i("narrator"), n.heard().pop().expect("said"))
+    };
+    let expected = |value, name: &str| (value, format!("!voice : {name}"));
+    assert_eq!(
+        [next(1), next(1), next(1), next(1)],
+        [expected(1, "all"), expected(2, "chat"), expected(3, "system"), expected(0, "off"),]
+    );
+    assert_eq!(next(-1), expected(3, "system"));
+}
+
+#[test]
+fn a_text_already_said_is_not_repeated() {
+    let (mut ears, lang) = (Ears::new(), words());
+    let say = |title: &'static str, usage: Option<&'static str>| {
+        move |out: &mut Reader<'_>| {
+            out.title(&[title]);
+            if let Some(u) = usage {
+                out.nest().add(Part::Usage, u);
+            }
+        }
+    };
+    assert_eq!(ears.hear(&lang, OPENED, say("Screen", Some("help"))), "Screen. help");
+    assert_eq!(ears.hear(&lang, KEYBOARD, say("Screen", Some("help"))), "", "nothing new");
+    assert_eq!(ears.hear(&lang, KEYBOARD, say("Screen", Some("other"))), "other");
+    assert_eq!(ears.hear(&lang, KEYBOARD, say("Screen", None)), "");
+    // Missing from the reading before: said again, though it is the last text of that place.
+    assert_eq!(ears.hear(&lang, KEYBOARD, say("Screen", Some("other"))), "other");
+    assert_eq!(ears.hear(&lang, BACK, say("Screen", Some("other"))), "Screen. other", "read whole");
+    // Several pieces are never recognised.
+    let pieces = |out: &mut Reader<'_>| out.add_pieces(Part::Usage, vec!["a".into(), "b".into()]);
+    assert_eq!(ears.hear(&lang, KEYBOARD, pieces), "a. b");
+    assert_eq!(ears.hear(&lang, KEYBOARD, pieces), "a. b");
+}
+
+#[test]
+fn the_parts_come_in_order_whatever_the_depth() {
+    let (mut ears, lang) = (Ears::new(), words());
+    let text = ears.hear(&lang, OPENED, |out| {
+        out.add(Part::Usage, "usage");
+        let mut inner = out.nest();
+        inner.add(Part::Hint, "hint");
+        inner.add(Part::Title, "component");
+        out.add(Part::Position, "position");
+        out.add(Part::Title, "screen");
+    });
+    assert_eq!(text, "screen. component. position. hint. usage");
+}
+
+#[test]
+fn a_screen_is_read_when_it_opens_then_after_a_while() {
+    let t0 = Instant::now();
+    let mut n = Narrator::noted(true);
+    let a = Some(key(1));
+    assert_eq!(n.due(a, t0), Some(OPENED));
+    assert_eq!(n.due(a, t0 + ms(5000)), None, "nothing happened");
+    // The mouse: 750 ms after its last move.
+    let t = t0 + ms(6000);
+    n.mouse_moved(t);
+    n.mouse_moved(t + ms(500));
+    assert_eq!(n.due(a, t + ms(1250)), None);
+    assert_eq!(n.due(a, t + ms(1251)), Some(MOUSE));
+    assert_eq!(n.due(a, t + ms(9000)), None, "read once");
+    // A key: 200 ms.
+    let t = t0 + ms(20_000);
+    n.key_used(t);
+    assert_eq!(n.due(a, t + ms(200)), None);
+    assert_eq!(n.due(a, t + ms(201)), Some(KEYBOARD));
+    // What the screen asks for itself does not wait.
+    n.ask();
+    assert_eq!(n.due(a, t + ms(202)), Some(Due::Changed(Trigger::System)));
+    assert_eq!(n.due(a, t + ms(203)), None);
+    assert_eq!(n.due(None, t), None);
+}
+
+#[test]
+fn a_screen_that_opens_is_not_cut_at_once() {
+    let t0 = Instant::now();
+    let mut n = Narrator::noted(true);
+    let a = Some(key(1));
+    // Two seconds without the readings of a mouse that moves, a click or a key ends them.
+    n.due(a, t0);
+    n.mouse_moved(t0);
+    assert_eq!(n.due(a, t0 + ms(2000)), None);
+    assert_eq!(n.due(a, t0 + ms(2001)), Some(MOUSE));
+    let t = t0 + ms(10_000);
+    let b = Some(key(2));
+    assert_eq!(n.due(b, t), Some(OPENED));
+    n.mouse_used(t + ms(10));
+    assert_eq!(n.due(b, t + ms(211)), Some(MOUSE));
+    // Opened by the keyboard: quiet until the next key or click, however long it is.
+    n.note_input(true);
+    let t = t0 + ms(20_000);
+    assert_eq!(n.due(a, t), Some(OPENED));
+    n.mouse_moved(t);
+    assert_eq!(n.due(a, t + ms(60_000)), None);
+    n.key_used(t + ms(60_000));
+    assert_eq!(n.due(a, t + ms(60_201)), Some(KEYBOARD));
+}
+
+#[test]
+fn a_screen_left_for_another_comes_back() {
+    let t0 = Instant::now();
+    let mut n = Narrator::noted(true);
+    let at = |layer, depth, kind| Some(Key { layer, depth, kind });
+    let (list, edit, other) = (at(0, 1, 1), at(0, 2, 2), at(0, 2, 3));
+    assert_eq!(n.due(list, t0), Some(OPENED));
+    assert_eq!(n.due(edit, t0), Some(OPENED));
+    assert_eq!(n.due(other, t0), Some(OPENED), "replaces the one of its rank");
+    assert_eq!(n.due(list, t0), Some(BACK));
+    assert_eq!(n.due(edit, t0), Some(OPENED), "opened again, not back");
+    assert_eq!(n.due(at(4, 0, 1), t0), Some(OPENED), "over them all");
+    assert_eq!(n.due(edit, t0), Some(BACK));
+    // Every screen closed: all is forgotten.
+    n.due(None, t0);
+    assert_eq!(n.due(list, t0), Some(OPENED));
+}
+
+#[test]
+fn what_waits_is_said_every_two_seconds() {
+    let t0 = Instant::now();
+    let mut n = Narrator::noted(true);
+    assert!(!n.again(t0), "no screen");
+    n.due(Some(key(1)), t0);
+    assert_eq!([0, 2000, 2001, 3000, 4002].map(|t| n.again(t0 + ms(t))), [true, false, true, false, true]);
+    n.due(Some(key(2)), t0 + ms(5000));
+    assert!(n.again(t0 + ms(5000)), "another screen starts over");
+}
+
+#[test]
+fn the_focus_then_the_mouse_then_the_focus_again() {
+    let (mut ears, lang) = (Ears::new(), words());
+    let mut chosen = |items: &[(u64, Priority)]| {
+        let mut found = None;
+        ears.hear(&lang, KEYBOARD, |out| found = out.choose(items, None));
+        found
+    };
+    use Priority::{Focused, Hovered, None as Nothing};
+    assert_eq!(chosen(&[(1, Nothing), (2, Nothing)]), None);
+    assert_eq!(chosen(&[(1, Hovered), (2, Focused)]), Some(1), "focus never read");
+    assert_eq!(chosen(&[(1, Hovered), (2, Focused)]), Some(0), "then the mouse");
+    assert_eq!(chosen(&[(1, Nothing), (2, Focused)]), Some(1), "the focus is alone");
+    assert_eq!(chosen(&[(1, Focused), (2, Hovered)]), Some(0), "the focus moved");
+}
+
+/// One component alone on its screen, with the focus or under the mouse.
+fn alone(w: Widget, focused: bool) -> String {
+    let mut p = Panel::new(vec![w]);
+    if focused {
+        p.focus = Some(0);
+    } else {
+        p.hover_at(Some((5.0, 5.0)));
+    }
+    Ears::new().panel(&words(), OPENED, &p)
+}
+
+#[test]
+fn each_kind_of_component_has_its_sentence() {
+    let of = |kind: Kind| Widget::new(1, kind, 0, 0, 100, 20, chars("Name"));
+    let both = |w: fn() -> Widget| [alone(w(), true), alone(w(), false)];
+    let button = || Widget::button(1, 0, 0, 100, "Name");
+    assert_eq!(both(button), ["button(Name). enter", "button(Name). click"]);
+    for (checked, sign) in [(false, '+'), (true, '-')] {
+        let w = || of(Kind::Checkbox { checked, lines: Vec::new() });
+        assert_eq!(alone(w(), true), format!("button(Name). enter{sign}"));
+        assert_eq!(alone(w(), false), format!("button(Name). click{sign}"));
+    }
+    let cycle = || of(Kind::Cycle).saying(|s| s.next = Some("Next".into()));
+    assert_eq!(
+        [alone(cycle(), true), alone(cycle(), false)],
+        ["button(Name). enter->Next", "button(Name). click->Next"]
+    );
+    let field = || {
+        let mut f = TextField::new(Vec::new());
+        f.set_value("typed");
+        Widget::new(1, Kind::Field(Box::new(f)), 0, 0, 100, 20, Vec::new()).named("Seed")
+    };
+    assert_eq!(alone(field(), true), "field(Seed,typed)");
+    // Its tooltip comes before how to use it; a text on its own is not a component.
+    let mut told = button();
+    told.tip = "Tip".into();
+    assert_eq!(alone(told, false), "button(Name). Tip. click");
+    let label = of(Kind::Label { color: 0, centered: false });
+    assert_eq!(alone(label, false), "around");
+    let mut off = button();
+    off.active = false;
+    assert_eq!(alone(off, false), "around", "a component that is off is not read");
+}
+
+#[test]
+fn a_slider_says_whether_the_arrows_change_it() {
+    let kind = |adjusting| Kind::Slider { value: 0.5, steps: 0, adjusting };
+    let slider = |adjusting: bool| Widget::new(1, kind(adjusting), 0, 0, 100, 20, chars("Volume"));
+    assert_eq!(alone(slider(false), true), "slider(Volume). enter first");
+    assert_eq!(alone(slider(true), true), "slider(Volume). left right");
+    assert_eq!(alone(slider(false), false), "slider(Volume). drag");
+}
+
+#[test]
+fn the_rank_is_said_among_the_components_that_can_be_used() {
+    let button = |i: u32| Widget::button(i, 0, 30 * i as i32, 100, &i.to_string());
+    let mut p = Panel::new((0..4).map(button).collect());
+    (p.widgets[0].active, p.widgets[2].visible) = (false, false);
+    let (mut ears, lang) = (Ears::new(), words());
+    assert_eq!(ears.panel(&lang, OPENED, &p), "around");
+    p.focus = Some(3);
+    assert_eq!(ears.panel(&lang, KEYBOARD, &p), "button(3). element 2/2. next. enter");
+    p.hover_at(Some((5.0, 35.0)));
+    assert_eq!(ears.panel(&lang, MOUSE, &p), "button(1). element 1/2. click", "no way around with the mouse");
+    // The tabs are the first element: the one under the mouse, else the one shown.
+    let tabs = |hovered| Extra::Tabs { names: vec!["A".into(), "B".into()], shown: 0, hovered, hint: "Hint".into() };
+    p = Panel::new(vec![button(1)]);
+    let heard = Ears::new().hear(&lang, OPENED, |out| p.narrate_among(out, true, &[tabs(Some(1))], &|_, _| {}));
+    assert_eq!(heard, "tab(B). element 1/2. tab 2/2. Hint");
+}
+
+/// The real interface with the texts of the game, 320 x 240 units.
+struct Stage {
+    gui: Gui,
+}
+
+impl Stage {
+    fn new() -> Option<Stage> {
+        let env = tests_opt::env()?;
+        let mut gui = tests_opt::gui(&env, tests_opt::ALL);
+        gui.begin(1280, 960);
+        gui.lang.map.get("narrator.select").expect("texts of the game");
+        Some(Stage { gui })
+    }
+
+    fn t(&self, key: &str) -> String {
+        tr(&self.gui.lang, key, &[])
+    }
+
+    fn with(&self, key: &str, args: &[&str]) -> String {
+        tr(&self.gui.lang, key, &args.iter().map(|&a| a.to_owned()).collect::<Vec<_>>())
+    }
+
+    /// Name and value of an option.
+    fn value(&self, name: &str, value: &str) -> String {
+        self.with("options.generic_value", &[&self.t(name), &self.t(value)])
+    }
+
+    fn button(&self, label: &str) -> String {
+        self.with("gui.narrate.button", &[label])
+    }
+
+    fn rank(&self, i: u32, n: u32) -> String {
+        self.with("narrator.position.screen", &[&i.to_string(), &n.to_string()])
+    }
+
+    fn hovered(&self, label: &str, (i, n): (u32, u32)) -> String {
+        [self.button(label), self.rank(i, n), self.t("narration.button.usage.hovered")].join(". ")
+    }
+
+    fn opened(&self, title: &str) -> String {
+        format!("{title}. {}", self.t("narrator.screen.usage"))
+    }
+}
+
+/// Centre of what is drawn at (x, y), of size (w, h).
+fn middle(x: i32, y: i32, w: i32, h: i32) -> Option<(f32, f32)> {
+    Some(((x + w / 2) as f32, (y + h / 2) as f32))
+}
+
+#[test]
+fn the_accessibility_screen_reads_its_narrator_button() {
+    let Some(s) = Stage::new() else { return };
+    let (mut ears, mut o) = (Ears::new(), options(1));
+    let mut menus = Menus::new(Vec::new());
+    menus.voice = true;
+    menus.open(Id::Accessibility, false);
+    let read = |ears: &mut Ears, menus: &mut Menus, o: &Options, due| {
+        ears.hear(&s.gui.lang, due, |out| menus.narrate(&s.gui, o, false, out))
+    };
+    assert_eq!(read(&mut ears, &mut menus, &o, OPENED), s.opened(&s.t("options.accessibility.title")));
+    menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
+    let label = |status: &str| s.value("options.narrator", status);
+    let next = |status: &str| s.with("narration.cycle_button.usage.focused", &[&label(status)]);
+    let first = read(&mut ears, &mut menus, &o, KEYBOARD);
+    assert!(first.starts_with(&s.button(&label("options.narrator.all"))), "{first}");
+    assert!(first.ends_with(&next("options.narrator.chat")), "{first}");
+    // Enter goes to the next value: the application is told, the sentence follows.
+    let actions = menus.key(&s.gui, &mut o, KeyCode::Enter, NONE);
+    assert!(actions.iter().any(|a| matches!(a, crate::menus::Action::Narrator)), "said and shown");
+    assert_eq!(o.i("narrator"), 2);
+    let after = read(&mut ears, &mut menus, &o, KEYBOARD);
+    assert_eq!(after, [s.button(&label("options.narrator.chat")), next("options.narrator.system")].join(". "));
+    // The shortcut changes the option behind its back.
+    Status::step(&mut o, 1);
+    menus.narrator_changed(&s.gui, &o);
+    let after = read(&mut ears, &mut menus, &o, KEYBOARD);
+    assert!(after.starts_with(&s.button(&label("options.narrator.system"))), "{after}");
+}
+
+#[test]
+fn without_a_voice_the_button_is_off() {
+    let Some(s) = Stage::new() else { return };
+    let mut o = options(0);
+    let mut menus = Menus::new(Vec::new());
+    menus.open(Id::Accessibility, false);
+    menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
+    menus.key(&s.gui, &mut o, KeyCode::Enter, NONE);
+    assert_eq!(o.i("narrator"), 0);
+    let label = crate::menus::narrator_label(&s.gui.lang, &o, false);
+    assert_eq!(label, s.value("options.narrator", "options.narrator.notavailable"));
+}
+
+#[test]
+fn the_key_bindings_say_what_they_are_for() {
+    let Some(s) = Stage::new() else { return };
+    let (mut ears, mut o) = (Ears::new(), options(1));
+    o.set("key_key.attack", Val::S("key.keyboard.unknown".into()));
+    let mut menus = Menus::new(Vec::new());
+    menus.open(Id::Keybinds, false);
+    let mut sentence = |menus: &mut Menus, ears: &mut Ears| {
+        menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
+        ears.hear(&s.gui.lang, KEYBOARD, |out| menus.narrate(&s.gui, &o, false, out))
+    };
+    let heard: Vec<String> = (0..40).map(|_| sentence(&mut menus, &mut ears)).collect();
+    let jump = s.with("narrator.controls.bound", &[&s.t("key.jump"), &s.button(&s.t("key.keyboard.space"))]);
+    let attack = s.with("narrator.controls.unbound", &[&s.t("key.attack")]);
+    for expected in [jump, attack] {
+        assert!(heard.iter().any(|h| h.contains(&expected)), "{expected}\n{heard:#?}");
+    }
+}
+
+#[test]
+fn the_title_screen_is_read_and_then_its_buttons() {
+    let Some(s) = Stage::new() else { return };
+    let (mut ears, mut o) = (Ears::new(), options(1));
+    let mut front = crate::front::Front::new(Vec::new(), "Player".into());
+    front.open_title(&o, false);
+    let title = s.t("narrator.screen.title");
+    let read = |ears: &mut Ears, front: &mut crate::front::Front, due| {
+        ears.hear(&s.gui.lang, due, |out| front.narrate(&s.gui, &options(1), due == BACK, out))
+    };
+    assert_eq!(read(&mut ears, &mut front, OPENED), s.opened(&title));
+    front.key(&s.gui, &mut o, KeyCode::Tab, NONE);
+    let first = read(&mut ears, &mut front, KEYBOARD);
+    assert!(first.starts_with(&s.button(&s.t("menu.singleplayer"))), "{first}");
+    assert!(first.ends_with(&s.t("narration.button.usage.focused")), "{first}");
+    assert!(read(&mut ears, &mut front, KEYBOARD).is_empty());
+}
+
+/// The first launch: its text is said after some images, once the window is active, then never again.
+#[test]
+fn the_welcome_talks_once() {
+    let Some(s) = Stage::new() else { return };
+    let mut o = options(0);
+    o.set("onboardAccessibility", Val::B(true));
+    let mut front = crate::front::Front::new(Vec::new(), "Player".into());
+    front.open_title(&o, true);
+    let mut spoken = |voice, active| (0..50).filter(|_| front.welcome_speaks(&s.gui, &o, voice, active)).count();
+    assert_eq!(spoken(false, true), 0, "no voice");
+    assert_eq!(spoken(true, false), 0, "another window is in front");
+    assert_eq!(spoken(true, true), 1);
+    assert_eq!(spoken(true, true), 0);
+}
+
+#[test]
+fn the_servers_say_their_state() {
+    use crate::server_list::tests_support::{told_server, told_unreachable};
+    let Some(s) = Stage::new() else { return };
+    let lang = &s.gui.lang;
+    let named = s.with("narrator.select", &["Server"]);
+    let motd = s.with("multiplayer.status.motd.narration", &["Hello"]);
+    assert_eq!(told_server(lang, None), [&*named, &s.t("multiplayer.status.pinging")].join(". "));
+    assert_eq!(told_unreachable(lang), [&*named, &s.t("multiplayer.status.no_connection")].join(". "));
+    let version = s.with("multiplayer.status.version.narration", &["1.0"]);
+    let other = [&*named, &s.t("multiplayer.status.incompatible"), &version, &motd].join(". ");
+    assert_eq!(told_server(lang, Some(false)), other);
+    let ping = s.with("multiplayer.status.ping.narration", &["45"]);
+    let players = s.with("multiplayer.status.player_count.narration", &["2", "20"]);
+    let good = [&*named, &s.t("multiplayer.status.online"), &ping, &motd, &players, "Ann, Bob"].join(". ");
+    assert_eq!(told_server(lang, Some(true)), good);
+}
+
+#[test]
+fn a_world_of_the_local_network_is_announced() {
+    let Some(s) = Stage::new() else { return };
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-m41-{}", std::process::id())));
+    std::fs::create_dir_all(&dir).expect("folder");
+    let mut servers = crate::server_list::Multiplayer::new(dir);
+    servers.find_world("Hello", "198.51.100.7:25565");
+    servers.layout(&s.gui);
+    let world = format!("{} Hello", s.t("lanServer.title"));
+    let said = servers.worlds_found(&s.gui);
+    assert_eq!(said, [s.with("multiplayer.lan.server_found", &[&world])]);
+    assert!(servers.worlds_found(&s.gui).is_empty(), "once");
+}
+
+#[test]
+fn a_world_says_its_name_its_date_and_its_details() {
+    let Some(s) = Stage::new() else { return };
+    let mut w = crate::world_list::Summary {
+        dir: "w".into(),
+        id: "w".into(),
+        name: "Island".into(),
+        last_played: 1_700_000_000_000,
+        game_mode: 1,
+        hardcore: false,
+        commands: false,
+        experimental: false,
+        version_name: Some("26.3".into()),
+        series: "main".into(),
+        data_version: 0,
+        locked: false,
+        corrupted: false,
+        icon: None,
+        symlink: false,
+    };
+    let told = |w: &crate::world_list::Summary| crate::world_list::world_info(&s.gui.lang, w);
+    let date = crate::world_list::long_date(w.last_played);
+    // Shape of the date, whatever the time zone: "Tue Nov 14 22:13:20 2023" in Greenwich.
+    let words: Vec<&str> = date.split(' ').collect();
+    assert!(matches!(words[..], ["Tue" | "Wed", "Nov", "14" | "15", _, "2023"]), "{date}");
+    assert!(words[3].ends_with(":20"), "{date}");
+    let plain = told(&w);
+    assert!(plain.contains("Island") && plain.contains(&date), "{plain}");
+    w.experimental = true;
+    assert!(told(&w).ends_with(&format!(". {}", s.t("selectWorld.experimental"))), "{}", told(&w));
+    // Open elsewhere: instead of its details, then once more, like in the game.
+    (w.locked, w.experimental) = (true, false);
+    let locked = s.t("selectWorld.locked");
+    assert!(told(&w).ends_with(&format!("{date}, {locked}. {locked}")), "{}", told(&w));
+}
+
+#[test]
+fn the_creation_of_a_world_starts_with_its_tabs() {
+    let Some(s) = Stage::new() else { return };
+    let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing (extraction)"));
+    let mut create = crate::create_world::CreateWorld::fresh(data);
+    let mut ears = Ears::new();
+    let first = ears.hear(&s.gui.lang, OPENED, |out| create.narrate(&s.gui, out));
+    let name = s.with("gui.narrate.editBox", &[&s.t("selectWorld.enterName"), &s.t("selectWorld.newWorld")]);
+    assert!(first.starts_with(&format!("{}. {name}. ", s.t("selectWorld.create"))), "{first}");
+    // Second element, the tab bar being the first.
+    let ranks: Vec<String> = (4..12).map(|n| s.rank(2, n)).collect();
+    assert!(ranks.iter().any(|r| first.contains(r)), "{first}");
+}
+
+#[test]
+fn the_game_rules_are_read_by_row() {
+    let Some(s) = Stage::new() else { return };
+    let (mut ears, mut o) = (Ears::new(), options(1));
+    let mut menus = Menus::new(Vec::new());
+    menus.open(Id::GameRules, false);
+    menus.game_rules(vec![("minecraft:keep_inventory".into(), "false".into())]);
+    let mut heard = Vec::new();
+    for _ in 0..8 {
+        menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
+        heard.push(ears.hear(&s.gui.lang, KEYBOARD, |out| menus.narrate(&s.gui, &o, false, out)));
+    }
+    let name = s.value("gamerule.minecraft.keep_inventory", "options.off");
+    let rule = heard.iter().find(|h| h.contains(&s.button(&name)));
+    let rule = rule.unwrap_or_else(|| panic!("{name}\n{heard:#?}"));
+    let default = s.with("editGamerule.default", &["false"]);
+    assert!(rule.contains(&format!("\n{default}")), "{rule}");
+    let next = s.with("narration.cycle_button.usage.focused", &[&s.t("options.on")]);
+    assert!(rule.contains(&next), "{rule}");
+}
+
+#[test]
+fn a_dialog_reads_its_components() {
+    let Some(s) = Stage::new() else { return };
+    let json = r#"{"type":"minecraft:multi_action","title":"Shop","body":{"type":"plain_message","contents":"Welcome"},
+        "inputs":[{"type":"text","key":"name","label":"Name","initial":"Bob"},
+        {"type":"single_option","key":"size","label":"Size","options":[{"id":"small"},{"id":"large"}]}],
+        "actions":[{"label":"Go"}]}"#;
+    let json = serde_json::from_str(json).expect("dialog");
+    let dialog =
+        crate::dialog::Dialog::parse(&crate::dialog::json_to_nbt(&json), &[], &|_| Vec::new()).expect("dialog");
+    let mut screen = crate::dialog::Screen::new(dialog, false);
+    let (mut ears, mut heard) = (Ears::new(), Vec::new());
+    heard.push(ears.hear(&s.gui.lang, OPENED, |out| screen.narrate(&s.gui, &|_| String::new(), out)));
+    for _ in 0..6 {
+        screen.tab_for_tests(&s.gui);
+        heard.push(ears.hear(&s.gui.lang, KEYBOARD, |out| screen.narrate(&s.gui, &|_| String::new(), out)));
+    }
+    assert!(heard[0].starts_with("Shop. "), "{heard:#?}");
+    let value = |v: &str| s.with("options.generic_value", &["Size", v]);
+    let expected = [
+        "Welcome".to_owned(),
+        s.with("gui.narrate.editBox", &["Name", "Bob"]),
+        s.button(&value("small")),
+        s.with("narration.cycle_button.usage.focused", &[&value("large")]),
+        s.button("Go"),
+        s.button(&s.t("menu.custom_screen_info.button_narration")),
+    ];
+    for e in expected {
+        assert!(heard.iter().any(|h| h.contains(&e)), "{e}\n{heard:#?}");
+    }
+}
+
+#[test]
+fn the_death_screen_waits_for_its_buttons() {
+    let Some(s) = Stage::new() else { return };
+    let mut death = crate::death::DeathScreen::new(Some(Component::text("Cause")), false, 3);
+    let mut ears = Ears::new();
+    let mut read = |death: &mut crate::death::DeathScreen, due, mouse| {
+        ears.hear(&s.gui.lang, due, |out| death.narrate(&s.gui, mouse, out))
+    };
+    // The cause and the score are not said.
+    assert_eq!(read(&mut death, OPENED, None), s.opened(&s.t("deathScreen.title")));
+    let respawn = middle(s.gui.width as i32 / 2 - 100, s.gui.height as i32 / 4 + 72, 200, 20);
+    assert_eq!(read(&mut death, MOUSE, respawn), "", "its buttons are off at first");
+    (0..20).for_each(|_| death.tick());
+    assert_eq!(read(&mut death, MOUSE, respawn), s.hovered(&s.t("deathScreen.respawn"), (1, 2)));
+}
+
+#[test]
+fn books_are_read_with_their_pages() {
+    use crate::book::Book;
+    let Some(s) = Stage::new() else { return };
+    let gui = &s.gui;
+    let hear = |b: &Book, mouse| Ears::new().hear(&gui.lang, OPENED, |out| b.narrate(gui, mouse, out));
+    let page = |n: &str, of: &str| s.with("book.pageIndicator", &[n, of]);
+    let read = Book::read(vec![Component::text("Once"), Component::text("Then")]);
+    assert_eq!(hear(&read, None), s.opened(&format!("{}\n{}\nOnce", s.t("book.view.title"), page("1", "2"))));
+    // Written: the page has the focus.
+    let mut written = Book::edit(vec!["Dear".into()], 0, "me".into());
+    let text = s.with("gui.narrate.editBox", &["", "Dear"]);
+    let heard = hear(&written, None);
+    assert!(heard.starts_with(&format!("{}. {}. {text}. ", s.t("book.edit.title"), page("1", "1"))), "{heard}");
+    // Signed: the field of the title.
+    let x = (gui.width / 2.0 - 50.0, 206.0);
+    written.press(gui, x, 0, false);
+    assert_eq!(written.narrated(), 2, "signing");
+    let field = s.with("gui.narrate.editBox", &[&s.t("book.sign.titlebox"), ""]);
+    let heard = hear(&written, None);
+    assert!(heard.starts_with(&format!("{}. {field}. ", s.t("book.sign.title"))), "{heard}");
+}
+
+#[test]
+fn a_command_block_reads_its_command_and_its_buttons() {
+    let Some(s) = Stage::new() else { return };
+    let (gui, mut cmd) = (&s.gui, crate::commands::CommandUi::default());
+    let mut op = crate::op_screens::OpScreen::command_block("say hi");
+    let mut ears = Ears::new();
+    let heard = ears.hear(&gui.lang, OPENED, |out| op.narrate(gui, &mut cmd, None, out));
+    let field = s.with("gui.narrate.editBox", &[&s.t("advMode.command"), "say hi"]);
+    assert!(heard.contains(&field), "{heard}");
+    assert!(op.edits_directly(), "its field takes what is typed");
+    let mut found = Vec::new();
+    for _ in 0..6 {
+        op.key(Some(gui), KeyCode::Tab, NONE, None);
+        found.push(ears.hear(&gui.lang, KEYBOARD, |out| op.narrate(gui, &mut cmd, None, out)));
+    }
+    let value = |v: &str| s.value("advMode.mode", v);
+    let first = found.iter().find(|h| h.contains(&s.button(&value("advMode.mode.sequence"))));
+    let first = first.unwrap_or_else(|| panic!("{found:#?}"));
+    // What the button shows next, its value alone.
+    assert!(first.contains(&s.with("narration.cycle_button.usage.focused", &[&s.t("advMode.mode.auto")])), "{first}");
+}
+
+#[test]
+fn the_chat_says_how_to_use_it_then_what_is_typed() {
+    let Some(s) = Stage::new() else { return };
+    let hear = |typed: &str, restricted| {
+        Ears::new().hear(&s.gui.lang, OPENED, |out| crate::narrator_app::narrate_chat(typed, restricted, out))
+    };
+    let (title, usage) = (s.t("chat_screen.title"), s.t("chat_screen.usage"));
+    assert_eq!(hear("", false), [&*title, &usage].join(". "));
+    let message = s.with("chat_screen.message", &["hello"]);
+    assert_eq!(hear("hello", false), [&*title, &message, &usage].join(". "));
+    assert_eq!(hear("", true), [&*title, &usage, &s.t("chat_screen.restricted.narration")].join(". "));
+}
+
+#[test]
+fn a_suggestion_is_said_when_it_is_chosen() {
+    use crate::commands::{CommandUi, Key};
+    let Some(s) = Stage::new() else { return };
+    let mut chat = crate::chat::Chat::default();
+    let mut cmd = CommandUi::default();
+    cmd.allowed = (true, true);
+    cmd.set_completions(0, vec!["alpha".into(), "alpine".into()]);
+    chat.open("");
+    cmd.open(&mut chat);
+    let said = |cmd: &mut CommandUi| cmd.chosen.take().map(|c| rc_text::plain_string(&c, &s.gui.lang));
+    let text = |i: &str, name: &str| Some(s.with("narration.suggestion", &[i, "2", name]));
+    chat.input.as_mut().expect("input").set(vec!['a', 'l'], 2);
+    cmd.text_changed(&mut chat);
+    assert_eq!(said(&mut cmd), None, "nothing asked for yet");
+    cmd.key(&mut chat, Key::Tab { shift: false });
+    assert_eq!(said(&mut cmd), text("1", "alpha"));
+    cmd.key(&mut chat, Key::Down);
+    assert_eq!(said(&mut cmd), text("2", "alpine"));
+    assert_eq!(said(&mut cmd), None);
+}
+
+/// Every screen of a container says its title; some of them have components.
+#[test]
+fn containers_read_their_title_and_their_components() {
+    use crate::inventory::PlayerInventory;
+    use crate::menu::Kind;
+    use crate::menu_special::Sp;
+    use crate::screens_work::drawing_tests as work;
+    use crate::tooltips::test_fixture::{TooltipWorld, world_inputs_lock};
+    let Some(s) = Stage::new() else { return };
+    let _one_at_a_time = world_inputs_lock();
+    let world = TooltipWorld::new();
+    let book = crate::recipe_book::RecipeBook::new();
+    let hear = |sp: Sp, step: Option<work::Step>, at: (i32, i32)| {
+        let mut inventory = PlayerInventory::default();
+        inventory.open(1, Kind::Special(sp), Some(Component::text("Title")));
+        if let Some(step) = step {
+            step(&world, inventory.container.as_mut().expect("menu"));
+        }
+        let (w, h) = crate::menu_special::image_size(sp);
+        let corner = ((s.gui.width as i32 - w) / 2, (s.gui.height as i32 - h) / 2);
+        let mouse = Some(((corner.0 + at.0) as f32, (corner.1 + at.1) as f32));
+        let mut ears = Ears::new();
+        ears.hear(&s.gui.lang, OPENED, |out| {
+            crate::screens::narration::narrate(&s.gui, &inventory, &book, &|_| String::new(), mouse, out);
+        })
+    };
+    assert_eq!(hear(Sp::Loom, None, (0, 0)), s.opened("Title"));
+    let field = s.with("gui.narrate.editBox", &[&s.t("container.repair"), "Sting"]);
+    assert_eq!(hear(Sp::Anvil, Some(work::naming(true)), (0, 0)), format!("Title. {field}"));
+    let offer = hear(Sp::Merchant, Some(work::merchant(1, true)), (10, 25));
+    assert_eq!(offer, format!("Title. {}", s.hovered("", (1, 2))));
+    // An effect of the beacon is not called a button.
+    let effect = hear(Sp::Beacon, Some(work::beacon(4, None)), (60, 30));
+    let name = s.t("effect.minecraft.speed");
+    assert!(effect.starts_with(&format!("Title. {name}. ")), "{effect}");
+}
+
+#[test]
+fn a_link_is_read_before_it_opens() {
+    let Some(s) = Stage::new() else { return };
+    let mut confirm = crate::links::tests::link_confirmation("https://example.com");
+    let heard = Ears::new().hear(&s.gui.lang, OPENED, |out| confirm.narrate(&s.gui, out));
+    let question = format!("{}. https://example.com", s.t("chat.link.confirm"));
+    assert!(heard.starts_with(&question), "{heard}");
+}
+
+#[test]
+fn the_statistics_read_their_rows() {
+    let Some(s) = Stage::new() else { return };
+    let stats = crate::stats::Stats::default();
+    let mut screen = crate::stats_screen::StatsScreen::new(&stats, false, false);
+    let hear = |screen: &mut crate::stats_screen::StatsScreen, mouse| {
+        Ears::new().hear(&s.gui.lang, OPENED, |out| screen.narrate(&s.gui, &stats, &|_| String::new(), mouse, out))
+    };
+    // Still waiting for the server: the tab under the mouse says so.
+    let heard = hear(&mut screen, Some((s.gui.width / 2.0, 12.0)));
+    let tab = s.with("gui.narrate.tab", &[&s.t("stat.itemsButton")]);
+    assert!(heard.starts_with(&format!("{}. {tab}. ", s.t("gui.stats"))), "{heard}");
+    assert!(heard.contains(&s.t("multiplayer.downloadingStats")), "{heard}");
+}
+
+#[test]
+fn the_search_of_the_debug_options_reads_the_list_again() {
+    let Some(s) = Stage::new() else { return };
+    let mut debug = crate::debug_screen::DebugScreen::new(None);
+    assert!(!debug.options_filtered(), "closed");
+    debug.options_screen = Some(crate::debug_options::OptionsScreen::default());
+    let heard = Ears::new().hear(&s.gui.lang, OPENED, |out| debug.narrate_options(&s.gui, 0, out));
+    let field = s.with("gui.narrate.editBox", &[&s.t("debug.options.search"), ""]);
+    assert!(heard.starts_with(&format!("{}. {field}", s.t("debug.options.title"))), "{heard}");
+    assert!(!debug.options_filtered());
+    let mut events = Vec::new();
+    debug.options_screen.as_mut().expect("open").panel.typed("fps", &mut events);
+    assert!(debug.options_filtered());
+    assert!(!debug.options_filtered(), "asked once");
+}

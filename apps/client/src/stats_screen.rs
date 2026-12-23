@@ -13,6 +13,7 @@ use crate::widgets::{self, Entry, Event, List, Panel, Widget, chars, tr};
 
 #[cfg(test)]
 mod equivalence_tests;
+mod narration;
 
 /// Optimisations of the statistics screen, each behind its switch (`=0`: old path).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

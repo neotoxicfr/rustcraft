@@ -721,6 +721,15 @@ impl crate::App {
 /// Native error box (title "Minecraft", error icon, OK button), like the game when
 /// no graphics API starts; message also written to the console.
 pub fn error_box(message: &str) {
+    message_box(message, false);
+}
+
+/// The same box with a question: false if the player refuses.
+pub(crate) fn ask_box(message: &str) -> bool {
+    message_box(message, true)
+}
+
+fn message_box(message: &str, question: bool) -> bool {
     eprintln!("{message}");
     #[cfg(windows)]
     #[allow(unsafe_code)]
@@ -731,10 +740,16 @@ pub fn error_box(message: &str) {
         }
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
         let (text, caption) = (wide(message), wide("Minecraft"));
-        // SAFETY: zero-terminated UTF-16 strings, alive during the call; 0x10 = error.
-        unsafe {
-            MessageBoxW(0, text.as_ptr(), caption.as_ptr(), 0x10);
-        }
+        // Error icon, then OK and Cancel for a question; 1 = OK.
+        let kind = 0x10 | u32::from(question);
+        // SAFETY: zero-terminated UTF-16 strings, alive during the call.
+        unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), kind) == 1 }
+    }
+    // No box to answer: the message on the console, and on with it.
+    #[cfg(not(windows))]
+    {
+        let _ = question;
+        true
     }
 }
 

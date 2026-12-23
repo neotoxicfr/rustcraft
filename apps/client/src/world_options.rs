@@ -14,6 +14,9 @@ use crate::menus::{Action, Confirm, Id};
 use crate::options::{Options, Val};
 use crate::widgets::{Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
 
+mod narration;
+pub(crate) use narration::narrate;
+
 /// Game state read by the screens (updated by the application at each tick).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Ctx {
@@ -114,6 +117,17 @@ pub struct World {
 const CHAT_LOG: usize = 1024;
 
 impl World {
+    /// Line above the players: the server and how many they are.
+    fn server_label(&self, gui: &Gui) -> String {
+        let n = self.players.len();
+        let key = if n > 1 {
+            "gui.socialInteractions.server_label.multiple"
+        } else {
+            "gui.socialInteractions.server_label.single"
+        };
+        tr(&gui.lang, key, &[self.server_name.clone(), n.to_string()])
+    }
+
     /// New connection: the players met and the chat log start empty.
     pub fn new_connection(&mut self) {
         self.spotted.clear();
@@ -868,7 +882,9 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
     v.push(apply);
     v.push(Widget::button(CANCEL, fx + 158, sh - 26, 150, &t(gui, "gui.cancel")));
     // Scrolling area (list background and separators) without entries.
-    (v, Some(List::new(0, 33, sw, sh - 66, 308, 24)))
+    let mut l = List::new(0, 33, sw, sh - 66, 308, 24);
+    l.row_margin = None;
+    (v, Some(l))
 }
 
 /// Game rules: search, list by category (24 per row, 220 wide), "Done" and
@@ -890,17 +906,12 @@ fn build_rules(gui: &Gui, w: &World, search: &str, sw: i32, sh: i32) -> (Vec<Wid
     let mut top = 0;
     let mut i = 0u32;
     for (cat, rules) in rule_groups(&gui.lang, keys, search) {
-        let mut h = label(
-            0,
-            0,
-            2 + top + 8,
-            sw,
-            chars(&format!("§e§l§n{}", t(gui, &format!("gamerule.category.minecraft.{cat}")))),
-            0xffff_ffff,
-            true,
-        );
+        // It takes the focus, like the titles of the other lists.
+        let title = chars(&format!("§e{}", t(gui, &format!("gamerule.category.minecraft.{cat}"))));
+        let mut h = Widget::new(0, Kind::Title, left, 2 + top + 4, 220, 17, title);
         h.in_list = true;
         v.push(h);
+        l.rows.push((2 + top, 24));
         top += 24;
         for (key, r) in rules {
             let name_key = format!("gamerule.minecraft.{}", r.id);
@@ -928,7 +939,7 @@ fn build_rules(gui: &Gui, w: &World, search: &str, sw: i32, sh: i32) -> (Vec<Wid
                 }
             }
             let value = w.rule_value(key).unwrap_or("").to_owned();
-            let control = match r.def {
+            let mut control = match r.def {
                 Def::Bool(_) => {
                     Widget::new(RULE + i, Kind::Cycle, right - 45, y, 44, 20, chars(&on_off(gui, value == "true")))
                 }
@@ -941,7 +952,9 @@ fn build_rules(gui: &Gui, w: &World, search: &str, sw: i32, sh: i32) -> (Vec<Wid
                     Widget::new(RULE + i, Kind::Field(Box::new(f)), right - 45, y, 44, 20, Vec::new())
                 }
             };
+            narration::name_rule(&mut control, gui, &name_key, &value, &r.default_text());
             v.extend(rule_row(left, y, tip, control));
+            l.rows.push((2 + top, 24));
             top += 24;
             i += 1;
         }
@@ -999,8 +1012,10 @@ fn build_restrictions(gui: &Gui, o: &Options, solo: bool, sw: i32, sh: i32) -> (
         ));
     }
     for (k, action) in &restrictions {
-        let lines = wrap(&format!("§c§l{}", t(gui, k)));
+        let text = format!("§c§l{}", t(gui, k));
+        let lines = wrap(&text);
         y += 4;
+        v.push(focusable(sw, y, &lines, &text));
         for l in lines {
             v.push(label(0, 0, y, sw, l, 0xffff_ffff, true));
             y += 9;
@@ -1027,19 +1042,32 @@ fn build_restrictions(gui: &Gui, o: &Options, solo: bool, sw: i32, sh: i32) -> (
         format!("{}{}", if ok { "§a" } else { "§c" }, t(gui, &k))
     };
     y += 4;
+    let (mut lines, mut text) = (Vec::new(), Vec::new());
     for (id, ok) in [
         ("send_messages", send),
         ("send_commands", cmds),
         ("receive_system_messages", sys),
         ("receive_player_messages", recv),
     ] {
-        for l in wrap(&line(id, ok)) {
-            v.push(label(0, 0, y, sw, l, 0xffff_ffff, true));
-            y += 9;
-        }
+        lines.extend(wrap(&line(id, ok)));
+        text.push(line(id, ok));
+    }
+    v.push(focusable(sw, y, &lines, &text.join("\n")));
+    for l in lines {
+        v.push(label(0, 0, y, sw, l, 0xffff_ffff, true));
+        y += 9;
     }
     v.push(Widget::button(DONE, (sw - 200) / 2, sh - 26, 200, &t(gui, "gui.done")));
-    (v, Some(List::new(0, 33, sw, sh - 66, 250, 9)))
+    let mut l = List::new(0, 33, sw, sh - 66, 250, 9);
+    l.row_margin = None;
+    (v, Some(l))
+}
+
+/// Text that takes the focus, around the lines drawn at `y` (4 px of margin).
+fn focusable(sw: i32, y: i32, lines: &[Vec<StyledChar>], text: &str) -> Widget {
+    let area = Kind::Area { sound: false, outline: true, extra: 0 };
+    let h = 9 * lines.len() as i32 + 8;
+    Widget::new(0, area, (sw - 258) / 2, y - 4, 258, h, Vec::new()).named(crate::widgets::text_of(&chars(text)))
 }
 
 /// Confirmations: difficulty lock (pop-up window), abandoning the rules, link.
@@ -1139,6 +1167,9 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
     v.push(Widget::button(DONE, (sw - 200) / 2, sh - 26, 200, &t(gui, "gui.done")));
     // Players of the tab, filtered and sorted.
     let hidden = rc_client::chat::hidden_players();
+    if let Some(x) = v.iter_mut().find(|x| x.id == SEARCH) {
+        x.say(|s| s.label = Some(t(gui, "gui.socialInteractions.search_hint")));
+    }
     let needle = search.to_lowercase();
     let mut list = w.social_players(w.social_page, &hidden);
     list.retain(|p| needle.is_empty() || p.name.to_lowercase().contains(&needle));
@@ -1149,6 +1180,12 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
         }
     }
     w.shown = list.iter().map(|p| p.uuid).collect();
+    if list.is_empty()
+        && !search.is_empty()
+        && let Some(x) = v.iter_mut().find(|x| x.id == SEARCH)
+    {
+        x.say(|s| s.after = format!(", {}", t(gui, "gui.socialInteractions.search_empty")));
+    }
     let mut top = 0;
     for (i, p) in list.iter().enumerate() {
         l.entries.push(Entry { top, h: 36, label: chars(&p.name) });
@@ -1172,6 +1209,10 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
                 Widget::new(S_HIDE + i as u32, Kind::Sprite(sprite), right - 24 - 24, by, 20, 20, chars(&t(gui, key)))
                     .with_tooltip(gui, &t(gui, tip));
             hb.in_list = true;
+            let before = narration::player_row(gui, w, p, is_hidden);
+            let tip = if is_hidden { "show" } else { "hide" };
+            let tip = tr(&gui.lang, &format!("gui.socialInteractions.narration.{tip}"), std::slice::from_ref(&p.name));
+            hb.say(|s| (s.before, s.hint) = (before.clone(), Some(tip)));
             v.push(hb);
             // Report: service unavailable (offline).
             let mut rb = Widget::new(
@@ -1186,8 +1227,10 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
             .with_tooltip(gui, &t(gui, "gui.socialInteractions.tooltip.report.disabled"));
             rb.active = false;
             rb.in_list = true;
+            rb.say(|s| s.before = before);
             v.push(rb);
         }
+        l.rows.push((2 + top, 36));
         top += 36;
     }
     l.content = top + 4;
@@ -1350,13 +1393,17 @@ pub(crate) fn handle(
         }
         (Id::Social, Event::Press(b)) if (S_TAB..S_TAB + 3).contains(b) => {
             w.social_page = (b - S_TAB) as u8;
+            out.extend(narration::empty_page(gui, w, search, false).map(Action::Say));
             Step::Rebuild
         }
         (Id::Social, Event::Press(S_BLOCKING)) => {
             w.url = BLOCKING_URL.to_owned();
             Step::Open(Id::Confirm(Confirm::Link))
         }
-        (Id::Social, Event::Edit(SEARCH)) => Step::Rebuild,
+        (Id::Social, Event::Edit(SEARCH)) => {
+            out.extend(narration::empty_page(gui, w, search, true).map(Action::Say));
+            Step::Rebuild
+        }
         (Id::Social, Event::Press(b)) if (S_HIDE..S_REPORT).contains(b) => {
             let Some(&uuid) = w.shown.get((b - S_HIDE) as usize) else { return Step::None };
             let hide = !rc_client::chat::is_hidden(uuid);
@@ -1469,13 +1516,7 @@ pub(crate) fn draw(id: Id, gui: &mut Gui, q: &wgpu::Queue, w: &World, panel: &Pa
                 0xffff_ffff,
             );
             gui.sprite("icon/search", (margin_x + 13) as f32, 76.0, 12.0, 12.0, 0xffff_ffff);
-            let n = w.players.len();
-            let key = if n > 1 {
-                "gui.socialInteractions.server_label.multiple"
-            } else {
-                "gui.socialInteractions.server_label.single"
-            };
-            let server = chars(&tr(&gui.lang, key, &[w.server_name.clone(), n.to_string()]));
+            let server = chars(&w.server_label(gui));
             gui.text(q, &server, (margin_x + 8) as f32, 35.0, 0xffff_ffff, true, 0);
             let list_end = 80 + window_h - 8;
             if w.shown.is_empty() {
@@ -1500,6 +1541,18 @@ pub(crate) fn draw(id: Id, gui: &mut Gui, q: &wgpu::Queue, w: &World, panel: &Pa
     }
 }
 
+/// State written under the name of a player.
+fn social_status(is_blocked: bool, is_hidden: bool, online: bool) -> Option<&'static str> {
+    match (is_blocked, is_hidden, online) {
+        (true, _, false) => Some("gui.socialInteractions.status_blocked_offline"),
+        (_, true, false) => Some("gui.socialInteractions.status_hidden_offline"),
+        (true, _, true) => Some("gui.socialInteractions.status_blocked"),
+        (_, true, true) => Some("gui.socialInteractions.status_hidden"),
+        (false, false, false) => Some("gui.socialInteractions.status_offline"),
+        _ => None,
+    }
+}
+
 /// Player rows (background, name, state) in the clip of the list.
 pub(crate) fn draw_social_rows(gui: &mut Gui, q: &wgpu::Queue, w: &World, l: &List) {
     // `RUSTCRAFT_OPT_HIDDEN_ROW_LOOKUP`: hidden state read per visible row instead of one copy of
@@ -1516,14 +1569,7 @@ pub(crate) fn draw_social_rows(gui: &mut Gui, q: &wgpu::Queue, w: &World, l: &Li
         let is_hidden = if per_row { rc_client::chat::is_hidden(*uuid) } else { hidden.contains(uuid) };
         // Last known block list: a refresh in progress never holds the frame.
         let is_blocked = rc_client::session::is_blocked_last_known(*uuid);
-        let status = match (is_blocked, is_hidden, online) {
-            (true, _, false) => Some("gui.socialInteractions.status_blocked_offline"),
-            (_, true, false) => Some("gui.socialInteractions.status_hidden_offline"),
-            (true, _, true) => Some("gui.socialInteractions.status_blocked"),
-            (_, true, true) => Some("gui.socialInteractions.status_hidden"),
-            (false, false, false) => Some("gui.socialInteractions.status_offline"),
-            _ => None,
-        };
+        let status = social_status(is_blocked, is_hidden, online);
         let bg = if status.is_some() { 0xff30_3030 } else { 0xff4a_4a4a };
         gui.fill(x as f32, y as f32, (x + rw) as f32, (y + rh) as f32, bg);
         let tx = x + 4 + 24 + 4;
@@ -1619,6 +1665,7 @@ impl crate::App {
             && !self.front.is_reconfiguring()
             && self.session.link.names.phase() == rc_data::Phase::Configuration
         {
+            self.narrator.clear(&self.options);
             self.menus.close_all();
             if crate::dialog::leaves_with_the_world(self.exact.dialog.as_ref()) {
                 self.leave_screen();
@@ -1726,6 +1773,7 @@ impl crate::App {
                     "gui.socialInteractions.shown_in_chat"
                 };
                 let c = rc_text::Component::translate(key, vec![rc_text::Arg::Text(name)]);
+                self.narrate_now(&c);
                 self.chat.add_client(c);
             }
             Action::ChangeWorld(changes) => {

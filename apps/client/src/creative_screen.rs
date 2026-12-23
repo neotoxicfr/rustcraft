@@ -15,6 +15,8 @@ use crate::screens::{Cached, ScreenButton, SearchIndexKey, decorate, draw_toolti
 use crate::tooltips::shared_cache::{self, ExtendedTooltip};
 use crate::widgets::TextField;
 
+mod narration;
+
 #[cfg(test)]
 mod click_tests;
 #[cfg(test)]

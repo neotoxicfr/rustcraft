@@ -12,6 +12,9 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 use crate::gui::Gui;
 
+mod narration;
+pub(crate) use narration::{Extra, Say, text_of};
+
 /// Interface click sound ("ui" category, volume 0.25, unpositioned).
 pub const CLICK_SOUND: &str = "minecraft:ui.button.click";
 
@@ -714,8 +717,11 @@ pub struct Widget {
     pub w: i32,
     pub h: i32,
     pub msg: Vec<StyledChar>,
-    /// Tooltip lines (already cut at 170).
+    /// Tooltip lines (already cut at 170), and its text in one piece for the narrator.
     pub tooltip: Vec<Vec<StyledChar>>,
+    pub(crate) tip: String,
+    /// What the narrator reads besides the rule of its kind.
+    pub(crate) say: Option<Box<Say>>,
     pub active: bool,
     pub visible: bool,
     /// Drawn by the panel. False keeps a visible widget focusable and clickable without drawing
@@ -737,6 +743,8 @@ impl Widget {
             h,
             msg,
             tooltip: Vec::new(),
+            tip: String::new(),
+            say: None,
             active: true,
             visible: true,
             drawn: true,
@@ -782,7 +790,13 @@ impl Widget {
     }
 
     pub fn set_tooltip(&mut self, gui: &dyn rc_text::Metrics, text: &str) {
-        self.tooltip = if text.is_empty() { Vec::new() } else { rc_text::wrap(gui, &chars(text), 170.0) };
+        self.set_tooltip_chars(gui, &chars(text));
+    }
+
+    /// [`Self::set_tooltip`] with a styled text.
+    pub(crate) fn set_tooltip_chars(&mut self, gui: &dyn rc_text::Metrics, text: &[StyledChar]) {
+        self.tooltip = if text.is_empty() { Vec::new() } else { rc_text::wrap(gui, text, 170.0) };
+        self.tip = text.iter().map(|c| c.c).collect();
     }
 
     /// Lines of the tooltip displayed on hover or focus: the one given by the screen only.
@@ -840,6 +854,9 @@ pub struct List {
     /// `Some(margin)`: a component that takes the focus scrolls the list only when the keyboard gave
     /// it and it sticks out, to `margin` px beyond its edge (dialogs). `None`: always, 2 px.
     pub keyboard_reveal: Option<i32>,
+    /// Rows of components for the narrator, top and height in the content (empty: found from the
+    /// components).
+    pub(crate) rows: Vec<(i32, i32)>,
 }
 
 impl List {
@@ -862,6 +879,7 @@ impl List {
             separators: true,
             row_margin: Some((0, 0)),
             keyboard_reveal: None,
+            rows: Vec::new(),
         }
     }
 
@@ -927,7 +945,7 @@ impl List {
     }
 
     /// Entry under the mouse (useful area: entry shrunk by 2).
-    fn entry_at(&self, m: (f32, f32)) -> Option<usize> {
+    pub(crate) fn entry_at(&self, m: (f32, f32)) -> Option<usize> {
         if !self.contains(m) {
             return None;
         }
@@ -968,6 +986,8 @@ pub struct Panel {
     pub list: Option<List>,
     pub focus: Option<usize>,
     hover: Option<usize>,
+    /// Row of the list under the mouse at the last draw.
+    hover_row: Option<usize>,
     /// Slider held by the mouse.
     dragging: Option<usize>,
     bar_drag: bool,
@@ -1473,7 +1493,7 @@ impl Panel {
         time: f64,
         rows: &mut dyn FnMut(&mut Gui, &wgpu::Queue, &List),
     ) {
-        self.hover = mouse.and_then(|m| self.at(m));
+        self.hover_at(mouse);
         self.screen = (gui.width as i32, gui.height as i32);
         self.request_cursor(mouse);
         if let Some(l) = &self.list {
@@ -1499,6 +1519,16 @@ impl Panel {
             let w = &self.widgets[i];
             draw_tooltip(gui, q, w.shown_tooltip(), self.rect(w), mouse.filter(|_| by_mouse));
         }
+    }
+
+    /// What is under the mouse, found at each draw.
+    pub(crate) fn hover_at(&mut self, mouse: Option<(f32, f32)>) {
+        self.hover = mouse.and_then(|m| self.at(m));
+        self.hover_row = self
+            .list
+            .as_ref()
+            .zip(mouse)
+            .and_then(|(l, m)| l.entry_at(m).or_else(|| l.component_row_at(&self.widgets, m)));
     }
 
     /// Component whose tooltip is displayed, and whether the mouse places it: the focused one if the

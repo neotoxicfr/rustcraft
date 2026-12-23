@@ -227,6 +227,7 @@ impl App {
         self.hud.crosshair_3d = self.debug.is_on("3d_crosshair") && !self.camera.view.detached();
         // Resource reload ready: applied before drawing (`reload.rs`).
         self.reload_tick();
+        self.narrator_frame();
         let (m5_hide_hand, assets) = (self.m5_hide_hand(), self.assets.clone());
         let followed_shake = self.followed_shake(self.partial() as f32);
         // Top screen (deferred subtitles or not, `pause.rs`).
