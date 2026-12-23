@@ -1,0 +1,22 @@
+{
+    DataVersion: 1139, Dimension: -1, Pos: [0.5d, 64.0d, 0.5d], Motion: [0.0d, 0.0d, 0.0d], Rotation: [0.0f, 0.0f], Health: 20.0f,
+    UUIDMost: 1L, UUIDLeast: 2L, SpawnX: 1, SpawnY: 64, SpawnZ: 2, SelectedItemSlot: 1, playerGameType: 0, XpLevel: 5,
+    Attributes: [{Name: "generic.maxHealth", Base: 20.0d}, {Name: "generic.movementSpeed", Base: 0.1d}],
+    abilities: {flying: 0b, mayfly: 0b, instabuild: 0b, walkSpeed: 0.1f},
+    ActiveEffects: [{Id: 1b, Amplifier: 1b, Duration: 100}],
+    Inventory: [
+        {id: "minecraft:diamond_sword", Count: 1b, Slot: 0b, Damage: 20s, tag: {display: {Name: "Cut", Lore: ["old"]}, ench: [{id: 16s, lvl: 5s}, {id: 70s, lvl: 1s}]}},
+        {id: "minecraft:spawn_egg", Count: 2b, Slot: 1b, tag: {EntityTag: {id: "minecraft:zombie_pigman"}}},
+        {id: "minecraft:potion", Count: 1b, Slot: 2b, tag: {Potion: "minecraft:swiftness"}},
+        {id: "minecraft:filled_map", Count: 1b, Slot: 3b, Damage: 7s},
+        {id: "minecraft:skull", Count: 1b, Slot: 4b, Damage: 3s, tag: {SkullOwner: {Id: "00000000-0000-0001-0000-000000000002", Name: "Someone"}}},
+        {id: "minecraft:banner", Count: 1b, Slot: 5b, Damage: 4s, tag: {BlockEntityTag: {Patterns: [{Pattern: "cs", Color: 0}]}}},
+        {id: "minecraft:purple_shulker_box", Count: 1b, Slot: 6b, tag: {BlockEntityTag: {Items: [{id: "minecraft:melon", Count: 5b, Slot: 0b, Damage: 0s}]}}},
+        {id: "minecraft:enchanted_book", Count: 1b, Slot: 7b, tag: {StoredEnchantments: [{id: 22s, lvl: 1s}]}},
+        {id: "minecraft:leather_helmet", Count: 1b, Slot: 103b, Damage: 3s, tag: {display: {color: 255}, Unbreakable: 1b}}
+    ],
+    EnderItems: [{id: "minecraft:tallgrass", Count: 1b, Slot: 0b, Damage: 1s}],
+    RootVehicle: {Attach: [L;], Entity: {id: "minecraft:boat", Type: "oak", UUIDMost: 3L, UUIDLeast: 4L}},
+    ShoulderEntityLeft: {id: "minecraft:parrot", Variant: 2, CustomName: "Polly"},
+    recipeBook: {recipes: ["minecraft:snow_layer", "minecraft:boat"], toBeDisplayed: []}
+}

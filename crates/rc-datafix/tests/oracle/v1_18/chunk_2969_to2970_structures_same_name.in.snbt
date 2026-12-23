@@ -1,0 +1,13 @@
+{
+    DataVersion: 2969,
+    structures: {
+        starts: {
+            Village: {id: "Village", a: 1},
+            village: {id: "village", a: 2},
+            VILLAGE: {id: "x", a: 3},
+            igloo: {id: "INVALID"},
+            Igloo: {id: "a", a: 4}
+        },
+        References: {Village: [L; 1], village: [L; 2, 1], VILLAGE: [4, 5], igloo: [], Igloo: [1, 2]}
+    }
+}

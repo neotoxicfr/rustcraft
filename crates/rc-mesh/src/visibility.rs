@@ -486,7 +486,13 @@ struct Node {
     step: u16,
 }
 
-/// Marking of the reached sections: node number per position.
+/// Mark of a section the walk stepped into but whose column is not loaded: neither drawn nor
+/// walked through, it has no node, but a sight ray goes through it, so that a hole in the loaded
+/// columns does not hide the terrain behind it. Never used as a node number: the columns do not
+/// change during a walk.
+const NOT_LOADED: usize = u32::MAX as usize - 1;
+
+/// Marking of the reached sections: node number per position, or [`NOT_LOADED`].
 trait Marks {
     fn get(&self, p: (i32, i32, i32)) -> Option<usize>;
     fn set(&mut self, p: (i32, i32, i32), node: usize);
@@ -856,18 +862,18 @@ fn search<'a, M: Marks>(
     // point and falls in a section short of the limit too. Without those rules a path may come
     // back from beyond the limit: every section is entered then.
     let cut_at_sight_limit = smart && sight_limit.is_finite();
-    // A section the walk may hold: in the world, its column loaded and within the view distance.
-    let loaded_in_view = |x: i32, y: i32, z: i32| {
+    // A section the walk may mark: in the world and within the view distance.
+    let in_view = |x: i32, y: i32, z: i32| {
         (0..sections).contains(&y)
             && within_view_distance(x - cam[0], z - cam[2], view_distance)
-            && column(x, z).is_some()
             && !(cut_at_sight_limit && beyond_sight(eye, min_y, (x, y, z), sight_limit))
     };
     // A section a step may enter: besides, at most `view_distance` sections above or below the
     // camera's. The edge layer a camera outside the world starts from has no such limit.
-    let exists = |x: i32, y: i32, z: i32| (y - cam[1]).abs() <= view_distance && loaded_in_view(x, y, z);
+    let within_reach = |x: i32, y: i32, z: i32| (y - cam[1]).abs() <= view_distance && in_view(x, y, z);
+    let loaded = |x: i32, z: i32| column(x, z).is_some();
     let vis_of = |x: i32, y: i32, z: i32| column(x, z).and_then(|c| c.get(y as usize).copied()).unwrap_or(VIS_NONE);
-    if exists(cam[0], cam[1], cam[2]) {
+    if within_reach(cam[0], cam[1], cam[2]) && loaded(cam[0], cam[2]) {
         index.set((cam[0], cam[1], cam[2]), 0);
         nodes.push(Node { pos: (cam[0], cam[1], cam[2]), sources: 0, dirs: 0, step: 0 });
         queue.push_back(0);
@@ -880,7 +886,11 @@ fn search<'a, M: Marks>(
         for dx in -view_distance..=view_distance {
             for dz in -view_distance..=view_distance {
                 let (x, z) = (cam[0] + dx, cam[2] + dz);
-                if !loaded_in_view(x, y, z) {
+                if !in_view(x, y, z) {
+                    continue;
+                }
+                if !loaded(x, z) {
+                    index.set((x, y, z), NOT_LOADED);
                     continue;
                 }
                 let mut dirs = 1u8 << source;
@@ -925,7 +935,7 @@ fn search<'a, M: Marks>(
         let mut ray_verdicts: [Option<bool>; 3] = [None; 3];
         for (d, &(sx, sy, sz)) in STEP.iter().enumerate() {
             let next = (pos.0 + sx, pos.1 + sy, pos.2 + sz);
-            if !exists(next.0, next.1, next.2) {
+            if !within_reach(next.0, next.1, next.2) {
                 continue;
             }
             if smart && dirs >> OPPOSITE[d] & 1 == 1 {
@@ -945,7 +955,9 @@ fn search<'a, M: Marks>(
                     continue;
                 }
             }
-            if let Some(e) = index.get(next) {
+            if !loaded(next.0, next.2) {
+                index.set(next, NOT_LOADED);
+            } else if let Some(e) = index.get(next) {
                 nodes[e].sources |= 1 << d;
             } else {
                 index.set(next, nodes.len());
@@ -971,6 +983,33 @@ mod tests {
         let s = section_vis(&v, &solid);
         assert!(!sees(s, 0, 1) && !sees(s, 1, 0));
         assert!(sees(s, 0, 2) && sees(s, 1, 2) && sees(s, 4, 5));
+    }
+
+    /// The sections of a column that is not loaded yet are neither drawn nor walked through, but
+    /// the sight rays cross them once a step reached them: a hole in the loaded columns does not
+    /// hide the terrain far behind it.
+    #[test]
+    fn columns_not_loaded_do_not_stop_the_sight_rays() {
+        let open = [VIS_ALL; 4];
+        let hole = |x: i32, z: i32| x == 5 && (-1..=1).contains(&z);
+        let column = |x: i32, z: i32| (!hole(x, z)).then_some(&open[..]);
+        let eye = [8.5, 24.0, 8.5];
+        let seen = visible_sections(column, eye, 0, 4, 12, true);
+        // Their rays towards the camera cross the hole more than 60 blocks away from it.
+        for s in [(11, 3, 2), (11, 3, -2), (12, 1, 2), (12, 1, -2)] {
+            assert!(seen.contains(&s), "{s:?} hidden by the hole");
+        }
+        assert!(!seen.iter().any(|s| hole(s.0, s.2)), "a section that is not loaded is drawn");
+        assert_eq!(seen.len(), 2034);
+        // Camera above the world: the edge layer it starts from.
+        let above = [8.5, 120.0, 8.5];
+        let from_above = visible_sections(column, above, 0, 4, 12, true);
+        assert!(!from_above.iter().any(|s| hole(s.0, s.2)), "a section that is not loaded is drawn");
+        for paths in WalkPaths::every_combination() {
+            let mut graph = Graph::with_paths(paths);
+            assert_eq!(graph.run(column, eye, 0, 4, 12, true), &seen[..], "{paths:?}");
+            assert_eq!(graph.run(column, above, 0, 4, 12, true), &from_above[..], "{paths:?}, from above");
+        }
     }
 
     #[test]

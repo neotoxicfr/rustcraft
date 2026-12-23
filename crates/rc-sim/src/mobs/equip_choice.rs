@@ -37,6 +37,22 @@ pub(crate) fn species_has_slot(m: &Mob, slot: usize) -> bool {
     }
 }
 
+/// Whether a dispenser may fill this slot of this mob: any slot of a mob that picks items up,
+/// the harness of an animal that wears one (tamed for the horse family), the paws alone of a few,
+/// nothing on an allay.
+pub(crate) fn dispenser_may_equip(m: &Mob, slot: usize) -> bool {
+    let harness = slot == BODY || slot == SADDLE;
+    match m.kind {
+        Kind::Allay => false,
+        Kind::Dolphin | Kind::Fox | Kind::Panda => slot == MAIN_HAND && m.can_pickup,
+        Kind::HappyGhast | Kind::SulfurCube => slot == BODY,
+        Kind::Nautilus | Kind::ZombieNautilus => harness || m.can_pickup,
+        Kind::Pig | Kind::Strider => slot == SADDLE || m.can_pickup,
+        kind if super::mounts::handles(kind) => (harness && is_tamed(m)) || m.can_pickup,
+        _ => m.can_pickup,
+    }
+}
+
 /// Item tag of the weapons the species prefers over any other in its main hand.
 fn preferred_weapon_tag(m: &Mob) -> Option<&'static str> {
     match m.kind {

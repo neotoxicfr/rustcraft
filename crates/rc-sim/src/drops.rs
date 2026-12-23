@@ -160,6 +160,9 @@ pub struct ItemEnt {
     /// W8c: thrower (`Owner`: the player who threw it, the allay who threw it) — triggers
     /// `thrown_item_picked_up_by_*`.
     pub thrower: Option<crate::mobs::mob::Ent>,
+    /// Profile of the player who threw it (`Thrower`), whoever is installed. Apart from the item:
+    /// few are thrown, and the entries walked every tick do not grow.
+    pub thrown_by: Option<Box<u128>>,
     /// Yaw drawn at creation (random, never changed afterwards): it rotates the velocity at the
     /// passage of an End portal.
     pub yaw: f32,
@@ -273,6 +276,7 @@ impl ItemEnt {
             health: 0,
             body: server_body([0.0; 3], [0.0; 3], ITEM_SIZE, 0.2125),
             thrower: None,
+            thrown_by: None,
             yaw: 0.0,
             fire: 0,
             fire_flag: false,
@@ -619,6 +623,7 @@ impl Server {
             health: 5,
             body,
             thrower: None,
+            thrown_by: None,
             yaw,
             fire: 0,
             fire_flag: false,
@@ -713,11 +718,18 @@ impl Server {
         self.spawn_item(pos, vel, stack, 40);
         if !randomly {
             self.set_last_thrower(crate::mobs::mob::Ent::Player); // W8c: thrown by hand
+            let me = self.uuid;
+            if let Some(d) = self.life.drops.last_mut() {
+                d.thrown_by = Some(Box::new(me));
+            }
         }
     }
 
-    pub(crate) fn drop_from_player(&mut self, stack: Stack, _thrown: bool) {
-        self.drop_from_player_with(stack, false);
+    /// Item `d` as what hears it names it: with the player who threw it, if in this world (a
+    /// shrieker answers that player, the host or a guest).
+    pub(crate) fn item_src(&self, d: &ItemEnt) -> Src {
+        let player = d.thrown_by.as_deref().copied().filter(|&u| self.seat_of_profile_here(u).is_some());
+        Src::Item { player, dampens: dampens_vibrations(&d.stack.id) }
     }
 
     /// Experience orbs.
@@ -910,8 +922,8 @@ impl Server {
         f.push(("Health".into(), Nbt::Short(d.health as i16)));
         f.push(("Age".into(), Nbt::Short(d.age as i16)));
         f.push(("PickupDelay".into(), Nbt::Short(d.pickup_delay as i16)));
-        if d.thrower == Some(crate::mobs::mob::Ent::Player) {
-            f.push(("Thrower".into(), crate::nbtio::uuid_nbt(self.uuid))); // W8c
+        if let Some(u) = d.thrown_by.as_deref() {
+            f.push(("Thrower".into(), crate::nbtio::uuid_nbt(*u))); // W8c
         }
         f.push(("Item".into(), d.stack.to_nbt(None)));
         Nbt::Compound(f)
@@ -1191,8 +1203,12 @@ impl Server {
             };
             // Fall distance then landing (`hit_ground` event, block effects).
             if self.fall_step(&mut d.body.fall, old, mv, wet, d.on_ground) {
-                let dampens = dampens_vibrations(&d.stack.id);
-                self.landing_effects(d.pos, below, support, Src::Item { owner: None, dampens });
+                let src = self.item_src(d);
+                self.landing_effects(d.pos, below, support, src);
+            }
+            if std::mem::take(&mut d.body.bounced) {
+                let src = self.item_src(d);
+                self.bounced_off(d.pos, support, self.get(below), false, src);
             }
             if d.on_ground {
                 d.body.fall = 0.0;
@@ -1200,8 +1216,8 @@ impl Server {
             // The block it rests on (step effect), before the blocks it is in, like the game: a
             // shrieker answers its thrower.
             if let Some(under) = d.body.stepped_on {
-                let src = || Src::Item { owner: d.thrower, dampens: dampens_vibrations(&d.stack.id) };
-                self.object_step_on(under, d.pos, src);
+                let src = self.item_src(d);
+                self.object_step_on(under, d.pos, || src);
             }
             // Blocks passed through (or, at rest, those it rests in): a hopper takes it at once.
             self.hopper_item_inside(old, d);
@@ -1214,7 +1230,7 @@ impl Server {
                 return;
             }
             // G5-F02e: plates and tripwire right after its movement (the following ones not moved yet).
-            let src = Src::Item { owner: d.thrower, dampens: dampens_vibrations(&d.stack.id) };
+            let src = self.item_src(d);
             self.contact_triggers(old, d.pos, ITEM_SIZE / 2.0, ITEM_SIZE, d.on_ground, src);
             // Merge with its neighbours in its own tick, before its age moves (every 2 ticks
             // when it changed block, otherwise 40).
@@ -1750,6 +1766,9 @@ impl Server {
         if self.fall_step(&mut o.body.fall, from, mv, wet, o.on_ground) {
             self.landing_effects(o.pos, below, support, Src::Other);
         }
+        if std::mem::take(&mut o.body.bounced) {
+            self.bounced_off(o.pos, support, self.get(below), true, Src::Other);
+        }
         if o.on_ground {
             o.body.fall = 0.0;
         }
@@ -1858,7 +1877,8 @@ impl Server {
                 let vel = crate::nbtio::motion(e.get("Motion")).unwrap_or_default();
                 let delay = crate::nbtio::int(&e, "PickupDelay").unwrap_or(0) as i32;
                 // W8c: thrower re-read (only the player is recognized).
-                let thrower = crate::nbtio::uuid(e.get("Thrower")) == Some(self.uuid);
+                let thrown_by = crate::nbtio::uuid(e.get("Thrower"));
+                let thrower = thrown_by == Some(self.uuid);
                 let before = self.life.drops.len();
                 self.spawn_item(pos, vel, stack, delay);
                 if self.life.drops.len() > before {
@@ -1867,6 +1887,7 @@ impl Server {
                     if let Some([yaw, _]) = crate::nbtio::f32s::<2>(e.get("Rotation")) {
                         d.yaw = yaw;
                     }
+                    d.thrown_by = thrown_by.map(Box::new);
                     if thrower {
                         d.thrower = Some(crate::mobs::mob::Ent::Player);
                     }
@@ -2090,12 +2111,9 @@ impl Server {
         };
         // The loot's draw lends the world to the conditions (location offset of tall grass,
         // breaking player).
-        let drops = if crate::loot::loot_context_borrowed() {
-            let mined = crate::block_loot::BlockRemoval::Mined { tool: tool.as_ref(), by_player: true };
-            self.draw_block_loot(p, state, mined)
-        } else {
-            self.mined_block_loot_with_owned_context(p, state, block, tool.as_ref(), true)
-        };
+        let breaker = crate::block_loot::Breaker::Entity(crate::commands::ents::E::Player.into());
+        let mined = crate::block_loot::BlockRemoval::Mined { tool: tool.as_ref(), breaker };
+        let drops = self.draw_block_loot(p, state, mined);
         for d in drops {
             self.pop_resource(p, d);
         }

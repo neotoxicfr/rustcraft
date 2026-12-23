@@ -1,0 +1,87 @@
+{
+    DataVersion: 4071,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:diamond_helmet",
+            count: 1,
+            components: {
+                "minecraft:equippable": {slot: "head", model: "minecraft:diamond"},
+                "minecraft:custom_model_data": 16777217
+            }
+        },
+        {
+            Slot: 1b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {
+                "minecraft:equippable": {model: "a", asset_id: "b"},
+                "minecraft:custom_model_data": {floats: [2.0f]}
+            }
+        },
+        {
+            Slot: 2b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:equippable": "x", "minecraft:custom_model_data": "7"}
+        },
+        {
+            Slot: 3b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {
+                "minecraft:equippable": {slot: "head"},
+                "minecraft:custom_model_data": 0.1d,
+                custom_model_data: 4
+            }
+        },
+        {
+            Slot: 4b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:custom_model_data": -3b}
+        },
+        {
+            Slot: 5b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:custom_model_data": 9007199254740993L}
+        },
+        {
+            Slot: 6b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:custom_model_data": [1.0f]}
+        },
+        {
+            Slot: 7b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"\""}}}
+        },
+        {
+            Slot: 8b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"key\""}}}
+        },
+        {
+            Slot: 9b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:lock": {items: "minecraft:stick"}}
+        },
+        {
+            Slot: 10b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {
+                "minecraft:block_entity_data": {
+                    id: "minecraft:furnace",
+                    BurnTime: 5s,
+                    lock: {components: {"minecraft:custom_name": "\"\""}}
+                }
+            }
+        }
+    ]
+}

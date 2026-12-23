@@ -1,0 +1,68 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            Slot: 3b,
+            components: {
+                "minecraft:container": [
+                    {
+                        item: {
+                            count: 1,
+                            components: {
+                                "minecraft:bundle_contents": [
+                                    {
+                                        count: 1,
+                                        components: {
+                                            "minecraft:enchantments": {levels: {"minecraft:sharpness": 255}},
+                                            "minecraft:damage": 5
+                                        },
+                                        id: "minecraft:diamond_sword"
+                                    }
+                                ]
+                            },
+                            id: "minecraft:bundle"
+                        },
+                        slot: 0
+                    },
+                    {item: {count: 64, id: "minecraft:stone"}, slot: 255}
+                ],
+                "minecraft:custom_name": "{\"text\":\"Box\"}",
+                "minecraft:lore": ["\"ok\""],
+                "minecraft:custom_data": {display: {other: 1b}}
+            },
+            id: "minecraft:shulker_box"
+        },
+        {id: "minecraft:stone", tag: {Damage: 1, CanDestroy: ["minecraft:stone"]}},
+        {id: "minecraft:stone", tag: {}},
+        {id: "minecraft:stone", Count: "1", tag: {Damage: 1}},
+        {Count: 1b, tag: {Damage: 1}},
+        {id: 5, Count: 1b, tag: {Damage: 1}},
+        {},
+        {count: 1, id: "Bad Id"},
+        {count: -5, id: "minecraft:stone"},
+        {count: 3, id: "minecraft:stone"},
+        {count: 2, components: {"minecraft:custom_data": 5}, id: "minecraft:stone"},
+        {count: 1, components: {"minecraft:custom_data": "x"}, id: "minecraft:stone"},
+        {
+            count: 1,
+            components: {"minecraft:pot_decorations": ["minecraft:scute"]},
+            id: "minecraft:stone",
+            Extra: 1b
+        },
+        {count: 1, components: {"minecraft:damage": 1}, id: "minecraft:stone"},
+        {
+            count: 1,
+            components: {"minecraft:container": [{item: {count: 1, id: "minecraft:scute"}, slot: 0}]},
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:container": [{item: {id: "minecraft:scute", Count: 1b}, slot: 0}],
+                "minecraft:pot_decorations": ["minecraft:scute"]
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    DataVersion: 3463
+}

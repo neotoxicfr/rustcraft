@@ -263,6 +263,20 @@ pub fn collect(be: &Nbt) -> Vec<(String, Nbt)> {
     out
 }
 
+/// The empty value of component `name` a block entity still carries when it has nothing in it
+/// (contents, patterns, bees, sherds): a predicate reads it, a copied stack does not need it.
+pub(crate) fn empty_of(be: &Nbt, name: &str) -> Option<Nbt> {
+    let id = be.get("id").and_then(Nbt::as_str).unwrap_or("");
+    let carried = match name {
+        "minecraft:container" => is_container(id) || holds_items(id) || id == "minecraft:decorated_pot",
+        "minecraft:banner_patterns" => id == "minecraft:banner",
+        "minecraft:bees" => id == "minecraft:beehive",
+        "minecraft:pot_decorations" => id == "minecraft:decorated_pot",
+        _ => false,
+    };
+    carried.then(|| Nbt::List(Vec::new()))
+}
+
 /// Block entity types whose item data only applies for an operator in
 /// creative.
 const OP_ONLY: [&str; 6] = [

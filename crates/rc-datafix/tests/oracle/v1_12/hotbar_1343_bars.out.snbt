@@ -1,0 +1,9 @@
+{
+    0: [
+        {count: 1, id: "minecraft:red_wool"},
+        {},
+        {count: 1, components: {"minecraft:damage": 2}, id: "minecraft:bow"}
+    ],
+    1: [],
+    DataVersion: 1343
+}

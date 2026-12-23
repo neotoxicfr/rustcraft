@@ -1,0 +1,9 @@
+{
+    DataVersion: 2511,
+    Level: {
+        Entities: [
+            {id: "minecraft:potion", Potion: {id: "soul_fire_torch", Count: 1b}},
+            {id: "minecraft:potion", Item: {id: "soul_fire_torch", Count: 1b}}
+        ]
+    }
+}

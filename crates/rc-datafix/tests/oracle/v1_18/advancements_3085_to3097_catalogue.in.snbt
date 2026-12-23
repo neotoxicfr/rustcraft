@@ -1,0 +1,22 @@
+{
+    DataVersion: 3085,
+    "minecraft:husbandry/complete_catalogue": {
+        criteria: {
+            "textures/entity/cat/tabby.png": "2022-01-01 00:00:00 +0000",
+            "textures/entity/cat/black.png": "2022-01-02 00:00:00 +0000",
+            "textures/entity/cat/red.png": "2022-01-03 00:00:00 +0000",
+            "textures/entity/cat/siamese.png": "2022-01-04 00:00:00 +0000",
+            "textures/entity/cat/british_shorthair.png": "2022-01-05 00:00:00 +0000",
+            "textures/entity/cat/calico.png": "2022-01-06 00:00:00 +0000",
+            "textures/entity/cat/persian.png": "2022-01-07 00:00:00 +0000",
+            "textures/entity/cat/ragdoll.png": "2022-01-08 00:00:00 +0000",
+            "textures/entity/cat/white.png": "2022-01-09 00:00:00 +0000",
+            "textures/entity/cat/jellie.png": "2022-01-10 00:00:00 +0000",
+            "textures/entity/cat/all_black.png": "2022-01-11 00:00:00 +0000",
+            tabby: "2022-01-20 00:00:00 +0000",
+            "minecraft:unknown": "2022-01-21 00:00:00 +0000"
+        },
+        done: false
+    },
+    "minecraft:husbandry/tame_an_animal": {criteria: {"minecraft:british": "2022-01-01 00:00:00 +0000"}, done: true}
+}

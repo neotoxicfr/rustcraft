@@ -1,0 +1,35 @@
+{
+    block_entities: [
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                color: 7,
+                messages: [5, "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: "y"
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            }
+        }
+    ],
+    DataVersion: 3096
+}

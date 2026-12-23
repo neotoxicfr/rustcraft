@@ -21,6 +21,10 @@ pub struct Received {
     enchantment_names: Vec<String>,
     enchantment_max_levels: Vec<Option<i32>>,
     banner_patterns: Vec<String>,
+    /// Trim materials (id order).
+    pub trim_materials: Vec<String>,
+    trim_patterns: Vec<String>,
+    songs: Vec<String>,
     /// Tags per registry: registry → (tag → ids).
     tags: HashMap<String, Vec<(String, Vec<i32>)>>,
     /// Incremented on every change (compared with the last parameter set, § 3.1).
@@ -50,6 +54,9 @@ impl Received {
                 self.enchantment_max_levels = entries.iter().map(|(_, nbt)| level(nbt)).collect();
             }
             "minecraft:banner_pattern" => self.banner_patterns = names(),
+            "minecraft:trim_material" => self.trim_materials = names(),
+            "minecraft:trim_pattern" => self.trim_patterns = names(),
+            "minecraft:jukebox_song" => self.songs = names(),
             _ => return,
         }
         self.generation += 1;
@@ -76,6 +83,9 @@ impl Received {
             "minecraft:instrument" => &self.instruments,
             "minecraft:enchantment" => &self.enchantment_names,
             "minecraft:banner_pattern" => &self.banner_patterns,
+            "minecraft:trim_material" => &self.trim_materials,
+            "minecraft:trim_pattern" => &self.trim_patterns,
+            "minecraft:jukebox_song" => &self.songs,
             _ => &[],
         }
     }

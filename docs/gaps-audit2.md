@@ -1422,7 +1422,7 @@ Files: `apps/client/src/render.rs`, `crates/rc-mesh/src/visibility.rs`, `apps/cl
 ### G3-F13: World tick order and chunks
 
 - (L38) global_sound_events and spectators_generate_chunks rules never read. Read at the relevant places.
-- (P2, added 12/11 by L14-LAN-WORLDS) Forced chunks saved in the player's own dimension are not loaded on opening (those of the other dimensions are): a `forceload` farm far from where the player left stands still until the player comes near, the game runs it from the first tick. Fix: load them with their neighbours on opening (`load_forced_chunks`, cmds_world.rs) and regenerate the fingerprints taken on the S2 test world (172 forced chunks in its overworld), noting the change in the commit.
+- (P2, added 12/11 by L14-LAN-WORLDS; closed by M08) Forced chunks saved in the player's own dimension were not loaded on opening (those of the other dimensions were): a `forceload` farm far from where the player left stood still until the player came near, the game runs it from the first tick. Now loaded with their neighbours on opening (`load_saved_forced_chunks`, cmds_world.rs; test `forced_chunks_of_the_players_own_world_tick_after_reopening`).
 
 ### G4-F08: Monsters and entities: creeper, shulker, TNT, sulfur cube, creaking, warden
 

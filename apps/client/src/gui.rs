@@ -33,6 +33,7 @@ pub struct GuiAssets {
     pub items: Option<rc_assets::item::ItemModels>,
     /// Textures and layers of the special models (heads, banners…) of the icons.
     pub special: crate::item_special::SpecialAssets,
+    pub waypoint_styles: crate::waypoint_styles::WaypointStyles,
 }
 
 /// Blend of a stratum (`hud.md`, header): translucent, inversion (crosshair), vignette.
@@ -668,6 +669,8 @@ pub struct Gui {
     /// Shared, never copied: screens that need the table past a borrow of the interface take a
     /// cheap handle (`Arc::clone`); a language change replaces the whole table.
     pub lang: std::sync::Arc<rc_text::Lang>,
+    /// Sprites of the locator bar.
+    pub waypoint_styles: crate::waypoint_styles::WaypointStyles,
     white: Glyph,
     missing: Glyph,
     slots: HashMap<(usize, u32), Slot>,
@@ -950,6 +953,7 @@ impl Gui {
             fonts: assets.fonts,
             font_gen: next_font_generation(),
             lang: assets.lang,
+            waypoint_styles: assets.waypoint_styles,
             white: Glyph::white(),
             missing: Glyph::missing(),
             slots: HashMap::new(),
@@ -1391,6 +1395,11 @@ impl Gui {
     pub fn sprite(&mut self, name: &str, x: f32, y: f32, w: f32, h: f32, color: u32) {
         let s = self.atlas.sprites.get(name).copied();
         self.sprite_of(s, x, y, w, h, color);
+    }
+
+    /// Whether the interface atlas holds the sprite `name` ([`Gui::sprite`] draws nothing without it).
+    pub fn has_sprite(&self, name: &str) -> bool {
+        self.atlas.sprites.contains_key(name)
     }
 
     /// Frequent sprite [`Pre`]: resolved at creation (`RUSTCRAFT_OPT_SPRITEIDS`, otherwise looked up by
@@ -2171,6 +2180,15 @@ impl Gui {
         self.obfuscate_seed = seed;
         let all = self.text_quads_left(queue, chars, color, true);
         (main, all)
+    }
+
+    /// Sheet of the interface sprites, and sheet of the glyphs (page array).
+    pub(crate) fn sprite_sheet(&self) -> &wgpu::Texture {
+        &self.sprites_tex
+    }
+
+    pub(crate) fn glyph_sheet(&self) -> &wgpu::Texture {
+        &self.glyph_tex
     }
 
     /// View of the glyph atlas (page array).

@@ -1,0 +1,85 @@
+{
+    DataVersion: 2830,
+    blocks: [
+        {
+            nbt: {
+                id: "minecraft:mob_spawner",
+                Delay: 20s,
+                MinSpawnDelay: 200s,
+                SpawnData: {id: "zombie", Health: 5.0f},
+                SpawnPotentials: [
+                    {Weight: 3, Entity: {id: "minecraft:zombie"}, extra: 1b},
+                    {Entity: {id: "skeleton"}},
+                    {Weight: "4", Entity: {id: "minecraft:pig"}},
+                    {Weight: 2.9d, weight: 8, data: 1b, Entity: {id: "minecraft:pig"}}
+                ]
+            }
+        },
+        {nbt: {id: "minecraft:mob_spawner", SpawnData: {}}},
+        {
+            nbt: {
+                id: "minecraft:mob_spawner",
+                SpawnData: {id: "mymod:x"},
+                SpawnPotentials: [{Entity: {id: "minecraft:pig"}, Weight: 1}]
+            }
+        },
+        {
+            nbt: {
+                id: "minecraft:mob_spawner",
+                SpawnData: {id: "minecraft:pig"},
+                SpawnPotentials: [{Entity: {id: "minecraft:pig"}, Weight: 1}, {Weight: 1}]
+            }
+        },
+        {
+            nbt: {
+                id: "minecraft:mob_spawner",
+                SpawnData: {id: "minecraft:pig"},
+                SpawnPotentials: [{Entity: {id: "mymod:x"}, Weight: 1}]
+            }
+        },
+        {nbt: {id: "minecraft:mob_spawner", SpawnPotentials: []}},
+        {nbt: {id: "minecraft:mob_spawner", SpawnPotentials: 5, SpawnData: "minecraft:pig"}},
+        {nbt: {id: "minecraft:mob_spawner", SpawnPotentials: [I;]}},
+        {nbt: {id: "minecraft:mob_spawner", Delay: 1s}},
+        {
+            nbt: {
+                id: "minecraft:mob_spawner",
+                SpawnData: {
+                    id: "minecraft:spawner_minecart",
+                    SpawnData: {id: "minecraft:pig"},
+                    SpawnPotentials: [
+                        {
+                            Weight: 1,
+                            Entity: {id: "minecraft:spawner_minecart", SpawnData: {id: "minecraft:cow"}}
+                        }
+                    ],
+                    Passengers: [{id: "minecraft:spawner_minecart", SpawnData: {id: "minecraft:bat"}}]
+                }
+            }
+        },
+        {
+            nbt: {
+                id: "minecraft:chest",
+                Items: [
+                    {
+                        id: "minecraft:spawner",
+                        Count: 1b,
+                        tag: {BlockEntityTag: {SpawnData: {id: "minecraft:pig"}}}
+                    },
+                    {
+                        id: "minecraft:spawner_minecart",
+                        Count: 1b,
+                        tag: {
+                            EntityTag: {id: "minecraft:spawner_minecart", SpawnData: {id: "minecraft:pig"}}
+                        }
+                    }
+                ]
+            }
+        },
+        {nbt: {id: "minecraft:furnace", SpawnData: {id: "minecraft:pig"}}}
+    ],
+    entities: [
+        {nbt: {id: "minecraft:spawner_minecart", SpawnData: {id: "minecraft:pig"}}},
+        {nbt: {id: "minecraft:minecart", SpawnData: {id: "minecraft:pig"}}}
+    ]
+}

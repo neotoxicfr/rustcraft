@@ -1,0 +1,4 @@
+{
+    DataVersion: 1465,
+    Level: {TileEntities: [{id: "DUMMY", x: 0, y: 0, z: 0}, {id: "minecraft:DUMMY", x: 1}, {id: "dummy", x: 2}, {id: "minecraft:chest", keepPacked: 0b}, {id: "minecraft:conduit", x: 3}]}
+}

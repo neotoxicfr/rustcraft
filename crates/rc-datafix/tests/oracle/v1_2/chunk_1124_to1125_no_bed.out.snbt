@@ -1,0 +1,4 @@
+{
+    Level: {zPos: 1, xPos: 1, Sections: [{Blocks: [B; 25, 27], Y: 0b}, 5], TileEntities: []},
+    DataVersion: 1124
+}

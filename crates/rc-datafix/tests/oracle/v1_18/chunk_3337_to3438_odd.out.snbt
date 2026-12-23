@@ -1,0 +1,14 @@
+{
+    block_entities: [
+        {LootTable: 5, item: 4, id: "minecraft:brushable_block", LootTableSeed: 3L},
+        {id: "minecraft:brushable_block", loot_table: "z"},
+        {
+            shards: ["minecraft:archer_pottery_shard", "minecraft:prize_pottery_shard", "Minecraft:x"],
+            sherds: 3,
+            id: "minecraft:decorated_pot"
+        },
+        {shards: [], id: "minecraft:decorated_pot"},
+        {shards: ["a", 5], id: "minecraft:decorated_pot"}
+    ],
+    DataVersion: 3337
+}

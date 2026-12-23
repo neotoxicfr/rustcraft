@@ -1,0 +1,5 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 2558,
+    Entities: [{Item: {id: "minecraft:dirt_path", Count: 1b}, id: "minecraft:item_frame"}]
+}

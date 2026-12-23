@@ -52,7 +52,7 @@ fn plans() -> Vec<(&'static str, LoadPlan)> {
         libdeflate,
         ..ReadPlan::OLD
     };
-    let plan = |read, shared_handle, handle_cache| LoadPlan { read, shared_handle, handle_cache };
+    let plan = |read, shared_handle, handle_cache| LoadPlan { read, shared_handle, handle_cache, off_pool: false };
     vec![
         ("old", LoadPlan::OLD),
         ("positioned reads", plan(read(true, false, false), false, false)),
@@ -62,6 +62,7 @@ fn plans() -> Vec<(&'static str, LoadPlan)> {
         ("handle cache", plan(ReadPlan::OLD, true, true)),
         ("all but the cache", plan(ALL_READS, true, false)),
         ("all", plan(ALL_READS, true, true)),
+        ("all, off the pool", LoadPlan { off_pool: true, ..plan(ALL_READS, true, true) }),
     ]
 }
 
@@ -169,7 +170,7 @@ fn kept_files_see_rewritten_chunks() {
         w.write(i, i as i32, 0, &crate::nbtio::encode_root(&compound(1))).unwrap();
     }
     let list: Vec<(i32, i32)> = (0..8).map(|i| (i, 0)).collect();
-    let kept = LoadPlan { read: ALL_READS, shared_handle: true, handle_cache: true };
+    let kept = LoadPlan { read: ALL_READS, shared_handle: true, handle_cache: true, off_pool: true };
     let stale = LoadPlan { read: ReadPlan { sabotage: ReadSabotage::StaleSlot, ..ALL_READS }, ..kept };
     let read = |plan| dim.load_raw_split_with("entities", &list, 4, plan);
     assert!(read(kept).iter().all(|(_, n)| n.as_ref() == Some(&compound(1))));

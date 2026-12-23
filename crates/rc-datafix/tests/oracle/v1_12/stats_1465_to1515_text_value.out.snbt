@@ -1,0 +1,8 @@
+{
+    DataVersion: 1465,
+    stats: {
+        "minecraft:used": {"minecraft:melon": 3, "minecraft:portal": "4"},
+        "minecraft:mined": {"minecraft:nether_portal": 3},
+        "minecraft:custom": 5
+    }
+}

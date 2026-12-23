@@ -1,0 +1,100 @@
+{
+    CustomBossEvents: {"a:b": {Max: 10, Name: {text: "x"}}, "a:c": {Name: 5}},
+    difficulty_settings: {difficulty: "normal", locked: 0b, hardcore: 0b},
+    wandering_trader_migration_data: {spawn_delay: 24000, spawn_chance: 25},
+    Player: {Inventory: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+    DimensionData: {
+        1: {
+            DragonFight: {
+                ExitPortalLocation: {W: 1, X: 0, Y: 63, Z: 0},
+                Gateways: [I; 1, 2, 3],
+                DragonKilled: 1b,
+                PreviouslyKilled: 1b,
+                Dragon: [I; 1, 2, 3, 4]
+            }
+        }
+    },
+    GameType: 0,
+    spawn: {pitch: 0.0f, dimension: "minecraft:overworld", pos: [I; 0, 0, 0], yaw: 0.0f},
+    weather_data: {raining: 0b, thundering: 0b, thunder_time: 0, clear_weather_time: 0, rain_time: 0},
+    scheduled_events: {events: []},
+    world_gen_settings: {
+        seed: 7L,
+        dimensions: {
+            "mymod:preset": {
+                generator: {
+                    settings: "minecraft:overworld",
+                    biome_source: {preset: "overworld_update_1_20", type: "minecraft:multi_noise"},
+                    type: "minecraft:noise"
+                },
+                type: "minecraft:overworld"
+            },
+            "mymod:fixed": {
+                generator: {
+                    settings: {default_fluid: "water", default_block: "grass"},
+                    biome_source: {biome: "desert", type: "minecraft:fixed"},
+                    type: "minecraft:noise"
+                },
+                type: "minecraft:overworld"
+            },
+            "mymod:debug": {generator: {type: "minecraft:debug"}, type: "minecraft:overworld"},
+            overworld: {
+                generator: {
+                    settings: {
+                        biome: "plains",
+                        layers: [
+                            {block: "bedrock", height: 1},
+                            {block: "minecraft:grass", height: 1},
+                            {height: 2}
+                        ],
+                        structures: {structures: {}}
+                    },
+                    type: "minecraft:flat"
+                },
+                type: "minecraft:overworld"
+            },
+            "minecraft:the_nether": {
+                generator: {
+                    settings: {default_fluid: "lava", default_block: {Name: "minecraft:grass"}},
+                    seed: 7L,
+                    biome_source: {
+                        biomes: ["nether_wastes", "minecraft:warped_forest"],
+                        scale: 2,
+                        type: "minecraft:checkerboard"
+                    },
+                    type: "minecraft:noise"
+                },
+                type: "minecraft:the_nether"
+            },
+            "minecraft:the_end": {
+                generator: {
+                    settings: "minecraft:end",
+                    biome_source: {type: "minecraft:the_end"},
+                    type: "minecraft:noise"
+                },
+                type: "minecraft:the_end"
+            }
+        }
+    },
+    dragon_fight: {
+        gateways: [I; 1, 2, 3],
+        dragon_uuid: [I; 1, 2, 3, 4],
+        dragon_killed: 1b,
+        previously_killed: 1b,
+        exit_portal_location: [I; 0, 63, 0]
+    },
+    LevelName: "w",
+    world_clocks: {"minecraft:overworld": {total_ticks: 0L, paused: 0b}},
+    DataVersion: 2852,
+    world_border: {
+        center_z: 0.0d,
+        damage_per_block: 0.2d,
+        size: 59999968.0d,
+        warning_time: 15,
+        safe_zone: 5.0d,
+        warning_blocks: 5,
+        lerp_target: 0.0d,
+        lerp_time: 0L,
+        center_x: 0.0d
+    }
+}

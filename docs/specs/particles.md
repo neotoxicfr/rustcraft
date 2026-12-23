@@ -64,8 +64,8 @@ forced by nature:
 33 gust_emitter_large* · 34 gust_emitter_small* · 35 sonic_boom* · 36 falling_dust · 37 firework ·
 38 fishing · 39 flame · 40 infested · 41 cherry_leaves · 42 pale_oak_leaves · 43 red_poplar_leaves ·
 44 orange_poplar_leaves · 45 yellow_poplar_leaves · 46 tinted_leaves · 47 sculk_soul ·
-48 sculk_charge · 49 sculk_charge_pop* · 50 soul_fire_flame · 51 soul · 52 flash ·
-53 happy_villager · 54 composter · 55 heart · 56 instant_effect · 57 item · 58 vibration · 59 trail ·
+48 sculk_charge* · 49 sculk_charge_pop* · 50 soul_fire_flame · 51 soul · 52 flash ·
+53 happy_villager · 54 composter · 55 heart · 56 instant_effect · 57 item · 58 vibration* · 59 trail ·
 60 pause_mob_growth · 61 reset_mob_growth · 62 item_slime · 63 item_cobweb · 64 item_snowball ·
 65 large_smoke · 66 lava · 67 mycelium · 68 note · 69 poof* · 70 portal · 71 rain · 72 smoke ·
 73 white_smoke · 74 sneeze · 75 spit* · 76 squid_ink* · 77 sweep_attack* · 78 totem_of_undying ·
@@ -705,6 +705,10 @@ Implementation: `projectile_sim.rs`, `entity_motion.rs`, `entity_fx.rs`.
   of erupting or continuous potent sulfur: every tick, counted from the last block event received
   on it (any bytes; the server sends 0/0 when it starts erupting), else from the copy's first
   tick, a `geyser` at the outlet (centre, bottom) every 20 ticks, its active sound every 40.
+  The outlet and the free height also go through the blocks solid only for some bodies
+  (scaffolding, powder snow). Every tick the column also adds 0.2 to the upward speed, below 0.3 +
+  0.1 × water, of what the client moves itself: the local player, the vehicle they steer, items,
+  orbs, falling blocks, TNT and projectiles (not the eye of ender, lifted by the server alone).
 - Elder guardian (done, `elder_guardian`, forced): 30 ticks, no quad; the entity renderer
   draws the elder guardian model in its rest pose, translucent and full bright, in the camera
   frame: rotation of the view, x tipped by 60 − 150 t degrees, scale (0.4255, −0.4255, −0.4255),

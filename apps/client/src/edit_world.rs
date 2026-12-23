@@ -101,9 +101,7 @@ impl EditWorld {
         let top = (h - 234) / 2;
         self.top = top;
         let mut f = TextField::new(Vec::new());
-        f.text = self.name.chars().collect();
-        f.cursor = f.text.len();
-        f.anchor = f.cursor;
+        f.replace(self.name.chars().collect(), usize::MAX);
         let field = Widget::new(NAME, Kind::Field(Box::new(f)), x, top + 39, 200, 20, Vec::new());
         let mut reset = Widget::button(RESET_ICON, x, top + 64, 200, &t(gui, "selectWorld.edit.resetIcon"));
         reset.active = self.dir.join("icon.png").is_file();
@@ -255,12 +253,27 @@ impl Optimizing {
     /// instead of showing a progress that never moves.
     pub(crate) fn tick(&mut self) -> Vec<Msg> {
         if self.thread.as_ref().is_none_or(std::thread::JoinHandle::is_finished) {
-            if let Some(t) = self.thread.take() {
-                let _ = t.join();
-            }
+            self.join();
             return vec![Msg::ToList];
         }
         Vec::new()
+    }
+
+    fn join(&mut self) {
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+
+    /// Cancel: the list comes back once the worker has really stopped, as the world is free again
+    /// from there. The screen stays until then (a moment: the worker gives up its region files)
+    /// instead of freezing the window.
+    fn cancel(&mut self) -> Vec<Msg> {
+        self.progress.cancel.store(true, Ordering::Release);
+        if !rc_sim::storage::optimize_cancels_at_once() {
+            self.join();
+        }
+        self.tick()
     }
 
     fn layout(&mut self, gui: &Gui) {
@@ -277,11 +290,7 @@ impl Optimizing {
         self.layout(gui);
         let (ev, _) = feed(&mut self.panel, i);
         if ev.contains(&Event::Press(O_CANCEL)) {
-            self.progress.cancel.store(true, Ordering::Release);
-            if let Some(t) = self.thread.take() {
-                let _ = t.join();
-            }
-            return vec![Msg::ToList];
+            return self.cancel();
         }
         Vec::new()
     }
@@ -339,6 +348,19 @@ impl Optimizing {
         self.panel.draw(gui, q, mouse, time);
     }
 }
+
+/// Screen left by another way than its end or Cancel (window closed): the work is cancelled and
+/// waited for, like the game, rather than killed halfway through writing a region file.
+impl Drop for Optimizing {
+    fn drop(&mut self) {
+        self.progress.cancel.store(true, Ordering::Release);
+        self.join();
+    }
+}
+
+#[cfg(test)]
+#[path = "tests_ecarts_fl_m7.rs"]
+mod tests_ecarts_fl_m7;
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,46 @@
+{
+    Level: {
+        UpgradeData: {Indices: {0: [I; 3], 11: [I; 4], 12: [I; 5], 4: [I; 1], 19: [I; 2]}, Sides: 3b},
+        PostProcessing: [[], [], [], [], [1s], [], [2s, 3s], [], [], [], []],
+        xPos: 1,
+        CarvingMasks: {},
+        Heightmaps: {
+            OCEAN_FLOOR: [L; 1182230086556581956, 132],
+            other: [L; 5],
+            MOTION_BLOCKING_NO_LEAVES: [L; 1182230086556581958, 134],
+            MOTION_BLOCKING: [L; 1182230086556581957, 133],
+            WORLD_SURFACE: [L; 1182230086556581953, 129],
+            OCEAN_FLOOR_WG: [L; 1182230086556581955, 131],
+            WORLD_SURFACE_WG: [L; 1182230086556581888, 128],
+            WORLD_SURFACE_IGNORE_SNOW: [L; 1182230086556581954, 130]
+        },
+        LiquidsToBeTicked: [
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            []
+        ],
+        ToBeTicked: [[], [], [], [], [], [], [], []]
+    },
+    DataVersion: 2831
+}

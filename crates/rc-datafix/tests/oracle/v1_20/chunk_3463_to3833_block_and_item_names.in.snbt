@@ -1,0 +1,19 @@
+{DataVersion: 3463, xPos: 0, zPos: 0, sections: [
+        {Y: 0b, block_states: {palette: [{Name: "minecraft:grass"}, {Name: "grass"}, {Name: "minecraft:grass_block", Properties: {snowy: "false"}}, {Name: "minecraft:tall_grass", Properties: {half: "lower"}}, {Name: 5}, {}], data: [L; 1]}, biomes: {palette: ["plains"]}},
+        {Y: 1b, block_states: {palette: [{Name: "minecraft:grass"}, 5]}}],
+    block_ticks: [{i: "minecraft:grass", x: 0, y: 64, z: 0, t: 1, p: 0}, {i: "grass", x: 1, y: 64, z: 0, t: 1, p: 0}, {i: "minecraft:grass_block", x: 2, y: 64, z: 0, t: 1, p: 0}],
+    block_entities: [
+        {id: "minecraft:jigsaw", x: 0, y: 64, z: 0, final_state: "minecraft:grass{a:1}"},
+        {id: "minecraft:jigsaw", x: 1, y: 64, z: 0, final_state: "grass[a=b]{c:1}"},
+        {id: "minecraft:jigsaw", x: 2, y: 64, z: 0, final_state: "[minecraft:grass]"},
+        {id: "minecraft:jigsaw", x: 3, y: 64, z: 0, final_state: "minecraft:grass"},
+        {id: "minecraft:jigsaw", x: 4, y: 64, z: 0, final_state: 5},
+        {id: "minecraft:jigsaw", x: 5, y: 64, z: 0, final_state: "minecraft:grass{a:'['}[b=c]"},
+        {id: "minecraft:decorated_pot", x: 6, y: 64, z: 0, sherds: ["scute", "minecraft:grass", "minecraft:brick", "Bad Name"]},
+        {id: "minecraft:decorated_pot", x: 7, y: 64, z: 0, sherds: ["minecraft:scute", 5]},
+        {id: "minecraft:piston", x: 8, y: 64, z: 0, blockState: {Name: "grass"}},
+        {id: "minecraft:mob_spawner", x: 9, y: 64, z: 0, SpawnData: {entity: {id: "minecraft:enderman", carriedBlockState: {Name: "minecraft:grass"}}}},
+        {id: "minecraft:chest", x: 10, y: 64, z: 0, Items: [
+            {Slot: 0b, id: "minecraft:grass", Count: 64b, tag: {CanPlaceOn: ["grass", "#minecraft:dirt", "minecraft:grass[a=b]"], CanDestroy: ["minecraft:grass", 5]}},
+            {Slot: 1b, id: "scute", Count: 5b},
+            {Slot: 2b, id: "minecraft:grass_block", Count: 1b}]}]}

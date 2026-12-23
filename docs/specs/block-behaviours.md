@@ -120,9 +120,9 @@ Priorities used (the other blocks have 0):
 
 ### 1.4 Ticking chunks
 
-- Scheduled ticks, random ticks, block events and block entities run only
-  in the chunks "within block tick range" (ticket level ≤ 32: full chunk whose 8
-  neighbors are loaded). Entities require the "entities" range (level ≤ 31).
+- Scheduled ticks, random ticks, block events, block entities and entities each ask their own
+  ticket levels, hence their own reach around a player: table of `server-mobs.md`, "Ranges
+  (chunk tickets)".
 - Random ticks: the ticking chunks are walked in the order of the chunk table
   (not shuffled). Spawning and lightning, on the other hand, use a list **shuffled** by `R`.
 - Lightning (thunderstorm): per spawning chunk within entity range, 1 chance in 100,000 per tick; target:
@@ -672,7 +672,7 @@ Each block state exposes four functions (values 0..15):
   **To be extracted by `rc-data` for each state** (the extractor queries the jar), the list
   below is only indicative. Non-conductors although full: glass (normal, stained, 16
   colors), all leaves, ice, frosted ice, glowstone, sea lantern, TNT, redstone
-  block, observer, pistons, Shulker boxes, beacon, chorus flower, scaffolding, powder
+  block, observer, pistons, Shulker boxes while open, beacon, chorus flower, scaffolding, powder
   snow, moving piston, copper grates (to be confirmed), firefly bush. Always
   conductors despite their shape: soul sand, mud.
 

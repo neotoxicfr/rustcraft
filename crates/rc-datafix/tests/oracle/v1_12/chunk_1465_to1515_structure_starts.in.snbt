@@ -1,0 +1,14 @@
+{
+    DataVersion: 1465,
+    Level: {Structures: {References: {Village: [L; 1]}, Starts: {
+        Temple: {id: "Temple", ChunkX: 1, Children: [{id: "Iglu", Template: "minecraft:igloo/igloo_top"}, {id: "Iglu"}]},
+        Temple2: {id: "Temple", Children: [{id: "Iglu"}, {id: "TeSH", Width: 3}, {id: "Iglu"}]},
+        Village: {id: "Village", Children: []},
+        Mineshaft: {id: "INVALID"},
+        Fortress: {id: "Fortress", Children: 5},
+        EndCity: {id: "EndCity", Children: [{id: "ECP", Template: "second_floor"}, {id: "ECP", Template: "third_floor"}, {id: "ECP", Template: "third_floor_c"}, {id: "ECP", Template: "base_floor"}, {id: "ECP"}, {id: "ECP", Template: 5}, {id: "WMP", Template: "third_floor"}]},
+        Mansion: {id: "Mansion", Children: [{id: "WMP", Template: "carpet_south"}, {id: "WMP", Template: "carpet_west"}, {id: "WMP", Template: "indoors_door"}, {id: "WMP", Template: "indoors_wall"}, {id: "WMP", Template: "entrance"}]},
+        Igloo: {id: "Igloo", Children: [{id: "Iglu", Template: "minecraft:igloo/igloo_bottom"}, {id: "Other"}]},
+        Stronghold: {id: 5, Children: [{id: "Iglu"}, 5]}
+    }}}
+}

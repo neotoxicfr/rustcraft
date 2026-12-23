@@ -7,9 +7,10 @@ use hashbrown::{HashMap, HashSet};
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
 use rc_world::{Container, LightLayer, SECTION_BIOMES, SECTION_BLOCKS, Section};
-use rc_worldgen::decor_blocks::Blocks;
+use rc_worldgen::decor_blocks::{BlockId, Blocks};
 use rc_worldgen::decor_region::{BeData, DecoChunk, FLUID_TICK_NAMES, Hm};
 
+use crate::blocks::ticks::{fluid_index, saved_ticks};
 use crate::chunk::{self, Chunk, DATA_VERSION, HEIGHTMAPS, Height};
 use crate::chunk_disk::{self, ContainerWriting, DiskKeeping, DiskSection, KeyOrder, RebuiltSection, SectionForm};
 use crate::nbtio::{int, list};
@@ -540,30 +541,16 @@ impl<'a> Conv<'a> {
         for (si, l) in list(root.get("PostProcessing")).iter().enumerate() {
             let Nbt::List(l) = l else { continue };
             for v in l {
-                let Nbt::Short(p) = v else { continue };
-                dc.post_process.push(unpack_post(*p, cx, cz, h.min_y + si as i32 * 16));
+                let packed = crate::loot::tag_int(v).unwrap_or(0) as i16;
+                dc.post_process.push(unpack_post(packed, cx, cz, h.min_y + si as i32 * 16));
             }
         }
         // Structures, fluid ticks and entities of the proto-chunks: kept as is.
         dc.structures = root.get("structures").cloned();
-        let tick_pos = |t: &Nbt| {
-            let v = |k: &str| int(t, k).map(|v| v as i32);
-            Some([v("x")?, v("y")?, v("z")?])
-        };
-        fn tick_name(t: &Nbt) -> Option<&str> {
-            t.get("i").and_then(Nbt::as_str)
-        }
-        for t in list(root.get("fluid_ticks")) {
-            let kind = tick_name(t).and_then(|n| FLUID_TICK_NAMES.iter().position(|f| *f == n));
-            if let (Some(p), Some(k)) = (tick_pos(t), kind) {
-                dc.fluid_ticks.push((p, k as u8));
-            }
-        }
-        for t in list(root.get("block_ticks")) {
-            if let (Some(p), Some(k)) = (tick_pos(t), tick_name(t).and_then(|n| self.blocks.block_id(n))) {
-                dc.block_ticks.push((p, k, 0));
-            }
-        }
+        let fluids = saved_ticks(root.get("fluid_ticks"), (cx, cz), |n| fluid_index(&FLUID_TICK_NAMES, n));
+        dc.fluid_ticks.extend(fluids.iter().map(|t| (t.pos, t.kind as u8)));
+        let blocks = saved_ticks(root.get("block_ticks"), (cx, cz), |n| self.blocks.block_id(n).map(u32::from));
+        dc.block_ticks.extend(blocks.iter().map(|t| (t.pos, t.kind as BlockId, 0)));
         dc.entities = list(root.get("entities")).to_vec();
         dc.retro = retro;
         for k in ["blending_data", "below_zero_retrogen"] {
@@ -682,7 +669,7 @@ fn pack_post(p: [i32; 3], ly: i32) -> i16 {
 }
 
 /// Inverse of [`pack_post`] (`y0`: bottom of the section).
-fn unpack_post(v: i16, cx: i32, cz: i32, y0: i32) -> [i32; 3] {
+pub(crate) fn unpack_post(v: i16, cx: i32, cz: i32, y0: i32) -> [i32; 3] {
     let v = i32::from(v);
     [cx * 16 + (v & 15), y0 + ((v >> 4) & 15), cz * 16 + ((v >> 8) & 15)]
 }

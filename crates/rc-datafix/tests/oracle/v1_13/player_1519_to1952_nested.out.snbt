@@ -1,0 +1,51 @@
+{
+    ShoulderEntityLeft: {id: "minecraft:parrot", HandItems: [{id: "minecraft:red_dye", Count: 1b}, {}]},
+    RootVehicle: {
+        Entity: {
+            Passengers: [{OwnerUUID: "0f5e0000-0000-0000-0000-000000000001", CatType: 1, id: "minecraft:cat"}],
+            Items: [{id: "minecraft:red_dye", Count: 1b}],
+            id: "minecraft:chest_minecart"
+        },
+        Attach: [I; 1, 2, 3, 4]
+    },
+    recipeBook: {recipes: ["minecraft:rose_red", "minecraft:sign"], toBeDisplayed: ["minecraft:stone_slab"]},
+    ender_pearls: [
+        {
+            Passengers: [{OwnerUUID: "0f5e0000-0000-0000-0000-000000000001", CatType: 1, id: "minecraft:cat"}],
+            id: "minecraft:ender_pearl"
+        }
+    ],
+    EnderItems: [{Slot: 0b, id: "minecraft:oak_sign", Count: 2b}],
+    DataVersion: 1519,
+    Dimension: 0,
+    Inventory: [
+        {Slot: 0b, id: "minecraft:red_dye", Count: 1b},
+        {
+            Slot: 26b,
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {
+                ChargedProjectiles: [{id: "minecraft:red_dye", Count: 1b}],
+                pages: ["{\"text\":\"p\"}"],
+                BlockEntityTag: {
+                    LootTable: "minecraft:chests/village/village_weaponsmith",
+                    CustomName: "{\"text\":\"in\"}",
+                    Items: [{id: "minecraft:red_dye", Count: 1b}],
+                    id: "minecraft:chest",
+                    LootTableSeed: 5L
+                },
+                filtered_pages: {0: "{\"text\":\"f\"}"},
+                display: {Lore: ["{\"text\":\"one\"}", "{\"text\":\"two\"}"], Name: "{\"text\":\"n\"}"},
+                EntityTag: {
+                    VillagerData: {profession: "minecraft:cleric", level: 1, type: "minecraft:plains"},
+                    id: "minecraft:villager",
+                    Inventory: [{id: "minecraft:red_dye", Count: 1b}]
+                },
+                Items: [{id: "minecraft:oak_sign", Count: 2b}],
+                CanPlaceOn: ["minecraft:oak_wall_sign"],
+                CanDestroy: ["minecraft:oak_sign", "minecraft:smooth_stone_slab"]
+            }
+        }
+    ],
+    ShoulderEntityRight: {OwnerUUID: "0f5e0000-0000-0000-0000-000000000001", CatType: 1, id: "minecraft:cat"}
+}

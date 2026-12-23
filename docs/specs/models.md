@@ -5,7 +5,10 @@ Resources (states, models, textures) are read at run time from the player's jar 
 
 ## Choosing the model of a state
 - Blockstate file: either `variants` (key = list of `property=value` separated by commas, a subset of the state's properties; empty key = all states), or `multipart` (list of `when` + `apply`, `OR`/`AND` conditions and alternative values separated by `|`).
-- Each entry is a variant or a weighted list (`weight`, default 1).
+- Each entry is a variant or a weighted list (`weight`, default 1, at least 1; not read on a single variant).
+- A file is accepted or refused whole. Refused (the file of the pack below then serves): neither `variants` nor `multipart`, or one of them empty; an empty list; a variant without a valid `model`; an angle that is not a multiple of 90; a value of the wrong kind; an empty condition or term. `null` counts as absent, a number is truncated.
+- Files of several packs: per state, the highest file that covers it wins. Inside a file, variants are laid in order; the one that meets a state already covered replaces it there and stops, its next states keep what they had. `multipart` covers the states without a variant.
+- An unknown property or value: in a variant key, only that variant is lost; in a `when`, of any pack, the whole block becomes the missing cube.
 - Draw: seed = function of the position (below), 48-bit linear congruential generator (multiplier 25214903917, increment 11, initial seed `(s ^ 25214903917) & (2^48 − 1)`), integer bounded by the classic method (power of 2: `(bound × next(31)) >> 31`, otherwise rejection). The same seed is used successively for all the weighted lists of the block (order of the parts).
 - Seed of a position: `s = (x × 3129871) ^ (z × 116129781) ^ y` (64 bits), then `s = s × s × 42317861 + s × 11`, result `s >> 16`. Some blocks shift the position (upper half → lower half, bed head → foot): shift measured by the extractor, state by state.
 - Variant: model, rotations `x`, `y`, `z` (0/90/180/270), `uvlock`. Total rotation = Z ∘ Y ∘ X (X first); `x: 90` = −90° around +x, `y: 90` = −90° around +y (north → east).

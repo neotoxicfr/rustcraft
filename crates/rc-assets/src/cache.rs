@@ -755,6 +755,11 @@ impl Store {
         }
     }
 
+    /// Whether the resource exists; `None` if the snapshot does not know.
+    pub(crate) fn knows(&self, path: &str) -> Option<bool> {
+        self.files.get(path).map(|l| l.kind != K_ABSENT)
+    }
+
     pub(crate) fn list(&self, prefix: &str, suffix: &str) -> Option<Vec<String>> {
         self.lists.get(&(prefix.to_owned(), suffix.to_owned())).cloned()
     }

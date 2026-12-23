@@ -1,0 +1,125 @@
+{
+    DataVersion: 4298,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 251658241}}
+        },
+        {
+            Slot: 1b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 234946816}}
+        },
+        {
+            Slot: 2b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 218235137}}
+        },
+        {
+            Slot: 3b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 201523712}}
+        },
+        {
+            Slot: 4b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 184812033}}
+        },
+        {
+            Slot: 5b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 168100608}}
+        },
+        {
+            Slot: 6b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 151388929}}
+        },
+        {
+            Slot: 7b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 134677504}}
+        },
+        {
+            Slot: 8b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 117965825}}
+        },
+        {
+            Slot: 9b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 101254400}}
+        },
+        {
+            Slot: 10b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 84542721}}
+        },
+        {
+            Slot: 11b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 67829760}}
+        },
+        {
+            Slot: 12b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 51118085}}
+        },
+        {
+            Slot: 13b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 34471935}}
+        },
+        {
+            Slot: 14b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 17694721}}
+        },
+        {
+            Slot: 15b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 983041}}
+        },
+        {
+            Slot: 16b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: -15728639}}
+        },
+        {
+            Slot: 17b,
+            id: "tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 4412669953L, Health: 3.0f}}
+        },
+        {
+            Slot: 18b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 117506305.9d}}
+        },
+        {
+            Slot: 19b,
+            id: "minecraft:tropical_fish_bucket",
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: "1"}}
+        }
+    ]
+}

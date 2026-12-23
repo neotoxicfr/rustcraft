@@ -1,0 +1,100 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            components: {
+                "minecraft:entity_data": {
+                    Xp: 0,
+                    VillagerData: {profession: "minecraft:cleric", level: 1, type: "minecraft:plains"},
+                    id: "minecraft:zombie_villager",
+                    Offers: {
+                        Recipes: [
+                            {
+                                sell: {
+                                    count: 1,
+                                    components: {
+                                        "minecraft:entity_data": {
+                                            drop_chances: {saddle: 2.0f},
+                                            equipment: {
+                                                saddle: {
+                                                    id: "minecraft:chest",
+                                                    tag: {
+                                                        EntityTag: {
+                                                            Items: [
+                                                                {
+                                                                    id: "minecraft:chest",
+                                                                    tag: {
+                                                                        BlockEntityTag: {id: "minecraft:chest"}
+                                                                    }
+                                                                }
+                                                            ],
+                                                            id: "minecraft:donkey"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            id: "minecraft:donkey",
+                                            saddle: {
+                                                id: "minecraft:chest",
+                                                tag: {
+                                                    EntityTag: {
+                                                        Items: [
+                                                            {
+                                                                id: "minecraft:chest",
+                                                                tag: {
+                                                                    BlockEntityTag: {id: "minecraft:chest"}
+                                                                }
+                                                            }
+                                                        ],
+                                                        id: "minecraft:donkey"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    id: "minecraft:donkey_spawn_egg"
+                                }
+                            },
+                            {
+                                sell: {
+                                    count: 1,
+                                    components: {"minecraft:entity_data": {id: "minecraft:husk"}},
+                                    id: "minecraft:husk_spawn_egg"
+                                }
+                            },
+                            {
+                                sell: {
+                                    count: 1,
+                                    components: {"minecraft:entity_data": {id: "minecraft:armor_stand"}},
+                                    id: "minecraft:pig_spawn_egg"
+                                }
+                            },
+                            {
+                                sell: {
+                                    count: 1,
+                                    components: {"minecraft:entity_data": {Color: 16b, id: "minecraft:shulker"}},
+                                    id: "minecraft:shulker_spawn_egg"
+                                }
+                            },
+                            {
+                                sell: {
+                                    id: "minecraft:chest",
+                                    tag: {
+                                        BlockEntityTag: {
+                                            Items: [{id: "minecraft:totem_of_undying"}],
+                                            id: "minecraft:chest"
+                                        }
+                                    }
+                                }
+                            }
+                        ]
+                    },
+                    VillagerDataFinalized: 1b
+                }
+            },
+            id: "minecraft:zombie_villager_spawn_egg"
+        }
+    ],
+    DataVersion: 701
+}

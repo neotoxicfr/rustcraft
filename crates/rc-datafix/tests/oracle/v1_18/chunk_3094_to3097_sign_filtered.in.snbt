@@ -1,0 +1,18 @@
+{
+    DataVersion: 3094,
+    block_entities: [
+        {
+            id: "minecraft:sign",
+            x: 1,
+            Text1: "{\"text\":\"a\"}",
+            Text2: "{\"text\":\"b\"}",
+            Text3: "{\"text\":\"c\"}",
+            Text4: "{\"text\":\"d\"}",
+            FilteredText1: "{\"text\":\"x\"}",
+            FilteredText2: "{\"text\":\"x\"}",
+            FilteredText3: 5,
+            FilteredText4: "{\"text\":\"x\"}",
+            Color: "red"
+        }
+    ]
+}

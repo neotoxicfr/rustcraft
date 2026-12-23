@@ -1,5 +1,6 @@
 //! Helper threads for the short parallel jobs of the server (the rays and the visible parts of an
-//! explosion, the search of an exit portal's site, the parsing of the advancement tree).
+//! explosion, the search of an exit portal's site, the parsing of the advancement tree, the reads
+//! of saved chunks).
 //!
 //! Two causes made those jobs lose on several threads: OS threads started for each job (50 to
 //! 100 µs a thread on Windows, more than an explosion's rays take), and the global thread pool,
@@ -60,14 +61,26 @@ pub(crate) fn pool_of(threads: usize) -> &'static rayon::ThreadPool {
 /// Whoever is free takes the next job from one queue, the calling thread included: it keeps
 /// taking jobs instead of waiting for a helper the system has not scheduled yet (cores busy
 /// with chunk generation or another program), so a helper that starts late finds the queue
-/// empty and the tick only waits for the jobs already running.
+/// empty. Every helper woken must still have looked at the queue before this returns: the caller
+/// waits for the jobs already running, and for a helper to be free when another thread's jobs keep
+/// them all busy.
 pub(crate) fn run_in_order<T, F>(threads: usize, jobs: Vec<F>) -> Vec<T>
 where
     T: Send,
     F: FnOnce() -> T + Send,
 {
+    run_in_order_at_most(threads, usize::MAX, jobs)
+}
+
+/// [`run_in_order`] on at most `at_most` threads, the calling one included, whatever the number
+/// of jobs: with 1, everything runs on the calling thread and no helper wakes.
+pub(crate) fn run_in_order_at_most<T, F>(threads: usize, at_most: usize, jobs: Vec<F>) -> Vec<T>
+where
+    T: Send,
+    F: FnOnce() -> T + Send,
+{
     let count = jobs.len();
-    if count < 2 {
+    if count < 2 || at_most < 2 {
         return jobs.into_iter().map(|job| job()).collect();
     }
     let queue = Mutex::new(jobs.into_iter().enumerate());
@@ -80,7 +93,7 @@ where
     };
     let take_jobs = &take_jobs;
     pool_of(threads).in_place_scope(|scope| {
-        for _ in 1..count {
+        for _ in 1..count.min(at_most) {
             scope.spawn(move |_| take_jobs());
         }
         take_jobs();
@@ -114,6 +127,21 @@ mod tests {
                 .collect();
             let got = run_in_order(threads, work);
             assert_eq!(got, (0..jobs).map(|i| i * 3).collect::<Vec<_>>(), "{threads} threads, {jobs} jobs");
+        }
+    }
+
+    /// Bounded to some threads, many jobs run on no more than those, in the order asked; bounded to
+    /// one, on the calling thread alone.
+    #[test]
+    fn no_more_threads_than_asked() {
+        let caller = std::thread::current().id();
+        for at_most in [1, 2, 3] {
+            let work: Vec<_> = (0..64).map(|i| move || (i, std::thread::current().id())).collect();
+            let got = run_in_order_at_most(8, at_most, work);
+            assert_eq!(got.iter().map(|g| g.0).collect::<Vec<_>>(), (0..64).collect::<Vec<_>>());
+            let used: hashbrown::HashSet<_> = got.iter().map(|g| g.1).collect();
+            assert!(used.len() <= at_most, "{} threads for a bound of {at_most}", used.len());
+            assert!(at_most > 1 || used.contains(&caller), "bounded to one: the calling thread");
         }
     }
 

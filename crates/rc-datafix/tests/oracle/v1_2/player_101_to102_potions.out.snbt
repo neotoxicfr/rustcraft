@@ -1,0 +1,35 @@
+{
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:splash_potion",
+            Count: 1b,
+            tag: {Potion: "minecraft:strong_healing"},
+            Damage: 0s
+        },
+        {Slot: 1b, id: "minecraft:potion", Count: 1b, Damage: 8193s},
+        {
+            Slot: 2b,
+            id: "minecraft:potion",
+            Count: 1b,
+            tag: {Potion: "minecraft:healing"},
+            Damage: 0s
+        },
+        {Slot: 3b, id: "minecraft:potion", tag: "x", Damage: 5s},
+        {Slot: 4b, id: "minecraft:potion", tag: {Potion: "minecraft:healing"}, Damage: 0s},
+        {Slot: 5b, id: "minecraft:potion", tag: {Potion: "minecraft:water"}, Damage: 0},
+        {Slot: 6b, id: "minecraft:potion", tag: {Potion: "minecraft:water"}},
+        {Slot: 7b, id: "minecraft:splash_potion", tag: {Potion: "minecraft:water"}, Damage: 0s},
+        {Slot: 8b, id: "minecraft:potion", tag: {Potion: "minecraft:healing"}, Damage: 0s},
+        {Slot: 9b, id: "minecraft:potion", tag: {Potion: "minecraft:healing"}, Damage: 0s},
+        {Slot: 10b, id: "minecraft:potion", tag: {Potion: "minecraft:water"}, Damage: "5"},
+        {Slot: 11b, id: "minecraft:splash_potion", tag: {}, Damage: 5s},
+        {
+            Slot: 12b,
+            id: "minecraft:potion",
+            tag: {Potion: "minecraft:healing", CustomPotionEffects: []},
+            Damage: 0s
+        }
+    ],
+    DataVersion: 101
+}

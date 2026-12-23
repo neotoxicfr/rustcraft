@@ -335,6 +335,39 @@ impl Server {
         Ok(result)
     }
 
+    /// Profile of a player or a mannequin told to `s`; false for another entity.
+    pub(crate) fn report_entity_profile(&mut self, s: &Src, e: E) -> bool {
+        let profile = match e {
+            E::Player | E::OtherPlayer(_) => {
+                let id = self.ent_uuid(e);
+                let props = self.profile_properties(id);
+                let r = ProfileResult {
+                    id,
+                    name: self.ent_score_name(e),
+                    properties: props,
+                    forced_name_change: false,
+                    banned_skin: false,
+                };
+                profile_nbt(&r)
+            }
+            E::Other(_) if self.ent_type(e) == "minecraft:mannequin" => {
+                // Stored profile as the game re-encodes it: a bare name becomes `{name}`,
+                // an unreadable or absent one the empty profile.
+                match self.ent_nbt(e).get("profile") {
+                    Some(Nbt::String(n)) if valid_player_name(n) => {
+                        Nbt::Compound(vec![("name".to_owned(), Nbt::String(n.clone()))])
+                    }
+                    Some(c @ Nbt::Compound(_)) => rc_text::canonical_profile(c).unwrap_or(Nbt::Compound(Vec::new())),
+                    _ => Nbt::Compound(Vec::new()),
+                }
+            }
+            _ => return false,
+        };
+        let who = self.ent_display(e);
+        self.report_profile(s, "commands.fetchprofile.entity.success", who, profile);
+        true
+    }
+
     // ---- posteffect -------------------------------------------------------------------------
 
     /// Screen effects imposed on the player (player file `post_effects`, in order).
@@ -432,36 +465,9 @@ impl Server {
             }
             _ => {
                 let e = self.arg_entity(s, &p.arg(seg, "entity").unwrap_or_default(), false)?;
-                let profile = match e {
-                    E::Player | E::OtherPlayer(_) => {
-                        let id = self.ent_uuid(e);
-                        let props = self.profile_properties(id);
-                        let r = ProfileResult {
-                            id,
-                            name: self.ent_score_name(e),
-                            properties: props,
-                            forced_name_change: false,
-                            banned_skin: false,
-                        };
-                        profile_nbt(&r)
-                    }
-                    E::Other(_) if self.ent_type(e) == "minecraft:mannequin" => {
-                        // Stored profile as the game re-encodes it: a bare name becomes `{name}`,
-                        // an unreadable or absent one the empty profile.
-                        match self.ent_nbt(e).get("profile") {
-                            Some(Nbt::String(n)) if valid_player_name(n) => {
-                                Nbt::Compound(vec![("name".to_owned(), Nbt::String(n.clone()))])
-                            }
-                            Some(c @ Nbt::Compound(_)) => {
-                                rc_text::canonical_profile(c).unwrap_or(Nbt::Compound(Vec::new()))
-                            }
-                            _ => Nbt::Compound(Vec::new()),
-                        }
-                    }
-                    _ => return Err(Fail(tr!("commands.fetchprofile.no_profile", self.ent_display(e)))),
-                };
-                let who = self.ent_display(e);
-                self.report_profile(s, "commands.fetchprofile.entity.success", who, profile);
+                if !self.report_entity_profile(s, e) {
+                    return Err(Fail(tr!("commands.fetchprofile.no_profile", self.ent_display(e))));
+                }
                 return Ok(1);
             }
         };

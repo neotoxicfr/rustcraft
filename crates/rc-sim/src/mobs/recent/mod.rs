@@ -165,9 +165,9 @@ pub fn closer_than_xz_y(a: [f64; 3], b: [f64; 3], xz: f64, y: f64) -> bool {
     dx * dx + dz * dz < xz * xz && dy * dy < y * y
 }
 
-/// Day timeline (`creaking_active`): active from 12,600 to 23,400 in the normal world.
+/// Day timeline (`creaking_active`): active from 12,600 to 23,400 where it applies.
 pub fn creaking_active(s: &Server) -> bool {
-    s.dim.name == "minecraft:overworld" && crate::placement_prediction::creaking_active_at(s.day_time())
+    s.day_cycle().follows_day && crate::placement_prediction::creaking_active_at(s.day_time())
 }
 
 // ---------- Own state ----------
@@ -208,8 +208,6 @@ pub struct RecWorld {
     pub vib: vibration::Vibrations,
     /// Vibration blocks (shriekers, sculk sensors): position → ticker id.
     pub vib_blocks: hashbrown::HashMap<[i32; 3], u64>,
-    /// The player's warning tracking (`warden_spawn_tracker`).
-    pub warden_tracker: shrieker::Tracker,
     /// Player steps (vibrations): distance traveled and next step.
     pub player_move_dist: f32,
     pub player_next_step: f32,
@@ -722,7 +720,7 @@ impl Server {
                 kind: kind as i32,
                 color: 0,
                 state: state as i32,
-                item: -1,
+                item: None,
                 scale: 1.0,
                 color2: 0,
                 vib: None,
@@ -959,13 +957,20 @@ impl Server {
 
     /// Main supporting block of the player on the ground (the closest among those that support them).
     pub(crate) fn player_support(&self) -> Option<[i32; 3]> {
-        if !self.on_ground {
+        // The player's real box (scale attribute and pose), like the game's supporting block.
+        self.support_under(self.on_ground, &self.player_aabb(), self.pos)
+    }
+
+    /// The same for another player, from its kept state.
+    pub(crate) fn guest_support(&self, c: &crate::lan::ctx::PlayerCtx) -> Option<[i32; 3]> {
+        self.support_under(c.on_ground, &crate::mobs::guest_box(c), c.pos)
+    }
+
+    fn support_under(&self, on_ground: bool, b: &rc_physics::Aabb, pos: [f64; 3]) -> Option<[i32; 3]> {
+        if !on_ground {
             return None;
         }
-        // The player's real box (scale attribute and pose), like the game's supporting block.
-        let b = self.player_aabb();
-        let w = self.world();
-        rc_physics::support_of(&w, &b, self.pos)
+        rc_physics::support_of(&self.world(), b, pos)
     }
 
     /// Block under the feet and effect block at 0.2: the supporting

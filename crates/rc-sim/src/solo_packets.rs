@@ -11,6 +11,7 @@ use rc_proto::{BlockPos, Decode, Reader};
 
 use crate::commands::ents::E;
 use crate::items::{component, remove_component, set_component};
+use crate::mobs::brains::InteractSwing;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -195,6 +196,45 @@ fn full_text(text: Option<&Nbt>, msgs: Vec<Nbt>) -> Nbt {
     ])
 }
 
+/// The player standing at `player` (x, z) faces the front of the sign `s` (block `name`) at `p`.
+pub(crate) fn sign_front_towards(
+    v: &crate::blocks::table::View<'_>,
+    s: u32,
+    name: &str,
+    p: [i32; 3],
+    player: [f64; 2],
+) -> bool {
+    let facing = v.get(s, PropKey::Facing);
+    let hanging = name.ends_with("_wall_hanging_sign");
+    let on_wall = name.ends_with("_wall_sign");
+    let yrot = if on_wall || hanging {
+        facing_yrot(facing.unwrap_or("north"))
+    } else {
+        v.get_int(s, PropKey::Rotation) as f32 * 22.5
+    };
+    // Center of the box: wall sign stuck to the wall opposite its direction, otherwise the middle.
+    let mut c = [0.5f64, 0.5];
+    if on_wall {
+        match facing {
+            Some("north") => c[1] = 0.9375,
+            Some("south") => c[1] = 0.0625,
+            Some("west") => c[0] = 0.9375,
+            _ => c[0] = 0.0625,
+        }
+    }
+    let xd = player[0] - (f64::from(p[0]) + c[0]);
+    let zd = player[1] - (f64::from(p[2]) + c[1]);
+    let player = (zd.atan2(xd) * f64::from(180.0f32) / f64::from(std::f32::consts::PI)) as f32 - 90.0;
+    crate::mobs::mth::wrap(player - yrot).abs() <= 90.0
+}
+
+/// The text of this side of the sign (data `be`) runs a command when clicked.
+pub(crate) fn sign_runs_command(be: &Nbt, front: bool) -> bool {
+    messages(be.get(face_key(front))).iter().any(|m| {
+        m.get("click_event").and_then(|e| e.get("action")).and_then(Nbt::as_str) == Some("run_command")
+    })
+}
+
 fn face_key(front: bool) -> &'static str {
     if front { "front_text" } else { "back_text" }
 }
@@ -271,8 +311,8 @@ impl Server {
         } else if id == ids.edit_book {
             let _ = self.read_edit_book(r);
         } else if id == ids.pick_item_from_entity {
-            if let (Ok(eid), Ok(_data)) = (read_varint(r), bool::decode(r)) {
-                self.pick_from_entity(eid);
+            if let (Ok(eid), Ok(with_data)) = (read_varint(r), bool::decode(r)) {
+                self.pick_from_entity(eid, with_data);
             }
         } else if id == ids.teleport_to_entity {
             if let Ok(b) = r.take(16) {
@@ -399,28 +439,8 @@ impl Server {
     /// Face the player is looking at: true = front.
     fn sign_facing_front(&self, p: [i32; 3]) -> bool {
         let s = self.get(p);
-        let Some(name) = self.data.block_of(s).map(|b| b.name.clone()) else { return true };
-        let prop = |k: PropKey| self.view().get(s, k);
-        let wall = name.ends_with("_wall_sign") || name.ends_with("_wall_hanging_sign");
-        let yrot = if wall {
-            facing_yrot(prop(PropKey::Facing).unwrap_or("north"))
-        } else {
-            self.view().get_int(s, PropKey::Rotation) as f32 * 22.5
-        };
-        // Center of the box: wall sign stuck to the wall opposite its direction, otherwise the middle.
-        let mut c = [0.5f64, 0.5];
-        if name.ends_with("_wall_sign") && !name.ends_with("_wall_hanging_sign") {
-            match prop(PropKey::Facing) {
-                Some("north") => c[1] = 0.9375,
-                Some("south") => c[1] = 0.0625,
-                Some("west") => c[0] = 0.9375,
-                _ => c[0] = 0.0625,
-            }
-        }
-        let xd = self.pos[0] - (f64::from(p[0]) + c[0]);
-        let zd = self.pos[2] - (f64::from(p[2]) + c[1]);
-        let player = (zd.atan2(xd) * f64::from(180.0f32) / f64::from(std::f32::consts::PI)) as f32 - 90.0;
-        crate::mobs::mth::wrap(player - yrot).abs() <= 90.0
+        let Some(name) = self.data.block_of(s).map(|b| b.name.as_str()) else { return true };
+        sign_front_towards(&self.view(), s, name, p, [self.pos[0], self.pos[2]])
     }
 
     /// Opening the editor: player allowed, block state then editor.
@@ -466,56 +486,48 @@ impl Server {
         }
         let Some(be) = self.sign_be(p) else { return false };
         let waxed = be.get("is_waxed").and_then(Nbt::as_i64).unwrap_or(0) != 0;
-        let commands = messages(be.get(face_key(self.sign_facing_front(p)))).iter().any(|m| {
-            m.get("click_event").and_then(|e| e.get("action")).and_then(Nbt::as_str) == Some("run_command")
-        });
-        !(waxed && commands)
+        !(waxed && sign_runs_command(be, self.sign_facing_front(p)))
     }
 
-    /// Use of a sign (applicator item first, then empty hand); true if consumed.
+    /// Applicator held in slot `slot` (dye, ink, glowing ink, honeycomb) used on a sign neither
+    /// waxed nor being edited by another; true if the sign took it (otherwise the empty hand tries).
+    pub(crate) fn sign_use_item(&mut self, p: [i32; 3], slot: usize) -> bool {
+        let Some(st) = self.slots[slot].clone().filter(|_| self.game_mode != 2 && self.game_mode != 3) else {
+            return false;
+        };
+        let (Some(kind), Some(be)) = (self.sign_applicator(&st), self.sign_be(p).cloned()) else { return false };
+        if be.get("is_waxed").and_then(Nbt::as_i64).unwrap_or(0) != 0 || self.other_editing(p) {
+            return false;
+        }
+        let front = self.sign_facing_front(p);
+        let can = kind == Applicator::Wax || has_message(be.get(face_key(front)));
+        if !can || !self.apply_to_sign(p, front, &kind, &be) {
+            return false;
+        }
+        let be = self.sign_be(p).cloned().unwrap_or(be);
+        self.sign_click_actions(p, front, &be);
+        self.award_stat("minecraft:used", &st.id, 1);
+        let state = self.get(p);
+        self.game_event_block("minecraft:block_change", p, Some(crate::mobs::mob::Ent::Player), Some(state));
+        if self.game_mode != 1
+            && let Some(s) = &mut self.slots[slot]
+        {
+            s.count -= 1;
+            if s.count <= 0 {
+                self.slots[slot] = None;
+            }
+            self.send_slot(slot);
+        }
+        true
+    }
+
+    /// Use of a sign by the empty hand (its item did nothing); true if consumed.
     pub(crate) fn sign_use(&mut self, p: [i32; 3]) -> bool {
         let Some(be) = self.sign_be(p).cloned() else { return false };
         let may_build = self.game_mode != 2 && self.game_mode != 3;
-        let waxed = be.get("is_waxed").and_then(Nbt::as_i64).unwrap_or(0) != 0;
         let front = self.sign_facing_front(p);
         let key = face_key(front);
-        let slot = 36 + self.held as usize;
-        // Applicators: dye, ink (glowing), honeycomb.
-        if let Some(st) = self.slots[slot].clone()
-            && may_build
-            && let Some(kind) = self.sign_applicator(&st)
-        {
-            if waxed || self.other_editing(p) {
-                // Empty-hand attempt next.
-            } else {
-                let text = be.get(key);
-                let can = kind == Applicator::Wax || has_message(text);
-                if can && self.apply_to_sign(p, front, &kind, &be) {
-                    let be = self.sign_be(p).cloned().unwrap_or(be);
-                    self.sign_click_actions(p, front, &be);
-                    self.award_stat("minecraft:used", &st.id, 1);
-                    let st_state = self.get(p);
-                    self.game_event_block(
-                        "minecraft:block_change",
-                        p,
-                        Some(crate::mobs::mob::Ent::Player),
-                        Some(st_state),
-                    );
-                    if self.game_mode != 1
-                        && let Some(s) = &mut self.slots[slot]
-                    {
-                        s.count -= 1;
-                        if s.count <= 0 {
-                            self.slots[slot] = None;
-                        }
-                        self.send_slot(slot);
-                    }
-                    return true;
-                }
-            }
-        }
-        // Empty hand.
-        let be = self.sign_be(p).cloned().unwrap_or(be);
+        self.mobs.interaction_swing = InteractSwing::ServerOnly;
         // Click events of the targeted face first (waxed or not).
         let executed = self.sign_click_actions(p, front, &be);
         let waxed = be.get("is_waxed").and_then(Nbt::as_i64).unwrap_or(0) != 0;
@@ -536,6 +548,7 @@ impl Server {
             self.open_sign_editor(p, front);
             return true;
         }
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         false
     }
 
@@ -814,6 +827,7 @@ impl Server {
             }
             let _ = self.send(Event::OpenBook(hand));
         }
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.award_stat("minecraft:used", &st.id, 1);
         true
     }
@@ -925,7 +939,13 @@ impl Server {
                         if let Some(it) = n.get("Item").and_then(Stack::from_nbt) {
                             return Some(Stack { count: 1, ..it });
                         }
-                        ty.clone()
+                        // Empty: the frame itself, under its name.
+                        self.life.items.id(&ty)?;
+                        let mut frame = Stack { id: ty, count: 1, components: None };
+                        if let Some(name) = n.get("CustomName") {
+                            crate::items::set_component(&mut frame, "minecraft:custom_name", name.clone());
+                        }
+                        return Some(frame);
                     }
                     "leash_knot" => "minecraft:lead".to_owned(),
                     // Cushion: the item of its color.
@@ -942,14 +962,19 @@ impl Server {
         Some(Stack { id: item, count: 1, components: None })
     }
 
-    fn pick_from_entity(&mut self, id: i32) {
-        let Some(e) = self.e_of_net(id) else { return };
+    /// Middle click on an entity; `with_data`: with Ctrl, an operator in creative also reads the
+    /// profile of a player or a mannequin.
+    fn pick_from_entity(&mut self, id: i32, with_data: bool) {
+        // A dragon part gives what the dragon gives, reached by its own box.
+        let part = || self.dragon_part_box(id).map(|(dragon, bb)| (E::Mob(dragon), bb));
+        let player = || self.lan_player(id).map(|p| (E::OtherPlayer(id), p.2));
+        let known = self.e_of_net(id).map(|e| (e, self.e_bbox(e)));
+        let Some((e, bb)) = known.or_else(part).or_else(player) else { return };
         if e == E::Player {
             return;
         }
         // Entity range + 3 from the eyes to the box.
         let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        let bb = self.e_bbox(e);
         let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
         let d2: f64 = (0..3)
             .map(|a| {
@@ -962,6 +987,10 @@ impl Server {
         }
         if let Some(st) = self.entity_pick_stack(e) {
             self.try_pick_item(st);
+        }
+        if with_data && self.can_use_game_master_blocks() {
+            let src = self.player_source();
+            self.report_entity_profile(&src, e);
         }
     }
 

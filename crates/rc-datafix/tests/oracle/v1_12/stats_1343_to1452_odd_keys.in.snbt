@@ -1,0 +1,6 @@
+{DataVersion: 1343,
+    "stat.mineBlock.stone": 1, "stat.mineBlock.minecraft.stone": 2, "stat.mineBlock.minecraft:stone": 3, "stat.mineBlock.minecraft.skull": 4, "stat.mineBlock.": 5, "stat.mineBlock..stone": 6,
+    "stat.craftItem.minecraft.dye": 7, "stat.craftItem.dye": 8, "stat.useItem.minecraft:spawn_egg": 9, "stat.useItem.minecraft.spawn_egg": 10, "stat.drop.mymod.a.b.c": 11, "stat.drop": 12,
+    "stat.killEntity.Zombie": 13, "stat.killEntity.zombie": 14, "stat.killEntity.minecraft.Zombie": 15, "stat..x": 16, "stat.": 17, "stat": 18, "Stat.jump": 19, "stat.jump.": 20, "stat.jump": -2.9d,
+    "stat.deaths": 1000000000000L, "stat.leaveGame": true, "stat.drop.minecraft.stone": 1.0d, "x.stat.jump": 1, "stat.mineBlock.minecraft.lit_furnace": 21, "stat.mineBlock.minecraft.furnace": 22
+  }

@@ -92,6 +92,21 @@ pub(crate) struct SlotView {
 /// `equipment_index`: main hand, other hand, feet, legs, chest, head, body, saddle).
 const EQUIP_KEYS: [&str; 8] = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"];
 
+/// Player slot for an identifier: inventory 0-35, held hand 98 (hotbar slot `held`), other hand 99,
+/// armor 100-103 (feet to head), Ender chest 200-226, crafting 500-503 (also reached by
+/// `horse.0`-`horse.3`, which share these identifiers in the game).
+pub(crate) fn player_slot(id: i32, held: i32) -> Option<Slot> {
+    Some(match id {
+        0..=35 => Slot::Player(crate::progress::pred::inv_to_menu(id as usize)),
+        98 => Slot::PlayerEquipment(36 + held as usize),
+        99 => Slot::PlayerEquipment(45),
+        100..=103 => Slot::PlayerEquipment((108 - id) as usize),
+        200..=226 => Slot::Ender((id - 200) as usize),
+        500..=503 => Slot::Player((id - 499) as usize),
+        _ => return None,
+    })
+}
+
 impl Server {
     /// Slots of an entity for a slot name: identifiers from the game's slot table
     /// (`slot_ids`), then what each kind of entity stores under each identifier. A slot that
@@ -105,7 +120,7 @@ impl Server {
     pub(crate) fn entity_slots(&self, e: E, ids: impl IntoIterator<Item = i32>) -> Vec<Slot> {
         let ids = ids.into_iter();
         match e {
-            E::Player => ids.filter_map(|id| self.player_slot(id)).collect(),
+            E::Player => ids.filter_map(|id| player_slot(id, self.held)).collect(),
             // Read and written with that player installed (`Server::on_player`) by the commands
             // that reach it; never here.
             E::OtherPlayer(_) => Vec::new(),
@@ -123,21 +138,6 @@ impl Server {
             },
             E::Orb(_) => Vec::new(),
         }
-    }
-
-    /// Player slot for an identifier: inventory 0-35, held hand 98, other hand 99,
-    /// armor 100-103 (feet to head), Ender chest 200-226, crafting 500-503 (also reached
-    /// by `horse.0`-`horse.3`, which share these identifiers in the game).
-    fn player_slot(&self, id: i32) -> Option<Slot> {
-        Some(match id {
-            0..=35 => Slot::Player(crate::progress::pred::inv_to_menu(id as usize)),
-            98 => Slot::PlayerEquipment(36 + self.held as usize),
-            99 => Slot::PlayerEquipment(45),
-            100..=103 => Slot::PlayerEquipment((108 - id) as usize),
-            200..=226 => Slot::Ender((id - 200) as usize),
-            500..=503 => Slot::Player((id - 499) as usize),
-            _ => return None,
-        })
     }
 
     /// Slots of a container: identifiers of the slot table below its size.
@@ -400,7 +400,11 @@ impl Server {
         let mut out = {
             let bt = |tag: &str, name: &str| self.block_name_tagged(tag, name);
             let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-            let view = self.loot_world(PCtx { this: src.entity.map(Who::E), origin: Some(src.pos), ..PCtx::default() });
+            let view = self.loot_world_with_entities(PCtx {
+                this: src.entity.map(Who::E),
+                origin: Some(src.pos),
+                ..PCtx::default()
+            });
             let ctx = crate::loot::Ctx { world: Some(&view), ..Default::default() };
             loot.apply(f, s, &ctx, &mut rng)
         };
@@ -922,16 +926,7 @@ impl Server {
     ) -> Vec<Stack> {
         let bt = |tag: &str, name: &str| self.block_name_tagged(tag, name);
         let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-        let (on_fire, baby, sheep) = match killed {
-            Some(E::Mob(i)) => self.mobs.mob_ref_any(i).map_or((false, false, None), |m| {
-                (
-                    m.on_fire(),
-                    m.is_baby(),
-                    (m.kind == crate::mobs::species::Kind::Sheep).then(|| (dye(m.wool), m.sheared)),
-                )
-            }),
-            _ => (false, false, None),
-        };
+
         let source = src.entity.map(Who::E);
         let by_player = killed.is_some() && src.entity == Some(E::Player);
         let pctx = match killed {
@@ -946,14 +941,10 @@ impl Server {
             },
             None => PCtx { this: source, origin: Some(origin), tool: tool.map(Some), ..PCtx::default() },
         };
-        let view = self.loot_world(pctx);
+        let view = self.loot_world_with_entities(pctx);
         let ctx = crate::loot::Ctx {
             tool: tool.map(Some),
             killed_by_player: by_player,
-            on_fire,
-            baby,
-            damage_type: killed.map(|_| "minecraft:magic".to_owned()),
-            sheep,
             world: Some(&view),
             ..Default::default()
         };
@@ -977,7 +968,7 @@ impl Server {
         let Some(id) = self.block_loot_table_key(st) else { return Vec::new() };
         let bt = |tag: &str, n: &str| self.block_name_tagged(tag, n);
         let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-        let view = self.loot_world(PCtx {
+        let view = self.loot_world_with_entities(PCtx {
             this: src.entity.map(Who::E),
             origin: Some(pos.map(|c| f64::from(c) + 0.5)),
             block: Some(st),
@@ -1284,28 +1275,6 @@ pub(crate) fn be_slot_range(be: &Nbt, range: &str) -> Vec<Option<Stack>> {
         .filter_map(|i| usize::try_from(i).ok().filter(|&i| i < size))
         .map(|i| items.get(i).cloned().flatten())
         .collect()
-}
-
-fn dye(w: u8) -> String {
-    const D: [&str; 16] = [
-        "white",
-        "orange",
-        "magenta",
-        "light_blue",
-        "yellow",
-        "lime",
-        "pink",
-        "gray",
-        "light_gray",
-        "cyan",
-        "purple",
-        "blue",
-        "brown",
-        "green",
-        "red",
-        "black",
-    ];
-    D[(w & 15) as usize].to_owned()
 }
 
 fn op_name(op: i32) -> &'static str {

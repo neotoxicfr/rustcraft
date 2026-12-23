@@ -1,0 +1,6 @@
+{
+    DataVersion: 1948,
+    0: [{id: "bee_hive", Count: 1b}, {}],
+    1: [],
+    8: [{id: "chest", Count: 1b, tag: {BlockEntityTag: {Items: [{id: "bee_hive", Count: 1b}]}}}]
+}

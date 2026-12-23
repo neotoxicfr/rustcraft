@@ -1,0 +1,83 @@
+{
+    DataVersion: 3337,
+    block_entities: [
+        {
+            id: "minecraft:sign",
+            x: 1,
+            y: 2,
+            z: 3,
+            keepPacked: 0b,
+            Text1: "{\"text\":\"a\"}",
+            Text2: "{\"text\":\"b\"}",
+            Text3: "{\"text\":\"c\"}",
+            Text4: "{\"text\":\"d\"}",
+            Color: "red",
+            GlowingText: 1b
+        },
+        {id: "minecraft:sign", Text2: "{\"text\":\"b\"}"},
+        {
+            id: "sign",
+            Text1: "{\"text\":\"a\"}",
+            Text2: "{\"text\":\"b\"}",
+            Text3: "{\"text\":\"c\"}",
+            Text4: "{\"text\":\"d\"}",
+            FilteredText3: "{\"text\":\"***\"}"
+        },
+        {
+            id: "minecraft:hanging_sign",
+            Text1: "{\"text\":\"a\"}",
+            Text2: "{\"text\":\"b\"}",
+            Text3: "{\"text\":\"c\"}",
+            Text4: "{\"text\":\"d\"}",
+            FilteredText3: "{\"text\":\"***\"}",
+            Color: "blue"
+        },
+        {
+            id: "minecraft:sign",
+            Text1: "{\"text\":\"a\"}",
+            Text2: "{\"text\":\"b\"}",
+            Text3: "{\"text\":\"c\"}",
+            Text4: "{\"text\":\"d\"}",
+            Color: 5,
+            GlowingText: "x",
+            FilteredText1: 5
+        },
+        {
+            id: "minecraft:sign",
+            front_text: {messages: ["x"]},
+            back_text: {color: "red"},
+            is_waxed: 1b,
+            _filtered_correct: 0b
+        },
+        {id: "minecraft:sign", Text1: 5, Text2: "{\"text\":\"b\"}"},
+        {
+            id: "minecraft:chest",
+            Items: [
+                {
+                    id: "minecraft:oak_sign",
+                    Count: 1b,
+                    Slot: 0b,
+                    tag: {BlockEntityTag: {Text1: "{\"text\":\"a\"}"}}
+                },
+                {
+                    id: "minecraft:oak_hanging_sign",
+                    Count: 1b,
+                    Slot: 1b,
+                    tag: {BlockEntityTag: {Text1: "{\"text\":\"a\"}"}}
+                },
+                {
+                    id: "minecraft:oak_hanging_sign",
+                    Count: 1b,
+                    Slot: 2b,
+                    tag: {BlockEntityTag: {id: "hanging_sign", Text1: "{\"text\":\"a\"}"}}
+                },
+                {
+                    id: "minecraft:mangrove_sign",
+                    Count: 1b,
+                    Slot: 3b,
+                    tag: {BlockEntityTag: {Text1: "{\"text\":\"a\"}"}}
+                }
+            ]
+        }
+    ]
+}

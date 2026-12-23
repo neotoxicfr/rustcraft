@@ -1,0 +1,5 @@
+{
+    version: "1445", lang: "fr_fr", key: "ab", keyx: "1",
+    key_a: "key.left.shift", key_b: "key.mouse.left", key_c: "scancode.42", key_d: "key.unknown",
+    key_e: "abcd", key_f: "key.mouse", key_g: "mouse.4", key_h: "key.keyboard.a"
+}

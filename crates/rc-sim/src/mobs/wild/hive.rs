@@ -242,6 +242,7 @@ fn release_occupant(s: &mut Server, p: [i32; 3], occ: &Nbt, status: Release, flo
         (uuid & !(0xF000u128 << 64) | (0x4000u128 << 64)) & !(0xC000_0000_0000_0000u128) | 0x8000_0000_0000_0000u128;
     let mut m = Mob::new(Kind::Bee, id, uuid, [0.0; 3], 0.0, rng);
     m.load(&data);
+    super::super::persistent_anger::load_ticks_left(&mut m, &data, s.time);
     m.uuid = uuid;
     s.init_mob(&mut m);
     m.surf.no_gravity = true;
@@ -463,7 +464,7 @@ impl Server {
                         creative,
                     );
                     if let Some(r) = rest {
-                        self.drop_from_player(r, false);
+                        self.drop_from_player(r, true);
                     }
                 }
                 self.game_event_block("minecraft:fluid_pickup", p, Some(super::super::mob::Ent::Player), None);

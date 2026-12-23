@@ -1,0 +1,5 @@
+{
+    DataVersion: 4423,
+    enabled_features: [],
+    removed_features: ["minecraft:locator_bar", "minecraft:locator_bar"]
+}

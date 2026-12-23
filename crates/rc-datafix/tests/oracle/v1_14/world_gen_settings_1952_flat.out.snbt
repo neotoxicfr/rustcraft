@@ -1,0 +1,47 @@
+{
+    bonus_chest: 0b,
+    seed: 42L,
+    generate_features: 1b,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {
+                    structures: {
+                        "minecraft:village": {
+                            spacing: 40,
+                            salt: 10387312,
+                            type: "minecraft:random_spread",
+                            separation: 8
+                        }
+                    },
+                    layers: [
+                        {block: "minecraft:air", height: 64},
+                        {block: "minecraft:bedrock", height: 1},
+                        {block: "minecraft:bee_hive", height: 1}
+                    ],
+                    biome: "minecraft:nether_wastes"
+                },
+                type: "minecraft:flat"
+            }
+        },
+        "minecraft:the_nether": {
+            type: "minecraft:the_nether",
+            generator: {
+                settings: "minecraft:nether",
+                seed: 42L,
+                biome_source: {seed: 42L, preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            }
+        },
+        "minecraft:the_end": {
+            type: "minecraft:the_end",
+            generator: {
+                settings: "minecraft:end",
+                seed: 42L,
+                biome_source: {seed: 42L, type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            }
+        }
+    }
+}

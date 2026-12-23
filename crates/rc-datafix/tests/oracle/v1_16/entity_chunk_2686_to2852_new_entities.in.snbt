@@ -1,0 +1,29 @@
+{
+    DataVersion: 2686,
+    Entities: [
+        {
+            id: "minecraft:cow",
+            Passengers: [{id: "minecraft:piglin_brute", HandItems: [{id: "azalea_leaves_flowers", Count: 1b}]}]
+        },
+        {
+            id: "minecraft:cow",
+            Passengers: [{id: "minecraft:goat", HandItems: [{id: "azalea_leaves_flowers", Count: 1b}]}]
+        },
+        {
+            id: "minecraft:cow",
+            Passengers: [{id: "minecraft:axolotl", HandItems: [{id: "azalea_leaves_flowers", Count: 1b}]}]
+        },
+        {
+            id: "minecraft:cow",
+            Passengers: [{id: "minecraft:glow_squid", HandItems: [{id: "azalea_leaves_flowers", Count: 1b}]}]
+        },
+        {
+            id: "minecraft:cow",
+            Passengers: [{id: "minecraft:marker", HandItems: [{id: "azalea_leaves_flowers", Count: 1b}]}]
+        },
+        {
+            id: "minecraft:cow",
+            Passengers: [{id: "glow_item_frame", Item: {id: "minecraft:waxed_copper", Count: 1b}}]
+        }
+    ]
+}

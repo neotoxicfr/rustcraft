@@ -1,0 +1,18 @@
+{
+    DataVersion: 4420,
+    Entities: [
+        {
+            Passengers: [{equipment: {body: "minecraft:chain"}, id: "minecraft:happy_ghast"}],
+            id: "minecraft:pig"
+        },
+        {
+            Passengers: [{equipment: {body: "minecraft:chain"}, id: "minecraft:copper_golem"}],
+            id: "minecraft:pig"
+        },
+        {
+            Particle: {item: "minecraft:chain", type: "minecraft:item"},
+            custom_particle: {type: "minecraft:block", block_state: {Name: "minecraft:iron_chain"}},
+            id: "minecraft:area_effect_cloud"
+        }
+    ]
+}

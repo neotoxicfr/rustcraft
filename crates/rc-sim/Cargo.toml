@@ -24,7 +24,6 @@ rayon.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 serde_json.workspace = true
-serde.workspace = true
 crossbeam-channel.workspace = true
 # Contacts of a mob push stored in place (`RUSTCRAFT_OPT_PUSH_CONTACTS_INLINE`).
 smallvec.workspace = true
@@ -33,6 +32,8 @@ rc-proto-v777.workspace = true
 rc-text.workspace = true
 ring.workspace = true
 rc-physics.workspace = true
+# Timeline curves and weather of the environment attributes (`env_attr.rs`).
+rc-env.workspace = true
 rc-light = { path = "../rc-light" }
 rc-worldgen = { path = "../rc-worldgen" }
 rc-commands.workspace = true

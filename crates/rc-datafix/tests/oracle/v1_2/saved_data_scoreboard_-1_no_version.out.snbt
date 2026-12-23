@@ -1,0 +1,15 @@
+{
+    data: {
+        PlayerScores: [{Objective: "kills", Score: 3, Name: "a"}],
+        Objectives: [
+            {
+                DisplayName: {text: "Kills"},
+                RenderType: "integer",
+                CriteriaName: "totalKillCount",
+                Name: "kills"
+            },
+            {RenderType: "integer", CriteriaName: "minecraft.mined:minecraft.1", Name: "mined"}
+        ],
+        Teams: [{DisplayName: {text: "Red"}, Suffix: "", Prefix: "[r]", Name: "red", Players: ["a"]}]
+    }
+}

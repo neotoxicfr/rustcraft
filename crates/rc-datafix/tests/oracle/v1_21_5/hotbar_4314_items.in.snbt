@@ -1,0 +1,5 @@
+{
+  DataVersion: 4314,
+  "0": [{id: "minecraft:chain", count: 1}, {}, {id: "minecraft:shulker_box", count: 1, components: {"minecraft:container": [{slot: 0, item: {id: "minecraft:chain", count: 2}}]}}],
+  "1": [], "2": ["chain"]
+}

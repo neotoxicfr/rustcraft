@@ -1,0 +1,14 @@
+{
+    Level: {
+        Heightmaps: {
+            OCEAN_FLOOR: [L; 2],
+            MOTION_BLOCKING_NO_LEAVES: 4,
+            MOTION_BLOCKING: 4,
+            WORLD_SURFACE: [L; 5],
+            OCEAN_FLOOR_WG: [L; 2],
+            LIGHT_BLOCKING: [L; 3],
+            WORLD_SURFACE_WG: [L; 1]
+        }
+    },
+    DataVersion: 1483
+}

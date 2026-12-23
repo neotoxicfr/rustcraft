@@ -1,0 +1,4 @@
+{
+    DataVersion: 3085,
+    "minecraft:husbandry/complete_catalogue": {criteria: {"textures/entity/cat/red.png": "a", "minecraft:red": "b"}, done: false}
+}

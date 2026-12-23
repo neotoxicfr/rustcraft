@@ -1,0 +1,156 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:use_remainder": {count: 1, id: "minecraft:bowl"},
+                "minecraft:food": {saturation: 2.4f, nutrition: 4},
+                "minecraft:consumable": {
+                    consume_seconds: 3.0f,
+                    on_consume_effects: [
+                        {
+                            type: "minecraft:apply_effects",
+                            effects: [{duration: 10, id: "minecraft:speed"}],
+                            probability: 0.5f
+                        },
+                        {type: "minecraft:apply_effects", effects: [], probability: 1.0f},
+                        {type: "minecraft:apply_effects", effects: [], probability: 1.0f}
+                    ]
+                }
+            },
+            id: "minecraft:apple"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:food": {},
+                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []}
+            },
+            id: "minecraft:apple"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {
+                "minecraft:use_remainder": {count: 1, id: "minecraft:bowl"},
+                "minecraft:food": {},
+                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []}
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {
+                "minecraft:use_remainder": {count: 1, id: "minecraft:bowl"},
+                "minecraft:food": 5,
+                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []}
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 4b,
+            components: {
+                "minecraft:use_remainder": 5,
+                "minecraft:food": {},
+                "minecraft:consumable": {
+                    consume_seconds: 10000000000.0f,
+                    on_consume_effects: [{type: "minecraft:apply_effects", effects: [], probability: 1.0f}]
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 5b,
+            components: {
+                "minecraft:use_remainder": {
+                    count: 1,
+                    components: {
+                        "minecraft:use_remainder": {
+                            count: 1,
+                            components: {
+                                "minecraft:food": {nutrition: 3},
+                                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []}
+                            },
+                            id: "minecraft:c"
+                        },
+                        "minecraft:food": {},
+                        "minecraft:consumable": {consume_seconds: 2.5f, on_consume_effects: []}
+                    },
+                    id: "minecraft:b"
+                },
+                "minecraft:food": {},
+                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []}
+            },
+            id: "minecraft:a"
+        },
+        {
+            count: 1,
+            Slot: 6b,
+            components: {
+                "minecraft:use_remainder": {count: 1, components: {"minecraft:food": {nutrition: 1}}, id: "minecraft:stick"},
+                "minecraft:equippable": {allowed_entities: ["minecraft:zombie", "minecraft:boat"]},
+                "minecraft:sulfur_cube_content": {count: 1, id: "minecraft:stone"}
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 7b,
+            components: {"minecraft:equippable": {allowed_entities: "minecraft:zombie"}},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 8b,
+            components: {"minecraft:equippable": {allowed_entities: ["zombie", 5]}},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 9b,
+            components: {
+                "minecraft:block_entity_data": {
+                    components: {
+                        "minecraft:food": {nutrition: 2},
+                        "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []}
+                    },
+                    Items: [
+                        {
+                            count: 1,
+                            Slot: 0b,
+                            components: {
+                                "minecraft:food": {nutrition: 1},
+                                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []}
+                            },
+                            id: "minecraft:stick"
+                        }
+                    ],
+                    id: "minecraft:chest"
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 10b,
+            components: {
+                "minecraft:food": {},
+                "minecraft:charged_projectiles": [{count: 1, id: "minecraft:arrow"}],
+                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []}
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 11b,
+            components: {food: {eat_seconds: 1.0f}, "minecraft:consumable": {old: 1b}},
+            id: "minecraft:stick"
+        }
+    ],
+    DataVersion: 3945
+}

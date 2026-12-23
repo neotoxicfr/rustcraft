@@ -9,6 +9,7 @@ use rc_proto::nbt::Nbt;
 
 use super::attach::AttachRules;
 use super::{Dir, P, above, flag, rel};
+use crate::blocks::rules::BlockReader;
 use crate::mobs::mob::Ent;
 use crate::server::Server;
 use crate::tag_bits::TagId;
@@ -627,7 +628,7 @@ impl Server {
         let manhattan: i32 = (0..3).map(|i| (source[i] - q[i]).abs()).sum();
         if manhattan == 2 {
             let n = rel(source, face.opposite());
-            if v.sturdy(self.get(n), face) {
+            if v.sturdy(self.get(n), face) && self.lid_bears(n, face) {
                 return false;
             }
         }
@@ -758,7 +759,7 @@ impl Server {
         }
         let open = |dir: Dir| {
             let t = rel(from, dir);
-            !self.view().sturdy(self.get(t), dir.opposite())
+            !(self.view().sturdy(self.get(t), dir.opposite()) && self.lid_bears(t, dir.opposite()))
         };
         let dx = if d[0] < 0 { Dir::West } else { Dir::East };
         let dy = if d[1] < 0 { Dir::Down } else { Dir::Up };

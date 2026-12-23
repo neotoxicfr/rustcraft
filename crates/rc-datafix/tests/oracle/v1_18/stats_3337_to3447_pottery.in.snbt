@@ -1,0 +1,12 @@
+{
+    DataVersion: 3337,
+    stats: {
+        "minecraft:used": {"minecraft:pottery_shard_archer": 1, "minecraft:stone": 2, howl_pottery_shard: 3},
+        "minecraft:picked_up": {"minecraft:pottery_shard_skull": 4, "minecraft:skull_pottery_shard": 5},
+        "minecraft:dropped": {"minecraft:skull_pottery_shard": 6, "minecraft:pottery_shard_skull": 7},
+        "minecraft:crafted": {"minecraft:pottery_shard_prize": 8},
+        "minecraft:broken": {"minecraft:pottery_shard_prize": 9},
+        "minecraft:mined": {"minecraft:pottery_shard_prize": 10},
+        "minecraft:custom": {"minecraft:pottery_shard_prize": 11}
+    }
+}

@@ -1,0 +1,37 @@
+{
+    DataVersion: 2842,
+    xPos: 2,
+    zPos: -1,
+    block_ticks: [
+        {i: "minecraft:stone", x: 33, y: 5, z: -9, t: 0, p: 0},
+        {i: "minecraft:stone", x: 31, y: 5, z: -9, t: 0, p: 0},
+        {i: "minecraft:stone", x: 48, y: 5, z: -9, t: 0, p: 0},
+        {i: "minecraft:stone", x: 33, y: 5, z: -17, t: 0, p: 0},
+        {i: "minecraft:stone", x: 33, y: 5, z: 0, t: 0, p: 0},
+        {i: "minecraft:stone", x: 31, y: 5, z: 0, t: 0, p: 0},
+        {i: "minecraft:stone", x: 48, y: 5, z: -17, t: 0, p: 0},
+        {i: "minecraft:stone", x: 64, y: 5, z: -9, t: 0, p: 0},
+        {i: "minecraft:stone", x: 33, y: 5, z: -33, t: 0, p: 0},
+        {i: "minecraft:stone", x: 15, y: 5, z: -9, t: 0, p: 0}
+    ],
+    fluid_ticks: [
+        {i: "minecraft:stone", x: 31, y: 5, z: -17, t: 0, p: 0},
+        {i: "minecraft:stone", x: 33, y: 5, z: -9, t: 0, p: 0},
+        {},
+        5
+    ],
+    UpgradeData: {Sides: 1b, neighbor_block_ticks: 5},
+    sections: [
+        {
+            Y: 0b,
+            biomes: {
+                palette: [
+                    "minecraft:deep_warm_ocean",
+                    "minecraft:warm_ocean",
+                    "minecraft:mountains",
+                    "deep_warm_ocean"
+                ]
+            }
+        }
+    ]
+}

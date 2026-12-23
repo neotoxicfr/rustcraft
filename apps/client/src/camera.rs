@@ -71,6 +71,19 @@ pub struct TickIn {
     pub speed: f64,
     pub yaw: f32,
     pub pitch: f32,
+    /// Field of view modifier when the camera is on another entity; `None`: the local player's.
+    pub followed_fov: Option<f32>,
+}
+
+/// What shakes the view of a frame: state of the entity the camera is on.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Shake {
+    /// Remaining hurt time − pt, and direction of the wound.
+    pub hurt: Option<(f32, f32)>,
+    /// Ticks since its death + pt.
+    pub death: Option<f32>,
+    /// Distance walked (backwards) and swing: players only.
+    pub stride: Option<(f32, f32)>,
 }
 
 /// Camera position and orientation for a frame.
@@ -195,6 +208,17 @@ pub enum UseFov {
     Spyglass,
 }
 
+impl UseFov {
+    /// Item in use (id, ticks of use), if it changes the field of view.
+    pub fn of(used: Option<(&str, i32)>) -> UseFov {
+        match used {
+            Some(("minecraft:bow", ticks)) => UseFov::Bow(ticks),
+            Some(("minecraft:spyglass", _)) => UseFov::Spyglass,
+            _ => UseFov::None,
+        }
+    }
+}
+
 impl Default for Camera {
     fn default() -> Self {
         Camera {
@@ -230,24 +254,8 @@ impl Camera {
         self.eye.0 = self.eye.1;
         self.eye.1 += (t.eye_height - self.eye.1) * 0.5;
         // Field of view.
-        let mut m = 1.0f32;
-        if t.flying {
-            m *= 1.1;
-        }
-        let v = self.walking_speed;
-        if v != 0.0 {
-            m *= ((t.movement_speed as f32 / v) + 1.0) / 2.0;
-        }
-        // Bow: narrowed by 15% × (min(ticks / 20, 1))²; spyglass in first person: 0.1
-        // without the effects scale.
-        let target = match self.use_fov {
-            UseFov::Spyglass if self.view == Perspective::First => 0.1,
-            UseFov::Bow(t) => {
-                let s = (t as f32 / 20.0).min(1.0);
-                lerp(self.settings.fov_effect_scale, 1.0, m * (1.0 - s * s * 0.15))
-            }
-            _ => lerp(self.settings.fov_effect_scale, 1.0, m),
-        };
+        let own = || self.fov_modifier(t.flying, t.movement_speed, self.walking_speed, self.use_fov);
+        let target = t.followed_fov.unwrap_or_else(own);
         self.fov_mod.0 = self.fov_mod.1;
         self.fov_mod.1 = (self.fov_mod.1 + (target - self.fov_mod.1) * 0.5).clamp(0.1, 1.5);
         // View bobbing.
@@ -266,6 +274,28 @@ impl Camera {
         self.sway[1] += (t.pitch - self.sway[1]) * 0.5;
         self.sway[3] += (t.yaw - self.sway[3]) * 0.5;
         self.death_time = if t.dead { self.death_time + 1 } else { 0 };
+    }
+
+    /// Field of view modifier asked for by a player (§ 4.1): flight, speed (`movement_speed`
+    /// attribute against the walking speed of the abilities), item in use.
+    pub fn fov_modifier(&self, flying: bool, movement_speed: f64, walking_speed: f32, used: UseFov) -> f32 {
+        let mut m = 1.0f32;
+        if flying {
+            m *= 1.1;
+        }
+        if walking_speed != 0.0 {
+            m *= ((movement_speed as f32 / walking_speed) + 1.0) / 2.0;
+        }
+        // Bow: narrowed by 15% × (min(ticks / 20, 1))²; spyglass in first person: 0.1
+        // without the effects scale.
+        match used {
+            UseFov::Spyglass if self.view == Perspective::First => 0.1,
+            UseFov::Bow(t) => {
+                let s = (t as f32 / 20.0).min(1.0);
+                lerp(self.settings.fov_effect_scale, 1.0, m * (1.0 - s * s * 0.15))
+            }
+            _ => lerp(self.settings.fov_effect_scale, 1.0, m),
+        }
     }
 
     /// Eye height smoothed at render time.
@@ -323,15 +353,29 @@ impl Camera {
         Shot { pos: [eye[0] - fwd.x * d, eye[1] - fwd.y * d, eye[2] - fwd.z * d], yaw, pitch }
     }
 
+    /// What shakes the view of the local player, `hurt` = (remaining hurt time − pt, direction).
+    fn own_shake(&self, pt: f32, hurt: Option<(f32, f32)>) -> Shake {
+        let walked = -(self.walk.1 + (self.walk.1 - self.walk.0) * pt);
+        Shake {
+            hurt,
+            death: (self.death_time > 0).then_some(self.death_time as f32 + pt),
+            stride: Some((walked, lerp(pt, self.bob.0, self.bob.1))),
+        }
+    }
+
     /// Projection of the frame (§ 4.3, 5): `fluid` = water or lava in the camera, `hurt` =
     /// (remaining hurt time − pt, direction) of the local player.
     pub fn render_view(&self, pt: f32, fluid: bool, hurt: Option<(f32, f32)>) -> RenderView {
+        self.render_view_shaken(pt, fluid, &self.own_shake(pt, hurt))
+    }
+
+    /// `render_view` shaken by the state of the entity the camera is on.
+    pub fn render_view_shaken(&self, pt: f32, fluid: bool, shake: &Shake) -> RenderView {
         let s = &self.settings;
         let mut fov = s.fov * lerp(pt, self.fov_mod.0, self.fov_mod.1);
         let mut hud = 70.0f32;
-        let dying = self.death_time > 0;
-        let d = (self.death_time as f32 + pt).min(20.0);
-        if dying {
+        let dying = shake.death.map(|d| d.min(20.0));
+        if let Some(d) = dying {
             let k = (1.0 - 500.0 / (d + 500.0)) * 2.0 + 1.0;
             fov /= k;
             hud /= k;
@@ -343,10 +387,10 @@ impl Camera {
         }
         // Hurt shake then view bobbing (view space).
         let mut tilt = Mat4::IDENTITY;
-        if dying {
+        if let Some(d) = dying {
             tilt *= Mat4::from_rotation_z((40.0 - 8000.0 / (d + 200.0)).to_radians());
         }
-        if let Some((h, dir)) = hurt
+        if let Some((h, dir)) = shake.hurt
             && h >= 0.0
         {
             let h = ((h / 10.0).powi(4) * std::f32::consts::PI).sin();
@@ -354,9 +398,9 @@ impl Camera {
                 * Mat4::from_rotation_z((-h * 14.0 * s.damage_tilt).to_radians())
                 * Mat4::from_rotation_y(dir.to_radians());
         }
-        if s.bob_view {
-            let w = -(self.walk.1 + (self.walk.1 - self.walk.0) * pt);
-            let b = lerp(pt, self.bob.0, self.bob.1);
+        if s.bob_view
+            && let Some((w, b)) = shake.stride
+        {
             let pi = std::f32::consts::PI;
             tilt *= Mat4::from_translation(Vec3::new((w * pi).sin() * b * 0.5, -((w * pi).cos() * b).abs(), 0.0))
                 * Mat4::from_rotation_z(((w * pi).sin() * b * 3.0).to_radians())
@@ -410,6 +454,7 @@ mod tests {
             speed: 0.0,
             yaw: 0.0,
             pitch: 0.0,
+            followed_fov: None,
         };
         for _ in 0..40 {
             c.tick(&t);

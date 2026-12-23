@@ -1,0 +1,146 @@
+{
+    DataVersion: 4290,
+    block_entities: [
+        {
+            id: "minecraft:banner",
+            CustomName: {
+                text: "root",
+                extra: [
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {
+                                text: "i",
+                                bold: "true",
+                                clickEvent: {action: "open_file", value: "f"},
+                                extra: [
+                                    {
+                                        text: "e",
+                                        italic: "true",
+                                        clickEvent: {action: "open_file", value: "f"}
+                                    }
+                                ],
+                                separator: {text: "s", clickEvent: {action: "open_file", value: "f"}}
+                            }
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: ["l", {text: "m", hoverEvent: {action: "show_text", contents: "h"}}]
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {
+                                text: "i",
+                                bold: "true",
+                                hoverEvent: {
+                                    action: "show_text",
+                                    contents: {
+                                        text: "h",
+                                        bold: "true",
+                                        clickEvent: {action: "open_file", value: "f"}
+                                    }
+                                },
+                                clickEvent: {action: "open_file", value: "f"}
+                            }
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {
+                                text: "i",
+                                extra: [{text: "e", hoverEvent: {action: "show_text", contents: "h"}}],
+                                separator: {
+                                    text: "s",
+                                    hoverEvent: {
+                                        action: "show_entity",
+                                        type: "pig",
+                                        name: {text: "n", clickEvent: {action: "open_file", value: "f"}}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {
+                                text: "i",
+                                hoverEvent: {
+                                    action: "show_text",
+                                    contents: {text: "h", hoverEvent: {action: "show_text", contents: "k"}}
+                                },
+                                hover_event: {old: 1}
+                            }
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {
+                                text: "i",
+                                hoverEvent: {action: "show_entity", id: "u", contents: {type: "cow", id: "v"}}
+                            }
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {text: "i", hoverEvent: {action: "show_entity", type: "cow", id: "u"}}
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {text: "i", hoverEvent: {action: "show_text", contents: 5}}
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {action: "show_text", value: {text: "i", hoverEvent: {action: "show_text"}}}
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {
+                                text: "i",
+                                hoverEvent: {
+                                    action: "show_text",
+                                    value: {
+                                        text: "h",
+                                        hoverEvent: {action: "show_item", contents: "stone"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {
+                            action: "show_text",
+                            value: {text: "i", hoverEvent: {action: "x", value: "v"}}
+                        }
+                    },
+                    {
+                        text: "a",
+                        hoverEvent: {action: "show_text", value: {text: "i", hoverEvent: "x"}}
+                    },
+                    {text: "a", hoverEvent: {action: "show_text", value: 5}}
+                ]
+            }
+        }
+    ]
+}

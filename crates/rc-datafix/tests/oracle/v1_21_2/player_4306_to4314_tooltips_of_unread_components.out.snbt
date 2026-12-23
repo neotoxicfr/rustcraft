@@ -1,0 +1,26 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:container": "x",
+                "minecraft:tooltip_display": {
+                    hide_tooltip: 0b,
+                    hidden_components: [
+                        "minecraft:bees",
+                        "minecraft:container",
+                        "minecraft:pot_decorations",
+                        "minecraft:block_entity_data"
+                    ]
+                },
+                "minecraft:pot_decorations": [5],
+                "minecraft:bees": 5,
+                "minecraft:block_entity_data": {id: "othermod:x"}
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    DataVersion: 4306
+}

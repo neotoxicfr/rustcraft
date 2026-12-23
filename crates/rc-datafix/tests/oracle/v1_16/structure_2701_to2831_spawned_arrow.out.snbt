@@ -1,0 +1,42 @@
+{
+    entities: [
+        {
+            nbt: {
+                Items: [
+                    {
+                        id: "minecraft:stone",
+                        Count: 1b,
+                        tag: {
+                            EntityTag: {pickup: 0b, id: "minecraft:spectral_arrow"},
+                            CanDestroy: ["minecraft:grimstone", "minecraft:flowering_azalea_leaves"]
+                        }
+                    }
+                ],
+                id: "minecraft:chest_minecart"
+            }
+        }
+    ],
+    blocks: [
+        {
+            nbt: {
+                SpawnData: {
+                    entity: {inBlockState: {Name: "minecraft:grimstone"}, pickup: 0b, id: "minecraft:arrow"}
+                },
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [
+                    {
+                        data: {
+                            entity: {
+                                Trident: {id: "minecraft:flowering_azalea_leaves", Count: 1b},
+                                pickup: 0b,
+                                id: "minecraft:trident"
+                            }
+                        },
+                        weight: 1
+                    }
+                ]
+            }
+        }
+    ],
+    DataVersion: 2701
+}

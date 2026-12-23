@@ -1,0 +1,22 @@
+{
+    zPos: 0,
+    block_entities: [
+        {
+            Color: "red",
+            x: 0,
+            y: 64,
+            z: 0,
+            id: "minecraft:sign",
+            front_text: {filtered_messages: ["{\"text\":\"\"}"], messages: ["{\"text\":\"a\"}"]}
+        },
+        {
+            x: 1,
+            y: 64,
+            z: 0,
+            id: "minecraft:hanging_sign",
+            front_text: {messages: ["{\"text\":\"a\"}"]}
+        }
+    ],
+    DataVersion: 3564,
+    xPos: 0
+}

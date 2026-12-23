@@ -1,0 +1,160 @@
+{
+    Status: "minecraft:full",
+    zPos: -3,
+    block_entities: [
+        {
+            x: 33,
+            y: 16,
+            z: -41,
+            Items: [{count: 1, Slot: 0b, components: {"minecraft:damage": 5}, id: "minecraft:iron_sword"}],
+            id: "minecraft:chest"
+        },
+        {
+            x: 34,
+            y: 16,
+            z: -41,
+            SpawnData: {entity: {id: "minecraft:zombie"}},
+            id: "minecraft:mob_spawner",
+            Delay: 5s,
+            SpawnPotentials: [{data: {entity: {id: "minecraft:zombie"}}, weight: 1}]
+        }
+    ],
+    LastUpdate: 100L,
+    structures: {starts: {}, References: {"minecraft:mineshaft": [L; 5]}},
+    InhabitedTime: 5L,
+    xPos: 2,
+    Heightmaps: {
+        MOTION_BLOCKING: [L; 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 8741225025]
+    },
+    sections: [
+        {Y: -1b, block_states: {palette: [{id: "minecraft:air"}]}},
+        {
+            Y: 0b,
+            biomes: {palette: ["minecraft:nether_wastes"]},
+            block_states: {
+                data: [L; 2382705542366826770, 1301840601004773649, 1234286542168596753, 1230064413492449809, 1229800530450125089, 2382705542366826770, 1301840601004773649, 1234286542169645329, 1230064413492449809, 1229800530450125089, 2382705542366826770, 1301840601004773649, 1234286542169645329, 1230064413492449809, 1229800530450125089, 2382705542366826770, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                palette: [
+                    {id: "minecraft:air"},
+                    {id: "minecraft:bedrock"},
+                    {id: "minecraft:stone"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"}
+                ]
+            }
+        },
+        {
+            Y: 1b,
+            biomes: {palette: ["minecraft:nether_wastes"]},
+            block_states: {palette: [{id: "minecraft:dirt_path"}]}
+        },
+        {
+            Y: 2,
+            biomes: {palette: ["minecraft:nether_wastes"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 3,
+            biomes: {palette: ["minecraft:nether_wastes"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 4,
+            biomes: {palette: ["minecraft:nether_wastes"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 5,
+            biomes: {palette: ["minecraft:nether_wastes"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 6,
+            biomes: {palette: ["minecraft:nether_wastes"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 7,
+            biomes: {palette: ["minecraft:nether_wastes"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 8,
+            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 9,
+            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 10,
+            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 11,
+            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 12,
+            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 13,
+            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 14,
+            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 15,
+            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        }
+    ],
+    entities: [
+        {
+            Pos: [33.5d, 65.0d, -40.5d],
+            Health: 10.0f,
+            ArmorItems: [{}, {}, {}, {}],
+            id: "minecraft:cow",
+            UUID: [I; 1, 2, 3, 4],
+            HandItems: [{}, {}]
+        },
+        {
+            Item: {
+                count: 1,
+                components: {"minecraft:custom_name": {text: "Way"}},
+                id: "minecraft:dirt_path"
+            },
+            Facing: 3b,
+            block_pos: [I; 34, 65, -41],
+            id: "minecraft:item_frame",
+            UUID: [I; 1, 2, 3, 5]
+        },
+        {
+            Items: [{count: 3, Slot: 0b, id: "minecraft:bread"}],
+            id: "minecraft:chest_minecart",
+            UUID: [I; 1, 2, 3, 6]
+        }
+    ],
+    UpgradeData: {neighbor_block_ticks: [{p: 0, x: 31, i: "minecraft:stone", y: 16, z: -41, t: 3}]},
+    block_ticks: [
+        {p: 0, x: 33, i: "minecraft:dirt_path", y: 16, z: -41, t: 3},
+        {p: 0, x: 31, i: "minecraft:stone", y: 16, z: -41, t: 3}
+    ],
+    PostProcessing: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
+    DataVersion: 2586,
+    CarvingMasks: {},
+    fluid_ticks: [{p: 0, t: 5, x: 33, i: "minecraft:water", y: 17, z: -41}]
+}

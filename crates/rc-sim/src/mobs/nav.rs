@@ -96,9 +96,14 @@ impl PathType {
 /// Penalty of a mob: the one set along the way, otherwise that of
 /// the species.
 pub fn mob_malus(m: &super::mob::Mob, t: PathType) -> f32 {
+    malus_with(m, m.kind, t)
+}
+
+/// `mob_malus`, the base table read being the species `kind`'s.
+fn malus_with(m: &super::mob::Mob, kind: Kind, t: PathType) -> f32 {
     match m.nav.malus_override.iter().find(|(k, _)| *k == t) {
         Some(&(_, v)) => v,
-        None => malus(m.kind, t),
+        None => malus(kind, t),
     }
 }
 
@@ -501,9 +506,12 @@ impl DrawView {
         }
     }
 
-    /// Penalty of the static type of `p` for the mob.
+    /// Penalty of the static type of `p` for the mob; the rider steering a strider (alone to hand
+    /// its table over) reads the strider's, lava included.
     pub(crate) fn has_malus(&self, s: &Server, m: &super::mob::Mob, p: [i32; 3]) -> bool {
-        mob_malus(m, self.static_type(s, m, p)) != 0.0
+        let kind = s.steered_mount(m).map(|v| v.kind).filter(|&k| k == Kind::Strider).unwrap_or(m.kind);
+        // The overrides are the mount's already: a steering rider's goals borrow its navigation.
+        malus_with(m, kind, self.static_type(s, m, p)) != 0.0
     }
 }
 

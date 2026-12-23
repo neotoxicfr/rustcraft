@@ -1,0 +1,15 @@
+{
+    DataVersion: 4786,
+    stats: {
+        "minecraft:mined": {"minecraft:stone": 1},
+        "minecraft:crafted": {"minecraft:woodland_mansion_map": 3, "a:b": 5},
+        "minecraft:used": {"minecraft:woodland_mansion_map": 3, "a:b": 5},
+        "minecraft:broken": {"minecraft:woodland_mansion_map": 3, "a:b": 5},
+        "minecraft:picked_up": {"minecraft:woodland_mansion_map": 3, "a:b": 5},
+        "minecraft:dropped": {"minecraft:woodland_mansion_map": 3, "a:b": 5},
+        "minecraft:killed": {"minecraft:zombie": 2},
+        "minecraft:killed_by": {"minecraft:zombie": 2},
+        "minecraft:custom": {"minecraft:jump": 705032704},
+        "a:other": {stone: 1}
+    }
+}

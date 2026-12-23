@@ -1,0 +1,21 @@
+{
+    DataVersion: 1952,
+    Level: {
+        TileEntities: [
+            {id: "minecraft:banner", CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}{\"translate\":\"block.minecraft.illager_banner\"}"},
+            {id: "minecraft:Banner", CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}"}
+        ],
+        Entities: [
+            {id: "minecraft:villager", n: "least level", VillagerData: {level: -2147483648}, Offers: {Recipes: [{}, {}, {}, {}]}},
+            {id: "minecraft:zombie_villager", n: "least level", VillagerData: {level: -2147483648}},
+            {id: "minecraft:villager", n: "array of offers", VillagerData: {level: 1}, Offers: {Recipes: [I; 1, 2, 3, 4]}},
+            {id: "minecraft:villager", n: "empty array", VillagerData: {level: 1}, Offers: {Recipes: [B;]}},
+            {id: "minecraft:villager", n: "data is a list", VillagerData: [{level: 4}], Offers: {Recipes: [{}, {}, {}, {}]}},
+            {id: "minecraft:villager", n: "offers is a list", VillagerData: {level: 1}, Offers: [{Recipes: [{}, {}, {}, {}]}]},
+            {id: "minecraft:villager", n: "long level", VillagerData: {level: 4294967297L}, Offers: {Recipes: [{}, {}, {}, {}]}},
+            {id: "minecraft:villager", n: "trades with items", VillagerData: {level: 1}, Offers: {Recipes: [{buy: {id: "minecraft:stone", Count: 1b}}, {buy: 5}, {}, {}]}},
+            {id: "villager", n: "short name", VillagerData: {level: 1}, Offers: {Recipes: [{}, {}, {}, {}]}},
+            {id: "minecraft:villager", n: "xp is a list", VillagerData: {level: 2}, Xp: [1]}
+        ]
+    }
+}

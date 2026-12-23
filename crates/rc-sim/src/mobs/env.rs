@@ -3,6 +3,7 @@
 
 use rc_data::{PropKey, flags};
 
+use crate::blocks::rules::BlockReader;
 use crate::server::Server;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,21 +128,26 @@ impl Server {
     }
 
     /// `mob_sky_darken`; `cache`: value kept as long as the time of day, the rain and the thunder
-    /// have not moved (exact key: no moment of the tick is assumed fixed).
+    /// have not moved (exact key: no moment of the tick is assumed fixed). Never dark where time
+    /// stands still; as at noon where the day timeline does not apply.
     pub(crate) fn mob_sky_darken_with(&self, cache: bool) -> i32 {
-        if !self.dim.is_overworld() {
+        const NOON: i64 = 6000;
+        let cycle = self.day_cycle();
+        if cycle.fixed_time {
             return 0;
         }
         let w = &self.life.weather;
+        let time = if cycle.follows_day { self.day_time() } else { NOON };
+        let (rain, thunder) = if cycle.weather { (w.rain_level, w.thunder_eff()) } else { (0.0, 0.0) };
         if !cache {
-            return sky_darken_of(self.day_time(), w.rain_level, w.thunder_eff());
+            return sky_darken_of(time, rain, thunder);
         }
-        let key = (self.day_time(), w.rain_level.to_bits(), w.thunder_level.to_bits());
+        let key = (time, rain.to_bits(), thunder.to_bits());
         let (k, v) = self.sky_darken.get();
         if k == Some(key) {
             return v;
         }
-        let v = sky_darken_of(key.0, w.rain_level, w.thunder_eff());
+        let v = sky_darken_of(time, rain, thunder);
         self.sky_darken.set((Some(key), v));
         v
     }
@@ -157,7 +163,7 @@ fn sky_cache_on() -> bool {
     *ON.get_or_init(|| rc_data::env_str!("RUSTCRAFT_OPT_SKYDARK").map(str::trim) != Some("0"))
 }
 
-/// Sky darkening of the overworld for time `day_time`, the rain and the effective thunder.
+/// Sky darkening for time `day_time`, the rain and the effective thunder.
 fn sky_darken_of(day_time: i64, rain_level: f32, thunder: f32) -> i32 {
     let t = day_time as f32;
     let keys = [(133.0f32, 1.0f32), (11867.0, 1.0), (13670.0, 0.266_666_68), (22330.0, 0.266_666_68)];
@@ -661,7 +667,7 @@ impl Server {
     /// full collision shape; never for glass (stained, tinted), foliage, mangrove root
     /// blocks, copper grates and moving piston; always for farmland,
     /// soul sand, the path and mud; piston only when retracted; Shulker box
-    /// only when closed (lid not tracked by the server: held as closed).
+    /// only when closed, which its state does not tell (see `suffocating_at`).
     pub(crate) fn suffocating(&self, s: u32) -> bool {
         self.suffocating_with(s, mob_states_on())
     }
@@ -696,6 +702,11 @@ impl Server {
             && self.data.state(s).is_some_and(|i| i.has(flags::FULL_COLLISION))
     }
 
+    /// The block at `p` suffocates, a shulker box that is not closed excepted.
+    pub(crate) fn suffocating_at(&self, p: [i32; 3]) -> bool {
+        self.suffocating(self.get(p)) && self.lid_progress(p).is_none()
+    }
+
     /// A suffocating block whose collision shape touches the eye box
     /// (`width × 0.8` per side, 1e-6 high, centered on the eyes).
     pub(crate) fn in_wall(&self, eye: [f64; 3], width: f32) -> bool {
@@ -711,7 +722,7 @@ impl Server {
             for y in lo[1]..=hi[1] {
                 for z in lo[2]..=hi[2] {
                     let s = self.st([x, y, z]);
-                    if s == 0 || !self.suffocating(s) {
+                    if s == 0 || !self.suffocating(s) || self.lid_progress([x, y, z]).is_some() {
                         continue;
                     }
                     // Eye box reduced to the cell: only this block's shape counts.

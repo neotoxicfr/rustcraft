@@ -1,0 +1,1 @@
+{entities: [{nbt: {id: "Zombie", HandItems: [{id: "spawn_egg", Damage: 50s, tag: {EntityTag: {id: "Pig", UUID: "1-2-3-4-5", HealF: 3, HandDropChances: [0f, 0f]}}}]}}]}

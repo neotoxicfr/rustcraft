@@ -68,8 +68,10 @@ pub(crate) fn gui_with_item_models(e: &Env, opts: GuiOpts, item_models: Option<r
         crate::resources::FONT_IDS.iter().map(|id| ((*id).to_owned(), Font::load(a, id, Default::default()))).collect();
     let english = rc_text::Lang::load(&a.read("assets/minecraft/lang/en_us.json").unwrap_or_default(), None, None);
     let lang = std::sync::Arc::new(english);
+    let atlas = GuiAtlas::load(a);
     let assets = GuiAssets {
-        atlas: GuiAtlas::load(a),
+        waypoint_styles: crate::waypoint_styles::WaypointStyles::load(a, &atlas),
+        atlas,
         fonts,
         lang,
         vignette: rc_assets::texture::load(a, "minecraft:misc/vignette"),
@@ -79,6 +81,11 @@ pub(crate) fn gui_with_item_models(e: &Env, opts: GuiOpts, item_models: Option<r
     let mut g = Gui::new(&e.device, &e.queue, wgpu::TextureFormat::Rgba8Unorm, assets);
     g.set_opts(opts);
     g
+}
+
+/// Removes the sprite `name` from the atlas of `g` (a resource pack that does not bring it).
+pub(crate) fn forget_sprite(g: &mut Gui, name: &str) {
+    g.atlas.sprites.remove(name);
 }
 
 fn styled(s: &str) -> Vec<StyledChar> {
@@ -789,6 +796,18 @@ pub(crate) fn layer_bytes(g: &Gui) -> Vec<u8> {
         out.extend_from_slice(bytemuck::cast_slice(shapes));
         out.extend_from_slice(&(text.len() as u64).to_le_bytes());
         out.extend_from_slice(bytemuck::cast_slice(text));
+    }
+    out
+}
+
+/// Corners of the quads of colour `argb` placed in the layers: flat shapes, then glyphs.
+pub(crate) fn corners_of_colour(g: &Gui, argb: u32) -> [Vec<[f32; 2]>; 2] {
+    let colour = super::argb(argb);
+    let corners = |v: &Vec<Vertex>| v.iter().filter(|v| v.color == colour).map(|v| v.pos).collect::<Vec<_>>();
+    let mut out = [Vec::new(), Vec::new()];
+    for (_, shapes, text) in &g.layers {
+        out[0].extend(corners(shapes));
+        out[1].extend(corners(text));
     }
     out
 }
