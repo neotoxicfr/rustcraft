@@ -185,6 +185,8 @@ pub fn push_models(
                 let xa = ((cx - mouse.0) / 40.0).atan();
                 let ya = ((cy - mouse.1) / 40.0).atan();
                 let saved = (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o, e.pitch, e.pitch_o);
+                // The body faces the cursor, not the mount.
+                let mount = e.mount.take();
                 let body = 180.0 + xa * 20.0;
                 let head = 180.0 + xa * 40.0;
                 (e.body, e.body_o) = (body, body);
@@ -197,6 +199,7 @@ pub fn push_models(
                 let root = gui_root(cx, cy, size / scale_e, h / 2.0 + offset * scale_e, rot);
                 er.push_gui_entity(e, root, items);
                 (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o, e.pitch, e.pitch_o) = saved;
+                e.mount = mount;
                 let _ = pt;
             }
             ModelReq::Book { rect, open, flip } => {

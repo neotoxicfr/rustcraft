@@ -206,6 +206,8 @@ pub struct Cart {
     pub pending_command: Option<([f64; 3], [f32; 2])>,
     // --- Boat. ---
     pub boat: crate::boat::BoatState,
+    /// Lead that holds it (a boat only: a minecart takes none).
+    pub leash: Option<Box<crate::mobs::leash::Leash>>,
     // --- Passengers. ---
     pub passengers: Vec<Passenger>,
     /// Passengers not simulated, in the order read.
@@ -339,6 +341,7 @@ impl Cart {
             last_activated: 0,
             pending_command: None,
             boat: crate::boat::BoatState::default(),
+            leash: None,
             passengers: Vec::new(),
             foreign: Vec::new(),
             nbt: Nbt::Compound(Vec::new()),

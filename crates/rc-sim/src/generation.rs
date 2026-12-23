@@ -11,7 +11,6 @@
 //! class are disjoint, so the result only depends on the order of the classes.
 
 use hashbrown::{HashMap, HashSet};
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,7 +52,11 @@ pub(crate) use mushroom_light::MushroomLightCounts;
 mod returned_chunks;
 use returned_chunks::ReturnedChunks;
 
-/// Chunks targeted per batch (close to one another: the server sorts them by distance).
+#[path = "generation_requests.rs"]
+mod requests;
+use requests::{Rank, RequestPaths, Requests};
+
+/// Chunks targeted per batch (close to one another: taken by distance to the players).
 const BATCH: usize = 24;
 /// Proto-chunks kept in the table at most (≈ 400 KB each); the evicted ones whose write
 /// is not yet acknowledged stay apart (`Parked`).
@@ -255,7 +258,8 @@ pub fn reports_dir(data: &VersionData) -> PathBuf {
 }
 
 enum Msg {
-    Want(Vec<(i32, i32)>),
+    /// Chunks were added to the request list (`generation_requests.rs`).
+    Requested,
     /// Numbered block changes of the server, for the thread's copies (`generation_block_changes.rs`).
     Blocks(u64, Vec<BlockChange>),
     /// Save: proto-chunks not yet written are returned (followed by an `Out::Batch`), then an
@@ -293,6 +297,14 @@ pub(crate) struct Gen {
     pub(crate) rx: Receiver<Out>,
     /// Chunks requested and not yet returned.
     pub(crate) pending: HashSet<(i32, i32)>,
+    /// Those of them not started yet, shared with the thread.
+    requests: Requests,
+    pub(crate) paths: RequestPaths,
+    /// The requests made now pass ahead of the others (`Server::request_ahead`).
+    requesting_awaited: bool,
+    /// Chunks whose request was withdrawn before it started: read from disk once already
+    /// (`Server::chunks_to_read`).
+    given_up: HashSet<(i32, i32)>,
     thread: Option<JoinHandle<()>>,
     /// World seed (decoration seed of the animals placed at generation).
     pub(crate) seed: i64,
@@ -358,6 +370,8 @@ impl Gen {
         let published = thread_generator.clone();
         let block_changes = ChangesForGenerator::default();
         let block_changes_saved = block_changes.saved.clone();
+        let (requests, paths) = (Requests::default(), RequestPaths::from_switches());
+        let list = requests.clone();
         // Taken on the server's thread (the tests force their switches there).
         let new_world = command_generators::take_new_world(&s.world, &s.dimension, &s.spec, s.seed);
         let thread = std::thread::Builder::new()
@@ -375,7 +389,7 @@ impl Gen {
                         w.lazy = lazy;
                         (w.written, w.saved) = acks;
                         w.server_changes.saved = block_changes_saved;
-                        w.run(rx_in)
+                        w.run(&rx_in, &list, paths)
                     }
                     Err(e) => {
                         let _ = tx_out.send(Out::Disabled(e));
@@ -387,6 +401,10 @@ impl Gen {
             tx: Some(tx),
             rx,
             pending: HashSet::new(),
+            requests,
+            paths,
+            requesting_awaited: false,
+            given_up: HashSet::new(),
             thread: Some(thread),
             seed,
             mob_gen,
@@ -406,10 +424,15 @@ impl Gen {
     /// setting. Waits while the thread is still building it: building another one meanwhile
     /// would cost as much, on the tick.
     pub(crate) fn thread_generator(&self, dimension: &str, structures: bool) -> Option<Arc<DimGen>> {
-        if self.dimension != dimension {
-            return None;
+        if self.dimension == dimension {
+            self.thread_generator.wait();
         }
-        let built = self.thread_generator.wait().as_ref()?;
+        self.thread_generator_if_built(dimension, structures)
+    }
+
+    /// [`Gen::thread_generator`] without waiting: `None` too while the thread is still building it.
+    pub(crate) fn thread_generator_if_built(&self, dimension: &str, structures: bool) -> Option<Arc<DimGen>> {
+        let built = self.thread_generator.get().filter(|_| self.dimension == dimension)?.as_ref()?;
         (built.structures == structures).then(|| built.dg.clone())
     }
 
@@ -430,18 +453,26 @@ impl Gen {
         }
     }
 
-    /// Request for full chunks (in priority order).
+    /// Request for full chunks (in priority order; see `generation_requests.rs` for what changes it
+    /// afterwards).
     pub(crate) fn want(&mut self, list: Vec<(i32, i32)>) {
+        self.want_ranked(list, if self.requesting_awaited { Rank::Awaited } else { Rank::View });
+    }
+
+    fn want_ranked(&mut self, list: Vec<(i32, i32)>, rank: Rank) {
         let list: Vec<(i32, i32)> = list.into_iter().filter(|p| self.pending.insert(*p)).collect();
         if list.is_empty() {
             return;
         }
+        self.requests.add(list, rank);
         if let Some(tx) = &self.tx {
-            let _ = tx.send(Msg::Want(list));
+            let _ = tx.send(Msg::Requested);
         }
     }
 
-    /// Stop: the current batch finishes, its outputs stay readable in `rx`.
+    /// Stop: the thread finishes every request left in the list (none after
+    /// `Server::abandon_generation`), hands over its unfinished chunks and ends; its outputs stay
+    /// readable in `rx`.
     pub(crate) fn stop(&mut self) {
         self.tx = None;
         if let Some(t) = self.thread.take() {
@@ -736,11 +767,11 @@ impl Worker {
         }
     }
 
-    /// Message received: requests queued, server changes and flush done on the spot (between two
-    /// batches).
-    fn take(&mut self, m: Msg, queue: &mut VecDeque<(i32, i32)>) {
+    /// Message received: server changes and flush done on the spot (between two batches).
+    fn take(&mut self, m: Msg) {
         match m {
-            Msg::Want(l) => queue.extend(l),
+            // It only wakes the thread, which reads the list itself.
+            Msg::Requested => {}
             Msg::Blocks(number, changes) => self.apply_server_changes(number, changes),
             Msg::Flush(done) => {
                 self.flush();
@@ -749,40 +780,53 @@ impl Worker {
         }
     }
 
-    fn run(&mut self, rx: Receiver<Msg>) {
-        let mut queue: VecDeque<(i32, i32)> = VecDeque::new();
+    fn run(&mut self, rx: &Receiver<Msg>, requests: &Requests, paths: RequestPaths) {
         // Full rings to compute at the first idle time after a batch.
         let mut rings_pending = rings_bg();
         let mut batches = 0usize;
         loop {
-            if queue.is_empty() && rings_pending && batches > 0 && rx.is_empty() {
-                rings_pending = false;
-                let t = std::time::Instant::now();
-                self.dg.warm_rings();
-                if rc_data::env_flag!("RUSTCRAFT_GENLOG") {
-                    eprintln!("singleplayer: stronghold rings computed in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
-                }
-            }
-            // Blocking wait only without work.
-            if queue.is_empty() {
-                match rx.recv() {
-                    Ok(m) => self.take(m, &mut queue),
-                    // Closing (queue finished): remaining proto-chunks returned before the save.
-                    Err(_) => {
-                        self.flush();
-                        return;
+            // The batch first, the messages after it: the block changes its light must show were sent
+            // before its request, so they are among the messages applied here.
+            let batch = requests.next_batch(BATCH, paths);
+            let mut received = false;
+            let closed = loop {
+                match rx.try_recv() {
+                    Ok(m) => {
+                        self.take(m);
+                        received = true;
                     }
+                    Err(crossbeam_channel::TryRecvError::Empty) => break false,
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => break true,
                 }
-            }
-            while let Ok(m) = rx.try_recv() {
-                self.take(m, &mut queue);
-            }
-            if queue.is_empty() {
+            };
+            if batch.is_empty() {
+                if received {
+                    // Chunks may have been requested since the list was read.
+                    continue;
+                }
+                if closed {
+                    // Closing (no request left): remaining proto-chunks returned before the save.
+                    self.flush();
+                    return;
+                }
                 // Idle: the server may forget the changes just applied (no batch reports them).
                 self.report_server_changes_seen();
+                if rings_pending && batches > 0 {
+                    rings_pending = false;
+                    let t = std::time::Instant::now();
+                    self.dg.warm_rings();
+                    if rc_data::env_flag!("RUSTCRAFT_GENLOG") {
+                        let ms = t.elapsed().as_secs_f64() * 1e3;
+                        eprintln!("singleplayer: stronghold rings computed in {ms:.1} ms");
+                    }
+                    continue;
+                }
+                // Blocking wait only without work; an error is the closing, seen at the next turn.
+                if let Ok(m) = rx.recv() {
+                    self.take(m);
+                }
                 continue;
             }
-            let batch: Vec<(i32, i32)> = queue.drain(..queue.len().min(BATCH)).collect();
             let t = std::time::Instant::now();
             let n = self.process(&batch);
             batches += 1;
@@ -1880,10 +1924,7 @@ impl crate::server::Server {
         }
         if let Some(e) = disabled {
             eprintln!("singleplayer: generation impossible: {e}");
-            self.generator = None;
-            if crate::mem_stats::enabled() {
-                crate::mem_stats::forget_gen(&self.dim.name);
-            }
+            self.forget_generator();
         }
     }
 
@@ -2013,16 +2054,13 @@ impl crate::server::Server {
         }
     }
 
-    /// Closing: the current batch finishes, its outputs are taken before the final save.
+    /// Closing: the thread ends (`Gen::stop`), its outputs are taken before the final save.
     pub(crate) fn stop_gen(&mut self) {
         if let Some(g) = &mut self.generator {
             g.stop();
         }
         self.poll_gen();
-        self.generator = None;
-        if crate::mem_stats::enabled() {
-            crate::mem_stats::forget_gen(&self.dim.name);
-        }
+        self.forget_generator();
     }
 }
 

@@ -33,7 +33,7 @@ pub struct Bolt {
     visual: bool,
     /// Entity id of the player who called it (channeling): `channeled_lightning` progress on every
     /// strike.
-    cause: Option<i32>,
+    pub(crate) cause: Option<i32>,
     /// Cells set on fire, and living entities struck by entity id (players and mobs share them).
     fires: i32,
     hit: Vec<i32>,
@@ -172,10 +172,15 @@ impl Server {
         self.add_bolt(pos, true, None, None);
     }
 
-    /// Real lightning (channeling: `cause` = thrown by the installed player). Returns its entity
-    /// identifier.
+    /// Real lightning (`cause` = called by the installed player).
+    /// Returns its entity identifier.
     pub(crate) fn spawn_lightning(&mut self, pos: [f64; 3], cause: bool) -> i32 {
-        self.add_bolt(pos, false, cause.then_some(self.player_id), None)
+        self.spawn_lightning_by(pos, cause.then_some(self.player_id))
+    }
+
+    /// Real lightning called by the player of entity `cause` (Channeling).
+    pub(crate) fn spawn_lightning_by(&mut self, pos: [f64; 3], cause: Option<i32>) -> i32 {
+        self.add_bolt(pos, false, cause, None)
     }
 
     /// `/summon` of a lightning bolt: struck like a thunderstorm's (no one caused it), with what
@@ -1049,6 +1054,7 @@ mod w9_tests {
             uuid: rc_client::offline_uuid("AgentW9"),
             info: rc_proto_v777::play::ClientInformation { view_distance: 6, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         crate::tests::solo_slot();
         let (session, handle) = crate::start(opts, data.clone()).expect("solo");

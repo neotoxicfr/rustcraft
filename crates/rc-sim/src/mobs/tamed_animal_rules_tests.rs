@@ -70,7 +70,7 @@ fn a_pet_on_a_lead_does_not_follow_its_owner() {
     let mut follow = Goal::FollowOwner { speed: 1.0, start: 10.0, stop: 2.0, recalc: 0, old_water: 0.0 };
     let (i, mut w) = take(&mut p, wolf);
     assert!(p.s.goal_can_use(&mut follow, &mut w), "free pet does not follow");
-    w.leash = Some(Box::new(Leash { holder: Some(Holder::Player), anchor: Anchor::Uuid(0), angular: 0.0, home: None }));
+    w.leash = Some(Leash::new(Some(Holder::Player), Anchor::Uuid(0)));
     assert!(!p.s.goal_can_use(&mut follow, &mut w), "pet on a lead follows its owner");
     // A lead read back whose holder is not found yet holds it too.
     w.leash.as_mut().expect("lead").holder = None;

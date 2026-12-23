@@ -13,6 +13,7 @@ mod living_attribute_and_effect_tests;
 mod living_blocks;
 #[cfg(test)]
 mod living_tests;
+mod living_push;
 mod living_tick;
 mod mannequin;
 pub(crate) mod stand;
@@ -317,6 +318,8 @@ struct Brief {
 #[derive(Default)]
 pub(crate) struct Decos {
     live: Vec<Live>,
+    /// Mannequins among `live`: with none, nothing that pushes has to look for one.
+    mannequins: usize,
     /// Entity chunks already read (single registration).
     pub(crate) adopted: HashSet<(i32, i32)>,
     /// Cushion on which the player is sitting.
@@ -508,6 +511,7 @@ impl Server {
             for (slot, (id, e)) in list.iter().enumerate() {
                 if let Some(kind) = kind_of(e) {
                     self.deco.live.push(Live::new(*id, kind, *p, slot, e));
+                    self.deco.mannequins += usize::from(kind == DKind::Mannequin);
                 }
             }
         }
@@ -519,6 +523,7 @@ impl Server {
             let chunk = chunk_of(nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default());
             // Its place in the chunk's list is not known yet: the first lookup records it.
             self.deco.live.push(Live::new(id, kind, chunk, 0, e));
+            self.deco.mannequins += usize::from(kind == DKind::Mannequin);
         }
     }
 
@@ -1014,6 +1019,7 @@ impl Server {
     pub(crate) fn deco_post(&mut self) {
         if self.deco.live.iter().any(|l| l.removed) {
             self.deco.live.retain(|l| !l.removed);
+            self.deco.mannequins = self.deco.live.iter().filter(|l| l.kind == DKind::Mannequin).count();
         }
     }
 
@@ -1709,7 +1715,7 @@ impl Server {
 
     /// A living decoration set on fire for `ticks` (times its burning time), like the game's
     /// ignition: a longer fire is kept, and the entity thaws.
-    pub(super) fn deco_ignite(&mut self, id: i32, ticks: i32) {
+    pub(crate) fn deco_ignite(&mut self, id: i32, ticks: i32) {
         if let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed) {
             self.deco_ignite_at(i, ticks);
         }
@@ -1724,8 +1730,7 @@ impl Server {
             return true;
         }
         match kind {
-            DKind::Stand => self.stand_attacked(id),
-            DKind::Mannequin => self.mannequin_attacked(id),
+            DKind::Stand | DKind::Mannequin => self.living_decoration_attacked(id, kind == DKind::Stand),
             k => {
                 // Hit at 0 if the block is reachable.
                 let Some(e) = self.deco_nbt(id).cloned() else { return true };

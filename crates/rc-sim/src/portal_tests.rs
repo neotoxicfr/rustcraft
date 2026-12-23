@@ -211,10 +211,10 @@ fn portal_parity_with_official_server() {
     let mut after = open_world(&refdir.join("ref-after"), data);
     s.enter_world("minecraft:overworld");
     s.load_now(&[(12, 12)]);
-    let a = s.nether_destination([201, 101, 200], [201.5, 101.2, 200.5], 0.25, 0.25, false).expect("to the Nether");
+    let a = s.nether_destination([201, 101, 200], [201.5, 101.2, 200.5], 0.25, 0.25, false, false).expect("to the Nether");
     s.enter_world("minecraft:the_nether");
     s.load_now(&[(-4, 2)]);
-    let b = s.nether_destination([-60, 71, 41], [-59.5, 71.2, 41.5], 0.25, 0.25, false).expect("to the surface");
+    let b = s.nether_destination([-60, 71, 41], [-59.5, 71.2, 41.5], 0.25, 0.25, false, false).expect("to the surface");
     eprintln!("rc-sim: Nether {:?}; surface {:?}", a.pos, b.pos);
     let mine_n = portal_blocks(&mut s, "minecraft:the_nether", -1..=3, -1..=3);
     let theirs_n = portal_blocks(&mut after, "minecraft:the_nether", -1..=3, -1..=3);
@@ -341,6 +341,7 @@ pub(crate) fn open_world_session(dir: &std::path::Path, data: Arc<rc_data::Versi
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     match Server::open(opts, uuid, data, peer, Arc::new(AtomicBool::new(false))) {
         Ok(s) => (s, session),
@@ -947,15 +948,15 @@ fn portal_ticket_lifetime_and_levels() {
     t.apply();
     assert_eq!((t.level((0, 0)), t.level((2, -1)), t.level((3, 3))), (30, 32, 33));
     for now in 0..150 {
-        t.purge(now);
+        t.purge(now, |_| false);
     }
     t.place((0, 0));
     for now in 150..450 {
-        t.purge(now);
-        t.purge(now);
+        t.purge(now, |_| false);
+        t.purge(now, |_| false);
     }
     assert!(!t.is_empty(), "renewed ticket gone early");
-    t.purge(450);
+    t.purge(450, |_| false);
     assert!(t.is_empty(), "ticket kept past its 300 ticks");
 }
 

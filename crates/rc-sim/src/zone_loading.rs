@@ -40,6 +40,12 @@ impl Server {
         self.block_ticking_radius() + 1
     }
 
+    /// Chunk `p` is in the square kept loaded around a player standing in chunk `center`.
+    pub(crate) fn in_loaded_square(&self, center: Pos, p: Pos) -> bool {
+        let gap = p.0.abs_diff(center.0).max(p.1.abs_diff(center.1));
+        loaded_square_on() && gap <= self.loaded_radius().unsigned_abs()
+    }
+
     /// Loads the next chunks the current player's tickets hold, the nearest first, after those its
     /// client waits for. To be called once per tick, after `send_chunks`.
     pub(crate) fn load_zone(&mut self) {
