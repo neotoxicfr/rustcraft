@@ -1192,8 +1192,14 @@ impl Server {
         let tags = crate::registries::tags_for(&jar, &self.data, &self.regs.synced);
         // One wrong file refuses the whole reload (the base pack alone holds none).
         let structures = self.cmd.server_regs.get("minecraft:worldgen/structure").map_or(&[][..], Vec::as_slice);
+        let frozen = crate::pack_check::Frozen {
+            data: &self.data,
+            synced: &self.regs.synced,
+            structures,
+            commands: &self.cmd.data,
+        };
         if !sel.vanilla_only()
-            && let Some(why) = crate::pack_check::refusal(&jar, &self.data, &self.regs.synced, structures, &tags)
+            && let Some(why) = crate::pack_check::refusal(&jar, frozen, &tags)
         {
             eprintln!("singleplayer: reload refused, {why}");
             return false;

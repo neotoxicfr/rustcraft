@@ -3,15 +3,13 @@
 //! nothing of the reload when a single file of them is wrong: unreadable JSON, a missing field, an
 //! unknown type, item or tag, a definition that names one the stack does not hold, or that
 //! reaches itself. The files are only checked here, against the fields the game reads; their
-//! content is loaded where it is used.
-//!
-//! Still not refused although the game may: the value of an item component beyond what
-//! `rc_commands::components::check` reads, what is inside a text, and an environment attribute
-//! compared to particles, music, sounds or mob spawns.
+//! content is loaded where it is used. Item components, texts and particles are read by the same
+//! code as in the commands.
 
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
 
+use rc_commands::component_value::{tag_of, tag_text};
 use rc_commands::snbt::{self, Num};
 use rc_proto::nbt::Nbt;
 use serde_json::{Map, Value};
@@ -40,6 +38,10 @@ enum Kind {
     Short(usize),
     /// A text shown to the player.
     Message,
+    /// The pages of a signed book.
+    Pages,
+    /// A particle, `{type, …}`.
+    Particle,
     /// One of these words.
     Word(&'static [&'static str]),
     /// One of these ids of the game.
@@ -48,7 +50,8 @@ enum Kind {
     Id,
     /// The name of an inventory slot, or of several.
     Slot,
-    NbtPath,
+    /// A path in data.
+    DataPath,
     /// A compound: written as such, or as text.
     Nbt,
     /// Values of item components, by component.
@@ -415,6 +418,25 @@ const COLOR: Kind = Kind::Or(&Kind::Hex(6), &Kind::Or(&Kind::Number, &Kind::Size
 const CLEAR_COLOR: Kind = Kind::Or(&Kind::Hex(8), &Kind::Or(&Kind::Number, &Kind::Sized(&Kind::Number, 4, 4)));
 const TRI_STATE: Kind = Kind::Or(&Kind::Word(&["true", "false", "default"]), &Kind::Bool);
 const SLEEP: Kind = Kind::Word(&["always", "when_dark", "never"]);
+/// The range of a sound written in place is not required to be right.
+const SOUND: Kind = Kind::Or(&Kind::Entry("minecraft:sound_event"), &Kind::Fields(&[req("sound_id", Kind::Id)]));
+const ADDITION: Kind = Kind::Fields(&[req("sound", SOUND), req("tick_chance", Kind::Number)]);
+const MUSIC: Kind = Kind::Fields(&[
+    req("sound", SOUND),
+    req("min_delay", NATURAL),
+    req("max_delay", NATURAL),
+    opt("replace_current_music", Kind::Bool),
+]);
+const CATEGORY: Kind = Kind::Word(&[
+    "monster",
+    "creature",
+    "ambient",
+    "axolotls",
+    "underground_water_creature",
+    "water_creature",
+    "water_ambient",
+    "misc",
+]);
 /// What each environment attribute is compared to.
 const ATTRIBUTE_VALUES: Types = &[
     (
@@ -479,10 +501,50 @@ const ATTRIBUTE_VALUES: Types = &[
         )],
     ),
     (
-        "audio/ambient_sounds audio/background_music gameplay/natural_mob_spawns visual/ambient_particles \
-         visual/default_dripstone_particle",
-        &[req("value", Kind::Any)],
+        "audio/ambient_sounds",
+        &[req(
+            "value",
+            Kind::Fields(&[
+                opt("loop", SOUND),
+                opt(
+                    "mood",
+                    Kind::Fields(&[
+                        req("sound", SOUND),
+                        req("tick_delay", Kind::Number),
+                        req("block_search_extent", Kind::Number),
+                        req("offset", Kind::Number),
+                    ]),
+                ),
+                opt("additions", Kind::Or(&Kind::List(&ADDITION), &ADDITION)),
+            ]),
+        )],
     ),
+    (
+        "audio/background_music",
+        &[req("value", Kind::Fields(&[opt("default", MUSIC), opt("creative", MUSIC), opt("underwater", MUSIC)]))],
+    ),
+    (
+        "gameplay/natural_mob_spawns",
+        &[req(
+            "value",
+            Kind::Fields(&[
+                // A wrong line of a category is only left out.
+                req("spawns_by_category", Kind::Values(&CATEGORY, &Kind::List(&Kind::Any))),
+                req(
+                    "spawn_costs",
+                    Kind::Values(
+                        &Kind::Entry("minecraft:entity_type"),
+                        &Kind::Fields(&[req("energy_budget", Kind::Number), req("charge", Kind::Number)]),
+                    ),
+                ),
+            ]),
+        )],
+    ),
+    (
+        "visual/ambient_particles",
+        &[req("value", Kind::List(&Kind::Fields(&[req("particle", Kind::Particle), req("probability", CHANCE)])))],
+    ),
+    ("visual/default_dripstone_particle", &[req("value", Kind::Particle)]),
 ];
 
 const FLOAT_PROVIDERS: Types = &[
@@ -502,7 +564,7 @@ const FLOAT_PROVIDERS: Types = &[
         ],
     ),
     ("weighted_list", &[req("distribution", Kind::Weighted(&FLOAT))]),
-    ("storage", &[req("storage", Kind::Id), req("path", Kind::NbtPath), opt("fallback", FLOAT)]),
+    ("storage", &[req("storage", Kind::Id), req("path", Kind::DataPath), opt("fallback", FLOAT)]),
     ("environment_attribute", &[req("attribute", FLOAT_ATTRIBUTE)]),
     ("enchantment_level", &[req("amount", Kind::Level)]),
 ];
@@ -525,7 +587,7 @@ const INT_PROVIDERS: Types = &[
         ],
     ),
     ("weighted_list", &[req("distribution", Kind::Weighted(&INT))]),
-    ("storage", &[req("storage", Kind::Id), req("path", Kind::NbtPath), opt("fallback", INT)]),
+    ("storage", &[req("storage", Kind::Id), req("path", Kind::DataPath), opt("fallback", INT)]),
     (
         "score",
         &[
@@ -654,8 +716,8 @@ const MODIFIERS: Types = &[
             req(
                 "ops",
                 Kind::List(&Kind::Fields(&[
-                    req("source", Kind::NbtPath),
-                    req("target", Kind::NbtPath),
+                    req("source", Kind::DataPath),
+                    req("target", Kind::DataPath),
                     req("op", Kind::Word(&["replace", "append", "merge"])),
                 ])),
             ),
@@ -779,7 +841,7 @@ const MODIFIERS: Types = &[
             Kind::Sized(&Kind::Or(&PAGE, &Kind::Fields(&[req("raw", PAGE), opt("filtered", PAGE)])), 0, 100),
         )],
     ),
-    ("set_written_book_pages", &[req("pages", Kind::List(&Kind::Message))]),
+    ("set_written_book_pages", &[req("pages", Kind::Pages)]),
     ("toggle_tooltips", &[req("toggles", Kind::Values(&Kind::Entry(COMPONENT), &Kind::Bool))]),
 ];
 
@@ -970,12 +1032,21 @@ type Checked = Result<(), String>;
 /// A definition: its folder and its id.
 type Definition = (&'static str, String);
 
-struct Check<'a> {
-    data: &'a rc_data::VersionData,
+/// What a reload does not read again.
+pub(crate) struct Frozen<'a> {
+    pub data: &'a rc_data::VersionData,
     /// Registries frozen when the world opened.
-    synced: &'a [(String, Vec<String>)],
+    pub synced: &'a [(String, Vec<String>)],
     /// Structures, frozen too.
-    structures: &'a [String],
+    pub structures: &'a [String],
+    /// Data of the commands, whose tags are not read here.
+    pub commands: &'a rc_commands::Data,
+}
+
+struct Check<'a> {
+    frozen: Frozen<'a>,
+    /// Data of the commands with the tags of the new stack, for the values the commands read too.
+    names: rc_commands::Data,
     /// Names of the tags of the new stack, by registry.
     tags: HashMap<&'a str, HashSet<&'a str>>,
     /// Ids of the definitions of the new stack, by folder.
@@ -986,27 +1057,25 @@ struct Check<'a> {
     named: Vec<Definition>,
 }
 
-/// The first reason to refuse the pack stack `jar` on a reload, if any. `synced` and `tags`: the
-/// registries frozen when the world opened and the tags of the new stack; `structures`: the ids of
-/// the structures, frozen too.
-pub(crate) fn refusal(
-    jar: &Jar,
-    data: &rc_data::VersionData,
-    synced: &[(String, Vec<String>)],
-    structures: &[String],
-    tags: &Tags,
-) -> Option<String> {
-    let structure_ids = structures.iter().zip(0..).map(|(id, i)| (id.as_str(), i)).collect();
+/// The first reason to refuse the pack stack `jar` on a reload, if any; `tags`: those of the new
+/// stack.
+pub(crate) fn refusal(jar: &Jar, frozen: Frozen<'_>, tags: &Tags) -> Option<String> {
+    let structure_ids = frozen.structures.iter().zip(0..).map(|(id, i)| (id.as_str(), i)).collect();
     let structure_tags = crate::registries::resolve_tags(jar, STRUCTURE, &structure_ids);
     let mut tags: HashMap<&str, HashSet<&str>> =
         tags.iter().map(|(r, t)| (r.as_str(), t.iter().map(|(n, _)| n.as_str()).collect())).collect();
     tags.insert(STRUCTURE, structure_tags.iter().map(|(n, _)| n.as_str()).collect());
     // `tags` leaves out a synchronised registry that has none.
-    for (registry, _) in synced {
+    for (registry, _) in frozen.synced {
         tags.entry(registry).or_default();
     }
-    let mut check =
-        Check { data, synced, structures, tags, ids: HashMap::new(), folder_tags: HashMap::new(), named: Vec::new() };
+    let mut names = frozen.commands.clone();
+    names.json = true;
+    for (registry, tags) in &tags {
+        // Only their names are asked for.
+        names.set_tags(registry, tags.iter().map(|tag| ((*tag).to_owned(), Vec::new().into())).collect());
+    }
+    let mut check = Check { frozen, names, tags, ids: HashMap::new(), folder_tags: HashMap::new(), named: Vec::new() };
     let mut files = Vec::new();
     for folder in FOLDERS {
         let mut here = jar.resources_in(folder);
@@ -1076,12 +1145,12 @@ pub(crate) fn id(s: &str) -> Option<String> {
 
 /// A whole number read like the game: the fraction dropped, a larger one wrapped around.
 fn int(v: &Value) -> Result<i32, String> {
-    let whole = v.as_i64().or_else(|| v.as_f64().map(|n| n as i64)).or_else(|| v.as_bool().map(i64::from));
+    let whole = v.as_i64().or_else(|| v.as_f64().map(|n| n as i64));
     whole.map(|n| n as i32).ok_or_else(|| "not a number".into())
 }
 
 fn real(v: &Value) -> Result<f64, String> {
-    v.as_f64().or_else(|| v.as_bool().map(f64::from)).ok_or_else(|| "not a number".into())
+    v.as_f64().ok_or_else(|| "not a number".into())
 }
 
 /// One number or `{min, max}`, in this order, and within `allowed` on both sides.
@@ -1149,7 +1218,7 @@ impl Check<'_> {
     fn in_place(&mut self, folder: &'static str, v: &Value) -> Checked {
         match folder {
             TABLE => self.fields(object(v)?, LOOT_TABLE),
-            FLOATS | INTS if v.is_number() || v.is_boolean() => Ok(()),
+            FLOATS | INTS if v.is_number() => Ok(()),
             MODIFIER | SLOTS if v.is_array() || v.as_str().is_some_and(|s| s.starts_with('#')) => {
                 self.several(folder, v)
             }
@@ -1252,8 +1321,8 @@ impl Check<'_> {
         match kind {
             Kind::Any => Ok(()),
             Kind::Object => object(v).map(drop),
-            // Lenient: a number for a boolean, and the reverse, are not refused.
-            Kind::Number | Kind::Bool => refused_if(!v.is_number() && !v.is_boolean(), "not a number or a boolean"),
+            Kind::Number => refused_if(!v.is_number(), "not a number"),
+            Kind::Bool => refused_if(!v.is_boolean(), "not a boolean"),
             Kind::Int(low, high) => {
                 let n = int(v)?;
                 if (*low..=*high).contains(&n) { Ok(()) } else { Err(format!("{n} is not between {low} and {high}")) }
@@ -1272,8 +1341,22 @@ impl Check<'_> {
             Kind::Text => text(v).map(drop),
             Kind::Short(longest) => refused_if(text(v)?.encode_utf16().count() > *longest, "too long"),
             Kind::Message => {
-                let part = v.is_string() || v.is_object() || v.as_array().is_some_and(|parts| !parts.is_empty());
-                refused_if(!part, "not a text")
+                let text = rc_commands::text_schema::read(&tag_of(&data(v)?), Some(&self.names));
+                text.error.map_or(Ok(()), Err)
+            }
+            Kind::Pages => {
+                let book = serde_json::json!({ "title": "", "author": "", "pages": v });
+                self.component("minecraft:written_book_content", &book)
+            }
+            Kind::Particle => {
+                let written = text(field(object(v)?, "type").ok_or("no type")?)?;
+                self.entry("minecraft:particle_type", written)?;
+                let options = format!("{written}{}", tag_text(&tag_of(&data(&no_boolean(v))?)));
+                crate::commands::cmds_basic::check_particle(&self.names, &options)?;
+                match id(written).as_deref() {
+                    Some("minecraft:item") => self.fields(object(v)?, &[req("item", Kind::Stack)]),
+                    _ => Ok(()),
+                }
             }
             Kind::Word(words) => refused_if(!words.contains(&text(v)?), "unknown value"),
             Kind::KnownId(ids) => {
@@ -1283,9 +1366,13 @@ impl Check<'_> {
             }
             Kind::Id => refused_if(id(text(v)?).is_none(), "not an id"),
             Kind::Slot => refused_if(rc_commands::args::slot_count(text(v)?).is_none(), "unknown slot"),
-            Kind::NbtPath => refused_if(!rc_commands::args::is_nbt_path(text(v)?), "not a path"),
+            Kind::DataPath => refused_if(!rc_commands::args::is_nbt_path(text(v)?), "not a path"),
             Kind::Nbt => {
-                let compound = v.is_object() || matches!(crate::commands::snbt::parse(text(v)?), Ok(Nbt::Compound(_)));
+                let compound = if v.is_object() {
+                    !holds_null(v)
+                } else {
+                    matches!(crate::commands::snbt::parse(text(v)?), Ok(Nbt::Compound(_)))
+                };
                 refused_if(!compound, "not a compound")
             }
             Kind::Components | Kind::Patch => self.components(v, matches!(kind, Kind::Patch)),
@@ -1316,7 +1403,7 @@ impl Check<'_> {
                 self.fields_of_type(v, "type", v, "minecraft:loot_pool_entry_type", LOOT_ENTRIES)?;
                 self.fields(v, LOOT_ENTRY)
             }
-            Kind::Level if v.is_number() || v.is_boolean() => Ok(()),
+            Kind::Level if v.is_number() => Ok(()),
             Kind::Level => {
                 let v = object(v)?;
                 let registry = "minecraft:enchantment_level_based_value_type";
@@ -1325,6 +1412,7 @@ impl Check<'_> {
                 refused_if(empty, "max is not higher than min")
             }
             Kind::Entity => {
+                distinct(object(v)?)?;
                 for (part, v) in object(v)? {
                     self.entry("minecraft:entity_sub_predicate_type", part)?;
                     let name = id(part).unwrap_or_default();
@@ -1363,6 +1451,9 @@ impl Check<'_> {
                 refused_if(choices.is_empty(), "empty")
             }
             Kind::Values(keys, of) => {
+                if matches!(keys, Kind::Entry(_) | Kind::Id) {
+                    distinct(object(v)?)?;
+                }
                 for (key, v) in object(v)? {
                     self.kind(keys, &Value::String(key.clone()))?;
                     self.kind(of, v).map_err(|why| format!("{key}: {why}"))?;
@@ -1404,7 +1495,7 @@ impl Check<'_> {
             }
             let valid = match removed {
                 Some(_) => object(v).map(drop),
-                None => component_data(v).and_then(|v| rc_commands::components::check(&component, &v, None)),
+                None => self.component(&component, v),
             };
             valid.map_err(|why| format!("{key}: {why}"))?;
             if !seen.insert((removed.is_some(), component)) {
@@ -1414,9 +1505,18 @@ impl Check<'_> {
         Ok(())
     }
 
+    /// The value of the component `id`.
+    fn component(&self, id: &str, v: &Value) -> Checked {
+        if FREE_DATA.contains(&id) && holds_null(v) {
+            return Err("a null".into());
+        }
+        rc_commands::components::check(id, &data(v)?, Some(&self.names))
+    }
+
     /// What components must be. A component without a predicate of its own only has to be there:
     /// its value is an object, not read.
     fn tests(&mut self, v: &Value) -> Checked {
+        distinct(object(v)?)?;
         for (key, v) in object(v)? {
             let name = id(key).unwrap_or_default();
             let name = name.strip_prefix("minecraft:").unwrap_or(&name);
@@ -1434,10 +1534,10 @@ impl Check<'_> {
     /// checked.
     fn entry(&self, registry: &str, written: &str) -> Checked {
         let entry = id(written).ok_or_else(|| format!("{written} is not an id"))?;
-        let known = match self.synced.iter().find(|(name, _)| name == registry) {
+        let known = match self.frozen.synced.iter().find(|(name, _)| name == registry) {
             Some((_, entries)) => entries.contains(&entry),
-            None if registry == STRUCTURE => self.structures.contains(&entry),
-            None => self.data.registry(registry).is_none_or(|r| r.id(&entry).is_some()),
+            None if registry == STRUCTURE => self.frozen.structures.contains(&entry),
+            None => self.frozen.data.registry(registry).is_none_or(|r| r.id(&entry).is_some()),
         };
         if known { Ok(()) } else { Err(format!("unknown {registry} {entry}")) }
     }
@@ -1517,9 +1617,41 @@ impl Check<'_> {
     }
 }
 
-/// The value of a component in the form the commands check. Numbers keep their value, not their
-/// type; a field written `null` is missing.
-fn component_data(v: &Value) -> Result<snbt::Value, String> {
+/// Components of free data: nothing in it may be `null`.
+const FREE_DATA: [&str; 4] =
+    ["minecraft:custom_data", "minecraft:entity_data", "minecraft:bucket_entity_data", "minecraft:block_entity_data"];
+
+fn holds_null(v: &Value) -> bool {
+    match v {
+        Value::Array(all) => all.iter().any(holds_null),
+        Value::Object(fields) => fields.values().any(holds_null),
+        _ => v.is_null(),
+    }
+}
+
+/// `v` with its booleans as text: no option of a particle is a boolean, and the commands would read
+/// one as a number.
+fn no_boolean(v: &Value) -> Value {
+    match v {
+        Value::Bool(b) => b.to_string().into(),
+        Value::Array(all) => all.iter().map(no_boolean).collect(),
+        Value::Object(fields) => fields.iter().map(|(k, v)| (k.clone(), no_boolean(v))).collect(),
+        _ => v.clone(),
+    }
+}
+
+/// A key of `v` is an id: the same one twice, with and without its namespace, is refused.
+fn distinct(v: &Map<String, Value>) -> Checked {
+    let mut seen = HashSet::new();
+    match v.keys().find(|key| !seen.insert(id(key).unwrap_or_else(|| (*key).clone()))) {
+        Some(key) => Err(format!("{key}: twice")),
+        None => Ok(()),
+    }
+}
+
+/// A value in the form the commands read. Numbers keep their value, not their type; a field
+/// written `null` is missing.
+fn data(v: &Value) -> Result<snbt::Value, String> {
     Ok(match v {
         Value::Null => return Err("no value".into()),
         Value::Bool(b) => snbt::Value::Bool(*b),
@@ -1528,10 +1660,10 @@ fn component_data(v: &Value) -> Result<snbt::Value, String> {
             snbt::Value::Number(n.as_i64().map_or_else(real, Num::Long))
         }
         Value::String(s) => snbt::Value::Str(s.clone()),
-        Value::Array(all) => snbt::Value::List(all.iter().map(component_data).collect::<Result<_, _>>()?),
+        Value::Array(all) => snbt::Value::List(all.iter().map(data).collect::<Result<_, _>>()?),
         Value::Object(fields) => {
             let written = fields.iter().filter(|(_, v)| !v.is_null());
-            let read = written.map(|(k, v)| Ok((k.clone(), component_data(v)?)));
+            let read = written.map(|(k, v)| Ok((k.clone(), data(v)?)));
             snbt::Value::Compound(read.collect::<Result<_, String>>()?)
         }
     })
@@ -1553,6 +1685,9 @@ fn pattern(v: &Map<String, Value>) -> Checked {
     let width = rows.first().map_or(0, Vec::len);
     if rows.is_empty() || rows.len() > 3 || width > 3 || rows.iter().any(|row| row.len() != width) {
         return Err("pattern: wrong size".into());
+    }
+    if rows.iter().flatten().all(|&symbol| symbol == u16::from(b' ')) {
+        return Err("pattern: blank".into());
     }
     let mut defined = HashSet::new();
     for symbol in object(&v["key"])?.keys() {
@@ -1590,7 +1725,13 @@ mod tests {
             .map(|registry| ((*registry).to_owned(), ids(registry.trim_start_matches("minecraft:"))))
             .collect();
         let tags = crate::registries::tags_for(&jar, &vanilla.1, &synced);
-        refusal(&jar, &vanilla.1, &synced, &ids("worldgen/structure"), &tags)
+        let mut commands = rc_commands::Data::from_shared_version(&vanilla.1);
+        for (registry, ids) in &synced {
+            commands.set_registry(registry, ids.clone());
+        }
+        let structures = ids("worldgen/structure");
+        let frozen = Frozen { data: &vanilla.1, synced: &synced, structures: &structures, commands: &commands };
+        refusal(&jar, frozen, &tags)
     }
 
     /// Everything the game ships passes, its feature packs included, and so does what only looks
@@ -1696,8 +1837,6 @@ mod tests {
                 "predicate/a",
                 r##"{"type":"match_tool","predicate":{"components":{"damage":3},"predicates":{"damage":{"durability":{"min":1}},"custom_name":{},"map_post_processing":{},"enchantments":[{"enchantments":"#exclusive_set/damage","levels":{"min":1}}],"custom_data":"{a:1b}","container":{"items":{"contains":[{"items":"stone"}],"size":2}},"attribute_modifiers":{"modifiers":{"count":[{"test":{"attribute":"armor","slot":"head"},"count":1}]}},"villager/variant":["plains"]}}}"##,
             ),
-            // An amount by level, like any number, may be written as a boolean.
-            ("context_float_provider/a", r#"{"type":"enchantment_level","amount":true}"#),
             // Neither a chance nor a number of dyes is followed.
             (
                 "predicate/a",
@@ -1728,9 +1867,80 @@ mod tests {
                 "predicate/a",
                 r#"{"type":"environment_attribute_check","attribute":"gameplay/villager_activity","value":"rest"}"#,
             ),
+            // Components, texts and particles as the commands read them.
+            (
+                "recipe/a",
+                r##"{"type":"stonecutting","ingredient":"stone","result":{"id":"stone","components":{"enchantments":{"sharpness":255},"food":{"nutrition":1,"saturation":0.5}}}}"##,
+            ),
+            (
+                "recipe/a",
+                r##"{"type":"stonecutting","ingredient":"stone","result":{"id":"stone","components":{"custom_data":"{a:1b}","dyed_color":[1,0.5,0],"profile":"Steve","potion_contents":"swiftness"}}}"##,
+            ),
+            (
+                "recipe/a",
+                r##"{"type":"stonecutting","ingredient":"stone","result":{"id":"stone","components":{"custom_data":{"a":[1,"b",{}]},"enchantment_glint_override":true,"block_state":{"lit":"true"}}}}"##,
+            ),
+            (
+                "recipe/a",
+                r##"{"type":"stonecutting","ingredient":"stone","result":{"id":"stone","components":{"custom_name":{"text":"a","bold":null},"item_name":{"translate":"a","with":[1,true,"b",{"text":"c"}]}}}}"##,
+            ),
+            (
+                "recipe/a",
+                r##"{"type":"stonecutting","ingredient":"stone","result":{"id":"stone","components":{"custom_name":{"selector":"@e[type=#t:absent]"},"lore":[["a",{"text":"b","color":"#1"}]]}}}"##,
+            ),
+            (
+                "recipe/a",
+                r##"{"type":"stonecutting","ingredient":"stone","result":{"id":"stone","components":{"custom_name":{"nbt":"a","storage":"a","interpret":1}}}}"##,
+            ),
+            (
+                "item_modifier/a",
+                r##"{"type":"set_written_book_pages","pages":[{"raw":"a","filtered":"b"},{"text":"c"},"d"],"mode":"append"}"##,
+            ),
+            (
+                "predicate/a",
+                r##"{"type":"entity_properties","entity":"this","predicate":{"slots":{"hotbar.0":{},"container.0":{}}}}"##,
+            ),
+            (
+                "predicate/a",
+                r##"{"type":"environment_attribute_check","attribute":"visual/default_dripstone_particle","value":{"type":"dust","color":[1,0,0],"scale":1}}"##,
+            ),
+            (
+                "predicate/a",
+                r##"{"type":"environment_attribute_check","attribute":"visual/default_dripstone_particle","value":{"type":"block","block_state":"stone"}}"##,
+            ),
+            (
+                "predicate/a",
+                r##"{"type":"environment_attribute_check","attribute":"visual/default_dripstone_particle","value":{"type":"flame"}}"##,
+            ),
+            (
+                "predicate/a",
+                r##"{"type":"environment_attribute_check","attribute":"visual/ambient_particles","value":[{"particle":{"type":"ash"},"probability":0.5}]}"##,
+            ),
+            (
+                "predicate/a",
+                r##"{"type":"environment_attribute_check","attribute":"audio/background_music","value":{"default":{"sound":{"sound_id":"music.absent","range":"far"},"min_delay":1,"max_delay":0}}}"##,
+            ),
+            (
+                "predicate/a",
+                r##"{"type":"environment_attribute_check","attribute":"audio/ambient_sounds","value":{"loop":"ambient.cave","mood":{"sound":"ambient.cave","tick_delay":1,"block_search_extent":1,"offset":2},"additions":{"sound":"ambient.cave","tick_chance":1}}}"##,
+            ),
+            (
+                "predicate/a",
+                r##"{"type":"environment_attribute_check","attribute":"gameplay/natural_mob_spawns","value":{"spawns_by_category":{"monster":[{"type":"zombi"}]},"spawn_costs":{"zombie":{"energy_budget":1,"charge":1}}}}"##,
+            ),
         ] {
             assert_eq!(with(&v, &[(path, json)]), None, "{path}: {json}");
         }
+        // A component may name a tag the pack itself adds.
+        let own_tag = [
+            ("tags/block/new", r#"{"values":["stone"]}"#),
+            (
+                "recipe/a",
+                r##"{"type":"stonecutting","ingredient":"stone","result":{"id":"stone","components":{"can_break":{"blocks":"#t:new"}}}}"##,
+            ),
+        ];
+        assert_eq!(with(&v, &own_tag), None);
+        assert!(with(&v, &own_tag[1..]).is_some_and(|r| r.contains("Missing tag")));
     }
 
     /// Every environment attribute has the form of its value.
@@ -1826,6 +2036,11 @@ mod tests {
                 "advancement/a",
                 r#"{"criteria":{"c":{"trigger":"recipe_unlocked","conditions":{"recipes":"t:absent"}}}}"#,
                 "does not exist",
+            ),
+            (
+                "advancement/a",
+                r#"{"display":{"icon":"stone","title":{"txt":"a"},"description":"d","background":"block/stone"},"criteria":{"c":{"trigger":"tick"}}}"#,
+                "title: Failed to parse",
             ),
             ("advancement/a", root("").as_str(), "without a background"),
             ("advancement/a", root(r#","background":"block/stone"},"parent":"t:b","x":{"y":1"#).as_str(), "not a root"),
@@ -2224,6 +2439,237 @@ mod tests {
                 "environment_attribute_check",
                 r##""attribute":"gameplay/bed_rule","value":{"can_sleep":"always"}"##,
                 "no can_set_spawn",
+            ),
+            // What a component holds.
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"food":{}}}"##,
+                "No key nutrition",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"enchantments":{"sharpnes":5}}}"##,
+                "Failed to get element minecraft:sharpnes",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"enchantments":{"sharpness":256}}}"##,
+                "Value 256 outside of range [1:255]",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"custom_name":{"txt":"a"}}}"##,
+                "No matching codec found",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"custom_name":{"text":"a","color":"pinkish"}}}"##,
+                "Invalid color name",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"custom_name":{"selector":"@e[type=t:absent]"}}}"##,
+                "No matching codec found",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"unbreakable":true}}"##,
+                "Not a map",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"can_break":{"blocks":"#t:absent"}}}"##,
+                "Missing tag",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"jukebox_playable":"t:absent"}}"##,
+                "Failed to get element t:absent",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"custom_data":{"a":[null]}}}"##,
+                "a null",
+            ),
+            ("predicate/a", "match_tool", r##""predicate":{"components":{"food":{}}}"##, "No key nutrition"),
+            // A number is not a boolean, nor the reverse.
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"enchantment_glint_override":1}}"##,
+                "Not a boolean",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"max_stack_size":true}}"##,
+                "Not a number",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"dyed_color":[true,1,1]}}"##,
+                "Not a number",
+            ),
+            (
+                "recipe/a",
+                "stonecutting",
+                r##""ingredient":"stone","result":{"id":"stone","components":{"custom_name":{"text":"a","bold":1}}}"##,
+                "Not a boolean",
+            ),
+            ("item_modifier/a", "set_count", r##""count":2,"add":1"##, "add: not a boolean"),
+            ("item_modifier/a", "set_count", r##""count":true"##, "not an object"),
+            ("context_float_provider/a", "enchantment_level", r##""amount":true"##, "not an object"),
+            ("predicate/a", "match_tool", r##""predicate":{"count":true}"##, "count: not a number"),
+            // Texts.
+            ("item_modifier/a", "set_lore", r##""lore":[{"txt":"a"}],"mode":"append""##, "No matching codec found"),
+            (
+                "item_modifier/a",
+                "set_name",
+                r##""name":{"text":"a","hover_event":{"action":"show_text"}}"##,
+                "No key value",
+            ),
+            (
+                "item_modifier/a",
+                "set_written_book_pages",
+                r##""pages":[{"filtered":"a"}],"mode":"append""##,
+                "No key raw",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"written_book_content":{"pages":{"contains":[{"raw":"a"}]}}}}"##,
+                "No matching codec found",
+            ),
+            // The same entry written twice.
+            (
+                "item_modifier/a",
+                "set_enchantments",
+                r##""enchantments":{"sharpness":1,"minecraft:sharpness":2}"##,
+                "twice",
+            ),
+            ("item_modifier/a", "toggle_tooltips", r##""toggles":{"lore":true,"minecraft:lore":true}"##, "twice"),
+            (
+                "predicate/a",
+                "entity_properties",
+                r##""entity":"this","predicate":{"team":"a","minecraft:team":"b"}"##,
+                "twice",
+            ),
+            (
+                "predicate/a",
+                "entity_properties",
+                r##""entity":"this","predicate":{"effects":{"speed":{},"minecraft:speed":{}}}"##,
+                "twice",
+            ),
+            (
+                "predicate/a",
+                "entity_properties",
+                r##""entity":"this","predicate":{"type_specific/player":{"recipes":{"a":true,"minecraft:a":true}}}"##,
+                "twice",
+            ),
+            (
+                "predicate/a",
+                "match_tool",
+                r##""predicate":{"predicates":{"damage":{},"minecraft:damage":{}}}"##,
+                "twice",
+            ),
+            // A pattern of blanks only.
+            ("recipe/a", "crafting_shaped", r##""pattern":["  ","  "],"key":{},"result":"stone""##, "blank"),
+            ("recipe/a", "crafting_shaped", r##""pattern":[""],"key":{},"result":"stone""##, "blank"),
+            // Particles, sounds and spawns an environment attribute is compared to.
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/default_dripstone_particle","value":{"type":"flam"}"##,
+                "unknown minecraft:particle_type",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/default_dripstone_particle","value":{"type":"dust"}"##,
+                "No key",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/default_dripstone_particle","value":{"type":"shriek"}"##,
+                "No key delay",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/default_dripstone_particle","value":{"type":"shriek","delay":true}"##,
+                "Not a number",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/default_dripstone_particle","value":{"type":"block","block_state":{"Name":"stone"}}"##,
+                "Unknown block",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/default_dripstone_particle","value":{"type":"item","item":{"id":"stone","components":{"max_stack_size":500}}}"##,
+                "within range [1;99]",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"visual/ambient_particles","value":[{"particle":{"type":"ash"},"probability":1.5}]"##,
+                "between 0 and 1",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"audio/background_music","value":{"default":{"sound":"music.absent","min_delay":1,"max_delay":2}}"##,
+                "unknown minecraft:sound_event",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"audio/background_music","value":{"creative":{"sound":"music.end","min_delay":-1,"max_delay":2}}"##,
+                "min_delay: -1",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"audio/ambient_sounds","value":{"mood":{"sound":"ambient.cave"}}"##,
+                "no tick_delay",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"audio/ambient_sounds","value":{"additions":[{"sound":"ambient.cave"}]}"##,
+                "no tick_chance",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"gameplay/natural_mob_spawns","value":{"spawns_by_category":{}}"##,
+                "no spawn_costs",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"gameplay/natural_mob_spawns","value":{"spawns_by_category":{"monsters":[]},"spawn_costs":{}}"##,
+                "unknown value",
+            ),
+            (
+                "predicate/a",
+                "environment_attribute_check",
+                r##""attribute":"gameplay/natural_mob_spawns","value":{"spawns_by_category":{},"spawn_costs":{"zombie":{"energy_budget":1}}}"##,
+                "no charge",
             ),
             // Ids.
             ("context_int_provider/a", "storage", r#""storage":"T:a","path":"a""#, "not an id"),

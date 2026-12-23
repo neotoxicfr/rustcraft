@@ -335,7 +335,7 @@ fn style_into(map: &[(String, Nbt)], d: Known<'_>, out: &mut Fields) -> Option<S
         out.extend(r.value.map(|v| (key.to_owned(), v)));
     };
     field("color", &text_color);
-    field("shadow_color", &shadow_color);
+    field("shadow_color", &|v| shadow_color(v, d));
     for key in ["bold", "italic", "underlined", "strikethrough", "obfuscated"] {
         field(key, &|v| component_value::read(&Shape::Bool, v, d));
     }
@@ -506,7 +506,7 @@ fn hover_event(v: &Nbt, d: Known<'_>) -> Read {
             "show_entity" => {
                 let id = get(map, "id").map_or_else(|| no_key("id", v), |v| text_or(named(ENTITY, v, d)));
                 all.required("id", id);
-                all.required("uuid", get(map, "uuid").map_or_else(|| no_key("uuid", v), uuid));
+                all.required("uuid", get(map, "uuid").map_or_else(|| no_key("uuid", v), |v| uuid(v, d)));
                 all.strict("name", get(map, "name").map(|v| read(v, d)));
             }
             _ => return false,
@@ -516,8 +516,8 @@ fn hover_event(v: &Nbt, d: Known<'_>) -> Read {
 }
 
 /// Entity identifier: four integers, or its text.
-fn uuid(v: &Nbt) -> Read {
-    ints(v, 4).or_else(|| match v.as_str() {
+fn uuid(v: &Nbt, d: Known<'_>) -> Read {
+    ints(v, 4, d).or_else(|| match v.as_str() {
         Some(s) => match uuid_ints(s) {
             Some(ints) => Read::ok(Nbt::IntArray(ints.to_vec())),
             None => Read::err(format!("Invalid UUID {s}: Invalid UUID string: {s}")),

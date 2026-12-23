@@ -220,6 +220,15 @@ fn number(v: &Nbt) -> Option<Num> {
     })
 }
 
+fn is_json(d: Known<'_>) -> bool {
+    d.is_some_and(|d| d.json)
+}
+
+/// [`number`], a boolean of a JSON file not being one.
+fn number_in(v: &Nbt, d: Known<'_>) -> Option<Num> {
+    if is_json(d) && matches!(v, Nbt::Byte(_)) { None } else { number(v) }
+}
+
 /// The elements of a list or of an array.
 pub(crate) fn elements(v: &Nbt) -> Option<Cow<'_, [Nbt]>> {
     Some(match v {
@@ -360,6 +369,10 @@ pub(crate) fn read(shape: &Shape, v: &Nbt, d: Known<'_>) -> Read {
             Nbt::Compound(_) => Read::ok(Nbt::Compound(Vec::new())),
             v => not_a_map(v),
         },
+        Shape::Bool if is_json(d) => match v {
+            Nbt::Byte(_) => Read::ok(v.clone()),
+            _ => Read::err("Not a boolean"),
+        },
         Shape::Bool
         | Shape::Int(..)
         | Shape::AnyInt
@@ -368,11 +381,11 @@ pub(crate) fn read(shape: &Shape, v: &Nbt, d: Known<'_>) -> Read {
         | Shape::Float(..)
         | Shape::AnyFloat
         | Shape::Double
-        | Shape::UnsignedByte => match number(v) {
+        | Shape::UnsignedByte => match number_in(v, d) {
             Some(n) => read_number(shape, n),
             None => Read::err(NOT_A_NUMBER),
         },
-        Shape::Color => reals_or_int(v, 3, |c| color(1.0, c[0], c[1], c[2])),
+        Shape::Color => reals_or_int(v, 3, d, |c| color(1.0, c[0], c[1], c[2])),
         Shape::Str(max) => match v {
             Nbt::String(s) => bounded(s, *max),
             _ => Read::err(NOT_A_STRING),
@@ -460,9 +473,9 @@ pub(crate) fn read(shape: &Shape, v: &Nbt, d: Known<'_>) -> Read {
         Shape::TypedData(registry) => free_data(v, d).then(|data| typed_data(registry, v, data, d)),
         Shape::Kinds(kinds) => kind(kinds, v, d),
         Shape::HiddenEffect => record(EFFECT_DETAILS, v, d),
-        Shape::BlockPos => ints(v, 3),
+        Shape::BlockPos => ints(v, 3, d),
         Shape::BlockProperties => entries(v, |k, v| block_property(k, v, d), |k| format!("'{k}'")),
-        Shape::Bounds(reals) => bounds(v, *reals),
+        Shape::Bounds(reals) => bounds(v, *reals, d),
         Shape::ObjectText => object_text(v, d),
         Shape::PropertyMatch => {
             if matches!(v, Nbt::String(_)) {
@@ -520,17 +533,17 @@ fn color(a: f32, r: f32, g: f32, b: f32) -> i32 {
 }
 
 /// Colour with its opacity last: an integer, or four reals.
-pub(crate) fn shadow_color(v: &Nbt) -> Read {
-    reals_or_int(v, 4, |c| color(c[3], c[0], c[1], c[2]))
+pub(crate) fn shadow_color(v: &Nbt, d: Known<'_>) -> Read {
+    reals_or_int(v, 4, d, |c| color(c[3], c[0], c[1], c[2]))
 }
 
 /// An integer, or `n` reals that `of` gathers in one.
-fn reals_or_int(v: &Nbt, n: usize, of: impl Fn(&[f32]) -> i32) -> Read {
-    if let Some(i) = number(v) {
+fn reals_or_int(v: &Nbt, n: usize, d: Known<'_>, of: impl Fn(&[f32]) -> i32) -> Read {
+    if let Some(i) = number_in(v, d) {
         return Read::ok(Nbt::Int(i.as_i32()));
     }
     Read::err(NOT_A_NUMBER).or_else(|| {
-        list(v, 0, NO_MAX, |e| read(&Shape::AnyFloat, e, None)).then(|l| {
+        list(v, 0, NO_MAX, |e| read(&Shape::AnyFloat, e, d)).then(|l| {
             let reals: Vec<f32> =
                 elements(&l).unwrap_or_default().iter().filter_map(|e| number(e).map(Num::as_f32)).collect();
             let wrong = format!("Input is not a list of {n} elements");
@@ -571,9 +584,9 @@ fn item(v: &Nbt, d: Known<'_>) -> Read {
 }
 
 /// `n` integers.
-pub(crate) fn ints(v: &Nbt, n: usize) -> Read {
+pub(crate) fn ints(v: &Nbt, n: usize, d: Known<'_>) -> Read {
     let Some(items) = elements(v) else { return Read::err("Not a list") };
-    let Some(ints) = items.iter().map(|e| number(e).map(Num::as_i32)).collect::<Option<Vec<i32>>>() else {
+    let Some(ints) = items.iter().map(|e| number_in(e, d).map(Num::as_i32)).collect::<Option<Vec<i32>>>() else {
         return Read::err(format!("Some elements are not ints: {}", tag_text(v)));
     };
     let wrong = format!("Input is not a list of {n} ints");
@@ -944,8 +957,8 @@ fn block_property(k: &str, v: &Nbt, d: Known<'_>) -> (Read, Read) {
 
 /// Quantity: a number, or an object whose `min` and `max` are optional, `min` not above `max`.
 /// Two equal bounds are written as the number.
-pub(crate) fn bounds(v: &Nbt, reals: bool) -> Read {
-    let one = |v: &Nbt| match number(v) {
+pub(crate) fn bounds(v: &Nbt, reals: bool, d: Known<'_>) -> Read {
+    let one = |v: &Nbt| match number_in(v, d) {
         Some(n) if reals => Read::ok(Nbt::Double(n.as_f64())),
         Some(n) => Read::ok(Nbt::Int(n.as_i32())),
         None => Read::err(NOT_A_NUMBER),
@@ -990,7 +1003,7 @@ fn collection(shape: &Shape, v: &Nbt, d: Known<'_>) -> Read {
     let counted = |e: &Nbt| {
         let Nbt::Compound(map) = e else { return not_a_map(e) };
         let test = get(map, "test").map_or_else(|| no_key("test", e), |v| read(shape, v, d));
-        let count = get(map, "count").map_or_else(|| no_key("count", e), |v| bounds(v, false));
+        let count = get(map, "count").map_or_else(|| no_key("count", e), |v| bounds(v, false, d));
         let value = test.value.zip(count.value);
         Read {
             value: value.map(|(t, c)| Nbt::Compound(vec![("test".to_owned(), t), ("count".to_owned(), c)])),
@@ -998,7 +1011,7 @@ fn collection(shape: &Shape, v: &Nbt, d: Known<'_>) -> Read {
         }
     };
     field("count", &|v| list(v, 0, NO_MAX, counted));
-    field("size", &|v| bounds(v, false));
+    field("size", &|v| bounds(v, false, d));
     Read { value: Some(Nbt::Compound(out)), error: wrong.message() }
 }
 
@@ -1006,7 +1019,7 @@ fn collection(shape: &Shape, v: &Nbt, d: Known<'_>) -> Read {
 pub(crate) fn profile(v: &Nbt, d: Known<'_>) -> Read {
     let full = match v {
         Nbt::Compound(map) => {
-            let id = get(map, "id").map(|v| ints(v, 4));
+            let id = get(map, "id").map(|v| ints(v, 4, d));
             let name = get(map, "name").map(player_name);
             let properties = get(map, "properties").map(|v| profile_properties(v, d));
             let error = |r: &Option<Read>| r.as_ref().and_then(|r| r.error.clone());
