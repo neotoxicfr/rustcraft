@@ -833,7 +833,7 @@ fn a_spit_tells_its_velocity_when_pushed() {
     for _ in 0..12 {
         p.s.projectiles_tick();
     }
-    assert!(there(&p, id).track.seen, "not shown to the player");
+    assert!(there(&p, id).track.observers.any(), "not shown to the player");
     assert_eq!(told(&mut p), 0, "velocity told in free flight");
     let from = there(&p, id).pos;
     let area = there(&p, id).bbox();
