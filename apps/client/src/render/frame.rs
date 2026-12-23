@@ -288,6 +288,7 @@ impl Renderer {
             let frame_draws = fog_cull::FrameDraws {
                 farthest_fog_piercing_draw: self.farthest_fog_piercing_draw(local),
                 improved_transparency: oit_on,
+                depth_read: depths_read.world,
             };
             let fog_reach =
                 if self.fog_cull_suspended { None } else { fog_cull::FogReach::of_frame(env, frame_draws, fog_paths) };

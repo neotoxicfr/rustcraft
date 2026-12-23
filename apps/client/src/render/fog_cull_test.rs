@@ -52,7 +52,8 @@ const BELOW_SKY_RIM: FogCullPaths = FogCullPaths { below_sky_rim: true, ..DEFAUL
 const AGAINST_SKY: FogCullPaths = FogCullPaths { against_sky: true, ..DEFAULT_PATHS };
 
 /// A frame whose only draws that matter to the cull are its terrain and its sky.
-const TERRAIN_ALONE: FrameDraws = FrameDraws { farthest_fog_piercing_draw: 0.0, improved_transparency: false };
+const TERRAIN_ALONE: FrameDraws =
+    FrameDraws { farthest_fog_piercing_draw: 0.0, improved_transparency: false, depth_read: false };
 
 /// A frame with a fog-piercing draw reaching `blocks` from the eye.
 fn piercing_draw_at(blocks: f64) -> FrameDraws {
@@ -478,6 +479,31 @@ fn no_hidden_section_stands_nearer_than_the_fog_piercing_bound() {
     // The bound may not count the safety blocks: the model overflow takes most of them back.
     let room_past_safety = least_room_before_a_hidden_section(|reach| reach.nearest_hidden_point() + SAFETY_BLOCKS);
     assert!(room_past_safety < 0.0, "fault not caught: bound taken past the safety blocks ({room_past_safety})");
+}
+
+/// The game writes the depth of the sections its fog hides: an effect that reads it must find them.
+#[test]
+fn an_effect_that_reads_the_depth_keeps_every_section() {
+    let read = FrameDraws { depth_read: true, ..TERRAIN_ALONE };
+    for (frame, paths) in frames_that_cull() {
+        // No switch brings the cull back, and the walk is no longer cut either.
+        let paths = FogCullPaths { under_improved_transparency: true, cuts_walk: true, ..paths };
+        let alone = FogReach::of_frame(&frame, TERRAIN_ALONE, paths);
+        assert!(alone.is_some() && walk_sight_limit(alone, paths) > 0.0);
+        for draws in [read, FrameDraws { improved_transparency: true, ..read }] {
+            let reach = FogReach::of_frame(&frame, draws, paths);
+            assert_eq!((reach, walk_sight_limit(reach, paths)), (None, f64::INFINITY));
+        }
+    }
+    // In the Nether, a far section goes, then stays.
+    let (nether, paths) = frames_that_cull()[0];
+    let reached: Vec<ReachedSection> = vec![(0, 0, 0), (20, 0, 0)];
+    let mut drawn = DrawnSections::default();
+    for (draws, kept) in [(TERRAIN_ALONE, &reached[..1]), (read, &reached[..])] {
+        let reach = FogReach::of_frame(&nether, draws, paths);
+        drawn.refresh(&reached, 1, [8.0, f64::from(MIN_Y) + 8.0, 8.0], MIN_Y, reach);
+        assert_eq!(drawn.sections(&reached), kept, "{draws:?}");
+    }
 }
 
 #[test]
