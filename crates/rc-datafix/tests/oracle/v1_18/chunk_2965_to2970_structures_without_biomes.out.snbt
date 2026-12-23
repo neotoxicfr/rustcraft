@@ -1,0 +1,52 @@
+{
+    Status: "full",
+    structures: {
+        starts: {
+            "minecraft:fortress": {id: "minecraft:fortress"},
+            "minecraft:swamp_hut": {id: "minecraft:swamp_hut"},
+            "minecraft:desert_pyramid": {id: "minecraft:desert_pyramid"},
+            "minecraft:bastion_remnant": {id: "minecraft:bastion_remnant"},
+            "minecraft:shipwreck": {id: "minecraft:shipwreck"},
+            "minecraft:pillager_outpost": {id: "minecraft:pillager_outpost"},
+            "minecraft:ruined_portal": {id: "minecraft:ruined_portal"},
+            "minecraft:buried_treasure": {id: "minecraft:buried_treasure"},
+            "minecraft:end_city": {id: "minecraft:end_city"},
+            "minecraft:jungle_pyramid": {id: "minecraft:jungle_pyramid"},
+            "minecraft:stronghold": {id: "minecraft:stronghold"},
+            "minecraft:igloo": {id: "minecraft:igloo"},
+            "minecraft:village_plains": {id: "minecraft:village_plains"},
+            "minecraft:nether_fossil": {id: "minecraft:nether_fossil"},
+            "minecraft:mansion": {id: "minecraft:mansion"},
+            "minecraft:mineshaft": {
+                ChunkZ: 2,
+                id: "minecraft:mineshaft",
+                Children: [{id: "MSCorridor", GD: 0}],
+                references: 0,
+                ChunkX: 1
+            },
+            "minecraft:monument": {id: "minecraft:monument"},
+            "minecraft:ocean_ruin_cold": {id: "minecraft:ocean_ruin_cold"}
+        },
+        References: {
+            "minecraft:fortress": [L; 1],
+            "minecraft:swamp_hut": [L; 1],
+            "minecraft:desert_pyramid": [L; 1],
+            "minecraft:bastion_remnant": [L; 1],
+            "minecraft:shipwreck": [L; 1],
+            "minecraft:pillager_outpost": [L; 1],
+            "minecraft:ruined_portal": [L; 1],
+            "minecraft:buried_treasure": [L; 1],
+            "minecraft:end_city": [L; 1],
+            "minecraft:jungle_pyramid": [L; 1],
+            "minecraft:stronghold": [L; 1],
+            "minecraft:igloo": [L; 1],
+            "minecraft:village_plains": [L; 1, 2],
+            "minecraft:nether_fossil": [L; 1],
+            "minecraft:mansion": [L; 1],
+            "minecraft:mineshaft": [L; 1],
+            "minecraft:monument": [L; 1],
+            "minecraft:ocean_ruin_cold": [L; 1]
+        }
+    },
+    DataVersion: 2965
+}

@@ -1,0 +1,1 @@
+{Level: {Status: "noise", Sections: [{Y: 0L, Palette: [5, {Name: "minecraft:air"}, {Name: "minecraft:bedrock"}], BlockStates: [286331153, 286331153, 286331153, 286331153, 286331153, 286331153, 286331153, 286331153, 1.0d, 1.0d, 1.0d, 1.0d, 1.0d, 1.0d, 1.0d, 1.0d]}]}, __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}}

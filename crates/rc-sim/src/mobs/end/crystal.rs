@@ -10,6 +10,8 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::{AddEntity, Meta};
 
 use super::super::mob::Ent;
+use super::super::track::{Observers, ShownFrom};
+use crate::lan::Audience;
 use rc_physics::Aabb;
 use crate::nbtio::{self, int};
 use crate::server::Server;
@@ -39,7 +41,8 @@ pub struct Crystal {
     pub invulnerable: bool,
     pub time: i32,
     pub removed: bool,
-    pub seen: bool,
+    /// Clients holding it.
+    pub(crate) observers: Observers,
     meta_dirty: bool,
     nbt: Nbt,
     /// Rank in the entity walk (`walk::next_rank`), stamped when it enters the list.
@@ -63,7 +66,7 @@ impl Crystal {
             invulnerable: false,
             time: 0,
             removed: false,
-            seen: false,
+            observers: Observers::default(),
             meta_dirty: false,
             nbt: Nbt::Compound(Vec::new()),
             rank: crate::walk::next_rank(),
@@ -430,36 +433,35 @@ impl Server {
         }
         let (x, y, z) = (f64::from(above[0]), f64::from(above[1]), f64::from(above[2]));
         let area = rc_physics::Aabb { min: [x, y, z], max: [x + 1.0, y + 2.0, z + 1.0] };
-        let busy = self.mobs.list.iter().any(|o| !o.removed && o.touches(&area))
-            || (self.game_mode != 3 && !self.life.vit.dead && self.player_aabb().intersects(&area))
-            || self.mobs.end.crystals.iter().any(|c| !c.removed && c.bbox().intersects(&area))
-            || self.life.drops.iter().any(|d| {
-                let b = rc_physics::Aabb {
-                    min: [d.pos[0] - 0.125, d.pos[1], d.pos[2] - 0.125],
-                    max: [d.pos[0] + 0.125, d.pos[1] + 0.25, d.pos[2] + 0.125],
-                };
-                b.intersects(&area)
-            });
-        if busy {
+        // Any entity in the two cells above, whatever it is (a dropped item, an arrow, a painting).
+        if self.any_entity_in(&area) {
             return false;
         }
         self.spawn_crystal([x + 0.5, y, z + 0.5], 0.0, false);
+        self.game_event_block("minecraft:entity_place", above, Some(Ent::Player), None);
         self.fight_try_respawn();
         true
     }
 
-    /// Whether the installed player's client is shown crystal `c` (range 16 chunks).
-    fn crystal_visible(&self, c: &Crystal) -> bool {
-        let range = (16.0f64 * 16.0).min(f64::from(self.view) * 16.0);
-        let chunk = ((c.pos[0].floor() as i32) >> 4, (c.pos[2].floor() as i32) >> 4);
-        let (dx, dz) = (self.pos[0] - c.pos[0], self.pos[2] - c.pos[2]);
-        !c.removed && dx * dx + dz * dz <= range * range && self.sent.contains(&chunk)
+    /// Where crystal `c` is shown from (range 16 chunks; `None`: removed).
+    fn crystal_shown_from(&self, c: &Crystal) -> Option<ShownFrom> {
+        (!c.removed).then(|| self.shown_from(c.pos, 16))
     }
 
-    /// Pairing: add, then the data that differ from the defaults.
-    fn crystal_pair(&self, c: &mut Crystal) {
-        c.seen = true;
-        c.meta_dirty = false;
+    fn crystal_pair_or_unpair(&self, c: &mut Crystal, to: Audience, pair: bool, shared: bool) {
+        self.to_audience(to, || {
+            if pair {
+                self.crystal_pair(c, shared);
+            } else {
+                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![c.id])));
+            }
+        });
+    }
+
+    /// Pairing: add, then the data that differ from the defaults. `shared`: others hold it, and a
+    /// changed beam or base is still to be sent to them.
+    fn crystal_pair(&self, c: &mut Crystal, shared: bool) {
+        c.meta_dirty &= shared;
         // Where and how fast it was when last sent: pushed since without a word, a newcomer is
         // shown its old place, as in the game.
         let (pos, velocity) = c.track.announce_state(c.pos, c.vel);
@@ -491,10 +493,12 @@ impl Server {
     /// pass (a camera change: the game runs a moved player's entity tracking right away).
     pub(crate) fn pair_crystal_with_installed_player(&mut self, id: i32) {
         let mut list = std::mem::take(&mut self.mobs.end.crystals);
-        if let Some(c) = list.iter_mut().find(|c| c.id == id && !c.seen)
-            && self.crystal_visible(c)
+        if let Some(c) = list.iter_mut().find(|c| c.id == id)
+            && let Some(at) = self.crystal_shown_from(c)
         {
-            self.crystal_pair(c);
+            c.observers = self.pair_installed_player(c.observers, at, |to, pair, shared| {
+                self.crystal_pair_or_unpair(c, to, pair, shared);
+            });
         }
         self.mobs.end.crystals = list;
     }
@@ -511,16 +515,18 @@ impl Server {
         }
         // A slime block's launch is no send of its own: the velocity known to the clients stays.
         let vel = if pushed { c.vel } else { c.track.announce_state(c.pos, c.vel).1 };
-        if !c.seen {
+        if !c.observers.any() {
             c.track.sent_to_nobody(c.pos, vel);
             return;
         }
         c.track.needs_sync = true;
-        self.track_object(&mut c.track, c.id, c.pos, vel, c.on_ground, i32::MAX);
-        if meta {
-            let values = vec![(8, Meta::BlockPos(c.beam)), (9, Meta::Bool(c.show_bottom))];
-            let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
-        }
+        self.to_audience(Audience::of(c.observers), || {
+            self.track_object(&mut c.track, c.id, c.pos, vel, c.on_ground, i32::MAX);
+            if meta {
+                let values = vec![(8, Meta::BlockPos(c.beam)), (9, Meta::Bool(c.show_bottom))];
+                let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
+            }
+        });
     }
 
     /// Network tracking of a crystal (range 16 chunks): nothing at fixed intervals; its position
@@ -533,17 +539,13 @@ impl Server {
         let mut list = std::mem::take(&mut self.mobs.end.crystals);
         for c in &mut list {
             c.track.begin(c.pos, c.vel, c.on_ground);
-            let visible = self.crystal_visible(c);
-            if visible && !c.seen {
-                self.crystal_pair(c);
-            } else if !visible && c.seen {
-                c.seen = false;
-                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![c.id])));
-            }
+            let at = self.crystal_shown_from(c);
+            c.observers = self.update_observers(c.observers, at, |to, pair, shared| {
+                self.crystal_pair_or_unpair(c, to, pair, shared);
+            });
             self.crystal_send_changes(c);
         }
-        list.retain(|c| !c.removed || c.seen);
-        // Removed ones still seen leave on the next pass (already marked invisible).
+        // Removed ones were just taken from the clients that held them.
         list.retain(|c| !c.removed);
         list.append(&mut self.mobs.end.crystals);
         self.mobs.end.crystals = list;

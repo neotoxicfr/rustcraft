@@ -1,0 +1,19 @@
+{
+    DataVersion: 2852,
+    data: {
+        seed: 7L,
+        dimensions: {
+            "minecraft:overworld": {
+                type: "minecraft:overworld",
+                generator: {
+                    type: "minecraft:flat",
+                    settings: {
+                        biome: "plains",
+                        layers: [{block: "grass", height: 1}],
+                        structures: {stronghold: {count: 1}}
+                    }
+                }
+            }
+        }
+    }
+}

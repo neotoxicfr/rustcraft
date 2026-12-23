@@ -1,0 +1,6 @@
+{
+    bonus_chest: 0b,
+    seed: 5L,
+    generate_features: 1b,
+    dimensions: {"minecraft:overworld": {type: "minecraft:overworld", generator: {type: "my:sky"}}}
+}

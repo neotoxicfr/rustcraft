@@ -164,7 +164,7 @@ impl Server {
     fn team_change_reaches_waypoints(&mut self, ev: &ScoreEvent) {
         let ScoreEvent::Team { name, mode, members, .. } = ev else { return };
         match mode {
-            3 | 4 => self.waypoints_team_changed(members),
+            3 | 4 => self.waypoints_team_joined_or_left(members),
             2 => {
                 let players = self.cmd.scores.team(name).map(|t| t.players.clone()).unwrap_or_default();
                 self.waypoints_team_changed(&players);

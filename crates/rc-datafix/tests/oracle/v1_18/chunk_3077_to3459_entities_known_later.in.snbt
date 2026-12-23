@@ -1,0 +1,16 @@
+{
+    DataVersion: 3077,
+    entities: [
+        {id: "minecraft:goat"},
+        {id: "minecraft:allay", Inventory: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {id: "minecraft:item", Item: {id: "minecraft:pottery_shard_archer", Count: 1b}}
+    ],
+    block_entities: [
+        {id: "minecraft:hanging_sign", Text1: "{\"text\":\"x\"}"},
+        {
+            id: "minecraft:chiseled_bookshelf",
+            Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]
+        },
+        {id: "minecraft:sculk_catalyst"}
+    ]
+}

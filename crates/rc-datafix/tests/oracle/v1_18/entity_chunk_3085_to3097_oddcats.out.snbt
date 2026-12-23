@@ -1,0 +1,17 @@
+{
+    DataVersion: 3085,
+    Entities: [
+        {CatType: 1.9f, variant: "minecraft:black", id: "minecraft:cat"},
+        {CatType: 4294967297L, variant: "minecraft:black", id: "minecraft:cat"},
+        {CatType: "british", variant: "british", id: "minecraft:cat"},
+        {CatType: "minecraft:british", variant: "minecraft:british_shorthair", id: "minecraft:cat"},
+        {CatType: -0.5d, variant: "minecraft:tabby", id: "minecraft:cat"},
+        {CatType: [I; 1], variant: [I; 1], id: "minecraft:cat"},
+        {CatType: 4, variant: "minecraft:british_shorthair", id: "minecraft:cat"},
+        {Variant: 0.9f, variant: "minecraft:temperate", id: "minecraft:frog"},
+        {Variant: 4294967298L, variant: "minecraft:cold", id: "minecraft:frog"},
+        {Variant: {a: 1}, variant: {a: 1}, id: "minecraft:frog"},
+        {variant: 5, facing: 2, id: "minecraft:painting"},
+        {HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}
+    ]
+}

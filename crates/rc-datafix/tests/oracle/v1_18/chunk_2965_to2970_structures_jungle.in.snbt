@@ -1,0 +1,36 @@
+{
+    DataVersion: 2965,
+    sections: [
+        {
+            Y: 0b,
+            biomes: {
+                palette: [
+                    "minecraft:badlands",
+                    "minecraft:beach",
+                    "minecraft:warm_ocean",
+                    "minecraft:savanna",
+                    "minecraft:savanna",
+                    "minecraft:savanna"
+                ]
+            }
+        },
+        {Y: 1b, biomes: {palette: ["minecraft:desert", "minecraft:desert"]}},
+        {Y: 2b, biomes: {palette: ["bamboo_jungle", "jungle", "minecraft:sparse_jungle"]}}
+    ],
+    structures: {
+        starts: {
+            mineshaft: {id: "mineshaft"},
+            shipwreck: {id: "shipwreck"},
+            ocean_ruin: {id: "ocean_ruin"},
+            village: {id: "village"},
+            ruined_portal: {id: "ruined_portal"}
+        },
+        References: {
+            mineshaft: [L; 1],
+            shipwreck: [L; 1],
+            ocean_ruin: [L; 1],
+            village: [L; 1],
+            ruined_portal: [L; 1]
+        }
+    }
+}

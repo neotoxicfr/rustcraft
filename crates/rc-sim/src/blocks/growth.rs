@@ -19,7 +19,7 @@ const WAX_ON_SOUND: &str = "minecraft:item.honeycomb.wax_on";
 const WAX_ON_EVENT: i32 = 3003;
 
 /// Sound of a block transformer (`sound`: an identifier, or an inline sound with `sound_id`).
-fn transform_sound(v: &Value) -> Option<&str> {
+pub(crate) fn transform_sound(v: &Value) -> Option<&str> {
     match v {
         Value::String(s) => Some(s),
         o => o["sound_id"].as_str(),
@@ -27,7 +27,7 @@ fn transform_sound(v: &Value) -> Option<&str> {
 }
 
 /// World event of a transformer's particles (`particle`): scraping, wax on, wax off; 0 for none.
-fn transform_particle_event(particle: Option<&str>) -> i32 {
+pub(crate) fn transform_particle_event(particle: Option<&str>) -> i32 {
     match particle {
         Some("scrape") => 3005,
         Some("wax_on") => WAX_ON_EVENT,
@@ -131,39 +131,27 @@ impl Server {
             "minecraft:bone_meal" => self.bone_meal_use(slot, clicked, face),
             "minecraft:honeycomb" => self.wax_use(slot, clicked, &stack),
             "minecraft:potion" => self.water_bottle_on_mud(slot, clicked, face), // G6-F01
-            // G5-F10: item uses on a block, followed by the common trigger
-            // `item_used_on_block` (stack from before the use) when the use succeeds.
-            "minecraft:compass" | "minecraft:brush" | "minecraft:debug_stick" | "minecraft:shears" => {
-                let ok = match stack.id.as_str() {
-                    "minecraft:brush" => {
-                        self.mobs.interaction_swing = InteractSwing::None;
-                        self.brush_use_on(slot)
-                    }
-                    "minecraft:debug_stick" => self.debug_stick_use(slot, clicked, true),
-                    // Compass off lodestone, shears off plant head: common use
-                    // (transformer carried by the stack, if any).
-                    id => {
-                        let own = if id == "minecraft:compass" {
-                            self.compass_use_on(slot, clicked)
-                        } else {
-                            self.shears_trim_head(slot, clicked, &stack)
-                        };
-                        own || self
-                            .transformer_of(&stack)
-                            .is_some_and(|t| self.transform_use(slot, &stack, &t, clicked, face))
-                    }
+            // G5-F10: item uses on a block.
+            "minecraft:brush" => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                self.brush_use_on(slot)
+            }
+            "minecraft:debug_stick" => self.debug_stick_use(slot, clicked, true),
+            // Compass off lodestone, shears off plant head: common use (transformer carried by the
+            // stack, if any).
+            id @ ("minecraft:compass" | "minecraft:shears") => {
+                let own = if id == "minecraft:compass" {
+                    self.compass_use_on(slot, clicked)
+                } else {
+                    self.shears_trim_head(slot, clicked, &stack)
                 };
-                if ok {
-                    self.trig_location("minecraft:item_used_on_block", clicked, Some(&stack));
-                }
-                ok
+                own || self.transformer_of(&stack).is_some_and(|t| self.transform_use(slot, &stack, &t, clicked, face))
             }
             // Minecarts: placed on a rail (G5-F10), the item goes away except in creative.
             id if id.ends_with("minecart") => {
                 let placed = self.place_minecart(&stack, clicked).is_some();
                 if placed {
                     self.consume_held(slot);
-                    self.trig_location("minecraft:item_used_on_block", clicked, Some(&stack));
                 }
                 placed
             }
@@ -698,7 +686,7 @@ impl Server {
     // --- Block transformers (axe, hoe, shovel). ---
 
     /// Transformer carried by the item (component, otherwise the item's default one).
-    fn transformer_of(&self, s: &Stack) -> Option<Value> {
+    pub(crate) fn transformer_of(&self, s: &Stack) -> Option<Value> {
         let id = crate::items::component(s, "minecraft:block_transformer")
             .and_then(|v| v.as_str().map(str::to_owned))
             .or_else(|| {
@@ -732,14 +720,7 @@ impl Server {
         {
             return false;
         }
-        let Some(list) = t.as_array() else { return false };
-        for data in list {
-            let banned =
-                data["disallowed_faces"].as_array().is_some_and(|a| a.iter().any(|f| f.as_str() == Some(face.name())));
-            if banned {
-                continue;
-            }
-            let Some(ns) = self.eval_state_provider(&data["block_state_provider"], p) else { continue };
+        if let Some((data, ns)) = self.transformation(t, p, face) {
             let ns = if data["update_from_neighbors"].as_bool().unwrap_or(true) {
                 self.update_from_neighbour_shapes(ns, p)
             } else {
@@ -791,85 +772,6 @@ impl Server {
             return true;
         }
         false
-    }
-
-    /// Neighbour of a double chest (left side: clockwise of the gaze, right: counter-clockwise).
-    fn connected_chest(&self, p: P, s: u32) -> P {
-        let v = self.view();
-        let facing = v.facing(s);
-        let d = if v.get(s, PropKey::Type) == Some("left") { facing.clockwise() } else { facing.counter_clockwise() };
-        rel(p, d)
-    }
-
-    /// State provider of the transformers: `rule_based` (rules then fallback), simple state
-    /// `{id, properties}` or `copy_properties` (properties of the old state copied).
-    fn eval_state_provider(&self, v: &Value, p: P) -> Option<u32> {
-        match v["type"].as_str() {
-            Some("minecraft:rule_based") => {
-                for r in v["rules"].as_array()? {
-                    if self.eval_block_predicate(&r["if_true"], p) {
-                        return self.eval_state_provider(&r["then"], p);
-                    }
-                }
-                let fb = &v["fallback"];
-                if fb.is_null() { None } else { self.eval_state_provider(fb, p) }
-            }
-            Some("minecraft:copy_properties") => {
-                let src = &v["source"];
-                let name = src["id"].as_str()?;
-                let mut props: Vec<(String, String)> = src["properties"]
-                    .as_object()
-                    .map(|m| m.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_owned()))).collect())
-                    .unwrap_or_default();
-                for (k, x) in self.props_of(self.get(p)) {
-                    match props.iter_mut().find(|(n, _)| *n == k) {
-                        Some(e) => e.1 = x,
-                        None => props.push((k, x)),
-                    }
-                }
-                self.state_with(name, &props)
-            }
-            Some("minecraft:simple_state_provider") => self.eval_state_provider(&v["state"], p),
-            _ => {
-                let name = v["id"].as_str().or_else(|| v["Name"].as_str())?;
-                let props: Vec<(String, String)> = v["properties"]
-                    .as_object()
-                    .or_else(|| v["Properties"].as_object())
-                    .map(|m| m.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_owned()))).collect())
-                    .unwrap_or_default();
-                self.state_with(name, &props)
-            }
-        }
-    }
-
-    /// Block predicates of the transformers (`all_of`, `any_of`, `not`, `matching_blocks`,
-    /// `matching_block_tag`, `offset` shift).
-    fn eval_block_predicate(&self, v: &Value, p: P) -> bool {
-        let off = v["offset"]
-            .as_array()
-            .map_or([0, 0, 0], |a| [0, 1, 2].map(|i| a.get(i).and_then(Value::as_i64).unwrap_or(0) as i32));
-        let q = [p[0] + off[0], p[1] + off[1], p[2] + off[2]];
-        match v["type"].as_str() {
-            Some("minecraft:all_of") => {
-                v["predicates"].as_array().is_some_and(|a| a.iter().all(|x| self.eval_block_predicate(x, p)))
-            }
-            Some("minecraft:any_of") => {
-                v["predicates"].as_array().is_some_and(|a| a.iter().any(|x| self.eval_block_predicate(x, p)))
-            }
-            Some("minecraft:not") => !self.eval_block_predicate(&v["predicate"], p),
-            Some("minecraft:true") => true,
-            Some("minecraft:matching_blocks") => {
-                let name = self.state_name(self.get(q)).to_owned();
-                match &v["blocks"] {
-                    Value::String(b) if b.starts_with('#') => self.btag(q, &b[1..]),
-                    Value::String(b) => *b == name,
-                    Value::Array(a) => a.iter().any(|x| x.as_str() == Some(name.as_str())),
-                    _ => false,
-                }
-            }
-            Some("minecraft:matching_block_tag") => v["tag"].as_str().is_some_and(|t| self.btag(q, t)),
-            _ => false,
-        }
     }
 
     /// Interaction loot table with a block (tool = held item), drawn in its sequence.

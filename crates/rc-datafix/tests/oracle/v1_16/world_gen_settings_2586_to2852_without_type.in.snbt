@@ -1,0 +1,20 @@
+{
+    seed: 5L,
+    generate_features: 1b,
+    bonus_chest: 0b,
+    dimensions: {
+        "minecraft:overworld": {
+            generator: {
+                type: "minecraft:noise",
+                seed: 5L,
+                settings: "minecraft:overworld",
+                biome_source: {
+                    type: "minecraft:vanilla_layered",
+                    seed: 5L,
+                    large_biomes: 0b,
+                    legacy_biome_init_layer: 1b
+                }
+            }
+        }
+    }
+}

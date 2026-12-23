@@ -1,0 +1,15 @@
+{
+    DataVersion: 4531,
+    Entities: [
+        {weather_state: "unaffected", id: "minecraft:copper_golem"},
+        {weather_state: "exposed", id: "minecraft:copper_golem"},
+        {weather_state: "weathered", id: "minecraft:copper_golem"},
+        {weather_state: "oxidized", id: "minecraft:copper_golem"},
+        {weather_state: "unaffected", id: "minecraft:copper_golem"},
+        {weather_state: "unaffected", id: "minecraft:copper_golem"},
+        {weather_state: "exposed", id: "minecraft:copper_golem"},
+        {id: "minecraft:copper_golem"},
+        {weather_state: "unaffected", id: "minecraft:copper_golem"},
+        {weather_state: 2, id: "minecraft:iron_golem"}
+    ]
+}

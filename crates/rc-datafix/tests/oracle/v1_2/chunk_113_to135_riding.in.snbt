@@ -1,0 +1,31 @@
+{
+    DataVersion: 113,
+    Level: {
+        Entities: [
+            {
+                id: "Skeleton",
+                Riding: {id: "Spider", Riding: {id: "MinecartRideable", DisplayTile: 1b}}
+            },
+            {id: "Zombie", Riding: {id: "NoSuchEntity"}},
+            {id: "Zombie", Riding: 5},
+            {id: "Zombie", Riding: {id: "Pig", Riding: {id: "NoSuchEntity"}}},
+            {id: "Zombie", Passengers: [{id: "Pig"}]},
+            {id: "Zombie", n: 1, Riding: {id: "Pig", Passengers: [{id: "Cow"}]}},
+            {id: "Zombie", n: 2, Passengers: [{id: "Cow"}], Riding: {id: "Pig"}},
+            {id: "Zombie", Riding: {id: "Boat", n: 3}},
+            {id: "Creeper", Riding: {id: "Boat", n: 3}},
+            {
+                id: "Item",
+                Item: {id: "spawn_egg", tag: {EntityTag: {id: "Zombie", Riding: {id: "Chicken"}}}}
+            },
+            {id: "Zombie", Riding: {id: "Pig", Riding: {id: "Cow", Riding: {id: "Boat"}}}}
+        ],
+        TileEntities: [
+            {
+                id: "MobSpawner",
+                SpawnData: {id: "Zombie", Riding: {id: "Chicken"}},
+                SpawnPotentials: [{Weight: 1, Entity: {id: "Zombie", Riding: {id: "Chicken"}}}]
+            }
+        ]
+    }
+}

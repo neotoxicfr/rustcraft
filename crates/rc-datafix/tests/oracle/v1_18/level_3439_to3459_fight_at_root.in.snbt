@@ -1,0 +1,6 @@
+{
+    DataVersion: 3439,
+    removed_features: ["minecraft:bundle"],
+    DragonFight: {ExitPortalLocation: {X: 0, Y: 63, Z: 0}},
+    DimensionData: {1: {DragonFight: {DragonKilled: 1b}}}
+}

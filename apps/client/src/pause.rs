@@ -86,38 +86,49 @@ pub(crate) fn chat_drawn(hidden: bool, open: bool) -> bool {
     !hidden || open
 }
 
+/// F3 screen drawn: hidden with the HUD (F1) only while no screen is open. The resource loading
+/// overlay is not a screen; `other`: a screen that does not decide the pause (those outside a world,
+/// the server packs prompt, the game mode selector).
+pub(crate) fn f3_drawn(hidden: bool, shown: Shown, other: bool) -> bool {
+    !hidden || other || top_of(&Shown { reload: false, ..shown }) != Top::None
+}
+
 /// What is open, reduced to what decides the top screen.
 #[derive(Default)]
 pub(crate) struct Shown {
     /// Overlay of loading of resources (until the end of its exit fade).
-    reload: bool,
+    pub(crate) reload: bool,
     /// Confirmation of a link or a command (`links.rs`), drawn above everything.
-    confirm: bool,
-    /// F3 options, advancements, statistics, resource packs.
-    full: bool,
+    pub(crate) confirm: bool,
+    /// The server asks whether its resource packs may be used, over any other screen.
+    pub(crate) prompt: bool,
+    /// F3 options, advancements, statistics, resource packs; hidden under a server dialog.
+    pub(crate) full: bool,
     /// In-game menu open: social interactions?
-    menu: Option<bool>,
+    pub(crate) menu: Option<bool>,
     /// End screen: the poem one?
-    win: Option<bool>,
+    pub(crate) win: Option<bool>,
     /// Server dialog: its `pause` field.
-    dialog: Option<bool>,
-    death: bool,
+    pub(crate) dialog: Option<bool>,
+    pub(crate) death: bool,
     /// Book, sign or technical block editor.
-    overlay: Option<Top>,
-    container: bool,
-    chat: bool,
+    pub(crate) overlay: Option<Top>,
+    pub(crate) container: bool,
+    pub(crate) chat: bool,
 }
 
 /// Top screen, from the highest to the lowest in draw order.
 pub(crate) fn top_of(s: &Shown) -> Top {
-    if s.reload || s.confirm || s.full {
+    if s.reload || s.confirm || s.prompt {
+        Top::Full
+    } else if let Some(pauses) = s.dialog {
+        Top::Dialog { pauses }
+    } else if s.full {
         Top::Full
     } else if let Some(social) = s.menu {
         Top::Menu { social }
     } else if let Some(poem) = s.win {
         Top::Win { poem }
-    } else if let Some(pauses) = s.dialog {
-        Top::Dialog { pauses }
     } else if s.death {
         Top::Death
     } else if let Some(t) = s.overlay {
@@ -131,12 +142,56 @@ pub(crate) fn top_of(s: &Shown) -> Top {
     }
 }
 
+/// Nothing is shown over the world: only then does the game take the mouse back, or open the pause menu
+/// by itself. `in_world`: in a world, without its loading screen. The loading of resources covers the
+/// screens without being one.
+fn only_the_world(in_world: bool, s: Shown) -> bool {
+    in_world && top_of(&Shown { reload: false, ..s }) == Top::None
+}
+
 impl App {
+    /// No screen is shown over the world.
+    pub(crate) fn no_screen(&self) -> bool {
+        let in_world = self.front.in_world && !self.front.is_open() && self.debug.switcher.is_none();
+        only_the_world(in_world, self.shown())
+    }
+
+    /// A screen closed: the mouse goes back to the game, unless another screen is shown.
+    pub(crate) fn mouse_to_game(&mut self) {
+        if self.no_screen() {
+            self.grab(true);
+        }
+    }
+
     /// Top screen (draw order, from the highest to the lowest).
     pub(crate) fn pause_top(&self) -> Top {
-        top_of(&Shown {
+        top_of(&self.shown())
+    }
+
+    /// The F3 screen is drawn this frame if one of its entries is active ([`f3_drawn`]).
+    pub(crate) fn f3_drawn(&self) -> bool {
+        let other = self.front.is_open()
+            || self.menus.is_open()
+            || self.debug.switcher.is_some();
+        f3_drawn(self.hud.hidden, self.shown(), other)
+    }
+
+    /// Screen shown, the reloading of the packs over it left out: it is not one.
+    pub(crate) fn screen_shown(&self) -> Top {
+        top_of(&Shown { reload: false, ..self.shown() })
+    }
+
+    /// Screen that comes back when the server dialog closes.
+    pub(crate) fn screen_under_dialog(&self) -> Top {
+        let menu = self.menus.is_aside().then_some(false);
+        top_of(&Shown { confirm: false, menu, dialog: None, ..self.shown() })
+    }
+
+    pub(crate) fn shown(&self) -> Shown {
+        Shown {
             reload: self.packs.reload.is_some(),
             confirm: self.chat.confirm.is_some(),
+            prompt: self.packs.server.prompting(),
             full: self.debug.options_open() || self.progress.screen.is_some() || self.packs.screen.is_some(),
             menu: (self.menus.is_open() && !self.menus.outside)
                 .then(|| self.menus.top() == Some(crate::menus::Id::Social)),
@@ -151,13 +206,13 @@ impl App {
             },
             container: self.screens.open || self.creative_ui.open,
             chat: self.chat.is_open(),
-        })
+        }
     }
 
     /// Once per frame, before the ticks: new pause state, applied to the integrated server,
     /// the render clock and, on entering pause, the sounds (music and interface continue).
     pub(crate) fn update_pause(&mut self) {
-        let on = paused(self.solo.is_some(), self.menus.world.published.is_some(), self.pause_top());
+        let on = paused(self.solo.is_some(), self.open_to_lan(), self.pause_top());
         if self.pause.update(on, &mut self.tick_acc)
             && let Some(a) = self.audio.get()
         {
@@ -173,11 +228,11 @@ impl App {
         self.pause.acc(self.tick_acc) / self.exact.rate.tick_len()
     }
 
-    /// Client tick while paused: the chat queue, the interface and screens, the save
-    /// indicator, the music and the sound engine; nothing of the world (no rate clock, no
-    /// player, entities, block entities, particles, weather, tutorial, end of tick sent).
+    /// Client tick while paused: the interface and screens, the save indicator, the music and the
+    /// sound engine; nothing of the world (no rate clock, no player, entities, block entities,
+    /// particles, weather, tutorial, end of tick sent), and the delayed messages keep waiting.
     pub(crate) fn paused_tick(&mut self) {
-        self.chat.tick_queue();
+        self.chat.tick_paused();
         self.commands_tick();
         self.front.loading_tick();
         crate::world_list::tick_autosave(self.solo.as_ref().is_some_and(rc_sim::Handle::saving));
@@ -204,9 +259,14 @@ impl App {
         self.dialog_tick();
         self.special_tick();
         self.menus_tick();
+        self.debug_crash_tick();
         self.solo_pause();
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/pause.rs"]
+mod tests_ecarts_m30;
 
 #[cfg(test)]
 mod tests {

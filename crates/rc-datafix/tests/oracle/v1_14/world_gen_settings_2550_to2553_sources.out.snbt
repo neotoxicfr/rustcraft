@@ -1,0 +1,81 @@
+{
+    seed: 1L,
+    dimensions: {
+        "mymod:i": {
+            generator: {
+                settings: "x",
+                biome_source: {biome: "minecraft:nether", type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            }
+        },
+        "mymod:h": {
+            generator: {
+                settings: {layers: [{block: "stone", height: 1}, 5], biome: "minecraft:swamp"},
+                type: "minecraft:flat"
+            }
+        },
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {
+                    layers: [{block: "minecraft:stone", height: 1}, {height: 2}],
+                    biome: "minecraft:nether_wastes"
+                },
+                type: "minecraft:flat"
+            }
+        },
+        "mymod:e": {
+            generator: {settings: "x", biome_source: {type: "minecraft:fixed"}, type: "minecraft:noise"}
+        },
+        "mymod:d": {
+            generator: {
+                settings: "x",
+                biome_source: {options: {biomes: ["minecraft:nether"]}, type: "minecraft:checkerboard"},
+                type: "minecraft:noise"
+            }
+        },
+        "mymod:g": {generator: {biome: "minecraft:nether", type: "minecraft:debug"}},
+        "mymod:f": {
+            generator: {
+                settings: "x",
+                biome_source: {biome: "minecraft:nether", type: "minecraft:vanilla_layered"},
+                type: "minecraft:noise"
+            }
+        },
+        "mymod:a": {
+            type: "a",
+            generator: {
+                settings: "overworld",
+                biome_source: {biome: "minecraft:eroded_badlands", type: "minecraft:fixed"},
+                type: "minecraft:noise"
+            }
+        },
+        "mymod:c": {
+            generator: {
+                settings: {default_fluid: "minecraft:water", default_block: {Name: "stone"}},
+                biome_source: {
+                    seed: 1L,
+                    biomes: [{biome: "minecraft:nether", parameters: {}}],
+                    type: "minecraft:multi_noise"
+                },
+                type: "minecraft:noise"
+            }
+        },
+        "mymod:b": {
+            generator: {
+                settings: {default_fluid: "minecraft:water", default_block: "minecraft:stone"},
+                biome_source: {
+                    biomes: [
+                        "minecraft:nether_wastes",
+                        "minecraft:nether_wastes",
+                        "minecraft:plains",
+                        "minecraft:the_void"
+                    ],
+                    scale: 2,
+                    type: "minecraft:checkerboard"
+                },
+                type: "minecraft:noise"
+            }
+        }
+    }
+}

@@ -10,6 +10,7 @@ use hashbrown::HashMap;
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::map::{MapDecoration, MapItemData, MapPatch};
+use smallvec::SmallVec;
 
 use crate::items::{component, remove_component, set_component};
 use crate::player::Stack;
@@ -27,6 +28,9 @@ const LOW: u8 = 0;
 const NORMAL: u8 = 1;
 const HIGH: u8 = 2;
 const LOWEST: u8 = 3;
+
+/// Most chunks a held map loads in one tick: their reading stays short on the server's thread.
+const CHUNKS_ASKED_PER_TICK: usize = 4;
 
 /// Map item: the filled map and the 16 exploration maps (treasure, mansion…) are
 /// all the same kind of item in game 26.3; these are exactly the identifiers ending in
@@ -51,6 +55,8 @@ pub use frames::MapFrame;
 // Marker counting, Nether spin of banner and target markers, banner replaced by a changed one.
 #[cfg(test)]
 mod marker_tests;
+#[cfg(test)]
+mod tests_ecarts_m09;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Deco {
@@ -77,6 +83,11 @@ impl Banner {
 /// Tracking of the player holding the map.
 #[derive(Debug, Clone)]
 pub struct Holding {
+    /// Key of the player's marker.
+    name: String,
+    /// The player entity it stands for has left the game (gone, or replaced at a respawn): dropped
+    /// at the map's next tick, never used again.
+    gone: bool,
     dirty_data: bool,
     min: (i32, i32),
     max: (i32, i32),
@@ -85,10 +96,24 @@ pub struct Holding {
     pub step: i32,
 }
 
-impl Default for Holding {
-    fn default() -> Holding {
-        Holding { dirty_data: true, min: (0, 0), max: (127, 127), dirty_deco: true, tick: 0, step: 0 }
+impl Holding {
+    fn new(name: &str) -> Holding {
+        let name = name.to_owned();
+        Holding { name, gone: false, dirty_data: true, min: (0, 0), max: (127, 127), dirty_deco: true, tick: 0, step: 0 }
     }
+}
+
+/// A player in game as a map sees it: where it stands, whether it has the map on it (hotbar, main
+/// storage, armour, off hand), whether what it wears hides it from the others on maps.
+#[derive(Debug, Clone)]
+struct InGame {
+    uuid: u128,
+    name: String,
+    world: String,
+    pos: [f64; 2],
+    yaw: f32,
+    carries: bool,
+    hidden: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -155,16 +180,47 @@ impl MapData {
         }
     }
 
-    /// Sending state of the carrier `who` (created on first carry).
-    fn holding_of(&mut self, who: u128) -> &mut Holding {
-        let i = match self.holding.iter().position(|x| x.0 == who) {
+    /// Sending state of the carrier `who`, named `name` (created on first carry).
+    fn holding_of(&mut self, who: u128, name: &str) -> &mut Holding {
+        let i = match self.holding.iter().position(|(uuid, h)| *uuid == who && !h.gone) {
             Some(i) => i,
             None => {
-                self.holding.push((who, Holding::default()));
+                self.holding.push((who, Holding::new(name)));
                 self.holding.len() - 1
             }
         };
         &mut self.holding[i].1
+    }
+
+    /// The map ticks on player `me` (`players`: those in game, `me` among them), carried by it or
+    /// shown to it by a frame (`framed`), like the game: `me` becomes a carrier, and every
+    /// carrier's marker is brought up to date. One that left the game or no longer has the map
+    /// (whoever a frame shows it to keeps it) is dropped with its marker, and the carrier after it
+    /// waits for the next tick. Whoever wears an item that hides it has no marker for the others.
+    fn carriers_tick(&mut self, me: u128, players: &[InGame], framed: bool, game_time: i64) {
+        let Some(ticking) = players.iter().find(|p| p.uuid == me) else { return };
+        self.holding_of(me, &ticking.name);
+        if !ticking.carries {
+            self.remove_deco(&ticking.name);
+        }
+        let mut i = 0;
+        while let Some((uuid, h)) = self.holding.get(i) {
+            let in_game = players.iter().find(|p| p.uuid == *uuid && !h.gone);
+            match in_game.filter(|p| framed || p.carries) {
+                Some(p) if !framed && p.world == self.dim && self.tracking => {
+                    self.add_deco("minecraft:player", Some(game_time), &p.name, p.pos[0], p.pos[1], f64::from(p.yaw), None);
+                }
+                Some(_) => {}
+                None => {
+                    let (_, h) = self.holding.remove(i);
+                    self.remove_deco(&h.name);
+                }
+            }
+            if let Some(p) = in_game.filter(|p| p.uuid != me && p.hidden) {
+                self.remove_deco(&p.name);
+            }
+            i += 1;
+        }
     }
 
     fn remove_deco(&mut self, key: &str) {
@@ -569,17 +625,53 @@ impl Server {
         }
     }
 
-    /// Tick of the held item (player only, no frame).
+    /// Tick of the held item (no frame).
     fn map_carried(&mut self, id: i32, stack: &Stack) {
-        let game_time = Some(self.time);
-        let (x, z, yaw, dim) = (self.pos[0], self.pos[2], f64::from(self.yaw), self.dim.name.clone());
-        let (name, uuid) = (self.name.clone(), self.uuid);
+        let (uuid, time) = (self.uuid, self.time);
+        let players = self.map_players(stack);
         let Some(m) = self.map_get(id) else { return };
-        m.holding_of(uuid);
-        if m.dim == dim && m.tracking {
-            m.add_deco("minecraft:player", game_time, &name, x, z, yaw, None);
+        m.carriers_tick(uuid, &players, false, time);
+        m.add_static_decorations(stack, Some(time));
+    }
+
+    /// The players in game, the installed one first, as the map of `stack` sees them.
+    fn map_players(&self, stack: &Stack) -> Vec<InGame> {
+        let map = component(stack, "minecraft:map_id").and_then(Nbt::as_i64);
+        let same = |s: &Stack| s.id == stack.id && component(s, "minecraft:map_id").and_then(Nbt::as_i64) == map;
+        // Armour, main storage, hotbar, off hand: neither the crafting grid nor the cursor.
+        let carries = |slots: &[Option<Stack>]| slots.iter().take(46).skip(5).flatten().any(same);
+        let hidden = |slots: &[Option<Stack>]| {
+            let worn = slots.iter().take(9).skip(5).flatten();
+            worn.into_iter().any(|s| self.item_tag(&s.id, "minecraft:map_invisibility_equipment"))
+        };
+        let me = InGame {
+            uuid: self.uuid,
+            name: self.name.clone(),
+            world: self.dim.name.clone(),
+            pos: [self.pos[0], self.pos[2]],
+            yaw: self.yaw,
+            carries: carries(&self.slots),
+            hidden: hidden(&self.slots),
+        };
+        let others = self.kept_players().filter(|(_, c)| !c.vit.removed_after_death()).map(|(_, c)| InGame {
+            uuid: c.uuid,
+            name: c.name.clone(),
+            world: c.client_world.clone(),
+            pos: [c.pos[0], c.pos[2]],
+            yaw: c.yaw,
+            carries: carries(&c.slots),
+            hidden: hidden(&c.slots),
+        });
+        std::iter::once(me).chain(others).collect()
+    }
+
+    /// The installed player's entity leaves the game (it goes, or a new one replaces it at a
+    /// respawn): the maps drop it, and a player back later is a new carrier, sent them whole.
+    pub(crate) fn maps_forget_player(&mut self) {
+        let uuid = self.uuid;
+        for (_, h) in self.maps.maps.values_mut().flat_map(|m| m.holding.iter_mut()).filter(|(who, _)| *who == uuid) {
+            h.gone = true;
         }
-        m.add_static_decorations(stack, game_time);
     }
 
     /// Update packet for the player.
@@ -587,7 +679,7 @@ impl Server {
         let kinds = self.data.registry("minecraft:map_decoration_type").map(|r| r.entries.clone()).unwrap_or_default();
         let uuid = self.uuid;
         let Some(m) = self.maps.maps.get_mut(&id) else { return };
-        let Some(h) = m.holding.iter_mut().find(|x| x.0 == uuid).map(|x| &mut x.1) else { return };
+        let Some(h) = m.holding.iter_mut().find(|(who, h)| *who == uuid && !h.gone).map(|x| &mut x.1) else { return };
         let patch = if h.dirty_data {
             h.dirty_data = false;
             let (x0, y0) = h.min;
@@ -674,14 +766,14 @@ impl Server {
             radius /= 2;
         }
         let step = {
-            let uuid = self.uuid;
             let m = self.maps.maps.get_mut(&id).expect("map");
-            let h = m.holding_of(uuid);
+            let h = m.holding_of(self.uuid, &self.name);
             h.step += 1;
             h.step
         };
         let water_state = self.default_state_of("minecraft:water");
         let lava_state = self.default_state_of("minecraft:lava");
+        let mut missing: SmallVec<[(i32, i32); CHUNKS_ASKED_PER_TICK]> = SmallVec::new();
         let mut consecutive = false;
         for img_x in (player_x - radius + 1)..(player_x + radius) {
             if (img_x & 15) != (step & 15) && !consecutive {
@@ -697,8 +789,15 @@ impl Server {
                 let dither_black = dist2 > (radius - 2) * (radius - 2);
                 let ax = (cx / scale + img_x - 64) * scale;
                 let az = (cz / scale + img_y - 64) * scale;
-                if !matches!(self.chunks.get(&(ax >> 4, az >> 4)), Some(Some(_))) {
-                    continue;
+                let chunk = (ax >> 4, az >> 4);
+                match self.chunks.get(&chunk) {
+                    Some(Some(_)) => {}
+                    // Never asked for: drawn when its column comes back, 16 ticks later at best.
+                    None if missing.len() < CHUNKS_ASKED_PER_TICK && !missing.contains(&chunk) => {
+                        missing.push(chunk);
+                        continue;
+                    }
+                    _ => continue,
                 }
                 let mut counts: Vec<(u8, i32)> = Vec::new();
                 let mut add = |c: u8, n: i32| match counts.iter_mut().find(|e| e.0 == c) {
@@ -800,6 +899,17 @@ impl Server {
                     consecutive |= m.update_color(img_x, img_y, packed(color, bright));
                 }
             }
+        }
+        self.map_asks_for(&missing);
+    }
+
+    /// A held map draws up to 128 blocks around its player, whatever the view distance: the chunks
+    /// it lacks are loaded, or generated. The game waits for each of them on the spot; here a few
+    /// at a time, none while many are being generated, those to show to the players among them.
+    fn map_asks_for(&mut self, missing: &[(i32, i32)]) {
+        let generating = self.generator.as_ref().map_or(0, |g| g.pending.len());
+        if !missing.is_empty() && generating < 4 * CHUNKS_ASKED_PER_TICK {
+            self.ensure_loaded(missing);
         }
     }
 

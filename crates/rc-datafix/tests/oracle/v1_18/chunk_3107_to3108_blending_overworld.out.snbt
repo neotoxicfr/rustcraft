@@ -1,0 +1,5 @@
+{
+    Status: "full",
+    DataVersion: 3107,
+    blending_data: {heights: [1.0d, 2.0d], max_section: 20, min_section: -4}
+}

@@ -1,0 +1,24 @@
+{
+    DataVersion: 808,
+    Level: {
+        Entities: [
+            {id: "minecraft:shulker"},
+            {id: "shulker", Color: "x"},
+            {id: "minecraft:shulker", Color: 3b},
+            {id: "minecraft:pig"}
+        ],
+        TileEntities: [
+            {
+                id: "minecraft:shulker_box",
+                x: 0,
+                y: 0,
+                z: 0,
+                Color: 3,
+                Items: [{id: "minecraft:totem"}, {id: "minecraft:bed"}]
+            },
+            {id: "shulker_box", x: 0, y: 0, z: 1, Color: "x"},
+            {id: "minecraft:shulker_box", x: 0, y: 0, z: 2},
+            {id: "minecraft:chest", x: 0, y: 0, z: 3, Color: 3}
+        ]
+    }
+}

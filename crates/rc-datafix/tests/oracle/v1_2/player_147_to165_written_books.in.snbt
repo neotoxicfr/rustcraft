@@ -1,0 +1,25 @@
+{
+    DataVersion: 147,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:written_book",
+            Count: 1b,
+            tag: {title: "t", author: "a", pages: ["plain", "{\"text\":\"x\"}", "\"y\\nz\""]}
+        },
+        {
+            Slot: 1b,
+            id: "minecraft:written_book",
+            Count: 1b,
+            tag: {title: "[t]", pages: ["plain", 5]}
+        },
+        {
+            Slot: 2b,
+            id: "written_book",
+            tag: {pages: ["{text:b,color:red}", ""], filtered_pages: {0: "[x]"}}
+        },
+        {Slot: 3b, id: "minecraft:written_book", tag: {pages: []}},
+        {Slot: 4b, id: "minecraft:written_book"},
+        {Slot: 5b, id: "minecraft:writable_book", tag: {pages: ["plain"]}}
+    ]
+}

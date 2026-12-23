@@ -1,0 +1,111 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            x: 0,
+            y: 0,
+            components: {
+                "minecraft:rarity": "uncommon",
+                "minecraft:hide_additional_tooltip": {},
+                "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}"
+            },
+            z: 0,
+            id: "minecraft:banner"
+        },
+        {
+            x: 1,
+            y: 0,
+            components: {
+                "minecraft:rarity": "uncommon",
+                "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}"
+            },
+            z: 0,
+            id: "minecraft:banner"
+        },
+        {
+            x: 2,
+            y: 0,
+            components: {"minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}x"},
+            z: 0,
+            id: "minecraft:banner"
+        },
+        {
+            x: 3,
+            y: 0,
+            components: {"minecraft:item_name": "[{\"translate\":\"block.minecraft.ominous_banner\"}]"},
+            z: 0,
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}",
+            x: 4,
+            y: 0,
+            z: 0,
+            id: "minecraft:banner"
+        },
+        {
+            x: 5,
+            y: 0,
+            components: {
+                "minecraft:item_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}"
+            },
+            z: 0,
+            id: "minecraft:sign"
+        },
+        {
+            x: 6,
+            y: 0,
+            z: 0,
+            Items: [
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:rarity": "uncommon",
+                        "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}"
+                    },
+                    id: "minecraft:white_banner"
+                },
+                {
+                    count: 1,
+                    Slot: 1b,
+                    components: {
+                        "minecraft:rarity": "uncommon",
+                        "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}",
+                        "minecraft:block_entity_data": {
+                            components: {
+                                "minecraft:rarity": "uncommon",
+                                "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}"
+                            },
+                            id: "minecraft:banner"
+                        }
+                    },
+                    id: "minecraft:white_banner"
+                },
+                {
+                    count: 1,
+                    Slot: 2b,
+                    components: {
+                        "minecraft:item_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}"
+                    },
+                    id: "minecraft:red_banner"
+                },
+                {
+                    count: 1,
+                    Slot: 3b,
+                    components: {
+                        "minecraft:custom_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}",
+                        "minecraft:item_name": 5
+                    },
+                    id: "minecraft:white_banner"
+                },
+                {count: 1, Slot: 4b, id: "minecraft:white_banner"}
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    yPos: -4,
+    DataVersion: 3837,
+    xPos: 0
+}

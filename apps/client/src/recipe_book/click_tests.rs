@@ -189,7 +189,11 @@ fn the_inventory_ignores_the_release_after_the_book_button() {
         let mut screens = Screens::default();
         // What `book_mouse` does, then the slots if the book leaves them the release.
         let mut release = |o: &mut Open, button: u8, outside: bool| -> Vec<Click> {
-            if o.book.release() { Vec::new() } else { screens.release_at(&inv, button, None, outside, false) }
+            if o.book.release() {
+                return Vec::new();
+            }
+            let button = crate::screens::ScreenButton { index: button, picks: false, swaps: &[] };
+            screens.release_at(&inv, button, None, outside, false)
         };
         let at = MouseAt { x: corner.0 + 5, y: corner.1 + 5 };
         assert!(o.book.press_book_button(kind, corner, at, 0, &o.session.link));
@@ -237,4 +241,29 @@ fn recipe_index_ignores_the_tick_rate_of_the_world() {
     crate::tooltips::set_context(false, false, 20.0);
     let lines = book.index.as_ref().expect("index").1[&3].join(" ");
     assert!(lines.contains("0:45"), "{lines}");
+}
+
+/// A left click in the search field places its cursor, the magnifier only gives the focus, over the
+/// first pixels of the field too; with the focus and the button held, the selection follows the mouse.
+#[test]
+fn the_search_field_follows_the_mouse() {
+    let mut o = Open::new();
+    o.book.search.set_value("abcdef");
+    o.book.search.drawn_as(0, 4, vec![6.0, 12.0, 18.0, 24.0, 30.0, 36.0]);
+    assert!(o.press(10, 18, 0));
+    assert_eq!((o.book.focused, o.book.search.selection()), (true, (6, 6)));
+    assert!(o.press(25 + 6, 18, 0));
+    assert_eq!(o.book.search.selection(), (6, 6), "magnifier over the field");
+    assert!(o.press(25 + 4 + 13, 18, 0));
+    assert_eq!(o.book.search.selection(), (2, 2));
+    let at = MouseAt { x: BX + 25 + 4 + 25, y: BY + 90 };
+    assert!(!o.book.motion_from(BX, at), "button up");
+    o.book.held = true;
+    assert!(o.book.motion_from(BX, at));
+    assert_eq!(o.book.search.selection(), (2, 4));
+    o.book.release();
+    assert!(!o.book.motion_from(BX, at));
+    o.book.quick = true;
+    assert!(o.press(25 + 4 + 13, 18, 0));
+    assert_eq!(o.book.search.selection(), (0, 6), "double click: the word");
 }

@@ -1,0 +1,32 @@
+{
+    Level: {
+        Status: "empty",
+        TileEntities: [{SpawnData: {id: "minecraft:ravager"}, id: "minecraft:mob_spawner"}],
+        Entities: [
+            {
+                Passengers: [
+                    {
+                        Passengers: [{id: "minecraft:ravager"}],
+                        Inventory: [{id: "minecraft:ravager_spawn_egg", Count: 1b}],
+                        id: "minecraft:pillager"
+                    }
+                ],
+                Health: 20.0f,
+                id: "minecraft:ravager"
+            },
+            {
+                Item: {
+                    id: "minecraft:ravager_spawn_egg",
+                    Count: 1b,
+                    tag: {EntityTag: {Health: 5.0f, id: "minecraft:ravager"}}
+                },
+                id: "minecraft:item"
+            },
+            {
+                Item: {id: "minecraft:ravager_spawn_egg", Count: 1b, tag: {EntityTag: {Health: 5.0f}}},
+                id: "minecraft:item"
+            }
+        ]
+    },
+    DataVersion: 1910
+}

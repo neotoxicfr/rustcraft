@@ -1,0 +1,118 @@
+{
+    DataVersion: 1952,
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+    Level: {
+        xPos: 2,
+        zPos: -1,
+        Status: "full",
+        LastUpdate: 5L,
+        InhabitedTime: 6L,
+        isLightOn: 1b,
+        Biomes: [I; 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        Heightmaps: {
+            MOTION_BLOCKING: [L; -9115109448656354816, -9106066961681217533, -6827289599517128829, -4550772859096824446, 1767735559209845665, -6317943262870724031, 7075180902608978264, 4042980699899271368, 2274185474247026802, -7959931737582566848, -8528478106144323549, -6538495171748681837, -4406375645212600950, 1839934166151957413, -6281843959399668157, -2130141482510269607, 8663691544194423240, 4584540896394602738, -6804754026508778880, -7950889250607429565, -6249700743980234845, -4261978431328377454, 1912132773094069161, -6245744655928612283, 7111280206080034138, -5162341685219976503, 6894896318542178674, -5649576315434990912, -7373300395070535581, -5960906316211787853, -4117581217444153958, 1984331380036180909, -6209645352457556409, -2094042179039213733, -541630840924824631, 9205251740689754610]
+        },
+        Sections: [
+            {
+                Y: 0b,
+                Palette: [
+                    {Name: "minecraft:stone"},
+                    {
+                        Name: "minecraft:cobblestone_wall",
+                        Properties: {
+                            east: "true",
+                            north: "false",
+                            south: "false",
+                            up: "true",
+                            waterlogged: "false",
+                            west: "true"
+                        }
+                    },
+                    {
+                        Name: "minecraft:redstone_wire",
+                        Properties: {east: "none", north: "none", power: "0", south: "none", west: "none"}
+                    },
+                    {Name: "minecraft:jigsaw", Properties: {facing: "up"}}
+                ],
+                BlockStates: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                SkyLight: [B; 1]
+            }
+        ],
+        Entities: [
+            {
+                id: "minecraft:villager",
+                UUIDMost: 1L,
+                UUIDLeast: 2L,
+                Pos: [40.0d, 5.0d, -10.0d],
+                Rotation: [0.0f, 0.0f],
+                VillagerData: {type: "minecraft:plains", profession: "minecraft:farmer", level: 1},
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {},
+                        {},
+                        {}
+                    ]
+                },
+                Gossips: [
+                    {Type: "golem", TargetMost: 1L, TargetLeast: 2L},
+                    {Type: "trading", Value: 2, TargetMost: 1L, TargetLeast: 2L}
+                ],
+                Brain: {
+                    memories: {"minecraft:home": {dimension: "minecraft:overworld", pos: [I; 1, 2, 3]}}
+                },
+                Attributes: [
+                    {
+                        Name: "generic.followRange",
+                        Base: 16.0d,
+                        Modifiers: [{UUIDMost: 3L, UUIDLeast: 4L, Name: "a", Amount: 0.1d, Operation: 1}]
+                    }
+                ]
+            },
+            {
+                id: "minecraft:potion",
+                owner: {M: 1L, L: 2L},
+                Potion: {id: "minecraft:splash_potion", Count: 1b, tag: {Potion: "minecraft:healing"}}
+            },
+            {
+                id: "minecraft:zombie_pigman",
+                HurtBy: "12345678-9abc-4def-8123-456789abcdef",
+                HandItems: [{id: "minecraft:golden_sword", Count: 1b, tag: {Damage: 3}}, {}]
+            }
+        ],
+        TileEntities: [
+            {
+                id: "minecraft:furnace",
+                x: 32,
+                y: 1,
+                z: -16,
+                RecipesUsedSize: 1s,
+                RecipeLocation0: "minecraft:iron_ingot",
+                RecipeAmount0: 5,
+                Items: [{Slot: 0b, id: "minecraft:iron_ore", Count: 1b}]
+            },
+            {
+                id: "minecraft:banner",
+                x: 33,
+                y: 1,
+                z: -16,
+                CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}"
+            },
+            {
+                id: "minecraft:skull",
+                x: 34,
+                y: 1,
+                z: -16,
+                Owner: {Id: "12345678-9abc-4def-8123-456789abcdef", Name: "Player"}
+            }
+        ],
+        Structures: {
+            Starts: {Village: {id: "Village", references: 0, ChunkX: 2, ChunkZ: -1}},
+            References: {Village: [L; -4294967294]}
+        },
+        TileTicks: [{i: "minecraft:wheat", x: 33, y: 2, z: -16, t: 1, p: 0}]
+    }
+}

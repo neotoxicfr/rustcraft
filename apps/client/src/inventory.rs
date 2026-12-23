@@ -118,6 +118,69 @@ impl PlayerInventory {
         }
     }
 
+    /// One unit less in `slot`.
+    pub fn take_one(&mut self, slot: usize) {
+        if let Some(held) = self.menu.get_mut(slot)
+            && let Some(s) = held
+        {
+            s.count -= 1;
+            if s.count <= 0 {
+                *held = None;
+            }
+        }
+    }
+
+    /// `stack` into the inventory, like the game's: on the stacks of the same item that have room
+    /// (selected slot of the hot bar, off hand, hot bar, then the rest; `max` in a slot), then in
+    /// the first empty slot, hot bar first. The slots of the hot bar that receive some pop. What
+    /// finds no room is left to the server, which drops it.
+    pub fn add(&mut self, mut stack: ItemStack, selected: usize, max: i32) {
+        let own = || (36..45).chain(9..36);
+        while stack.count > 0 {
+            let room = |slot: &usize| {
+                self.menu[*slot].as_ref().is_some_and(|s| {
+                    s.item == stack.item && s.added == stack.added && s.removed == stack.removed && s.count < max
+                })
+            };
+            let joined = [36 + selected, 45].into_iter().chain(own()).find(room);
+            let Some(slot) = joined.or_else(|| own().find(|&s| self.menu[s].is_none())) else { return };
+            let held = self.menu[slot].get_or_insert_with(|| ItemStack { count: 0, ..stack.clone() });
+            let moved = stack.count.min(max - held.count);
+            held.count += moved;
+            stack.count -= moved;
+            if let Some(pop) = slot.checked_sub(36).and_then(|i| self.pop.get_mut(i)) {
+                *pop = 5;
+            }
+        }
+    }
+
+    /// Exchanges the stack of slot `held` with what slot `worn` holds; false when they are the same.
+    /// A stack of several gives one, and what was worn joins the inventory (`max` in a slot). In
+    /// creative mode the hand keeps what it held, unless something was worn.
+    pub fn put_on(&mut self, held: usize, worn: usize, creative: bool, selected: usize, max: i32) -> bool {
+        let Some(mut hand) = self.menu.get(held).cloned().flatten() else { return false };
+        let before = self.menu[worn].take();
+        if before.as_ref().is_some_and(|w| w.item == hand.item && w.added == hand.added && w.removed == hand.removed) {
+            self.menu[worn] = before;
+            return false;
+        }
+        self.menu[worn] = Some(ItemStack { count: 1, ..hand.clone() });
+        if hand.count <= 1 {
+            if before.is_some() || !creative {
+                self.menu[held] = before;
+            }
+            return true;
+        }
+        if !creative {
+            hand.count -= 1;
+        }
+        self.menu[held] = Some(hand);
+        if let Some(before) = before {
+            self.add(before, selected, max);
+        }
+        true
+    }
+
     /// Player part of menu 0 → open container (they share the inventory).
     pub fn sync_to_container(&mut self) {
         if let Some(c) = &mut self.container

@@ -280,14 +280,10 @@ impl Server {
         if self.dim.name != "minecraft:overworld" || self.mob_sky_darken() < 5 {
             return;
         }
-        // Every player of the world is a candidate, in list order (host, then guests
-        // joined), with their own position, game mode and time since rest.
-        self.phantom_try_player();
-        let n = self.lan.as_ref().map_or(0, |l| l.guests.len());
-        for i in 0..n {
-            if self.lan.as_ref().is_some_and(|l| l.guests[i].joined && !l.guests[i].gone) {
-                self.as_guest(i, |sv| sv.phantom_try_player());
-            }
+        // Every player of this world is a candidate, and no other, in list order (host, then
+        // guests joined), with their own position, game mode and time since rest.
+        for seat in self.seats_of_players_here() {
+            self.as_player(seat, |sv| sv.phantom_try_player());
         }
     }
 

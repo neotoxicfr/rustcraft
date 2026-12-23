@@ -1,0 +1,58 @@
+{
+    Status: "minecraft:terrain",
+    entities: [
+        {
+            Items: [
+                {
+                    count: 1,
+                    components: {
+                        "minecraft:container": [
+                            {
+                                item: {
+                                    id: "minecraft:wither_spawn_egg",
+                                    tag: {
+                                        EntityTag: {Type: 2, Health: 5s, id: "Minecart", UUID: "1-2-3-4-5"}
+                                    }
+                                },
+                                slot: 0
+                            }
+                        ]
+                    },
+                    id: "minecraft:chest"
+                }
+            ],
+            id: "minecraft:chest_minecart"
+        },
+        {
+            Items: [
+                {
+                    count: 1,
+                    components: {
+                        "minecraft:container": [
+                            {
+                                item: {
+                                    id: "minecraft:cow_spawn_egg",
+                                    tag: {
+                                        EntityTag: {
+                                            Health: 5.0f,
+                                            id: "minecraft:cow",
+                                            UUID: [I; 1, 131075, 262144, 5]
+                                        }
+                                    }
+                                },
+                                slot: 0
+                            }
+                        ]
+                    },
+                    id: "minecraft:chest"
+                }
+            ],
+            id: "minecraft:chest_minecart"
+        }
+    ],
+    hasLegacyStructureData: 1b,
+    block_ticks: [],
+    DataVersion: 99,
+    CarvingMasks: {},
+    fluid_ticks: []
+}

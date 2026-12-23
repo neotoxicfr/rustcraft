@@ -1,0 +1,1 @@
+{DataVersion: 3000, xPos: 0, zPos: 0, Status: "minecraft:full", block_entities: [{id: "minecraft:chest", x: 0, y: 0, z: 0, Items: [{id: "minecraft:writable_book", Count: 1b, tag: {EntityTag: {id: "minecraft:allay", Passengers: [{id: "minecraft:cat", variant: "minecraft:british"}]}}}]}]}

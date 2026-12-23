@@ -1,0 +1,7 @@
+{
+    DataVersion: 2716,
+    stats: {
+        "minecraft:mined": {"minecraft:flowering_azalea_leaves": 1},
+        "minecraft:used": {"minecraft:flowering_azalea_leaves": 3}
+    }
+}

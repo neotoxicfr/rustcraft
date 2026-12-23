@@ -578,7 +578,7 @@ fn bench_crowd_1000() {
     let Some(data) = rc_testdata::need(rc_testdata::version_data(), "26.3 data cache") else { return };
     crate::mobs::index::set_verify(false);
     let data = Arc::new(data);
-    let dir = crate::tests::fresh_copy(&model, "c6m05crowd");
+    let dir = crate::tests::plain_copy(&model, "c6m05crowd");
     let mut s = crate::portal_tests::open_world(&dir, data);
     crate::tests_opt::setup(&mut s);
     crate::nbtio::set(&mut s.rules, "minecraft:spawn_mobs", rc_proto::nbt::Nbt::Byte(0));

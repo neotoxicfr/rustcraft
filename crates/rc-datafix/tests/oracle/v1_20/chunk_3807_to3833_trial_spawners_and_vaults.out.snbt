@@ -1,0 +1,76 @@
+{
+    zPos: 0,
+    block_entities: [
+        {
+            normal_config: {
+                spawn_potentials: [
+                    {
+                        data: {
+                            entity: {
+                                item: {
+                                    count: 1,
+                                    components: {"minecraft:custom_data": {CustomPotionColor: 1}},
+                                    id: "minecraft:arrow"
+                                },
+                                id: "minecraft:arrow"
+                            }
+                        },
+                        weight: 1
+                    }
+                ],
+                total_mobs: 4.0f
+            },
+            x: 0,
+            y: 64,
+            z: 0,
+            spawn_data: {entity: {id: "minecraft:zombie", HandItems: [{count: 1, id: "minecraft:stick"}, {}]}},
+            id: "minecraft:trial_spawner"
+        },
+        {
+            required_player_range: 14,
+            normal_config: {spawn_range: 9},
+            x: 1,
+            y: 64,
+            z: 0,
+            id: "minecraft:trial_spawner"
+        },
+        {
+            normal_config: {
+                ticks_between_spawn: 6,
+                items_to_drop_when_ominous: "x",
+                spawn_potentials: 7,
+                loot_tables_to_eject: [],
+                simultaneous_mobs: 3.0f,
+                simultaneous_mobs_added_per_player: 5.0f,
+                spawn_range: 1,
+                total_mobs_added_per_player: 4.0f,
+                total_mobs: 2.0f
+            },
+            x: 2,
+            y: 64,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            target_cooldown_length: 5,
+            ominous_config: {spawn_potentials: [{data: {entity: {Color: 1, id: "minecraft:arrow"}}, weight: 1}]}
+        },
+        {
+            server_data: {items_to_eject: [{count: 1, id: "minecraft:stone"}]},
+            x: 3,
+            y: 64,
+            z: 0,
+            id: "minecraft:vault",
+            config: {key_item: {count: 1, components: {"minecraft:damage": 1}, id: "minecraft:trial_key"}},
+            shared_data: {display_item: {count: 1, id: "minecraft:stone"}}
+        },
+        {
+            CustomName: "\"x\"",
+            x: 4,
+            y: 64,
+            z: 0,
+            Items: [{count: 1, Slot: 0b, id: "minecraft:stone"}],
+            id: "minecraft:crafter"
+        }
+    ],
+    DataVersion: 3807,
+    xPos: 0
+}

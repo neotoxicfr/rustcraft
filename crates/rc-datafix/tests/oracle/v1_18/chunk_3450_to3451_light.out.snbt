@@ -1,0 +1,6 @@
+{
+    Status: "minecraft:full",
+    DataVersion: 3450,
+    Heightmaps: {WORLD_SURFACE: [L; 1]},
+    sections: [{Y: -5b}, {Y: 0b, block_states: {palette: [{Name: "minecraft:stone"}]}}, {Y: 1b}]
+}

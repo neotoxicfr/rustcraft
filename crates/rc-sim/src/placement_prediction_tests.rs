@@ -14,7 +14,7 @@ use crate::player::Stack;
 use crate::server::Server;
 
 /// The server's world, read like the client holds it.
-struct ServerWorldSeenByClient<'a>(&'a Server);
+pub(crate) struct ServerWorldSeenByClient<'a>(pub(crate) &'a Server);
 
 impl ClientWorld for ServerWorldSeenByClient<'_> {
     fn block_state(&self, p: [i32; 3]) -> u32 {
@@ -43,6 +43,9 @@ impl ClientWorld for ServerWorldSeenByClient<'_> {
     }
     fn creaking_active(&self) -> bool {
         crate::mobs::recent::creaking_active(self.0)
+    }
+    fn frame_signal(&self, p: [i32; 3], face: u8) -> Option<i32> {
+        self.0.frame_signal_at(p, Dir::from_index(usize::from(face)))
     }
 }
 

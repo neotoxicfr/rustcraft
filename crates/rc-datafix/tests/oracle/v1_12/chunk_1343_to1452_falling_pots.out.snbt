@@ -1,0 +1,107 @@
+{
+    Level: {
+        zPos: 0,
+        xPos: 0,
+        TileEntities: [
+            {
+                x: 0,
+                y: 0,
+                z: 0,
+                id: "minecraft:banner",
+                Patterns: [
+                    {Pattern: "cs", Color: 15},
+                    {Pattern: "bo"},
+                    {Pattern: "x", Color: 15},
+                    {Pattern: "y", Color: -5}
+                ],
+                Base: 14
+            },
+            {x: 1, y: 0, z: 0, id: "minecraft:banner", Patterns: 5, Base: 15},
+            {x: 2, y: 0, z: 0, id: "minecraft:banner", Patterns: [1, 2], Base: 0},
+            {x: 3, y: 0, z: 0, id: "minecraft:banner", Patterns: [5, "a"]},
+            {x: 4, y: 0, z: 0, id: "minecraft:banner", Base: -2147483633},
+            {
+                x: 5,
+                y: 0,
+                z: 0,
+                Record: 2256,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:music_disc_13", Count: 1b}
+            },
+            {x: 6, y: 0, z: 0, Record: 0, id: "minecraft:jukebox"},
+            {
+                x: 7,
+                y: 0,
+                z: 0,
+                Record: 5,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:oak_planks", Count: 1b}
+            },
+            {
+                x: 8,
+                y: 0,
+                z: 0,
+                Record: 99999,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:music_disc_11", Count: 1b}
+            },
+            {
+                x: 9,
+                y: 0,
+                z: 0,
+                Record: 2257,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:music_disc_cat", Count: 1b}
+            },
+            {x: 10, y: 0, z: 0, Record: 280, id: "minecraft:jukebox"},
+            {
+                x: 11,
+                y: 0,
+                z: 0,
+                Record: 35.9d,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:white_wool", Count: 1b}
+            },
+            {x: 12, y: 0, z: 0, Record: -5, id: "minecraft:jukebox"}
+        ],
+        Entities: [
+            {
+                Block: "minecraft:flower_pot",
+                BlockState: {Name: "minecraft:potted_cactus"},
+                id: "minecraft:falling_block",
+                CustomName: "x"
+            },
+            {
+                BlockState: {Name: "minecraft:sand"},
+                Block: "minecraft:sand",
+                id: "minecraft:falling_block"
+            },
+            {
+                BlockState: {Properties: {facing: "north", type: "single"}, Name: "minecraft:chest"},
+                Block: "minecraft:chest",
+                id: "minecraft:falling_block",
+                TileEntityData: {Items: [{id: "minecraft:note_block", Count: 1b, tag: {}}], id: "minecraft:chest"}
+            },
+            {
+                BlockState: {Name: "minecraft:sand"},
+                Block: "minecraft:sand",
+                id: "minecraft:falling_block",
+                TileEntityData: {id: "minecraft:nope"}
+            },
+            {
+                BlockState: {Name: "minecraft:sand"},
+                Block: "minecraft:sand",
+                id: "minecraft:falling_block",
+                TileEntityData: 5
+            },
+            {id: "minecraft:pig", TileEntityData: {id: "minecraft:flower_pot"}},
+            {id: "minecraft:wolf", CollarColor: 1b},
+            {id: "minecraft:wolf", CollarColor: 15b},
+            {id: "minecraft:wolf"},
+            {id: "minecraft:wolf", CollarColor: -29b},
+            {id: "minecraft:wolf", CollarColor: 13b},
+            {id: "minecraft:pig", CollarColor: 14b}
+        ]
+    },
+    DataVersion: 1343
+}

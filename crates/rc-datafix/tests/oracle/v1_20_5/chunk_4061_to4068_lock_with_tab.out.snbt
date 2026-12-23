@@ -1,0 +1,16 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            x: 0,
+            y: 0,
+            lock: {components: {"minecraft:custom_name": "\"a\tb\""}},
+            z: 0,
+            id: "minecraft:chest"
+        }
+    ],
+    yPos: -4,
+    DataVersion: 4061,
+    xPos: 0
+}

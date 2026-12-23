@@ -1,0 +1,8 @@
+{
+    data: {
+        dimension: "minecraft:overworld",
+        banners: [{Color: "red", Name: "{\"text\":\"a\"}"}],
+        colors: [B; 0]
+    },
+    DataVersion: 1948
+}

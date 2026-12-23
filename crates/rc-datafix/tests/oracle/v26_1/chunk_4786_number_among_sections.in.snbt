@@ -1,0 +1,14 @@
+{
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+    DataVersion: 4786,
+    Status: "minecraft:full",
+    block_entities: [I; 1, 2],
+    sections: [
+        {
+            Y: 0b,
+            biomes: {palette: ["plains"]},
+            block_states: {palette: [{Name: "minecraft:sand", Properties: {a: "b"}}]}
+        },
+        5
+    ]
+}

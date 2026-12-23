@@ -4,7 +4,7 @@
 
 use std::io::Write;
 use std::net::TcpStream;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 
 use rc_net::FrameEncoder;
@@ -16,7 +16,7 @@ use crate::ids::Ids;
 /// Destination of the sends: socket, or in-memory channel to the integrated server (singleplayer) which receives
 /// the packet identifier and body, without framing, compression or encryption.
 pub(crate) enum Sink {
-    Tcp(TcpStream),
+    Tcp(Arc<TcpStream>),
     Memory(crossbeam_channel::Sender<Vec<u8>>),
 }
 
@@ -30,9 +30,11 @@ struct Out {
 
 pub struct Link {
     out: Mutex<Out>,
-    /// Second handle on the socket: closing it never waits for a send stuck in `write_all`
-    /// with the `out` lock held (a server that stopped reading).
-    closer: Option<TcpStream>,
+    /// The socket of `out`, reached without its lock: closing it never waits for a send stuck in
+    /// `write_all` with that lock held (a server that stopped reading). The same handle, not a
+    /// clone: on Windows a clone made right after `connect_timeout` may refuse the shutdown
+    /// ("not connected") while the connection stays up, the player still in the server's game.
+    closer: Option<Arc<TcpStream>>,
     /// Rank (in the received stream) of the held command tree, or the barrier set when a new play
     /// session starts; read and written under the `chat` lock.
     commands_rank: AtomicU64,
@@ -98,7 +100,7 @@ impl Link {
         names: crate::protolog::Names,
         cookies: crate::Cookies,
     ) -> Self {
-        Self::with_sink(stream.map(Sink::Tcp), ids, names, cookies)
+        Self::with_sink(stream.map(|s| Sink::Tcp(Arc::new(s))), ids, names, cookies)
     }
 
     pub(crate) fn with_sink(
@@ -108,7 +110,7 @@ impl Link {
         cookies: crate::Cookies,
     ) -> Self {
         let closer = match &stream {
-            Some(Sink::Tcp(s)) => s.try_clone().ok(),
+            Some(Sink::Tcp(s)) => Some(s.clone()),
             _ => None,
         };
         Link {
@@ -143,7 +145,7 @@ impl Link {
             Sink::Tcp(stream) => {
                 wire.clear();
                 enc.encode(packet, wire).map_err(std::io::Error::other)?;
-                let written = stream.write_all(wire);
+                let written = (&**stream).write_all(wire);
                 if written.is_err() {
                     // Part of the frame may be out (and the cipher has moved on): the stream can
                     // no longer be read by the server, the connection ends instead of carrying on.
@@ -166,20 +168,13 @@ impl Link {
     /// Cuts the connection (unreadable packet): the network thread sees the end of the stream and stops.
     /// In memory: the channel is closed, the integrated server sees the player leave.
     pub(crate) fn shutdown(&self) {
-        // Socket: through the second handle, without the `out` lock a stuck send may hold; the
-        // send then fails at once.
+        // Socket: without the `out` lock a stuck send may hold; the send then fails at once.
         if let Some(s) = &self.closer {
             let _ = s.shutdown(std::net::Shutdown::Both);
             return;
         }
-        let mut o = self.out.lock().unwrap_or_else(|p| p.into_inner());
-        match &o.stream {
-            Some(Sink::Tcp(s)) => {
-                let _ = s.shutdown(std::net::Shutdown::Both);
-            }
-            Some(Sink::Memory(_)) => o.stream = None,
-            None => {}
-        }
+        // Every socket has its `closer`: only the channel is left.
+        self.out.lock().unwrap_or_else(|p| p.into_inner()).stream = None;
     }
 
     /// Disconnection wanted by the player: closing on the client side, without a leave packet
@@ -775,14 +770,14 @@ mod tests {
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [want, second]);
     }
 
-    /// Link over a loopback socket (write timeout set before the link clones the socket, as
-    /// `conn::connect` does), and the server's end of it.
+    /// Link over a loopback socket, opened like `conn::connect` does, and the server's end of it.
     fn tcp_link(
         data: &rc_data::VersionData,
         write_timeout: Option<std::time::Duration>,
     ) -> (std::sync::Arc<Link>, TcpStream) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
-        let client = TcpStream::connect(listener.local_addr().expect("address")).expect("connect");
+        let guard = std::time::Duration::from_secs(120);
+        let client = TcpStream::connect_timeout(&listener.local_addr().expect("address"), guard).expect("connect");
         client.set_write_timeout(write_timeout).expect("write timeout");
         let (server, _) = listener.accept().expect("accept");
         let ids = Ids::resolve(data).expect("packet identifiers");

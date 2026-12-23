@@ -211,8 +211,7 @@ impl Server {
 
     /// Entities whose box touches `area`, moved by `d` with their collisions (an ordinary
     /// movement, not a piston one), dying mobs included; what hangs on a block falls with its
-    /// item. The player is pushed by their own client, which opens the lid too
-    /// (`entity_motion.rs`).
+    /// item. The players too, whose clients open the lid by themselves (`entity_motion.rs`).
     ///
     /// By the shulker `m`: not the other shulkers, nor what has no physics (dragon, shulker
     /// bullet, weightless stand…), nor what rides the same root vehicle as it. By a shulker box
@@ -303,6 +302,7 @@ impl Server {
         self.life.drops = drops;
         self.life.orbs = orbs;
         self.deco_shove(area, d, boxed);
+        self.shove_players(area, d);
     }
 
     /// 5 tries at ±8 on each axis (entity random); empty cell,

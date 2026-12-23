@@ -1,5 +1,9 @@
 //! Tests on a real copied world (`RUSTCRAFT_SOLO_WORLD` = folder of a COPY of the world of the
 //! test map; never the world of a running server). Absent: tests ignored.
+//!
+//! The test map is the world `rustcraft-test` of the official server the tools of `tools/testmap`
+//! drive: superflat (grass at y = -60), natural spawning off, `AgentSolo` standing at (0, -7) in
+//! creative. The regions around the origin are enough, in the three dimensions.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -11,10 +15,15 @@ use crate::world::{Dimension, Load};
 
 pub(crate) fn test_world() -> Option<PathBuf> {
     // Absent: test skipped, or failure under `RUSTCRAFT_OPT_REQUIRE=1` (like the other data).
-    rc_testdata::need(
+    let world = rc_testdata::need(
         std::env::var_os("RUSTCRAFT_SOLO_WORLD").map(PathBuf::from).filter(|p| p.join("level.dat").is_file()),
         "test world (RUSTCRAFT_SOLO_WORLD)",
-    )
+    )?;
+    // Another world has other ground, another player: a hundred tests fail there for no reason of
+    // theirs, each with its own message.
+    let flat = crate::dims::GenSettings::read(&world).is_flat("minecraft:overworld");
+    assert!(flat, "RUSTCRAFT_SOLO_WORLD is not the superflat test map: {}", world.display());
+    Some(world)
 }
 
 pub(crate) const DIMENSIONS: [&str; 3] = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"];
@@ -84,11 +93,39 @@ pub(crate) fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
     }
 }
 
-/// Fresh copy of the test world in a temporary folder specific to the test, erased at the end
-/// of the test's thread even if it fails (`rc_testdata::scratch`).
-pub(crate) fn fresh_copy(world: &std::path::Path, tag: &str) -> PathBuf {
+/// Copy of `world`, as it is, in a temporary folder specific to the test, erased at the end of the
+/// test's thread even if it fails (`rc_testdata::scratch`).
+pub(crate) fn plain_copy(world: &std::path::Path, tag: &str) -> PathBuf {
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-{tag}-{}", std::process::id())));
     copy_dir(world, &dir);
+    dir
+}
+
+/// Fresh copy of the test world ([`plain_copy`]) with the settings the tests count on, whatever the
+/// last session on the test map left: normal difficulty, commands allowed, and `AgentSolo` the only
+/// player known (every other name, those of the step by step tests, enters as a new player).
+/// The forced chunks of its surface stay behind: the recorded world keeps 172 of them, and opening it
+/// would load some 300 chunks, ticking far from every scene.
+pub(crate) fn fresh_copy(world: &std::path::Path, tag: &str) -> PathBuf {
+    use rc_proto::nbt::Nbt;
+    let dir = plain_copy(world, tag);
+    let surface = dir.join("dimensions").join("minecraft").join("overworld");
+    let _ = std::fs::remove_file(surface.join("data").join("minecraft").join("chunk_tickets.dat"));
+    let path = dir.join("level.dat");
+    let mut root = crate::nbtio::read_dat(&path).unwrap();
+    let level = crate::nbtio::get_mut(&mut root, "Data").expect("level data");
+    crate::nbtio::set(level, "allowCommands", Nbt::Byte(1));
+    let settings = crate::nbtio::get_mut(level, "difficulty_settings").expect("difficulty settings");
+    crate::nbtio::set(settings, "difficulty", Nbt::String("normal".into()));
+    std::fs::write(&path, crate::nbtio::gzip(&crate::nbtio::encode_root(&root))).unwrap();
+    let agent = crate::nbtio::uuid_text(rc_client::offline_uuid("AgentSolo"));
+    for e in std::fs::read_dir(dir.join("players")).into_iter().flatten().flatten() {
+        for f in std::fs::read_dir(e.path()).unwrap().flatten() {
+            if !f.file_name().to_string_lossy().starts_with(&agent) {
+                std::fs::remove_file(f.path()).unwrap();
+            }
+        }
+    }
     dir
 }
 
@@ -431,12 +468,21 @@ fn save_round_trip_untouched() {
             assert_eq!(after.get("level.dat_old"), Some(v), "backup copy");
         } else if *k == player {
             let (a, b) = (dat(v), dat(new));
-            // `XpSeed` null in the file: drawn at loading like the game (S7).
-            let managed = ["abilities", "OnGround", "Inventory", "equipment", "XpSeed"];
+            // `XpSeed` null in the file: drawn at loading like the game (S7). The warden's warnings
+            // count the ticks since the last one.
+            let managed = ["abilities", "OnGround", "Inventory", "equipment", "XpSeed", "warden_spawn_tracker"];
             assert_eq!(without(&a, &managed), without(&b, &managed), "player");
         } else if k.starts_with("players/stats/") {
             // S9: play time and time counters advance during the session, as in the game.
             assert!(new.starts_with(b"{\n  \"stats\": {"), "{k}");
+        } else if k.starts_with("players/advancements/") {
+            // Same advancements and dates, written in the order the game takes them up again when it
+            // reads the file: by their earliest date (the official server wrote them as earned).
+            let (old, new) = (std::str::from_utf8(v).unwrap(), std::str::from_utf8(new).unwrap());
+            let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
+            assert_eq!(json(old), json(new), "{k}");
+            let dates: Vec<&str> = new.lines().filter_map(|l| l.split_once(": \"").map(|(_, date)| date)).collect();
+            assert!(dates.len() > 1 && dates.is_sorted(), "{k}: {dates:?}");
         } else if k != "level.dat_old" && *k != format!("{player}_old") {
             assert!(v == new, "{k} modified");
         }

@@ -1,0 +1,41 @@
+{
+    Level: {
+        Status: "carved",
+        Structures: {
+            References: {Village: [L; 1]},
+            Starts: {
+                EndCity: {
+                    id: "EndCity",
+                    Children: [
+                        {id: "ECP", Template: "second_floor_1"},
+                        {id: "ECP", Template: "third_floor_1"},
+                        {id: "ECP", Template: "third_floor_2"},
+                        {id: "ECP", Template: "base_floor"},
+                        {id: "ECP", Template: ""},
+                        {id: "ECP", Template: ""},
+                        {id: "WMP", Template: "third_floor"}
+                    ]
+                },
+                Temple: {ChunkX: 1, id: "Igloo"},
+                Village: {id: "Igloo"},
+                Mansion: {
+                    id: "Mansion",
+                    Children: [
+                        {id: "WMP", Template: "carpet_south_1"},
+                        {id: "WMP", Template: "carpet_west_1"},
+                        {id: "WMP", Template: "indoors_door_1"},
+                        {id: "WMP", Template: "indoors_wall_1"},
+                        {id: "WMP", Template: "entrance"}
+                    ]
+                },
+                Fortress: {id: "Fortress", Children: []},
+                Mineshaft: {id: "INVALID"},
+                Igloo: {id: "Igloo", Children: [{id: "Other"}]},
+                Stronghold: {id: 5, Children: [5]},
+                Temple2: {id: "Temple", Children: [{id: "TeSH", Width: 3}]}
+            }
+        },
+        hasLegacyStructureData: 1b
+    },
+    DataVersion: 1465
+}

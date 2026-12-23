@@ -1,0 +1,49 @@
+{
+    DataVersion: 1910,
+    Level: {
+        Status: "mobs_spawned",
+        Entities: [
+            {id: "minecraft:villager", Profession: 0, Career: 0},
+            {id: "minecraft:villager", Profession: 0, Career: 1},
+            {id: "minecraft:villager", Profession: 0, Career: 2},
+            {id: "minecraft:villager", Profession: 0, Career: 3},
+            {id: "minecraft:villager", Profession: 0, Career: 4},
+            {id: "minecraft:villager", Profession: 0, Career: 5},
+            {id: "minecraft:villager", Profession: 1, Career: 1},
+            {id: "minecraft:villager", Profession: 1, Career: 2},
+            {id: "minecraft:villager", Profession: 1, Career: 3},
+            {id: "minecraft:villager", Profession: 2, Career: 1},
+            {id: "minecraft:villager", Profession: 2, Career: 2},
+            {id: "minecraft:villager", Profession: 3, Career: 1},
+            {id: "minecraft:villager", Profession: 3, Career: 2},
+            {id: "minecraft:villager", Profession: 3, Career: 3},
+            {id: "minecraft:villager", Profession: 3, Career: 4},
+            {id: "minecraft:villager", Profession: 4, Career: 1},
+            {id: "minecraft:villager", Profession: 4, Career: 2},
+            {id: "minecraft:villager", Profession: 4, Career: 3},
+            {id: "minecraft:villager", Profession: 5, Career: 1},
+            {id: "minecraft:villager", Profession: 6, Career: 1},
+            {id: "minecraft:villager", Profession: -1, Career: 2},
+            {id: "minecraft:villager"},
+            {
+                id: "minecraft:villager",
+                Profession: 3b,
+                Career: 3.9d,
+                CareerLevel: 4,
+                Riches: 2,
+                Willing: 1b,
+                Offers: {Recipes: []}
+            },
+            {id: "minecraft:villager", Profession: "3", Career: 2, CareerLevel: 2b},
+            {id: "minecraft:villager", Profession: 4294967299L, Career: 1e+30d},
+            {
+                id: "minecraft:villager",
+                CareerLevel: "x",
+                VillagerData: {type: "minecraft:snow", other: 1}
+            },
+            {id: "minecraft:zombie_villager", Profession: 1, ConversionTime: -1},
+            {id: "zombie_villager", Profession: 3, Career: 2, CareerLevel: 5L},
+            {id: "minecraft:zombie", Profession: 1, Career: 2}
+        ]
+    }
+}

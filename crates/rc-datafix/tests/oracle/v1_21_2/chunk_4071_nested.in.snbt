@@ -1,0 +1,165 @@
+{
+    DataVersion: 4071,
+    xPos: 0,
+    zPos: 0,
+    yPos: -4,
+    Status: "minecraft:full",
+    sections: [
+        {
+            Y: 0b,
+            block_states: {
+                palette: [
+                    {Name: "minecraft:creaking_heart", Properties: {active: "true"}},
+                    {Name: "creaking_heart", Properties: {active: "false"}}
+                ],
+                data: [L; 1]
+            },
+            biomes: {palette: ["minecraft:plains"]}
+        }
+    ],
+    block_entities: [
+        {
+            id: "minecraft:chest",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 72}}],
+            CustomName: "\"t73\""
+        },
+        {
+            id: "minecraft:trapped_chest",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 74}}],
+            CustomName: "\"t75\""
+        },
+        {
+            id: "minecraft:barrel",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 76}}],
+            CustomName: "\"t77\""
+        },
+        {
+            id: "minecraft:shulker_box",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 78}}],
+            CustomName: "\"t79\""
+        },
+        {
+            id: "minecraft:hopper",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 80}}],
+            CustomName: "\"t81\""
+        },
+        {
+            id: "minecraft:dispenser",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 82}}],
+            CustomName: "\"t83\""
+        },
+        {
+            id: "minecraft:dropper",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 84}}],
+            CustomName: "\"t85\""
+        },
+        {
+            id: "minecraft:brewing_stand",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 86}}],
+            CustomName: "\"t87\""
+        },
+        {
+            id: "minecraft:crafter",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 88}}],
+            CustomName: "\"t89\""
+        },
+        {
+            id: "minecraft:furnace",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 90}}],
+            CustomName: "\"t91\""
+        },
+        {
+            id: "minecraft:smoker",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 92}}],
+            CustomName: "\"t93\""
+        },
+        {
+            id: "minecraft:blast_furnace",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 94}}],
+            CustomName: "\"t95\""
+        },
+        {
+            id: "minecraft:campfire",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 96}}],
+            CustomName: "\"t97\""
+        },
+        {
+            id: "minecraft:chiseled_bookshelf",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 98}}],
+            CustomName: "\"t99\""
+        },
+        {id: "minecraft:banner", CustomName: "\"t100\""},
+        {id: "minecraft:beacon", CustomName: "\"t101\""},
+        {id: "minecraft:enchanting_table", CustomName: "\"t102\""},
+        {id: "minecraft:ender_chest", CustomName: "\"t103\""},
+        {id: "minecraft:command_block", CustomName: "\"t104\"", LastOutput: "\"t105\""},
+        {
+            id: "minecraft:mob_spawner",
+            SpawnData: {entity: {id: "minecraft:salmon"}},
+            SpawnPotentials: [{weight: 1, data: {entity: {id: "minecraft:salmon"}}}]
+        },
+        {
+            id: "minecraft:trial_spawner",
+            spawn_data: {entity: {id: "minecraft:salmon"}},
+            spawn_potentials: [{weight: 1, data: {entity: {id: "minecraft:salmon"}}}],
+            normal_config: {spawn_potentials: [{weight: 1, data: {entity: {id: "minecraft:salmon"}}}]}
+        },
+        {id: "minecraft:skull", custom_name: "\"t106\""},
+        {
+            id: "minecraft:piston",
+            blockState: {Name: "minecraft:creaking_heart", Properties: {active: "true"}}
+        },
+        {id: "minecraft:jigsaw", final_state: "minecraft:creaking_heart[active=true]"},
+        {
+            id: "minecraft:lectern",
+            Book: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 107}}
+        },
+        {
+            id: "minecraft:jukebox",
+            RecordItem: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 108}}
+        },
+        {
+            id: "minecraft:brushable_block",
+            item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 109}}
+        },
+        {
+            id: "minecraft:decorated_pot",
+            item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 110}},
+            sherds: ["brick"]
+        },
+        {
+            id: "minecraft:sign",
+            front_text: {messages: ["\"t111\"", "\"t112\""], filtered_messages: ["\"t113\""]},
+            back_text: {messages: ["\"t114\""], filtered_messages: ["\"t115\""]}
+        },
+        {
+            id: "minecraft:hanging_sign",
+            front_text: {messages: ["\"t116\"", "\"t117\""], filtered_messages: ["\"t118\""]},
+            back_text: {messages: ["\"t119\""], filtered_messages: ["\"t120\""]}
+        },
+        {
+            id: "minecraft:vault",
+            config: {key_item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 121}}},
+            server_data: {
+                items_to_eject: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 122}}]
+            },
+            shared_data: {
+                display_item: {id: "stone", count: 1, components: {"minecraft:custom_model_data": 123}}
+            }
+        },
+        {id: "minecraft:beehive", bees: [{entity_data: {id: "minecraft:salmon"}, ticks_in_hive: 5}]},
+        {
+            id: "minecraft:bell",
+            components: {"minecraft:custom_model_data": 124, "minecraft:item_name": "\"t125\""}
+        },
+        {
+            id: "othermod:machine",
+            CustomName: "\"t126\"",
+            Items: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 127}}],
+            components: {"minecraft:custom_model_data": 128}
+        }
+    ],
+    entities: [{id: "minecraft:salmon"}],
+    block_ticks: [{i: "minecraft:creaking_heart", x: 0, y: 0, z: 0, t: 1, p: 0}],
+    structures: {starts: {}, References: {}}
+}

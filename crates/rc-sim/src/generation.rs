@@ -936,8 +936,8 @@ impl Worker {
                 continue;
             }
             let mut c = std::mem::replace(&mut s.c, placeholder());
+            // The marks it leaves (fluids to flow, shapes only the server knows) go with the chunk.
             self.post_process_target(*p, &mut c, &mut clock);
-            c.post_process.clear();
             // Last write of its structure pieces before the chunk leaves as a full chunk.
             self.dg.refresh_placement_state(&mut c);
             if let Some(s) = self.map.get_mut(p) {
@@ -984,6 +984,12 @@ impl Worker {
             }
         }
         drop(conv);
+        // Their marks left with them.
+        for p in &targets {
+            if let Some(s) = self.map.get_mut(p) {
+                s.c.post_process = Vec::new();
+            }
+        }
         // Their evicted neighbours count as if they had stayed: overlay, then disk.
         self.load(&around(&relit));
         let (map, light) = (&self.map, &self.light);
@@ -1913,14 +1919,11 @@ impl crate::server::Server {
         }
     }
 
-    /// The `light_update`s waiting for the next broadcast leave now, to a client that still tracks
-    /// their column, like the broadcast sends them.
+    /// The `light_update`s waiting for the next broadcast leave now, like the broadcast sends them.
     fn send_queued_light_now(&mut self) {
         let mut queued = std::mem::take(&mut self.pending_light_updates);
         for e in queued.drain(..) {
-            if matches!(&e, rc_client::Event::LightUpdate { x, z, .. } if self.sent.contains(&(*x, *z))) {
-                let _ = self.send(e);
-            }
+            self.send_light_update(e);
         }
         self.pending_light_updates = queued;
     }
@@ -1969,19 +1972,24 @@ impl crate::server::Server {
             c.sky = sky;
             c.block = block;
             c.dirty = true;
-            if self.sent.contains(&p) {
-                to_client.push(p);
+            // To every player holding the chunk, border or not: this light corrects the one that
+            // left with the chunk, which no client can work out from the blocks.
+            let holders = self.holders_of_chunk(p);
+            if !holders.is_empty() {
+                to_client.push((p, holders));
             }
         }
         // Before the new light leaves: the client never sees the light of blocks that are gone.
         self.relight_changes_the_generator_missed(missed);
-        for p in to_client {
+        for (p, holders) in to_client {
             let Some(Some(c)) = self.chunks.get(&p) else { continue };
             let light = Box::new(crate::server::light_data(&c.sky, &c.block, self.light_opts.sections));
             // Sent before the next broadcast: a packet of this column still waiting there is
             // older and would bring stale sections back over this one.
             self.drop_pending_light_update(p.0, p.1);
-            let _ = self.send(rc_client::Event::LightUpdate { x: p.0, z: p.1, light });
+            self.to_audience(holders, || {
+                let _ = self.send(rc_client::Event::LightUpdate { x: p.0, z: p.1, light });
+            });
         }
     }
 

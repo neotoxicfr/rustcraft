@@ -238,7 +238,10 @@ fn a_debug_world_is_known_from_its_opening() {
             _ => None,
         });
         assert_eq!(announced, Some(expected), "{tag}");
-        W { p, dir }.finish();
+        // Unknown to the registry: refused as the command is read, whatever the generator holds.
+        let mut w = W { p, dir };
+        w.refused("place feature minecraft:nope", "argument.resource_or_id.no_such_element");
+        w.finish();
     }
 }
 
@@ -248,7 +251,7 @@ fn a_debug_world_is_known_from_its_opening() {
 fn the_debug_world_refuses_block_changes() {
     let read = |preset: Preset, tag: &str| {
         let (dir, _) = created(tag, preset);
-        let debug = crate::dims::GenSettings::read(&dir).is_debug();
+        let debug = crate::dims::GenSettings::read(&dir).is_debug("minecraft:overworld");
         let _ = std::fs::remove_dir_all(&dir);
         debug
     };
@@ -457,6 +460,8 @@ fn test_reads_the_blocks_of_an_earlier_session() {
     let mut w = w.reopened(far);
     assert!(!w.p.s.is_loaded(here));
     assert_eq!(w.cmd("test resetthese"), 1);
+    // A test put back in place keeps its chunks loaded, in the next sessions too.
+    w.cmd("forceload remove all");
     let mut w = w.reopened(far);
     assert!(!w.p.s.is_loaded(here));
     assert_eq!(w.cmd("test clearthese"), 1);

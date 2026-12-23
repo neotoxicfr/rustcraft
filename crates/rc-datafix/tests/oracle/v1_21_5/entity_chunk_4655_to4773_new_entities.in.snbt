@@ -1,0 +1,6 @@
+{DataVersion: 4655, Entities: [
+  {id: "minecraft:pig", Passengers: [{id: "minecraft:nautilus", Passengers: [{id: "minecraft:villager"}]}]},
+  {id: "minecraft:pig", Passengers: [{id: "minecraft:zombie_nautilus", Passengers: [{id: "minecraft:villager"}]}]},
+  {id: "minecraft:pig", Passengers: [{id: "minecraft:camel_husk", Passengers: [{id: "minecraft:villager"}]}]},
+  {id: "minecraft:pig", Passengers: [{id: "minecraft:parched", Passengers: [{id: "minecraft:villager"}]}]}
+]}

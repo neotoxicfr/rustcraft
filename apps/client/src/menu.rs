@@ -358,6 +358,8 @@ impl Menu<'_> {
     /// Click of mode `mode` (§ 2), local prediction.
     pub fn click(&mut self, slot: i16, button: i8, mode: i32, hotbar: &mut dyn FnMut(i8) -> Option<usize>) {
         match mode {
+            // Only the left and right buttons take and put down.
+            0 | 1 if !(0..=1).contains(&button) => {}
             0 => self.pickup(slot, button),
             1 if slot >= 0 => {
                 let i = slot as usize;

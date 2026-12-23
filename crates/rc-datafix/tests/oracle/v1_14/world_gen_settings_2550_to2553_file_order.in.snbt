@@ -1,0 +1,1 @@
+{dimensions: {"minecraft:the_end": {generator: {type: "minecraft:debug"}}, the_nether: {generator: {type: "minecraft:debug"}}, "mymod:void": {generator: {type: "mymod:void"}}, "minecraft:overworld": {generator: {type: "minecraft:flat", settings: {biome: "hell"}}}, "minecraft:the_nether": {generator: 5}}}

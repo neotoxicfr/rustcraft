@@ -1,0 +1,105 @@
+{
+    Level: {
+        zPos: 0,
+        xPos: 0,
+        Entities: [
+            {
+                Items: [
+                    {
+                        id: "minecraft:chest",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                Items: [
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        Count: 1b,
+                                        tag: {
+                                            EntityTag: {
+                                                UUIDMost: 4295098371L,
+                                                Health: 5.0f,
+                                                UUIDLeast: 1125899906842629L,
+                                                id: "minecraft:cow"
+                                            }
+                                        }
+                                    },
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        Count: 1b,
+                                        tag: {
+                                            EntityTag: {
+                                                SaddleItem: {Damage: 0s, Count: 1b, id: "minecraft:saddle"},
+                                                id: "minecraft:donkey",
+                                                Saddle: 1b
+                                            }
+                                        }
+                                    },
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        Count: 1b,
+                                        tag: {
+                                            EntityTag: {
+                                                Facing: 1b,
+                                                TileY: 0,
+                                                id: "minecraft:item_frame",
+                                                TileX: -1,
+                                                TileZ: 0
+                                            }
+                                        }
+                                    },
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        Count: 1b,
+                                        tag: {EntityTag: {id: "minecraft:arrow"}}
+                                    },
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        Count: 1b,
+                                        tag: {EntityTag: {id: "minecraft:armor_stand"}}
+                                    },
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        Count: 1b,
+                                        tag: {
+                                            EntityTag: {
+                                                Profession: 2,
+                                                VillagerProfession: 3,
+                                                id: "minecraft:zombie_villager"
+                                            }
+                                        }
+                                    },
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        Count: 1b,
+                                        tag: {EntityTag: {Elder: 1b, id: "minecraft:elder_guardian"}}
+                                    },
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        Count: 1b,
+                                        tag: {
+                                            EntityTag: {SkeletonType: 1, id: "minecraft:wither_skeleton"}
+                                        }
+                                    },
+                                    {
+                                        id: "minecraft:spawn_egg",
+                                        Count: 1b,
+                                        tag: {
+                                            EntityTag: {
+                                                Passengers: [{Riding: {id: "Boat"}, id: "minecraft:pig"}],
+                                                id: "minecraft:boat"
+                                            }
+                                        }
+                                    }
+                                ],
+                                id: "minecraft:chest"
+                            }
+                        },
+                        Damage: 0s
+                    }
+                ],
+                id: "minecraft:chest_minecart"
+            }
+        ]
+    },
+    DataVersion: 99
+}

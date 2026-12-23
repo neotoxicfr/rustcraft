@@ -1,0 +1,24 @@
+{
+    Inventory: [
+        {
+            Damage: 0s,
+            id: "minecraft:spawn_egg",
+            tag: {
+                EntityTag: {
+                    Items: [
+                        {
+                            id: "minecraft:armor_stand",
+                            tag: {
+                                EntityTag: {
+                                    Items: [{id: "minecraft:cooked_fished"}],
+                                    id: "minecraft:furnace_minecart"
+                                }
+                            }
+                        }
+                    ],
+                    id: "minecraft:chest_minecart"
+                }
+            }
+        }
+    ]
+}

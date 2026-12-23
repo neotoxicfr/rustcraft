@@ -1,0 +1,12 @@
+{
+    DataVersion: 2558,
+    0: [{id: "minecraft:grass_path", Count: 1b}, {}],
+    1: [],
+    8: [
+        {
+            id: "minecraft:item_frame",
+            Count: 1b,
+            tag: {EntityTag: {Item: {id: "minecraft:grass_path", Count: 1b}}}
+        }
+    ]
+}

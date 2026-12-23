@@ -1,0 +1,113 @@
+{
+    ShoulderEntityLeft: {id: "minecraft:parrot", HandItems: [{id: "minecraft:archer_pottery_sherd", Count: 1b}]},
+    RootVehicle: {
+        Entity: {
+            Passengers: [{HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}],
+            SaddleItem: {id: "minecraft:archer_pottery_sherd", Count: 1b},
+            id: "minecraft:horse"
+        },
+        Attach: [I; 1, 2, 3, 4]
+    },
+    recipeBook: {
+        recipes: ["minecraft:stick", "minecraft:pottery_shard_archer"],
+        toBeDisplayed: ["minecraft:stick"]
+    },
+    ender_pearls: [{HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}],
+    EnderItems: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+    DataVersion: 2852,
+    SelectedItem: {id: "minecraft:pottery_shard_archer", Count: 1b},
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:shulker_box",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {
+                    Items: [
+                        {
+                            Slot: 0b,
+                            id: "minecraft:shulker_box",
+                            Count: 1b,
+                            tag: {
+                                BlockEntityTag: {
+                                    Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+                                    id: "minecraft:shulker_box"
+                                }
+                            }
+                        }
+                    ],
+                    id: "minecraft:shulker_box"
+                },
+                display: {Lore: ["{\"text\":\"x\"}"], Name: "{\"text\":\"x\"}"}
+            }
+        },
+        {
+            Slot: 1b,
+            id: "minecraft:goat_spawn_egg",
+            Count: 1b,
+            tag: {
+                EntityTag: {
+                    HasLeftHorn: 1b,
+                    id: "minecraft:goat",
+                    HasRightHorn: 1b,
+                    HandItems: [{id: "minecraft:archer_pottery_sherd", Count: 1b}]
+                }
+            }
+        },
+        {
+            Slot: 2b,
+            id: "minecraft:oak_boat",
+            Count: 1b,
+            tag: {EntityTag: {Passengers: [{id: "minecraft:goat"}], id: "minecraft:oak_boat"}}
+        },
+        {
+            Slot: 3b,
+            id: "minecraft:diamond_pickaxe",
+            Count: 1b,
+            tag: {CanPlaceOn: ["minecraft:grass"], CanDestroy: ["minecraft:grass", "minecraft:stone"]}
+        },
+        {
+            Slot: 4b,
+            id: "minecraft:bundle",
+            Count: 1b,
+            tag: {Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}]}
+        },
+        {
+            Slot: 5b,
+            id: "minecraft:crossbow",
+            Count: 1b,
+            tag: {ChargedProjectiles: [{id: "minecraft:archer_pottery_sherd", Count: 1b}], Charged: 1b}
+        },
+        {
+            Slot: 6b,
+            id: "minecraft:written_book",
+            Count: 1b,
+            tag: {title: "t", author: "a", pages: ["{\"text\":\"x\"}"]}
+        },
+        {
+            Slot: 7b,
+            id: "minecraft:spawner",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {
+                    SpawnData: {
+                        entity: {
+                            Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+                            id: "minecraft:chest_minecart"
+                        }
+                    },
+                    id: "minecraft:mob_spawner"
+                }
+            }
+        },
+        {
+            Slot: 8b,
+            id: "minecraft:trapped_chest",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}], id: "minecraft:chest"}
+            }
+        }
+    ],
+    ShoulderEntityRight: {HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}
+}

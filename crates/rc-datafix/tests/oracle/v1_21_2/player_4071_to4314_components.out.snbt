@@ -1,0 +1,79 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:custom_model_data": {floats: [16777216.0f]},
+                "minecraft:equippable": {slot: "head", asset_id: "minecraft:diamond"}
+            },
+            id: "minecraft:diamond_helmet"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:custom_model_data": {floats: [0.0f]},
+                "minecraft:equippable": {asset_id: "a"}
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {"minecraft:custom_model_data": {floats: [0.0f]}, "minecraft:equippable": "x"},
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {
+                "minecraft:custom_model_data": {floats: [0.1f]},
+                custom_model_data: 4,
+                "minecraft:equippable": {slot: "head"}
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 4b,
+            components: {"minecraft:custom_model_data": {floats: [-3.0f]}},
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 5b,
+            components: {"minecraft:custom_model_data": {floats: [9007199000000000.0f]}},
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 6b,
+            components: {"minecraft:custom_model_data": {floats: [0.0f]}},
+            id: "minecraft:stone"
+        },
+        {count: 1, Slot: 7b, components: {}, id: "minecraft:stone"},
+        {
+            count: 1,
+            Slot: 8b,
+            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"key\""}}},
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 9b,
+            components: {"minecraft:lock": {items: "minecraft:stick"}},
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 10b,
+            components: {
+                "minecraft:block_entity_data": {lit_total_time: 5s, id: "minecraft:furnace", lit_time_remaining: 5s}
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    DataVersion: 4071
+}

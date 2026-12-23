@@ -1,0 +1,25 @@
+{
+    DataVersion: 3085,
+    Entities: [
+        {id: "minecraft:cat", CatType: 0},
+        {id: "minecraft:cat", CatType: 1},
+        {id: "minecraft:cat", CatType: 2},
+        {id: "minecraft:cat", CatType: 3},
+        {id: "minecraft:cat", CatType: 4},
+        {id: "minecraft:cat", CatType: 5},
+        {id: "minecraft:cat", CatType: 6},
+        {id: "minecraft:cat", CatType: 7},
+        {id: "minecraft:cat", CatType: 8},
+        {id: "minecraft:cat", CatType: 9},
+        {id: "minecraft:cat", CatType: 10b},
+        {id: "minecraft:cat", CatType: 42},
+        {id: "minecraft:cat", CatType: -1},
+        {id: "minecraft:cat", CatType: 1.9d},
+        {id: "minecraft:cat", CatType: 4294967298L},
+        {id: "minecraft:cat", CatType: "3"},
+        {id: "minecraft:cat", CatType: [1]},
+        {id: "cat"},
+        {id: "minecraft:cat", CatType: 4, variant: "minecraft:tabby"},
+        {id: "minecraft:ocelot", CatType: 1}
+    ]
+}

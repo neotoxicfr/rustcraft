@@ -522,6 +522,11 @@ impl EnvState {
         self.env.eval_global(Attr::SunAngle)[0]
     }
 
+    /// Rank of the moon phase (0 to 7), for the item models that read it.
+    pub fn moon_phase(&mut self) -> f32 {
+        self.env.eval_global(Attr::MoonPhase)[0].trunc()
+    }
+
     /// Entity shadow parameters: sky darkening, sky present, `ambient_light`.
     pub fn shadow_params(&mut self) -> (i32, bool, f32) {
         let darken = (15.0 - self.env.eval_global(Attr::SkyLightLevel)[0]) as i32;

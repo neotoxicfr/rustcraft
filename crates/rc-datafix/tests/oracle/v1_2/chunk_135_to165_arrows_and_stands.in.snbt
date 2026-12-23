@@ -1,0 +1,30 @@
+{
+    DataVersion: 135,
+    Level: {
+        Entities: [
+            {id: "TippedArrow", inTile: "stone", Potion: "minecraft:poison"},
+            {id: "Chicken", Passengers: [{id: "TippedArrow"}]},
+            {id: "ArmorStand", Silent: 1b},
+            {id: "ArmorStand", Silent: 1b, Marker: 1b},
+            {id: "ArmorStand", Silent: 2, Marker: "x"},
+            {id: "ArmorStand", Silent: 0b},
+            {id: "Zombie", Silent: 1b}
+        ],
+        TileEntities: [
+            {
+                id: "Sign",
+                Text1: "Hello",
+                Text2: "\"quoted\"",
+                Text3: "{text:'b',color:red,bold:true}",
+                Text4: ""
+            },
+            {id: "Sign", Text1: "null", Text2: "\"", Text3: "[broken]]", Text4: "{\"text\":\"a\"} "},
+            {id: "Sign", Text1: "[Shop]", Text2: "[Buy 5]", Text3: 5, FilteredText1: "[Shop]"},
+            {
+                id: "Chest",
+                Text1: "[Shop]",
+                Items: [{id: "sign", tag: {BlockEntityTag: {Text1: "[Shop]"}}}]
+            }
+        ]
+    }
+}

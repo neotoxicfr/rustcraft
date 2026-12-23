@@ -1,0 +1,4 @@
+{
+    "minecraft:husbandry/complete_catalogue": {criteria: "minecraft:british", done: false},
+    "husbandry/complete_catalogue": {criteria: {"minecraft:british": "a"}}
+}

@@ -1,0 +1,35 @@
+{
+    structures: {
+        starts: {
+            "minecraft:ocean_ruin_warm": {id: "minecraft:ocean_ruin_warm"},
+            "minecraft:mineshaft_mesa": {id: "minecraft:mineshaft_mesa"},
+            "minecraft:ruined_portal_mountain": {id: "minecraft:ruined_portal_mountain"},
+            "minecraft:village_taiga": {id: "minecraft:village_taiga"},
+            "minecraft:shipwreck": {id: "minecraft:shipwreck"}
+        },
+        References: {
+            "minecraft:ocean_ruin_warm": [L; 1],
+            "minecraft:mineshaft_mesa": [L; 1],
+            "minecraft:ruined_portal_mountain": [L; 1],
+            "minecraft:village_taiga": [L; 1],
+            "minecraft:shipwreck": [L; 1]
+        }
+    },
+    sections: [
+        {
+            biomes: {
+                palette: [
+                    "minecraft:plains",
+                    "minecraft:plains",
+                    "minecraft:plains",
+                    "minecraft:plains",
+                    "minecraft:taiga",
+                    "minecraft:wooded_badlands",
+                    "minecraft:deep_lukewarm_ocean"
+                ]
+            },
+            Y: 0b
+        }
+    ],
+    DataVersion: 2965
+}

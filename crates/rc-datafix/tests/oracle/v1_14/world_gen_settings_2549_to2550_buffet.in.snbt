@@ -1,0 +1,1 @@
+{generatorName: "buffet", generatorOptions: {biome_source: {type: "minecraft:fixed", options: 5, biomes: ["a"]}, chunk_generator: "minecraft:caves"}}

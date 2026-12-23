@@ -269,6 +269,9 @@ impl Server {
         if let Some(p) = self.proj.list.iter().find(|p| p.id == id && !p.removed) {
             return Some((p.bbox(), block_of(p.pos)));
         }
+        if let Some(e) = self.bs.entities.list.iter().find(|e| e.id == id && !e.removed) {
+            return Some((Self::entity_box(e), block_of(e.pos)));
+        }
         if let Some(c) = self.mobs.end.crystals.iter().find(|c| c.id == id && !c.removed) {
             return Some((c.bbox(), c.block_pos()));
         }

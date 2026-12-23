@@ -1,0 +1,63 @@
+{
+    DataVersion: 1519,
+    Dimension: 0,
+    RootVehicle: {
+        Attach: [I; 1, 2, 3, 4],
+        Entity: {
+            id: "minecraft:chest_minecart",
+            Items: [{id: "minecraft:rose_red", Count: 1b}],
+            Passengers: [
+                {
+                    id: "minecraft:ocelot",
+                    CatType: 1,
+                    OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"
+                }
+            ]
+        }
+    },
+    ender_pearls: [
+        {
+            id: "minecraft:ender_pearl",
+            Passengers: [
+                {
+                    id: "minecraft:ocelot",
+                    CatType: 1,
+                    OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"
+                }
+            ]
+        }
+    ],
+    Inventory: [
+        {Slot: 0b, id: "minecraft:rose_red", Count: 1b},
+        {
+            id: "minecraft:chest",
+            Count: 1b,
+            Slot: 26b,
+            tag: {
+                EntityTag: {
+                    id: "minecraft:villager",
+                    Profession: 2,
+                    Inventory: [{id: "minecraft:rose_red", Count: 1b}]
+                },
+                BlockEntityTag: {
+                    id: "minecraft:hopper",
+                    Items: [{id: "minecraft:rose_red", Count: 1b}],
+                    CustomName: "{\"text\":\"in\"}",
+                    LootTable: "minecraft:chests/village_blacksmith",
+                    LootTableSeed: 5L
+                },
+                CanDestroy: ["minecraft:sign", "stone_slab"],
+                CanPlaceOn: ["minecraft:wall_sign"],
+                Items: [{id: "sign", Count: 2b}],
+                ChargedProjectiles: [{id: "minecraft:rose_red", Count: 1b}],
+                pages: ["{\"text\":\"p\"}"],
+                filtered_pages: {0: "{\"text\":\"f\"}"},
+                display: {Name: "{\"text\":\"n\"}", Lore: ["one", "two"]}
+            }
+        }
+    ],
+    EnderItems: [{Slot: 0b, id: "sign", Count: 2b}],
+    ShoulderEntityLeft: {id: "minecraft:parrot", HandItems: [{id: "minecraft:rose_red", Count: 1b}, {}]},
+    ShoulderEntityRight: {id: "minecraft:ocelot", CatType: 1, OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"},
+    recipeBook: {recipes: ["minecraft:rose_red", "sign"], toBeDisplayed: ["minecraft:stone_slab"]}
+}

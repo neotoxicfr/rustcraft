@@ -1,0 +1,9 @@
+{
+DataVersion: 3700,
+Position: [I; 0, 0],
+Entities: [
+  {id: "arrow", HandItems: ["stick"], CustomName: 5, item: {id: "arrow", Count: 1b}},
+  {id: "spectral_arrow", HandItems: [{id: "stick", Count: 1b}, {}], ArmorItems: "none", body_armor_item: "stone", CustomName: "\"Bolt\"", weapon: "bow"},
+  {id: "arrow", ArmorItems: [{id: "stone", Count: 1b}, 5], saddle: "saddle", Passengers: [5]}
+]
+}

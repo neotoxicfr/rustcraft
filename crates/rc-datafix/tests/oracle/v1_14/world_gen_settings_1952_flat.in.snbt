@@ -1,0 +1,9 @@
+{
+    RandomSeed: 42L,
+    generatorName: "flat",
+    generatorOptions: {
+        biome: "minecraft:nether",
+        layers: [{height: 1, block: "minecraft:bedrock"}, {height: 1, block: "minecraft:bee_hive"}],
+        structures: {village: {distance: "40"}}
+    }
+}

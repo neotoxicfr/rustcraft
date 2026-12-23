@@ -1,0 +1,9 @@
+{
+    palettes: [
+        [{Name: "minecraft:oak_sign"}, {Name: "minecraft:air"}],
+        [{Name: "minecraft:oak_wall_sign"}, {Name: "minecraft:smooth_stone_slab"}, 5]
+    ],
+    DataVersion: 1519,
+    entities: [],
+    blocks: []
+}

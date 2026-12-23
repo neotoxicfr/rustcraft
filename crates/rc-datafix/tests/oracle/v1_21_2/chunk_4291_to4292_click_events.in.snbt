@@ -1,0 +1,53 @@
+{
+    DataVersion: 4291,
+    block_entities: [
+        {
+            id: "minecraft:banner",
+            CustomName: {
+                text: "root",
+                extra: [
+                    {text: "a", clickEvent: {action: "run_command", value: "/say a"}},
+                    {text: "a", clickEvent: {action: "run_command", value: "/say §a"}},
+                    {text: "a", clickEvent: {action: "run_command", value: "a\nb"}},
+                    {text: "a", clickEvent: {action: "run_command", value: "a\u007fb"}},
+                    {text: "a", clickEvent: {action: "run_command", value: " é"}},
+                    {text: "a", clickEvent: {action: "run_command", value: ""}},
+                    {text: "a", clickEvent: {action: "run_command", value: 5}},
+                    {text: "a", clickEvent: {action: "run_command"}},
+                    {
+                        text: "a",
+                        clickEvent: {action: "suggest_command", value: "/say a", command: "old"}
+                    },
+                    {text: "a", clickEvent: {action: "suggest_command", value: "§"}},
+                    {text: "a", clickEvent: {action: "change_page", value: "0"}},
+                    {text: "a", clickEvent: {action: "change_page", value: "7"}},
+                    {text: "a", clickEvent: {action: "change_page", value: "+7"}},
+                    {text: "a", clickEvent: {action: "change_page", value: "-7"}},
+                    {text: "a", clickEvent: {action: "change_page", value: " 7"}},
+                    {text: "a", clickEvent: {action: "change_page", value: "x"}},
+                    {text: "a", clickEvent: {action: "change_page", value: ""}},
+                    {text: "a", clickEvent: {action: "change_page", value: "2147483647"}},
+                    {text: "a", clickEvent: {action: "change_page", value: "2147483648"}},
+                    {text: "a", clickEvent: {action: "change_page", value: "7.0"}},
+                    {text: "a", clickEvent: {action: "change_page", value: "+"}},
+                    {text: "a", clickEvent: {action: "change_page", value: 3}},
+                    {text: "a", clickEvent: {action: "change_page", value: 0b}},
+                    {text: "a", clickEvent: {action: "change_page", value: 2.9d}},
+                    {text: "a", clickEvent: {action: "change_page", value: 5000000000L}},
+                    {text: "a", clickEvent: {action: "change_page", value: {}}},
+                    {text: "a", clickEvent: {action: "change_page"}},
+                    {text: "a", clickEvent: {action: "change_page", value: "2", page: 9, x: 1}},
+                    {text: "a", clickEvent: {action: "change_page", page: 9}},
+                    {text: "a", clickEvent: {action: "open_file", value: "/a"}},
+                    {text: "a", clickEvent: {action: "open_file"}},
+                    {text: "a", clickEvent: {action: "copy_to_clipboard", value: "z"}},
+                    {text: "a", clickEvent: {action: "minecraft:run_command", value: "a"}},
+                    {text: "a", clickEvent: {action: "RUN_COMMAND", value: "a"}},
+                    {text: "a", clickEvent: {value: "a"}},
+                    {text: "a", clickEvent: {action: 5, value: "a"}},
+                    {text: "a", clickEvent: "x"}
+                ]
+            }
+        }
+    ]
+}

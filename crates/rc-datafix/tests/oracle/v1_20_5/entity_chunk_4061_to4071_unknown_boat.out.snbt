@@ -1,0 +1,5 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 4061,
+    Entities: [{id: "minecraft:oak_boat"}, {Type: "birch", id: "minecraft:boat"}]
+}
