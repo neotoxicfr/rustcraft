@@ -1344,9 +1344,14 @@ impl Entities {
     /// Respawn: new local player (default entity data: full air, no freeze,
     /// fire or stuck arrows), like the official game; their entity data is only
     /// kept if the server asks (`keep_data`, flag 2 of the packet). The server does not
-    /// resend a value that went back to its default: keeping it would make the HUD lie.
+    /// resend a value that went back to its default: keeping it would make the HUD lie. The old
+    /// player gets off the vehicle that carried it (the entities stay if the world does).
     pub fn respawn_me(&mut self, keep_data: bool, pos: [f64; 3], yaw: f32) {
         let Some(old) = self.me.take() else { return };
+        let me = self.local;
+        for v in self.map.values_mut() {
+            v.passengers.retain(|p| *p != me);
+        }
         self.spawn_me(old.uuid, old.kind_id, pos, yaw);
         if keep_data && let Some(me) = &mut self.me {
             me.meta = old.meta;
@@ -2160,6 +2165,17 @@ mod size_tests {
         all.respawn_me(true, [0.0; 3], 0.0);
         assert_eq!(all.me.as_ref().unwrap().meta_int(1), Some(98));
         assert!(all.map.is_empty());
+    }
+
+    /// Respawn in the same world, whose entities stay: the boat no longer carries the old player,
+    /// but still carries the others.
+    #[test]
+    fn a_respawned_player_is_out_of_the_vehicle_it_died_in() {
+        let mut all = boats(&[1], 9);
+        all.spawn_me(42, 0, [0.0; 3], 0.0);
+        all.map.get_mut(&1).expect("boat").passengers = vec![9, 5];
+        all.respawn_me(false, [1.0, 2.0, 3.0], 90.0);
+        assert_eq!(all.map[&1].passengers, [5]);
     }
 
     #[test]

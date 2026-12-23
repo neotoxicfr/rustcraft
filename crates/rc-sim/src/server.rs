@@ -804,7 +804,7 @@ impl Server {
             login: Box::new(login),
             height,
             biomes: self.states.biome_names.clone(),
-            dimension: self.dim.name.clone(),
+            dimension: self.dimension_type_of(&self.dim.name),
             flat,
         });
         let _ = self.send(Event::Difficulty { id: self.level.difficulty_id(), locked: self.level.difficulty_locked });

@@ -15,7 +15,7 @@ use rc_net::{FrameDecoder, Next};
 use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Decode, Encode, Reader};
 use rc_proto_v777::chunk::{ChunkContext, read_chunk};
-use rc_proto_v777::config::{DimensionHeight, read_login, read_registry_data, read_spawn_info};
+use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo, read_login, read_registry_data, read_spawn_info};
 use rc_proto_v777::play::{self, ChunkBatchRate};
 
 use crate::dispatch::{
@@ -223,6 +223,12 @@ impl ChatLine {
             ChatLine::Disguised(_) | ChatLine::Deleted(_) => false,
         }
     }
+}
+
+/// The packet that enters a world.
+enum Entered {
+    Login(Box<Login>),
+    Respawn(Box<SpawnInfo>),
 }
 
 /// State of the network thread for one connection: what the configuration taught (registries,
@@ -771,7 +777,7 @@ impl<'a> Connection<'a> {
     fn enter_world(&mut self, first: bool, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<(), Error> {
         let link = self.link;
         let mut keep = 0u8;
-        let (dim_type, flat, joined, last_death) = if first {
+        let (dim_type, entered) = if first {
             let l = read_login(r)?;
             link.set_player_id(l.player_id);
             // New play session: chat reset; chat keys requested
@@ -787,12 +793,11 @@ impl<'a> Connection<'a> {
             {
                 crate::signing::spawn_key_task(Arc::downgrade(link), t.clone(), generation);
             }
-            (l.spawn.dimension_type, l.spawn.flat, Some(l), None)
+            (l.spawn.dimension_type, Entered::Login(Box::new(l)))
         } else {
             let s = read_spawn_info(r)?;
             keep = r.u8()?;
-            let death = s.last_death.map(|(d, p)| (d, [p.x, p.y, p.z]));
-            (s.dimension_type, s.flat, None, death)
+            (s.dimension_type, Entered::Respawn(Box::new(s)))
         };
         let dimension = self.dim_names.get(dim_type as usize).cloned().unwrap_or_default();
         let height = self
@@ -802,11 +807,12 @@ impl<'a> Connection<'a> {
             .flatten()
             .ok_or_else(|| invalid(format!("unknown dimension type {dim_type}")))?;
         self.ctx = Some(ChunkContext::new(height.sections(), self.states, self.biome_names.len() as u32));
-        out.push(match joined {
-            Some(login) => {
-                Event::Joined { login: Box::new(login), height, biomes: self.biome_names.clone(), dimension, flat }
+        out.push(match entered {
+            Entered::Login(login) => {
+                let flat = login.spawn.flat;
+                Event::Joined { login, height, biomes: self.biome_names.clone(), dimension, flat }
             }
-            None => Event::Respawn { height, dimension, flat, keep, last_death },
+            Entered::Respawn(spawn) => Event::Respawn { spawn, height, dimension, keep },
         });
         Ok(())
     }

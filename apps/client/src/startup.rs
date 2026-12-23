@@ -311,6 +311,7 @@ pub(crate) fn run() {
             meshes: Default::default(),
             counter: 0,
             hm_rules: Vec::new(),
+            held_over: Vec::new(),
         },
         renderer: None,
         early_gpu,

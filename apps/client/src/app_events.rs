@@ -2,11 +2,11 @@
 
 use rc_client::Event;
 use rc_mesh::blocks::{self, Tables};
+use rc_proto_v777::config::{DimensionHeight, SpawnInfo};
 use rc_world::Column;
 use std::sync::Arc;
 
 use crate::gaze::previous_position;
-use crate::grid_world::level_grid;
 use crate::{
     App, environ, hud_more, interact, item_regs, light_engine, maps, menu, menu_special, particles, player_env,
     player_position_values, resolve_teleport, scoreboard, screens_work, skins, tooltips, tooltips_items, weather,
@@ -39,6 +39,87 @@ pub(crate) fn store_attributes(
 }
 
 impl App {
+    /// What the spawn information (login, respawn) says of the local player: game mode, the one
+    /// before it, last death.
+    fn spawn_as(&mut self, spawn: &SpawnInfo) {
+        self.env.game_mode = spawn.game_mode;
+        (self.debug.current_mode, self.debug.previous_mode) = (spawn.game_mode, spawn.previous_game_mode);
+        self.last_death = spawn.last_death.as_ref().map(|(d, p)| (d.clone(), [p.x, p.y, p.z]));
+    }
+
+    /// The client world starts empty: no column, mesh nor block entity of the one left.
+    fn empty_world(&mut self, height: DimensionHeight, sea_level: i32) {
+        self.world.replace(self.env.server_view, height.min_y, height.height);
+        self.block_entities.clear();
+        self.tech.clear();
+        self.weather.join(&self.data, &self.biome_names, sea_level, height.min_y, height.height);
+        self.set_shade(height.nether_light);
+        if let Some(r) = &self.renderer
+            && let Some(e) = &r.entities
+        {
+            e.set_dimension(&r.queue_handle(), height.nether_light);
+        }
+        if let Some(r) = &mut self.renderer {
+            r.clear();
+        }
+    }
+
+    /// Respawn packet: a new local player, in a new client world only if the world's name changes.
+    /// In the same one (death near the spawn point, skin refreshed by a server plugin) columns,
+    /// entities, particles and weather stay: the server itself removes and sends again what it must.
+    fn respawn(&mut self, spawn: SpawnInfo, height: DimensionHeight, dimension: &str, keep: u8) {
+        let keep_data = keep & 2 != 0;
+        self.spawn_as(&spawn);
+        self.hud.respawn(keep_data);
+        // New player: no effect until the server sends some back.
+        self.player.effects = Default::default();
+        // New player: player-specific states reset to zero except retention of the entity
+        // data (flag 2).
+        if !keep_data {
+            self.player.reset_entity_state();
+        }
+        let changed = self.dimension != spawn.dimension;
+        if changed {
+            self.entities.clear();
+            self.misc.reset_world();
+            self.particles.clear();
+            self.ev.reset_world();
+            self.act.reset_world();
+            let names = std::mem::take(&mut self.biome_names);
+            self.env.join(&self.data, dimension, &spawn.dimension, &names, spawn.flat);
+            self.biome_names = names;
+            // Before the first column of the world, coloured with it.
+            crate::environ::set_biome_zoom_seed(spawn.hashed_seed);
+            self.empty_world(height, spawn.sea_level);
+        } else {
+            self.act.reset_player();
+            self.world.hold_over();
+        }
+        self.reset_riding_world();
+        self.entities.respawn_me(keep_data, self.player.pos, self.yaw);
+        if self.death.take().is_some() && !self.front.is_open() {
+            self.grab(true);
+        }
+        self.fx.respawn(&mut self.dimension, spawn.dimension, &mut self.world_sounds, self.audio.get());
+    }
+
+    /// Column out of the view: forgotten with everything it carried.
+    fn forget_column(&mut self, x: i32, z: i32) {
+        self.block_entities.forget_chunk(x, z);
+        self.tech.forget_chunk(x, z);
+        self.fx.forget_jukeboxes([x, z], &mut self.audio, &mut self.entities, &self.data.entity_dims);
+        self.world.grid.remove(x, z);
+        if let Some(s) = &mut self.light_shadow {
+            s.forget(x, z);
+        }
+        self.weather.forget(x, z);
+        self.world.versions.remove(&(x, z));
+        self.world.meshes.forget((x, z));
+        if let Some(r) = &mut self.renderer {
+            r.remove(x, z);
+        }
+    }
+
     pub(crate) fn apply(&mut self, ev: Event) {
         let air = |s: u32, t: &Tables| t.is_air(s);
         match ev {
@@ -61,14 +142,13 @@ impl App {
                 self.ev.reset_world();
                 self.act.reset_world();
                 self.palette = Arc::new(blocks::biome_palette(&self.data, &self.colormaps, &biomes));
-                self.env.join(&self.data, &dimension, &biomes, flat);
+                self.env.join(&self.data, &dimension, &login.spawn.dimension, &biomes, flat);
                 crate::environ::set_biome_zoom_seed(login.spawn.hashed_seed);
                 self.world_sounds.join(self.audio.get());
                 self.fx.leave_world();
-                self.dimension = dimension.clone();
+                self.dimension.clone_from(&login.spawn.dimension);
                 self.env.server_view = login.view_distance;
-                self.env.game_mode = login.spawn.game_mode;
-                self.last_death = login.spawn.last_death.as_ref().map(|(d, p)| (d.clone(), [p.x, p.y, p.z]));
+                self.spawn_as(&login.spawn);
                 // Quick play log (`--quickPlayPath`), at each entry into the game.
                 let lang = self.renderer.as_ref().map(|r| &r.gui.lang);
                 self.quick_log.log(login.spawn.game_mode, || {
@@ -92,72 +172,14 @@ impl App {
                 (self.win, self.world_sounds.screen_music) = (None, None);
                 self.block_anim.set_biomes(&biomes);
                 self.biome_names = biomes;
-                self.world.grid = level_grid(login.view_distance);
-                self.block_entities.clear();
-                self.tech.clear();
-                self.world.min_y = height.min_y;
-                self.world.height = height.height;
-                let sea = Some(login.spawn.sea_level);
-                self.weather.join(&self.data, &self.biome_names, sea, height.min_y, height.height);
-                self.set_shade(height.nether_light);
-                if let Some(r) = &self.renderer
-                    && let Some(e) = &r.entities
-                {
-                    e.set_dimension(&r.queue_handle(), height.nether_light);
-                }
-                self.world.versions.clear();
-                self.world.meshes.clear();
-                if let Some(r) = &mut self.renderer {
-                    r.clear();
+                self.empty_world(height, login.spawn.sea_level);
+            }
+            Event::Respawn { spawn, height, dimension, keep } => self.respawn(*spawn, height, &dimension, keep),
+            Event::ChunkCenter { x, z } => {
+                for (x, z) in self.world.set_center(x, z) {
+                    self.forget_column(x, z);
                 }
             }
-            Event::Respawn { height, dimension, flat, keep, last_death } => {
-                self.last_death = last_death;
-                self.hud.respawn(keep & 2 != 0);
-                // New player: no effect until the server sends some back.
-                self.player.effects = Default::default();
-                // New player: player-specific states reset to zero except retention of the entity
-                // data (flag 2).
-                if keep & 2 == 0 {
-                    self.player.reset_entity_state();
-                }
-                self.entities.clear();
-                self.reset_riding_world();
-                self.entities.respawn_me(keep & 2 != 0, self.player.pos, self.yaw);
-                self.misc.reset_world();
-                self.particles.clear();
-                self.ev.totem.reset();
-                self.ev.reset_world();
-                self.act.reset_world();
-                if self.death.take().is_some() && !self.front.is_open() {
-                    self.grab(true);
-                }
-                let names = std::mem::take(&mut self.biome_names);
-                self.env.join(&self.data, &dimension, &names, flat);
-                self.biome_names = names;
-                self.fx.respawn(&mut self.dimension, dimension, &mut self.world_sounds, self.audio.get());
-                // New client world at the server's view radius (that of the connection or of the
-                // last `set_chunk_cache_radius`), like the game: a fixed radius of 16 made the columns
-                // of a wider server view overlap.
-                self.world.grid = level_grid(self.env.server_view);
-                self.block_entities.clear();
-                self.tech.clear();
-                self.world.min_y = height.min_y;
-                self.world.height = height.height;
-                self.weather.join(&self.data, &self.biome_names, None, height.min_y, height.height);
-                self.set_shade(height.nether_light);
-                if let Some(r) = &self.renderer
-                    && let Some(e) = &r.entities
-                {
-                    e.set_dimension(&r.queue_handle(), height.nether_light);
-                }
-                self.world.versions.clear();
-                self.world.meshes.clear();
-                if let Some(r) = &mut self.renderer {
-                    r.clear();
-                }
-            }
-            Event::ChunkCenter { x, z } => self.world.grid.set_center(x, z),
             Event::ViewDistance(d) if d > 0 => {
                 self.world.grid.set_radius(d as u32);
                 self.env.server_view = d;
@@ -485,21 +507,7 @@ impl App {
                 self.tech.on_data(pos, kind, nbt.as_ref());
                 self.block_entities.on_data(pos, kind, nbt.as_ref())
             }
-            Event::ForgetChunk { x, z } => {
-                self.block_entities.forget_chunk(x, z);
-                self.tech.forget_chunk(x, z);
-                self.fx.forget_jukeboxes([x, z], &mut self.audio, &mut self.entities, &self.data.entity_dims);
-                self.world.grid.remove(x, z);
-                if let Some(s) = &mut self.light_shadow {
-                    s.forget(x, z);
-                }
-                self.weather.forget(x, z);
-                self.world.versions.remove(&(x, z));
-                self.world.meshes.forget((x, z));
-                if let Some(r) = &mut self.renderer {
-                    r.remove(x, z);
-                }
-            }
+            Event::ForgetChunk { x, z } => self.forget_column(x, z),
             Event::BlockChangedAck(seq) => self.act_ack(seq),
             Event::BlockDestruction { id, pos, stage } => self.act.crack(id, pos, i32::from(stage)),
             Event::BlockUpdate { pos, state } => {

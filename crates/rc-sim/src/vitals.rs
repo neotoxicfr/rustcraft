@@ -1760,11 +1760,8 @@ impl Server {
         self.mobs.player_hit_player = None;
         // G3-F08: the new player inherits the screen effects of the old one, sent again.
         self.pdata.post_effects_dirty = true;
-        let height = self.current_height();
-        let flat = self.spawn_info_flat();
-        let last_death = self.life.vit.last_death.clone();
         self.renew_player_entity();
-        let _ = self.send(Event::Respawn { height, dimension: self.dim.name.clone(), flat, keep: 0, last_death });
+        self.send_respawn(0);
         // The new entity is created with the player's skin parts and main arm.
         self.send_model_data();
         self.yaw = yaw;

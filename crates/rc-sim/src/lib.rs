@@ -364,6 +364,8 @@ mod tests_ecarts_m13; // items used by creatures: start and end, food and drink,
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
+mod tests_ecarts_m39; // name and type of the world told on login and on a change of world
+#[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization
 #[cfg(test)]
 mod world_clock_tests; // world clocks: registry clocks, pace steps, save file, time packets, wake-up

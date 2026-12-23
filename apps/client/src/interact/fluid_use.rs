@@ -356,7 +356,7 @@ impl crate::App {
             return retry.is_some_and(|p| self.bucket_empty(p, water, None));
         }
         let c = pos.map(|v| f64::from(v) + 0.5);
-        if water && self.dimension.ends_with("the_nether") {
+        if water && self.env.water_evaporates() {
             // Evaporation: sound only (the particles come from the server).
             let pitch = 2.6 + (self.act.rand() as f32 - self.act.rand() as f32) * 0.8;
             if let Some(a) = self.audio.get() {

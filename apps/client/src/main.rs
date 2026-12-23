@@ -295,6 +295,9 @@ struct World {
     /// `rc_world::heightmap::HM_*` bits per state, from the received tags: height maps
     /// followed at each block change (empty before the tags).
     hm_rules: Vec<u8>,
+    /// Columns held through a respawn in the same world: the server may track them no more without
+    /// a word (it never tells a dead player), so they leave once out of the grid's reach.
+    held_over: Vec<(i32, i32)>,
 }
 
 impl World {

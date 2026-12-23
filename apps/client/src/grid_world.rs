@@ -63,6 +63,33 @@ pub(crate) fn level_grid(server_view: i32) -> ChunkGrid {
     ChunkGrid::new(server_view.max(2) as u32)
 }
 
+impl crate::World {
+    /// Another world: no column nor mesh of the one left, at the server's view radius (that of the
+    /// connection or of the last `set_chunk_cache_radius`; a fixed radius of 16 made the columns of
+    /// a wider server view overlap).
+    pub(crate) fn replace(&mut self, server_view: i32, min_y: i32, height: i32) {
+        self.grid = level_grid(server_view);
+        (self.min_y, self.height) = (min_y, height);
+        self.versions.clear();
+        self.meshes.clear();
+        self.held_over.clear();
+    }
+
+    /// Respawn in the same world: like the game, everything stays on screen, the server sends the
+    /// columns again over the old ones.
+    pub(crate) fn hold_over(&mut self) {
+        self.held_over = self.grid.iter().map(|c| (c.x, c.z)).collect();
+    }
+
+    /// View centre announced by the server; the columns held over a respawn that it leaves out of
+    /// the grid's reach, to forget.
+    pub(crate) fn set_center(&mut self, x: i32, z: i32) -> Vec<(i32, i32)> {
+        self.grid.set_center(x, z);
+        let grid = &self.grid;
+        self.held_over.extract_if(.., |&mut (x, z)| !grid.reaches(x, z)).collect()
+    }
+}
+
 /// The loaded world as seen by the physics.
 pub(crate) struct GridWorld<'a> {
     pub(crate) grid: &'a ChunkGrid,
@@ -184,6 +211,9 @@ impl rc_physics::World for GridWorld<'_> {
         self.t.shape_reach()
     }
 }
+
+#[cfg(test)]
+mod respawn_tests;
 
 #[cfg(test)]
 mod tests {
