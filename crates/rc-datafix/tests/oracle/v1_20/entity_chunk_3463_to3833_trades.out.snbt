@@ -1,0 +1,46 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [
+        {
+            id: "minecraft:villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buy: {count: 2, id: "minecraft:emerald"},
+                        sell: {count: 6, id: "minecraft:bread"}
+                    },
+                    {
+                        buy: {count: 0, id: "minecraft:air"},
+                        sell: {count: 0, id: "minecraft:turtle_scute"}
+                    },
+                    {
+                        maxUses: 12,
+                        buyB: {count: 1, id: "minecraft:book"},
+                        buy: {count: 2, id: "minecraft:emerald"},
+                        sell: {
+                            count: 1,
+                            components: {
+                                "minecraft:stored_enchantments": {levels: {"minecraft:sweeping_edge": 2}}
+                            },
+                            id: "minecraft:enchanted_book"
+                        }
+                    },
+                    {buyB: {count: -1, id: "minecraft:book"}},
+                    {},
+                    {},
+                    {},
+                    {}
+                ]
+            }
+        },
+        {
+            id: "minecraft:wandering_trader",
+            Offers: {Recipes: [{buyB: {}, sell: {id: "minecraft:scute", Count: 1b}}, 5]}
+        },
+        {
+            id: "minecraft:zombie_villager",
+            Offers: {Recipes: [{sell: {count: 1, id: "minecraft:turtle_scute"}}]}
+        }
+    ]
+}

@@ -1,0 +1,7 @@
+{
+    Status: "minecraft:full",
+    block_entities: {id: "minecraft:bed"},
+    DataVersion: 4786,
+    blending_data: {max_section: 20, min_section: -4},
+    entities: [{attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"}, 5]
+}

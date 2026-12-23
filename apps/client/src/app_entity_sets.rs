@@ -9,6 +9,8 @@ use nametag::NameRef;
 mod every_entity;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_labels_m34;
 
 /// `RUSTCRAFT_OPT_NAME_TAG_EARLY_REJECT=0`: the old name tags, every entity through the full rules
 /// (distance and team before the name), frame names looked up twice, the distance of the "below
@@ -41,12 +43,15 @@ pub(crate) fn name_tags(
     ents: &entities::Entities,
     players: &players::PlayerList,
     world: &World,
+    leashes: &hashbrown::HashMap<i32, i32>,
     eye: [f64; 3],
     (yaw, pitch): (f32, f32),
     pt: f32,
     hidden: bool,
     target: Option<i32>,
+    (camera, detached): (Option<i32>, bool),
     (scores, local_name, spectator): (&scoreboard::Scoreboard, &str, bool),
+    in_view: &crate::render::FrameVisibility,
     ids: &stack::ComponentIds,
     below_keys: &mut BelowLineKeys,
 ) {
@@ -56,9 +61,24 @@ pub(crate) fn name_tags(
     if rc_data::env_flag!("RUSTCRAFT_NOENT") {
         return;
     }
-    let frame = TagFrame { eye, pt, target, hud_hidden: hidden, spectator };
+    let painting = |variant| er.painting_size(variant);
+    let view = environ::WorldView { grid: &world.grid, min_y: world.min_y, height: world.height };
+    let drawn = DrawnRule {
+        ents,
+        leashes,
+        state: &|x, y, z| view.state(x, y, z),
+        eye,
+        pt,
+        view_scale: er.view_scale,
+        dims: &er.dims,
+        painting: &painting,
+        in_view,
+        ids,
+    };
+    let drawn = |e: &entities::Entity| drawn.drawn(e);
+    let frame = TagFrame { eye, pt, target, hud_hidden: hidden, spectator, camera, detached, drawn: &drawn };
     let early = name_tag_early_reject_on();
-    let rules = TagRules::new(players, scores, ids, local_name);
+    let rules = TagRules::new(ents, players, scores, ids, local_name);
     let picked = if early {
         pick_tags(ents, &rules, &frame, entities::entity_subsets_on())
     } else {
@@ -67,7 +87,6 @@ pub(crate) fn name_tags(
     if picked.is_empty() {
         return;
     }
-    let view = environ::WorldView { grid: &world.grid, min_y: world.min_y, height: world.height };
     let light = |x, y, z| view.light_pair(x, y, z);
     let (right, up, _) = camera::axes(yaw, pitch);
     let queue = r.queue_handle();
@@ -77,13 +96,77 @@ pub(crate) fn name_tags(
         let keys = below_name_key_cache_on().then_some(below_keys);
         push_tags(&mut sink, &picked, &rules, &er.dims, &light, &frame, keys);
     } else {
-        every_entity::push_tags(&mut sink, &picked, players, &er.dims, &light, &frame, scores, ids);
+        every_entity::push_tags(&mut sink, &picked, (ents, players), &er.dims, &light, &frame, scores, ids);
+    }
+}
+
+/// What tells whether the game draws an entity this frame: one it does not draw has no name.
+struct DrawnRule<'a> {
+    ents: &'a entities::Entities,
+    /// Holder of each leashed entity.
+    leashes: &'a hashbrown::HashMap<i32, i32>,
+    /// Block state of the world.
+    state: &'a dyn Fn(i32, i32, i32) -> u32,
+    eye: [f64; 3],
+    pt: f32,
+    /// Factor of the display distances (render distance and entity distance options).
+    view_scale: f64,
+    dims: &'a [[f32; 4]],
+    painting: &'a dyn Fn(i32) -> Option<(u8, u8)>,
+    in_view: &'a crate::render::FrameVisibility,
+    ids: &'a stack::ComponentIds,
+}
+
+impl DrawnRule<'_> {
+    /// Display distance of `e`, then its box widened by 0.5 in the field of view, or on a leash the
+    /// box around it and its holder (what carries the local player skips both), then the section of
+    /// its block compiled and appeared. A falling block is not drawn over the same block placed.
+    fn drawn(&self, e: &entities::Entity) -> bool {
+        if !e.passengers.is_empty() && self.ents.carries(e.id, self.ents.local, &[]) {
+            return self.in_view.section_shown(e.pos.map(|v| v.floor() as i32));
+        }
+        let p = e.render_pos(self.pt);
+        let d2 = (0..3).map(|i| (p[i] - self.eye[i]).powi(2)).sum();
+        if !entity_render::within_render_distance(e, d2, self.view_scale, self.dims) {
+            return false;
+        }
+        if e.kind == "falling_block" {
+            let [x, y, z] = e.pos.map(|v| v.floor() as i32);
+            if (self.state)(x, y, z) == u32::try_from(e.data).unwrap_or(0) {
+                return false;
+            }
+        }
+        let bb = self.cull_box(e);
+        if crate::debug_render::cull_box_drawn(e, &bb, self.eye, self.in_view) {
+            return true;
+        }
+        let Some(holder) = self.leashes.get(&e.id).and_then(|&id| crate::misc::entity(self.ents, id)) else { return false };
+        // Only the box of the leashed entity is inflated by the 0.5 the test adds.
+        let held_by = self.cull_box(holder);
+        let both = rc_physics::Aabb {
+            min: std::array::from_fn(|i| bb.min[i].min(held_by.min[i] + 0.5)),
+            max: std::array::from_fn(|i| bb.max[i].max(held_by.max[i] - 0.5)),
+        };
+        crate::debug_render::cull_box_drawn(e, &both, self.eye, self.in_view)
+    }
+
+    /// Box of `e` as drawn this frame, that the game looks for in the field of view.
+    fn cull_box(&self, e: &entities::Entity) -> rc_physics::Aabb {
+        let bb = match entity_render::display_cull_box(e) {
+            Some((w, h)) => {
+                let (r, [x, y, z]) = (f64::from(w) / 2.0, e.pos);
+                rc_physics::Aabb { min: [x - r, y, z - r], max: [x + r, y + f64::from(h), z + r] }
+            }
+            None => e.bounding_box(self.dims, self.painting, crate::debug_render::framed_map(e, self.ids)).1,
+        };
+        let p = e.render_pos(self.pt);
+        entity_render::widened_cull_box(e, bb.offset(p[0] - e.pos[0], p[1] - e.pos[1], p[2] - e.pos[2]))
     }
 }
 
 /// What the frame's tags depend on besides the entities and the scoreboard.
 #[derive(Clone, Copy)]
-struct TagFrame {
+struct TagFrame<'a> {
     eye: [f64; 3],
     pt: f32,
     /// Aimed entity.
@@ -92,6 +175,19 @@ struct TagFrame {
     hud_hidden: bool,
     /// Local player in spectator mode.
     spectator: bool,
+    /// Entity the camera follows (other than the local player), and third person view.
+    camera: Option<i32>,
+    detached: bool,
+    /// The entity is drawn this frame ([`DrawnRule`]), asked last.
+    drawn: &'a dyn Fn(&entities::Entity) -> bool,
+}
+
+impl TagFrame<'_> {
+    /// Entity `id` is the one the camera follows, and in first person it is not drawn.
+    fn followed(&self, id: i32, e: &entities::Entity) -> (bool, bool) {
+        let followed = self.camera == Some(id);
+        (followed, followed && crate::grid_world::hides_followed(self.detached, e.sleeping_pos().is_some()))
+    }
 }
 
 /// A name tag shown this frame.
@@ -147,29 +243,29 @@ impl TagSink for RendererTags<'_> {
 
 /// What the tag rules read besides the entity, looked up once per frame.
 struct TagRules<'a> {
+    ents: &'a entities::Entities,
     players: &'a players::PlayerList,
     scores: &'a scoreboard::Scoreboard,
     ids: &'a stack::ComponentIds,
-    /// Teams exist: without them no holder is looked up.
-    teams: bool,
     /// Team of the local player.
     local_team: Option<&'a str>,
 }
 
 impl<'a> TagRules<'a> {
     fn new(
+        ents: &'a entities::Entities,
         players: &'a players::PlayerList,
         scores: &'a scoreboard::Scoreboard,
         ids: &'a stack::ComponentIds,
         local_name: &str,
     ) -> Self {
         let local_team = scores.team_named(local_name).map(|(n, _)| n);
-        TagRules { players, scores, ids, teams: !scores.members.is_empty(), local_team }
+        TagRules { ents, players, scores, ids, local_team }
     }
 
     /// Team rules (`scoreboard-teams.md` § 8): the final answer when the entity has a team.
     fn team_shows(&self, e: &entities::Entity, invisible: bool, spectator: bool) -> Option<bool> {
-        let holder = holder_name(e, self.players, self.teams)?;
+        let holder = team_holder(e, self.ents, self.players, self.scores)?;
         let (name, t) = self.scores.team_named(&holder)?;
         let mine = self.local_team;
         let allied = mine == Some(name);
@@ -177,8 +273,8 @@ impl<'a> TagRules<'a> {
         let visible = !invisible || sees;
         Some(match t.params.nametag {
             1 => false,
-            2 if mine.is_some() => allied && (t.params.options & 2 != 0 || !invisible),
-            3 if mine.is_some() => !allied && !invisible,
+            2 if mine.is_some() => allied && visible,
+            3 if mine.is_some() => !allied && visible,
             _ => visible,
         })
     }
@@ -189,7 +285,7 @@ impl<'a> TagRules<'a> {
 fn pick_tags<'a>(
     ents: &'a entities::Entities,
     rules: &TagRules<'_>,
-    f: &TagFrame,
+    f: &TagFrame<'_>,
     from_subsets: bool,
 ) -> Vec<PickedTag<'a>> {
     if from_subsets && let Some(list) = pick_tags_among_candidates(ents, rules, f) {
@@ -204,7 +300,7 @@ fn pick_tags<'a>(
 fn pick_tags_among_candidates<'a>(
     ents: &'a entities::Entities,
     rules: &TagRules<'_>,
-    f: &TagFrame,
+    f: &TagFrame<'_>,
 ) -> Option<Vec<PickedTag<'a>>> {
     let candidates = &ents.subsets.tag_candidates;
     let aimed = f.target.filter(|id| !candidates.contains(id));
@@ -221,11 +317,15 @@ fn by_distance(mut list: Vec<PickedTag<'_>>) -> Vec<PickedTag<'_>> {
 }
 
 /// Tag of entity `id` if it shows this frame.
-fn pick_tag<'a>(id: i32, e: &'a entities::Entity, rules: &TagRules<'_>, f: &TagFrame) -> Option<PickedTag<'a>> {
+fn pick_tag<'a>(id: i32, e: &'a entities::Entity, rules: &TagRules<'_>, f: &TagFrame<'_>) -> Option<PickedTag<'a>> {
     let picked = f.target == Some(id);
     // Every rule of `tag_shown` needs the aimed entity, an always-visible name or a player: the
     // others (most mobs) leave before the distance, the frame item and the team lookups.
     if !(picked || e.meta_bool(3) || e.kind == "player") {
+        return None;
+    }
+    let (is_camera, hidden) = f.followed(id, e);
+    if hidden {
         return None;
     }
     let p = e.render_pos(f.pt);
@@ -235,9 +335,9 @@ fn pick_tag<'a>(id: i32, e: &'a entities::Entity, rules: &TagRules<'_>, f: &TagF
         frame_name = frame_item_name(e, rules.ids);
         frame_name.is_some()
     };
-    let ctx = TagCtx { picked, hud_hidden: f.hud_hidden, spectator: f.spectator };
+    let ctx = TagCtx { picked, hud_hidden: f.hud_hidden, spectator: f.spectator, is_camera };
     let shown = tag_shown(e, dist2, ctx, frame_named, |invisible| rules.team_shows(e, invisible, f.spectator));
-    shown.then_some(PickedTag { dist2, id, entity: e, frame_name })
+    (shown && (f.drawn)(e)).then_some(PickedTag { dist2, id, entity: e, frame_name })
 }
 
 /// The picked tags handed to `sink`, each with its "below name" line; `below_keys`: keys of these
@@ -248,7 +348,7 @@ fn push_tags(
     rules: &TagRules<'_>,
     dims: &[[f32; 4]],
     light_at: &impl Fn(i32, i32, i32) -> (u8, u8),
-    f: &TagFrame,
+    f: &TagFrame<'_>,
     mut below_keys: Option<&mut BelowLineKeys>,
 ) {
     let origin = [f.eye[0].floor() as i32, f.eye[2].floor() as i32];
@@ -261,25 +361,24 @@ fn push_tags(
         let source = tag_source(e, t.frame_name.as_ref(), profile);
         let chars = |lang: &rc_text::Lang| {
             // Formatting by the holder's team (`scoreboard-teams.md` § 4).
-            let name = match rules.teams.then(|| entity_holder(e, profile)).flatten() {
+            let name = match team_holder(e, rules.ents, rules.players, rules.scores) {
                 Some(h) => rules.scores.decorate(&h, source_component(source)),
                 None => source_component(source),
             };
             rc_text::styled_chars(&rc_text::flatten(&name, lang))
         };
-        let d = e.dims(dims);
+        let d = e.size(dims);
         let p = e.render_pos(f.pt);
         let mut anchor = glam::Vec3::new(
             (p[0] - f64::from(origin[0])) as f32,
-            (p[1] + f64::from(d[2]) + 0.5 + entity_render::crouch_offset(e)) as f32,
+            (p[1] + f64::from(d.tag) + 0.5 + entity_render::crouch_offset(e)) as f32,
             (p[2] - f64::from(origin[1])) as f32,
         );
         // "deadmau5" player (ears): the two lines raised by 10 px of the text.
         if profile == Some("deadmau5") {
             anchor.y += EARS_TAG_RAISE;
         }
-        // Light at the entity's probe point (eyes).
-        let light = light_at(p[0].floor() as i32, (p[1] + f64::from(d[1])).floor() as i32, p[2].floor() as i32);
+        let light = entity_render::entity_light(e, d.eye, p, light_at);
         let discrete = e.flags() & 0x02 != 0;
         // "Below name" line (`scoreboard-teams.md` § 7) under the attribute distance (10 by
         // default, fixed for non-living), name raised above.
@@ -459,22 +558,24 @@ fn mannequin_description(e: &entities::Entity) -> Option<rc_text::Component> {
 /// Offset of the name of a player with ears ("deadmau5"): 10 px of the text at scale 0.025.
 const EARS_TAG_RAISE: f32 = 10.0 * 0.025;
 
-/// Image context of the tags: targeted entity, hidden interface (F1), local spectator.
+/// Image context of the tags: targeted entity, hidden interface (F1), local spectator, entity
+/// followed by the camera.
 #[derive(Clone, Copy)]
 struct TagCtx {
     picked: bool,
     hud_hidden: bool,
     spectator: bool,
+    is_camera: bool,
 }
 
 /// Name tag retained at `d2` (square of the distance to the camera), rules of the kind:
 /// - armor stand: only "always visible name", at the distance of its attribute (the
 ///   invisible holograms stay displayed, even with the interface hidden);
 /// - frame: named item, aimed frame, interface visible;
-/// - non-living: always visible name, or aimed custom name, at 64 blocks;
+/// - non-living and ender dragon: always visible name, or aimed custom name, at 64 blocks;
 /// - living: player, or the same name conditions as the non-living; attribute distance,
 ///   crouching within 32; team rules (`team`, depending on invisibility) otherwise visible,
-///   interface visible and without a passenger.
+///   interface visible, without a passenger and not followed by the camera.
 fn tag_shown(
     e: &entities::Entity,
     d2: f64,
@@ -487,7 +588,7 @@ fn tag_shown(
     match e.kind.as_str() {
         "armor_stand" => d2 < e.tag_dist * e.tag_dist && e.meta_bool(3),
         "item_frame" | "glow_item_frame" => d2 < 64.0 * 64.0 && !c.hud_hidden && c.picked && frame_named(),
-        _ if e.class == entities::Kind::Other => d2 < 64.0 * 64.0 && by_name,
+        k if e.class == entities::Kind::Other || k == "ender_dragon" => d2 < 64.0 * 64.0 && by_name,
         _ => {
             let flags = e.flags();
             // The name first: the team rules can only hide a tag, and finding the team formats
@@ -499,7 +600,7 @@ fn tag_shown(
             let invisible = flags & 0x20 != 0;
             match team(invisible) {
                 Some(v) => v,
-                None => !c.hud_hidden && (!invisible || c.spectator) && e.passengers.is_empty(),
+                None => !c.hud_hidden && !c.is_camera && (!invisible || c.spectator) && e.passengers.is_empty(),
             }
         }
     }
@@ -529,11 +630,29 @@ pub(crate) fn fill_glow_colors(
         return;
     }
     out.clear();
-    let teams = !scores.members.is_empty();
     let kept = ents.subsets.glowing.iter().filter_map(|id| ents.map.get(id));
     for e in kept.chain(ents.me.as_ref()).filter(|e| entities::EntitySubsets::is_glowing(e)) {
-        let rgb = holder_name(e, players, teams).and_then(|h| scores.team_rgb(&h)).unwrap_or(0xff_ffff);
+        let rgb = team_holder(e, ents, players, scores).and_then(|h| scores.team_rgb(&h)).unwrap_or(0xff_ffff);
         out.insert(e.uuid, rgb);
+    }
+}
+
+/// Entities carrying an item and in a coloured team: identity → colour of the team, written into
+/// `out`.
+pub(crate) fn fill_team_colors(
+    out: &mut hashbrown::HashMap<u128, u32>,
+    ents: &entities::Entities,
+    players: &players::PlayerList,
+    scores: &scoreboard::Scoreboard,
+) {
+    out.clear();
+    if scores.members.is_empty() {
+        return;
+    }
+    for e in ents.map.values().filter(|e| e.equipment.iter().any(Option::is_some)) {
+        if let Some(rgb) = team_holder(e, ents, players, scores).and_then(|h| scores.team_rgb(&h)) {
+            out.insert(e.uuid, rgb);
+        }
     }
 }
 
@@ -556,8 +675,7 @@ pub(crate) fn fill_ghost_set(
         out.extend(invisible.map(|e| e.uuid));
         return;
     }
-    let teams = !scores.members.is_empty();
-    let team_of = |e: &entities::Entity| holder_name(e, players, teams).and_then(|h| scores.members.get(&*h));
+    let team_of = |e: &entities::Entity| team_holder(e, ents, players, scores).and_then(|h| scores.members.get(&*h));
     let Some(mine) = ents.me.as_ref().and_then(team_of) else { return };
     if scores.teams.get(mine).is_none_or(|t| t.params.options & 2 == 0) {
         return;
@@ -613,16 +731,69 @@ pub(crate) fn refresh_player_sets(
     }
 }
 
-/// Score holder of an entity: profile name of a player, UUID as text otherwise; `None` without
-/// teams (nothing to format).
-pub(crate) fn holder_name<'a>(
+/// Score holder whose team counts for `e`; `None` without teams (nothing to format). It is `e`
+/// itself when it is in a team; a tamed pet in none takes the team of its owner, or, when that one
+/// is a kind that can have an owner too, of the last one of the chain. A link that is not in the
+/// world (or never sent to the client, like the owner of a horse), or a loop: no team.
+pub(crate) fn team_holder<'a>(
     e: &entities::Entity,
+    ents: &entities::Entities,
     players: &'a players::PlayerList,
-    teams: bool,
+    scores: &scoreboard::Scoreboard,
 ) -> Option<HolderName<'a>> {
-    if !teams {
+    if scores.members.is_empty() {
         return None;
     }
+    let own = holder_name(e, players);
+    let tamed_pet = is_pet(&e.kind) && e.meta_byte(18) & 4 != 0;
+    if !tamed_pet || own.as_ref().is_some_and(|h| scores.members.contains_key(&**h)) {
+        return own;
+    }
+    let mut seen = vec![e.uuid];
+    let mut owner = pet_owner(e, ents)?;
+    while is_pet(&owner.kind) || can_have_unseen_owner(&owner.kind) {
+        let next = pet_owner(owner, ents)?;
+        if seen.contains(&next.uuid) {
+            return None;
+        }
+        seen.push(owner.uuid);
+        owner = next;
+    }
+    holder_name(owner, players)
+}
+
+/// Animals whose owner is sent to the client, and that take its team.
+fn is_pet(kind: &str) -> bool {
+    matches!(kind, "wolf" | "cat" | "parrot" | "nautilus" | "zombie_nautilus")
+}
+
+/// Kinds that can have an owner the client is never told about: horses and their cousins, vexes.
+fn can_have_unseen_owner(kind: &str) -> bool {
+    matches!(
+        kind,
+        "horse"
+            | "donkey"
+            | "mule"
+            | "skeleton_horse"
+            | "zombie_horse"
+            | "llama"
+            | "trader_llama"
+            | "camel"
+            | "camel_husk"
+            | "vex"
+    )
+}
+
+/// Owner of a pet (data 19), when it is in the world.
+fn pet_owner<'a>(e: &entities::Entity, ents: &'a entities::Entities) -> Option<&'a entities::Entity> {
+    let Some(&rc_proto_v777::entity::Meta::Entity(Some(owner))) = e.meta.get(&19).filter(|_| is_pet(&e.kind)) else {
+        return None;
+    };
+    ents.me.iter().chain(ents.map.values()).find(|o| o.uuid == owner)
+}
+
+/// Score holder of an entity: profile name of a player, UUID as text otherwise.
+fn holder_name<'a>(e: &entities::Entity, players: &'a players::PlayerList) -> Option<HolderName<'a>> {
     let profile = if e.kind == "player" { players.name(e.uuid) } else { None };
     entity_holder(e, profile)
 }

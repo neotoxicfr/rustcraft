@@ -1,0 +1,5 @@
+{
+    DataVersion: 2831,
+    Level: {Status: "noise", Sections: [{Y: 0b, Palette: [{Name: "minecraft:air"}], BlockStates: [L;]}]},
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

@@ -24,6 +24,7 @@ pub use model::*;
 #[doc(hidden)]
 pub use prepare::data_jsons_with;
 pub use prepare::{BuildInfo, build_info};
+pub use prepare::{env_arg, read_ease};
 pub use prepare::{Install, cache_root, commands_path, load_cached, load_or_prepare, locate, prepare};
 
 use std::path::{Path, PathBuf};

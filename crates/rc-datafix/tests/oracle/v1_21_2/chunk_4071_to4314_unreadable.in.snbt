@@ -1,0 +1,18 @@
+{
+    DataVersion: 4071,
+    sections: [
+        {
+            Y: 0b,
+            block_states: {palette: [{Name: "minecraft:creaking_heart", Properties: {active: "true"}}]}
+        },
+        {Y: 1b, block_states: 5}
+    ],
+    block_entities: [
+        {id: "othermod:machine", lock: {components: {"minecraft:custom_name": "\"\""}}},
+        {},
+        5,
+        {id: "minecraft:furnace", Items: [{id: "stone", count: 1}, 5], BurnTime: 1s},
+        {id: "furnace", components: 5, BurnTime: 1s}
+    ],
+    entities: [{id: "salmon"}, 5]
+}

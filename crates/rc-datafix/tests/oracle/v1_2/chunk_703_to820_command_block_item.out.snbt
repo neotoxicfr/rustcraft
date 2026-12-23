@@ -1,0 +1,26 @@
+{
+    Level: {
+        TileEntities: [
+            {
+                Items: [
+                    {
+                        id: "minecraft:command_block",
+                        Count: 1b,
+                        tag: {BlockEntityTag: {Command: "say a", id: "CommandBlock"}}
+                    },
+                    {
+                        id: "minecraft:chest",
+                        tag: {
+                            BlockEntityTag: {Items: [{id: "minecraft:totem_of_undying"}], id: "minecraft:chest"}
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            {x: 1, y: 2, z: 3, id: "SomeMod"},
+            {x: 1, y: 3, z: 3},
+            {Items: [{id: "totem"}], id: "minecraft:chest"}
+        ]
+    },
+    DataVersion: 703
+}

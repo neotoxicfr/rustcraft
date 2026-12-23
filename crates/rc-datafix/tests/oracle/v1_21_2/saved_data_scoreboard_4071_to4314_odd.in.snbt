@@ -1,0 +1,15 @@
+{
+    DataVersion: 4071,
+    data: {
+        Objectives: [
+            {Name: "o", CriteriaName: "dummy", DisplayName: 5},
+            {
+                Name: "p",
+                CriteriaName: "minecraft.used:minecraft.stone",
+                DisplayName: "{\"text\":\"p\",\"bold\":true}"
+            }
+        ],
+        Teams: [{Name: "r", DisplayName: "plain text", MemberNamePrefix: ""}],
+        PlayerScores: [{Name: "a", display: "\"d\""}, 5]
+    }
+}

@@ -1,0 +1,6 @@
+{
+DataVersion: 3945, xPos: 0, yPos: -4, zPos: 0, Status: "minecraft:full",
+block_entities: [
+  {id: "minecraft:chest", x: 0, y: 0, z: 0, components: {"minecraft:food": {nutrition: 1, eat_seconds: 2, effects: [{effect: {id: "minecraft:speed"}, probability: 1L}]}}}
+]
+}

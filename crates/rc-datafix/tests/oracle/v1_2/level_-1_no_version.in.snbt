@@ -1,0 +1,25 @@
+{
+    version: 19133,
+    LevelName: "World",
+    generatorName: "default",
+    generatorVersion: 1,
+    RandomSeed: 1234L,
+    SpawnX: 10,
+    SpawnY: 64,
+    SpawnZ: -20,
+    Time: 5000L,
+    LastPlayed: 1330000000000L,
+    SizeOnDisk: 0L,
+    GameType: 0,
+    MapFeatures: 1b,
+    hardcore: 0b,
+    raining: 0b,
+    rainTime: 1000,
+    thundering: 0b,
+    thunderTime: 2000,
+    Player: {
+        Inventory: [{Slot: 0b, id: 276s, Count: 1b, Damage: 0s}],
+        Pos: [0.5d, 64.0d, 0.5d],
+        Dimension: 0
+    }
+}

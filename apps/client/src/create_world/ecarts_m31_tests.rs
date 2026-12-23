@@ -321,6 +321,8 @@ fn an_old_customized_world_is_asked_about() {
     world(&root.join("old"), &[("legacy_custom_options", Nbt::String("{}".into()))], &["vanilla"]);
     let mut c = recreate(&root.join("old")).unwrap();
     assert!(matches!(c.sub.as_slice(), [Sub::Confirm(_, ConfirmKind::Customized)]));
+    assert!(!c.gives_way(), "F3+F6 waits for the answer");
+    assert!(recreate(&root.join("plain")).unwrap().gives_way());
     assert!(matches!(c.close_sub().as_slice(), [Msg::Close]));
 }
 

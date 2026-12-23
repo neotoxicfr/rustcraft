@@ -1,0 +1,37 @@
+{
+    seed: 1L,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:noise",
+                settings: "minecraft:overworld",
+                biome_source: {type: "minecraft:multi_noise", preset: "minecraft:overworld_update_1_20"}
+            }
+        },
+        "mymod:short": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:noise",
+                settings: "minecraft:overworld",
+                biome_source: {type: "minecraft:multi_noise", preset: "overworld_update_1_20"}
+            }
+        },
+        "mymod:nether": {
+            type: "minecraft:the_nether",
+            generator: {
+                type: "minecraft:noise",
+                settings: "minecraft:nether",
+                biome_source: {type: "minecraft:multi_noise", preset: "nether"}
+            }
+        },
+        "mymod:listed": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:noise",
+                settings: "minecraft:overworld",
+                biome_source: {type: "minecraft:multi_noise", biomes: [{biome: "plains", parameters: {}}]}
+            }
+        }
+    }
+}

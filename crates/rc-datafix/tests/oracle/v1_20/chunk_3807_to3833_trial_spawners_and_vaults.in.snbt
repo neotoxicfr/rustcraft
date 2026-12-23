@@ -1,0 +1,6 @@
+{DataVersion: 3807, xPos: 0, zPos: 0, block_entities: [
+    {id: "minecraft:trial_spawner", x: 0, y: 64, z: 0, total_mobs: 4.0f, spawn_potentials: [{data: {entity: {id: "minecraft:arrow", item: {id: "minecraft:arrow", Count: 1}, Color: 1}}, weight: 1}], spawn_data: {entity: {id: "zombie", HandItems: [{id: "stick", Count: 1b}, {}]}}, normal_config: {spawn_range: 9}},
+    {id: "minecraft:trial_spawner", x: 1, y: 64, z: 0, required_player_range: 14, normal_config: {spawn_range: 9}},
+    {id: "minecraft:trial_spawner", x: 2, y: 64, z: 0, spawn_range: 1, total_mobs: 2.0f, simultaneous_mobs: 3.0f, total_mobs_added_per_player: 4.0f, simultaneous_mobs_added_per_player: 5.0f, ticks_between_spawn: 6, spawn_potentials: 7, loot_tables_to_eject: [], items_to_drop_when_ominous: "x", ominous_config: {spawn_potentials: [{data: {entity: {id: "minecraft:arrow", Color: 1}}, weight: 1}]}, target_cooldown_length: 5},
+    {id: "minecraft:vault", x: 3, y: 64, z: 0, config: {key_item: {id: "minecraft:trial_key", Count: 1, tag: {Damage: 1}}}, server_data: {items_to_eject: [{id: "stone", Count: 1b}]}, shared_data: {display_item: {id: "stone", Count: 1b}}},
+    {id: "minecraft:crafter", x: 4, y: 64, z: 0, Items: [{Slot: 0b, id: "stone", Count: 1b}], CustomName: '"x"'}]}

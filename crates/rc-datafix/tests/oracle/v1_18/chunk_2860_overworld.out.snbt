@@ -1,0 +1,47 @@
+{
+    Status: "minecraft:full",
+    zPos: -2,
+    block_entities: [
+        {
+            back_text: {
+                color: "black",
+                messages: [{text: ""}, {text: ""}, {text: ""}, {text: ""}],
+                has_glowing_text: 0b
+            },
+            keepPacked: 0b,
+            allow_op_features: 1b,
+            is_waxed: 0b,
+            x: 48,
+            y: 5,
+            z: -30,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: [{text: "a"}, {text: "b"}, {text: "c"}, {text: "d"}],
+                has_glowing_text: 0b
+            }
+        }
+    ],
+    yPos: -4,
+    LastUpdate: 100L,
+    structures: {starts: {}, References: {"minecraft:village_taiga": [L; 6], "minecraft:mineshaft": [L; 5]}},
+    InhabitedTime: 5L,
+    xPos: 3,
+    Heightmaps: {WORLD_SURFACE: [L; 1, 2]},
+    blending_data: {max_section: 20, min_section: -4},
+    sections: [
+        {
+            Y: -4b,
+            biomes: {palette: ["minecraft:taiga"]},
+            block_states: {
+                data: [L; 1, 2],
+                palette: [{id: "minecraft:bedrock"}, {properties: {axis: "y"}, id: "minecraft:deepslate"}]
+            }
+        },
+        {Y: 20b}
+    ],
+    block_ticks: [{p: 0, x: 48, i: "minecraft:short_grass", y: 5, z: -31, t: 1}],
+    PostProcessing: [[], [5s]],
+    DataVersion: 2860,
+    fluid_ticks: [{p: 0, t: 1, x: 48, i: "minecraft:water", y: 5, z: -32}]
+}

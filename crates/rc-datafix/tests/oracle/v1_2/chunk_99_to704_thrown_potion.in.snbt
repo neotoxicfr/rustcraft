@@ -1,0 +1,6 @@
+{
+    DataVersion: 99,
+    Level: {
+        Entities: [{id: "ThrownPotion", inTile: 1b, Potion: {id: 373s, Count: 1b, Damage: 16421s, tag: {}}}]
+    }
+}

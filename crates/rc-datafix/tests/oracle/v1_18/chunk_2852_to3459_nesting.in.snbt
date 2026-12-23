@@ -1,0 +1,112 @@
+{
+    DataVersion: 2852,
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+    Status: "full",
+    isLightOn: 1b,
+    xPos: 0,
+    zPos: 0,
+    block_ticks: [
+        {i: "grass", x: 0, y: 1, z: 2, t: 3, p: 0},
+        {i: "minecraft:grass", x: 1, y: 1, z: 2, t: 3, p: 0}
+    ],
+    sections: [
+        {
+            Y: 0b,
+            SkyLight: [B; 1],
+            biomes: {palette: ["plains", "minecraft:desert"]},
+            block_states: {palette: [{Name: "minecraft:grass"}, {Name: "minecraft:stone"}]}
+        },
+        {Y: 1b, biomes: {palette: [5]}, block_states: {palette: [{Name: "minecraft:grass"}]}}
+    ],
+    structures: {starts: {village: {id: "village", Children: []}}, References: {village: [L; 1]}},
+    entities: [
+        {
+            id: "minecraft:item",
+            Item: {id: "minecraft:pottery_shard_archer", Count: 1b},
+            Passengers: [{id: "minecraft:goat"}]
+        }
+    ],
+    block_entities: [
+        {id: "minecraft:banner", CustomName: "{\"text\":\"x\"}"},
+        {id: "minecraft:beacon", CustomName: "{\"text\":\"x\"}"},
+        {id: "minecraft:enchanting_table", CustomName: "{\"text\":\"x\"}"},
+        {
+            id: "minecraft:brewing_stand",
+            Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}],
+            CustomName: "{\"text\":\"x\"}"
+        },
+        {
+            id: "chest",
+            Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}],
+            CustomName: "{\"text\":\"x\"}"
+        },
+        {id: "minecraft:trapped_chest", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {id: "minecraft:dispenser", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {id: "minecraft:dropper", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {id: "minecraft:hopper", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {id: "minecraft:shulker_box", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {
+            id: "minecraft:barrel",
+            Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}],
+            CustomName: "{\"text\":\"x\"}"
+        },
+        {
+            id: "minecraft:furnace",
+            Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}],
+            RecipesUsed: {"minecraft:iron_ingot": 1, stick: 2}
+        },
+        {
+            id: "minecraft:smoker",
+            Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}],
+            RecipesUsed: {stick: 2}
+        },
+        {
+            id: "minecraft:blast_furnace",
+            Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}],
+            RecipesUsed: {stick: 2}
+        },
+        {id: "minecraft:lectern", Book: {id: "minecraft:pottery_shard_archer", Count: 1b}, Page: 0},
+        {id: "minecraft:campfire", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {id: "minecraft:jukebox", RecordItem: {id: "minecraft:pottery_shard_archer", Count: 1b}},
+        {
+            id: "minecraft:command_block",
+            CustomName: "{\"text\":\"x\"}",
+            LastOutput: "{\"text\":\"x\"}",
+            Command: "x"
+        },
+        {
+            id: "minecraft:beehive",
+            Bees: [
+                {
+                    EntityData: {id: "minecraft:bee", Passengers: [{id: "minecraft:goat"}]},
+                    TicksInHive: 1,
+                    MinOccupationTicks: 2
+                }
+            ]
+        },
+        {
+            id: "minecraft:mob_spawner",
+            SpawnData: {entity: {id: "minecraft:goat"}},
+            SpawnPotentials: [
+                {
+                    weight: 1,
+                    data: {
+                        entity: {
+                            id: "minecraft:zombie",
+                            HandItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}]
+                        }
+                    }
+                }
+            ]
+        },
+        {id: "minecraft:piston", blockState: {Name: "minecraft:grass"}, facing: 1},
+        {id: "minecraft:sign", Text1: "{\"text\":\"x\"}"},
+        {id: "minecraft:skull", custom_name: "{\"text\":\"x\"}"},
+        {id: "minecraft:jigsaw", final_state: "minecraft:grass"},
+        {id: "minecraft:sculk_sensor", listener: {event: {game_event: "ring_bell"}}},
+        {id: "mymod:box", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {id: "minecraft:decorated_pot", shards: ["minecraft:pottery_shard_archer"]},
+        {id: "minecraft:chest", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}, 5]}
+    ]
+}

@@ -1,0 +1,7 @@
+{DataVersion: 2830, blocks: [
+ {nbt: {id: "mob_spawner", SpawnData: {id: "pig", SpawnPotentials: [{Entity: {id: "pig"}}]}, SpawnPotentials: [
+   {Entity: {id: "pig"}, entity: 5, Weight: 4294967298L}, {Entity: {id: "pig"}, data: {entity: 1}, Weight: 1.0e20d}, {Entity: {id: "pig"}, Weight: -2.9f, weight: "x"}, {Entity: {id: "pig"}, Weight: [I; 1]}]}},
+ {nbt: {id: "minecraft:mob_spawner", SpawnData: [], SpawnPotentials: [B; 1b]}},
+ {nbt: {id: "minecraft:mob_spawner", SpawnData: {entity: {id: "minecraft:pig"}}, SpawnPotentials: [{data: {entity: {id: "minecraft:pig"}}, weight: 1}]}},
+ {nbt: {id: "minecraft:mob_spawner", SpawnData: {id: "minecraft:pig", entity: {id: "minecraft:cow"}}, SpawnPotentials: {a: 1}}}
+]}

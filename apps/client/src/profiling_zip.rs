@@ -430,14 +430,7 @@ impl crate::App {
         }
         // Path relative to the game folder, system separator; click: opens the folder.
         let shown = std::path::Path::new("debug").join("profiling").join(&name);
-        let mut link = Component::text(shown.to_string_lossy().into_owned());
-        link.style.underlined = Some(true);
-        let abs = std::path::absolute(&dir).unwrap_or(dir);
-        link.style.click = Some(std::sync::Arc::new(rc_text::ClickEvent {
-            action: "open_file".into(),
-            value: abs.to_string_lossy().into_owned(),
-            nbt: None,
-        }));
+        let link = crate::screenshot::open_file_link(shown.to_string_lossy().into_owned(), &dir);
         self.debug_feedback(false, Component::translate("debug.profiling.stop", vec![rc_text::Arg::Component(link)]));
     }
 

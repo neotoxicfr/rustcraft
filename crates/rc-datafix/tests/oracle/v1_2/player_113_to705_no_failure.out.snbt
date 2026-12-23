@@ -1,0 +1,28 @@
+{
+    ender_pearls: [{inTile: 1, Riding: {id: "Pig"}, id: "minecraft:ender_pearl"}],
+    EnderItems: [
+        {
+            id: "minecraft:spawn_egg",
+            tag: {EntityTag: {Passengers: [{id: "minecraft:skeleton_horse"}], id: "minecraft:horse"}}
+        }
+    ],
+    RootVehicle: {
+        Entity: {Passengers: [{id: "minecraft:husk"}], Riding: {id: "Pig"}, id: "minecraft:horse"},
+        Attach: 1
+    },
+    DataVersion: 113,
+    Passengers: [{id: "Pig"}],
+    Inventory: [
+        {
+            id: "minecraft:stone",
+            tag: {
+                mine: {Passengers: [{id: "Pig"}]},
+                EntityTag: {Riding: {id: "Pig"}, Passengers: [{id: "Pig"}], id: "NoSuch"}
+            }
+        },
+        {
+            id: "minecraft:spawn_egg",
+            tag: {EntityTag: {Passengers: [{id: "Cow"}, {id: "NoSuch"}], id: "minecraft:pig"}}
+        }
+    ]
+}

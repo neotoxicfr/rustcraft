@@ -394,7 +394,13 @@ fn particle_options_like_the_game() {
     assert_ne!(log_x, log, "the default axis is not x");
     assert_eq!(part(&session).unwrap().particle.state, log_x as i32);
     assert!(run(&mut s, "particle item{item:\"minecraft:diamond\"} ~ ~ ~ 0 0 0 0 1").0);
-    assert!(part(&session).unwrap().particle.item > 0);
+    let diamond = part(&session).unwrap().particle.item.expect("an item");
+    assert!(diamond.item > 0 && diamond.added.is_empty());
+    // The components of the item go along: the client draws the shards of its model.
+    let modelled = r#"item{item:{id:diamond,components:{"minecraft:item_model":"minecraft:stick"}}}"#;
+    assert!(run(&mut s, &format!("particle {modelled} ~ ~ ~ 0 0 0 0 1")).0);
+    let modelled = part(&session).unwrap().particle.item.expect("an item");
+    assert_eq!((modelled.item, modelled.added.len()), (diamond.item, 1));
     assert!(run(&mut s, "particle entity_effect{color:[1.0,0.0,0.0,0.5]} ~ ~ ~ 0 0 0 0 1").0);
     assert_eq!(part(&session).unwrap().particle.color, 0x7FFF_0000);
     // `delta` `~1 ~1 ~1` = source position + 1 (like the game).

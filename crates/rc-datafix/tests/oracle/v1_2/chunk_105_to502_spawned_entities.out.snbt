@@ -1,0 +1,38 @@
+{
+    Level: {
+        TileEntities: [
+            {
+                SpawnData: {
+                    UUIDMost: 4295098371L,
+                    UUIDLeast: 1125899906842629L,
+                    Health: 3.0f,
+                    Items: [{id: "minecraft:cooked_fish"}, {id: "minecraft:potion"}],
+                    id: "MinecartChest"
+                },
+                id: "MobSpawner",
+                SpawnPotentials: [
+                    {Entity: {UUIDMost: 64424509440L, UUIDLeast: 1L, id: "Arrow"}},
+                    {
+                        Entity: {
+                            id: "Zombie",
+                            VillagerProfession: 2.9f,
+                            ZombieType: 2,
+                            HandItems: [{id: "minecraft:cooked_fish"}]
+                        }
+                    }
+                ]
+            },
+            {SpawnData: 5, id: "MobSpawner", SpawnPotentials: [1, 2]},
+            {id: "MobSpawner", SpawnPotentials: [{Entity: 3}, {Entity: {id: "Pig"}}]},
+            {SpawnData: {id: "Zombie"}, id: "MobSpawner", SpawnPotentials: [{Entity: {id: ""}}]}
+        ],
+        Entities: [
+            {
+                DisplayTile: 5,
+                SpawnData: {id: "MinecartRideable"},
+                id: "MinecartSpawner",
+                SpawnPotentials: []
+            }
+        ]
+    }
+}

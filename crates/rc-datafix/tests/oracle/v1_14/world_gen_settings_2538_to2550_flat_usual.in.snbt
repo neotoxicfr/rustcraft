@@ -1,0 +1,9 @@
+{
+    RandomSeed: 1L,
+    generatorName: "flat",
+    generatorOptions: {
+        biome: 5,
+        layers: "x",
+        structures: {village: {}, stronghold: {}, decoration: {a: "1"}, village_2: {distance: "9"}}
+    }
+}

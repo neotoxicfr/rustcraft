@@ -1,0 +1,13 @@
+{
+    DataVersion: 4881,
+    Entities: [
+        {
+            equipment: {body: {count: 1, id: "minecraft:swamp_hut_map"}},
+            attributes: [
+                {id: "minecraft:name_tag_distance", base: 32.0d},
+                {id: "minecraft:max_health", base: 20.0d}
+            ],
+            id: "minecraft:sulfur_cube"
+        }
+    ]
+}

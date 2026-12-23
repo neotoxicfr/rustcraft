@@ -161,8 +161,9 @@ fn events(session: &rc_client::Session) -> Vec<String> {
 #[test]
 fn board_packets_precede_the_feedback_line() {
     let Some((mut s, session)) = open("sc-order") else { return };
-    // The copied world keeps its rules: the feedback lines expected below need this one on.
-    assert!(run(&mut s, "gamerule send_command_feedback true"));
+    // The copied world keeps its rules: the feedback lines expected below need this one on (set
+    // directly, `/gamerule` fails on a rule that already has the value).
+    crate::nbtio::set(&mut s.rules, "minecraft:send_command_feedback", rc_proto::nbt::Nbt::Byte(1));
     events(&session);
     assert!(run(&mut s, "team add t"));
     assert_eq!(events(&session), ["team t 0", "chat"]);
@@ -179,8 +180,9 @@ fn board_packets_precede_the_feedback_line() {
 #[test]
 fn operation_creates_scores_silently() {
     let Some((mut s, session)) = open("sc-op") else { return };
-    // The copied world keeps its rules: the feedback lines expected below need this one on.
-    assert!(run(&mut s, "gamerule send_command_feedback true"));
+    // The copied world keeps its rules: the feedback lines expected below need this one on (set
+    // directly, `/gamerule` fails on a rule that already has the value).
+    crate::nbtio::set(&mut s.rules, "minecraft:send_command_feedback", rc_proto::nbt::Nbt::Byte(1));
     assert!(run(&mut s, "scoreboard objectives add o dummy"));
     assert!(run(&mut s, "scoreboard objectives setdisplay sidebar o"));
     events(&session);

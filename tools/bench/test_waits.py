@@ -220,6 +220,11 @@ class Staging(unittest.TestCase):
         self.assertIn("minecraft:the_nether", command)
         self.inside("f3-first-nether", [tick])
         self.assertGreater(seconds(tick), 14)  # F3 opens 12 s after the arrival
+        # The generator's lines are not among the default ones: without them nothing waits for it.
+        with tempfile.TemporaryDirectory() as game:
+            scenes.write_f3_entries(game, scenes.SCENES["f3-first-nether"]["f3_entries"])
+            with open(os.path.join(game, "debug-profile.json"), encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"custom": {"minecraft:chunk_generation_stats": "inOverlay"}})
 
     def test_blocks_placed_then_broken(self):
         for name in ("place-blocks", "place-blocks-generating"):

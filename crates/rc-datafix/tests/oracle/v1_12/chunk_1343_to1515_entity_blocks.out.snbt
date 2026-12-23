@@ -1,0 +1,64 @@
+{
+    Level: {
+        Status: "carved",
+        zPos: 0,
+        xPos: 0,
+        Entities: [
+            {
+                BlockState: {Name: "minecraft:red_sand"},
+                Block: "minecraft:sand",
+                Time: 5,
+                id: "minecraft:falling_block"
+            },
+            {BlockState: {Name: "minecraft:sand"}, id: "minecraft:falling_block"},
+            {BlockState: {Name: "minecraft:potted_cactus"}, id: "minecraft:falling_block"},
+            {BlockState: {Name: "minecraft:red_sand"}, Block: {}, id: "minecraft:falling_block"},
+            {
+                BlockState: {Name: "minecraft:air"},
+                Block: "minecraft:nonsense",
+                id: "minecraft:falling_block"
+            },
+            {BlockState: {Name: "minecraft:air"}, id: "minecraft:falling_block"},
+            {
+                BlockState: {Name: "minecraft:note_block"},
+                Block: "minecraft:noteblock",
+                id: "minecraft:falling_block"
+            },
+            {
+                BlockState: {Properties: {nodrop: "false", facing: "south"}, Name: "%%FILTER_ME%%"},
+                Block: "minecraft:skull",
+                id: "minecraft:falling_block"
+            },
+            {
+                carried: 2,
+                id: "minecraft:enderman",
+                carriedBlockState: {Properties: {snowy: "false"}, Name: "minecraft:grass_block"}
+            },
+            {
+                carried: "minecraft:tnt",
+                id: "minecraft:enderman",
+                carriedBlockState: {Properties: {unstable: "false"}, Name: "minecraft:tnt"}
+            },
+            {carried: 0, id: "minecraft:enderman", carriedBlockState: {Name: "minecraft:air"}},
+            {carried: [], id: "minecraft:enderman"},
+            {carried: 300, id: "minecraft:enderman", carriedBlockState: {Name: "minecraft:air"}},
+            {
+                carried: 5,
+                id: "minecraft:enderman",
+                carriedBlockState: {Name: "minecraft:birch_planks"}
+            },
+            {id: "minecraft:arrow"},
+            {inBlockState: {Name: "minecraft:polished_granite"}, inTile: 1, id: "minecraft:arrow"},
+            {inTile: "minecraft:snow", id: "minecraft:egg"},
+            {inTile: 1, id: "minecraft:ender_pearl"},
+            {inTile: 1, id: "minecraft:fireball"},
+            {inTile: 1, id: "minecraft:small_fireball"},
+            {inTile: "minecraft:snow", inData: 1b, id: "minecraft:snowball"},
+            {inTile: 1, id: "minecraft:wither_skull"},
+            {inTile: "minecraft:snow", id: "minecraft:experience_bottle"},
+            {inTile: 1, id: "minecraft:potion"}
+        ],
+        hasLegacyStructureData: 1b
+    },
+    DataVersion: 1343
+}

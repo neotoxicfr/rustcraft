@@ -1,0 +1,8 @@
+{
+    RandomSeed: 1L,
+    generatorName: "flat",
+    generatorOptions: {
+        biome: "nether",
+        layers: [{height: 1, block: "minecraft:bee_hive"}, {height: 1, block: "stone"}]
+    }
+}

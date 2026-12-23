@@ -1,0 +1,20 @@
+{
+    generatorOptions: {
+        biome: "minecraft:snowy_tundra",
+        layers: [
+            {block: "minecraft:jungle_planks", height: 5},
+            {block: "minecraft:air", height: 1},
+            {block: "minecraft:stone", height: 1},
+            {block: "minecraft:dirt", height: 1},
+            {block: "minecraft:air", height: 1},
+            {block: "minecraft:air", height: 2},
+            {block: "minecraft:stone", height: 0},
+            {block: "minecraft:orange_wool", height: 4},
+            {block: "minecraft:glass", height: 1},
+            {block: "minecraft:grass_block", height: 1}
+        ],
+        structures: {village: {size: "2", distance: "9"}, decoration: {}}
+    },
+    generatorName: "flat",
+    DataVersion: 1343
+}

@@ -1,0 +1,5 @@
+{
+    Status: "minecraft:carvers",
+    DataVersion: 3446,
+    below_zero_retrogen: {target_status: "minecraft:carvers", missing_bedrock: [L; 1]}
+}

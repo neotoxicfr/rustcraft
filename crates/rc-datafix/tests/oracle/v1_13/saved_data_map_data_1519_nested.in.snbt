@@ -1,0 +1,20 @@
+{
+    DataVersion: 1519,
+    data: {
+        dimension: 0,
+        xCenter: 64,
+        zCenter: 64,
+        scale: 0b,
+        trackingPosition: 1b,
+        unlimitedTracking: 0b,
+        colors: [B; 1, 2],
+        banners: [
+            {
+                Pos: {X: 1, Y: 64, Z: 2},
+                Color: "white",
+                Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+            }
+        ],
+        frames: []
+    }
+}

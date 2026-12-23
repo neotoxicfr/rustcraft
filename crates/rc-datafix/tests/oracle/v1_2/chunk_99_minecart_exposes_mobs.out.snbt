@@ -1,0 +1,144 @@
+{
+    Status: "minecraft:terrain",
+    zPos: 0,
+    entities: [
+        {
+            Items: [
+                {
+                    count: 1,
+                    components: {
+                        "minecraft:container": [
+                            {
+                                item: {
+                                    count: 1,
+                                    components: {
+                                        "minecraft:entity_data": {
+                                            Health: 5.0f,
+                                            id: "minecraft:cow",
+                                            UUID: [I; 1, 131075, 262144, 5]
+                                        }
+                                    },
+                                    id: "minecraft:cow_spawn_egg"
+                                },
+                                slot: 0
+                            },
+                            {
+                                item: {
+                                    count: 1,
+                                    components: {
+                                        "minecraft:entity_data": {
+                                            drop_chances: {saddle: 2.0f},
+                                            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+                                            id: "minecraft:donkey",
+                                            saddle: {count: 1, id: "minecraft:saddle"},
+                                            Saddle: 1b
+                                        }
+                                    },
+                                    id: "minecraft:donkey_spawn_egg"
+                                },
+                                slot: 0
+                            },
+                            {
+                                item: {
+                                    count: 1,
+                                    components: {
+                                        "minecraft:entity_data": {
+                                            Facing: 4b,
+                                            block_pos: [I; -1, 0, 0],
+                                            id: "minecraft:item_frame"
+                                        }
+                                    },
+                                    id: "minecraft:pig_spawn_egg"
+                                },
+                                slot: 0
+                            },
+                            {
+                                item: {
+                                    count: 1,
+                                    components: {
+                                        "minecraft:entity_data": {
+                                            item: {count: 1, id: "minecraft:arrow"},
+                                            pickup: 1b,
+                                            id: "minecraft:arrow"
+                                        }
+                                    },
+                                    id: "minecraft:pig_spawn_egg"
+                                },
+                                slot: 0
+                            },
+                            {
+                                item: {
+                                    count: 1,
+                                    components: {"minecraft:entity_data": {id: "minecraft:armor_stand"}},
+                                    id: "minecraft:pig_spawn_egg"
+                                },
+                                slot: 0
+                            },
+                            {
+                                item: {
+                                    count: 1,
+                                    components: {
+                                        "minecraft:entity_data": {
+                                            VillagerProfession: 3,
+                                            Xp: 0,
+                                            VillagerData: {
+                                                profession: "minecraft:cleric",
+                                                level: 1,
+                                                type: "minecraft:plains"
+                                            },
+                                            id: "minecraft:zombie_villager",
+                                            VillagerDataFinalized: 1b
+                                        }
+                                    },
+                                    id: "minecraft:zombie_villager_spawn_egg"
+                                },
+                                slot: 0
+                            },
+                            {
+                                item: {
+                                    count: 1,
+                                    components: {
+                                        "minecraft:entity_data": {Elder: 1b, id: "minecraft:elder_guardian"}
+                                    },
+                                    id: "minecraft:elder_guardian_spawn_egg"
+                                },
+                                slot: 0
+                            },
+                            {
+                                item: {
+                                    count: 1,
+                                    components: {
+                                        "minecraft:entity_data": {SkeletonType: 1, id: "minecraft:wither_skeleton"}
+                                    },
+                                    id: "minecraft:wither_skeleton_spawn_egg"
+                                },
+                                slot: 0
+                            },
+                            {
+                                item: {
+                                    count: 1,
+                                    components: {
+                                        "minecraft:entity_data": {
+                                            Passengers: [{Riding: {id: "Boat"}, id: "minecraft:pig"}],
+                                            id: "minecraft:oak_boat"
+                                        }
+                                    },
+                                    id: "minecraft:pig_spawn_egg"
+                                },
+                                slot: 0
+                            }
+                        ]
+                    },
+                    id: "minecraft:chest"
+                }
+            ],
+            id: "minecraft:chest_minecart"
+        }
+    ],
+    hasLegacyStructureData: 1b,
+    block_ticks: [],
+    DataVersion: 99,
+    xPos: 0,
+    CarvingMasks: {},
+    fluid_ticks: []
+}

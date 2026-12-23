@@ -1,0 +1,5 @@
+{
+    DataVersion: 1343,
+    "0": [{id: "minecraft:wool", Count: 1b, Damage: 14s}, {id: "minecraft:air", Count: 0b, Damage: 0s}, {id: "minecraft:bow", Count: 1b, Damage: 2s}],
+    "1": []
+}

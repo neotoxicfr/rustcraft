@@ -1,0 +1,45 @@
+{
+    seed: 6.9f,
+    dimensions: {
+        "sky:sky": {n: 13},
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: "minecraft:overworld",
+                seed: 6L,
+                biome_source: {seed: 6L, large_biomes: 0b, type: "minecraft:vanilla_layered"},
+                type: "minecraft:noise"
+            }
+        },
+        "mymod:sky": {generator: 5, n: 1},
+        "a:deep/one": {generator: 5, n: 5},
+        "mymod:void": {generator: {}, n: 12},
+        "mymod:deep/one": {generator: {type: "flat"}, n: 11},
+        "a:b": {n: 3},
+        the_end: {generator: {}, n: 0},
+        overworld: {generator: {biome: "hell", type: "mymod:void"}, n: 10},
+        "minecraft:the_nether": {
+            type: "minecraft:the_nether",
+            generator: {
+                settings: "minecraft:nether",
+                seed: 6L,
+                biome_source: {seed: 6L, preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            }
+        },
+        "minecraft:the_end": {
+            type: "minecraft:the_end",
+            generator: {
+                settings: "minecraft:end",
+                seed: 6L,
+                biome_source: {seed: 6L, type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            }
+        },
+        the_nether: {generator: {}, n: 9},
+        "mymod:land": {generator: {biome: "hell", type: "mymod:void"}, n: 4},
+        "a:caves": {generator: {biome: "hell", type: "mymod:void"}, n: 6},
+        "a:sky": {generator: {}, n: 8},
+        "sky:deep/one": {generator: {biome: "hell", type: "mymod:void"}, n: 2}
+    }
+}

@@ -83,6 +83,7 @@ impl App {
         self.poll_connect();
         self.reload_tick();
         let now = Instant::now();
+        self.debug.on_frame(now, &self.session.link.stats);
         let elapsed = now.duration_since(self.last).as_secs_f64();
         let dt = elapsed.min(0.1);
         self.last = now;
@@ -110,6 +111,9 @@ impl App {
             self.options.i("renderDistance"),
             false,
         );
+        // F3 screen: the entries that need no world.
+        let debug_text = self.debug_collect(crate::pick::Hit::Miss);
+        let debug_options = self.debug.options_open();
         let Some(r) = &mut self.renderer else { return };
         if let Some((path, at)) = &self.capture
             && self.started.elapsed().as_secs_f64() >= *at
@@ -129,6 +133,8 @@ impl App {
         // draws its own menu background over the panorama.
         let dialog_open = self.exact.dialog.is_some();
         match self.packs.screen_outside_world(self.menus.is_open()) {
+            // Debug options (F3+F6): alone over the panorama, drawn below.
+            _ if debug_options => {}
             crate::reload::ScreenOutsideWorld::Menus => self.menus.draw(&mut r.gui, &q, &self.options, mouse, time),
             crate::reload::ScreenOutsideWorld::Front if dialog_open => {}
             crate::reload::ScreenOutsideWorld::Front => self.front.draw(&mut r.gui, &q, &self.options, mouse, time),
@@ -151,16 +157,38 @@ impl App {
             let (now, mult) = (time * 1000.0, self.options.f("notificationDisplayTime"));
             self.toasts.periodic_tick(&r.gui, now);
             self.toasts.update(now, mult);
-            self.toasts.draw(&mut r.gui, &q, &items, now, mult);
-            // Dialog received during configuration (`dialog.rs`): objects of the built-in registry.
-            if let Some(d) = &mut self.exact.dialog {
-                let backdrop =
-                    crate::widgets::MenuBackdrop { blur: self.options.i("menuBackgroundBlurriness"), in_world: false };
-                d.draw(&mut r.gui, &q, mouse, Some(&items), &self.screens.hasher.enchantments, backdrop);
+            self.fx.music.follow(self.audio.peek(), self.world_sounds.music(), &self.options, now);
+            // The HUD hidden in the last world hides them here too, like the game.
+            if !self.hud.hidden {
+                self.toasts.draw(&mut r.gui, &q, &items, now, mult);
+                if self.options.s("musicToast") == "pause_and_toast" {
+                    self.fx.music.draw_toast(&mut r.gui, &q);
+                }
+            }
+            // Dialog received during configuration (`dialog.rs`), or the confirmation of its link.
+            let backdrop =
+                crate::widgets::MenuBackdrop { blur: self.options.i("menuBackgroundBlurriness"), in_world: false };
+            if let Some(c) = &mut self.chat.confirm {
+                c.draw(&mut r.gui, &q, mouse, backdrop);
+            } else if let Some(d) = &mut self.exact.dialog {
+                let tips = crate::links::ItemTips {
+                    items: &items,
+                    enchantments: &self.screens.hasher.enchantments,
+                    received: &self.creative_rec,
+                };
+                d.draw(&mut r.gui, &q, mouse, tips, backdrop);
             }
         }
         // Server packs prompt and resource loading screen (`reload.rs`).
-        self.packs.draw(&mut r.gui, &q, &self.options, mouse);
+        self.packs.draw(&mut r.gui, &q, &self.options, mouse, dialog_open);
+        let scale = self.options.i("debugGuiScale");
+        if debug_text {
+            self.debug.draw(&mut r.gui, &q, (ww, wh), scale, self.options.i("maxFps"));
+        }
+        self.debug.menu_blur = self.options.i("menuBackgroundBlurriness");
+        if !dialog_open {
+            self.debug.draw_options(&mut r.gui, &q, mouse, scale, time, false);
+        }
         r.show_panorama = true;
         // Partly released (24 MB of VRAM): reloaded from the resource cache on return.
         if r.panorama.is_none()
@@ -213,6 +241,7 @@ impl App {
         self.tick_audio();
         self.menus_tick();
         self.dialog_tick();
+        self.debug_crash_tick();
         // Singleplayer preparing (before `login`): smoothed progress of the loading screen.
         self.front.loading_tick();
         let clicks = std::mem::take(&mut self.front.clicks);
@@ -225,7 +254,7 @@ impl App {
 
     /// Input meant for the screens outside a world (menus closed); true if the event is consumed.
     pub(crate) fn front_window_event(&mut self, event: &WindowEvent) -> bool {
-        if !self.front.is_open() || self.menus.is_open() {
+        if !self.front.is_open() || self.menus.is_open() || self.exact.dialog.is_some() {
             return false;
         }
         let actions = match event {
@@ -633,9 +662,9 @@ impl App {
             Event::Respawn { ref dimension, .. } => {
                 // Respawn: loading screen until the player's chunk, then a new
                 // "player loaded" to the server; the position remains to be received.
+                // `self.dimension` keeps the dimension left: `apply` compares it next.
                 let died = self.hud.dead() || self.death.is_some();
                 let reason = crate::front::LoadReason::for_respawn(died, &self.dimension, dimension);
-                self.dimension = dimension.clone();
                 self.front.respawn_loading(reason);
                 self.cooldowns.clear();
                 self.menus.close_all();
@@ -832,10 +861,11 @@ impl App {
         self.solo_language = Some(r.gui.lang.clone());
     }
 
-    /// Singleplayer simulation distance; the pause is decided per frame (`pause.rs`).
+    /// Singleplayer simulation and entity distances; the pause is decided per frame (`pause.rs`).
     pub(crate) fn solo_pause(&self) {
         if let Some(h) = &self.solo {
             h.set_simulation_distance(self.options.i("simulationDistance")); // W9
+            h.set_entity_distance(self.options.f("entityDistanceScaling"));
         }
     }
 
@@ -902,14 +932,16 @@ impl App {
         }
         self.entity_sounds.clear();
         self.world_sounds.join(self.audio.get());
+        self.fx.leave_world();
         self.hud_extra.reset();
         // F3 graph logs (ticks, ping, bandwidth) and subscription: nothing carries over
         // from one server to the next.
         self.debug.logs.reset();
+        self.debug.left_world();
         self.chat.disconnected();
-        self.hud = Default::default();
+        self.hud.leave_world();
+        self.leave_under_dialog();
         self.inventory = Default::default();
-        self.screens.hide();
         self.death = None;
         self.dimension.clear();
         self.spawn = None;
@@ -945,7 +977,8 @@ impl App {
     }
 
     /// World of the player loaded (for `player_loaded`): end of the loading screen (§ 4.3),
-    /// mouse captured when it closes (outside test scripts).
+    /// mouse captured when it closes (outside test scripts), unless a screen is shown (a dialog the
+    /// server sent on arrival, the chat).
     pub(crate) fn world_loaded(&mut self) -> bool {
         // Eye block of the player (the camera at loading); its column meshed and appeared enough
         // (fade ≥ 0.3). Without a renderer (no window yet), the received column is enough.
@@ -960,8 +993,8 @@ impl App {
         let ready = level_ready(cam[1], height, self.env.game_mode == 3, self.hud.dead(), shown);
         let was_open = self.front.is_open();
         let done = self.front.loading_done(ready);
-        if done && was_open && !self.front.is_open() && !self.front.direct {
-            self.grab(true);
+        if done && was_open && !self.front.direct {
+            self.mouse_to_game();
         }
         done
     }

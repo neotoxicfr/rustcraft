@@ -1,0 +1,11 @@
+{
+    difficulty_settings: {difficulty: "easy", locked: 0b, hardcore: 1b},
+    GameRules: {pvp: "true"},
+    SpawnX: 1,
+    LevelName: "w",
+    Time: 5L,
+    BorderSize: 10.0d,
+    DataVersion: 4314,
+    enabled_features: [5, "locator_bar", "minecraft:vanilla"],
+    removed_features: ["minecraft:locator_bar", "minecraft:locator_bar"]
+}

@@ -1,0 +1,30 @@
+{
+    DataVersion: 1125,
+    Level: {xPos: 0, zPos: 0, Sections: [], Entities: [
+        {id: "arrow", inTile: "stone", inData: 1b, HandItems: [{id: "minecraft:web", Count: 1b}, {}], ArmorItems: [{id: "minecraft:web", Count: 1b}], body_armor_item: {id: "minecraft:web", Count: 1b}, saddle: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:spectral_arrow", inTile: 5s, inData: 2b},
+        {id: "minecraft:minecart", CustomDisplayTile: 1b, DisplayTile: "minecraft:planks", DisplayData: 1, DisplayOffset: 6},
+        {id: "minecraft:furnace_minecart", DisplayTile: 61},
+        {id: "minecraft:tnt_minecart", DisplayData: 3},
+        {id: "minecraft:chest_minecart", DisplayTile: "minecraft:stone", DisplayData: 1, Items: [{id: "minecraft:web", Count: 1b, Slot: 0b}]},
+        {id: "minecraft:hopper_minecart", DisplayTile: "minecraft:nonsense", Items: [{id: "minecraft:web", Count: 1b, Slot: 0b}]},
+        {id: "minecraft:commandblock_minecart", DisplayTile: "minecraft:command_block", CustomName: "@", LastOutput: "{\"text\":\"x\"}"},
+        {id: "minecraft:spawner_minecart", DisplayTile: 52, SpawnData: {id: "minecraft:enderman", carried: 3s, carriedData: 1s}, SpawnPotentials: [{Entity: {id: "minecraft:snowman", HandItems: [{id: "minecraft:web", Count: 1b}]}, Weight: 1}]},
+        {id: "minecraft:donkey", Items: [{id: "minecraft:web", Count: 1b, Slot: 2b}], SaddleItem: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:mule", Items: [{id: "minecraft:web", Count: 1b, Slot: 2b}], SaddleItem: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:horse", ArmorItem: {id: "minecraft:web", Count: 1b}, SaddleItem: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:skeleton_horse", SaddleItem: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:zombie_horse", SaddleItem: {id: "minecraft:web", Count: 1b}, ArmorItem: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:llama", Items: [{id: "minecraft:web", Count: 1b, Slot: 2b}], SaddleItem: {id: "minecraft:web", Count: 1b}, DecorItem: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:enderman", carried: "grass", carriedData: 0s},
+        {id: "minecraft:falling_block", Block: "minecraft:chest", Data: 2b, TileEntityData: {id: "minecraft:chest", Items: [{id: "minecraft:web", Count: 1b, Slot: 0b}]}},
+        {id: "minecraft:fireworks_rocket", FireworksItem: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:item", Item: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:item_frame", Facing: 0b, Item: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:potion", inTile: "minecraft:stone", Potion: {id: "minecraft:web", Count: 1b}},
+        {id: "minecraft:villager", Inventory: [{id: "minecraft:pumpkin", Count: 1b}], Offers: {Recipes: [{buy: {id: "minecraft:pumpkin", Count: 8b, Damage: 0s}, buyB: {id: "minecraft:web", Count: 1b}, sell: {id: "minecraft:emerald", Count: 1b}}]}},
+        {id: "minecraft:zombie_villager", Offers: {Recipes: [{buy: {id: "minecraft:web", Count: 1b}, sell: {id: "minecraft:pumpkin", Count: 1b, tag: {Items: [{id: "minecraft:pumpkin", Count: 1b}]}}}]}},
+        {id: "minecraft:area_effect_cloud", Particle: "mobSpell"},
+        {id: "minecraft:chicken", CustomName: "Bottom", Passengers: [{id: "minecraft:zombie", HandItems: [{id: "minecraft:web", Count: 1b}, {}], Passengers: [{id: "minecraft:vindication_illager", CustomName: "Top"}]}]}
+    ]}
+}

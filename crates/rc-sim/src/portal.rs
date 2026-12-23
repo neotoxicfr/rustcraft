@@ -14,6 +14,7 @@ use rc_proto::nbt::Nbt;
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, Kind, P, flag};
 use crate::dims::{END, EntPortal, NETHER, OVERWORLD, PortalKind, Proc, TicketSpot, Transition, rel};
+use crate::mobs::brains::InteractSwing;
 use crate::portal_shape::{self as ps, Axis, Cell, Rect, Shape};
 use crate::portal_site::{SitePaths, dist_sqr};
 use crate::server::Server;
@@ -23,6 +24,8 @@ pub(crate) const END_SPAWN: P = [100, 50, 0];
 /// Return delay of entities other than the player.
 pub(crate) const ENTITY_COOLDOWN: i32 = 300;
 pub(crate) const PLAYER_COOLDOWN: i32 = 10;
+/// Return delay of a projectile.
+pub(crate) const PROJECTILE_COOLDOWN: i32 = 2;
 /// Return delay of a vehicle (minecart, boat).
 const CART_COOLDOWN: i32 = 10;
 
@@ -108,6 +111,22 @@ fn block_ids_enabled() -> bool {
 /// the dimension name into its key.
 fn gateway_lookup_without_copy_enabled() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_GATEWAY_LOOKUP_WITHOUT_COPY")
+}
+
+/// `RUSTCRAFT_OPT_PORTAL_SEARCH_MEMORY=0`: every entity that crosses a portal reads again from disk
+/// the chunks of the search that are not in memory.
+fn portal_search_memory_enabled() -> bool {
+    rc_data::opt_switch!("RUSTCRAFT_OPT_PORTAL_SEARCH_MEMORY")
+}
+
+/// Chunks asked for together along the line of a gateway's exit search: made at once by the
+/// generation's threads, where one by one each chunk waited for the previous one. Up to three of
+/// them (per direction) lie past the one the search stops at.
+const GATEWAY_CHUNKS_TOGETHER: usize = 4;
+
+/// `RUSTCRAFT_OPT_GATEWAY_CHUNKS_TOGETHER=0`: that line one chunk at a time.
+fn gateway_chunks_together() -> usize {
+    if rc_data::opt_switch!("RUSTCRAFT_OPT_GATEWAY_CHUNKS_TOGETHER") { GATEWAY_CHUNKS_TOGETHER } else { 1 }
 }
 
 /// Borrowed form of a gateway cooldown key (dimension, position): hashes and compares like the
@@ -314,6 +333,8 @@ impl Server {
                 }
             }
             self.broadcast_menus();
+        } else {
+            self.mobs.interaction_swing = InteractSwing::None;
         }
         true
     }
@@ -405,37 +426,58 @@ impl Server {
     }
 
     /// Nearest existing portal: square of radius 16 (towards
-    /// the Nether) or 128, present chunks read without generation; the nearest then the lowest.
+    /// the Nether) or 128, present chunks read without generation; the nearest then the lowest, then
+    /// the first in the game's walk of the chunks (row by row along z, each row along x).
     pub(crate) fn find_closest_portal(&mut self, approx: P, to_nether: bool) -> Option<P> {
+        self.find_closest_portal_with(approx, to_nether, portal_search_memory_enabled())
+    }
+
+    /// `find_closest_portal`; `remember`: the portal blocks of a chunk read from disk are kept for
+    /// the next searches (the game too checks a chunk once per session). A portal block only appears
+    /// or goes in a chunk of the table, which a chunk never leaves and where it is read live: what is
+    /// remembered of a chunk still out of it stays true.
+    pub(crate) fn find_closest_portal_with(&mut self, approx: P, to_nether: bool, remember: bool) -> Option<P> {
         let radius: i32 = if to_nether { 16 } else { 128 };
         let (cx, cz) = (approx[0] >> 4, approx[2] >> 4);
         let load_r = radius.div_euclid(16);
         let scan_r = load_r + 1;
         let mut found = Vec::new();
         let mut from_disk = Vec::new();
+        // Out of the server for the time of the reads below.
+        let mut known = self.dims.saved_portals.remove(&self.dim.name).unwrap_or_default();
         for x in cx - scan_r..=cx + scan_r {
             for z in cz - scan_r..=cz + scan_r {
                 match self.chunks.get(&(x, z)) {
                     Some(Some(c)) => self.portal_blocks_in(c, &mut found),
                     Some(None) => {}
-                    None if (x - cx).abs() <= load_r && (z - cz).abs() <= load_r => from_disk.push((x, z)),
+                    None if (x - cx).abs() <= load_r && (z - cz).abs() <= load_r => match known.get(&(x, z)) {
+                        Some(blocks) if remember => found.extend_from_slice(blocks),
+                        _ => from_disk.push((x, z)),
+                    },
                     None => {}
                 }
             }
         }
         if !from_disk.is_empty() {
-            for (_, l) in self.dim.load(&from_disk, &self.data, &self.states) {
-                if let crate::world::Load::Loaded(c) = l {
-                    self.portal_blocks_in(&c, &mut found);
+            for (p, l) in self.dim.load(&from_disk, &self.data, &self.states) {
+                let mut blocks = Vec::new();
+                match l {
+                    crate::world::Load::Loaded(c) => self.portal_blocks_in(&c, &mut blocks),
+                    // Read again next time: the error may pass.
+                    crate::world::Load::Unreadable(_) => continue,
+                    crate::world::Load::Absent | crate::world::Load::Skipped(_) => {}
                 }
+                found.extend_from_slice(&blocks);
+                known.insert(p, blocks.into_boxed_slice());
             }
         }
+        self.dims.saved_portals.insert(self.dim.name.clone(), known);
         let bounds = self.border_bounds();
         let best = found
             .into_iter()
             .filter(|p| (p[0] - approx[0]).abs() <= radius && (p[2] - approx[2]).abs() <= radius)
             .filter(|p| Self::block_in_border(bounds, *p))
-            .min_by_key(|p| (dist_sqr(*p, approx), p[1]))?;
+            .min_by_key(|p| (dist_sqr(*p, approx), p[1], p[2] >> 4, p[0] >> 4))?;
         // Block re-read in the world (loaded chunk): it must still have an axis.
         self.load_now(&Self::chunks_around(best, 21));
         let s = self.get(best);
@@ -875,8 +917,7 @@ impl Server {
         let alive = !self.life.vit.dead;
         // Spectator: no block effects (no portal).
         if alive && self.game_mode != 3 {
-            let h = if self.sneaking { 1.5 } else { 1.8 };
-            let b = ent_box(self.pos, 0.6, h);
+            let b = self.player_aabb();
             for t in self.portals_touched(&b) {
                 match t.kind {
                     PortalKind::End if self.dim.name == END && !self.dims.seen_credits => {
@@ -913,9 +954,9 @@ impl Server {
         }
         self.dims.player = ep;
         let Some(pr) = go else { return };
-        let h = if self.sneaking { 1.5 } else { 1.8 };
+        let (w, h, _) = self.player_dims();
         let t = match pr.kind {
-            PortalKind::Nether => self.nether_destination(pr.entry, self.pos, 0.6, h, self.game_mode == 3),
+            PortalKind::Nether => self.nether_destination(pr.entry, self.pos, w, h, self.game_mode == 3),
             PortalKind::End => self.end_destination(true),
             PortalKind::Gateway => self.gateway_destination(pr.entry, false),
         };
@@ -946,8 +987,9 @@ impl Server {
         } else {
             return false;
         };
+        let (w, h, _) = self.player_dims();
         let t = match kind {
-            PortalKind::Nether => self.nether_destination(p, self.pos, 0.6, 1.8, true),
+            PortalKind::Nether => self.nether_destination(p, self.pos, w, h, true),
             PortalKind::End => self.end_destination(true),
             PortalKind::Gateway => self.gateway_destination(p, false),
         };
@@ -1092,12 +1134,18 @@ impl Server {
         self.dims.gateways = gateways;
     }
 
+    /// Exit recorded in the gateway at `p`, and whether the arrival is exact. An exit outside the
+    /// bounds of the world counts as unknown, as in the game.
     fn be_exit(&self, p: P) -> (Option<P>, bool) {
         let Some(be) = self.be_get(p) else { return (None, false) };
-        let exit = match be.get("exit_portal") {
-            Some(Nbt::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
-            _ => None,
-        };
+        let exit = be
+            .get("exit_portal")
+            .and_then(|v| crate::commands::cmds_basic::ints_tag(v, 3).ok())
+            .map(|a| [a[0], a[1], a[2]])
+            .filter(|e| {
+                let horizontal = -30_000_000..30_000_000;
+                horizontal.contains(&e[0]) && horizontal.contains(&e[2]) && (-20_000_000..20_000_000).contains(&e[1])
+            });
         let exact = crate::nbtio::int(be, "ExactTeleport").is_some_and(|v| v != 0);
         (exit, exact)
     }
@@ -1144,46 +1192,58 @@ impl Server {
         tallest.unwrap_or(around)
     }
 
-    fn chunk_empty(&mut self, x: f64, z: f64) -> bool {
-        let c = ((x / 16.0).floor() as i32, (z / 16.0).floor() as i32);
-        self.load_now(&[c]);
+    /// The chunk at the point (x, z) `at` of a gateway's exit search holds only air. When it is still
+    /// to load, the next ones of the walk by `step` come along, `together` chunks in all.
+    fn chunk_empty(&mut self, at: [f64; 2], step: [f64; 2], together: usize) -> bool {
+        let chunk_at = |t: [f64; 2]| ((t[0] / 16.0).floor() as i32, (t[1] / 16.0).floor() as i32);
+        let c = chunk_at(at);
+        let mut list = vec![c];
+        if !self.chunks.contains_key(&c) {
+            let mut t = at;
+            for _ in 1..together {
+                t = [t[0] + step[0], t[1] + step[1]];
+                // Two steps can fall in the same chunk.
+                if !list.contains(&chunk_at(t)) {
+                    list.push(chunk_at(t));
+                }
+            }
+        }
+        self.load_now(&list);
         match self.chunks.get(&c) {
             Some(Some(ch)) => ch.sections.iter().all(|s| s.is_empty()),
             _ => true,
         }
     }
 
-    /// The search or creation of a valid teleport position (gateway without known exit).
-    fn gateway_find_or_create(&mut self, entry: P) -> P {
+    /// Walk from `t` by `step`, sixteen steps at most, to the first chunk that is empty
+    /// (`until_empty`) or that is not.
+    fn gateway_walk(&mut self, mut t: [f64; 2], step: [f64; 2], until_empty: bool, together: usize) -> [f64; 2] {
+        for steps_left in (0..=16).rev() {
+            if self.chunk_empty(t, step, together.min(steps_left + 1)) == until_empty || steps_left == 0 {
+                break;
+            }
+            t = [t[0] + step[0], t[1] + step[1]];
+        }
+        t
+    }
+
+    /// The search or creation of a valid teleport position (gateway without known exit), the chunks
+    /// of its line loaded `together` at a time.
+    fn gateway_find_or_create(&mut self, entry: P, together: usize) -> P {
         let n = crate::mobs::mth::normalize([f64::from(entry[0]), 0.0, f64::from(entry[2])]);
         let dir = [n[0], n[2]];
-        let mut t = [dir[0] * 1024.0, dir[1] * 1024.0];
-        let mut limit = 16;
-        while !self.chunk_empty(t[0], t[1]) && {
-            let go = limit > 0;
-            limit -= 1;
-            go
-        } {
-            t = [t[0] - dir[0] * 16.0, t[1] - dir[1] * 16.0];
-        }
-        let mut limit = 16;
-        while self.chunk_empty(t[0], t[1]) && {
-            let go = limit > 0;
-            limit -= 1;
-            go
-        } {
-            t = [t[0] + dir[0] * 16.0, t[1] + dir[1] * 16.0];
-        }
+        let t = [dir[0] * 1024.0, dir[1] * 1024.0];
+        let t = self.gateway_walk(t, [dir[0] * -16.0, dir[1] * -16.0], true, together);
+        let t = self.gateway_walk(t, [dir[0] * 16.0, dir[1] * 16.0], false, together);
         let c = ((t[0] / 16.0).floor() as i32, (t[1] / 16.0).floor() as i32);
         let spot = self.valid_spawn_in_chunk(c);
-        let p = match spot {
-            Some(p) => p,
-            None => {
-                let p = [(t[0] + 0.5).floor() as i32, 75, (t[1] + 0.5).floor() as i32];
-                self.place_end_island(p);
-                p
-            }
-        };
+        let p = spot.unwrap_or_else(|| [(t[0] + 0.5).floor() as i32, 75, (t[1] + 0.5).floor() as i32]);
+        // The game loads the chunk of every block it reads or places: the island and the search of
+        // the highest block reach the neighbours of `c`.
+        self.load_now(&Self::chunks_around(p, 16));
+        if spot.is_none() {
+            self.place_end_island(p);
+        }
         self.tallest_block(p, 16, true)
     }
 
@@ -1257,9 +1317,14 @@ impl Server {
 
     /// Destination through a gateway.
     pub(crate) fn gateway_destination(&mut self, entry: P, pearl: bool) -> Option<Transition> {
+        self.gateway_destination_with(entry, pearl, gateway_chunks_together())
+    }
+
+    /// `gateway_destination`, the chunks of an exit search loaded `together` at a time.
+    pub(crate) fn gateway_destination_with(&mut self, entry: P, pearl: bool, together: usize) -> Option<Transition> {
         let (mut exit, exact) = self.be_exit(entry);
         if exit.is_none() && self.dim.name == END {
-            let mut p = self.gateway_find_or_create(entry);
+            let mut p = self.gateway_find_or_create(entry, together);
             p[1] += 10;
             self.load_now(&Self::chunks_around(p, 2));
             self.place_gateway(p, entry);
@@ -1270,6 +1335,9 @@ impl Server {
         let p = if exact {
             exit
         } else {
+            // An exit known from another session is not in memory: read as air, it would leave the
+            // traveller on the roof of its gateway instead of the ground around.
+            self.load_now(&Self::chunks_around(exit, 5));
             let t = self.tallest_block([exit[0], exit[1] + 2, exit[2]], 5, false);
             [t[0], t[1] + 1, t[2]]
         };
@@ -1439,6 +1507,40 @@ impl Server {
         go
     }
 
+    /// Crystals in a portal: they go through at once, like an item.
+    pub(crate) fn crystals_portal_tick(&mut self) {
+        let (w, h) = (2.0, 2.0);
+        let mut i = 0;
+        while let Some(c) = self.mobs.end.crystals.get(i) {
+            let (id, pos) = (c.id, c.pos);
+            i += 1;
+            if c.removed || !self.entity_ticks_at(pos) {
+                continue;
+            }
+            let touched = self.portals_touched(&ent_box(pos, w, h));
+            if touched.is_empty() && !self.dims.ents.contains_key(&id) {
+                continue;
+            }
+            let Some(process) = self.entity_portal_step(id, &touched, ENTITY_COOLDOWN) else { continue };
+            let Some(t) = self.entity_destination(process, pos, w, h, false) else { continue };
+            i -= 1;
+            let mut c = self.mobs.end.crystals.remove(i);
+            self.tell_gone(&[(id, std::mem::take(&mut c.observers))]);
+            c.pos = t.pos;
+            (c.vel, c.yaw, _) = transition_motion(&t, c.vel, c.yaw, 0.0);
+            c.track = Default::default();
+            if t.dim == self.dim.name {
+                self.mobs.end.crystals.insert(i, c);
+                i += 1;
+            } else {
+                let dim = t.dim.clone();
+                c.rank = crate::walk::next_rank();
+                self.in_world(&dim, move |s| s.mobs.end.crystals.push(c));
+                self.place_transition_ticket(&t);
+            }
+        }
+    }
+
     /// Minecarts in a portal (G5-F06, return delay 10 like any vehicle): passage, the
     /// passenger player changes dimension with it (seat offset kept) and stays seated.
     /// A minecart carrying a mob does not pass (same difference as loaded mounts).
@@ -1479,9 +1581,7 @@ impl Server {
                 i += 1;
                 continue;
             };
-            if std::mem::take(&mut c.track.seen) {
-                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![c.id])));
-            }
+            self.tell_gone(&[(c.id, std::mem::take(&mut c.track.observers))]);
             let (vel, yaw, pitch) = transition_motion(&t, c.vel, c.yaw, c.pitch);
             c.pos = t.pos;
             c.old_pos = t.pos;

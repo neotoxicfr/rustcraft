@@ -1,0 +1,105 @@
+{
+    entities: [
+        {nbt: {SpawnData: {entity: {id: "minecraft:pig"}}, id: "minecraft:spawner_minecart"}},
+        {nbt: {SpawnData: {id: "minecraft:pig"}, id: "minecraft:minecart"}}
+    ],
+    blocks: [
+        {
+            nbt: {
+                SpawnData: {entity: {Health: 5.0f, id: "minecraft:zombie"}},
+                id: "minecraft:mob_spawner",
+                Delay: 20s,
+                MinSpawnDelay: 200s,
+                SpawnPotentials: [
+                    {data: {entity: {id: "minecraft:zombie"}, extra: 1b}, weight: 3},
+                    {data: {entity: {id: "minecraft:skeleton"}}, weight: 1},
+                    {data: {entity: {id: "minecraft:pig"}}, weight: 1},
+                    {data: {data: 1b, weight: 8, entity: {id: "minecraft:pig"}}, weight: 2}
+                ]
+            }
+        },
+        {nbt: {SpawnData: {}, id: "minecraft:mob_spawner"}},
+        {
+            nbt: {
+                SpawnData: {id: "mymod:x"},
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [{data: {entity: {id: "minecraft:pig"}}, weight: 1}]
+            }
+        },
+        {
+            nbt: {
+                SpawnData: {entity: {id: "minecraft:pig"}},
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [{Entity: {id: "minecraft:pig"}, Weight: 1}, {Weight: 1}]
+            }
+        },
+        {
+            nbt: {
+                SpawnData: {entity: {id: "minecraft:pig"}},
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [{Entity: {id: "mymod:x"}, Weight: 1}]
+            }
+        },
+        {nbt: {id: "minecraft:mob_spawner", SpawnPotentials: []}},
+        {nbt: {SpawnData: "minecraft:pig", id: "minecraft:mob_spawner", SpawnPotentials: 5}},
+        {nbt: {id: "minecraft:mob_spawner", SpawnPotentials: []}},
+        {nbt: {id: "minecraft:mob_spawner", Delay: 1s}},
+        {
+            nbt: {
+                SpawnData: {
+                    entity: {
+                        SpawnData: {entity: {id: "minecraft:pig"}},
+                        id: "minecraft:spawner_minecart",
+                        Passengers: [
+                            {
+                                SpawnData: {entity: {id: "minecraft:bat"}},
+                                id: "minecraft:spawner_minecart"
+                            }
+                        ],
+                        SpawnPotentials: [
+                            {
+                                data: {
+                                    entity: {
+                                        SpawnData: {entity: {id: "minecraft:cow"}},
+                                        id: "minecraft:spawner_minecart"
+                                    }
+                                },
+                                weight: 1
+                            }
+                        ]
+                    }
+                },
+                id: "minecraft:mob_spawner"
+            }
+        },
+        {
+            nbt: {
+                Items: [
+                    {
+                        id: "minecraft:spawner",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                SpawnData: {entity: {id: "minecraft:pig"}},
+                                id: "minecraft:mob_spawner"
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:spawner_minecart",
+                        Count: 1b,
+                        tag: {
+                            EntityTag: {
+                                SpawnData: {entity: {id: "minecraft:pig"}},
+                                id: "minecraft:spawner_minecart"
+                            }
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            }
+        },
+        {nbt: {SpawnData: {id: "minecraft:pig"}, id: "minecraft:furnace"}}
+    ],
+    DataVersion: 2830
+}

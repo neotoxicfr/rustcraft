@@ -26,6 +26,7 @@ pub struct PlayerCtx {
     pub slots: Vec<Option<Stack>>,
     pub loaded: bool,
     pub joined_tick: u64,
+    pub entity_born_tick: u64,
     pub mine_ticks: i64,
     pub demo: crate::demo::Demo,
     pub teleport: Option<(i32, [f64; 3], u64)>,
@@ -35,6 +36,8 @@ pub struct PlayerCtx {
     pub center: Option<(i32, i32)>,
     pub sent: HashSet<(i32, i32)>,
     pub queue: Vec<(i32, i32)>,
+    /// Chunks its tickets hold beyond those it is sent.
+    pub(crate) zone_loading: crate::zone_loading::ZoneLoading,
     pub ack: Option<i32>,
     pub mining: Option<crate::play::Mining>,
     /// Displayed skin parts and main arm (`client_information`).
@@ -73,6 +76,7 @@ pub struct PlayerCtx {
     pub player_hit_player: Option<(i32, i32)>,
     pub player_ticks: i32,
     pub attack_ticker: i32,
+    pub arm: Option<crate::arm_swing::ArmSwing>,
     pub last_main_hand: Option<String>,
     pub player_vel: [f64; 3],
     // Player body as seen by mobs: parrots, swimming, stingers, mount, cube contact.
@@ -139,6 +143,7 @@ impl Server {
         swap(&mut self.slots, &mut c.slots);
         swap(&mut self.loaded, &mut c.loaded);
         swap(&mut self.joined_tick, &mut c.joined_tick);
+        swap(&mut self.entity_born_tick, &mut c.entity_born_tick);
         swap(&mut self.mine_ticks, &mut c.mine_ticks);
         swap(&mut self.demo, &mut c.demo);
         swap(&mut self.teleport, &mut c.teleport);
@@ -148,6 +153,7 @@ impl Server {
         swap(&mut self.center, &mut c.center);
         swap(&mut self.sent, &mut c.sent);
         swap(&mut self.queue, &mut c.queue);
+        swap(&mut self.zone_loading, &mut c.zone_loading);
         swap(&mut self.ack, &mut c.ack);
         swap(&mut self.mining, &mut c.mining);
         swap(&mut self.model, &mut c.model);
@@ -178,6 +184,7 @@ impl Server {
         swap(&mut m.player_hit_player, &mut c.player_hit_player);
         swap(&mut m.player_ticks, &mut c.player_ticks);
         swap(&mut m.attack_ticker, &mut c.attack_ticker);
+        swap(&mut m.arm, &mut c.arm);
         swap(&mut m.last_main_hand, &mut c.last_main_hand);
         swap(&mut m.player_vel, &mut c.player_vel);
         swap(&mut m.shoulder, &mut c.shoulder);
@@ -252,6 +259,7 @@ impl Server {
             slots: pdata.slots.clone(),
             loaded: false,
             joined_tick: self.tick,
+            entity_born_tick: self.tick,
             mine_ticks: 0,
             demo: crate::demo::Demo::default(),
             teleport: None,
@@ -261,6 +269,7 @@ impl Server {
             center: None,
             sent: HashSet::new(),
             queue: Vec::new(),
+            zone_loading: Default::default(),
             ack: None,
             mining: None,
             model: (0x7f, 1),
@@ -289,6 +298,7 @@ impl Server {
             player_hit_player: None,
             player_ticks: 0,
             attack_ticker: 0,
+            arm: None,
             last_main_hand: None,
             player_vel: [0.0; 3],
             shoulder: [None, None],

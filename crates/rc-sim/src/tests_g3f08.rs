@@ -316,13 +316,9 @@ fn fetchprofile_and_join_use_the_name_cache() {
     let file = t.dir.parent().and_then(std::path::Path::parent).expect("game folder").join("usercache.json");
     let uuid = t.s.uuid;
     t.s.user_cache().lock().unwrap().add(uuid, "OldName");
-    let _ = chats(&t);
-    t.s.join();
-    let joined = chats(&t)
-        .iter()
-        .find(|c| key(c).starts_with("multiplayer.player.joined"))
-        .map(|c| (key(c).to_owned(), args(c).iter().map(arg_text).collect::<Vec<_>>()));
-    f.eq("join recalls the old name", joined, Some(("multiplayer.player.joined.renamed".into(), vec!["G3F08".into(), "OldName".into()])));
+    let joined = t.s.arrival_message();
+    let joined = (key(&joined).to_owned(), args(&joined).iter().map(arg_text).collect::<Vec<_>>());
+    f.eq("join recalls the old name", joined, ("multiplayer.player.joined.renamed".into(), vec!["G3F08".into(), "OldName".into()]));
     let read = || -> Vec<serde_json::Value> {
         serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap_or_default())
             .ok()

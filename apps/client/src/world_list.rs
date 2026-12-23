@@ -707,6 +707,19 @@ impl Solo {
         }
     }
 
+    /// The top screen gives way to one opened over it: nothing running, neither a question nor a
+    /// wait.
+    pub(crate) fn gives_way(&self) -> bool {
+        let screen = match self.stack.last() {
+            Some(Scr::List(_) | Scr::Edit(_) | Scr::Recover(_) | Scr::Alert(..)) => true,
+            Some(Scr::Create(c)) => c.gives_way(),
+            // The warning about a symbolic link is no question.
+            Some(Scr::Ask(_, answers)) => answers.iter().any(|(id, _)| *id == crate::symlink_notice::BACK),
+            _ => false,
+        };
+        screen && self.running.is_none() && self.pending.is_empty() && self.world_pack.is_none()
+    }
+
     pub fn panel_mut(&mut self) -> Option<&mut Panel> {
         Some(match self.stack.last_mut()? {
             Scr::List(s) => &mut s.panel,
@@ -1870,9 +1883,7 @@ impl SelectWorld {
         let x0 = (w - 308) / 2;
         let (y1, y2) = (h - 52, h - 28);
         let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "gui.selectWorld.search"))));
-        field.text = self.filter.chars().collect();
-        field.cursor = field.text.len();
-        field.anchor = field.cursor;
+        field.replace(self.filter.chars().collect(), usize::MAX);
         let search = Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 21, 200, 20, Vec::new());
         let focus = self.panel.focus.and_then(|i| self.panel.widgets.get(i)).map(|wd| wd.id);
         let keyboard = self.panel.keyboard;
@@ -2329,6 +2340,9 @@ fn draw_row_hover(gui: &mut Gui, s: &Summary, spot: &RowSpot) -> Tip {
 
 #[cfg(test)]
 mod ecarts_m31_tests;
+#[cfg(test)]
+#[path = "tests_ecarts_m29/world_list.rs"]
+mod tests_ecarts_m29;
 
 #[cfg(test)]
 mod tests {

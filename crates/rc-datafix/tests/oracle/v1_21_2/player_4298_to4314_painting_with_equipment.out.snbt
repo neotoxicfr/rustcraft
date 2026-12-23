@@ -1,0 +1,20 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:entity_data": {
+                    equipment: {feet: {count: 1, id: "minecraft:stone"}},
+                    id: "minecraft:painting",
+                    CustomName: "n",
+                    ArmorItems: [{count: 1, id: "minecraft:stone"}]
+                },
+                "minecraft:painting/variant": "x"
+            },
+            id: "minecraft:painting"
+        }
+    ],
+    DataVersion: 4298
+}

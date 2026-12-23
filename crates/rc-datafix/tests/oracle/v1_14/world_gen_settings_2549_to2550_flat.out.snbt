@@ -1,0 +1,41 @@
+{
+    bonus_chest: 0b,
+    seed: 0L,
+    generate_features: 1b,
+    dimensions: {
+        "minecraft:overworld": {
+            generator: {
+                settings: {
+                    biome: "",
+                    structures: {
+                        structures: {
+                            "minecraft:village": {spacing: 9, salt: 10387312, separation: 8},
+                            "minecraft:endcity": {spacing: 7, salt: 10387313, separation: 11}
+                        }
+                    },
+                    layers: [I; 1, 2]
+                },
+                type: "minecraft:flat"
+            },
+            type: "minecraft:overworld"
+        },
+        "minecraft:the_nether": {
+            generator: {
+                settings: "minecraft:nether",
+                seed: 0L,
+                biome_source: {seed: 0L, preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:the_nether"
+        },
+        "minecraft:the_end": {
+            generator: {
+                settings: "minecraft:end",
+                seed: 0L,
+                biome_source: {seed: 0L, type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:the_end"
+        }
+    }
+}

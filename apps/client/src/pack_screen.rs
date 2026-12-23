@@ -90,6 +90,8 @@ pub(crate) struct PackScreen {
     pub panel: Panel,
     size: (i32, i32),
     scroll: [f32; 2],
+    /// Scroll bar held by the mouse: its list, last ordinate of the mouse.
+    held_bar: Option<(Side, f32)>,
     /// Row chosen in each list by keyboard or click. The focus is the panel's (`list_focus`): a list
     /// without it remembers its row.
     rows: [Option<Row>; 2],
@@ -272,6 +274,11 @@ fn keyboard(
 }
 
 impl PackScreen {
+    /// A question is asked over the packs, that only an answer closes.
+    pub(crate) fn asks(&self) -> bool {
+        matches!(self.confirm, Some(Confirm::Incompatible(..) | Confirm::Drop(..)))
+    }
+
     /// Screen on the folder of `watch`, showing the packs as `stack` last read them; the caller
     /// then reads the folder again (`reread`), like the game: a selected pack keeps the card of the
     /// reading before.
@@ -290,6 +297,7 @@ impl PackScreen {
             panel: Panel::default(),
             size: (-1, -1),
             scroll: [0.0; 2],
+            held_bar: None,
             rows: [None, None],
             icons: HashMap::new(),
             uploads: Vec::new(),
@@ -460,6 +468,33 @@ impl PackScreen {
         (4 + TITLE_H + n as i32 * ENTRY_H + 4 - self.list_h()).max(0) as f32
     }
 
+    /// Scroll bar of the list `side`, showing `n` packs.
+    fn bar(&self, side: Side, n: usize) -> widgets::Bar {
+        let content = 4 + TITLE_H + n as i32 * ENTRY_H + 4;
+        widgets::Bar { x: self.list_x(side) + LIST_W - 6, y: HEADER, h: self.list_h(), content }
+    }
+
+    /// Left press at `m` on the scroll bar of a list: the bar is held, the list takes the focus.
+    fn hold_bar(&mut self, m: (f32, f32), lang: &rc_text::Lang) -> bool {
+        let Some(side) = self.list_at(m) else { return false };
+        if !self.bar(side, self.visible(side, lang).len()).over(m) {
+            return false;
+        }
+        self.panel.keyboard = false;
+        self.focus_list(side);
+        self.held_bar = Some((side, m.1));
+        true
+    }
+
+    /// The mouse holding a scroll bar moves.
+    fn drag_bar(&mut self, my: f32, lang: &rc_text::Lang) {
+        let Some((side, last)) = self.held_bar else { return };
+        self.held_bar = Some((side, my));
+        let bar = self.bar(side, self.visible(side, lang).len());
+        let scroll = &mut self.scroll[side as usize];
+        *scroll = bar.dragged(f64::from(*scroll), last, my) as f32;
+    }
+
     /// Top of the content of entry `i` (icon), on screen.
     fn entry_y(&self, side: Side, i: usize) -> i32 {
         let k = if side == Side::Available { 0 } else { 1 };
@@ -517,9 +552,7 @@ impl PackScreen {
             c.style.color = Some(0xAA_AAAA);
         }
         let mut field = TextField::new(hint);
-        field.text = self.search_text.chars().collect();
-        field.cursor = field.text.len();
-        field.anchor = field.cursor;
+        field.replace(self.search_text.chars().collect(), usize::MAX);
         let keyboard = self.panel.keyboard;
         // The focus survives a change of size.
         let focus = self.panel.focus.map(|i| self.panel.widgets[i].id).or_else(|| first.then_some(SEARCH));
@@ -607,7 +640,11 @@ impl PackScreen {
     /// Pack under the mouse: list, id, position relative to the icon.
     fn hit(&self, m: (f32, f32), lang: &rc_text::Lang) -> Option<(Side, String, f32, f32)> {
         let side = self.list_at(m)?;
-        for (i, id) in self.visible(side, lang).iter().enumerate() {
+        let ids = self.visible(side, lang);
+        if self.bar(side, ids.len()).over(m) {
+            return None;
+        }
+        for (i, id) in ids.iter().enumerate() {
             let (cx, cy) = (self.list_x(side) + 2, self.entry_y(side, i));
             if m.1 >= (cy - 2) as f32 && m.1 < (cy - 2 + ENTRY_H) as f32 {
                 return Some((side, id.clone(), m.0 - cx as f32, m.1 - cy as f32));
@@ -691,7 +728,11 @@ impl PackScreen {
         }
         let mut ev = Vec::new();
         match i {
-            Input::Motion(m) => self.panel.motion(*m, &mut ev),
+            Input::Motion(m) => {
+                self.drag_bar(m.1, &gui.lang);
+                self.panel.motion(*m, &mut ev);
+            }
+            Input::Press(m, 0, _) if self.hold_bar(*m, &gui.lang) => {}
             Input::Press(m, 0, _) => {
                 if let Some(side) = self.list_at(*m) {
                     let on_pack = self.press(gui, side, *m);
@@ -708,7 +749,10 @@ impl PackScreen {
                 }
             }
             Input::Press(..) => {}
-            Input::Release => self.panel.release(&mut ev),
+            Input::Release => {
+                self.held_bar = None;
+                self.panel.release(&mut ev);
+            }
             Input::Wheel(m, dy) => {
                 let side = if m.0 < (self.size.0 / 2) as f32 { 0 } else { 1 };
                 self.scroll[side] = (f64::from(self.scroll[side]) - dy * f64::from(ENTRY_H) / 2.0) as f32;
@@ -791,6 +835,8 @@ impl PackScreen {
         let hover = mouse.and_then(|m| self.hit(m, &gui.lang));
         for side in [Side::Available, Side::Selected] {
             self.draw_list(gui, q, side, hover.as_ref());
+            let held = self.held_bar.is_some_and(|(s, _)| s == side);
+            self.bar(side, self.visible(side, &gui.lang).len()).cursor(mouse.filter(|_| self.confirm.is_none()), held);
         }
         // Header and footer separators over the full width.
         let (head, foot) = if self.inworld {
@@ -885,6 +931,7 @@ impl PackScreen {
                         format!("transferable_list/{base}")
                     };
                     gui.sprite(&n, cx as f32, cy as f32, 32.0, 32.0, 0xffff_ffff);
+                    widgets::button_cursor(hl, true);
                 };
                 if side == Side::Available {
                     spr(gui, "select", inside(0.0, 0.0, 32.0, 32.0));
@@ -948,8 +995,8 @@ impl App {
         self.packs.screen = Some(Box::new(screen));
     }
 
-    /// "Done": choices saved, reload if the list changed (§ 4).
-    fn close_pack_screen(&mut self) {
+    /// Packs screen closed, if it is open: choices saved, reload if the list changed (§ 4).
+    pub(crate) fn close_pack_screen(&mut self) {
         let Some(s) = self.packs.screen.take() else { return };
         let chosen = s.chosen();
         // High contrast: the option follows the presence of the pack.

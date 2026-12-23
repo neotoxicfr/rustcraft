@@ -1,0 +1,57 @@
+{
+    DataVersion: 2558,
+    entities: [
+        {
+            nbt: {id: "minecraft:item_frame", Item: {id: "minecraft:grass_path", Count: 1b}},
+            pos: [0.0d, 1.0d, 2.0d]
+        }
+    ],
+    blocks: [
+        {
+            nbt: {
+                id: "minecraft:chest",
+                Items: [
+                    {
+                        id: "minecraft:shulker_box",
+                        Count: 1b,
+                        tag: {BlockEntityTag: {Items: [{id: "minecraft:grass_path", Count: 1b}]}}
+                    },
+                    {
+                        id: "minecraft:mangrove_sign",
+                        Count: 1b,
+                        tag: {BlockEntityTag: {Items: [{id: "minecraft:grass_path", Count: 1b}]}}
+                    },
+                    {
+                        id: "minecraft:item_frame",
+                        Count: 1b,
+                        tag: {EntityTag: {Item: {id: "minecraft:grass_path", Count: 1b}}}
+                    },
+                    {
+                        id: "minecraft:pig_spawn_egg",
+                        Count: 1b,
+                        tag: {EntityTag: {id: "minecraft:arrow"}}
+                    },
+                    {
+                        id: "minecraft:bundle",
+                        Count: 1b,
+                        tag: {Items: [{id: "minecraft:grass_path", Count: 1b}]}
+                    },
+                    {
+                        id: "minecraft:crossbow",
+                        Count: 1b,
+                        tag: {
+                            ChargedProjectiles: [{id: "minecraft:grass_path", Count: 1b}],
+                            CanDestroy: ["grass_path"],
+                            CanPlaceOn: ["minecraft:grass_path"],
+                            Other: [{id: "minecraft:grass_path", Count: 1b}],
+                            display: {Name: "\"x\""}
+                        }
+                    }
+                ]
+            },
+            state: 0
+        }
+    ],
+    palette: [{Name: "minecraft:grass_path"}],
+    palettes: [[{Name: "minecraft:grass_path"}]]
+}

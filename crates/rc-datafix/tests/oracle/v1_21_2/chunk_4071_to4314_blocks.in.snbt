@@ -1,0 +1,58 @@
+{
+    DataVersion: 4071,
+    sections: [
+        {
+            Y: 0b,
+            block_states: {
+                palette: [
+                    {
+                        Name: "minecraft:creaking_heart",
+                        Properties: {axis: "y", active: "true", natural: "true"}
+                    },
+                    {Name: "creaking_heart", Properties: {axis: "x", active: "false"}},
+                    {Name: "minecraft:creaking_heart", Properties: {active: 1b}},
+                    {Name: "minecraft:creaking_heart", Properties: {axis: "y"}},
+                    {Name: "minecraft:creaking_heart"},
+                    {Name: "minecraft:creaking_heart", Properties: "x"},
+                    {
+                        Name: "minecraft:creaking_heart",
+                        Properties: {active: "true", creaking_heart_state: "dormant"}
+                    },
+                    {Name: "minecraft:stone", Properties: {active: "true", test_block_mode: "fail"}},
+                    {Name: "minecraft:test_block", Properties: {test_block_mode: "fail"}},
+                    {Name: "test_block", Properties: {test_block_mode: 3, mode: "log"}},
+                    {Name: "minecraft:test_block", Properties: {mode: "log"}},
+                    {Name: 5, Properties: {active: "true"}},
+                    "minecraft:creaking_heart"
+                ]
+            }
+        }
+    ],
+    block_entities: [
+        {id: "minecraft:furnace", CookTime: 100s, CookTimeTotal: 200s, BurnTime: 800s, Items: []},
+        {id: "minecraft:smoker", CookTime: 5s},
+        {id: "blast_furnace", BurnTime: 7, lit_total_time: 1, cooking_time_spent: 9, CookTime: 2},
+        {id: "minecraft:furnace", lit_time_remaining: 3s},
+        {id: "minecraft:campfire", CookTime: 5s},
+        {id: "minecraft:chest", lock: {components: {"minecraft:custom_name": "\"\""}}},
+        {id: "minecraft:chest", lock: {components: {"minecraft:custom_name": "\"key\""}}},
+        {id: "minecraft:hopper", lock: {components: {"minecraft:custom_name": "\"\""}, count: 1}},
+        {
+            id: "minecraft:barrel",
+            lock: {components: {"minecraft:custom_name": "\"\"", "minecraft:damage": 1}}
+        },
+        {id: "minecraft:barrel", lock: {components: {"minecraft:custom_name": "{\"text\":\"\"}"}}},
+        {id: "minecraft:barrel", lock: "\"\""},
+        {id: "minecraft:barrel", lock: {}},
+        {
+            id: "minecraft:shulker_box",
+            lock: {components: {"minecraft:custom_name": "\"\""}},
+            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"\""}}}
+        },
+        {
+            id: "othermod:machine",
+            lock: {components: {"minecraft:custom_name": "\"\""}},
+            CookTime: 1s
+        }
+    ]
+}

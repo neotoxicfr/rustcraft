@@ -98,8 +98,16 @@ impl Server {
                     if !self.ent_is_living(*e) {
                         continue;
                     }
+                    // Refused while a swing keeps the arm busy (a player, a mob); the command
+                    // counts it either way.
                     let id = self.ent_id(*e);
-                    let _ = self.send(Event::Entity(EntityEvent::Swing { id, hand, kind, duration }));
+                    if let Some(i) = self.mob_index(id) {
+                        let mut m = self.mobs.list.take(i).expect("mob");
+                        self.mob_swing_arm(&mut m, hand, [kind, duration]);
+                        self.mobs.list.put(i, m);
+                    } else if self.on_player(*e, |sv| sv.swing_arm(hand, [kind, duration], true)).is_none() {
+                        let _ = self.send(Event::Entity(EntityEvent::Swing { id, hand, kind, duration }));
+                    }
                     t.track(self.touched(*e), 1);
                 }
                 self.track_feedback(
@@ -685,6 +693,7 @@ impl Server {
         dir: (f64, f64),
     ) -> bool {
         let full = self.life.vit.cooldown <= 10 || self.dmg_tag(ty, "minecraft:bypasses_cooldown");
+        let at = self.pos;
         let hurt = match author {
             Some(a) if self.refuses_player_damage(&a.name) => false,
             Some(a) => {
@@ -696,7 +705,8 @@ impl Server {
             None => self.hurt(ty, amount),
         };
         if hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            self.player_knockback(0.4, dir.0, dir.1);
+            let (xd, zd) = self.knockback_once_up(Some(dir), at, false);
+            self.player_knockback(0.4, xd, zd);
         }
         hurt
     }

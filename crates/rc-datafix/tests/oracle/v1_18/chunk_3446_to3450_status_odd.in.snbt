@@ -1,0 +1,5 @@
+{
+    DataVersion: 3446,
+    Status: "Big Step",
+    below_zero_retrogen: {target_status: 5, missing_bedrock: [L; 1]}
+}

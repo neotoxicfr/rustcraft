@@ -1,0 +1,40 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3817,
+    Entities: [
+        {
+            item: {
+                count: 1,
+                components: {"minecraft:potion_contents": {potion: "minecraft:poison", custom_color: 5}},
+                id: "minecraft:tipped_arrow"
+            },
+            id: "minecraft:arrow"
+        },
+        {
+            item: {
+                count: 1,
+                components: {
+                    "minecraft:custom_data": {
+                        Potion: "minecraft:water",
+                        custom_potion_effects: [{duration: 100, amplifier: 1b, id: "minecraft:speed"}]
+                    }
+                },
+                id: "minecraft:arrow"
+            },
+            id: "minecraft:arrow"
+        },
+        {id: "minecraft:arrow"},
+        {item: 5, id: "minecraft:arrow"},
+        {
+            item: {count: 1, components: {"minecraft:custom_data": 5}, id: "minecraft:tipped_arrow"},
+            id: "minecraft:arrow"
+        },
+        {item: {id: "minecraft:tipped_arrow", tag: {CustomPotionColor: 5}}, id: "minecraft:arrow"},
+        {
+            item: {count: 1, id: "minecraft:spectral_arrow"},
+            Potion: "minecraft:poison",
+            Color: 5,
+            id: "minecraft:spectral_arrow"
+        }
+    ]
+}

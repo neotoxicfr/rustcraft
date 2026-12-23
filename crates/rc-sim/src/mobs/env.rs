@@ -3,6 +3,7 @@
 
 use rc_data::{PropKey, flags};
 
+use crate::blocks::rules::BlockReader;
 use crate::server::Server;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -666,7 +667,7 @@ impl Server {
     /// full collision shape; never for glass (stained, tinted), foliage, mangrove root
     /// blocks, copper grates and moving piston; always for farmland,
     /// soul sand, the path and mud; piston only when retracted; Shulker box
-    /// only when closed (lid not tracked by the server: held as closed).
+    /// only when closed, which its state does not tell (see `suffocating_at`).
     pub(crate) fn suffocating(&self, s: u32) -> bool {
         self.suffocating_with(s, mob_states_on())
     }
@@ -701,6 +702,11 @@ impl Server {
             && self.data.state(s).is_some_and(|i| i.has(flags::FULL_COLLISION))
     }
 
+    /// The block at `p` suffocates, a shulker box that is not closed excepted.
+    pub(crate) fn suffocating_at(&self, p: [i32; 3]) -> bool {
+        self.suffocating(self.get(p)) && self.lid_progress(p).is_none()
+    }
+
     /// A suffocating block whose collision shape touches the eye box
     /// (`width × 0.8` per side, 1e-6 high, centered on the eyes).
     pub(crate) fn in_wall(&self, eye: [f64; 3], width: f32) -> bool {
@@ -716,7 +722,7 @@ impl Server {
             for y in lo[1]..=hi[1] {
                 for z in lo[2]..=hi[2] {
                     let s = self.st([x, y, z]);
-                    if s == 0 || !self.suffocating(s) {
+                    if s == 0 || !self.suffocating(s) || self.lid_progress([x, y, z]).is_some() {
                         continue;
                     }
                     // Eye box reduced to the cell: only this block's shape counts.

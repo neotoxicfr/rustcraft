@@ -1,0 +1,5 @@
+{
+    DataVersion: 107,
+    UUID: "none",
+    Inventory: [{id: "minecraft:spawn_egg", Count: 1b, tag: {EntityTag: {id: "Pig", UUID: "1-2-3-4"}}}]
+}

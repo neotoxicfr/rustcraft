@@ -1,0 +1,8 @@
+{
+    RandomSeed: 1L,
+    generatorName: "buffet",
+    generatorOptions: {
+        chunk_generator: {type: "caves"},
+        biome_source: {type: "minecraft:checkerboard", options: {biomes: ["minecraft:nether"], size: 2}}
+    }
+}

@@ -1,0 +1,9 @@
+{
+    DataVersion: 4786,
+    stats: {
+        "minecraft:used": {"minecraft:stick": 5, "minecraft:woodland_mansion_map": 2},
+        "minecraft:mined": {stone: "x", dirt: 1},
+        "minecraft:custom": 5,
+        used: {stick: 1}
+    }
+}

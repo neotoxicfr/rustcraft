@@ -1,0 +1,1 @@
+{DataVersion: 1343, Level: {xPos: 0, zPos: 0, Sections: [], TileEntities: [{id: "minecraft:chest", x: 0, y: 1, z: 0, Items: [{id: "minecraft:spawn_egg", Count: 1b, Slot: 0b, tag: {EntityTag: {id: "minecraft:villager", CustomName: "Bob"}}}]}]}}

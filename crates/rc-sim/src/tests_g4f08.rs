@@ -36,7 +36,8 @@ fn close(got: f64, want: f64, what: &str) {
 
 /// A shulker on the floor opening completely sweeps one block upward and moves what it finds
 /// there with its collisions: a zombie under a ceiling rises only to it (0.05), an item rises the
-/// whole block; a vex (no physics) stays in place. Before: only mobs, placed through the ceiling.
+/// whole block, and so does a vex, which only goes through blocks during its own tick. Before: only
+/// mobs, placed through the ceiling.
 /// An orb resting on the shulker counts it as a collision (its test is made for no entity and the
 /// search grows its box by 1e-7, so a contact counts, where the item's test shrinks its box first):
 /// it is sent toward the closest free side, north first, and leaves the lid (it rode it up
@@ -62,7 +63,7 @@ fn opening_shulker_pushes_entities_with_collisions() {
     let orb = &p.s.life.orbs[0];
     assert!(orb.pos[2] < 0.0 && orb.vel[2] < 0.0, "orb pushed north off the shulker: {:?}, {:?}", orb.pos, orb.vel);
     assert!(orb.pos[1] < -58.5, "orb left before the lid lifted it: {:?}", orb.pos);
-    close(mobs(&p, Kind::Vex)[0].pos()[1], -59.0, "vex");
+    close(mobs(&p, Kind::Vex)[0].pos()[1], -58.0, "vex");
     finish(p, dir);
 }
 
@@ -666,7 +667,7 @@ fn bench_g4f08_shulker_push_scan() {
         let old = t0.elapsed().as_secs_f64() * 1.0e3;
         let t0 = std::time::Instant::now();
         for _ in 0..1000 {
-            p.s.shulker_shove(&sh, &area, [0.0, 0.05, 0.0]);
+            p.s.shulker_shove(Some(&sh), &area, [0.0, 0.05, 0.0]);
         }
         let new = t0.elapsed().as_secs_f64() * 1.0e3;
         eprintln!("shulker push scan: former {old:.2} us, new {new:.2} us per push ({n} touched)");

@@ -8,8 +8,9 @@
 //! the local network, the projectiles a hit sends back, and shulker bullets.
 //! Known differences: the other non-living entities (minecarts, boats, primed TNT, falling blocks,
 //! decorations, End crystals, interaction entities) are not reached; a dismount only takes a rider
-//! off a mob; the swing shown to the other players is sent even while a previous swing still plays;
-//! the speed of a projectile target other than a shulker bullet is its velocity.
+//! off a mob; the speed of a projectile target other than a shulker bullet is its velocity.
+//! Also the reach of the plain clicks and hits, whatever the entity (`click_in_reach`,
+//! `hit_in_reach`).
 
 use rc_client::{EntityEvent, Event};
 use rc_data::KineticParams;
@@ -17,7 +18,7 @@ use rc_data::KineticParams;
 use crate::mobs::cubes::view_vector;
 use crate::mobs::end::dragon::{PART_SIZES, part_box};
 use crate::mobs::mob::{Ent, Mob, Passenger};
-use crate::mobs::mth::{DEG, cos, sin};
+use crate::mobs::mth::{DEG, block_of, cos, dist2, sin};
 use crate::mobs::species::Kind;
 use crate::player::Stack;
 use crate::projectiles::PKind;
@@ -199,7 +200,7 @@ impl Server {
 
     /// Attack animation of the stack (kind 0 none, 1 whack, 2 stab; duration in ticks); a whack
     /// of 6 ticks without one.
-    fn attack_animation(&self, s: Option<&Stack>) -> [u8; 2] {
+    pub(crate) fn attack_animation(&self, s: Option<&Stack>) -> [u8; 2] {
         self.swing_animation(s, "minecraft:attack_animation", |i| i.attack_anim)
     }
 
@@ -250,6 +251,60 @@ impl Server {
     pub(crate) fn melee_attack_refused(&self) -> bool {
         let main = self.slots[36 + self.held as usize].as_ref();
         main.is_some_and(|s| self.has_piercing_weapon(s)) || self.cannot_attack_with_item(main, 5)
+    }
+
+    /// Box and block of the entity `id` named by a click or a hit (a part of the Ender dragon has
+    /// its own); `None` when this world has no such entity.
+    fn clicked_box(&self, id: i32) -> Option<(rc_physics::Aabb, [i32; 3])> {
+        if let Some((_, b)) = self.dragon_part_box(id) {
+            let feet = [(b.min[0] + b.max[0]) / 2.0, b.min[1], (b.min[2] + b.max[2]) / 2.0];
+            return Some((b, block_of(feet)));
+        }
+        if let Some(m) = self.mob_ref(id) {
+            return Some((m.bbox(), m.block_pos()));
+        }
+        if let Some((_, pos, b, ..)) = self.lan_player(id) {
+            return Some((b, block_of(pos)));
+        }
+        if let Some(p) = self.proj.list.iter().find(|p| p.id == id && !p.removed) {
+            return Some((p.bbox(), block_of(p.pos)));
+        }
+        if let Some(e) = self.bs.entities.list.iter().find(|e| e.id == id && !e.removed) {
+            return Some((Self::entity_box(e), block_of(e.pos)));
+        }
+        if let Some(c) = self.mobs.end.crystals.iter().find(|c| c.id == id && !c.removed) {
+            return Some((c.bbox(), c.block_pos()));
+        }
+        let e = self.e_of_net(id)?;
+        let b = self.other(id).and_then(Self::interaction_box).unwrap_or_else(|| self.e_bbox(e));
+        Some((b, block_of(self.e_pos(e))))
+    }
+
+    /// Distance from the player's eyes to the box of the entity `id`, whose block has to be inside
+    /// the world border (`None` otherwise).
+    fn distance_to_clicked(&self, id: i32) -> Option<f64> {
+        let (b, block) = self.clicked_box(id)?;
+        let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
+        let nearest = std::array::from_fn(|a| eye[a].clamp(b.min[a], b.max[a]));
+        Self::block_in_border(self.border_bounds(), block).then(|| dist2(eye, nearest).sqrt())
+    }
+
+    /// A right click on the entity `id` is accepted: strictly within the player's entity reach
+    /// plus 3 blocks. Asked once per packet, whatever the entity.
+    pub(crate) fn click_in_reach(&self, id: i32) -> bool {
+        let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
+        self.distance_to_clicked(id).is_some_and(|d| d < range)
+    }
+
+    /// A hit on the entity `id` is accepted: within the reach of the weapon in the main hand (the
+    /// player's own without one) widened by 3 blocks on both sides, bounds included.
+    pub(crate) fn hit_in_reach(&self, id: i32) -> bool {
+        let WeaponReach { reach: (min, max), margin } =
+            self.player_weapon_reach(self.slots[36 + self.held as usize].as_ref());
+        // The weapon's own numbers add up in single precision, like the game's.
+        let min = f64::from(min as f32 - margin as f32) - 3.0;
+        let max = f64::from(max as f32 + margin as f32) + 3.0;
+        self.distance_to_clicked(id).is_some_and(|d| (min..=max).contains(&d))
     }
 
     /// Base damage and enchantment bonus of a stab with the weapon of `hand`: both reduced by the
@@ -482,9 +537,10 @@ impl Server {
 
     /// Stab of a left click (`player_action` 8): nothing for a spectator, nor with an item that
     /// cannot attack yet or carries no piercing weapon. Otherwise every target along the weapon's
-    /// reach is stabbed with the player's attack damage; then the attack charge restarts, the
-    /// weapon's after-stab enchantment effects run (Lunge), the hit sound plays for everyone when
-    /// something was hit and the weapon's sound for the others, who also see the arm swing.
+    /// reach is stabbed with the player's attack damage; then the attack charge restarts, whether or
+    /// not the arm is free to swing, the weapon's after-stab enchantment effects run (Lunge), the
+    /// hit sound plays for everyone when something was hit and the weapon's sound for the others,
+    /// who also see the arm swing unless a swing keeps it busy.
     pub(crate) fn player_stab(&mut self) {
         if self.game_mode == 3 {
             return;
@@ -513,7 +569,7 @@ impl Server {
         if let Some(s) = &piercing.sound {
             self.play_sound_for_others(s, PLAYERS, pos, 1.0, 1.0);
         }
-        self.swing_main_hand_for_observers(weapon.as_ref());
+        self.swing_arm(0, self.attack_animation(weapon.as_ref()), false);
     }
 
     /// One stab of the weapon of `hand` on `target`; true if it touched it.
@@ -669,17 +725,6 @@ impl Server {
     pub(crate) fn player_dismount_by_item(&mut self) -> bool {
         !self.entity_type_in("minecraft:player", CANNOT_BE_DISMOUNTED.trim_start_matches('#'))
             && self.player_leave_any_vehicle()
-    }
-
-    /// The main-hand swing of a stab, shown to the players who see the current player (its own
-    /// client already swung), with the weapon's attack animation.
-    fn swing_main_hand_for_observers(&self, weapon: Option<&Stack>) {
-        if self.lan.is_none() {
-            return;
-        }
-        let [kind, duration] = self.attack_animation(weapon);
-        let swing = EntityEvent::Swing { id: self.player_id, hand: MAIN_HAND, kind: i32::from(kind), duration: i32::from(duration) };
-        self.send_to_observers_of_current_player(Event::Entity(swing));
     }
 
     // ---------- Charge ----------

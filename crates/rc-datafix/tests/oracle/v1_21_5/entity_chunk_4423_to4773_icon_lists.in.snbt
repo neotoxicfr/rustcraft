@@ -1,0 +1,6 @@
+{DataVersion: 4423, Entities: [
+  {id: "minecraft:donkey", locator_bar_icon: {Items: ["minecraft:chain"], Passengers: [{id: "mod:thing"}]}},
+  {id: "minecraft:donkey", Items: ["minecraft:chain"], Passengers: [{id: "minecraft:pig", Health: 4f}],
+    locator_bar_icon: {id: "mod:thing", Items: ["minecraft:stone"], Passengers: [{id: "mod:thing"}], CustomName: 5, equipment: {saddle: "minecraft:chain"}, Offers: {Recipes: 1}}},
+  {id: "minecraft:item", Item: {id: "minecraft:chain", count: 1}}
+]}

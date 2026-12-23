@@ -1,0 +1,14 @@
+{
+    DataVersion: 2831,
+    Level: {
+        Status: "noise",
+        Sections: [
+            {
+                Y: 0b,
+                Palette: [{Name: "minecraft:bedrock"}, {Name: "minecraft:oak_planks"}],
+                BlockStates: [L;]
+            }
+        ]
+    },
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

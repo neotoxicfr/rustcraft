@@ -53,7 +53,7 @@ impl Status {
     /// Status of a chunk pulled by a full chunk at `d` chunks (cumulated dependencies of the full
     /// status: light at 1, decorations at 1 from it, terrain, biomes, then structure starts at
     /// 8 from the biomes).
-    fn around_full(d: i32) -> Option<Status> {
+    pub(crate) fn around_full(d: i32) -> Option<Status> {
         match d {
             0 => Some(Status::Full),
             1 => Some(Status::InitializeLight),
@@ -286,9 +286,9 @@ impl crate::server::Server {
     /// that of the player's 7 × 7 square (chunks not yet loaded); map
     /// passed to the generation.
     /// Known DIFFERENCE: the game counts in the initial stage the chunks awakened by the saved tickets of the
-    /// world (forced loading, portals), all dimensions; our server does not
-    /// load those chunks at startup, so the stage stays empty (bar starting at 10/59 instead
-    /// of 10/(59 + N) on a world with `/forceload`).
+    /// world (forced loading, portals), all dimensions; our server loads the forced ones while the
+    /// world opens, before this tracking begins, so the stage stays empty (bar starting at 10/59
+    /// instead of 10/(59 + N) on a world with `/forceload`).
     pub(crate) fn prep_open(&mut self, shared: Arc<Prep>) {
         let center = self.chunk_pos();
         shared.focus(center);

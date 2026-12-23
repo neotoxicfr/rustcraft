@@ -1,0 +1,7 @@
+{
+    fancyGraphics: "true",
+    graphicsMode: "7",
+    key_key.swapHands: "key.keyboard.f",
+    key_key.swapOffhand: "key.keyboard.g",
+    lang: "en_us"
+}

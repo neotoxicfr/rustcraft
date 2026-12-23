@@ -33,7 +33,7 @@ fn fill(p: &mut Probe, center: (i32, i32), r: i32) {
 }
 
 /// Chunks living right now: [scheduled ticks and block entities, random ticks, mobs].
-fn living(s: &Server) -> [usize; 3] {
+pub(crate) fn living(s: &Server) -> [usize; 3] {
     let centers = s.sim_centers();
     let ticking = s.ticking_chunks(&centers, true);
     let random = s.random_tick_chunks(&ticking, &centers).len();
