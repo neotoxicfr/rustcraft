@@ -25,6 +25,12 @@ pub(crate) fn is_kept(path: &Path) -> bool {
     kept().contains(path)
 }
 
+/// `world` is about to be opened: which of its files are to stay is found again as they are read. Its
+/// folder may no longer hold those of its last opening (world deleted, and another made in its place).
+pub(crate) fn forget_kept(world: &Path) {
+    kept().retain(|path| !path.starts_with(world));
+}
+
 /// Root compound of a saved data file, at the current data version. `None`: no file, or, like in the
 /// game, one that is damaged or whose conversion fails, which only reaches the log: the world goes
 /// on without it and its next save takes its place. A file older than the conversion covers is not
@@ -46,6 +52,11 @@ pub(crate) fn read(path: &Path, kind: SavedData) -> Option<Nbt> {
         Outcome::Failed(failure) => {
             eprintln!("singleplayer: saved data unreadable: {}: {failure}", path.display());
             None
+        }
+        // The only rule the map counter ever goes through puts it under `data`. Left unread, it would
+        // give the new maps the numbers of the old ones.
+        Outcome::TooOld(_) if kind == FileKind::SavedData(SavedData::MapIndex) => {
+            Some(Nbt::Compound(vec![("data".into(), root)]))
         }
         Outcome::TooOld(version) => {
             eprintln!("singleplayer: {}: data version {version} not read, left as it is", path.display());

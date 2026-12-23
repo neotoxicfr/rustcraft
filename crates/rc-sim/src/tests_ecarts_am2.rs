@@ -349,6 +349,61 @@ fn structure_starts_are_read_converted() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A map counter older than the conversion covers still counts: a new map takes the number after it,
+/// the maps of that time, not read themselves, stay as they are, and the new one is there at the next
+/// opening. The old code started again at 0 and wrote the new map over the old one.
+#[test]
+fn a_new_map_takes_no_old_map_number() {
+    let (dir, data) = flat_world("map-counter");
+    let maps = minecraft_data(&dir).join("maps");
+    let old_maps: Vec<Vec<u8>> = (0..4)
+        .map(|n| dat(&with_version(snbt(&format!("{{data: {{xCenter: {n}, zCenter: 0, dimension: 0}}}}")), 1631)))
+        .collect();
+    for (n, bytes) in old_maps.iter().enumerate() {
+        write(&maps.join(format!("{n}.dat")), bytes);
+    }
+    let counter = maps.join("last_id.dat");
+    write(&counter, &dat(&with_version(snbt("{map: 3s}"), 1631)));
+    let mut p = Probe::open(&dir, data.clone());
+    assert!(p.s.map_get(0).is_none(), "a map of 1.13 read as one of today");
+    assert_eq!(p.s.map_create(500.0, 500.0, 0, true, false), 4);
+    p.s.save(true);
+    drop(p);
+    for (n, bytes) in old_maps.iter().enumerate() {
+        assert_eq!(&std::fs::read(maps.join(format!("{n}.dat"))).expect("old map"), bytes, "map {n}");
+    }
+    let saved = nbtio::read_dat(&counter).expect("counter");
+    assert_eq!(saved.get("data").and_then(|d| nbtio::int(d, "map")), Some(4));
+    let mut p = Probe::open(&dir, data);
+    assert_eq!(p.s.map_get(4).map(|m| m.cx), Some(512), "the new map was not saved");
+    assert_eq!(p.s.map_create(0.0, 0.0, 0, true, false), 5);
+    drop(p);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The files to keep are those of the world being opened: one made where a deleted world had such a
+/// file saves its own. The old code never wrote it, as long as the program ran.
+#[test]
+fn a_world_made_anew_forgets_the_files_to_keep() {
+    let (dir, data) = flat_world("made-anew");
+    let map = minecraft_data(&dir).join("maps").join("0.dat");
+    write(&map, &dat(&with_version(snbt("{data: {xCenter: 0, zCenter: 0, dimension: 0}}"), 1631)));
+    let mut p = Probe::open(&dir, data.clone());
+    assert!(p.s.map_get(0).is_none());
+    assert!(crate::saved_data::is_kept(&map));
+    drop(p);
+    std::fs::remove_dir_all(&dir).expect("world deleted");
+    let mut w = NewWorld::new("made-anew");
+    (w.seed, w.preset) = (1, Preset::Flat);
+    create_world(&dir, &data, &w).expect("world creation");
+    let mut p = Probe::open(&dir, data);
+    assert_eq!(p.s.map_create(0.0, 0.0, 0, true, false), 0);
+    p.s.save(true);
+    drop(p);
+    assert!(map.is_file(), "the new map was not saved");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn settings_file(world: &Path) -> PathBuf {
     minecraft_data(world).join("world_gen_settings.dat")
 }

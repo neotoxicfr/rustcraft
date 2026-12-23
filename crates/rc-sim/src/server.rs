@@ -554,6 +554,7 @@ impl Server {
             Ok(l) => l,
             Err(e) => return fail(peer, e),
         };
+        crate::saved_data::forget_kept(&world);
         let mut level = match Level::read(&world) {
             Ok(l) => l,
             Err(e) => return fail(peer, e),
