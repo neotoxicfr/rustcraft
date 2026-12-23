@@ -285,6 +285,29 @@ fn an_ominous_item_spawner_shoots_one_of_each_projectile() {
     finish(p, dir);
 }
 
+/// Gone to another world, a cube turns to a new direction of its own and a rabbit to the origin of
+/// that world, as if just made. Before: they kept the last way their goals had chosen.
+#[test]
+fn cubes_and_rabbits_turn_like_new_ones_in_another_world() {
+    let mut cube = Mob::new(Kind::Slime, 7, 1, [0.5, 64.0, 0.5], 0.0, JRand::new(42));
+    let next = crate::mobs::cubes::first_direction(&mut cube.rng.clone());
+    cube.cube.dir = 1000.0;
+    cube.made_again();
+    assert_eq!(cube.cube.dir, next);
+
+    let (mut p, dir) = open("cp02r-made-again");
+    cmd(&mut p, "summon minecraft:rabbit 100.5 -60 20.5 {PersistenceRequired:1b}");
+    let id = the(&p, Kind::Rabbit).id;
+    let m = p.s.mobs.get_mut(id).expect("rabbit");
+    m.move_ctl.wanted = [120.5, -60.0, 20.5];
+    m.made_again();
+    game_ticks(&mut p, 4);
+    let rabbit = the(&p, Kind::Rabbit);
+    let wanted = (mth::atan2(-rabbit.pos()[2], -rabbit.pos()[0]).to_degrees()) as f32 - 90.0;
+    assert!(turn_between(rabbit.yaw, wanted) < 0.5, "facing {}, the origin is at {wanted}", rabbit.yaw);
+    finish(p, dir);
+}
+
 /// A guardian that swims, or aims its beam, tells it once. Before: its two values were written
 /// twice a tick, first as those of a young animal, and sent again on every tick.
 #[test]

@@ -1236,9 +1236,15 @@ impl Mob {
     }
 
     /// It enters another world, where the game makes it again from its compound: its first tick
-    /// there is one more first tick (`mob_refit`).
+    /// there is one more first tick (`mob_refit`), and a cube or a rabbit first turns again like a
+    /// new one.
     pub(crate) fn made_again(&mut self) {
         (self.body_fx.dims, self.scale) = (None, 1.0);
+        if self.kind.is_cube() {
+            self.cube.dir = super::cubes::first_direction(&mut self.rng);
+        } else if self.kind == Kind::Rabbit {
+            (self.move_ctl.op, self.move_ctl.wanted, self.move_ctl.speed_mod) = (MoveOp::Wait, [0.0; 3], 0.0);
+        }
     }
 
     /// Scale of the dimensions (phantom: 1 + 0.15 × size; F09: puffing up, salmon size).
