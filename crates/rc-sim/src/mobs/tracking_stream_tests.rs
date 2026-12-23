@@ -491,8 +491,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // which leaves room for the boxed profile of a fox's feeder. ECART-M13 and ECART-M14: +16,
         // the item in use (number, hand, vibrations) beside the boxed swing of the arm and the boxed
         // profile of the feeder; each set alone fitted in the padding. ECART-M04: -16, the
-        // announced item of the wild family gone.
-        ("Mob", size_of::<Mob>(), 6912),
+        // announced item of the wild family gone. ECART-M09: -272, the vibrations heard (few mobs
+        // listen) boxed in `recent::Rec`, now that they also name their player.
+        ("Mob", size_of::<Mob>(), 6640),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1640),
@@ -513,7 +514,7 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("wild::Wild", size_of::<super::wild::Wild>(), 240),
         ("nether::Neth", size_of::<super::nether::Neth>(), 32),
         ("piglins::Pig", size_of::<super::piglins::Pig>(), 192),
-        ("recent::Rec", size_of::<super::recent::Rec>(), 432),
+        ("recent::Rec", size_of::<super::recent::Rec>(), 168),
         ("end::EndMob", size_of::<super::end::EndMob>(), 32),
         ("wither::Wither", size_of::<super::wither::Wither>(), 112),
         // +32: who traded since the last tick, by profile (`Npc::last_traded`), not a flag.

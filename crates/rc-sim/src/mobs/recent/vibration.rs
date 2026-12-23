@@ -73,13 +73,13 @@ impl VibInfo {
     }
 }
 
-/// Data of a vibration system.
+/// Data of a vibration system. Every mob has one: what is heard, by few of them, is boxed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VibData {
-    pub current: Option<VibInfo>,
+    pub current: Option<Box<VibInfo>>,
     pub travel: i32,
     /// Selected candidate and tick of its arrival.
-    pub selector: Option<(VibInfo, i64)>,
+    pub selector: Option<(Box<VibInfo>, i64)>,
     pub reload_particle: bool,
 }
 
@@ -219,7 +219,7 @@ impl VibData {
             }
         };
         if replace {
-            self.selector = Some((v, tick));
+            self.selector = Some((Box::new(v), tick));
         }
     }
 
@@ -227,7 +227,7 @@ impl VibData {
 
     pub fn load(n: Option<&Nbt>) -> VibData {
         let Some(n) = n else { return VibData::default() };
-        let info = |e: &Nbt| -> Option<VibInfo> {
+        let info = |e: &Nbt| -> Option<Box<VibInfo>> {
             let event = e.get("game_event").and_then(Nbt::as_str)?.to_owned();
             let distance = match e.get("distance") {
                 Some(Nbt::Float(f)) => *f,
@@ -246,7 +246,7 @@ impl VibData {
                 }
                 _ => None,
             };
-            Some(VibInfo {
+            Some(Box::new(VibInfo {
                 event,
                 distance,
                 pos,
@@ -254,7 +254,7 @@ impl VibData {
                 src_uuid: uuid("source"),
                 owner_uuid: uuid("projectile_owner"),
                 player: None,
-            })
+            }))
         };
         let current = n.get("event").and_then(info);
         let selector = n.get("selector").and_then(|s| {
@@ -764,7 +764,7 @@ impl Server {
                 return (changed, None);
             }
         }
-        (true, data.current.take())
+        (true, data.current.take().map(|info| *info))
     }
 
     /// Shooter of the projectile behind a vibration, found again by its UUID if needed.
@@ -875,7 +875,7 @@ mod listener_tests {
             owner_uuid: None,
             player: None,
         };
-        let mut data = VibData { current: Some(info.clone()), travel: 8, selector: None, reload_particle: false };
+        let mut data = VibData { current: Some(Box::new(info.clone())), travel: 8, selector: None, reload_particle: false };
         let (dest, to) = ([0.5, -59.5, 0.5], VibDest::Block([0, -60, 0]));
         let before = crate::test_alloc::allocations();
         let (changed, received) = p.s.vib_tick(&mut data, dest, true, to);
