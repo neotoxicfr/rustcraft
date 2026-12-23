@@ -259,6 +259,13 @@ impl Area {
         true
     }
 
+    /// Types `s`: text committed at once by an input method is so many keystrokes for the game, each
+    /// character is taken or refused on its own (a pasted text goes in whole or not at all). True if
+    /// the value changed.
+    pub(crate) fn type_text(&mut self, m: &dyn rc_text::Metrics, s: &str) -> bool {
+        s.chars().fold(false, |changed, c| self.insert(m, c.encode_utf8(&mut [0; 4])) | changed)
+    }
+
     fn delete(&mut self, m: &dyn rc_text::Metrics, dir: i64) -> bool {
         if self.cursor == self.anchor {
             self.anchor = (self.cursor as i64 + dir).clamp(0, self.text.len() as i64) as usize;
@@ -549,6 +556,7 @@ fn button(gui: &mut Gui, q: &wgpu::Queue, x: i32, y: i32, w: i32, label: &[Style
     gui.sprite(s, x as f32, y as f32, w as f32, 20.0, 0xffff_ffff);
     let color = if active { 0xffff_ffff } else { 0xffa0_a0a0 };
     crate::widgets::scrolling_text(gui, q, label, x + 2, y, x + w - 2, y + 20, color, 0.0);
+    crate::widgets::button_cursor(hover, active);
 }
 
 fn tr(gui: &Gui, key: &str, args: &[String]) -> Vec<StyledChar> {
@@ -871,7 +879,7 @@ impl Book {
         let (Mode::Edit { pages, area, .. }, Some(gui)) = (&mut self.mode, gui) else { return out };
         let mut changed = area.key(gui, k, mods);
         if let Some(s) = text.and_then(crate::widgets::chat_typed) {
-            changed |= area.insert(gui, &s);
+            changed |= area.type_text(gui, &s);
         }
         if changed {
             pages[page] = area.value();
@@ -903,6 +911,7 @@ impl Book {
             };
             // Game order: buttons and field (widgets) first, screen texts on top.
             let blink = (self.focus_at.elapsed().as_millis() / 300).is_multiple_of(2);
+            crate::widgets::text_cursor(inside(mouse, (w - 114) / 2 - 3, 50, 114, 20), true);
             crate::widgets::draw_field_blink(gui, q, field, [(w - 114) / 2 - 3, 50, 114, 20], true, blink);
             let blank = field.value().trim().is_empty();
             let t = tr(gui, "book.editTitle", &[]);
@@ -929,6 +938,7 @@ impl Book {
         if let Mode::Edit { area, .. } = &mut self.mode {
             area.reflow(gui);
             draw_area(gui, q, area, area_x(w), blink);
+            crate::widgets::text_cursor(inside(mouse, area_x(w), AREA_Y, AREA_W, AREA_H), true);
         } else {
             for (k, line) in self.read_lines(gui).iter().enumerate() {
                 gui.text(q, line, f(l + 36), f(32 + 9 * k as i32), black, false, 0);
@@ -939,11 +949,13 @@ impl Book {
             let h = inside(mouse, l + 43, 159, 23, 13);
             let s = if h { "widget/page_backward_highlighted" } else { "widget/page_backward" };
             gui.sprite(s, f(l + 43), 159.0, 23.0, 13.0, 0xffff_ffff);
+            crate::widgets::button_cursor(h, true);
         }
         if self.has_next() {
             let h = inside(mouse, l + 116, 159, 23, 13);
             let s = if h { "widget/page_forward_highlighted" } else { "widget/page_forward" };
             gui.sprite(s, f(l + 116), 159.0, 23.0, 13.0, 0xffff_ffff);
+            crate::widgets::button_cursor(h, true);
         }
         let done = tr(gui, "gui.done", &[]);
         match &self.mode {

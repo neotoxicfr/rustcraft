@@ -100,6 +100,37 @@ pub fn mouse_index(b: MouseButton) -> Option<u8> {
     }
 }
 
+/// What a key does in a container screen, on the hovered slot for all but `close`. It may do several
+/// things at once: see `steps`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScreenKeys {
+    /// Swap with this hotbar slot (40: the offhand).
+    pub digit: Option<i8>,
+    /// Drop, the whole stack with Ctrl.
+    pub drop: Option<bool>,
+    /// "Pick Block": clone.
+    pub pick: bool,
+    pub close: bool,
+}
+
+impl ScreenKeys {
+    /// The clicks of the key, one after the other: the swap, then, on what the slot holds once swapped,
+    /// "Pick Block" or else "Drop".
+    pub(crate) fn steps(self) -> [ScreenKeys; 2] {
+        [ScreenKeys { digit: self.digit, ..Default::default() }, ScreenKeys { digit: None, ..self }]
+    }
+
+    /// Button and mode of the click of one of the `steps` on the hovered slot. With an item held (`holds`)
+    /// nothing is swapped, but dropping and cloning still click.
+    pub(crate) fn click(&self, holds: bool) -> Option<(i8, i32)> {
+        match self.digit {
+            Some(to) if !holds => Some((to, 2)),
+            _ if self.pick => Some((0, 3)),
+            _ => self.drop.map(|all| (i8::from(all), 4)),
+        }
+    }
+}
+
 /// Smoothing of the cinematic camera (per axis): accumulated target, remaining to travel, inertia.
 #[derive(Debug, Default, Clone, Copy)]
 struct Smooth {
@@ -202,6 +233,23 @@ impl Binds {
     /// The input is that of action `i` (free key: never).
     pub fn is(&self, i: usize, inp: Input) -> bool {
         self.bound[i] == Some(inp)
+    }
+
+    /// Hotbar slots an input swaps the hovered one with in a container screen: 40 (the offhand) alone,
+    /// else those of every hotbar key it is bound to.
+    pub fn screen_swaps(&self, inp: Input) -> Vec<i8> {
+        if self.is(SWAP, inp) {
+            return vec![40];
+        }
+        (0..9i8).filter(|&i| self.is(HOTBAR + i as usize, inp)).collect()
+    }
+
+    /// Slot swapped by a key typed in the search field of the creative inventory: a digit, of the main
+    /// row or of the keypad, which is also bound to a hotbar slot or to the offhand.
+    pub(crate) fn search_swap(&self, k: KeyCode) -> Option<i8> {
+        let digit = (KeyCode::Digit0..=KeyCode::Digit9).contains(&k)
+            || (KeyCode::Numpad0..=KeyCode::Numpad9).contains(&k);
+        if digit { self.screen_swaps(Input::Key(k)).first().copied() } else { None }
     }
 
     /// The action is held down (or activated, in toggle mode).
@@ -527,18 +575,15 @@ impl App {
         self.show_dialog(rc_client::extra::DialogRef::Registry(id), false);
     }
 
-    /// Key in a container screen: close, swap with the hotbar, drop.
-    /// Returns (hotbar slot or 40 for the offhand, drop with Ctrl, close).
-    pub(crate) fn screen_key_actions(&self, k: KeyCode) -> (Option<i8>, Option<bool>, bool) {
+    /// What the key `k` does in a container screen.
+    pub(crate) fn screen_key_actions(&self, k: KeyCode) -> ScreenKeys {
         let inp = Input::Key(k);
-        let close = k == KeyCode::Escape || self.binds.is(INVENTORY, inp);
-        let digit = if self.binds.is(SWAP, inp) {
-            Some(40)
-        } else {
-            (0..9).find(|&i| self.binds.is(HOTBAR + i, inp)).map(|i| i as i8)
-        };
-        let drop = self.binds.is(DROP, inp).then_some(self.mods.control_key());
-        (digit, drop, close)
+        ScreenKeys {
+            digit: self.binds.screen_swaps(inp).first().copied(),
+            drop: self.binds.is(DROP, inp).then_some(self.mods.control_key()),
+            pick: self.binds.is(PICK, inp),
+            close: k == KeyCode::Escape || self.binds.is(INVENTORY, inp),
+        }
     }
 
     /// Wheel in game (§ 3.6): scaled offsets, accumulation; hotbar or flight speed.

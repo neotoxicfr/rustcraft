@@ -236,6 +236,30 @@ fn outside_screen((mx, my): (i32, i32), (w, h): (i32, i32), book: bool, over_cho
     (mx < 0 || my < 0 || mx >= w || my >= h) && !in_book
 }
 
+/// Mouse button used on a screen with slots, and what the key assignments make of it.
+#[derive(Clone, Copy, Debug)]
+pub struct ScreenButton<'a> {
+    /// `keys::mouse_index`: 0 left, 1 right, 2 middle, 3 and more the side buttons.
+    pub index: u8,
+    /// "Pick Block" is bound to it.
+    pub picks: bool,
+    /// Hotbar slots its keys swap the hovered one with (40: the offhand).
+    pub swaps: &'a [i8],
+}
+
+impl ScreenButton<'_> {
+    /// Its number in a click: the side buttons are counted from 4.
+    pub fn number(self) -> i8 {
+        i8::try_from(if self.index < 3 { self.index } else { self.index.saturating_add(1) }).unwrap_or(i8::MAX)
+    }
+}
+
+/// Click of one step of a key (`ScreenKeys::steps`) over slot `s`: an empty slot is only swapped.
+pub(crate) fn key_on_slot(inv: &PlayerInventory, s: usize, keys: &crate::keys::ScreenKeys) -> Option<Click> {
+    let (button, mode) = keys.click(inv.carried.is_some())?;
+    (mode == 2 || current(inv).1.get(s)?.is_some()).then_some(Click { slot: s as i16, button, mode })
+}
+
 impl Screens {
     pub fn new(hasher: ComponentHasher) -> Screens {
         Screens { hasher, ..Default::default() }
@@ -289,12 +313,12 @@ impl Screens {
         self.advanced_tooltips = on;
     }
 
-    /// Button press (0 left, 1 right, 2 middle).
+    /// Button press.
     pub fn press(
         &mut self,
         gui: &Gui,
         inv: &PlayerInventory,
-        button: u8,
+        button: ScreenButton<'_>,
         mouse: (f32, f32),
         shift: bool,
         creative: bool,
@@ -304,11 +328,13 @@ impl Screens {
     }
 
     /// Press of `button` over `slot` (or `outside` the screen), already counted by the clock of the
-    /// clicks. Double click: a quick press over the slot of the last press that got here.
-    fn press_at(
+    /// clicks. Double click: a quick press over the slot of the last press that got here. A button that
+    /// neither clicks (left, right) nor clones (creative mode) acts like a key on the hovered slot:
+    /// every hotbar key bound to it swaps.
+    pub(crate) fn press_at(
         &mut self,
         inv: &PlayerInventory,
-        button: u8,
+        button: ScreenButton<'_>,
         slot: Option<usize>,
         outside: bool,
         shift: bool,
@@ -317,27 +343,34 @@ impl Screens {
         self.double = self.clicks.quick && slot == self.last_slot;
         self.last_slot = slot;
         self.skip_release = false;
+        let clones = creative && button.picks;
+        if button.index > 1 && !clones {
+            let Some(s) = slot.filter(|_| inv.carried.is_none()) else { return Vec::new() };
+            return button.swaps.iter().map(|&to| Click { slot: s as i16, button: to, mode: 2 }).collect();
+        }
         if self.drag.is_some() {
             return Vec::new();
         }
         if inv.carried.is_some() {
-            if (button < 2 || creative) && (slot.is_some() || outside) {
-                self.drag = Some(Drag { button, kind: button.min(2), slots: Vec::new() });
+            if slot.is_some() || outside {
+                self.drag = Some(Drag { button: button.index, kind: button.index.min(2), slots: Vec::new() });
             }
             return Vec::new();
         }
         // Shift-click with an empty hand: stack of the slot retained (empty if the slot is).
         if shift
-            && button < 2
+            && !clones
             && let Some(s) = slot
         {
             self.last_quick_moved = current(inv).1.get(s).cloned().flatten();
         }
-        let click = match (slot, button) {
-            (Some(s), 2) if creative => Some(Click { slot: s as i16, button: 2, mode: 3 }),
-            (Some(s), 0 | 1) => Some(Click { slot: s as i16, button: button as i8, mode: i32::from(shift) }),
-            (None, 0 | 1) if outside => Some(Click { slot: -999, button: button as i8, mode: 4 }),
-            _ => None,
+        let number = button.number();
+        let click = match slot {
+            Some(s) if clones => Some(Click { slot: s as i16, button: number, mode: 3 }),
+            Some(s) => Some(Click { slot: s as i16, button: number, mode: i32::from(shift) }),
+            // Cloning nothing changes nothing, but the click is sent all the same.
+            None if outside => Some(Click { slot: -999, button: number, mode: if clones { 3 } else { 4 } }),
+            None => None,
         };
         self.skip_release = click.is_some();
         click.into_iter().collect()
@@ -367,7 +400,7 @@ impl Screens {
         &mut self,
         gui: &Gui,
         inv: &PlayerInventory,
-        button: u8,
+        button: ScreenButton<'_>,
         mouse: (f32, f32),
         shift: bool,
     ) -> Vec<Click> {
@@ -378,17 +411,16 @@ impl Screens {
     pub(crate) fn release_at(
         &mut self,
         inv: &PlayerInventory,
-        button: u8,
+        button: ScreenButton<'_>,
         slot: Option<usize>,
         outside: bool,
         shift: bool,
     ) -> Vec<Click> {
         let (kind, slots) = (current(inv).0, current(inv).1);
-        // A press since (a side button of the mouse, which does not get to `press_at`) undoes the
-        // double click.
+        // A press of another button since undoes the double click.
         if self.double
             && self.clicks.quick
-            && button == 0
+            && button.index == 0
             && let Some(s) = slot
             && pick_all_allowed(kind, s, slots.len())
         {
@@ -407,7 +439,7 @@ impl Screens {
         }
         // Another button than the drag's: the game gives the drag up, nothing is distributed, and
         // the release of the drag's own button does nothing either.
-        if self.drag.as_ref().is_some_and(|d| d.button != button) {
+        if self.drag.as_ref().is_some_and(|d| d.button != button.index) {
             self.drag = None;
             self.skip_release = true;
             return Vec::new();
@@ -431,14 +463,14 @@ impl Screens {
             return Vec::new();
         }
         let target = if outside { -999 } else { slot.map_or(-1, |s| s as i16) };
-        if button == 2 {
-            return vec![Click { slot: target, button: 2, mode: 3 }];
+        if button.picks {
+            return vec![Click { slot: target, button: button.number(), mode: 3 }];
         }
         let quick = shift && target != -999;
         if quick {
             self.last_quick_moved = slot.and_then(|s| slots.get(s).cloned().flatten());
         }
-        vec![Click { slot: target, button: button as i8, mode: i32::from(quick) }]
+        vec![Click { slot: target, button: button.number(), mode: i32::from(quick) }]
     }
 
     /// Next Shift-click of the Shift + double click: first slot, starting from the last one examined,
@@ -463,28 +495,17 @@ impl Screens {
         }
     }
 
-    /// Key on hover: 1-9 (`digit` 0..8), F (40) swap; Q (Ctrl: whole stack) drops.
+    /// One step of a key on hover: 1-9 (`digit` 0..8), F (40) swap; Q (Ctrl: whole stack)
+    /// drops; "Pick Block" clones.
     pub fn key(
         &self,
         gui: &Gui,
         inv: &PlayerInventory,
         mouse: (f32, f32),
-        digit: Option<i8>,
-        drop: Option<bool>,
+        keys: &crate::keys::ScreenKeys,
     ) -> Option<Click> {
-        if self.drag.is_some() {
-            return None;
-        }
         let (Some(s), _) = self.hovered(gui, inv, mouse) else { return None };
-        if let Some(d) = digit {
-            return inv.carried.is_none().then_some(Click { slot: s as i16, button: d, mode: 2 });
-        }
-        let all = drop?;
-        (inv.carried.is_none() && current(inv).1.get(s)?.is_some()).then_some(Click {
-            slot: s as i16,
-            button: i8::from(all),
-            mode: 4,
-        })
+        key_on_slot(inv, s, keys)
     }
 
     /// Local prediction then sending of the click (§ 2, § 1.6). `after_prediction` runs between

@@ -435,6 +435,58 @@ pub(crate) fn clipboard() -> String {
     }
 }
 
+/// Keys that make the keyboard the last input: Tab and the arrows.
+pub(crate) fn keyboard_input(k: KeyCode) -> bool {
+    use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Tab};
+    matches!(k, Tab | ArrowUp | ArrowDown | ArrowLeft | ArrowRight)
+}
+
+/// Scroll bar 6 wide of an area: left edge of the bar, top and height of the area, height of its
+/// content.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bar {
+    pub x: i32,
+    pub y: i32,
+    pub h: i32,
+    pub content: i32,
+}
+
+impl Bar {
+    fn max_scroll(&self) -> i32 {
+        (self.content - self.h).max(0)
+    }
+
+    /// Handle height: proportional, at least 32, at most the height − 8 (that bound wins).
+    fn handle(&self) -> i32 {
+        (((self.h * self.h) as f32 / self.content as f32) as i32).max(32).min(self.h - 8)
+    }
+
+    /// Mouse on the bar (both horizontal bounds included), when there is something to scroll.
+    pub fn over(&self, m: (f32, f32)) -> bool {
+        let (x, y) = (self.x as f32, self.y as f32);
+        self.max_scroll() > 0 && m.0 >= x && m.0 <= x + 6.0 && m.1 >= y && m.1 < y + self.h as f32
+    }
+
+    /// Shape of the mouse over the bar, `held` or not: its whole pixels count, as in the game.
+    pub fn cursor(&self, mouse: Option<(f32, f32)>, held: bool) {
+        bar_cursor(mouse.is_some_and(|m| self.over((m.0.floor(), m.1))), true, held);
+    }
+
+    /// Scroll once the mouse holding the bar went from `last` to `my`: above the area the top, below
+    /// it the end, otherwise the motion scaled by the ratio of the content to the free height.
+    pub fn dragged(&self, scroll: f64, last: f32, my: f32) -> f64 {
+        let max = f64::from(self.max_scroll());
+        if my < self.y as f32 {
+            0.0
+        } else if my > (self.y + self.h) as f32 {
+            max
+        } else {
+            let k = (max.max(1.0) / f64::from(self.h - self.handle())).max(1.0);
+            (scroll + f64::from(my - last) * k).clamp(0.0, max)
+        }
+    }
+}
+
 /// Read-only text in a frame (warnings): lines of 9 with a padding of 4, scrolled by the wheel
 /// (9 a notch), the vertical arrows with focus and its bar, drawn outside the frame on the right.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -465,9 +517,13 @@ impl TextArea {
         self.scroll = s.clamp(0.0, self.max_scroll(h));
     }
 
-    /// Handle height: proportional, at least 32, at most the height − 8 (that bound wins).
+    /// Its scroll bar, on the right of the frame.
+    fn bar(&self, (x, y, w, h): (i32, i32, i32, i32)) -> Bar {
+        Bar { x: x + w, y, h, content: self.content() }
+    }
+
     fn bar_height(&self, h: i32) -> i32 {
-        (((h * h) as f32 / self.content() as f32) as i32).max(32).min(h - 8)
+        self.bar((0, 0, 0, h)).handle()
     }
 
     /// Handle top (whole steps of the scroll).
@@ -476,25 +532,11 @@ impl TextArea {
         if max == 0 { y } else { (self.scroll as i32 * (h - self.bar_height(h)) / max + y).max(y) }
     }
 
-    /// Mouse on the bar (right of the frame, both horizontal bounds included).
-    fn over_bar(&self, (x, y, w, h): (i32, i32, i32, i32), m: (f32, f32)) -> bool {
-        let bx = (x + w) as f32;
-        m.0 >= bx && m.0 <= bx + 6.0 && m.1 >= y as f32 && m.1 < (y + h) as f32
-    }
-
-    /// Bar held: above the frame to the top, below it to the end, otherwise the motion scaled
-    /// by the ratio of the content to the free height. A motion without the bar held does nothing.
-    fn drag(&mut self, (_, y, _, h): (i32, i32, i32, i32), my: f32) {
+    /// A motion without the bar held does nothing.
+    fn drag(&mut self, r: (i32, i32, i32, i32), my: f32) {
         let Some(last) = self.grab else { return };
         self.grab = Some(my);
-        if my < y as f32 {
-            self.set_scroll(0.0, h);
-        } else if my > (y + h) as f32 {
-            self.set_scroll(self.max_scroll(h), h);
-        } else {
-            let k = (self.max_scroll(h).max(1.0) / f64::from(h - self.bar_height(h))).max(1.0);
-            self.set_scroll(self.scroll + f64::from(my - last) * k, h);
-        }
+        self.scroll = self.bar(r).dragged(self.scroll, last, my);
     }
 }
 
@@ -1084,7 +1126,7 @@ impl Panel {
             // Focus without a sound; the bar is held only when there is something to scroll.
             Kind::TextArea(a) => {
                 let r = (wx, wy, ww, wh);
-                if a.max_scroll(wh) > 0.0 && a.over_bar(r, m) {
+                if a.bar(r).over(m) {
                     a.grab = Some(m.1);
                 }
             }
@@ -1134,8 +1176,7 @@ impl Panel {
     /// Only Tab and the arrows make the keyboard the last input: after any other key (a letter typed
     /// in a field, Enter, Shift), it is still what it was.
     pub(crate) fn note_key(&mut self, k: KeyCode) {
-        use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Tab};
-        self.keyboard |= matches!(k, Tab | ArrowUp | ArrowDown | ArrowLeft | ArrowRight);
+        self.keyboard |= keyboard_input(k);
     }
 
     /// Key pressed; returns false if it was not used (Escape, screen shortcuts).
@@ -1351,11 +1392,7 @@ impl Panel {
             Kind::Label { .. } | Kind::Title => return,
             // Only its bar changes the cursor, when there is something to scroll.
             Kind::TextArea(a) => {
-                let r = self.rect(w);
-                if a.max_scroll(r.3) == 0.0 || !a.over_bar(r, m) {
-                    return;
-                }
-                if a.grab.is_some() { Cursor::ResizeNs } else { Cursor::Hand }
+                return a.bar(self.rect(w)).cursor(Some(m), a.grab.is_some());
             }
             _ if !w.active => Cursor::NotAllowed,
             Kind::Slider { .. } if self.dragging == Some(i) => Cursor::ResizeEw,
@@ -1840,35 +1877,54 @@ pub fn centered(gui: &mut Gui, q: &wgpu::Queue, msg: &[StyledChar], cx: i32, y: 
 
 /// Mouse cursor shape requested by the interface during a frame (`allowCursorChanges`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[repr(u8)]
 pub enum Cursor {
     #[default]
-    Arrow = 0,
-    Hand = 1,
-    IBeam = 2,
-    NotAllowed = 3,
-    ResizeEw = 4,
-    ResizeNs = 5,
-    ResizeAll = 6,
+    Arrow,
+    Hand,
+    IBeam,
+    NotAllowed,
+    ResizeEw,
+    ResizeNs,
+    ResizeAll,
 }
 
-static CURSOR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    /// Shape wanted for the current frame, asked for and read on the drawing thread.
+    static CURSOR: std::cell::Cell<Cursor> = const { std::cell::Cell::new(Cursor::Arrow) };
+}
 
 /// Request of a cursor shape for the current frame (the last request wins).
 pub fn request_cursor(c: Cursor) {
-    CURSOR.store(c as u8, std::sync::atomic::Ordering::Relaxed);
+    CURSOR.set(c);
 }
 
 /// Shape requested since the last call (reset to the arrow).
 pub fn take_cursor() -> Cursor {
-    match CURSOR.swap(0, std::sync::atomic::Ordering::Relaxed) {
-        1 => Cursor::Hand,
-        2 => Cursor::IBeam,
-        3 => Cursor::NotAllowed,
-        4 => Cursor::ResizeEw,
-        5 => Cursor::ResizeNs,
-        6 => Cursor::ResizeAll,
-        _ => Cursor::Arrow,
+    CURSOR.take()
+}
+
+/// Shape over a button, or any other zone to click: nothing asked for when it is not `hovered`.
+pub fn button_cursor(hovered: bool, active: bool) {
+    if hovered {
+        request_cursor(if active { Cursor::Hand } else { Cursor::NotAllowed });
+    }
+}
+
+/// Shape over a text field.
+pub fn text_cursor(hovered: bool, editable: bool) {
+    if hovered {
+        request_cursor(if editable { Cursor::IBeam } else { Cursor::NotAllowed });
+    }
+}
+
+/// Shape over a scroll bar.
+pub fn bar_cursor(hovered: bool, can_scroll: bool, dragging: bool) {
+    if hovered {
+        request_cursor(match (can_scroll, dragging) {
+            (false, _) => Cursor::NotAllowed,
+            (true, true) => Cursor::ResizeNs,
+            (true, false) => Cursor::Hand,
+        });
     }
 }
 

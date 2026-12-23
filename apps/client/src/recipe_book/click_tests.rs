@@ -189,7 +189,11 @@ fn the_inventory_ignores_the_release_after_the_book_button() {
         let mut screens = Screens::default();
         // What `book_mouse` does, then the slots if the book leaves them the release.
         let mut release = |o: &mut Open, button: u8, outside: bool| -> Vec<Click> {
-            if o.book.release() { Vec::new() } else { screens.release_at(&inv, button, None, outside, false) }
+            if o.book.release() {
+                return Vec::new();
+            }
+            let button = crate::screens::ScreenButton { index: button, picks: false, swaps: &[] };
+            screens.release_at(&inv, button, None, outside, false)
         };
         let at = MouseAt { x: corner.0 + 5, y: corner.1 + 5 };
         assert!(o.book.press_book_button(kind, corner, at, 0, &o.session.link));

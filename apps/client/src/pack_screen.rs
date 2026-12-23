@@ -86,6 +86,8 @@ pub(crate) struct PackScreen {
     panel: Panel,
     size: (i32, i32),
     scroll: [f32; 2],
+    /// Scroll bar held by the mouse: its list, last ordinate of the mouse.
+    held_bar: Option<(Side, f32)>,
     /// Row chosen in each list by keyboard or click. The focus is the panel's (`list_focus`): a list
     /// without it remembers its row.
     rows: [Option<Row>; 2],
@@ -270,6 +272,7 @@ impl PackScreen {
             panel: Panel::default(),
             size: (-1, -1),
             scroll: [0.0; 2],
+            held_bar: None,
             rows: [None, None],
             icons: HashMap::new(),
             uploads: Vec::new(),
@@ -396,6 +399,33 @@ impl PackScreen {
 
     fn max_scroll(&self, n: usize) -> f32 {
         (4 + TITLE_H + n as i32 * ENTRY_H + 4 - self.list_h()).max(0) as f32
+    }
+
+    /// Scroll bar of the list `side`, showing `n` packs.
+    fn bar(&self, side: Side, n: usize) -> widgets::Bar {
+        let content = 4 + TITLE_H + n as i32 * ENTRY_H + 4;
+        widgets::Bar { x: self.list_x(side) + LIST_W - 6, y: HEADER, h: self.list_h(), content }
+    }
+
+    /// Left press at `m` on the scroll bar of a list: the bar is held, the list takes the focus.
+    fn hold_bar(&mut self, m: (f32, f32), lang: &rc_text::Lang) -> bool {
+        let Some(side) = self.list_at(m) else { return false };
+        if !self.bar(side, self.visible(side, lang).len()).over(m) {
+            return false;
+        }
+        self.panel.keyboard = false;
+        self.focus_list(side);
+        self.held_bar = Some((side, m.1));
+        true
+    }
+
+    /// The mouse holding a scroll bar moves.
+    fn drag_bar(&mut self, my: f32, lang: &rc_text::Lang) {
+        let Some((side, last)) = self.held_bar else { return };
+        self.held_bar = Some((side, my));
+        let bar = self.bar(side, self.visible(side, lang).len());
+        let scroll = &mut self.scroll[side as usize];
+        *scroll = bar.dragged(f64::from(*scroll), last, my) as f32;
     }
 
     /// Top of the content of entry `i` (icon), on screen.
@@ -543,7 +573,11 @@ impl PackScreen {
     /// Pack under the mouse: list, id, position relative to the icon.
     fn hit(&self, m: (f32, f32), lang: &rc_text::Lang) -> Option<(Side, String, f32, f32)> {
         let side = self.list_at(m)?;
-        for (i, id) in self.visible(side, lang).iter().enumerate() {
+        let ids = self.visible(side, lang);
+        if self.bar(side, ids.len()).over(m) {
+            return None;
+        }
+        for (i, id) in ids.iter().enumerate() {
             let (cx, cy) = (self.list_x(side) + 2, self.entry_y(side, i));
             if m.1 >= (cy - 2) as f32 && m.1 < (cy - 2 + ENTRY_H) as f32 {
                 return Some((side, id.clone(), m.0 - cx as f32, m.1 - cy as f32));
@@ -630,6 +664,8 @@ impl PackScreen {
         let hover = mouse.and_then(|m| self.hit(m, &gui.lang));
         for side in [Side::Available, Side::Selected] {
             self.draw_list(gui, q, side, hover.as_ref());
+            let held = self.held_bar.is_some_and(|(s, _)| s == side);
+            self.bar(side, self.visible(side, &gui.lang).len()).cursor(mouse.filter(|_| self.confirm.is_none()), held);
         }
         // Header and footer separators over the full width.
         let (head, foot) = if self.inworld {
@@ -727,6 +763,7 @@ impl PackScreen {
                         format!("transferable_list/{base}")
                     };
                     gui.sprite(&n, cx as f32, cy as f32, 32.0, 32.0, 0xffff_ffff);
+                    widgets::button_cursor(hl, true);
                 };
                 if side == Side::Available {
                     spr(gui, "select", inside(0.0, 0.0, 32.0, 32.0));
@@ -906,12 +943,15 @@ impl App {
         match input {
             In::Motion => {
                 if let Some(m) = mouse {
+                    s.drag_bar(m.1, &gui.lang);
                     s.panel.motion(m, &mut ev);
                 }
                 return false;
             }
             In::Press => {
-                if let Some(m) = mouse {
+                if let Some(m) = mouse
+                    && !s.hold_bar(m, &gui.lang)
+                {
                     if let Some(side) = s.list_at(m) {
                         self.front.clicks += u32::from(s.press(gui, side, m));
                     } else {
@@ -926,7 +966,10 @@ impl App {
                     }
                 }
             }
-            In::Release => s.panel.release(&mut ev),
+            In::Release => {
+                s.held_bar = None;
+                s.panel.release(&mut ev);
+            }
             In::Wheel(delta) => {
                 let dy = crate::keys::wheel_offsets(delta).1;
                 if let Some(m) = mouse {

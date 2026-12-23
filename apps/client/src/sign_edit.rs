@@ -26,6 +26,11 @@ pub struct SignEdit {
     background: String,
     color: u32,
     edited: bool,
+    /// "Done" has the focus (Tab): the space bar presses it. Being the only one that can have the
+    /// focus, it keeps it until the screen is laid out again.
+    done_focused: bool,
+    /// The last input is Tab or an arrow, not the mouse.
+    keyboard: bool,
     focus_at: std::time::Instant,
     /// Each line as shown (reordered in a bidirectional language) and its width, kept until
     /// the line is edited.
@@ -65,8 +70,19 @@ impl SignEdit {
 
     /// Click: true if "Done" was pressed.
     pub fn press(&mut self, gui: &Gui, m: (f32, f32), b: u8) -> bool {
-        let (w, h) = (gui.width as i32, gui.height as i32);
-        b == 0 && inside(Some(m), w / 2 - 100, h / 4 + 144, 200, 20)
+        self.keyboard = false;
+        b == 0 && over_done(gui, Some(m))
+    }
+
+    /// Screen laid out again: "Done" is new, and has the focus only after Tab or an arrow.
+    pub(crate) fn resized(&mut self) {
+        self.done_focused = self.keyboard;
+        self.focus_at = std::time::Instant::now();
+    }
+
+    /// The key `k` presses "Done": space bar, once Tab gave it the focus (Enter changes line).
+    pub(crate) fn key_presses_done(&self, k: KeyCode) -> bool {
+        self.done_focused && k == KeyCode::Space
     }
 
     /// Current line replaced (text of the world's sign updated at the next call).
@@ -148,15 +164,18 @@ impl SignEdit {
         }
     }
 
-    /// Key: true if the screen must close (Esc). Up / Down / Enter change line;
-    /// the rest follows the game's input helper: select all, copy, paste, cut
+    /// Key: true if the screen must close (Esc, "Done" pressed). Up / Down / Enter change line, Tab
+    /// gives the focus to "Done"; the rest follows the game's input helper: select all, copy, paste, cut
     /// (Ctrl alone), deletion and movement by character or by word (Ctrl), Shift selects.
     pub fn key(&mut self, gui: Option<&Gui>, k: KeyCode, mods: ModifiersState, text: Option<&str>) -> bool {
         let (ctrl, shift) = (mods.control_key(), mods.shift_key());
         let shortcut = ctrl && !shift && !mods.alt_key();
         let n = self.lines[self.line].len();
+        self.keyboard |= crate::widgets::keyboard_input(k);
         match k {
             KeyCode::Escape => return true,
+            _ if self.key_presses_done(k) => return true,
+            KeyCode::Tab => self.done_focused = true,
             KeyCode::ArrowUp => {
                 self.line = (self.line + 3) % 4;
                 self.move_to(usize::MAX, false);
@@ -207,28 +226,42 @@ impl SignEdit {
         false
     }
 
-    pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, _time: f64) {
+    pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32, f32)>) {
         let blink = (self.focus_at.elapsed().as_millis() / 300).is_multiple_of(2);
         // `=0`: title, button label and lines rebuilt on every frame (old path).
         let keep = rc_data::opt_switch!("RUSTCRAFT_OPT_SIGN_EDITOR_CACHE");
-        self.draw_frame(gui, q, blink, keep);
+        self.draw_frame(gui, q, mouse, blink, keep);
     }
 
     /// Frame with the cursor shown (`blink`) or not. `keep`: title, button label and lines as
     /// shown are kept between frames; otherwise translated, converted and measured again on
     /// every frame (old path).
-    fn draw_frame(&mut self, gui: &mut Gui, q: &wgpu::Queue, blink: bool, keep: bool) {
+    pub(crate) fn draw_frame(
+        &mut self,
+        gui: &mut Gui,
+        q: &wgpu::Queue,
+        mouse: Option<(f32, f32)>,
+        blink: bool,
+        keep: bool,
+    ) {
         gui.next_layer();
         crate::widgets::ingame_ui_background(gui);
-        let (w, h) = (gui.width as i32, gui.height as i32);
-        let f = |v: f32| v.round();
+        let w = gui.width as i32;
         let title_key = if self.hanging { "hanging_sign.edit" } else { "sign.edit" };
         let [title, done] = self.labels.get(gui, keep, |gui| {
             [title_key, "gui.done"].map(|key| crate::widgets::chars(&crate::widgets::tr(&gui.lang, key, &[])))
         });
+        // "Done" button.
+        let [bx, by, bw, bh] = done_rect(gui);
+        let hovered = over_done(gui, mouse);
+        crate::widgets::button_cursor(hovered, true);
+        let sprite = if hovered || self.done_focused { "widget/button_highlighted" } else { "widget/button" };
+        gui.sprite(sprite, bx as f32, by as f32, bw as f32, bh as f32, 0xffff_ffff);
+        crate::widgets::scrolling_text(gui, q, done, bx + 2, by, bx + bw - 2, by + bh, 0xffff_ffff, 0.0);
         crate::widgets::centered(gui, q, title, w / 2, 40, 0xffff_ffff);
         let cx = w as f32 / 2.0;
-        let (y0, line_h, top) = if self.hanging {
+        // Middle of the four lines on screen, height of a line, scale of the text.
+        let (y0, line_h, scale) = if self.hanging {
             let s = 4.5;
             gui.sprite_stretch(
                 &self.background,
@@ -237,7 +270,7 @@ impl SignEdit {
                 [cx - 8.0 * s, 125.0 - 13.0 - 8.0 * s, 16.0 * s, 16.0 * s],
                 0xffff_ffff,
             );
-            (125.0, 9.0, -18.0)
+            (125.0, 9, 1.0)
         } else {
             let s = 3.9;
             let hh = if self.wall { 12.0 } else { 26.0 };
@@ -248,45 +281,70 @@ impl SignEdit {
                 [cx - 12.0 * s, 90.0 + 27.0 - 13.0 * s, 24.0 * s, hh * s],
                 0xffff_ffff,
             );
-            (90.0, 10.0, -20.0)
+            (90.0, 10, 0.976_562_8)
         };
+        // The text is laid out in whole units around the middle of the sign, then scaled and put
+        // at its place.
+        let on_screen = |x: i32, y: i32| (cx + x as f32 * scale, y0 + y as f32 * scale);
+        let row_y = |row: usize| row as i32 * line_h - 2 * line_h;
+        let cursor_y = row_y(self.line);
+        let mut caret = (0, 0);
+        let mark = gui.mark();
         for i in 0..4 {
             let line = &self.lines[i];
-            let (chars, lw) = self.shown_lines[i].get(gui, keep, |gui| {
+            let (chars, width) = self.shown_lines[i].get(gui, keep, |gui| {
                 let s: String = line.iter().collect();
                 let chars = shown_line(crate::gui::plain(&s), gui.lang.bidirectional);
                 let width = rc_text::width(gui, &chars);
                 (chars, width)
             });
-            let lw = *lw;
-            let x = cx - lw as f32 / 2.0;
-            let y = y0 + top + line_h * i as f32;
-            gui.text_string(q, chars, f(x), f(y), self.color, false);
-            if i != self.line {
-                continue;
-            }
-            // Cursor and selection: width of the first `k` characters of the shown line.
-            let width_to = |gui: &Gui, k: usize| rc_text::width(gui, &chars[..k.min(chars.len())]) as f32;
-            let bx = x + width_to(gui, self.cursor);
-            if blink {
-                if self.cursor >= chars.len() {
-                    gui.text(q, &crate::gui::plain("_"), f(bx), f(y), self.color, false, 0);
-                } else {
-                    gui.fill(f(bx), f(y - 1.0), f(bx) + 1.0, f(y + line_h), self.color);
+            gui.text_string(q, chars, (-(width / 2)) as f32, row_y(i) as f32, self.color, false);
+            // Cursor past the end of the line as shown.
+            if i == self.line && self.cursor >= chars.len() {
+                caret = (width - width / 2, cursor_y);
+                if blink {
+                    gui.text(q, &crate::gui::plain("_"), caret.0 as f32, cursor_y as f32, self.color, false, 0);
                 }
             }
-            // Selection highlighted over the whole height of the line, like the game.
-            if self.anchor != self.cursor {
-                let (a, b) = (x + width_to(gui, self.cursor.min(self.anchor)), x + width_to(gui, self.cursor.max(self.anchor)));
-                gui.text_highlight(f(a), f(y), f(b), f(y + line_h), true);
-            }
-            crate::ime::field_cursor(f(bx) as i32, f(y) as i32, line_h as i32);
         }
-        // "Done" button.
-        let (bx, by) = (w / 2 - 100, h / 4 + 144);
-        gui.sprite("widget/button", bx as f32, by as f32, 200.0, 20.0, 0xffff_ffff);
-        crate::widgets::scrolling_text(gui, q, done, bx + 2, by, bx + 198, by + 20, 0xffff_ffff, 0.0);
+        // Cursor within the line and selection: placed on the line as typed, even where the line
+        // is shown in another order, like the game.
+        let (raw, anchor) = (&self.lines[self.line], self.anchor);
+        let (inserting, selecting) = (self.cursor < raw.len(), anchor != self.cursor);
+        if inserting || selecting {
+            let typed = crate::gui::plain(&raw.iter().collect::<String>());
+            let middle = rc_text::width(gui, &typed) / 2;
+            let x_at = |gui: &Gui, k: usize| rc_text::width(gui, &typed[..k.min(typed.len())]) - middle;
+            let (at_cursor, at_anchor) = (x_at(gui, self.cursor), x_at(gui, anchor));
+            if inserting {
+                caret = (at_cursor, cursor_y);
+                if blink {
+                    let (x, y) = (at_cursor as f32, cursor_y as f32);
+                    gui.fill(x, y - 1.0, x + 1.0, y + line_h as f32, 0xff00_0000 | self.color);
+                }
+            }
+            gui.transform_since(mark, [scale, 0.0, 0.0, scale, cx, y0]);
+            if selecting {
+                let (x0, y0) = on_screen(at_cursor.min(at_anchor), cursor_y);
+                let (x1, y1) = on_screen(at_cursor.max(at_anchor), cursor_y + line_h);
+                gui.text_highlight(x0, y0, x1, y1, true);
+            }
+        } else {
+            gui.transform_since(mark, [scale, 0.0, 0.0, scale, cx, y0]);
+        }
+        let (x, y) = on_screen(caret.0, caret.1);
+        crate::ime::field_cursor(x as i32, y as i32, line_h);
     }
+}
+
+/// "Done" button: x, y, width, height.
+fn done_rect(gui: &Gui) -> [i32; 4] {
+    [gui.width as i32 / 2 - 100, gui.height as i32 / 4 + 144, 200, 20]
+}
+
+fn over_done(gui: &Gui, mouse: Option<(f32, f32)>) -> bool {
+    let [x, y, w, h] = done_rect(gui);
+    inside(mouse, x, y, w, h)
 }
 
 /// Sign line shown by the editor: in a bidirectional language, the game replaces it
@@ -355,6 +413,8 @@ impl crate::App {
             background: background_sprite(&wood_of(&name), hanging),
             color,
             edited: false,
+            done_focused: false,
+            keyboard: false,
             focus_at: std::time::Instant::now(),
             shown_lines: Default::default(),
             labels: Kept::default(),
@@ -405,8 +465,13 @@ fn too_far(pos: [i32; 3], eye: [f64; 3], range: f64) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Editor of a hanging sign or of a standing one, cursor at the end of its first line.
+    pub(crate) fn sign_of(first: &str, hanging: bool) -> SignEdit {
+        SignEdit { hanging, background: background_sprite("oak", hanging), ..sign(first) }
+    }
 
     fn sign(first: &str) -> SignEdit {
         let lines: [Vec<char>; 4] = std::array::from_fn(|i| if i == 0 { first.chars().collect() } else { Vec::new() });
@@ -423,6 +488,8 @@ mod tests {
             background: background_sprite("oak", false),
             color: 0xff10_2030,
             edited: false,
+            done_focused: false,
+            keyboard: false,
             focus_at: std::time::Instant::now(),
             shown_lines: Default::default(),
             labels: Kept::default(),
@@ -531,7 +598,7 @@ mod tests {
                 let mut layers = Vec::new();
                 for (keep, sign, gui) in &mut paths {
                     gui.begin(1600, 900);
-                    sign.draw_frame(gui, &e.queue, blink, *keep);
+                    sign.draw_frame(gui, &e.queue, None, blink, *keep);
                     layers.push(tests_opt::layer_bytes(gui));
                 }
                 let first = layers[0].iter().zip(&layers[1]).position(|(a, b)| a != b);
@@ -565,7 +632,7 @@ mod tests {
                 }
                 let mut once = |gui: &mut Gui| {
                     gui.begin(1600, 900);
-                    s.draw_frame(gui, &e.queue, true, keep);
+                    s.draw_frame(gui, &e.queue, None, true, keep);
                 };
                 (0..200).for_each(|_| once(&mut gui));
                 let frames = 10_000;

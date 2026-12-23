@@ -69,6 +69,8 @@ enum Ed {
         /// Information area: scrolling (pixels) and focus.
         scroll: f64,
         info_focus: bool,
+        /// Ordinate of the mouse while it holds the scroll bar of the area.
+        held_bar: Option<f32>,
     },
 }
 
@@ -97,6 +99,12 @@ fn info_lines(gui: &Gui, info: &[StyledChar]) -> Vec<Vec<StyledChar>> {
         }
     }
     out
+}
+
+/// Scroll bar of the information area holding `lines` lines.
+fn info_bar(gui: &Gui, lines: usize) -> crate::widgets::Bar {
+    let content = lines as i32 * 9 + 2 * INFO_PAD;
+    crate::widgets::Bar { x: gui.width as i32 / 2 - 158 + INFO_W, y: INFO_Y, h: INFO_H, content }
 }
 
 /// Maximum scroll: content (lines × 9 + margins) minus the height of the area.
@@ -804,9 +812,10 @@ impl OpScreen {
         self.layout(gui);
         // Information area: a left click on it (bar included) gives it focus, without sound.
         let over = self.over_info(gui, m);
-        if let Ed::TestInstance { info_focus, .. } = &mut self.ed {
+        if let Ed::TestInstance { info_focus, info, held_bar, .. } = &mut self.ed {
             if b == 0 && over {
                 *info_focus = true;
+                *held_bar = info_bar(gui, info_lines(gui, info).len()).over(m).then_some(m.1);
                 self.panel.focus = None;
                 return (Vec::new(), false);
             }
@@ -826,6 +835,23 @@ impl OpScreen {
         }
         let left = (gui.width as i32 / 2 - 158) as f32;
         m.0 >= left && m.0 < left + (INFO_W + INFO_BAR) as f32 && m.1 >= INFO_Y as f32 && m.1 < (INFO_Y + INFO_H) as f32
+    }
+
+    /// The mouse moves: the scroll bar of the information area follows it while it is held.
+    pub fn motion(&mut self, gui: &Gui, m: (f32, f32)) {
+        if let Ed::TestInstance { info, scroll, held_bar, .. } = &mut self.ed
+            && let Some(last) = held_bar
+        {
+            let last = std::mem::replace(last, m.1);
+            *scroll = info_bar(gui, info_lines(gui, info).len()).dragged(*scroll, last, m.1);
+        }
+    }
+
+    /// Left button released.
+    pub fn release(&mut self) {
+        if let Ed::TestInstance { held_bar, .. } = &mut self.ed {
+            *held_bar = None;
+        }
     }
 
     /// Scrolling of the information area by `d` pixels (bounded); true if it changed.
@@ -1052,7 +1078,7 @@ impl OpScreen {
                 let k = ["start", "log", "fail", "accept"][(*mode).clamp(0, 3) as usize];
                 text(gui, &format!("test_block.mode_info.{k}"), c - 153, 174);
             }
-            Ed::TestInstance { info, scroll, info_focus, .. } => {
+            Ed::TestInstance { info, scroll, info_focus, held_bar, .. } => {
                 let left = c - 158;
                 title(gui, "block.minecraft.test_instance_block", 10);
                 text(gui, "test_instance_block.test_id", left, 30);
@@ -1087,6 +1113,7 @@ impl OpScreen {
                     gui.sprite("widget/scroller_background", bx, y, INFO_BAR as f32, h, 0xffff_ffff);
                     gui.sprite("widget/scroller", bx, by as f32, INFO_BAR as f32, bar as f32, 0xffff_ffff);
                 }
+                info_bar(gui, lines.len()).cursor(mouse, held_bar.is_some());
             }
         }
         self.hide_empty_previous_output();
@@ -1291,6 +1318,7 @@ impl crate::App {
                         info: Vec::new(),
                         scroll: 0.0,
                         info_focus: false,
+                        held_bar: None,
                     },
                     values,
                 )
@@ -1485,8 +1513,8 @@ impl crate::App {
     }
 
     pub(crate) fn op_press(&mut self, op: &mut OpScreen, m: (f32, f32), b: u8) -> Vec<OpAction> {
-        if b == 0
-            && let Some(chat) = &mut op.chat
+        // The suggestion list takes any button.
+        if let Some(chat) = &mut op.chat
             && self.cmd.click(chat, m)
         {
             op.pull_text();
@@ -1597,6 +1625,38 @@ mod tests {
         let mut s = OpScreen::new([0, 0, 0], ed, vec![String::new()]);
         s.panel = Panel::new(vec![field(1, 0, 50, 300, "", 32500), field(2, 0, 135, 276, output, 32500)]);
         s
+    }
+
+    /// The scroll bar of the information area takes a hand, then the vertical arrows once held, and
+    /// scrolls the text until the release.
+    #[test]
+    fn information_scroll_bar_is_dragged() {
+        use crate::gui::tests_opt;
+        use crate::widgets::{Cursor, take_cursor};
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(1600, 900);
+        let info = crate::widgets::chars(&"line\n".repeat(20));
+        let ed =
+            Ed::TestInstance { rotation: 0, entities: false, info, scroll: 0.0, info_focus: false, held_bar: None };
+        let mut s = OpScreen::new([0, 0, 0], ed, vec![String::new(); 4]);
+        let x = (gui.width as i32 / 2 - 158 + INFO_W + 3) as f32;
+        let at = |dy: i32| (x, (INFO_Y + dy) as f32);
+        let shape = |s: &mut OpScreen, gui: &mut Gui| {
+            take_cursor();
+            s.draw(gui, &e.queue, Some(at(10)), 0.0);
+            take_cursor()
+        };
+        assert_eq!(shape(&mut s, &mut gui), Cursor::Hand);
+        s.press(&gui, at(10), 0, ModifiersState::empty());
+        assert_eq!(shape(&mut s, &mut gui), Cursor::ResizeNs);
+        s.motion(&gui, at(20));
+        let Ed::TestInstance { scroll, .. } = s.ed else { unreachable!() };
+        assert!(scroll > 10.0, "{scroll}");
+        s.release();
+        s.motion(&gui, at(60));
+        assert!(matches!(s.ed, Ed::TestInstance { scroll: now, .. } if now == scroll));
+        assert_eq!(shape(&mut s, &mut gui), Cursor::Hand);
     }
 
     /// New command block (tracking on, no output yet): the previous output field is not drawn,

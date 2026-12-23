@@ -13,7 +13,7 @@ use crate::screens::{Cached, refresh};
 use crate::widgets::{self, Event, Panel, Widget, chars, tr};
 
 #[cfg(test)]
-mod equivalence_tests;
+pub(crate) mod equivalence_tests;
 
 const DONE: u32 = 1;
 /// Inside of the window.
@@ -50,16 +50,6 @@ impl AdvancementOpts {
 pub enum Action {
     /// Back to the parent screen (pause menu) or to the game.
     Back,
-}
-
-/// Requested cursor shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cursor {
-    Default,
-    Hand,
-    Move,
-    MoveH,
-    MoveV,
 }
 
 /// Tooltip of a node, laid out for one language and one set of fonts.
@@ -306,7 +296,6 @@ pub struct AdvancementsScreen {
     /// "Advancements" title of the screen.
     screen_title: Kept<Vec<StyledChar>>,
     opts: AdvancementOpts,
-    pub cursor: Cursor,
     pub clicks: u32,
 }
 
@@ -333,7 +322,6 @@ impl AdvancementsScreen {
             fade: 0.0,
             drag: None,
             slots: vec![BackgroundSlot::Empty; rc_assets::gui::ADV_BG_SLOTS],
-            cursor: Cursor::Default,
             clicks: 0,
         };
         adv.reset_seen = false;
@@ -720,24 +708,23 @@ impl AdvancementsScreen {
                 node_tooltip(gui, q, &mut t.nodes[k], (ix, iy), scroll, g, w);
             }
         }
-        self.cursor = if self.drag.is_some_and(|d| d.0) {
-            match self.selected.and_then(|i| self.tabs.get(i)) {
-                Some(t) if t.max.0 - t.min.0 > IW && t.max.1 - t.min.1 > IH => Cursor::Move,
-                Some(t) if t.max.0 - t.min.0 > IW => Cursor::MoveH,
-                Some(t) if t.max.1 - t.min.1 > IH => Cursor::MoveV,
-                _ => Cursor::Move,
-            }
-        } else {
-            Cursor::Default
-        };
         if let Some(m) = mouse
-            && let Some(i) = self.tab_at(gui, m)
+            && let Some(i) = self.tab_at(gui, (m.0.floor(), m.1.floor()))
         {
             let TabPlace { pos: (x, y), size: (tw, th), .. } = tab_place(i);
             let tip = self.tabs[i].title_text(gui, kept);
             widgets::draw_tooltip(gui, q, std::slice::from_ref(tip), (g + x, hh + y, tw, th), Some(m));
-            if self.selected != Some(i) && self.cursor == Cursor::Default {
-                self.cursor = Cursor::Hand;
+            widgets::button_cursor(self.selected != Some(i), true);
+        }
+        // Dragging: the directions the content can go in, whatever is under the mouse.
+        if self.drag.is_some_and(|d| d.0)
+            && let Some(t) = self.selected.and_then(|i| self.tabs.get(i))
+        {
+            match (t.max.0 - t.min.0 > IW, t.max.1 - t.min.1 > IH) {
+                (true, true) => widgets::request_cursor(widgets::Cursor::ResizeAll),
+                (true, false) => widgets::request_cursor(widgets::Cursor::ResizeEw),
+                (false, true) => widgets::request_cursor(widgets::Cursor::ResizeNs),
+                (false, false) => {}
             }
         }
         let _ = h;

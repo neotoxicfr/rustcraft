@@ -56,7 +56,7 @@ fn root(id: &str, background: &str) -> Added {
 /// links the game's layout never makes (child left of its parent, in the same column, far away):
 /// every shape of link, node frames of the three kinds, hidden nodes earned or not, partial
 /// progress.
-fn frozen_tree() -> UpdateAdvancements {
+pub(crate) fn frozen_tree() -> UpdateAdvancements {
     frozen_tree_with_third_background(MISSING)
 }
 

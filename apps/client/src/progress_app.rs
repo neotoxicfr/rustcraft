@@ -7,7 +7,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::App;
 use crate::advancements::Advancements;
-use crate::advancements_screen::{self as adv_screen, AdvancementsScreen, Cursor};
+use crate::advancements_screen::{self as adv_screen, AdvancementsScreen};
 use crate::gui::Gui;
 use crate::hud::HotbarItems;
 use crate::stats::Stats;
@@ -59,8 +59,6 @@ pub(crate) struct Progression {
     pub adv: Advancements,
     pub stats: Stats,
     pub screen: Option<Screen>,
-    /// Cursor shape applied to the window.
-    cursor: Option<Cursor>,
 }
 
 impl Progression {
@@ -199,18 +197,17 @@ impl App {
             }
             Screen::Stats(s) => s.parent,
         };
-        self.set_progress_cursor(Cursor::Default);
         if !parent || !self.menus.is_open() {
             self.menus.close_all();
             self.grab(true);
         }
     }
 
-    /// Pending packets, click sounds, cursor.
+    /// Pending packets, click sounds.
     pub(crate) fn progress_flush(&mut self) {
-        let (out, clicks, cursor) = match &mut self.progress.screen {
-            Some(Screen::Advancements(s)) => (std::mem::take(&mut s.outgoing), std::mem::take(&mut s.clicks), s.cursor),
-            Some(Screen::Stats(s)) => (Vec::new(), std::mem::take(&mut s.clicks), Cursor::Default),
+        let (out, clicks) = match &mut self.progress.screen {
+            Some(Screen::Advancements(s)) => (std::mem::take(&mut s.outgoing), std::mem::take(&mut s.clicks)),
+            Some(Screen::Stats(s)) => (Vec::new(), std::mem::take(&mut s.clicks)),
             None => return,
         };
         for tab in out {
@@ -221,24 +218,6 @@ impl App {
                 a.play(crate::widgets::CLICK_SOUND, rc_audio::Category::Ui, None, 0.25, 1.0, None);
             }
         }
-        self.set_progress_cursor(cursor);
-    }
-
-    fn set_progress_cursor(&mut self, c: Cursor) {
-        if self.progress.cursor == Some(c) {
-            return;
-        }
-        self.progress.cursor = Some(c);
-        let Some(r) = &self.renderer else { return };
-        use winit::window::CursorIcon as I;
-        let icon = match c {
-            Cursor::Default => I::Default,
-            Cursor::Hand => I::Pointer,
-            Cursor::Move => I::Move,
-            Cursor::MoveH => I::EwResize,
-            Cursor::MoveV => I::NsResize,
-        };
-        r.window.set_cursor(icon);
     }
 
     /// Tick (20 Hz) of the open screen.

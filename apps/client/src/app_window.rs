@@ -109,8 +109,8 @@ impl ApplicationHandler for App {
                     && self.death.is_none()
                     && self.chat.input.is_none()
                     && self.creative_event(e) => {}
-            // End screen, chat in bed, spectator menu (`win_screen.rs`, `bed.rs`, `spectator.rs`).
-            ref e if self.win_key(e) || self.bed_key(e) || self.bed_mouse(e) || self.spectator_event(e) => {}
+            // End screen, spectator menu (`win_screen.rs`, `spectator.rs`).
+            ref e if self.win_key(e) || self.spectator_event(e) => {}
             // Death screen: neither game keyboard nor Esc.
             WindowEvent::KeyboardInput { event, .. } if self.death.is_some() => self.death_key(&event),
             // Menus (pause, options): all the input goes to them.
@@ -194,28 +194,27 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let PhysicalKey::Code(k) = event.physical_key else { return };
-                let (digit, drop, close) = self.screen_key_actions(k);
-                if close {
+                let keys = self.screen_key_actions(k);
+                if keys.close {
                     self.close_screen();
                     return;
                 }
-                let click = match (&self.renderer, self.gui_mouse()) {
-                    (Some(r), Some(m)) if digit.is_some() || drop.is_some() => {
-                        self.screens.key(&r.gui, &self.inventory, m, digit, drop)
+                // The second step sees the slots as the first one left them.
+                for keys in keys.steps() {
+                    let click = match (&self.renderer, self.gui_mouse()) {
+                        (Some(r), Some(m)) => self.screens.key(&r.gui, &self.inventory, m, &keys),
+                        _ => None,
+                    };
+                    if let Some(c) = click {
+                        self.screen_clicks(vec![c]);
                     }
-                    _ => None,
-                };
-                if let Some(c) = click {
-                    self.screen_clicks(vec![c]);
                 }
             }
             WindowEvent::MouseInput { state, button, .. } if self.screens.open && self.death.is_none() => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    MouseButton::Middle => 2,
-                    _ => return,
-                };
+                let Some(index) = keys::mouse_index(button) else { return };
+                let input = keys::Input::Mouse(index);
+                let swaps = self.binds.screen_swaps(input);
+                let b = screens::ScreenButton { index, picks: self.binds.is(keys::PICK, input), swaps: &swaps };
                 let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return };
                 let shift = self.mods.shift_key();
                 let clicks = if state == ElementState::Pressed {
@@ -292,6 +291,7 @@ impl ApplicationHandler for App {
                 present_watch::enter(present_watch::Stage::Frame);
                 self.profiler_frame_start();
                 self.frame();
+                self.apply_cursor();
                 // End of loading (equivalent of the game's end of loading): startup successful.
                 use std::sync::atomic::Ordering::Relaxed;
                 if FIRST_DRAWN.load(Relaxed) && !STARTED_CLEANLY.swap(true, Relaxed) {

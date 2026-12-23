@@ -1731,6 +1731,7 @@ impl RecipeBook {
             let lit = at.over(bx, by, 20, 18) || self.button_focused;
             let name = if lit { "recipe_book/button_highlighted" } else { "recipe_book/button" };
             gui.sprite(name, bx as f32, by as f32, 20.0, 18.0, WHITE);
+            crate::widgets::button_cursor(at.over(bx, by, 20, 18), true);
         }
         if !(self.visible && narrow) {
             self.place_ghost(gui, screen, at, &mut items, &mut hover);
@@ -1754,7 +1755,7 @@ impl RecipeBook {
         gui.next_layer();
         let (bx, by) = (layout.bx as f32, layout.by as f32);
         gui.sprite_region("bg/recipe_book", 256.0, 256.0, 1.0, 1.0, bx, by, 147.0, 166.0);
-        self.draw_search_field(gui, queue, &layout);
+        self.draw_search_field(gui, queue, &layout, at);
         self.draw_filter(gui, &layout, at, &mut hover);
         // A category tab holding a newly unlocked recipe (among those its filter shows) bounces
         // vertically for 15 ticks; checked when the book shows and when recipes change, before
@@ -1762,6 +1763,8 @@ impl RecipeBook {
         let now = self.clock as f32 + it.pt;
         self.start_tab_bounce(&view.tabs, kind, ctx, now);
         self.draw_tabs(gui, &view, &layout, ctx, now, &mut items);
+        let mut other_tabs = layout.tabs(&view).filter(|t| t.2 != self.tab);
+        crate::widgets::button_cursor(other_tabs.any(|(x, y, _)| at.over(x, y, 35, 27)), true);
         self.chosen_tab = layout.tabs(&view).find(|t| t.2 == self.tab).map(|(x, y, _)| (x, y));
         self.draw_recipe_buttons(gui, it, ench, ctx, &view, &layout, at, link, &mut items, &mut hover);
         if layout.pages > 1 {
@@ -1807,8 +1810,9 @@ impl RecipeBook {
     }
 
     /// Search field (§ 11.1): the hint while it is empty and without focus.
-    fn draw_search_field(&mut self, gui: &mut Gui, queue: &wgpu::Queue, layout: &Layout) {
+    fn draw_search_field(&mut self, gui: &mut Gui, queue: &wgpu::Queue, layout: &Layout, at: MouseAt) {
         let (x, y) = (layout.bx + 25, layout.by + 13);
+        crate::widgets::text_cursor(at.over(x, y, 81, 14), true);
         if self.search.text.is_empty() && !self.focused {
             gui.sprite("widget/text_field", x as f32, y as f32, 81.0, 14.0, WHITE);
             let keep = self.opts.kept_texts;
@@ -1827,6 +1831,7 @@ impl RecipeBook {
         let hovered = at.over(x, y, 26, 16);
         let sprites = FILTER_SPRITES[usize::from(self.book != 0)][usize::from(filter)];
         gui.sprite(sprites[usize::from(hovered)], x as f32, y as f32, 26.0, 16.0, WHITE);
+        crate::widgets::button_cursor(hovered, true);
         if hovered {
             let key = if filter { ["craftable", "smeltable", "blastable", "smokable"][self.book] } else { "all" };
             let line = translated_line(gui, format!("gui.recipebook.toggleRecipes.{key}"));
@@ -1980,6 +1985,7 @@ impl RecipeBook {
             let r = (layout.bx + dx, layout.by + 137, 12, 17);
             let hovered = at.over(r.0, r.1, r.2, r.3);
             gui.sprite(sprites[usize::from(hovered)], r.0 as f32, r.1 as f32, 12.0, 17.0, WHITE);
+            crate::widgets::button_cursor(hovered, true);
             if hovered {
                 hover.widget = Some((vec![translated_line(gui, format!("gui.recipebook.{key}"))], r));
             }

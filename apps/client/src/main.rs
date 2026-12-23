@@ -532,21 +532,12 @@ struct App {
     special: special::Special,
 }
 
-const DIGITS: [KeyCode; 9] = [
-    KeyCode::Digit1,
-    KeyCode::Digit2,
-    KeyCode::Digit3,
-    KeyCode::Digit4,
-    KeyCode::Digit5,
-    KeyCode::Digit6,
-    KeyCode::Digit7,
-    KeyCode::Digit8,
-    KeyCode::Digit9,
-];
-
 fn main() {
     startup::run();
 }
+
+#[cfg(test)]
+mod tests_ecarts_m42;
 
 #[cfg(test)]
 mod tests {

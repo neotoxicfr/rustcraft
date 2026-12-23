@@ -237,7 +237,7 @@ impl Special {
     ) {
         match &mut self.overlay {
             Some(Overlay::Book(b)) => b.draw(gui, queue, it, mouse, time),
-            Some(Overlay::Sign(s)) => s.draw(gui, queue, time),
+            Some(Overlay::Sign(s)) => s.draw(gui, queue, mouse),
             Some(Overlay::Op(o)) => o.draw(gui, queue, mouse, time),
             None => {}
         }
@@ -634,14 +634,20 @@ impl crate::App {
             WindowEvent::CloseRequested | WindowEvent::Resized(_) | WindowEvent::ModifiersChanged(_) => false,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some((position.x, position.y));
+                let m = self.gui_mouse();
+                if let (Some(m), Some(r), Some(Overlay::Op(op))) = (m, &self.renderer, &mut self.special.overlay) {
+                    op.motion(&r.gui, m);
+                }
+                true
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                if let Some(Overlay::Op(op)) = &mut self.special.overlay {
+                    op.release();
+                }
                 true
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    _ => return true,
-                };
+                let Some(b) = crate::keys::mouse_index(*button) else { return true };
                 if let Some(m) = self.gui_mouse() {
                     self.overlay_press(m, b);
                 }
@@ -695,6 +701,7 @@ impl crate::App {
                 let done = sg.press(gui, m, b);
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if done {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                     self.close_overlay();
                 }
             }
@@ -717,12 +724,16 @@ impl crate::App {
             }
             Overlay::Sign(mut sg) => {
                 let gui = self.renderer.as_ref().map(|r| &r.gui);
+                let pressed = sg.key_presses_done(k);
                 let done = sg.key(gui, k, mods, text);
                 let edited = sg.take_edit();
                 let (pos, front, lines) = (sg.pos, sg.front, sg.lines());
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if edited {
                     self.sign_live(pos, front, &lines);
+                }
+                if pressed {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                 }
                 if done {
                     self.close_overlay();
@@ -896,6 +907,7 @@ impl crate::App {
         }
         let Some(r) = &self.renderer else { return };
         let creative = self.env.game_mode == 1;
+        let b = crate::screens::ScreenButton { index: b, picks: b == 2, swaps: &[] };
         let mut clicks = self.screens.press(&r.gui, &self.inventory, b, m, shift, creative);
         clicks.extend(self.screens.release(&r.gui, &self.inventory, b, m, shift));
         self.screen_clicks(clicks);

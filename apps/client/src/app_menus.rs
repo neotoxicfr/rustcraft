@@ -4,7 +4,7 @@
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::CursorGrabMode;
 
-use crate::{App, audio_slot, camera, commands, death, gui, launch, menus, options, pick, screens, widgets};
+use crate::{App, audio_slot, bed, camera, commands, death, gui, launch, menus, options, pick, screens, widgets};
 
 impl App {
     /// Closing of a screen by the client: `container_close` then local closing (§ 1.2).
@@ -178,6 +178,13 @@ impl App {
 
     /// Input field key (keyboard or test script).
     pub(crate) fn chat_input(&mut self, k: commands::Key) {
+        let draft = self.chat.input.as_ref().is_some_and(|i| i.is_draft);
+        match self.bed.key(self.cmd.has_list(), draft, &k) {
+            bed::BedKey::Pass => {}
+            bed::BedKey::Swallow => return,
+            bed::BedKey::Leave => return self.wake_up(),
+            bed::BedKey::Press => return self.leave_bed(),
+        }
         let outcome = self.cmd.key(&mut self.chat, k);
         self.commands_send();
         match outcome {

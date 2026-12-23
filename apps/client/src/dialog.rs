@@ -852,12 +852,26 @@ struct Multi {
     h: i32,
     scroll: f64,
     focus_at: Instant,
+    /// The text follows the mouse, which selects it.
     dragging: bool,
+    /// Ordinate of the mouse while it holds the scroll bar.
+    held_bar: Option<f32>,
 }
 
 impl Multi {
     fn content(&self) -> i32 {
         9 * self.area.lines.len() as i32 + 8
+    }
+
+    /// Scroll bar of the field drawn at (`x`, `y`), on its right.
+    fn bar(&self, (x, y): (i32, i32)) -> crate::widgets::Bar {
+        crate::widgets::Bar { x: x + self.w, y, h: self.h, content: self.content() }
+    }
+
+    /// Shape of the mouse over the field drawn at (`x`, `y`), and over its scroll bar.
+    fn request_cursor(&self, (x, y): (i32, i32), mouse: Option<(f32, f32)>) {
+        crate::widgets::text_cursor(crate::special::inside(mouse, x, y, self.w, self.h), true);
+        self.bar((x, y)).cursor(mouse, self.held_bar.is_some());
     }
 
     fn set_scroll(&mut self, s: f64) {
@@ -1140,6 +1154,7 @@ impl Screen {
                                 scroll: 0.0,
                                 focus_at: Instant::now(),
                                 dragging: false,
+                                held_bar: None,
                             });
                             (Part::Multi(multis.len() - 1), h)
                         }
@@ -1345,6 +1360,7 @@ impl Screen {
             }
             for (k, m) in multis.iter().enumerate() {
                 draw_multi(gui, q, m, origin + m.x, top(m.y), focus == Some(k));
+                m.request_cursor((origin + m.x, top(m.y)), mouse_in.filter(|_| inside_list(l, mouse_in)));
             }
         });
         if let (Some(k), Some(m), Some(hb)) = (hovered_item, mouse_in, items) {
@@ -1433,7 +1449,7 @@ impl Screen {
                     mt.area.key(gui, k, mods);
                     // Ctrl + letter types nothing, AltGr types its character (`widgets::typed_text`).
                     if let Some(t) = crate::widgets::typed_text(event, mods).and_then(crate::widgets::chat_typed) {
-                        mt.area.insert(gui, &t);
+                        mt.area.type_text(gui, &t);
                     }
                     mt.reveal(gui);
                     return Outcome::Done;
@@ -1452,7 +1468,7 @@ impl Screen {
                 if let Some(f) = ui.multi_focus {
                     let mt = &mut ui.multis[f];
                     if let Some(t) = crate::widgets::chat_typed(t) {
-                        mt.area.insert(gui, &t);
+                        mt.area.type_text(gui, &t);
                     }
                     mt.reveal(gui);
                     return Outcome::Done;
@@ -1464,7 +1480,7 @@ impl Screen {
                 if *state == ElementState::Released {
                     ui.panel.release(&mut ev);
                     for mt in &mut ui.multis {
-                        mt.dragging = false;
+                        (mt.dragging, mt.held_bar) = (false, None);
                     }
                 } else {
                     let double = ui.last_click.is_some_and(|(t, p)| t.elapsed().as_millis() < 250 && p == m);
@@ -1477,7 +1493,9 @@ impl Screen {
                         if in_list {
                             for (k, mt) in ui.multis.iter_mut().enumerate() {
                                 let (x, y) = (ui.origin + mt.x, top + mt.y);
-                                if crate::special::inside(Some(m), x, y, mt.w, mt.h) {
+                                // The scroll bar belongs to the field: a click there moves its cursor too.
+                                if crate::special::inside(Some(m), x, y, mt.w + 6, mt.h) {
+                                    mt.held_bar = mt.bar((x, y)).over(m).then_some(m.1);
                                     ui.multi_focus = Some(k);
                                     mt.focus_at = Instant::now();
                                     if double {
@@ -1511,8 +1529,13 @@ impl Screen {
                 if let Some(m) = m {
                     ui.panel.motion(m, &mut ev);
                     let top = ui.panel.list.as_ref().map_or(0, |l| l.y - l.scroll.floor() as i32);
-                    for mt in ui.multis.iter_mut().filter(|mt| mt.dragging) {
+                    for mt in ui.multis.iter_mut().filter(|mt| mt.dragging || mt.held_bar.is_some()) {
                         let (x, y) = (ui.origin + mt.x, top + mt.y);
+                        if let Some(last) = mt.held_bar {
+                            mt.held_bar = Some(m.1);
+                            mt.scroll = mt.bar((x, y)).dragged(mt.scroll, last, m.1);
+                            continue;
+                        }
                         let shift = mods.shift_key();
                         mt.area.selecting = true;
                         mt.area.seek_point(gui, m.0 - (x + 4) as f32, m.1 - (y + 4) as f32 + mt.scroll as f32);
@@ -1638,6 +1661,7 @@ fn draw_wait(gui: &mut Gui, q: &wgpu::Queue, wait: &Wait, mouse: Option<(f32, f3
         (true, false) => "widget/button",
     };
     gui.sprite(sprite, x as f32, y as f32, 200.0, 20.0, 0xffff_ffff);
+    crate::widgets::button_cursor(hovered, wait.active);
     let label = chars(gui, &wait.label());
     let color = if wait.active { 0xffff_ffff } else { 0xffa0_a0a0 };
     crate::widgets::scrolling_text(gui, q, &label, x + 2, y, x + 198, y + 20, color, 0.0);
@@ -2227,6 +2251,52 @@ mod tests {
             Wait { label: 1, ..Wait::default() }.label(),
             Component::translate("gui.waitingForResponse.button.inactive", vec![Arg::Text("4".into())])
         );
+    }
+
+    /// The scroll bar of a multi-line field is held by the mouse, its right edge included, and scrolls
+    /// the text instead of selecting it.
+    #[test]
+    fn multi_line_scroll_bar_is_dragged() {
+        use crate::gui::tests_opt;
+        use crate::widgets::{Cursor, take_cursor};
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(1600, 900);
+        let text = "a\\n".repeat(20);
+        let json = format!(
+            r#"{{"type":"notice","title":"T","inputs":[{{"type":"text","key":"m","label":"M","max_length":99,"initial":"{text}","multiline":{{}}}}]}}"#
+        );
+        let mut s = Screen::new(parse(&json).unwrap(), false);
+        let draw = |s: &mut Screen, gui: &mut Gui, mouse| {
+            take_cursor();
+            s.draw(gui, &e.queue, mouse, None, &[], crate::widgets::MenuBackdrop::default());
+            take_cursor()
+        };
+        draw(&mut s, &mut gui, None);
+        let ui = s.ui.as_ref().unwrap();
+        let mt = &ui.multis[0];
+        let top = ui.panel.list.as_ref().map_or(0, |l| l.y - l.scroll.floor() as i32);
+        let (x, y) = ((ui.origin + mt.x + mt.w) as f32, (top + mt.y + 5) as f32);
+        assert_eq!(draw(&mut s, &mut gui, Some((x + 6.5, y))), Cursor::Hand, "right edge");
+        let button = |state| WindowEvent::MouseInput {
+            device_id: winit::event::DeviceId::dummy(),
+            state,
+            button: MouseButton::Left,
+        };
+        let moved = WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(0.0, 0.0),
+        };
+        let none = ModifiersState::empty();
+        s.input(&button(ElementState::Pressed), Some((x + 3.0, y)), &gui, none, false);
+        assert_eq!(draw(&mut s, &mut gui, Some((x + 3.0, y))), Cursor::ResizeNs);
+        s.input(&moved, Some((x + 3.0, y + 3.0)), &gui, none, false);
+        let scroll = |s: &Screen| s.ui.as_ref().unwrap().multis[0].scroll;
+        let held = scroll(&s);
+        assert!(held > 3.0, "{held}");
+        s.input(&button(ElementState::Released), Some((x + 3.0, y + 3.0)), &gui, none, false);
+        s.input(&moved, Some((x + 3.0, y + 9.0)), &gui, none, false);
+        assert_eq!(scroll(&s), held);
     }
 
     #[test]

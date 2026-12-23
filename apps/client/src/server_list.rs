@@ -836,6 +836,7 @@ fn draw_hover_icons(gui: &mut Gui, (x, y): (i32, i32), i: usize, last: bool, mou
     let right = (16..32).contains(&rx) && (0..32).contains(&ry);
     let join = if right { "server_list/join_highlighted" } else { "server_list/join" };
     gui.sprite(join, xf, yf, 32.0, 32.0, 0xffff_ffff);
+    widgets::button_cursor(right || left && (top && i > 0 || bottom && !last), true);
     if i > 0 {
         let s = if left && top { "server_list/move_up_highlighted" } else { "server_list/move_up" };
         gui.sprite(s, xf, yf, 32.0, 32.0, 0xffff_ffff);

@@ -317,6 +317,7 @@ impl Confirm {
             });
             let sprite = if hovered { "widget/button_highlighted" } else { "widget/button" };
             gui.sprite(sprite, *x as f32, *by as f32, *bw as f32, 20.0, 0xffff_ffff);
+            crate::widgets::button_cursor(hovered, true);
             let lw = rc_text::width(gui, label);
             gui.text(q, label, (x + bw / 2 - lw / 2) as f32, (by + 6) as f32, 0xffff_ffff, true, 0);
         }
@@ -429,6 +430,8 @@ pub fn draw_overlay(
 ) {
     let mouse = chat.test_mouse.or(mouse);
     if let Some(c) = &mut chat.confirm {
+        // The screen underneath, no longer drawn by the game, has no say in the mouse's shape.
+        crate::widgets::take_cursor();
         c.draw(gui, q, mouse, backdrop);
         return;
     }
@@ -466,6 +469,58 @@ pub fn clickable_under(
 /// Style that calls for the hand: action on click, or text to insert with Shift.
 fn wants_hand(s: &CharStyle, shift: bool) -> bool {
     s.click.is_some() || shift && s.insertion.is_some()
+}
+
+/// What a click in the open chat still asks of the application.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ChatClick {
+    Done,
+    /// Action of the clicked text.
+    Event(ClickEvent),
+    /// "Leave Bed" pressed.
+    LeaveBed,
+}
+
+/// Click at `m` in the open chat, in the game's order: suggestion list (whatever the button), then
+/// text of the messages (Shift: its insertion goes to the field, and the click goes on), then
+/// "Leave Bed" and the input field, which gets the focus back.
+pub(crate) fn click_in_chat(
+    cmd: &mut crate::commands::CommandUi,
+    chat: &mut crate::chat::Chat,
+    bed: &mut crate::bed::Bed,
+    gui: &Gui,
+    m: (f32, f32),
+    left: bool,
+    shift: bool,
+) -> ChatClick {
+    if cmd.click(chat, m) || !left {
+        return ChatClick::Done;
+    }
+    match chat.style_at(gui, m) {
+        Some(CharStyle { insertion: Some(text), .. }) if shift => {
+            if chat.insert_text(&text, false) {
+                cmd.text_changed(chat);
+            }
+        }
+        Some(CharStyle { click: Some(ev), .. }) if !shift => return ChatClick::Event((*ev).clone()),
+        _ => {}
+    }
+    let double = chat.last_click.is_some_and(|(t, p)| t.elapsed().as_millis() < 250 && p == m);
+    chat.last_click = Some((Instant::now(), m));
+    if bed.over_button((gui.width, gui.height), m) {
+        bed.leave_focused = true;
+        return ChatClick::LeaveBed;
+    }
+    if chat.field_click(gui, m, shift, double) {
+        bed.leave_focused = false;
+    }
+    ChatClick::Done
+}
+
+/// Opens a confirmation: the chat it comes back to is laid out again, the focus on its field.
+pub(crate) fn ask(chat: &mut crate::chat::Chat, bed: &mut crate::bed::Bed, c: Confirm) {
+    bed.leave_focused = false;
+    chat.confirm = Some(c);
 }
 
 impl crate::App {
@@ -517,9 +572,9 @@ impl crate::App {
             return false;
         }
         match event {
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+            WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 if let Some(m) = self.gui_mouse() {
-                    self.chat_click_at(m, self.mods.shift_key());
+                    self.chat_click_at(m, *button == MouseButton::Left, self.mods.shift_key());
                 }
                 true
             }
@@ -538,7 +593,7 @@ impl crate::App {
                 false
             }
             WindowEvent::Ime(Ime::Commit(t)) => {
-                if self.chat.type_text(t) {
+                if !self.bed.typing_blocked() && self.chat.type_text(t) {
                     self.cmd.text_changed(&mut self.chat);
                 }
                 true
@@ -566,31 +621,14 @@ impl crate::App {
         }
     }
 
-    /// Left click in the chat screen (`m` in interface units): suggestion list,
-    /// then message text (Shift: insertion), then input field.
-    pub(crate) fn chat_click_at(&mut self, m: (f32, f32), shift: bool) {
-        if self.cmd.click(&mut self.chat, m) {
-            return;
-        }
+    /// Click in the chat screen (`m` in interface units; `left`: with the left button).
+    pub(crate) fn chat_click_at(&mut self, m: (f32, f32), left: bool, shift: bool) {
         let Some(r) = &self.renderer else { return };
-        let style = self.chat.style_at(&r.gui, m);
-        if let Some(s) = style {
-            if shift {
-                if let Some(ins) = &s.insertion {
-                    if self.chat.insert_text(ins, false) {
-                        self.cmd.text_changed(&mut self.chat);
-                    }
-                    return;
-                }
-            } else if let Some(ev) = &s.click {
-                self.click_event(ev, Origin::Chat);
-                return;
-            }
+        match click_in_chat(&mut self.cmd, &mut self.chat, &mut self.bed, &r.gui, m, left, shift) {
+            ChatClick::Done => {}
+            ChatClick::Event(ev) => self.click_event(&ev, Origin::Chat),
+            ChatClick::LeaveBed => self.leave_bed(),
         }
-        let Some(r) = &self.renderer else { return };
-        let double = self.chat.last_click.is_some_and(|(t, p)| t.elapsed().as_millis() < 250 && p == m);
-        self.chat.last_click = Some((Instant::now(), m));
-        self.chat.field_click(&r.gui, m, shift, double);
     }
 
     /// Action of a click on a text.
@@ -601,7 +639,7 @@ impl crate::App {
                     return;
                 }
                 if self.chat.settings.links_prompt {
-                    self.chat.confirm = Some(Confirm::new(Kind::Link(ev.value.clone()), origin));
+                    ask(&mut self.chat, &mut self.bed, Confirm::new(Kind::Link(ev.value.clone()), origin));
                 } else {
                     open_url(&ev.value);
                 }
@@ -644,6 +682,7 @@ impl crate::App {
             // scroll reset to the bottom as when the game leaves the chat screen).
             "custom" if ev.value == crate::chat::GO_TO_RESTRICTIONS && origin == Origin::Chat => {
                 self.chat.reset_scroll();
+                self.bed.leave_focused = false;
                 self.menus.open(crate::menus::Id::Restrictions, false);
             }
             "custom" => {
@@ -679,7 +718,7 @@ impl crate::App {
             }
             Some((key, accept)) => {
                 let kind = Kind::Command { command: command.to_owned(), key, accept };
-                self.chat.confirm = Some(Confirm::new(kind, origin));
+                ask(&mut self.chat, &mut self.bed, Confirm::new(kind, origin));
             }
         }
     }
@@ -740,6 +779,11 @@ pub(crate) mod tests {
     /// Openings asked for since the last call.
     pub(crate) fn take_opened() -> Vec<String> {
         OPENED.take()
+    }
+
+    /// The confirmation of a link to `url` clicked in the chat.
+    pub(crate) fn link_confirmation(url: &str) -> Confirm {
+        Confirm::new(Kind::Link(url.to_owned()), Origin::Chat)
     }
 
     /// A local file link opens a file (screenshot) as well as a folder (the performance profile
