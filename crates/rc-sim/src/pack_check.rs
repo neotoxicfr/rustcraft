@@ -1714,7 +1714,7 @@ mod tests {
 
     /// Refusal of the base pack with these files placed on top.
     fn with(vanilla: &(Jar, Arc<rc_data::VersionData>), files: &[(&str, &str)]) -> Option<String> {
-        let mut jar = Jar { files: vanilla.0.files.clone(), origins: Default::default() };
+        let mut jar = Jar { files: vanilla.0.files.clone(), origins: Default::default(), generation: Default::default() };
         for (path, json) in files {
             jar.files.insert(format!("data/t/{path}.json"), Arc::from(json.as_bytes()));
         }
@@ -1746,7 +1746,7 @@ mod tests {
         assert!(!packs.is_empty(), "no feature pack in the jar");
         for pack in packs {
             let root = format!("{prefix}{pack}/");
-            let mut jar = Jar { files: v.0.files.clone(), origins: Default::default() };
+            let mut jar = Jar { files: v.0.files.clone(), origins: Default::default(), generation: Default::default() };
             for (k, bytes) in &v.0.files {
                 if let Some(k) = k.strip_prefix(&root).filter(|k| !k.contains("/tags/")) {
                     jar.files.insert(k.to_owned(), bytes.clone());
