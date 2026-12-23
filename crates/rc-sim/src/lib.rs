@@ -134,6 +134,8 @@ mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a 
 #[cfg(test)]
 mod tests_ecarts_m02; // clicks on a block: block then item, triggers, limits, spectators, lecterns
 #[cfg(test)]
+mod tests_ecarts_m04; // hoppers on double chests and shelves, dispensers on mobs, stands and rails
+#[cfg(test)]
 mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
 mod thorns; // G5-F02d: player thorns
 mod tests_g5f02d;

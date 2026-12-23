@@ -292,9 +292,12 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// packets are the same: with its item written as a number again 834d2be1…91f7 comes back (measured).
 /// Then ECART-M11: player boxes in single precision, like the game's; with the former double sizes
 /// alone c04463ec…0aee, 335,290 comes back, the value of the code before (measured).
+/// Then ECART-M04: a mob shows the change of any slot at its next tick, not of its main hand alone
+/// at the end of the same one; with the former comparison put back 25b2b3c1…5dac, 335,290 comes
+/// back (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("25b2b3c17fbdaa5a1288136793a803b5d034d2aaa7849503634c6e10a7f15dac", 335_290);
+    ("585ad3cae2c00b93465d0db501078884f9e025a5896bf681e8d665192b91461c", 335_291);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
@@ -483,8 +486,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // of its own. AUDIT-107: -48, the announced item of the wild family boxed (`wild::Wild`),
         // which leaves room for the boxed profile of a fox's feeder. ECART-M13 and ECART-M14: +16,
         // the item in use (number, hand, vibrations) beside the boxed swing of the arm and the boxed
-        // profile of the feeder; each set alone fitted in the padding.
-        ("Mob", size_of::<Mob>(), 6928),
+        // profile of the feeder; each set alone fitted in the padding. ECART-M04: -16, the
+        // announced item of the wild family gone.
+        ("Mob", size_of::<Mob>(), 6912),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1640),
@@ -502,7 +506,7 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("aquatic::Aqua", size_of::<super::aquatic::Aqua>(), 36),
         ("sealife::Aqua", size_of::<super::sealife::Aqua>(), 176),
         ("brainy::Bm", size_of::<super::brainy::Bm>(), 168),
-        ("wild::Wild", size_of::<super::wild::Wild>(), 256),
+        ("wild::Wild", size_of::<super::wild::Wild>(), 240),
         ("nether::Neth", size_of::<super::nether::Neth>(), 32),
         ("piglins::Pig", size_of::<super::piglins::Pig>(), 192),
         ("recent::Rec", size_of::<super::recent::Rec>(), 432),
