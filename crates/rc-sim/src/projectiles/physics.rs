@@ -503,7 +503,8 @@ impl Server {
         }
     }
 
-    /// The mob, minecart or boat the installed player rides.
+    /// The mob, minecart or boat the installed player rides (what else it may sit on:
+    /// [`Server::player_seat_or_vehicle`]).
     pub(crate) fn player_vehicle_id(&self) -> Option<i32> {
         self.mobs.mounts.riding.vehicle.or(self.pcart.vehicle)
     }
@@ -522,7 +523,7 @@ impl Server {
             None => {
                 let owner = p.owner?;
                 let (_, c) = self.kept_players().find(|(_, c)| c.uuid == owner && self.stands_here(&c.client_world))?;
-                Some(self.root_of(c.player_id, c.vehicle_id().or(c.seat)))
+                Some(self.root_of(c.player_id, c.vehicle_id()))
             }
         }
     }
@@ -625,23 +626,21 @@ impl Server {
         {
             return;
         }
+        if !self.vehicle_may_pass(self.rides.riders(p.id), &t.dim) {
+            return;
+        }
+        let at = crate::portal::Stance { pos: p.pos, yaw: p.yaw, pitch: p.pitch };
         let (vel, yaw, pitch) = crate::portal::transition_motion(&t, p.vel, p.yaw, p.pitch);
         if t.dim == self.dim.name {
             (p.pos, p.old_pos, p.vel, p.yaw, p.pitch) = (t.pos, t.pos, vel, yaw, pitch);
+            let seen = crate::portal::told_at(p.id, p.pos, p.vel, [p.yaw, p.pitch], p.on_ground);
             if p.track.observers.any() {
-                let tp = rc_proto_v777::entity::TeleportEntity {
-                    id: p.id,
-                    pos: p.pos,
-                    velocity: p.vel,
-                    yaw: p.yaw,
-                    pitch: p.pitch,
-                    relative: 0,
-                    on_ground: p.on_ground,
-                };
+                let tp = seen.clone();
                 self.to_audience(crate::lan::Audience::of(p.track.observers), || {
                     let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Teleport(tp)));
                 });
             }
+            self.riders_pass_here(p.id, at, &t, seen);
             return;
         }
         let mut copy = p.clone();
@@ -650,7 +649,7 @@ impl Server {
         copy.track = Default::default();
         let ep = self.dims.ents.remove(&p.id).unwrap_or_default();
         let dim = t.dim.clone();
-        let riders = self.riders_packed(p.id);
+        let (riders, players) = self.riders_leave(p.id, p.uuid, at, &t);
         self.in_world(&dim, |s| {
             let id = s.proj_new_id();
             copy.id = id;
@@ -661,6 +660,7 @@ impl Server {
             s.rides_settle(Some(t.pos));
         });
         self.place_transition_ticket(&t);
+        self.dims.following.extend(players);
     }
 
     /// First tick of a projectile: `projectile_shoot` event at its position, emitted by

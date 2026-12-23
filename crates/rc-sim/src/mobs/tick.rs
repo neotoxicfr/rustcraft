@@ -144,15 +144,13 @@ impl Server {
         }
         // Frozen too: a function run by the player's own tick may have killed one.
         self.bolts_post();
-        if runs {
-            // Arrows and bolts of mobs, witch potions, golem snowballs, drowned tridents,
-            // fireballs, wind charges, llama spits: common projectile engine.
-            self.fangs_post();
-            self.end_world_post(); // Crystals
-            self.ominous_items_post(); // Ominous item spawners
-            if with_player {
-                self.player_pushes_mobs(); // player push: also stopped when frozen
-            }
+        // Arrows and bolts of mobs, witch potions, golem snowballs, drowned tridents, fireballs, wind
+        // charges, llama spits: common projectile engine. Removals and tracking go on when frozen.
+        self.fangs_post();
+        self.end_world_post(); // Crystals
+        self.ominous_items_post(); // Ominous item spawners
+        if runs && with_player {
+            self.player_pushes_mobs(); // player push: also stopped when frozen
         }
         if with_player {
             self.cubes_player_touch();

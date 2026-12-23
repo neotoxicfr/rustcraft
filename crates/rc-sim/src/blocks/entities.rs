@@ -515,7 +515,7 @@ impl Server {
     /// The clients that now see primed TNT or falling block `e` are given it, those that no longer
     /// do lose it.
     pub(crate) fn sim_show(&self, e: &mut SimEntity) {
-        let at = (!e.removed).then(|| self.shown_from(e.pos, 10));
+        let at = (!e.removed).then(|| self.shown_with_riders(e.id, e.pos, 10));
         e.observers = self.update_shown(e.observers, e.id, at, |s| s.sim_pair(e));
     }
 

@@ -351,6 +351,7 @@ impl Server {
             nbtio::remove(&mut rest, "Team");
             return self.ent_set_nbt(e, &rest);
         }
+        self.rides.disturbed(self.ent_id(e));
         // G5-F06: minecart read back (`load`), identifier and UUID kept.
         if let E::Other(i) = e
             && let Some((k, mut c)) = self.cart_take(i)

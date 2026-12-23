@@ -242,7 +242,7 @@ impl Server {
 
     /// The clients that now see fangs `f` are given them, those that no longer do lose them.
     pub(crate) fn fangs_show(&self, f: &mut Fangs) {
-        let at = (!f.removed).then(|| self.shown_from(f.pos, 6));
+        let at = (!f.removed).then(|| self.shown_with_riders(f.id, f.pos, 6));
         f.observers = self.update_shown(f.observers, f.id, at, |s| s.fangs_pair(f));
     }
 

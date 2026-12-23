@@ -636,6 +636,9 @@ pub(crate) struct Dims {
     pub world_ticked_by_game_tick: String,
     /// The world whose tick runs now, and the current player if it left that world meanwhile.
     pub running_tick: RunningWorldTick,
+    /// Players aboard an entity that went to another world during its own tick: they follow right
+    /// after it ([`Server::players_follow`]).
+    pub following: Vec<crate::portal::PlayerAboard>,
     /// Whether the host left its world by a command during that world's tick, this tick: the
     /// world it reached then ticks with the host present ([`WorldTicker::HostArrived`]).
     pub host_left_during_world_tick: bool,
@@ -687,6 +690,7 @@ impl Server {
         swap(&mut self.carts, &mut w.carts); // G5-F06: minecarts
         swap(&mut self.rides, &mut w.rides);
         swap(&mut self.deco, &mut w.deco); // decorations
+        swap(&mut self.deco.seat, &mut w.deco.seat); // the player's, like its other vehicles
         swap(&mut self.mobs.ill.fangs, &mut w.fangs); // L9-TICK
         swap(&mut self.life.sign_editors, &mut w.sign_editors); // L9-TICK
         swap(&mut self.walk.left, &mut w.left); // L10-ORDER
@@ -1006,13 +1010,16 @@ impl Server {
     pub(crate) fn dims_tick(&mut self) {
         self.dims_read_player();
         let runs = self.cmd.ticking.runs(); // frozen (`tick freeze`): only the player ticks
+        let others_tick = runs || self.others_carry_player();
         if runs {
             self.gateways_tick();
+        }
+        if others_tick {
             self.drops_portal_tick();
         }
         self.mobs_portal_tick(); // frozen too: a vehicle that carries a player still ticks
         self.carts_portal_tick(); // G5-F06
-        if runs {
+        if others_tick {
             self.crystals_portal_tick();
         }
         self.player_portal_tick();
@@ -1214,12 +1221,13 @@ impl Server {
             self.tick_block_entities();
         }
         if !portals_already_ticked {
-            if runs {
+            let others_tick = runs || self.others_carry_player();
+            if others_tick {
                 self.drops_portal_tick();
             }
             self.mobs_portal_tick(); // frozen too, like the walk above
             self.carts_portal_tick();
-            if runs {
+            if others_tick {
                 self.crystals_portal_tick();
             }
         }
@@ -1577,6 +1585,11 @@ impl Server {
 
     /// Player dimension change (other dimension): its client keeps all of its player's data.
     pub(crate) fn change_dimension(&mut self, t: Transition) {
+        self.change_dimension_then(t, |_| {});
+    }
+
+    /// The same, then `arrived` with the player in the world it reached.
+    pub(crate) fn change_dimension_then(&mut self, t: Transition, arrived: impl FnOnce(&mut Server)) {
         let (from, to) = (self.dim.name.clone(), t.dim.clone());
         self.change_dimension_keeping(t, KEEP_ALL_DATA);
         self.s9_dimension(&from, &to); // S9: `changed_dimension`, `nether_travel`
@@ -1584,6 +1597,7 @@ impl Server {
         if to != NETHER {
             self.dims.entered_nether = None;
         }
+        arrived(self);
         self.finish_the_tick_of_the_world_left();
     }
 

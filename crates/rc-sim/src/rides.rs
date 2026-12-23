@@ -23,10 +23,13 @@ use crate::decoration::DKind;
 use crate::lan::Audience;
 use crate::minecart::{Cart, KeptPassenger};
 use crate::mobs::mob::{Ent, Mob, Passenger, add_player_passenger};
+use crate::mobs::mth::block_of;
 use crate::mobs::recent::vibration::Src;
 use crate::mobs::species::Kind;
+use crate::mobs::track::ShownFrom;
 use crate::nbtio;
 use crate::server::Server;
+use crate::tag_bits::TagId;
 use crate::walk::Fam;
 
 /// What a vehicle that is neither a mob, a minecart nor a boat carries.
@@ -78,6 +81,16 @@ impl Rides {
     /// Vehicle `id` was read with passengers: made real by the next [`Server::rides_settle`].
     pub(crate) fn arrives(&mut self, id: i32) {
         self.arriving.push(id);
+    }
+
+    /// Entity `id` was changed or moved from outside: what rides it, and what it rides with, is seated
+    /// anew at the next tick.
+    pub(crate) fn disturbed(&mut self, id: i32) {
+        for vid in [Some(id), self.vehicle_of(id)].into_iter().flatten() {
+            if let Some(c) = self.under.get_mut(&vid) {
+                c.still_at = None;
+            }
+        }
     }
 
     /// Something other than a player rides: the walk has riders to skip and to tick.
@@ -185,7 +198,7 @@ impl Server {
     }
 
     /// Entity `id` put at `pos`, without a word to the clients (a rider's place is the vehicle's).
-    fn put_other_at(&mut self, id: i32, pos: [f64; 3]) {
+    pub(crate) fn put_other_at(&mut self, id: i32, pos: [f64; 3]) {
         match self.place_of(id) {
             Some(Place::Still(c, k) | Place::Deco(c, k)) => {
                 if nbtio::f64s::<3>(self.entities[&c][k].1.get("Pos")) != Some(pos) {
@@ -308,6 +321,12 @@ impl Server {
             None => 0,
         };
         (range, self.riders_of(id))
+    }
+
+    /// What the tracking reads of `id`, neither a mob nor a player, standing at `pos` with a range of
+    /// `chunks` of its own: the largest one among it and all it carries.
+    pub(crate) fn shown_with_riders(&self, id: i32, pos: [f64; 3], chunks: i32) -> ShownFrom {
+        self.shown_from(pos, self.tracking_with_passengers(chunks, self.rides.riders(id)))
     }
 
     /// Players holding `id`; `None` when its kind is announced to every player.
@@ -518,7 +537,7 @@ impl Server {
     }
 
     /// The installed player sits on `vid`, neither a mob, a minecart nor a boat (`event`: with its
-    /// game event); false when it is not here.
+    /// game event and its criterion); false when it is not here.
     pub(crate) fn player_boards_other(&mut self, vid: i32, event: bool) -> bool {
         let Some(at) = self.other_pos(vid) else { return false };
         // The previous vehicle is left first.
@@ -526,8 +545,8 @@ impl Server {
         let me = self.player_passenger();
         self.deco.seat = Some(vid);
         self.player_stands_up_to_ride();
-        self.prog.ride_started = true;
         if event {
+            self.prog.ride_started = true;
             self.game_event_at("minecraft:entity_mount", at, Some(Ent::Player));
         }
         self.link(vid, me, None);
@@ -588,8 +607,18 @@ impl Server {
         }
     }
 
-    /// Mob `m` (out of the list) gets off a vehicle that is neither a mob, a minecart nor a boat: on
-    /// top of it, or where it is once that vehicle is gone. False if it rides none.
+    /// Where a living entity of `size` standing at `from` gets off `vid`, neither a mob, a minecart nor
+    /// a boat: on top of it, or in the free room nearest to `from`, no lower than the vehicle, once
+    /// that vehicle is gone or if it stands in a portal block.
+    pub(crate) fn off_other_vehicle(&self, vid: i32, from: [f64; 3], (w, h): (f32, f32)) -> [f64; 3] {
+        match self.other_pos(vid) {
+            Some(at) if !self.btag_id(block_of(at), TagId::Portals) => [at[0], at[1] + self.seat_height(vid), at[2]],
+            gone => self.dismount_free(gone.map_or(from[1], |at| at[1]), from, f64::from(w), f64::from(h)),
+        }
+    }
+
+    /// Mob `m` (out of the list) gets off a vehicle that is neither a mob, a minecart nor a boat
+    /// ([`Server::off_other_vehicle`]). False if it rides none.
     pub(crate) fn mob_leaves_other(&mut self, m: &mut Mob) -> bool {
         let Some(vid) = self.unlink(m.id) else { return false };
         m.mount.vehicle = None;
@@ -598,10 +627,8 @@ impl Server {
         let at = self.other_pos(vid);
         let src = Src::Living(Ent::Mob(m.id));
         self.game_event_src("minecraft:entity_dismount", at.unwrap_or_else(|| m.pos()), Some(src), None);
-        if !m.removed
-            && let Some(at) = at
-        {
-            m.place([at[0], at[1] + self.seat_height(vid), at[2]]);
+        if !m.removed {
+            m.place(self.off_other_vehicle(vid, m.pos(), (m.width(), m.height())));
         }
         m.old = m.pos();
         m.needs_sync = true;
@@ -618,8 +645,8 @@ impl Server {
         } else if let Some(c) = self.cart_ref(vid) {
             (Some(c.pos), size.map(|s| self.stand_off_cart(id, c, s)))
         } else {
-            let at = self.other_pos(vid);
-            (at, at.filter(|_| size.is_some()).map(|p| [p[0], p[1] + self.seat_height(vid), p[2]]))
+            let from = self.other_pos(id);
+            (self.other_pos(vid), from.zip(size).map(|(from, size)| self.off_other_vehicle(vid, from, size)))
         };
         self.set_down(id, at, to);
         true
@@ -642,9 +669,9 @@ impl Server {
     }
 
     fn stand_off_mob(&self, id: i32, v: &Mob, (w, h): (f32, f32)) -> [f64; 3] {
-        if v.removed {
+        if v.removed || self.btag_id(block_of(v.pos()), TagId::Portals) {
             let p = self.other_pos(id).unwrap_or_else(|| v.pos());
-            return [p[0], p[1].max(v.pos()[1]), p[2]];
+            return self.dismount_free(v.pos()[1], p, f64::from(w), f64::from(h));
         }
         self.dismount_location(v, w, &[(w, h)])
     }
@@ -779,8 +806,16 @@ impl Server {
 
     // ---------- Tick ----------
 
-    /// Tick of slot `i` of family `f` when something rides ([`Rides::walked`]): a rider waits for
-    /// its vehicle, a vehicle's riders tick after it. Mobs, minecarts and boats look after their own.
+    /// The entity of slot `i` of family `f`, at `pos`, lives when the walk meets it now: its chunk ticks
+    /// entities, and it did not come back to such a chunk during this walk.
+    fn meets_to_tick(&self, f: Fam, i: usize, pos: [f64; 3]) -> bool {
+        let ticks = if f == Fam::Deco { self.deco_ticks_at(pos) } else { self.entity_ticks_at(pos) };
+        ticks && self.fam_rank(f, i).is_some_and(|rank| rank & 1 == 0)
+    }
+
+    /// Tick of slot `i` of family `f` when something rides ([`Rides::walked`]) or when the game is
+    /// frozen under a player seated on such an entity: a rider waits for its vehicle, a vehicle's
+    /// riders tick after it if it ticked itself. Mobs, minecarts and boats look after their own.
     pub(crate) fn visit_with_riders(&mut self, f: Fam, i: usize) {
         let id = match f {
             Fam::Cart => self.carts.list.get(i).and_then(|c| c.as_ref()).map(|c| c.id),
@@ -794,14 +829,34 @@ impl Server {
             Fam::Deco => self.deco_live_id(i),
             _ => None,
         };
-        let Some(id) = id else { return self.fam_visit(f, i) };
+        // Frozen: what is in no pair waits, except the families that sort out their own.
+        let frozen = !self.cmd.ticking.runs();
+        let Some(id) = id else {
+            if !frozen || crate::walk::FROZEN & crate::walk::bit(f) != 0 {
+                self.fam_visit(f, i);
+            }
+            return;
+        };
         if self.rides.carried(id) {
             return;
         }
+        if f == Fam::Cart {
+            return self.fam_visit(f, i);
+        }
+        if frozen && !self.passengers_carry_player(self.rides.riders(id), id) {
+            return;
+        }
+        let lives = self.other_pos(id).is_some_and(|pos| self.meets_to_tick(f, i, pos));
         self.fam_visit(f, i);
-        if f != Fam::Cart {
+        if lives {
             self.tick_carried(id);
         }
+    }
+
+    /// A player sits on an entity that is neither a mob, a minecart nor a boat: that entity is never
+    /// frozen.
+    pub(crate) fn others_carry_player(&self) -> bool {
+        self.rides.under.iter().any(|(&vid, c)| self.passengers_carry_player(&c.riders, vid))
     }
 
     /// Vehicles that never tick themselves (displays, interactions): their riders, after the walk.
@@ -809,9 +864,11 @@ impl Server {
         if self.rides.under.is_empty() {
             return;
         }
+        let runs = self.cmd.ticking.runs();
         let vehicles: Vec<i32> = self.rides.under.keys().copied().collect();
         for vid in vehicles {
             if !self.rides.carried(vid)
+                && (runs || self.passengers_carry_player(self.rides.riders(vid), vid))
                 && matches!(self.place_of(vid), Some(Place::Still(..)))
                 && self.other_pos(vid).is_some_and(|p| self.entity_ticks_at(p))
             {
@@ -893,6 +950,11 @@ impl Server {
             self.mobs.list.put(i, m);
             return;
         }
+        // Its own chunk must tick too: it may hang over the next one.
+        if !self.entity_ticks_at(m.pos()) {
+            self.mobs.list.put(i, m);
+            return;
+        }
         m.vel = [0.0; 3];
         self.tick_mob(&mut m);
         if m.mount.vehicle == Some(vid)
@@ -906,18 +968,23 @@ impl Server {
     }
 
     /// Rider `id`, neither a mob nor a player, ticked by its vehicle: motion zeroed, its own tick,
-    /// back on its seat, then its own riders.
+    /// back on its seat, then its own riders if it ticked.
     pub(crate) fn tick_other_rider(&mut self, vid: i32, id: i32) {
+        let pos = self.other_pos(id).unwrap_or_default();
         self.stop_other(id);
-        match self.place_of(id) {
-            Some(Place::Slot(f, i)) => self.fam_visit(f, i),
-            Some(Place::Deco(..)) => {
-                if let Some(i) = self.deco_live_slot(id) {
-                    self.fam_visit(Fam::Deco, i);
-                }
+        let slot = match self.place_of(id) {
+            Some(Place::Slot(f, i)) => Some((f, i)),
+            Some(Place::Deco(..)) => self.deco_live_slot(id).map(|i| (Fam::Deco, i)),
+            _ => None,
+        };
+        let lives = match slot {
+            Some((f, i)) => {
+                let lives = self.meets_to_tick(f, i, pos);
+                self.fam_visit(f, i);
+                lives
             }
-            _ => {}
-        }
+            None => self.entity_ticks_at(pos),
+        };
         // Gone, before or during its tick.
         let Some(place) = self.place_of(id) else {
             self.unlink(id);
@@ -935,7 +1002,7 @@ impl Server {
         {
             self.edit_kept_at(id, c, k, |n| nbtio::set(n, "fall_distance", Nbt::Double(0.0)));
         }
-        if !matches!(place, Place::Slot(Fam::Cart, _)) {
+        if lives && !matches!(place, Place::Slot(Fam::Cart, _)) {
             self.tick_carried(id);
         }
     }
@@ -1139,9 +1206,16 @@ impl Server {
     }
 
     /// The installed player put back on the entity of UUID `u`, not a mob, it left the world on:
-    /// without game event.
-    pub(crate) fn player_boards_again(&mut self, u: u128) {
-        let Some(E::Other(id) | E::Item(id) | E::Orb(id)) = self.ent_by_uuid(u) else { return };
+    /// without game event nor criterion.
+    pub(crate) fn player_boards_other_again(&mut self, u: u128) {
+        // The views the commands read are drawn once per tick: what has just arrived is in the lists.
+        let crystals = self.mobs.end.crystals.iter().map(|c| (c.uuid, c.id));
+        let projectiles = self.proj.list.iter().map(|p| (p.uuid, p.id));
+        let arrived = crystals.chain(projectiles).find(|(uuid, _)| *uuid == u).map(|(_, id)| id);
+        let id = match (arrived, self.ent_by_uuid(u)) {
+            (Some(id), _) | (None, Some(E::Other(id) | E::Item(id) | E::Orb(id))) => id,
+            _ => return,
+        };
         if self.cart_ref(id).is_some() {
             self.cart_ride_forced(id, E::Player);
         } else {
@@ -1265,10 +1339,14 @@ impl Server {
         }
     }
 
-    /// Entity `id`, neither a mob, a minecart nor a boat, goes through no portal: what rides passes
-    /// with its vehicle alone, and what carries a player waits for it to get off.
-    pub(crate) fn no_portal_for(&self, id: i32) -> bool {
-        self.rides.carried(id) || self.passengers_carry_player(self.rides.riders(id), id)
+    /// Entity `id`, neither a mob, a minecart nor a boat, rides: it goes through a portal with its
+    /// vehicle alone. Asked once per tick: its return delay runs out all the same.
+    pub(crate) fn no_portal_for(&mut self, id: i32) -> bool {
+        let rides = self.rides.carried(id);
+        if rides {
+            self.portal_delay_runs_out(id);
+        }
+        rides
     }
 
     /// What `id`, neither a mob, a minecart nor a boat and about to go to another world, carries: out

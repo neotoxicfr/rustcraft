@@ -348,14 +348,17 @@ impl Server {
                     Some(id) => {
                         on = match rider {
                             Some(r) if r.id == id => r.mount.vehicle,
-                            _ => sv.mobs.mob_ref_any(id).and_then(|m| m.mount.vehicle),
+                            _ => {
+                                let mob = sv.mobs.mob_ref_any(id).and_then(|m| m.mount.vehicle);
+                                mob.or_else(|| sv.rides.vehicle_of(id))
+                            }
                         }
                     }
                 }
             }
             false
         };
-        if aboard(self, self.player_vehicle_id()) {
+        if aboard(self, self.player_seat_or_vehicle()) {
             self.prog.ride_started = true;
         }
         let seats: smallvec::SmallVec<[Option<usize>; 8]> =
@@ -1158,9 +1161,9 @@ impl Server {
         ra == rb
     }
 
-    /// Do the player and the mob share a root vehicle (a mob, a minecart or a boat)?
+    /// Do the player and the mob share a root vehicle, whatever it is?
     pub(crate) fn player_same_root(&self, m: &Mob) -> bool {
-        let Some(pv) = self.player_vehicle_id() else { return false };
+        let Some(pv) = self.player_seat_or_vehicle() else { return false };
         self.root_of(-1, Some(pv)) == self.root_of(m.id, m.mount.vehicle)
     }
 
@@ -1210,7 +1213,7 @@ impl Server {
         let Some(root) = self.player_root_vehicle() else { return false };
         self.lan.as_ref().is_some_and(|l| {
             let states = l.guests.iter().filter_map(|g| g.ctx.as_ref());
-            states.filter_map(|c| c.vehicle_id().or(c.seat)).any(|v| self.root_of(-1, Some(v)) == root)
+            states.filter_map(|c| c.vehicle_id()).any(|v| self.root_of(-1, Some(v)) == root)
         })
     }
 
@@ -1279,8 +1282,14 @@ impl Server {
         }
         // Whatever they carry, minecarts and kept entities included, before the player takes its seat.
         self.rides_settle(None);
+        self.player_boards_again(attach);
+    }
+
+    /// The installed player back on the entity of UUID `attach`, which it was riding when it left the
+    /// world with it.
+    pub(crate) fn player_boards_again(&mut self, attach: u128) {
         let Some(i) = self.mobs.index_of_uuid(attach) else {
-            self.player_boards_again(attach);
+            self.player_boards_other_again(attach);
             return;
         };
         let Some(mut v) = self.mobs.list.take(i) else { return };

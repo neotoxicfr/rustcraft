@@ -370,11 +370,15 @@ impl Server {
         }
         let p = self.other_pos(id)?;
         self.game_event_at("minecraft:entity_dismount", p, Some(Ent::Player));
+        if self.btag_id(crate::mobs::mth::block_of(p), crate::tag_bits::TagId::Portals) {
+            let (w, h, _) = self.player_dims();
+            return Some(self.dismount_free(p[1], self.pos, w, h));
+        }
         Some(top)
     }
 
-    /// Cushion removed under the player: they get down without sound, in its place (at least at the height
-    /// of the cushion).
+    /// Cushion removed under the player: they get down without sound, in the free room nearest to
+    /// their place (at least at the height of the cushion).
     pub(super) fn cushion_ejected(&mut self, id: i32, at: Option<[f64; 3]>) {
         if self.deco.seat != Some(id) {
             return;
@@ -387,7 +391,8 @@ impl Server {
         if let Some(p) = at {
             self.game_event_at("minecraft:entity_dismount", p, Some(Ent::Player));
         }
-        self.set_down_from_vehicle([self.pos[0], y, self.pos[2]]);
+        let (w, h, _) = self.player_dims();
+        self.set_down_from_vehicle(self.dismount_free(y, self.pos, w, h));
     }
 }
 

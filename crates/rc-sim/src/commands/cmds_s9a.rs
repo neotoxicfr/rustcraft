@@ -524,7 +524,7 @@ impl Server {
     pub(crate) fn vehicle_of(&self, e: E) -> Option<E> {
         let vehicle = match e {
             E::Player => self.player_seat_or_vehicle(),
-            E::OtherPlayer(id) => self.other_player(id).and_then(|c| c.vehicle_id().or(c.seat)),
+            E::OtherPlayer(id) => self.other_player(id).and_then(|c| c.vehicle_id()),
             E::Mob(i) => self.mobs.get(i).and_then(|m| m.mount.vehicle),
             E::Item(i) | E::Orb(i) | E::Other(i) => self.rides.vehicle_of(i),
         };

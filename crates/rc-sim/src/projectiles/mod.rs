@@ -879,7 +879,7 @@ impl Server {
 
     /// Pairs or unpairs it with each player by that player's own range and chunks.
     fn proj_update_observers(&self, p: &mut Proj) {
-        let at = (!p.removed).then(|| self.shown_from(p.pos, p.kind.range()));
+        let at = (!p.removed).then(|| self.shown_with_riders(p.id, p.pos, p.kind.range()));
         p.track.observers = self.update_observers(p.track.observers, at, |to, pair, shared| {
             self.to_audience(to, || {
                 if pair {
@@ -1076,7 +1076,7 @@ impl Server {
         // Frozen (`tick freeze`): projectiles, clouds and floats wait.
         let runs = self.cmd.ticking.runs();
         let mask = if runs { bit(Fam::Proj) | bit(Fam::Cloud) | bit(Fam::Hook) } else { 0 };
-        self.walk_alone(mask, move |s| s.proj_pre(runs), move |s| s.proj_post(runs, true));
+        self.walk_alone(mask, move |s| s.proj_pre(runs), move |s| s.proj_post(true));
     }
 
     /// Before the entity walk: network tracking, like the official server (the client receives
@@ -1104,10 +1104,8 @@ impl Server {
     /// arrows, gliding: its tick comes after the world, so what the walk sets this tick counts
     /// down from the next one), its pickups and spin attack, removed projectiles. `with_player`
     /// false: a world the installed player is absent from, without its parts.
-    pub(crate) fn proj_post(&mut self, runs: bool, with_player: bool) {
-        if runs {
-            self.clouds_post();
-        }
+    pub(crate) fn proj_post(&mut self, with_player: bool) {
+        self.clouds_post();
         if with_player {
             self.proj_player_tick();
             self.proj_player_touch();

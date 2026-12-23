@@ -1256,7 +1256,7 @@ impl Server {
         let pb = self.player_aabb();
         let ppos = self.pos;
         // Never the vehicle under it, even through the mob it rides.
-        let root = self.root_of(self.player_id, self.player_vehicle_id());
+        let root = self.root_of(self.player_id, self.player_seat_or_vehicle());
         for i in 0..self.carts.list.len() {
             let touched = self.carts.list[i].as_ref().is_some_and(|c| {
                 !c.removed && c.id != root && c.bbox().intersects(&pb) && self.teams_allow_push(None, Some(c.uuid))

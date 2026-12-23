@@ -29,7 +29,7 @@ impl Server {
             name: &self.name,
             pos: self.pos,
             bbox: self.player_aabb(),
-            root: self.root_of(self.player_id, self.player_vehicle_id()),
+            root: self.root_of(self.player_id, self.player_seat_or_vehicle()),
             asleep: self.life.vit.sleeping.is_some(),
         });
         let others = self.kept_players().map(|(_, c)| c).filter(|c| {

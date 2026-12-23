@@ -748,7 +748,12 @@ impl Server {
     /// Dismount in that case: passenger raised to the height of the minecart, then nearest free centre
     /// in their own w × h × w box (boxes of more than 4 blocks: kept as is).
     pub(crate) fn cart_dismount_free(&self, c: &Cart, at: [f64; 3], w: f64, h: f64) -> [f64; 3] {
-        let t = [at[0], at[1].max(c.pos[1]), at[2]];
+        self.dismount_free(c.pos[1], at, w, h)
+    }
+
+    /// The same off any vehicle, whose feet are at height `vehicle_y`.
+    pub(crate) fn dismount_free(&self, vehicle_y: f64, at: [f64; 3], w: f64, h: f64) -> [f64; 3] {
+        let t = [at[0], at[1].max(vehicle_y), at[2]];
         if w > 4.0 || h > 4.0 {
             return t;
         }

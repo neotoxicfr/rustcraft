@@ -276,7 +276,7 @@ impl Server {
 
     /// The clients that now see cloud `c` are given it, those that no longer do lose it.
     pub(crate) fn cloud_show(&self, c: &mut Cloud) {
-        let at = (!c.removed).then(|| self.shown_from(c.pos, 10));
+        let at = (!c.removed).then(|| self.shown_with_riders(c.id, c.pos, 10));
         c.observers = self.update_shown(c.observers, c.id, at, |s| s.cloud_pair(c));
     }
 
