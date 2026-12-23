@@ -181,6 +181,8 @@ pub struct Generator {
     pub settings: NoiseSettings,
     pub program: Program,
     pub router: Router,
+    /// The functions read the old terrain of the context ([`crate::blend`]).
+    blends: bool,
     defs: Arc<Defs>,
     positional: Positional,
     noise_index: HashMap<String, u32>,
@@ -191,11 +193,21 @@ pub struct Generator {
 
 impl Generator {
     pub fn new(pack: &DataPack, settings_id: &str, seed: i64) -> Result<Self, Error> {
+        Self::new_blending(pack, settings_id, seed, false)
+    }
+
+    /// [`Self::new`]; `blends`: for the chunks next to old terrain. The ordinary generator does
+    /// not carry the blending functions: a world without old chunks pays nothing for them.
+    pub fn new_blending(pack: &DataPack, settings_id: &str, seed: i64, blends: bool) -> Result<Self, Error> {
         let defs = if crate::opt::shared_generator_defs() { pack.generator_defs()? } else { Arc::new(Defs::load(pack)?) };
-        Self::with_defs(defs, NoiseSettings::load(pack, settings_id)?, seed)
+        Self::with(defs, NoiseSettings::load(pack, settings_id)?, seed, blends)
     }
 
     pub fn with_defs(defs: Arc<Defs>, settings: NoiseSettings, seed: i64) -> Result<Self, Error> {
+        Self::with(defs, settings, seed, false)
+    }
+
+    fn with(defs: Arc<Defs>, settings: NoiseSettings, seed: i64, blends: bool) -> Result<Self, Error> {
         let positional = Rng::for_world(seed, settings.legacy_random).fork_positional();
         let mut g = Generator {
             seed,
@@ -211,6 +223,7 @@ impl Generator {
                 chunk_surface_level: 0,
                 final_density: 0,
             },
+            blends,
             defs,
             positional,
             noise_index: HashMap::new(),
@@ -373,6 +386,8 @@ impl Generator {
         let defs = self.defs.clone();
         let s = match &**f {
             Df::Const(v) => S::Const(v.0),
+            Df::Simple(density::Simple::BlendAlpha) if self.blends => S::BlendAlpha,
+            Df::Simple(density::Simple::BlendOffset) if self.blends => S::BlendOffset,
             Df::Simple(density::Simple::BlendAlpha) => S::Const(1.0),
             Df::Simple(_) => S::Const(0.0),
             Df::Noise { noise, xz, y, sx, sy, sz } => {
@@ -548,6 +563,7 @@ impl Generator {
             }
             Df::Cache(_) => unreachable!("unprepared cache"),
             Df::Prepared(id) => return Ok(self.prepared[*id as usize].sampler),
+            Df::BlendDensity(i) if self.blends => S::BlendDensity(self.compile(i)?),
             Df::BlendDensity(i) => return self.compile(i),
             Df::Interpolated { input, cxz, cy } => S::Interpolated {
                 input: self.compile(input)?,

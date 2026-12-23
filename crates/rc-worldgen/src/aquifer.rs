@@ -246,9 +246,8 @@ const SURFACE_REACH_NORTH_SOUTH: i32 = 2;
 /// computed once per tile before the chunks of the batch are generated, and each aquifer copies
 /// the levels it reads. A quart no tile holds is computed by the aquifer as before.
 ///
-/// If the blending with old terrain is reproduced one day, the level of a quart will depend on
-/// the chunk that reads it (the blend weights belong to the chunk): the chunks that blend must
-/// then skip the tiles.
+/// Next to old terrain the level of a quart depends on the chunk that reads it (the blend weights
+/// belong to the chunk): the chunks that blend skip the tiles.
 #[derive(Debug, Default)]
 pub struct SurfaceLevelTiles {
     tiles: HashMap<(i32, i32), SurfaceLevelTile>,

@@ -4,6 +4,7 @@
 
 pub mod aquifer;
 pub mod biome;
+pub mod blend;
 pub mod carver;
 pub mod chunkgen;
 pub mod data;
