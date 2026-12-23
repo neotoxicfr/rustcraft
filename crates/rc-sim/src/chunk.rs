@@ -729,10 +729,15 @@ impl Chunk {
         } else {
             (self.root.clone(), self.block_entities.clone())
         };
+        // Written in the game's form, which may leave some out; those in memory still wait.
+        let marks = root.get(crate::upgrade_data::FIELD).cloned();
         let (mut written, writes) = self.assemble(root, block_entities, without_copies, data, states, h, time);
         let out = write(&written);
         self.keep_after_save(&mut written, &writes, without_copies, keeping, h);
         self.root = written;
+        if let Some(marks) = marks {
+            crate::nbtio::set(&mut self.root, crate::upgrade_data::FIELD, marks);
+        }
         Some(out)
     }
 
@@ -813,6 +818,7 @@ impl Chunk {
         crate::nbtio::set(&mut root, "DataVersion", Nbt::Int(DATA_VERSION));
         self.write_heightmaps(&mut root, h);
         crate::nbtio::set(&mut root, "InhabitedTime", Nbt::Long(self.inhabited_time));
+        crate::upgrade_data::to_disk(&mut root, h.sections);
         (root, writes)
     }
 
@@ -1335,7 +1341,7 @@ pub(crate) fn parse_with(
     } else {
         list(root.get("block_entities")).to_vec()
     };
-    block_entities.iter_mut().for_each(crate::loot::be::settle_stacks);
+    block_entities.iter_mut().for_each(crate::loot::be::settle_read);
     let light_on = int(&root, "isLightOn") == Some(1);
     let inhabited_time = int(&root, "InhabitedTime").unwrap_or(0);
     let mut c = Chunk {

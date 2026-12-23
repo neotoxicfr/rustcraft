@@ -1216,8 +1216,9 @@ impl Server {
         }
     }
 
-    /// Reading of the saved ticks and marked positions of a chunk that has just been loaded: they
-    /// wait for its neighbours (`wake_chunks`). Its block entities register at once.
+    /// Reading of the saved ticks, marked positions and marks of the conversion of a chunk that has
+    /// just been loaded: they wait for its neighbours (`wake_chunks`). Its block entities register at
+    /// once.
     pub(crate) fn import_chunk_ticks(&mut self, ch: (i32, i32)) {
         // L9-TICK: marked once the chunk is there. Before, a chunk missing from the disk was
         // marked when it was put into generation, so the generated chunk never resumed its ticks
@@ -1229,7 +1230,8 @@ impl Server {
         let kind_of_block = |name: &str| Some(self.bs.t.block_id(name)).filter(|&b| b != u16::MAX).map(u32::from);
         let blocks = saved_ticks(c.root.get("block_ticks"), ch, kind_of_block);
         let fluids = saved_ticks(c.root.get("fluid_ticks"), ch, |n| fluid_index(&FLUID_NAMES, n));
-        if !blocks.is_empty() || !fluids.is_empty() || super::wake::has_marked_positions(&c.root) {
+        let marked = super::wake::has_marked_positions(&c.root) || c.root.get(crate::upgrade_data::FIELD).is_some();
+        if !blocks.is_empty() || !fluids.is_empty() || marked {
             self.bs.asleep.insert(ch);
         }
         self.bs.chunks_arrived = true;

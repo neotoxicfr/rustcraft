@@ -28,7 +28,7 @@
 use std::time::Instant;
 
 use crate::blur::{idle_long_enough, work_texture};
-use crate::pack_shaders::post_chain::PackEffects;
+use crate::pack_shaders::post_chain::{GameImages, PackEffects};
 use crate::pack_shaders::uniforms::FrameValues;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
@@ -700,7 +700,7 @@ impl PostFx {
         effects: &[Effect],
         blur: &mut crate::blur::Blur,
         blur_radius: i32,
-        mut packs: Option<(&mut PackEffects, &FrameValues)>,
+        mut packs: Option<(&mut PackEffects, &FrameValues, GameImages<'_>)>,
         timer: Option<&crate::gpu_time::GpuTimer>,
     ) {
         if effects.is_empty() {
@@ -715,8 +715,8 @@ impl PostFx {
         for &effect in effects {
             let Some(chain_index) = effect.chain_index() else {
                 match (effect, &mut packs) {
-                    (Effect::Pack(n), Some((packs, values))) => {
-                        packs.run(n, queue, up, enc, frame, frame_view, values, timer);
+                    (Effect::Pack(n), Some((packs, values, images))) => {
+                        packs.run(n, device, queue, up, enc, (frame, frame_view), values, *images, timer);
                     }
                     (Effect::Pack(_), None) => {}
                     _ => blur.run(device, queue, up, enc, frame, frame_view, blur_radius, timer),

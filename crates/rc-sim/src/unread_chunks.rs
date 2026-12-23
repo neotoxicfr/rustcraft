@@ -202,6 +202,15 @@ fn read_batch(
     Answer { given, read: Read::assembled(dim, chunks, entities, poi), failed }
 }
 
+impl Unread {
+    /// The entity file holds something for this chunk that is not to be written over: all it could
+    /// not give, unless nothing can be got from it any more (stream cut short or gone), the game
+    /// then writes the chunk anew.
+    pub(crate) fn keeps_entities(&self) -> bool {
+        self.folder == "entities" && !matches!(self.why, Unreadable::Truncated | Unreadable::NoExternal)
+    }
+}
+
 impl Server {
     /// Reads again what the disk failed to give, in every world. To be called once per tick: it
     /// adopts what the attempt under way gave, and starts the next one when its time has come.
@@ -329,12 +338,11 @@ impl Server {
     }
 
     /// Chunks just read that a folder holds and could not give: the host is told of those the game
-    /// tells, and what the entity file holds is not to be written over, unless nothing can be got
-    /// from it any more (stream cut short or gone): the game then writes the chunk anew.
+    /// tells, and what the entity file holds is not to be written over ([`Unread::keeps_entities`]).
     pub(crate) fn note_unread(&mut self, unread: &[Unread]) {
         for u in unread {
             if u.folder == "entities" {
-                if !matches!(u.why, Unreadable::Truncated | Unreadable::NoExternal) {
+                if u.keeps_entities() {
                     self.too_old_entity_chunks.insert(u.chunk);
                 }
                 if u.why.may_pass() {
