@@ -214,7 +214,32 @@ file lists of the packs: a file whose name is no identifier (upper case…) is i
 
 `rc-pack-shaders` compares the stack with the game's files: a program is *replaced* when its text, or a text it includes at
 any depth, is not the game's; an effect, when its file or one of its programs is. A pack that carries the
-game's files unchanged replaces nothing. Not wired to the reload yet.
+game's files unchanged replaces nothing.
+
+**Verdict** (`Judge`): the pipelines that use a replaced program are compiled by the compiler of the installed game, with
+its settings, then linked by its rules. A refused pipeline makes the whole reload fail, except the optional ones
+(wireframe terrain): log line only. The passes of a screen effect are only compiled when the effect is first shown.
+
+- Compiler: the `shaderc` library that the launcher installs with the game. The archive must have the fingerprint of
+  the launcher's list; the library is written next to the prepared data and compared with the archive each time. Missing
+  or changed: no verdict (`None`), never a download.
+- Settings: Vulkan 1.2, no optimization, debug information, bindings given by the compiler; constants
+  `RENDERPEARL_DEPTH_IS_ZERO_TO_ONE` and `RENDERPEARL_INSTANCE_INDEX_INCLUDES_BASE_INSTANCE` (and
+  `RENDERPEARL_EXPLICIT_DEPTH_INVARIANCE` on the cards of Apple), then those of the pipeline.
+- Vertex data → inputs of the vertex program, by name: an input without data, of another base type (normalized = float) or
+  with more components than the data is refused; fewer is accepted. The same name several times in a row in the data
+  takes the following locations.
+- Vertex → fragment, by location: every input needs an output with the same base type, the same number of components and
+  the same `flat`. `noperspective` is not compared, nor are the columns of a matrix, which counts for one location; an
+  array takes one per element. Structures, 64 bit numbers and a chosen `component` are refused.
+- Resources, by name (that of the block, not of its instance), declared is enough: one the pipeline does not have, a
+  different kind in the two programs, a uniform block for an image or the reverse, 1D and 3D images, an image alone, a
+  sampler alone, a storage buffer or image: refused. Input attachments are not looked at.
+- Pushed constants: refused, no pipeline has any. Outputs of the fragment program: never checked.
+- A file that includes itself without end fills the memory of the game; here the program is refused (256 levels, 64 MiB
+  in all). An expression of several thousand terms overflows the stack of the compiler, in the game as here.
+
+Neither the comparison nor the verdict is wired to the reload yet.
 
 ## 7. Known differences in Rustcraft
 

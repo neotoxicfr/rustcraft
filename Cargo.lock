@@ -2522,6 +2522,8 @@ name = "rc-pack-shaders"
 version = "0.1.0"
 dependencies = [
  "hashbrown 0.17.2",
+ "libloading",
+ "rayon",
  "rc-assets",
  "rc-data",
  "rc-testdata",

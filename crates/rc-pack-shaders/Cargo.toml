@@ -9,14 +9,16 @@ description = "Shaders and screen effects that resource packs replace: what chan
 
 [dependencies]
 hashbrown.workspace = true
+libloading.workspace = true
+rayon.workspace = true
 rc-assets.workspace = true
+rc-data.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
-rc-data.workspace = true
 rc-testdata.workspace = true
-zip.workspace = true
 
 [lints]
 workspace = true

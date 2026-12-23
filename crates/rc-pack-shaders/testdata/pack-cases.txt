@@ -1,0 +1,256 @@
+# Constructions a pack may write and the game's own shaders do not: the verdict of the game on each.
+# Each one: line of `===`, name, `|`, `yes` or words of the reason of the refusal; declarations; `---`; body of `main`.
+# [vertex]: in the vertex program instead of the fragment program. Read by the tests of the crate.
+
+=== plain | yes
+---
+o=texture(T,uv);
+=== mat2 in a block | yes
+layout(std140) uniform B { mat2 m; };
+---
+o=vec4(m*uv,0,1);
+=== mat3x2 in a block | yes
+layout(std140) uniform B { mat3x2 m; };
+---
+o=vec4(m*vec3(uv,1),0,1);
+=== mat3 in a block | yes
+layout(std140) uniform B { mat3 m; };
+---
+o=vec4(m*vec3(uv,1),1);
+=== array of floats in a block | yes
+layout(std140) uniform B { float a[8]; };
+---
+o=vec4(a[int(uv.x*8.)]);
+=== bool in a block | yes
+layout(std140) uniform B { bool a; };
+---
+o=vec4(a?1.:0.);
+=== structure in a block | yes
+struct L{vec3 p;float r;}; layout(std140) uniform B { L l[4]; };
+---
+o=vec4(l[1].p,l[2].r);
+=== block with an instance name | yes
+layout(std140) uniform B { vec4 a; } inst;
+---
+o=inst.a;
+=== row_major | yes
+layout(std140,row_major) uniform B { mat4 m; };
+---
+o=m*vec4(uv,0,1);
+=== textureLod | yes
+---
+o=textureLod(T,uv,0.);
+=== textureGrad | yes
+---
+o=textureGrad(T,uv,dFdx(uv),dFdy(uv));
+=== textureOffset | yes
+---
+o=textureOffset(T,uv,ivec2(1,-1));
+=== textureProj | yes
+---
+o=textureProj(T,vec3(uv,1));
+=== textureGather | yes
+---
+o=textureGather(T,uv,1);
+=== textureQueryLod | yes
+---
+o=vec4(textureQueryLod(T,uv),0,1);
+=== textureQueryLevels | yes
+---
+o=vec4(textureQueryLevels(T));
+=== texelFetch + textureSize | yes
+---
+o=texelFetch(T,textureSize(T,0)/2,0);
+=== texture with a bias | yes
+---
+o=texture(T,uv,1.5);
+=== sampler2D parameter | yes
+vec4 f(sampler2D s,vec2 p){return texture(s,p);}
+---
+o=f(T,uv);
+=== sampler2D parameter, loop and early return | yes
+vec4 f(sampler2D s,vec2 p){for(int i=0;i<9;i++){vec4 c=texture(s,p+float(i)*.01);if(c.a>.5)return c;}return vec4(0);}
+---
+o=f(T,uv);
+=== texture chosen while running | yes
+uniform sampler2D C;
+---
+o=uv.x>.5?texture(T,uv):texture(C,uv);
+=== array of sampler2D | yes
+uniform sampler2D S[2];
+---
+o=texture(S[0],uv)+texture(S[1],uv);
+=== samplerBuffer | yes
+uniform samplerBuffer S;
+---
+o=texelFetch(S,int(uv.x*100.));
+=== textureSize(samplerBuffer) | yes
+uniform samplerBuffer S;
+---
+o=texelFetch(S,textureSize(S)-1);
+=== usampler2D | yes
+uniform usampler2D S;
+---
+o=vec4(texelFetch(S,ivec2(uv),0));
+=== sampler3D | S: Texture(2)
+uniform sampler3D S;
+---
+o=texture(S,vec3(uv,0));
+=== sampler2DShadow | yes
+uniform sampler2DShadow S;
+---
+o=vec4(texture(S,vec3(uv,.5)));
+=== gl_FragCoord | yes
+---
+o=vec4(gl_FragCoord.xy/100.,gl_FragCoord.zw);
+=== gl_FragDepth | yes
+---
+o=vec4(1);gl_FragDepth=.5;
+=== gl_FrontFacing | yes
+---
+o=vec4(gl_FrontFacing?1.:0.);
+=== gl_PointCoord | yes
+---
+o=vec4(gl_PointCoord,0,1);
+=== gl_PrimitiveID | yes
+---
+o=vec4(float(gl_PrimitiveID));
+=== gl_SampleID | yes
+---
+o=vec4(float(gl_SampleID));
+=== dFdxFine | yes
+---
+o=vec4(dFdxFine(uv),dFdyCoarse(uv));
+=== fwidth | yes
+---
+o=vec4(fwidth(uv),0,1);
+=== interpolateAtCentroid | yes
+---
+o=vec4(interpolateAtCentroid(uv),0,1);
+=== inverse/determinant/transpose | yes
+layout(std140) uniform B { mat4 m; };
+---
+o=inverse(m)*transpose(m)*vec4(uv,determinant(m),1);
+=== outerProduct matrixCompMult | yes
+layout(std140) uniform B { mat4 m; };
+---
+o=matrixCompMult(m,outerProduct(vec4(uv,0,1),vec4(1)))*vec4(1);
+=== bits and packing | yes
+---
+uint k=floatBitsToUint(uv.x);o=unpackUnorm4x8(bitfieldReverse(k)^packUnorm4x8(vec4(uv,uv)));o.x+=float(bitCount(k)+findMSB(k)+findLSB(k));
+=== bitfieldExtract/Insert | yes
+---
+uint k=floatBitsToUint(uv.x);o=vec4(float(bitfieldExtract(k,3,5)),float(bitfieldInsert(k,1u,2,3)),0,1);
+=== modf | yes
+---
+float w;o=vec4(modf(uv.x,w),w,0,1);
+=== array output | yes
+layout(location=1) out vec4 q[2];
+---
+o=vec4(1);q[0]=uv.xyxy;if(uv.x>.5)return;q[1].x=uv.y;
+=== modf/frexp/ldexp | yes
+---
+float w;float a=modf(uv.x,w);int e;float b=frexp(uv.y,e);o=vec4(a,w,b,ldexp(b,e));
+=== isnan/isinf | yes
+---
+o=vec4(isnan(uv.x)||isinf(uv.y)?1.:0.);
+=== hyperbolic functions and mod | yes
+---
+o=vec4(asinh(uv.x),atanh(uv.y),mod(uv.x,.3),atan(uv.x,uv.y));
+=== roundEven trunc sign fma | yes
+---
+o=vec4(roundEven(uv.x),trunc(uv.y),sign(uv.x),fma(uv.x,uv.y,1.));
+=== double | yes
+---
+double d=double(uv.x);o=vec4(float(d*2.0lf));
+=== constant array without a size | yes
+const vec3 P[]=vec3[](vec3(1),vec3(2));
+---
+o=vec4(P[int(uv.x)],1);
+=== local array with an index | yes
+---
+float a[4]=float[](1.,2.,3.,4.);a[int(uv.x)]=5.;o=vec4(a[int(uv.y)]);
+=== array of arrays | yes
+const float P[2][2]=float[2][2](float[2](1.,2.),float[2](3.,4.));
+---
+o=vec4(P[int(uv.x)][int(uv.y)]);
+=== structure returned | yes
+struct R{vec3 a;float b;};R f(vec2 p){return R(vec3(p,1),2.);}
+---
+R r=f(uv);o=vec4(r.a,r.b);
+=== inout and overloads | yes
+void f(inout vec3 a){a*=2.;}void f(inout float a){a+=1.;}
+---
+vec3 v=vec3(uv,1);f(v);f(v.x);o=vec4(v,1);
+=== global variable changed | yes
+float g=0.;void f(){g+=uv.x;}
+---
+f();f();o=vec4(g);
+=== switch that falls through | yes
+---
+switch(int(uv.x*4.)){case 0:o=vec4(0);case 1:o=vec4(1);break;default:o=vec4(2);}
+=== do while loop and continue | yes
+---
+int i=0;o=vec4(0);do{i++;if(i==3)continue;o+=texture(T,uv+float(i));}while(i<8);
+=== discard in a function | yes
+void f(){if(uv.x>.5)discard;}
+---
+f();o=vec4(1);
+=== written swizzle and comma operator | yes
+---
+o=vec4(0);o.zx=uv;o.a=(uv.x,1.);
+=== vector comparison, boolean mix | yes
+---
+o=mix(vec4(0),vec4(1),lessThan(vec4(uv,uv),vec4(.5)));
+=== words reserved in HLSL or WGSL | yes
+---
+float sampler_=1.,matrix=2.,loop=3.,fn=4.,vector=5.,pass=6.;o=vec4(sampler_+matrix,loop,fn,vector+pass);
+=== several outputs | yes
+layout(location=1) out vec4 o2;
+---
+o=vec4(1);o2=vec4(uv,0,1);
+=== storage buffer | B: Unsupported
+layout(std430) buffer B{vec4 a[];};
+---
+o=a[0];
+=== written image | S: Unsupported
+layout(rgba8) uniform image2D S;
+---
+imageStore(S,ivec2(0),vec4(1));o=vec4(1);
+=== specialization constant | yes
+layout(constant_id=0) const int K=3;
+---
+o=vec4(float(K));
+=== atomic counter | 'atomic counter types'
+layout(binding=0) uniform atomic_uint k;
+---
+o=vec4(float(atomicCounter(k)));
+=== noperspective | yes
+layout(location=1) noperspective in vec2 q;
+---
+o=vec4(q,0,1);
+=== flat int | yes
+layout(location=1) flat in int q;
+---
+o=vec4(float(q));
+=== [vertex] gl_VertexIndex gl_InstanceIndex | yes
+---
+o=vec4(float(gl_VertexIndex%4),float(gl_InstanceIndex),0,1);
+=== [vertex] gl_PointSize | yes
+---
+o=vec4(1);gl_PointSize=4.;
+=== [vertex] gl_ClipDistance | yes
+out float gl_ClipDistance[1];
+---
+o=vec4(1);gl_ClipDistance[0]=uv.x;
+=== [vertex] texture in the vertex program | yes
+uniform sampler2D T;
+---
+o=texture(T,uv);
+=== [vertex] gl_VertexID | 'gl_VertexID'
+---
+o=vec4(float(gl_VertexID));
+=== uniform outside a block | 'non-opaque uniforms outside a block'
+uniform float K;
+---
+o=vec4(K);

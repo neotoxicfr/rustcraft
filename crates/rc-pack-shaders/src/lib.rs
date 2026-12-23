@@ -1,16 +1,25 @@
 //! Shaders and screen effects of the game that resource packs replace (`docs/specs/resource-packs.md`,
-//! § 6.1). No graphics card here: everything can be tested without a screen. Nothing of this crate runs
-//! for a stack whose packs have no shader ([`scan`] answers `None` from their file lists alone).
+//! § 6.1), and whether the game accepts them ([`Judge`]). No graphics card here: everything can be tested
+//! without a screen. Nothing of this crate runs for a stack whose packs have no shader ([`scan`] answers
+//! `None` from their file lists alone).
 
 mod chain;
+mod compiler;
 mod include;
+mod judge;
+mod library;
+mod link;
+mod reflect;
 mod scan;
 #[cfg(test)]
 mod tests_ecarts_sh02;
+#[cfg(test)]
+mod tests_ecarts_sh03;
 
 use std::collections::BTreeMap;
 
 pub use chain::{Chain, Input, InputSource, Pass, Target, Uniform};
+pub use judge::{Judge, Verdict};
 pub use scan::{PackShaders, Replaced, scan};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
