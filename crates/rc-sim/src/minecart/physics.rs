@@ -945,6 +945,15 @@ impl Server {
                 self.mobs.list.put(i, m);
             }
             self.carts.touched = touched;
+            // A mannequin is pushed (the game would also take it aboard an empty cart: a decoration
+            // rides nothing here).
+            for i in self.mannequins_pushed_in(&hit, None, None) {
+                if let Some((xa, za)) = self.mannequin_pushed_by(i, c.pos)
+                    && !c.is_vehicle()
+                {
+                    Self::cart_push_vel(c, xa, za);
+                }
+            }
             // The player is pushed (never boarded).
             if self.cart_player_pushable(c) && self.player_aabb().intersects(&hit) {
                 self.cart_push_player(c);

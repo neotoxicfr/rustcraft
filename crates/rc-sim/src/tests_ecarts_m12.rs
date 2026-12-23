@@ -1,6 +1,7 @@
 //! Combat: who a sweep or a smash spares, the critical hit, the attack knockback, hits on armor
 //! stands, mannequins and minecarts, totems and absorption of the creatures, the credit of a death,
-//! a wolf's armor, what an allay keeps. Fresh flat world; the 26.3 data cache and the client jar are required (absent: FAILURE).
+//! a wolf's armor, what an allay keeps, and the pushes of mannequins and armor stands. Fresh flat
+//! world; the 26.3 data cache and the client jar are required (absent: FAILURE).
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
@@ -409,4 +410,49 @@ fn a_scaled_stand_is_undressed_where_it_is_touched() {
     p.s.deco_interact(id, 0, [0.0, 0.6, 0.0], false);
     let taken = p.s.slots[36 + p.s.held as usize].as_ref().map(|s| s.id.clone());
     assert_eq!(taken.as_deref(), Some("minecraft:iron_helmet"));
+}
+
+/// A player walking into a mannequin pushes it away; an immovable one takes the speed without
+/// moving; a creature and it push each other. Fails on the code before: nothing pushed a mannequin.
+#[test]
+fn mannequins_are_pushed_and_push() {
+    let mut p = world("m12-push");
+    let free = summon(&mut p, "minecraft:mannequin", [0.8, G, 0.5], "{}");
+    for _ in 0..5 {
+        p.s.mobs_tick();
+        p.s.deco_tick();
+    }
+    assert!(position(&p, free)[0] > 0.85, "not pushed by the player: {:?}", position(&p, free));
+    p.s.pos = [-8.5, G, -8.5];
+    let still = summon(&mut p, "minecraft:mannequin", [4.5, G, 4.5], "{immovable:1b}");
+    let mut pig = sturdy(&mut p, Kind::Pig, [4.8, G, 4.5]);
+    pig.on_ground = true;
+    let pig = add(&mut p, pig);
+    for _ in 0..5 {
+        p.s.mobs_tick();
+        p.s.deco_tick();
+    }
+    assert_eq!(position(&p, still)[0], 4.5, "an immovable mannequin moved");
+    assert!(motion(&p, still)[0] < 0.0, "no speed taken: {:?}", motion(&p, still));
+    assert!(mob(&p, pig).vel[0] > 0.0, "the pig was not pushed: {:?}", mob(&p, pig).vel);
+}
+
+/// An armor stand on a plain minecart pushes it aside and slides back by a quarter of the push;
+/// nothing with a chest minecart. Fails on the code before: it never pushed.
+#[test]
+fn an_armor_stand_pushes_the_minecart_it_stands_on() {
+    let mut p = world("m12-stand-cart");
+    p.s.pos = [-8.5, G, -8.5];
+    for (kind, pushes) in [(CKind::Chest, false), (CKind::Rideable, true)] {
+        let stand = summon(&mut p, "minecraft:armor_stand", [4.8, G, 4.5], "{}");
+        let c = add_cart(&mut p, kind, [4.5, G, 4.5]);
+        p.s.deco_tick();
+        let (cart_speed, own) = (cart(&p, c).vel, motion(&p, stand));
+        assert_eq!(cart_speed[0] < 0.0, pushes, "minecart: {cart_speed:?}");
+        assert_eq!(own[0] > 0.0, pushes, "stand: {own:?}");
+        assert!((own[0] + cart_speed[0] / 4.0).abs() < 1e-9, "a quarter: {cart_speed:?} and {own:?}");
+        p.s.carts.list.clear();
+        p.s.deco_remove(stand);
+        p.s.deco_post();
+    }
 }

@@ -13,6 +13,7 @@ mod living_attribute_and_effect_tests;
 mod living_blocks;
 #[cfg(test)]
 mod living_tests;
+mod living_push;
 mod living_tick;
 mod mannequin;
 pub(crate) mod stand;
@@ -317,6 +318,8 @@ struct Brief {
 #[derive(Default)]
 pub(crate) struct Decos {
     live: Vec<Live>,
+    /// Mannequins among `live`: with none, nothing that pushes has to look for one.
+    mannequins: usize,
     /// Entity chunks already read (single registration).
     pub(crate) adopted: HashSet<(i32, i32)>,
     /// Cushion on which the player is sitting.
@@ -503,6 +506,7 @@ impl Server {
             for (slot, (id, e)) in list.iter().enumerate() {
                 if let Some(kind) = kind_of(e) {
                     self.deco.live.push(Live::new(*id, kind, *p, slot, e));
+                    self.deco.mannequins += usize::from(kind == DKind::Mannequin);
                 }
             }
         }
@@ -514,6 +518,7 @@ impl Server {
             let chunk = chunk_of(nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default());
             // Its place in the chunk's list is not known yet: the first lookup records it.
             self.deco.live.push(Live::new(id, kind, chunk, 0, e));
+            self.deco.mannequins += usize::from(kind == DKind::Mannequin);
         }
     }
 
@@ -947,6 +952,7 @@ impl Server {
     pub(crate) fn deco_post(&mut self) {
         if self.deco.live.iter().any(|l| l.removed) {
             self.deco.live.retain(|l| !l.removed);
+            self.deco.mannequins = self.deco.live.iter().filter(|l| l.kind == DKind::Mannequin).count();
         }
     }
 

@@ -14,7 +14,7 @@ pub(crate) mod arrows;
 pub(crate) mod bar_viewers; // players registered in a world's boss bar (dragon fight, raids)
 mod bell;
 pub(crate) mod blast_rays;
-mod body;
+pub(crate) mod body;
 pub(crate) mod bound_player; // local network: the player a mob deals with, installed for its tick
 pub(crate) use body::{PlayerPose, PoseRoom, guest_box, guest_dims};
 #[cfg(test)]
