@@ -1,5 +1,5 @@
 //! Chunks that become active: the marked water, lava and plants of the generation, the saved
-//! scheduled ticks; ticks copied by `/clone`. Fresh flat
+//! scheduled ticks, the forced chunks of the player's own world; ticks copied by `/clone`. Fresh flat
 //! world; the 26.3 data cache and the client jar
 //! are required (absent: FAILURE).
 
@@ -177,6 +177,25 @@ fn saved_ticks_sleep_until_the_neighbours_are_there() {
     assert_eq!(block(&p, here(10, -60, 9)), "minecraft:water", "due 3 ticks after the last neighbour");
     game_ticks(&mut p, 2);
     assert_eq!(saved_delays(&mut p, "block_ticks"), [0i64; 0], "due 5 ticks after the last neighbour");
+    finish(p, dir);
+}
+
+/// The chunks forced in the player's own world are loaded when the world opens, with the two rings
+/// around them, and tick far from the player. Before: only those of the other worlds were, a farm
+/// kept loaded stood still until the player came near.
+#[test]
+fn forced_chunks_of_the_players_own_world_tick_after_reopening() {
+    let (mut p, dir) = crate::other_dimension_send_tests::new_world("m08-forced");
+    run(&mut p, "forceload add 1000 1000");
+    p.s.save(true);
+    drop(p);
+    let mut p = crate::other_dimension_send_tests::open_world(&dir);
+    let present = |c: (i32, i32)| matches!(p.s.chunks.get(&c), Some(Some(_)));
+    assert!((60..=64).all(|x| (60..=64).all(|z| present((x, z)))), "the forced chunk or a chunk around it is missing");
+    run(&mut p, "setblock 1000 -50 1000 minecraft:sand");
+    game_ticks(&mut p, 40);
+    assert_eq!(block(&p, [1000, -50, 1000]), "minecraft:air", "the sand never fell");
+    assert_eq!(block(&p, [1000, -60, 1000]), "minecraft:sand", "the sand did not land");
     finish(p, dir);
 }
 

@@ -434,12 +434,9 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   of it (read or generated), like the game's forced ticket, so it ticks wherever the player stands.
   The command ends once the forced chunks themselves are there: the next command of the same
   function can place blocks in them.
-  On opening, every dimension other than the player's whose saved forced chunks are not empty is
-  opened and those chunks loaded (they tick from the first tick). Gap still to close (listed in
-  `docs/gaps-audit2.md`, G3-F13), not an accepted difference: the forced chunks saved in the
-  player's own dimension are not loaded on opening (only those within the player's view load, as
-  before), so a farm kept there stands still until the player comes near; the fix also changes the
-  fingerprints taken on the S2 test world, which keeps 172 of them.
+  On opening, the saved forced chunks of every dimension, the player's own included, are loaded with
+  the same two rings and waited for (a dimension that has some is opened for it): they tick from the
+  first tick. The tests' copies of the S2 test world drop the 172 its surface keeps (`fresh_copy`).
 - Each dimension ticks once per server tick, also when the host changes dimension during the tick
   (portal, teleport): the one it leaves is not ticked again, and the one it reaches ticks without
   it, like the game which moves the players after every world has ticked.

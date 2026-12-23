@@ -684,7 +684,7 @@ impl Server {
             level,
             data,
         };
-        server.open_other_worlds_with_forced_chunks();
+        server.load_saved_forced_chunks();
         server.update_effective_spawn();
         Ok(server)
     }
