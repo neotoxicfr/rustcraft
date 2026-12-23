@@ -205,7 +205,7 @@ fn kept(name: &str) -> bool {
 /// Tags of a registry as numeric identifiers, resolved like the game (`packs::resolve_tags`:
 /// references followed, tag refused entirely if a required entry is missing), in the order of the names
 /// (namespace then path).
-fn resolve_tags(jar: &Jar, registry: &str, ids: &HashMap<&str, i32>) -> Vec<(String, Vec<i32>)> {
+pub(crate) fn resolve_tags(jar: &Jar, registry: &str, ids: &HashMap<&str, i32>) -> Vec<(String, Vec<i32>)> {
     let raw = crate::packs::raw_tags(jar, registry.split_once(':').map_or(registry, |x| x.1));
     let map: BTreeMap<String, &[serde_json::Value]> =
         raw.iter().map(|(n, v)| (n.clone(), v.as_array().map_or(&[][..], Vec::as_slice))).collect();

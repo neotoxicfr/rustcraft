@@ -77,7 +77,7 @@ fn slot_names() -> Cow<'static, [(String, usize)]> {
 }
 
 /// Number of slots `name` names, `None` for an unknown name.
-pub(crate) fn slot_count(name: &str) -> Option<usize> {
+pub fn slot_count(name: &str) -> Option<usize> {
     if fast_suggestions() {
         SLOT_COUNTS.get(name).copied()
     } else {
@@ -581,6 +581,12 @@ fn message(r: &mut Reader<'_>, selectors: bool, data: &Data) -> Result<(), CmdEr
         }
     }
     Ok(())
+}
+
+/// Is `text` an NBT path? Like in the game, only its start up to a space is read.
+pub fn is_nbt_path(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    nbt_path(&mut Reader::new(&chars, 0)).is_ok()
 }
 
 fn nbt_path(r: &mut Reader<'_>) -> Result<(), CmdError> {
