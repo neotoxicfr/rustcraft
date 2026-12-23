@@ -98,8 +98,14 @@ Each toggle switches to custom and **saves** the file (§ 5.2).
 ### 2.1 Display conditions
 
 Nothing is drawn until the game's initial loading is finished, nor if the HUD is hidden
-(F1) **unless** a screen is open. Nothing either if the active list is empty (the footer
-§ 2.3 is therefore only displayed if there is at least one active entry). The F3 screen is drawn in
+(F1) **unless** a screen is open, whichever it is (chat, death, dialog, book, game mode
+switcher, server packs prompt, screens outside a world); the resource loading overlay is no
+screen (`pause.rs` `f3_drawn`). Nothing either if the active list is empty (the footer
+§ 2.3 is therefore only displayed if there is at least one active entry). Without a world (title
+screen, connection, loading, reconfiguration) the screen shows too, with the entries that read
+neither the world nor the player: version, frames, memory, system, GPU, settings that weigh,
+sound cache, particles, screen effects, and the empty group of the targeted entity. The network
+charts need a connection. The F3 screen is drawn in
 its own GUI layer, above the HUD and the open screen (`hud.md`). The debug options screen
 redraws it under its background blur.
 
@@ -116,7 +122,8 @@ Each active entry, in the order of § 1.3, may emit:
 
 The "server" values only exist in singleplayer (integrated server); in multiplayer the "server
 chunk" is always absent. In singleplayer they come from `rc_sim::debug_report`: while one of the
-entries `tps`, `player_position`, `heightmap`, `local_difficulty`, `entity_spawn_counts` is shown,
+entries `tps`, `player_position`, `heightmap`, `local_difficulty`, `entity_spawn_counts`,
+`chunk_source_stats` is shown,
 the screen posts its dimension and feet block every frame and the server answers at its next loop
 turn with the values of its last tick (server chunk of the feet when loaded, forced chunks, sprint,
 local difficulty, last natural spawn census); nothing is computed otherwise. The targeted block
@@ -333,11 +340,18 @@ display `GPU: 0%`).
   render state was extracted this frame / entities of the client world; SD received from the server).
 - `chunk_source_stats`: `Chunks[C] W: <capacity>, <loaded> E: <entities>,<sections>,<chunks>`:
   capacity = number of cells of the client chunk array (square grid of the view distance),
-  loaded = chunks present; then tracked entities, entity sections, chunks where entities
-  are active (separated by commas **without spaces**).
+  loaded = chunks present; then the entities known, the local player among them, the sections
+  holding some, and the chunks where entities are active, that is all those loaded (separated by
+  commas **without spaces**). In singleplayer a second line follows,
+  `Chunks[S] W: <chunks> E: <a>,<b>,<c>,<d>,<e>,<f>,<g>`: chunks the server holds, those on their
+  way included; entities known; entities visible; sections holding some; chunks whose entities are
+  loaded or loading; chunks where they are visible; loads received and not handled yet; chunks to
+  unload. Differences: our server reads and puts away the entities of a chunk within one tick, so
+  the last two are always 0, d counts the chunks in memory and e those of them at level 33 or
+  less; the chunks held are counted from the tickets of the players and of the forced chunks.
 - `particle_render_stats`: `P: <number of live particles>`.
-- `post_effects`: `Post: <id1>, <id2>` (post-processing effects applied, e.g.
-  `minecraft:spider` when spectating a spider); nothing if none.
+- `post_effects`: `Post: <id1>, <id2>` (post-processing effects applied to the last frame drawn, in
+  their order, e.g. `minecraft:spider` when spectating a spider); nothing if none.
 
 ### 3.9 Position — "position" group
 
@@ -434,10 +448,8 @@ The "server" states (development flag) are not concerned.
 
 All those of the options screen are reachable by the player, hence to be reproduced. Done: the
 first three, the eight `visualize_*` (§ 8.4), `chunk_section_paths` and
-`chunk_section_visibility` (nodes of the occlusion walk, § 8.5). Remaining without effect:
-`chunk_section_octree` (our renderer has no section octree) and `visualize_chunks_on_server`
-(it shows the ticket levels and generation statuses of the integrated server's chunks,
-which `rc-sim` does not model: chunks loaded full or absent).
+`chunk_section_visibility` (nodes of the occlusion walk, § 8.5), `chunk_section_octree` (§ 8.6)
+and `visualize_chunks_on_server` (§ 8.7).
 
 ### 8.5 Section paths and visibility
 
@@ -484,13 +496,21 @@ For each section reached by the occlusion walk and within the view:
 
 ### 5.2 File `debug-profile.json`
 
-In the game folder. Compact JSON, two exclusive forms:
+In the game folder. Compact JSON, two exclusive forms, written with a `DataVersion` field:
 - `{"profile":"default"}` or `{"profile":"performance"}`;
 - `{"custom":{"minecraft:fps":"alwaysOn","minecraft:entity_hitboxes":"inOverlay",…}}`.
 
 The format is versioned like the other data (data version field added on
 writing; absent = old version). Read at startup: file absent → `default` profile
-(without writing); unreadable → `default` profile **and** the file is rewritten. Written on
+(without writing); unreadable → `default` profile **and** the file is rewritten. A file is taken
+or refused as a whole: refused if the root is no object, if the profile is neither of the two, if
+`custom` is no object, if one of its statuses is not one of the three or one of its keys is no
+identifier, or if an entry is there twice (with and without `minecraft:`), even beside a valid
+profile. A valid profile wins over `custom`; neither of the two is an empty table, not the
+`default` profile. An older file is brought up to date first (`DataVersion` absent = 4649): below
+4650 the status `inF3` is `inOverlay`; below 4763 `looking_at_block` and `looking_at_fluid` get
+their `_state` suffix (an entry already there under the new name wins); below 5001 `post_effect` is
+`post_effects` (the old name wins). Written on
 every status change or profile choice. Unknown identifiers kept but ignored. The custom table
 holds every status set, **explicit `never` included**; an entry never set stays absent (which
 matters for the quick toggle, § 1.5).
@@ -504,8 +524,14 @@ matters for the quick toggle, § 1.5).
 `key.debug.overlay` and `key.debug.modifier` are both on F3 by default. When they are on the
 same key, the overlay toggles on the **release** of F3, unless an F3+… action was
 triggered during the press (F3 served as a modifier). If they differ, the overlay toggles when
-its own key is pressed. This also works with a screen open (unless the screen consumes the
-key, e.g. text field).
+its own key is pressed. This also works with any screen open, those outside a world included;
+only a key binding waiting for its key keeps the press for itself. A screen that takes the whole
+keyboard (text field, question, book…) still receives the letter of an F3+… action.
+
+F3+F6 closes the current screen, as Escape would, before it opens the options; a screen Escape does
+not close (connection, loading, question, death) stays and nothing opens. Without a world, closing
+the options gives a new title screen. Difference: over a dialog of the server, F3+F6 does nothing,
+even when Escape would close it.
 
 The chat only consumes its editing keys (arrows, Enter, Escape, Tab in a suggestion list, Ctrl
 shortcuts…): with it open, F3 alone and F3+… act as in game, and the letter pressed is written in
@@ -562,6 +588,12 @@ Profiling, the pie chart and the texture dump depend on an internal profiler:
 **implementation choice** — hook them to our own measurement zones, or only display the
 messages for the time being.
 
+F3+S writes one file per sheet and per detail level, `minecraft_textures_atlas_<sheet>.png_<level>.png`,
+off the render thread; the message comes whether or not the files could be written. Differences: the
+sheets are those of our renderer (`blocks`, `large_blocks`, `gui`, `items`, `particles`,
+`celestials`, `entities`, `font`), a sheet made of layers is laid out in a grid of equal cells, and
+the game's `.txt` lists of the sprites are not written (`render/texture_dump.rs`).
+
 ### 6.4 F3+I: recreate command
 
 From the current crosshair target (`targeting.md`); nothing if nothing is targeted (no message).
@@ -570,7 +602,11 @@ From the current crosshair target (`targeting.md`); nothing if nothing is target
   copy and message `debug.inspect.server.block` / `.entity` ("Copied server-side … data to
   clipboard").
 - With the permission and Shift: NBT data known to the client (local block entity / locally
-  saved entity), message `debug.inspect.client.*`.
+  saved entity), message `debug.inspect.client.*`. Of an entity we write what every entity saves
+  (motion, rotation, air, name, silence, gravity, frost…), then its health, equipment, age and the
+  colour or variant of its type (`tech_blocks/client_entity.rs`). Difference: the other fields of
+  the type, which the game fills with the client's defaults, are left out. The glow never shows
+  there: only the server knows its field.
 - Without permission: without NBT, message `debug.inspect.client.*`.
 - Block: `/setblock x y z <state>` + NBT appended directly, state in the format
   `minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]` (properties
@@ -856,6 +892,50 @@ scale `0.01 × GUI scale`, X and Z inverted. First the three axes in black thick
   volumes "with blocks" (`0x3FFFFF00`) and "light" (with blocks or neighbour: `0x1F3F1F00`):
   merged edges in opaque colour, thickness 3, then solid outer faces.
 
+### 8.6 Tree of the sections (`chunk_section_octree`)
+
+The sections reached by the occlusion walk that hold at least one block (faces to draw or not) are
+sorted in a tree of boxes cut in eight, made again every frame (`debug_render/octree.rs`):
+
+- root: view distance V, side of N sections, N = first power of two from 2V + 1; low corner V
+  sections before the camera's section in x and z; in y too, unless N reaches the height of the
+  world: then the bottom of the world. A box is cut at its middle down to the sections; empty
+  boxes do not exist;
+- visit: from the camera outwards. For each box, the axis on which the camera's section is the
+  farthest from its middle weighs 4, the next 2, the last 1 (equal distances: z first, then y);
+  the children come by the sum of the weights of the axes where they are on the side opposite the
+  camera;
+- a box out of the view hides all it holds; a box wholly in the view makes all it holds "fully
+  visible" without another test; a section is only tested for being in view;
+- drawing: outline 2.5 of the box shrunk by 0.1 per level below the root; with s = side in
+  sections, each colour channel is the fraction of m × (s + 5), times 0.9, plus 0.1, m = 0.3, 0.8
+  and 0.5; opacity 0.4 when fully visible, 1 otherwise;
+- each section carries its rank in the visit, scale 4.8, green when the camera's section is within
+  32 blocks of it and of every box around it, white otherwise.
+
+### 8.7 Chunks of the integrated server (`visualize_chunks_on_server`)
+
+Host of a singleplayer world only (`rc_sim::debug_chunks`, `debug_render/server_chunks.rs`).
+
+- Texts over the 25 × 25 chunks around the camera, from a snapshot taken every 3 seconds, at the
+  middle of the chunk, always in front, white, scale 2.4, the first line at 0.85 × the camera's
+  height and each next one 2 blocks lower: `Client: ` (then `0n/a` if the client does not have the
+  chunk); once the server has answered, `Server: null` or `Server: <level>`, then
+  `St: §<n><status>§r` (status reached), `Ch: §<n><status>§r` (status of the chunk itself), both
+  left out as long as there is none, and `§<n><STATE>§r`. The digit is the rank of the status (0
+  `empty` to 9 `full`) or of the state (3 `ENTITY_TICKING`, 2 `BLOCK_TICKING`, 1 `FULL`, 0
+  `INACCESSIBLE`), hence its colour.
+- Map in the middle of the F3 screen, between the lightmap and the pie chart: 55 × 55 chunks around
+  the player, one cell of 4 pixels per chunk, one pixel apart, in the colours of the loading screen
+  (black without a status), over a red square of 6 pixels at the player's chunk. Difference: the
+  corners of the player's square stay black, our server loads the circle the player is sent where
+  the game loads the whole square.
+- Levels: 31 within the view distance of a player and for a forced chunk, one more per chunk away
+  (pearls, portals and the dragon fight have their own); 31 ticks entities, 32 blocks, 33 is full;
+  nothing past 44. Status aimed at: full up to 33, then `initialize_light`, `terrain`, `biomes`, and
+  `structure_starts` from 37. Difference: our generator makes a chunk in one go, so a chunk on its
+  way shows the status it aims at.
+
 ---
 
 ## 9. Summary of implementation choices (native client)
@@ -882,8 +962,7 @@ scale `0.01 × GUI scale`, X and Z inverted. First the three axes in black thick
 2. **Line thickness** of the boxes and borders: values (1; 2.5; 4) read as screen
    pixels; not verified whether they are scaled with the resolution (the "adapted" width
    `max(2.5; width/1920 × 2.5)` is used by other strokes).
-3. **Version field** in `debug-profile.json`: added by the data versioning wrapper
-   (exact name and value not noted; default version on reading = 4649).
+3. (Settled: § 5.2.)
 4. `debug.crash.message` and `debug.profiling.start` exist in `.rebindable` variants with the
    key names, but the code uses the plain keys (fixed text "F3 + C", "F3 + L") even
    if the keys were reassigned.
@@ -891,6 +970,6 @@ scale `0.01 × GUI scale`, X and Z inverted. First the three axes in black thick
    confirm against the NBT spec before implementing.
 6. `Day #`: the period (24,000) comes from the data of the `overworld_day` timeline received from the
    server; not verified whether modified servers can alter it.
-7. The development visualisation entries (§ 4) were not specified in detail.
+7. (Settled: § 8.4 to 8.7.)
 8. The tick charts (§ 7.3) depend on the server permission for the subscription; on a server
    where one is not an operator, nothing is displayed (expected), not verified on Paper.
