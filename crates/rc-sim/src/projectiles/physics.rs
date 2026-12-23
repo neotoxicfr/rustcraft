@@ -980,6 +980,40 @@ impl Server {
         self.throwable_tick(p);
     }
 
+    // ---------- Llama spit ----------
+
+    /// The tick of a llama spit: common tick first, then the hit on its way, which does not stop it
+    /// on an entity. It goes on at the velocity it had before the hit (a breeze that sends it back
+    /// only spins it), dies in water or once its box no longer holds any air, and takes nothing from
+    /// the blocks it crosses.
+    pub(crate) fn llama_spit_tick(&mut self, p: &mut Proj) {
+        self.proj_super_tick(p, true);
+        let v = p.vel;
+        let hit = self.hit_on_move(p, false);
+        if !p.removed && !matches!(hit, Hit::Miss(_)) {
+            self.proj_hit(p, hit);
+        }
+        let xr = (atan2(p.vel[1], (p.vel[0] * p.vel[0] + p.vel[2] * p.vel[2]).sqrt()) * DEG) as f32;
+        let yr = (atan2(p.vel[0], p.vel[2]) * DEG) as f32;
+        p.pitch = lerp_rotation(p.pitch, xr);
+        p.yaw = lerp_rotation(p.yaw, yr);
+        if p.in_water || !self.touches_air(&p.bbox()) {
+            p.removed = true;
+            return;
+        }
+        p.vel = v.map(|c| c * f64::from(0.99f32));
+        if !p.no_gravity {
+            p.vel[1] -= p.kind.gravity();
+        }
+        p.pos = std::array::from_fn(|i| p.pos[i] + v[i]);
+    }
+
+    /// An air block in the cells of `b`.
+    fn touches_air(&self, b: &Aabb) -> bool {
+        let (lo, hi) = (b.min.map(|v| v.floor() as i32), b.max.map(|v| v.floor() as i32));
+        (lo[0]..=hi[0]).any(|x| (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| self.is_air([x, y, z]))))
+    }
+
     // ---------- Rockets ----------
 
     /// The tick of a firework rocket.

@@ -57,7 +57,7 @@ impl Server {
         self.mobs_tick();
     }
 
-    /// Mobs and the mob families (fangs, spits, bolts, crystals, ominous items) as their own walk
+    /// Mobs and the mob families (fangs, bolts, crystals, ominous items) as their own walk
     /// (tests that tick the mobs without the server tick; spawns, raids and the dragon fight
     /// come before the walk in the world tick, bells and spawner blocks after it with the block
     /// entities).
@@ -68,7 +68,7 @@ impl Server {
         let runs = self.cmd.ticking.runs();
         let mobs = bit(Fam::Mob)
             | if runs {
-                bit(Fam::Fang) | bit(Fam::Spit) | bit(Fam::Bolt) | bit(Fam::Crystal) | bit(Fam::Ominous)
+                bit(Fam::Fang) | bit(Fam::Bolt) | bit(Fam::Crystal) | bit(Fam::Ominous)
             } else {
                 0
             };
@@ -142,9 +142,8 @@ impl Server {
         self.bolts_post();
         if runs {
             // Arrows and bolts of mobs, witch potions, golem snowballs, drowned tridents,
-            // fireballs, wind charges: common projectile engine.
+            // fireballs, wind charges, llama spits: common projectile engine.
             self.fangs_post();
-            self.spits_post();
             self.end_world_post(); // Crystals
             self.ominous_items_post(); // Ominous item spawners
             if with_player {

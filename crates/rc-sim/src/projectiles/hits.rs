@@ -794,6 +794,12 @@ impl Server {
                 self.post_attack_by(t, owner, ty);
             }
             PKind::ShulkerBullet => self.shulker_bullet_hit(p, t, owner), // F15
+            // Nothing without its llama.
+            PKind::LlamaSpit => {
+                if owner.is_some() && self.proj_damage(t, "minecraft:spit", 1.0, owner, kb) {
+                    self.post_attack_by(t, owner, "minecraft:spit");
+                }
+            }
             // F16: wither skull.
             PKind::WitherSkull => self.wither_skull_hit_entity(t, owner, kb),
             _ => {}
@@ -962,6 +968,7 @@ impl Server {
             PKind::SmallFireball | PKind::LargeFireball => "minecraft:unattributed_fireball",
             PKind::WindCharge | PKind::BreezeWindCharge => "minecraft:wind_charge",
             PKind::ShulkerBullet => "minecraft:mob_projectile",
+            PKind::LlamaSpit if owner.is_some() => "minecraft:spit",
             PKind::WitherSkull if owner.is_some() => "minecraft:wither_skull",
             PKind::WitherSkull => "minecraft:magic",
             PKind::Firework => {
@@ -973,7 +980,7 @@ impl Server {
         let amount = match p.kind {
             PKind::SmallFireball => 5.0,
             PKind::LargeFireball => 6.0,
-            PKind::WindCharge | PKind::BreezeWindCharge => 1.0,
+            PKind::WindCharge | PKind::BreezeWindCharge | PKind::LlamaSpit => 1.0,
             PKind::ShulkerBullet => 4.0,
             PKind::WitherSkull if owner.is_some() => 8.0,
             PKind::WitherSkull => 5.0,
@@ -1020,6 +1027,7 @@ impl Server {
                 }
             }
             PKind::WindCharge | PKind::BreezeWindCharge => self.wind_on_hit_block(p, b),
+            PKind::LlamaSpit => p.removed = true,
             _ => {}
         }
     }

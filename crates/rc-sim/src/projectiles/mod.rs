@@ -73,10 +73,12 @@ pub enum PKind {
     /// G5-F10: thrown Eye of Ender (not a game projectile: no owner or collision;
     /// `eye_of_ender.rs`).
     EyeOfEnder,
+    /// Spit of a llama.
+    LlamaSpit,
 }
 
 impl PKind {
-    pub const ALL: [PKind; 18] = [
+    pub const ALL: [PKind; 19] = [
         PKind::Arrow,
         PKind::SpectralArrow,
         PKind::Trident,
@@ -95,6 +97,7 @@ impl PKind {
         PKind::ShulkerBullet,
         PKind::WitherSkull,
         PKind::EyeOfEnder,
+        PKind::LlamaSpit,
     ];
 
     pub fn name(self) -> &'static str {
@@ -117,6 +120,7 @@ impl PKind {
             PKind::ShulkerBullet => "minecraft:shulker_bullet",
             PKind::WitherSkull => "minecraft:wither_skull",
             PKind::EyeOfEnder => "minecraft:eye_of_ender",
+            PKind::LlamaSpit => "minecraft:llama_spit",
         }
     }
 
@@ -180,6 +184,7 @@ impl PKind {
             PKind::Arrow | PKind::SpectralArrow | PKind::Trident => 0.05,
             PKind::SplashPotion | PKind::LingeringPotion => 0.05,
             PKind::XpBottle => 0.07,
+            PKind::LlamaSpit => 0.06,
             PKind::Firework
             | PKind::SmallFireball
             | PKind::LargeFireball
@@ -226,7 +231,13 @@ impl PKind {
 
     /// Projectile that carries an item (data 8, saved `Item`).
     pub fn carries_item(self) -> bool {
-        !matches!(self, PKind::DragonFireball | PKind::ShulkerBullet | PKind::WitherSkull)
+        !matches!(self, PKind::DragonFireball | PKind::ShulkerBullet | PKind::WitherSkull | PKind::LlamaSpit)
+    }
+
+    /// Whether its changes of velocity go out on their own; the llama spit only sends one that
+    /// something else gave it (`needs_sync`).
+    fn sends_velocity(self) -> bool {
+        self != PKind::LlamaSpit
     }
 
     /// Default item carried (the default item / the default pickup item).
@@ -246,7 +257,7 @@ impl PKind {
             PKind::SmallFireball | PKind::LargeFireball | PKind::WitherSkull => "minecraft:fire_charge",
             PKind::WindCharge | PKind::BreezeWindCharge => "minecraft:wind_charge",
             // F15: no item (no data, no save).
-            PKind::DragonFireball | PKind::ShulkerBullet => "minecraft:air",
+            PKind::DragonFireball | PKind::ShulkerBullet | PKind::LlamaSpit => "minecraft:air",
             PKind::EyeOfEnder => "minecraft:ender_eye",
         }
     }
@@ -654,7 +665,7 @@ impl Proj {
             // F14: the wind charge has no item data.
             PKind::WindCharge | PKind::BreezeWindCharge => {}
             // F15: no data of its own.
-            PKind::DragonFireball | PKind::ShulkerBullet => {}
+            PKind::DragonFireball | PKind::ShulkerBullet | PKind::LlamaSpit => {}
             PKind::WitherSkull => self.define(8, Meta::Bool(false)),
             _ => self.define(8, Meta::Item(None)),
         }
@@ -919,7 +930,7 @@ impl Server {
             };
             // Velocity before the movement packet (game order).
             let v = p.vel;
-            if crate::mobs::track::velocity_changed(p.track.last_vel, v) {
+            if (p.needs_sync || p.kind.sends_velocity()) && crate::mobs::track::velocity_changed(p.track.last_vel, v) {
                 p.track.last_vel = v;
                 let _ = self.send(Event::Entity(EntityEvent::Motion { id: p.id, velocity: lp_quantize(v) }));
                 if p.kind.hurting() {
@@ -1313,6 +1324,7 @@ impl Server {
             PKind::ShulkerBullet => self.shulker_bullet_tick(p), // F15
             PKind::EnderPearl => self.pearl_tick(p),
             PKind::EyeOfEnder => self.eye_tick(p), // G5-F10
+            PKind::LlamaSpit => self.llama_spit_tick(p),
             _ => self.throwable_tick(p),
         }
     }

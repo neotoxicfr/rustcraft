@@ -101,6 +101,7 @@ impl Server {
                     b.save(&mut f);
                 }
             }
+            PKind::LlamaSpit => {}
             // F16: wither skull (no item, `dangerous` flag).
             PKind::WitherSkull => {
                 f.push(("acceleration_power".into(), Nbt::Double(p.accel)));

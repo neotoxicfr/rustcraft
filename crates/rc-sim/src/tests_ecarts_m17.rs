@@ -589,3 +589,145 @@ fn lightning_strikes_crystals_bullets_and_arrows() {
     let left: Vec<f64> = p.s.mobs.end.crystals.iter().filter(|c| !c.removed).map(|c| c.pos[2]).collect();
     assert_eq!(left, [25.5], "crystals left");
 }
+
+// ---------- Llama spit ----------
+
+/// A still llama far from the shots: its id.
+fn llama(p: &mut Probe) -> i32 {
+    summon(p, "llama 0.5 -60 12.5 {NoAI:1b}")
+}
+
+/// A spit lights a target block and is heard, at its start as at its landing, as its llama's.
+/// Before: neither signal nor vibration.
+#[test]
+fn a_spit_rings_a_target_block_and_is_heard() {
+    let (mut p, _dir) = new_world("m17-spit-target");
+    let owner = llama(&mut p);
+    run(&mut p, "setblock 5 -59 0 minecraft:target");
+    p.s.mobs.rec.vib.log.clear();
+    let id = p.s.put_spit(owner, [3.5, -58.5, 0.5], [2.0, 0.0, 0.0], 0, true);
+    p.s.projectiles_tick();
+    assert!(p.s.view().get_int(p.s.get([5, -59, 0]), PropKey::Power) > 0, "target silent");
+    assert!(proj(&p, id).is_none(), "spit still there");
+    assert_eq!(heard(&p, "minecraft:projectile_shoot"), [Some(Src::Living(Ent::Mob(owner)))], "start");
+    assert_eq!(heard(&p, "minecraft:projectile_land"), [Some(Src::Projectile(Some(Ent::Mob(owner))))], "landing");
+}
+
+/// A spit hurts a minecart and goes on; without its llama it hurts nothing. Before: it went
+/// through everything but the mobs and the players.
+#[test]
+fn a_spit_hurts_a_minecart_and_goes_on() {
+    let (mut p, _dir) = new_world("m17-spit-cart");
+    let owner = llama(&mut p);
+    let cart = summon(&mut p, "minecart 5.5 -60 0.5");
+    let damage = |p: &Probe| p.s.cart_ref(cart).expect("minecart").damage;
+    p.s.put_spit(-1, [3.5, -59.7, 0.5], [2.0, 0.0, 0.0], 0, true);
+    p.s.projectiles_tick();
+    assert_eq!(damage(&p), 0.0, "hurt by the spit of no one");
+    p.s.proj.list.clear();
+    let id = p.s.put_spit(owner, [3.5, -59.7, 0.5], [2.0, 0.0, 0.0], 0, true);
+    p.s.projectiles_tick();
+    assert!(damage(&p) > 0.0, "minecart unharmed");
+    let q = there(&p, id);
+    assert_eq!((q.pos[0], q.vel[0]), (5.5, 2.0 * f64::from(0.99f32)), "spit stopped");
+}
+
+/// A llama in a boat: its spit, not out of it yet, touches neither the boat nor its neighbour.
+#[test]
+fn a_spit_spares_the_boat_of_its_llama() {
+    let (mut p, _dir) = new_world("m17-spit-boat");
+    let boat = summon(&mut p, "oak_boat 5.5 -60 0.5");
+    let (owner, hen) = (llama(&mut p), summon(&mut p, "chicken 0.5 -60 14.5 {NoAI:1b}"));
+    for id in [owner, hen] {
+        let (k, mut c) = p.s.cart_take(boat).expect("boat");
+        let i = p.s.mob_index(id).expect("mob");
+        let mut m = p.s.mobs.list.take(i).expect("mob");
+        assert!(p.s.cart_mob_start_riding(&mut c, &mut m), "not aboard");
+        p.s.mobs.list.put(i, m);
+        p.s.cart_put(k, c);
+    }
+    let at = p.s.mob_ref(hen).expect("chicken").pos();
+    for (left, spared) in [(false, true), (true, false)] {
+        p.s.proj.list.clear();
+        p.s.put_spit(owner, [5.5, -56.5, 0.5], [0.0, -4.0, 0.0], 5, left);
+        p.s.put_spit(owner, [at[0], at[1] + 1.5, at[2]], [0.0, -1.4, 0.0], 5, left);
+        // On the ground beside the boat: only the boat is in the way.
+        p.s.put_spit(owner, [5.5, -59.8, 2.4], [0.0, 0.0, -1.5], 5, left);
+        p.s.projectiles_tick();
+        assert_eq!(p.s.cart_ref(boat).expect("boat").damage == 0.0, spared, "boat, left {left}");
+        let hen = p.s.mob_ref(hen).expect("chicken");
+        assert_eq!(hen.health == 4.0, spared, "neighbour, left {left}");
+    }
+}
+
+/// What a spit crosses does nothing to it (tripwire, fire), it has no age limit, dies once no air
+/// touches it, and is saved with its llama and no item. Before: gone after a minute, never saved.
+#[test]
+fn a_spit_lives_like_a_projectile() {
+    let (mut p, _dir) = new_world("m17-spit-life");
+    let owner = llama(&mut p);
+    run(&mut p, "setblock 3 -60 0 minecraft:fire");
+    run(&mut p, "setblock 4 -60 0 minecraft:tripwire");
+    let id = p.s.put_spit(owner, [2.5, -59.95, 0.5], [2.5, 0.0, 0.0], 0, true);
+    p.s.projectiles_tick();
+    assert_eq!(there(&p, id).fire, 0, "lit by the fire it crossed");
+    assert!(!lit(&p, [4, -60, 0], PropKey::Powered), "tripwire pulled");
+
+    let old = p.s.put_spit(owner, [8.5, -50.0, 0.5], [0.0; 3], 1300, true);
+    let i = p.s.proj.list.iter().position(|q| q.id == old).expect("spit");
+    p.s.proj.list[i].no_gravity = true;
+    p.s.projectiles_tick();
+    let saved = p.s.proj_to_nbt(there(&p, old));
+    assert_eq!(saved.get("id").and_then(Nbt::as_str), Some("minecraft:llama_spit"));
+    assert!(saved.get("Item").is_none(), "item saved: {saved:?}");
+    let back = p.s.proj_from_nbt(&saved).expect("read back");
+    assert_eq!((back.kind, back.owner), (PKind::LlamaSpit, p.s.mob_ref(owner).map(|m| m.uuid)));
+
+    run(&mut p, "setblock 8 -50 0 minecraft:cobweb");
+    run(&mut p, "setblock 8 -51 0 minecraft:cobweb");
+    p.s.projectiles_tick();
+    assert!(proj(&p, old).is_none(), "alive without any air");
+}
+
+/// A breeze spins a spit and keeps it off itself, but does not turn its flight back.
+#[test]
+fn a_breeze_only_spins_a_spit() {
+    let (mut p, _dir) = new_world("m17-spit-breeze");
+    let owner = llama(&mut p);
+    let breeze = summon(&mut p, "breeze 5.5 -60 0.5 {NoAI:1b}");
+    let full = p.s.mob_ref(breeze).expect("breeze").health;
+    let _ = p.take_events();
+    let id = p.s.put_spit(owner, [3.5, -59.0, 0.5], [2.0, 0.0, 0.0], 5, true);
+    p.s.projectiles_tick();
+    let events = p.take_events();
+    assert_eq!(sounds(&p, &events, "minecraft:entity.breeze.deflect"), 1, "not turned away");
+    assert_eq!(p.s.mob_ref(breeze).expect("breeze").health, full, "breeze hurt");
+    assert_eq!(there(&p, id).vel[0], 2.0 * f64::from(0.99f32), "sent back");
+}
+
+/// The velocity of a spit is only told again when something pushes it: an opening lid moves it, an
+/// explosion changes its speed.
+#[test]
+fn a_spit_tells_its_velocity_when_pushed() {
+    let (mut p, _dir) = new_world("m17-spit-track");
+    let owner = llama(&mut p);
+    p.s.sent.insert((0, 0));
+    let id = p.s.put_spit(owner, [3.5, -40.0, 0.5], [0.1, 0.0, 0.0], 0, true);
+    let told = |p: &mut Probe| {
+        let of = |e: &Event| matches!(e, Event::Entity(EntityEvent::Motion { id: i, .. }) if *i == id);
+        p.take_events().iter().filter(|e| of(e)).count()
+    };
+    let _ = told(&mut p);
+    for _ in 0..12 {
+        p.s.projectiles_tick();
+    }
+    assert!(there(&p, id).track.seen, "not shown to the player");
+    assert_eq!(told(&mut p), 0, "velocity told in free flight");
+    let from = there(&p, id).pos;
+    let area = there(&p, id).bbox();
+    p.s.shulker_shove(None, &area, [0.0, 0.5, 0.0]);
+    assert_eq!(there(&p, id).pos[1], from[1] + 0.5, "not moved by the lid");
+    p.s.explosion_projectiles([from[0] - 1.0, from[1], from[2]], 3.0, None, 1.0, false);
+    p.s.projectiles_tick();
+    assert_eq!(told(&mut p), 1, "push not told");
+}

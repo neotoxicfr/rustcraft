@@ -808,26 +808,9 @@ fn projectiles_and_dismount_respect_the_world_border() {
     assert!(a.pos[0] < 10.0 && a.vel[0] < 0.0, "arrow sent back: {:?} {:?}", a.pos, a.vel);
     assert!(!s.proj.list.iter().any(|p| p.uuid == snow), "snowball broken on the border");
     // Llama spit: its own ray also stops at the border (spit removed).
-    let spit = crate::mobs::mounts::llama::Spit {
-        id: 999_999,
-        owner: -1,
-        pos: [8.0, y, 8.5],
-        vel: [3.0, 0.0, 0.0],
-        yaw: 0.0,
-        pitch: 0.0,
-        rng: crate::mobs::jrand::JRand::new(1),
-        removed: false,
-        left_owner: true,
-        tick: 0,
-        rank: 0,
-    };
-    s.mobs.mounts.spits.push(spit);
-    s.spits_tick();
-    assert!(
-        !s.mobs.mounts.spits.iter().any(|x| x.id == 999_999 && !x.removed),
-        "spit passed through the border: {:?}",
-        s.mobs.mounts.spits.iter().map(|x| x.pos).collect::<Vec<_>>()
-    );
+    let spit = s.put_spit(-1, [8.0, y, 8.5], [3.0, 0.0, 0.0], 0, true);
+    s.projectiles_tick();
+    assert!(!s.proj.list.iter().any(|x| x.id == spit), "spit passed through the border");
     // Dismount: stone floor at x = 5 and x = 12, only the place inside the border counts.
     let stone = s.default_state("minecraft:stone");
     for x in [5, 12] {
