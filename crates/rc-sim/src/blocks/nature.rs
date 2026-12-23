@@ -578,6 +578,17 @@ impl Server {
                 }
             }
         }
+        // The other players standing here, absent from that list.
+        let others: Vec<E> = self
+            .lan_others_here()
+            .filter(|c| !c.vit.dead && c.game_mode != 3)
+            .map(|c| E::OtherPlayer(c.player_id))
+            .collect();
+        for e in others {
+            if let Some(dy) = push_up_dy(&self.e_bbox(e), p, lo, hi) {
+                let _ = self.on_player(e, |sv| sv.teleport_up(dy));
+            }
+        }
     }
 
     fn frosted_ice_tick(&mut self, s: u32, p: P) {
