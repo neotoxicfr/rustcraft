@@ -290,7 +290,10 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 /// Replaced on purpose by ECART-M01: a mob with its feet in the course's powder snow is slowed (0.9,
 /// 1.5, 0.9) and forgets its fall, like the game's ("0bed8939…5fd4", 24,769 before; with that
 /// slowing alone taken out it comes back, checked).
-const CROWD_ON_COURSE: (&str, usize) = ("8cbf84f5acdb4ab57243c07ea3c58e5184382e881f641d1a7c240868cb3150f1", 24997);
+/// Replaced on purpose by ECART-CP-02R: the rabbits start towards the origin of the world, no longer
+/// towards their own place; with that place alone put back "8cbf84f5…50f1", 24,997 comes back
+/// (checked).
+const CROWD_ON_COURSE: (&str, usize) = ("4d32c3f711a1e46f610c994543c1e37c7d5d8fd5d03448792ce7ab265f0a7957", 24694);
 
 /// 1,000 mobs, 400 ticks on the course: same bodies and sounds as the stored fingerprint, in a
 /// fresh thread (the per-thread test seed restarts there).

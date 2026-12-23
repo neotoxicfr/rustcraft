@@ -1043,7 +1043,13 @@ impl Mob {
             aggressive: false,
             target: None,
             bound_player_id: None,
-            move_ctl: MoveCtl { op: MoveOp::Wait, wanted: pos, speed_mod: 0.0, strafe_fwd: 0.0, strafe_right: 0.0 },
+            move_ctl: MoveCtl {
+                op: MoveOp::Wait,
+                wanted: [0.0; 3], // a rabbit goes by it before any goal gives a point
+                speed_mod: 0.0,
+                strafe_fwd: 0.0,
+                strafe_right: 0.0,
+            },
             look: LookCtl::default(),
             body: BodyCtl::default(),
             jump_ctl: false,

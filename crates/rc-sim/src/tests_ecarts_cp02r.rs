@@ -111,3 +111,18 @@ fn a_new_cube_turns_to_the_direction_it_was_made_with() {
     assert!(turned.iter().any(|yaw| turn_between(*yaw, turned[0]) > 1.0), "all the same way: {turned:?}");
     finish(p, dir);
 }
+
+/// A rabbit that has just been made, or read, is still asked to go, at no speed, to a point nobody
+/// chose, the origin of the world: it turns that way until a goal gives it another. Before: it was
+/// asked for the place it was made at, and kept the turn it was given.
+#[test]
+fn a_new_rabbit_turns_to_the_origin_of_the_world() {
+    let (mut p, dir) = open("cp02r-rabbit");
+    cmd(&mut p, "summon minecraft:rabbit 100.5 -60 20.5 {PersistenceRequired:1b}");
+    let to_origin = |m: &Mob| (mth::atan2(-m.pos()[2], -m.pos()[0]).to_degrees()) as f32 - 90.0;
+    game_ticks(&mut p, 4);
+    let rabbit = the(&p, Kind::Rabbit);
+    let wanted = to_origin(rabbit);
+    assert!(turn_between(rabbit.yaw, wanted) < 0.5, "facing {}, the origin is at {wanted}", rabbit.yaw);
+    finish(p, dir);
+}
