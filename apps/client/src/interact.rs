@@ -383,6 +383,16 @@ fn item_may_act_on_block(on_cooldown: bool, adventure: bool, can_place_on: impl 
     !on_cooldown && (!adventure || can_place_on())
 }
 
+/// Ticks of a swing of `duration`: one less per level of haste or conduit power (the stronger),
+/// otherwise two more per level of mining fatigue (amplifiers, 0 for the first level).
+pub(crate) fn swing_ticks(duration: i32, haste: Option<i32>, fatigue: Option<i32>) -> i32 {
+    match (haste, fatigue) {
+        (Some(amplifier), _) => duration - (1 + amplifier),
+        (None, Some(amplifier)) => duration + (1 + amplifier) * 2,
+        (None, None) => duration,
+    }
+}
+
 /// Brushing: dust and sound on the 5th tick of each elapsed ten (`remaining` before the countdown).
 fn brush_due(remaining: i32) -> bool {
     (BRUSH_TICKS - remaining + 1) % 10 == 5
@@ -842,12 +852,16 @@ impl crate::App {
 
     /// Local swing of a hand (kind, duration) if no swing is in its first half.
     fn act_swing(&mut self, hand: usize, anim: [u8; 2]) {
+        let duration = self.own_swing_ticks(i32::from(anim[1]));
         if let Some(me) = &mut self.entities.me {
-            let busy = me.swing.is_some_and(|s| s.3 >= 0 && s.3 < s.2 / 2);
-            if !busy {
-                me.swing = Some((hand as i32, i32::from(anim[0]), i32::from(anim[1]), 0));
-            }
+            me.start_swing(hand as i32, i32::from(anim[0]), duration);
         }
+    }
+
+    /// Ticks the local player takes for a swing of `duration`, with its effects.
+    pub(crate) fn own_swing_ticks(&self, duration: i32) -> i32 {
+        let haste = self.effect_amp("minecraft:haste").max(self.effect_amp("minecraft:conduit_power"));
+        swing_ticks(duration, haste, self.effect_amp("minecraft:mining_fatigue"))
     }
 
     fn attack_anim(&self) -> [u8; 2] {

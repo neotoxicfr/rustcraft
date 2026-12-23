@@ -311,6 +311,12 @@ impl App {
                     rc_client::EntityEvent::Motion { id, velocity } if id == self.player_id => {
                         self.player.set_motion(velocity);
                     }
+                    // The local player's own arm: its effects change how long it swings.
+                    rc_client::EntityEvent::Swing { id, hand, kind, duration } if id == self.player_id => {
+                        let duration = self.own_swing_ticks(duration);
+                        self.entities.apply(rc_client::EntityEvent::Swing { id, hand, kind, duration });
+                        return;
+                    }
                     // Glide and spin attack as the server sends them back.
                     rc_client::EntityEvent::Data { id, ref values } if id == self.player_id => {
                         player_env::local_flags(values, &mut self.player);
