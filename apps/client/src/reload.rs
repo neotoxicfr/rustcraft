@@ -509,10 +509,10 @@ impl App {
         self.apply_options();
         // System details for a crash report written by the panic hook.
         crate::crash_report::set_system(self.system_lines());
-        // Periodic reminders for the user's country, timer started now (`toasts.rs`).
+        // Periodic reminders for the user's country, timer started (again) now (`toasts.rs`).
         let json = self.assets.read("assets/minecraft/regional_compliancies.json").unwrap_or_default();
         let now = self.started.elapsed().as_secs_f64() * 1000.0;
-        self.toasts.periodic = crate::toasts::Periodic::new(&json, crate::debug_sys::country_iso3().as_deref(), now);
+        self.toasts.periodic.reload(&json, crate::debug_sys::country_iso3().as_deref(), now);
     }
 }
 

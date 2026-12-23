@@ -241,6 +241,15 @@ fn gcd(a: i64, b: i64) -> i64 {
 }
 
 impl Periodic {
+    /// The same reminders after the resources are loaded again: the timer starts over (the smallest
+    /// delay before the next ring), the minutes already counted are kept.
+    pub fn reload(&mut self, json: &[u8], country: Option<&str>, now_ms: f64) {
+        let before = std::mem::replace(self, Periodic::new(json, country, now_ms));
+        if !before.list.is_empty() {
+            self.minute = before.minute;
+        }
+    }
+
     /// Reminders of country `country` (three-letter code) read from `json`, timer started at
     /// `now_ms`; empty (never a reminder) with no reminder, or if a period is zero.
     pub fn new(json: &[u8], country: Option<&str>, now_ms: f64) -> Periodic {
@@ -294,6 +303,13 @@ pub struct Toasts {
 }
 
 impl Toasts {
+    /// World left: the notifications shown and waiting go, without their exit slide. The periodic
+    /// reminders count on.
+    pub fn clear(&mut self) {
+        self.active.clear();
+        self.queue.clear();
+    }
+
     /// Periodic reminder due at `now` (ms): 5 s system notification.
     pub fn periodic_tick(&mut self, gui: &Gui, now: f64) {
         if let Some((title, message, n)) = self.periodic.poll(now) {
@@ -617,6 +633,9 @@ fn free_run(occupied: &[bool; SLOTS], need: usize) -> Option<usize> {
     }
     None
 }
+
+#[cfg(test)]
+mod joining_tests;
 
 #[cfg(test)]
 mod tests {

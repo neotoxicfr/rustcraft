@@ -484,7 +484,6 @@ impl App {
             if subs_at == pause::Subs::Before {
                 self.misc.subtitles.draw(&mut r.gui, &q, shot.pos, shot.yaw, shot.pitch, &subs_style);
             }
-            self.misc.draw_toast(&mut r.gui, &q, self.options.f("notificationDisplayTime"));
             if self.screens.open {
                 let me = self.entities.local;
                 self.screens.player_model = self.entities.me.is_some().then_some(me);
