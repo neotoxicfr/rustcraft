@@ -246,6 +246,7 @@ impl Server {
                 None => return Err(Fail(tr!("argument.resource.not_found", id, REG))),
             }
         };
+        self.poi_read_unloaded(origin, 256);
         let Some(found) = self.poi_closest(|t| types.contains(&t), origin, 256, Occupancy::Any) else {
             return Err(Fail(tr!("commands.locate.poi.not_found", printable)));
         };

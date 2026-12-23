@@ -246,7 +246,7 @@ impl Read {
 }
 
 /// Raw compounds of a region folder, by position (absent: `None`).
-type RawChunks = Vec<((i32, i32), Option<Nbt>)>;
+pub(crate) type RawChunks = Vec<((i32, i32), Option<Nbt>)>;
 
 /// The chunks `folder` gave; those it could not give become absent, listed in `unread`.
 fn given(folder: &'static str, list: Vec<((i32, i32), RawRead)>, unread: &mut Vec<Unread>) -> RawChunks {
@@ -262,7 +262,7 @@ fn given(folder: &'static str, list: Vec<((i32, i32), RawRead)>, unread: &mut Ve
 
 /// Raw chunks of `kind` brought to the current data version (as the game does when it reads
 /// them); those older than the conversion covers become absent, listed apart.
-fn upgraded(list: RawChunks, kind: rc_datafix::FileKind) -> (RawChunks, Vec<(i32, i32)>) {
+pub(crate) fn upgraded(list: RawChunks, kind: rc_datafix::FileKind) -> (RawChunks, Vec<(i32, i32)>) {
     let mut too_old = Vec::new();
     let list = list
         .into_iter()

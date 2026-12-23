@@ -782,29 +782,37 @@ fn resource_or_id_registry(ty: &ArgType) -> &'static str {
         ArgType::ContextFloatProvider => "minecraft:context_float_provider",
         ArgType::ContextIntProvider => "minecraft:context_int_provider",
         ArgType::Dialog => "minecraft:dialog",
-        _ => "minecraft:worldgen/configured_feature",
+        _ => "minecraft:worldgen/feature",
     }
 }
 
-/// Identifier of a registry element or inline SNBT value.
+/// Identifier of a registry element or inline SNBT value. The identifier is tried first and wins
+/// as soon as it reads, like the game: `12` is the element `minecraft:12`, never a number. One
+/// that no element bears is refused after it was read: the error stands at its end.
 fn resource_or_inline(r: &mut Reader<'_>, reg: &str, data: &Data) -> Result<(), CmdError> {
     let start = r.cursor;
-    let starts_id =
-        r.can_read() && is_id_char(r.peek()) && !r.peek().is_ascii_digit() && r.peek() != '-' && r.peek() != '.';
-    if starts_id {
-        let id = read_id(r);
-        if let Ok(id) = id
-            && (!r.can_read() || r.peek() == ' ')
-        {
+    if r.can_read() && is_id_char(r.peek()) {
+        if let Ok(id) = read_id(r) {
             if data.has_registry(reg) && !data.contains(reg, &id) {
-                r.cursor = start;
                 return Err(r.err("argument.resource_or_id.no_such_element", vec![id, reg.to_owned()]));
             }
             return Ok(());
         }
         r.cursor = start;
     }
-    crate::snbt::parse_argument(r).map(|_| ())
+    let value = crate::snbt::parse_argument(r)?;
+    // A feature written inline is a whole definition (a quoted identifier is not one), read with
+    // the command: a line of a function that holds a wrong one refuses the function. Whoever does
+    // not know the features, a client, lets any value through.
+    if reg == "minecraft:worldgen/feature" && data.has_registry(reg) {
+        let read = match (&value, &data.feature_check) {
+            (crate::snbt::Value::Compound(_), Some(check)) => (check.0)(&r.slice(start, r.cursor)),
+            (crate::snbt::Value::Compound(_), None) => Ok(()),
+            _ => Err(format!("Not a map: {}", crate::components::tag_text(&value))),
+        };
+        read.map_err(|detail| r.err("argument.resource_or_id.failed_to_parse", vec![detail]))?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1827,6 +1835,38 @@ mod tests {
         assert!(!glob("minecraft:a*b", "minecraft:axxbc"));
         assert_eq!(run(&ArgType::Message, "hi @e[", &d), Err("argument.entity.options.unterminated"));
         assert_eq!(run(&ArgType::Message, "mail me @ home", &d), Ok(14));
+    }
+
+    /// A feature is named under the game's registry (so an unknown one is refused while typed, and
+    /// the known ones are suggested), its identifier wins over an inline value as soon as it reads,
+    /// and the refusal stands at its end.
+    #[test]
+    fn feature_ids_are_checked_and_win_over_inline_values() {
+        let mut d = Data::default();
+        d.set_registry("minecraft:worldgen/feature", vec!["minecraft:ore_iron".into(), "minecraft:12".into()]);
+        let refusal = |text: &str| {
+            let c: Vec<char> = text.chars().collect();
+            let mut r = Reader::new(&c, 0);
+            let e = parse(&ArgType::Feature, &mut r, &d, Source { restricted: true, selectors: true }).unwrap_err();
+            (e.key, e.cursor)
+        };
+        assert_eq!(run(&ArgType::Feature, "ore_iron 1 2 3", &d), Ok(8));
+        assert_eq!(run(&ArgType::Feature, "12", &d), Ok(2));
+        assert_eq!(run(&ArgType::Feature, "{type:\"x\"} 1", &d), Ok(10));
+        assert_eq!(refusal("minecraft:nope 1"), ("argument.resource_or_id.no_such_element", Some(14)));
+        assert_eq!(refusal("13"), ("argument.resource_or_id.no_such_element", Some(2)));
+        assert_eq!(refusal("\"minecraft:ore_iron\" 1"), ("argument.resource_or_id.failed_to_parse", Some(20)));
+        assert_eq!(refusal("[]"), ("argument.resource_or_id.failed_to_parse", Some(2)));
+        // The client never receives this registry: nothing turns red while typing, the server refuses.
+        let client = Data::default();
+        assert_eq!(run(&ArgType::Feature, "\"minecraft:ore_iron\" 1", &client), Ok(20));
+        assert_eq!(run(&ArgType::Feature, "[]", &client), Ok(2));
+        assert_eq!(run(&ArgType::Feature, "minecraft:nope 1", &client), Ok(14));
+        let typed: Vec<char> = "ore".chars().collect();
+        let mut b = Builder::new(&typed, 0);
+        let ask_server = suggest(&ArgType::Feature, &mut b, &d, Source { restricted: true, selectors: true });
+        assert!(!ask_server, "the registry is known here");
+        assert_eq!(b.out.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["minecraft:ore_iron"]);
     }
 
     #[test]

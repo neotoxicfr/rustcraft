@@ -7,6 +7,7 @@ use rc_proto::nbt::Nbt;
 use crate::Error;
 use crate::decor::Ctx;
 use crate::decor_blocks::{BlockId, Blocks, Dir, State};
+use crate::decor_pred::{opt_bool, opt_i32};
 use crate::decor_region::add;
 use crate::decor_rng::DecoRng;
 use crate::decor_rules::face_prop;
@@ -34,14 +35,17 @@ pub struct EndSpikes {
 /// Pillars of a configuration (empty: world pillars, drawn from the seed).
 pub fn parse_spikes(j: &Json) -> Result<Vec<Spike>, Error> {
     let mut out = Vec::new();
-    for s in j.get("spikes").and_then(Json::as_array).into_iter().flatten() {
-        let i = |k: &str| s.get(k).and_then(Json::as_i32).unwrap_or(0);
+    let spikes = j.get("spikes").and_then(Json::as_array).ok_or_else(|| Error::Format("spikes".to_owned()))?;
+    for s in spikes {
+        if !matches!(s, Json::Obj(_)) {
+            return Err(Error::Format("spike".to_owned()));
+        }
         out.push(Spike {
-            x: i("centerX"),
-            z: i("centerZ"),
-            radius: i("radius"),
-            height: i("height"),
-            guarded: s.get("guarded").and_then(Json::as_bool).unwrap_or(false),
+            x: opt_i32(s, "centerX", 0)?,
+            z: opt_i32(s, "centerZ", 0)?,
+            radius: opt_i32(s, "radius", 0)?,
+            height: opt_i32(s, "height", 0)?,
+            guarded: opt_bool(s, "guarded", false)?,
         });
     }
     Ok(out)
@@ -209,6 +213,52 @@ pub fn end_platform(cx: &mut Ctx, o: [i32; 3]) -> bool {
                 }
             }
         }
+    }
+    true
+}
+
+/// Exit portal of the End: bedrock basin and pillar around `o`, four torches, the space above
+/// emptied. Active, it holds the portal and what it replaces is broken with its drops.
+pub fn end_podium(cx: &mut Ctx, o: [i32; 3], active: bool) -> bool {
+    let b = cx.r.b;
+    let block = |name: &str| b.default_state(id(b, name));
+    let (bedrock, end_stone, portal, torch) =
+        (block("bedrock"), block("end_stone"), block("end_portal"), block("wall_torch"));
+    let air = b.default_state(b.k.air);
+    for z in o[2] - 4..=o[2] + 4 {
+        for y in o[1] - 1..=o[1] + 32 {
+            for x in o[0] - 4..=o[0] + 4 {
+                let far = (x - o[0]).pow(2) + (y - o[1]).pow(2) + (z - o[2]).pow(2);
+                // Closer than 2.5 blocks, then than 3.5.
+                let inside = far <= 6;
+                if far > 12 {
+                    continue;
+                }
+                let (s, broken) = match y.cmp(&o[1]) {
+                    std::cmp::Ordering::Less if inside => (bedrock, false),
+                    std::cmp::Ordering::Less => (end_stone, active),
+                    std::cmp::Ordering::Greater => (air, active),
+                    std::cmp::Ordering::Equal if !inside => (bedrock, false),
+                    std::cmp::Ordering::Equal if active => (portal, true),
+                    std::cmp::Ordering::Equal => (air, false),
+                };
+                let p = [x, y, z];
+                if broken {
+                    if b.block(cx.r.get_p(p)) == b.block(s) {
+                        continue;
+                    }
+                    cx.r.destroy_p(p);
+                }
+                cx.r.set_p(p, s, 3);
+            }
+        }
+    }
+    for y in 0..4 {
+        cx.r.set_p([o[0], o[1] + y, o[2]], bedrock, 3);
+    }
+    let centre = [o[0], o[1] + 2, o[2]];
+    for d in [Dir::North, Dir::East, Dir::South, Dir::West] {
+        cx.r.set_p(add(centre, d), b.with_dir(torch, b.p.facing, d), 3);
     }
     true
 }

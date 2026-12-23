@@ -91,6 +91,7 @@ impl Server {
             // command block that becomes automatic schedules its first tick (the fresh block
             // entity was not automatic).
             if comps.get("minecraft:block_entity_data").is_some() {
+                self.tech_loaded(pos); // state of a structure block copied with its mode
                 self.cmdblock_loaded(pos, false);
             }
             // The block just placed reaches the other players with the broadcast; its update tag
