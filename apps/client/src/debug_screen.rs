@@ -126,6 +126,10 @@ impl Profile {
         }
     }
 
+    fn parse(name: &str) -> Option<Profile> {
+        [Profile::Default, Profile::Performance].into_iter().find(|p| p.name() == name)
+    }
+
     /// Profile statuses (§ 1.4); the rest `never`.
     fn statuses(self) -> &'static [(&'static str, Status)] {
         use Status::{AlwaysOn, InOverlay};
@@ -365,6 +369,83 @@ pub struct Profiling {
     pub server_ticks: Vec<(i64, i64)>,
 }
 
+/// Data version of a `debug-profile.json` that names none: the last one written without it.
+const UNVERSIONED: i64 = 4649;
+
+/// `custom` map of a file written by data version `version`, brought to today's names: a status
+/// renamed, then two entries (their new name, if it is there already, wins), then one more (its old
+/// name wins).
+fn upgrade_custom(custom: &mut serde_json::Map<String, serde_json::Value>, version: i64) {
+    if version < 4650 {
+        for status in custom.values_mut().filter(|s| *s == "inF3") {
+            *status = Status::InOverlay.name().into();
+        }
+    }
+    if version < 4763 {
+        for name in ["minecraft:looking_at_block", "minecraft:looking_at_fluid"] {
+            if let Some(status) = custom.remove(name) {
+                custom.entry(format!("{name}_state")).or_insert(status);
+            }
+        }
+    }
+    if version < 5001
+        && let Some(status) = custom.remove("minecraft:post_effect")
+    {
+        custom.insert("minecraft:post_effects".into(), status);
+    }
+}
+
+/// `ns:path` id of a map key, `minecraft` by default; `None` for a key that is no id.
+fn full_id(key: &str) -> Option<String> {
+    let (ns, path) = match key.split_once(':') {
+        Some(("", path)) => ("minecraft", path),
+        Some(pair) => pair,
+        None => ("minecraft", key),
+    };
+    let common = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.');
+    let valid = ns.chars().all(common) && path.chars().all(|c| common(c) || c == '/');
+    valid.then(|| format!("{ns}:{path}"))
+}
+
+/// What a `debug-profile.json` holds.
+struct ProfileFile {
+    profile: Option<Profile>,
+    status: Vec<Option<Status>>,
+    unknown: Vec<(String, String)>,
+}
+
+/// Reading of the file; `None` as soon as one piece of it is wrong: a root that is no object, an
+/// unknown profile, a status that is not one of the three or a key that is no id, even next to a
+/// valid profile. Neither profile nor map: an empty map.
+fn read_profile(text: &str) -> Option<ProfileFile> {
+    use serde_json::Value;
+    let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(text) else { return None };
+    let version = root.get("DataVersion").and_then(Value::as_f64).map_or(UNVERSIONED, |v| v as i64);
+    let mut read = ProfileFile { profile: None, status: vec![None; ENTRIES.len()], unknown: Vec::new() };
+    match root.remove("custom") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(mut custom)) => {
+            upgrade_custom(&mut custom, version);
+            for (key, status) in &custom {
+                let (id, status) = (full_id(key)?, Status::parse(status.as_str()?)?);
+                match index(&id) {
+                    // The same entry twice (`fps` and `minecraft:fps`).
+                    Some(i) if read.status[i].is_some() => return None,
+                    Some(i) => read.status[i] = Some(status),
+                    None if read.unknown.iter().any(|(k, _)| *k == id) => return None,
+                    None => read.unknown.push((id, status.name().to_owned())),
+                }
+            }
+        }
+        Some(_) => return None,
+    }
+    read.profile = match root.get("profile") {
+        None | Some(Value::Null) => None,
+        Some(name) => Some(Profile::parse(name.as_str()?)?),
+    };
+    Some(read)
+}
+
 #[derive(Default, Clone, Copy)]
 pub struct SlowStats {
     pub total: u64,
@@ -437,30 +518,16 @@ impl DebugScreen {
         d
     }
 
-    /// Reading the file; false if unreadable.
-    fn parse(&mut self, text: &str) -> bool {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return false };
-        if let Some(p) = v.get("profile").and_then(|p| p.as_str()) {
-            let p = match p {
-                "default" => Profile::Default,
-                "performance" => Profile::Performance,
-                _ => return false,
-            };
-            self.load_profile_quiet(p);
-            return true;
-        }
-        let Some(custom) = v.get("custom").and_then(|c| c.as_object()) else { return false };
-        self.status.fill(None);
-        self.unknown.clear();
-        for (k, s) in custom {
-            let Some(st) = s.as_str() else { continue };
-            match (index(k), Status::parse(st)) {
-                (Some(i), Some(st)) => self.status[i] = Some(st),
-                _ => self.unknown.push((k.clone(), st.to_owned())),
+    /// Reading the file; false, nothing changed, if it is refused ([`read_profile`]).
+    pub(crate) fn parse(&mut self, text: &str) -> bool {
+        let Some(read) = read_profile(text) else { return false };
+        match read.profile {
+            Some(p) => self.load_profile_quiet(p),
+            None => {
+                (self.status, self.unknown, self.profile) = (read.status, read.unknown, None);
+                self.rebuild();
             }
         }
-        self.profile = None;
-        self.rebuild();
         true
     }
 
