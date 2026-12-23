@@ -41,10 +41,11 @@ fn reserved(name: &str) -> bool {
             && stem.as_bytes()[3] != b'0')
 }
 
-/// First free name in `dir` for `base` (+ `suffix`): cleaned name, then " (n)" added from 1
-/// as long as the folder exists (case ignored on Windows). A base already ending in " (n)" keeps
-/// it and gets a second counter ("World (3)" → "World (3) (1)"): the game's copy-counter
-/// pattern never matches (quirk reproduced, `docs/quirks-to-reproduce.md`).
+/// First free name in `dir` for `base` (+ `suffix`): cleaned name, then " (n)" added from 1 as
+/// long as something has that name for the file system, whose rule on upper and lower case is the
+/// one that counts, like the game (a link leading nowhere takes its name too). A base already
+/// ending in " (n)" keeps it and gets a second counter ("World (3)" → "World (3) (1)"): the game's
+/// copy-counter pattern never matches (quirk reproduced, `docs/quirks-to-reproduce.md`).
 pub fn find_available_name(dir: &Path, base: &str, suffix: &str) -> String {
     let mut base = sanitize_name(base);
     if reserved(&base) {
@@ -54,9 +55,6 @@ pub fn find_available_name(dir: &Path, base: &str, suffix: &str) -> String {
     let limit = |s: &str, n: usize| -> String { s.chars().take(n).collect() };
     let max = 255usize.saturating_sub(suffix.chars().count());
     base = limit(&base, max);
-    let taken: Vec<String> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect())
-        .unwrap_or_default();
     loop {
         let mut name = base.clone();
         if count != 0 {
@@ -65,7 +63,7 @@ pub fn find_available_name(dir: &Path, base: &str, suffix: &str) -> String {
             name.push_str(&tail);
         }
         name.push_str(suffix);
-        if !taken.contains(&name.to_lowercase()) && !dir.join(&name).exists() {
+        if std::fs::symlink_metadata(dir.join(&name)).is_err() {
             return name;
         }
         count += 1;

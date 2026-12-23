@@ -113,3 +113,16 @@ fn chunks_compressed_with_lz4_are_read() {
     dim.dir = dir.clone();
     assert_eq!(dim.load_raw("region", &[(0, 0)]), [((0, 0), Some(want))]);
 }
+
+/// Upper and lower case follow the file system: two worlds differing by their case alone live side
+/// by side on Linux, the second one does not get a number.
+#[cfg(target_os = "linux")]
+#[test]
+fn folder_names_follow_the_case_of_the_file_system() {
+    let dir = scratch("case");
+    std::fs::create_dir_all(dir.join("world")).expect("folder");
+    assert_eq!(storage::find_available_name(&dir, "World", ""), "World");
+    assert_eq!(storage::find_available_name(&dir, "world", ""), "world (1)");
+    std::os::unix::fs::symlink(dir.join("nowhere"), dir.join("Linked")).expect("link");
+    assert_eq!(storage::find_available_name(&dir, "Linked", ""), "Linked (1)");
+}
