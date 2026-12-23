@@ -11,6 +11,7 @@ use winit::event::{Ime, WindowEvent};
 
 use crate::gpu_backend::GpuContext;
 use crate::gui::Gui;
+use crate::pack_shaders::PackShaderSources;
 use crate::resources::Loaded;
 use crate::{App, audio_slot, pack_stack, particles, resources, skins};
 
@@ -122,6 +123,8 @@ pub(crate) struct Packs {
     pub screen_test: u8,
     /// Loading failed with the chosen packs (they were removed): notification to show.
     pub load_failed: bool,
+    /// Shaders and screen effects the packs of the resources in use replace.
+    pub shaders: Option<Arc<PackShaderSources>>,
 }
 
 const FADE_IN_MS: f32 = 500.0;
@@ -138,6 +141,14 @@ impl Packs {
     pub fn remember_registry(&mut self, name: &str, entries: &rc_client::RegistryEntries) {
         self.registries.retain(|(n, _)| n != name);
         self.registries.push((name.to_owned(), entries.clone()));
+    }
+
+    /// Shaders of the packs of the resources now in use.
+    pub fn set_shaders(&mut self, shaders: Option<Arc<PackShaderSources>>) {
+        self.shaders = shaders;
+        if let Some(s) = &self.shaders {
+            eprintln!("{s}");
+        }
     }
 
     /// A reload is in progress or requested (not yet applied).
@@ -415,6 +426,7 @@ impl App {
         self.clocks = vec![rc_assets::AnimationClock::default(); self.models.animations.len()];
         crate::sprite_anim::restart_clock();
         self.assets = l.assets;
+        self.packs.set_shaders(l.pack_shaders);
         self.palette = Arc::new(rc_mesh::blocks::biome_palette(&self.world_types, &self.colormaps, &self.biome_names));
         // Sounds: new engine on the new stack (running sounds stop). Built by
         // the "resources" thread (`RELOADAUDIO`), otherwise here; the old one released in the background or here.

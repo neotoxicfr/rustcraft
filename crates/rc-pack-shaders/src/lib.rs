@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 pub use chain::{Chain, Input, InputSource, Pass, Target, Uniform};
 pub use judge::{Judge, Verdict};
-pub use scan::{PackShaders, Replaced, scan};
+pub use scan::{PackShaders, Replaced, may_replace, scan};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Stage {

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use rc_mesh::blocks::Tables;
 
-use crate::{entity_render, front, gui, memstats, menus, panorama, particles, sky, weather_render};
+use crate::{entity_render, front, gui, memstats, menus, pack_shaders, panorama, particles, sky, weather_render};
 
 /// Everything drawn from the resources (outside version data).
 pub(crate) struct Loaded {
@@ -26,6 +26,8 @@ pub(crate) struct Loaded {
     pub particle_assets: particles::ParticleAssets,
     pub weather_images: weather_render::WeatherImages,
     pub languages: Vec<menus::Language>,
+    /// `None`: every shader and screen effect is the game's.
+    pub pack_shaders: Option<Arc<pack_shaders::PackShaderSources>>,
 }
 
 /// The game's fonts drawn by the interface tests (the first is the default font).
@@ -63,7 +65,7 @@ pub(crate) struct LanguageToLoad<'a> {
     pub in_use: Option<&'a Arc<rc_text::Lang>>,
 }
 
-/// Like the game: if loading fails (default font), the player's packs are removed and loading
+/// Like the game: if loading fails (default font, refused shader), the player's packs are removed and loading
 /// restarts once with the server packs already `in_use`, not the ones that were being loaded; then,
 /// the session being lost, without any pack. `progress` follows the steps of the stack being tried
 /// (loading screen bar).
@@ -106,7 +108,7 @@ impl LoadProgress {
 }
 
 /// Stacks tried by [`load_recovering`]; `load` returns `None` on failure (never without a pack).
-fn recover<T>(
+pub(crate) fn recover<T>(
     server: &[PathBuf],
     player: &[PathBuf],
     in_use: &[PathBuf],
@@ -204,10 +206,10 @@ fn fonts_with_hook<A: ?Sized, F>(
 
 /// Loads the resources with `packs` (decreasing priority) above the jar; `lang`: the chosen
 /// language and the table kept if its translations fail. Exits the process if the jar is unreadable. `None`: the default font
-/// fails with these packs (never without a pack). `on_assets` receives the stack before baking (audio
-/// engine started in the background, `audio_slot.rs`): from the index, before the fonts, hence also for a
-/// stack that then fails (`RUSTCRAFT_OPT_AUDIOEARLY`, the next call replaces it); or after the
-/// fonts, never for a failing stack (`=0`). `progress` counts the steps done (restarted here).
+/// fails with these packs, or the game refuses one of their shaders (never without a pack). `on_assets` receives the stack
+/// before baking (audio engine started in the background, `audio_slot.rs`): from the index, before the fonts, or after them
+/// (`RUSTCRAFT_OPT_AUDIOEARLY=0`), hence also for a stack that then fails (the next call replaces it).
+/// `progress` counts the steps done (restarted here).
 pub(crate) fn load(
     data: &Arc<rc_data::VersionData>,
     packs: &[PathBuf],
@@ -251,14 +253,18 @@ pub(crate) fn load(
     // game (a failing font is absent from the list). Without a pack, fallback tolerated. The block
     // models bake meanwhile (`RUSTCRAFT_OPT_RESPAR`), handed to the cache only if the
     // stack is retained. Audio engine started in the background by the hook: before the fonts
-    // (`RUSTCRAFT_OPT_AUDIOEARLY`) or right after, on the retained stack only (`=0`).
+    // (`RUSTCRAFT_OPT_AUDIOEARLY`) or right after (`=0`). The shaders of the packs are judged at the same time: one the
+    // game refuses fails the loading too.
     let early = crate::audio_slot::opt().early;
-    let (fonts, (mut models, blocks_bytes)) = fonts_then_blocks(
-        respar(),
-        || fonts_with_hook(early, &assets, on_assets, || load_fonts(&asset_cache, &assets, packs)),
-        || {},
-        || asset_cache.get_unkept("blocks", &assets, |a| rc_assets::build(a, data)),
-    )?;
+    let judge = |replaced: &_| pack_shaders::verdict_of_the_game(&install, replaced);
+    let (pack_shaders, (fonts, (mut models, blocks_bytes))) = pack_shaders::judged_beside(&assets, judge, || {
+        fonts_then_blocks(
+            respar(),
+            || fonts_with_hook(early, &assets, on_assets, || load_fonts(&asset_cache, &assets, packs)),
+            || {},
+            || asset_cache.get_unkept("blocks", &assets, |a| rc_assets::build(a, data)),
+        )
+    })?;
     asset_cache.keep("blocks", blocks_bytes);
     memstats::step("model baking");
     progress.step("resources: block models");
@@ -436,6 +442,7 @@ pub(crate) fn load(
         particle_assets,
         weather_images,
         languages,
+        pack_shaders,
     })
 }
 

@@ -179,6 +179,7 @@ pub(crate) fn run() {
         particle_assets,
         weather_images,
         languages,
+        pack_shaders,
     } = loaded;
     // GPU formats fixed from the mesh tables before any meshing task can read them.
     crate::render::init_gpu_formats(&tables);
@@ -397,6 +398,7 @@ pub(crate) fn run() {
             .or_else(|| args.launch.quick_play_multiplayer.clone().map(|a| (quickplay::Kind::Multiplayer, a))),
         quick_log: quickplay::Log::new(args.launch.quick_play_path.as_deref(), &servers::game_dir()),
     };
+    app.packs.set_shaders(pack_shaders);
     // The game's launch screen (Mojang Studios logo), then its exit over the title screen.
     app.packs.reload = Some(reload::Reload::startup());
     app.menus.high_contrast_pack = app.packs.stack.get(pack_stack::HIGH_CONTRAST).is_some();
