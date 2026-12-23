@@ -436,7 +436,8 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   function can place blocks in them.
   On opening, the saved forced chunks of every dimension, the player's own included, are loaded with
   the same two rings and waited for (a dimension that has some is opened for it): they tick from the
-  first tick. The tests' copies of the S2 test world drop the 172 its surface keeps (`fresh_copy`).
+  first tick. The wait stops after 60 s (the game has no limit): only forced chunks never generated
+  before can take that long, they then come during play. The tests' copies of the S2 test world drop the 172 its surface keeps (`fresh_copy`).
 - Each dimension ticks once per server tick, also when the host changes dimension during the tick
   (portal, teleport): the one it leaves is not ticked again, and the one it reaches ticks without
   it, like the game which moves the players after every world has ticked.

@@ -146,7 +146,8 @@ const EXPECTED_NEW: (&str, usize) = ("eed28b32b5aa3841be81e64c99b2e18e489bdd66ef
 /// since, so an old copy would have failed anyway.
 ///
 /// Out of date since ECART-ZS-1 at the latest: this run opens with a view of 2 for a simulation
-/// distance of 4 too, and the living zone is now bounded by the view (`EXPECTED_NEW`). To be
+/// distance of 4 too, and the living zone is now bounded by the view (`EXPECTED_NEW`). ECART-M08
+/// (marked fluids, delay of the saved ticks) very likely changes it as well. To be
 /// measured again where the model world exists; it was not at hand then.
 const EXPECTED_MODEL: &[(&str, &str, usize)] = &[(
     "d49ce0cb6150573c6c6be36ed4acf7b4e63e5b9b0f30a114dd24aa870148ad24",
