@@ -258,8 +258,27 @@ fn the_shaders_of_the_game_draw_the_same_entities_as_ours() {
     assert!(wrong.is_empty(), "{wrong:?}");
     use Material::*;
     let all = [
-        Solid, SolidGlint, SolidBehind, Cutout, CutoutCulled, CutoutNearer, Dissolving, Worn, WornGlint, WornDecal,
-        Cracks, Pattern, ShieldGlint, TrimGlint, Translucent, TranslucentCulled, Emissive, Eyes, Wind, Swirl, WaterMask,
+        Solid,
+        SolidGlint,
+        SolidBehind,
+        Cutout,
+        CutoutCulled,
+        CutoutNearer,
+        Dissolving,
+        Worn,
+        WornGlint,
+        WornDecal,
+        Cracks,
+        Pattern,
+        ShieldGlint,
+        TrimGlint,
+        Translucent,
+        TranslucentCulled,
+        Emissive,
+        Eyes,
+        Wind,
+        Swirl,
+        WaterMask,
     ];
     let missing: Vec<_> = all.iter().filter(|m| !seen.contains(m)).collect();
     assert!(missing.is_empty(), "never drawn: {missing:?}");
@@ -336,8 +355,10 @@ fn a_face_goes_where_the_game_puts_it() {
     k.r.upload(&device, &queue, &mut crate::render::upload::Uploader::new(&device, false));
     let vertices = k.r.vertices_for_packs((&device, &queue), &view());
     let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
-    let is_head = |face: &&[Vertex]| near(&face[0].normal, &[0.0, 0.0, 1.0]) && face.iter().all(|v| near(&v.uv.map(|c| (c * 64.0 - 12.0).abs()), &[4.0, 4.0]));
-    let faces: Vec<_> = vertices.chunks_exact(4).filter(is_head).collect();
+    // Its four corners are 4 pixels away from the middle of its place in the image.
+    let on_its_face = |v: &Vertex| near(&v.uv.map(|c| (c * 64.0 - 12.0).abs()), &[4.0, 4.0]);
+    let is_head = |face: &&[Vertex; 4]| near(&face[0].normal, &[0.0, 0.0, 1.0]) && face.iter().all(on_its_face);
+    let faces: Vec<_> = vertices.as_chunks().0.iter().filter(is_head).collect();
     assert_eq!(faces.len(), 1);
     // The eye is at (0.5, 65, 5.5), the zombie at (0.5, 64, 0.5).
     for vertex in faces[0] {

@@ -291,7 +291,8 @@ pub(crate) fn draw(
     ];
     given.extend(glint.map(|glint| read("GlintSampler", glint)));
     given.extend(mask.map(|mask| read("DissolveMaskSampler", mask)));
-    let given: Vec<_> = given.iter().map(|(name, view, sampling)| Texture { name, view, sampling: *sampling }).collect();
+    let given: Vec<_> =
+        given.iter().map(|(name, view, sampling)| Texture { name, view, sampling: *sampling }).collect();
     let order = if material.sorted() { far_to_near(vertices, view.flat) } else { Vec::new() };
     let vertices = if order.is_empty() { Vertices::World(vertices) } else { Vertices::Sorted(vertices, &order) };
     packs.draws.push((Family::Entities, layer), &pipeline, &given, None, vertices);
@@ -306,11 +307,11 @@ thread_local! {
 /// Ranks of the faces from the farthest to the nearest, by the middle of two opposite corners; at the same distance,
 /// as they come. `flat`: by their height over the screen.
 fn far_to_near(vertices: &[Vertex], flat: bool) -> Vec<u32> {
-    let distance = |face: &[Vertex]| {
+    let distance = |face: &[Vertex; 4]| {
         let middle = (Vec3::from(face[0].position) + Vec3::from(face[2].position)) / 2.0;
         if flat { -middle.z } else { middle.length_squared() }
     };
-    let distances: Vec<f32> = vertices.chunks_exact(4).map(distance).collect();
+    let distances: Vec<f32> = vertices.as_chunks().0.iter().map(distance).collect();
     let mut order: Vec<u32> = (0..distances.len() as u32).collect();
     #[cfg(test)]
     if AS_THEY_COME.get() {

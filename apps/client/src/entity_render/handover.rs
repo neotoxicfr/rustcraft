@@ -216,17 +216,27 @@ impl Handover {
         } else {
             return false;
         }
-        let image =
-            if inst.rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(inst.rect), boxed) };
+        let image = if inst.rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(inst.rect), boxed) };
         // What blends is drawn by its order in the game, the bodies then what they wear or what shines on them; the
         // inside of a sulfur cube comes before the bodies. What does not blend follows what lies at the same place.
         let last = self.taken[part].last();
         let above = last.filter(|last| (last.src, last.first, last.inst.base) == (src, first, inst.base));
         let order = match material.stage() {
-            Stage::Solid => above.filter(|last| last.material.stage() == Stage::Solid).map_or(rank, |last| last.order + 1),
+            Stage::Solid => {
+                above.filter(|last| last.material.stage() == Stage::Solid).map_or(rank, |last| last.order + 1)
+            }
             _ => rank.min(1) + u8::from(!inside_out),
         };
-        self.taken[part].push(Taken { src, first, count, inst, material, image, order, placed: placed && part != SCREEN });
+        self.taken[part].push(Taken {
+            src,
+            first,
+            count,
+            inst,
+            material,
+            image,
+            order,
+            placed: placed && part != SCREEN,
+        });
         true
     }
 
@@ -239,8 +249,7 @@ impl Handover {
     ) {
         let culled = matches!(pass, PASS_CUTOUT_CULL | PASS_SOLID | PASS_TRANSLUCENT_CULL | PASS_ITEM_TRANSLUCENT);
         let material = if culled { Material::ShapeCulled } else { Material::Shape };
-        let image =
-            if inst.rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(inst.rect), false) };
+        let image = if inst.rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(inst.rect), false) };
         let inst = Instance { light: 0xf0f0, overlay: 10 << 16, ..inst };
         self.silhouettes = true;
         self.taken[SILHOUETTES].push(Taken { src, first, count, inst, material, image, order: 0, placed: false });
@@ -336,7 +345,9 @@ impl Faces {
         let end = self.vertices.len();
         match self.pieces.last_mut() {
             _ if start == end => {}
-            Some(last) if last.key == key && (last.order, last.distance) == (order, distance) => last.vertices.end = end,
+            Some(last) if last.key == key && (last.order, last.distance) == (order, distance) => {
+                last.vertices.end = end
+            }
             _ => self.pieces.push(Piece { key, order, distance, vertices: start..end }),
         }
     }
@@ -433,7 +444,11 @@ impl EntityRenderer {
 
     /// Vertices of the world that the last upload left to the packs, by four.
     #[cfg(test)]
-    pub(super) fn vertices_for_packs(&mut self, (device, queue): (&wgpu::Device, &wgpu::Queue), view: &View<'_>) -> Vec<Vertex> {
+    pub(super) fn vertices_for_packs(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        view: &View<'_>,
+    ) -> Vec<Vertex> {
         let mut kept = self.for_packs.take().expect("handed over");
         kept.on_card = Some(Images::new(device, queue));
         let mut from = Source { device, queue, atlases: None, atlas: &self.atlas, copies: None };
@@ -444,14 +459,7 @@ impl EntityRenderer {
     }
 
     /// Faces of a part of the frame, in the order they were placed.
-    fn place_faces(
-        &self,
-        kept: &mut Handover,
-        from: &mut Source<'_>,
-        part: usize,
-        view: &View<'_>,
-        faces: &mut Faces,
-    ) {
+    fn place_faces(&self, kept: &mut Handover, from: &mut Source<'_>, part: usize, view: &View<'_>, faces: &mut Faces) {
         if part == WORLD {
             self.place_shadows(kept, from, view, faces);
         }
@@ -521,7 +529,7 @@ impl EntityRenderer {
                 kept.models.insert(model, shape);
             } else if src != 0 {
                 let vertices = self.item_verts.get(first as usize..(first + count) as usize).unwrap_or_default();
-                for six in vertices.chunks_exact(6) {
+                for six in vertices.as_chunks::<6>().0 {
                     let Some(m) = part_of(six[0].part as usize) else { continue };
                     face(kept, [0, 1, 2, 5].map(|k| (six[k].pos, six[k].uv)), six[0].normal, m);
                 }
@@ -561,7 +569,7 @@ impl EntityRenderer {
     /// Beams of the crystals and of the guardians: their image goes on past its edges.
     fn place_beams(&self, kept: &mut Handover, from: &mut Source<'_>, view: &View<'_>, faces: &mut Faces) {
         for (list, material) in [(FREE_BEAM, Material::CrystalBeam), (FREE_GBEAM, Material::Cutout)] {
-            for six in self.free_verts[list].chunks_exact(6) {
+            for six in self.free_verts[list].as_chunks::<6>().0 {
                 let Some(image) = kept.find(&self.atlas, middle(six[0].rect), false) else { continue };
                 kept.make(image, from);
                 let Some(made) = &kept.images[image].made else { continue };
