@@ -991,7 +991,7 @@ impl Server {
             return;
         }
         let spawn_enemies = self.level.difficulty_id() != 0 && self.rule("minecraft:spawn_monsters", true);
-        let bright = self.mob_sky_darken() < 4;
+        let bright = self.bright_outside();
         if bright || !spawn_enemies {
             self.mobs.spawners.siege_tonight = false;
             self.mobs.spawners.siege_setup = false;

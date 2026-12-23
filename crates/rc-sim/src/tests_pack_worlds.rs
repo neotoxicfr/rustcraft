@@ -17,7 +17,8 @@ use crate::newworld::{ChosenPacks, NewWorld, Preset, create_world_with_packs};
 const PACK_META: &str = r#"{"pack":{"description":"pack world tests","min_format":121,"max_format":121}}"#;
 /// A type of the pack: low, dark, closed by a ceiling, with a clock and a timeline of its own.
 const LOW_TYPE: &str = r##"{"min_y":16,"height":64,"logical_height":64,"coordinate_scale":1.0,"has_skylight":false,
-    "has_ceiling":true,"ambient_light":0.25,"skybox":"end","default_clock":"t:clock","timelines":"#t:mine"}"##;
+    "has_ceiling":true,"ambient_light":0.25,"skybox":"end","default_clock":"t:clock","timelines":"#t:mine",
+    "attributes":{"gameplay/respawn_anchor_works":{"modifier":"or","argument":true}}}"##;
 /// A flat dimension of that type.
 const LOW_DIMENSION: &str = r#"{"type":"t:low","generator":{"type":"minecraft:flat","settings":{
     "biome":"minecraft:desert","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:gold_block","height":3}]}}}"#;
@@ -139,6 +140,12 @@ fn a_pack_dimension_has_its_ground_and_its_type() {
     assert_eq!(column, ["minecraft:bedrock", "minecraft:gold_block", "minecraft:gold_block", "minecraft:gold_block", "minecraft:air"]);
     let kind = p.s.dim_kind();
     assert_eq!((kind.sky, kind.ceiling, kind.weather, kind.ambient_light), (false, true, false, 0.25));
+    // A rule written as a modifier: the anchor works, the click does not make it explode.
+    let anchor = [4, 20, 4];
+    assert!(run(&mut p, "execute in t:flat run setblock 4 20 4 respawn_anchor[charges=1]"), "anchor refused");
+    let charged = p.s.get(anchor);
+    p.s.anchor_use_without_item(anchor, charged);
+    assert!(block(&p, anchor).starts_with("minecraft:respawn_anchor"), "{}", block(&p, anchor));
     // Under a ceiling: from the top of the layers of a flat generator.
     assert_eq!(p.s.level_respawn_pos(8, 8), Some([8, 20, 8]));
     p.s.save(true);
@@ -271,6 +278,72 @@ fn the_night_follows_the_timelines_of_the_type() {
     w.write("data/minecraft/tags/timeline/in_overworld.json", br#"{"replace":true,"values":["minecraft:moon"]}"#);
     let mut p = w.open();
     assert_eq!((at_night(&mut p, "minecraft:overworld"), moon(&p)), ([false, false, false, false, true], true));
+}
+
+/// The weather darkens the sky of every world that has one, with or without days, from the level its
+/// type gives; the kept value follows the world, and is the one the predicates of the packs read.
+#[test]
+fn a_storm_darkens_a_world_without_days() {
+    let ground = r#""generator":{"type":"flat","settings":{"biome":"plains","layers":[{"block":"bedrock","height":1}]}}"#;
+    let dimension = |kind: &str| format!(r#"{{"type":"{kind}",{ground}}}"#);
+    let kind = |ceiling: bool, more: &str| {
+        format!(
+            r#"{{"min_y":0,"height":64,"logical_height":64,"coordinate_scale":1.0,"has_skylight":true,
+                "has_ceiling":{ceiling},"ambient_light":0.0{more}}}"#
+        )
+    };
+    let w = World::new("storm", Preset::Flat, &[
+        ("data/t/dimension/still.json", &dimension("t:still")),
+        ("data/t/dimension/dim.json", &dimension("t:dim")),
+        ("data/t/dimension/fixed.json", &dimension("t:fixed")),
+        ("data/t/dimension/roof.json", &dimension("t:roof")),
+        ("data/t/dimension_type/still.json", &kind(false, "")),
+        ("data/t/dimension_type/dim.json", &kind(false, r#","attributes":{"gameplay/sky_light_level":10.0}"#)),
+        ("data/t/dimension_type/fixed.json", &kind(false, r#","has_fixed_time":true"#)),
+        ("data/t/dimension_type/roof.json", &kind(true, "")),
+    ]);
+    let mut p = w.open();
+    assert!(run(&mut p, "time set 6000"), "time refused");
+    // Darkening in clear weather, in the rain, in a full storm, and "dark outside" in the storm.
+    let mut seen = |world: &str| {
+        p.s.enter_world(world);
+        let darken = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)].map(|(rain, thunder)| {
+            (p.s.life.weather.rain_level, p.s.life.weather.thunder_level) = (rain, thunder);
+            let kept = p.s.mob_sky_darken_with(true);
+            assert_eq!(kept, p.s.mob_sky_darken_with(false), "{world}: value kept too long");
+            let level = p.s.env_float("gameplay/sky_light_level", None).expect("a number");
+            assert_eq!(kept, (15.0 - level) as i32, "{world}: not the level the packs read");
+            kept
+        });
+        (darken, p.s.is_dark_outside(), p.s.bright_outside())
+    };
+    assert_eq!(seen("minecraft:overworld"), ([0, 3, 5], true, false));
+    assert_eq!(seen("t:still"), ([0, 3, 5], true, false), "no timeline");
+    assert_eq!(seen("t:dim"), ([5, 6, 8], true, false), "its own sky level");
+    assert_eq!(seen("t:fixed"), ([0, 3, 5], false, false), "neither dark nor bright, but darkened");
+    assert_eq!(seen("t:roof"), ([0; 3], false, true), "no weather under a ceiling");
+    assert_eq!(seen(NETHER), ([11; 3], false, false));
+    assert_eq!(seen("minecraft:the_end"), ([0; 3], false, false));
+}
+
+/// Where time stands still it is never bright outside: noon does not call off a zombie siege.
+#[test]
+fn a_fixed_time_does_not_call_off_a_siege() {
+    let overworld = |more: &str| {
+        format!(
+            r#"{{"min_y":-64,"height":384,"logical_height":384,"coordinate_scale":1.0,"has_skylight":true,
+                "has_ceiling":false,"ambient_light":0.0,"default_clock":"overworld"{more}}}"#
+        )
+    };
+    let w = World::new("siege", Preset::Flat, &[]);
+    for (more, goes_on) in [("", false), (r#","has_fixed_time":true"#, true)] {
+        w.write("data/minecraft/dimension_type/overworld.json", overworld(more).as_bytes());
+        let mut p = w.open();
+        assert!(run(&mut p, "time set 6000"), "time refused");
+        p.s.mobs.spawners.siege_tonight = true;
+        p.s.village_siege_tick();
+        assert_eq!(p.s.mobs.spawners.siege_tonight, goes_on, "{more}");
+    }
 }
 
 /// A structure template of one block.
