@@ -1,0 +1,398 @@
+//! Atlases of two dimensions on the card, for the families of shaders of packs that read one. Like in the game, the
+//! sprite programs, which a pack may replace, draw every image there with its margin and on each level; those of the
+//! animated images are drawn again as they change.
+
+use std::collections::BTreeMap;
+
+use rc_assets::bake::{AnimationClock, TextureAnimation};
+use rc_data::shader_table::{Pipeline, ShaderTable};
+use rc_pack_shaders::{
+    Atlas, AtlasSettings, Content, Judge, Orientation, Placed, SPRITE_BLOCK, SlotKind, Sources, Translated,
+};
+use wgpu::util::DeviceExt;
+
+use crate::options::Options;
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// `limit`: longest side of an image on this card. The game also bounds it by what one allocation of the card holds at four
+/// bytes per pixel, which gives 16384 on the usual ones: we stop there.
+pub(crate) fn settings(options: &Options, limit: u32) -> AtlasSettings {
+    let anisotropic = options.i("textureFiltering") == 2;
+    AtlasSettings {
+        levels: options.i("mipmapLevels").clamp(0, 4) as u32,
+        anisotropy: if anisotropic { options.i("maxAnisotropyBit").clamp(1, 3) as u32 } else { 0 },
+        max_size: 1 << limit.clamp(1, 16384).ilog2(),
+    }
+}
+
+/// The two programs that draw images on the atlases: one image, or a blend of two.
+pub(crate) struct SpritePrograms {
+    blit: Program,
+    interpolate: Program,
+    edges: wgpu::Sampler,
+}
+
+struct Program {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    given: Vec<(u32, Given)>,
+}
+
+/// What a program reads at a binding.
+enum Given {
+    /// Values of the frame, the same for all.
+    Globals(wgpu::Buffer),
+    /// [`Atlas::block`], by a dynamic offset.
+    Block,
+    Image,
+    NextImage,
+    Sampler,
+}
+
+impl SpritePrograms {
+    /// Those of `sources`. `globals`: buffer of the values of the frame. `Err`: this card cannot draw with them.
+    pub fn new(
+        device: &wgpu::Device,
+        judge: &Judge,
+        table: &ShaderTable,
+        sources: &Sources,
+        globals: &wgpu::Buffer,
+    ) -> Result<SpritePrograms, String> {
+        let pipeline = |name: &str| table.pipelines.iter().find(|p| p.name == name).ok_or_else(|| format!("no {name}"));
+        let blit = pipeline("minecraft:pipeline/animate_sprite_blit")?;
+        let interpolate = pipeline("minecraft:pipeline/animate_sprite_interpolate")?;
+        let dx12 = device.adapter_info().backend == wgpu::Backend::Dx12;
+        let mut translated = judge.translate(&[blit, interpolate], sources, Orientation::Game, dx12).into_iter();
+        let mut program = |pipeline: &Pipeline| {
+            let translated = translated.next().unwrap_or_else(|| Err("no answer".into()));
+            translated
+                .and_then(|t| Program::new(device, pipeline, &t, globals))
+                .map_err(|why| format!("{}: {why}", pipeline.name))
+        };
+        let (blit, interpolate) = (program(blit)?, program(interpolate)?);
+        let edges = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("sprite"), ..Default::default() });
+        Ok(SpritePrograms { blit, interpolate, edges })
+    }
+}
+
+impl Program {
+    fn new(
+        device: &wgpu::Device,
+        pipeline: &Pipeline,
+        translated: &Translated,
+        globals: &wgpu::Buffer,
+    ) -> Result<Program, String> {
+        let (mut entries, mut given) = (Vec::new(), Vec::new());
+        for slot in &translated.slots {
+            let name = slot.resource.map_or("", |i| pipeline.resources[i].name.as_str());
+            let block = |has_dynamic_offset| wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset,
+                min_binding_size: None,
+            };
+            let (ty, what) = match (name, slot.kind) {
+                ("Globals", SlotKind::Block { size }) if u64::from(size) <= globals.size() => {
+                    (block(false), Given::Globals(globals.clone()))
+                }
+                ("SpriteAnimationInfo", SlotKind::Block { size }) if size as usize <= SPRITE_BLOCK => {
+                    (block(true), Given::Block)
+                }
+                (_, SlotKind::Image { cube: false, content: Content::Float }) => {
+                    let ty = wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    };
+                    (ty, if name == "NextSprite" { Given::NextImage } else { Given::Image })
+                }
+                (_, SlotKind::Sampler { comparison: false }) => {
+                    (wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), Given::Sampler)
+                }
+                (_, kind) => return Err(format!("{name}: {kind:?}")),
+            };
+            let mut visibility = wgpu::ShaderStages::empty();
+            visibility.set(wgpu::ShaderStages::VERTEX, slot.in_vertex);
+            visibility.set(wgpu::ShaderStages::FRAGMENT, slot.in_fragment);
+            entries.push(wgpu::BindGroupLayoutEntry { binding: slot.binding, visibility, ty, count: None });
+            given.push((slot.binding, what));
+        }
+        let label = Some(pipeline.name.as_str());
+        // An output the program does not write keeps what it held.
+        let write_mask = if translated.outputs.contains(&0) { wgpu::ColorWrites::ALL } else { Default::default() };
+        let clockwise = Orientation::Game.front_is_clockwise();
+        guarded(device, || {
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label, entries: &entries });
+            let module = |module: &_| {
+                let source = wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(Clone::clone(module)));
+                device.create_shader_module(wgpu::ShaderModuleDescriptor { label, source })
+            };
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label,
+                layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label,
+                    bind_group_layouts: &[Some(&layout)],
+                    ..Default::default()
+                })),
+                vertex: wgpu::VertexState {
+                    module: &module(&translated.vertex),
+                    entry_point: Some("main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module(&translated.fragment),
+                    entry_point: Some("main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: None, write_mask })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    front_face: if clockwise { wgpu::FrontFace::Cw } else { wgpu::FrontFace::Ccw },
+                    cull_mode: pipeline.cull.then_some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            Program { pipeline, layout, given }
+        })
+    }
+}
+
+/// An atlas on the card. Nothing of it is left once dropped: a reload of the resources makes another one.
+pub(crate) struct SpriteAtlas {
+    /// Places of the images; the images themselves have gone to the card.
+    pub places: Atlas,
+    pub texture: wgpu::Texture,
+    /// Views to draw on, by level.
+    levels: Vec<wgpu::TextureView>,
+    /// Blocks of the sprite programs, by sprite in the order of the names, then by level.
+    blocks: wgpu::Buffer,
+    /// Bytes from one block to the next.
+    stride: u32,
+    animated: Vec<Animated>,
+}
+
+struct Animated {
+    /// Rank of the sprite.
+    sprite: u32,
+    animation: TextureAnimation,
+    clock: AnimationClock,
+    /// By rank in the file, those that the animation shows.
+    frames: BTreeMap<u32, wgpu::TextureView>,
+}
+
+/// An image to draw on every level: rank of its sprite, image shown, the next one and its share in thousandths.
+struct Draw<'a> {
+    sprite: u32,
+    image: &'a wgpu::TextureView,
+    next: Option<(&'a wgpu::TextureView, u32)>,
+}
+
+impl SpriteAtlas {
+    /// `Err`: too much for this card.
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        programs: &SpritePrograms,
+        mut places: Atlas,
+    ) -> Result<SpriteAtlas, String> {
+        let stride = SPRITE_BLOCK.next_multiple_of(device.limits().min_uniform_buffer_offset_alignment as usize);
+        let mut blocks = Vec::new();
+        for (sprite, level) in places.sprites.values().flat_map(|s| (0..=places.levels).map(move |level| (s, level))) {
+            blocks.extend(places.block(sprite, level));
+            blocks.resize(blocks.len().next_multiple_of(stride), 0);
+        }
+        let atlas = guarded(device, || {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("atlas for the shaders of packs"),
+                size: wgpu::Extent3d { width: places.width, height: places.height, depth_or_array_layers: 1 },
+                mip_level_count: places.levels + 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let level = |base_mip_level| {
+                let one =
+                    wgpu::TextureViewDescriptor { base_mip_level, mip_level_count: Some(1), ..Default::default() };
+                texture.create_view(&one)
+            };
+            let levels: Vec<_> = (0..=places.levels).map(level).collect();
+            let blocks = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("sprites of an atlas"),
+                contents: &blocks,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let animated = (0..).zip(places.sprites.values()).filter_map(|(sprite, placed)| {
+                let animation = placed.animation.as_ref()?;
+                let steps = animation.frames.clone();
+                let shown: BTreeMap<u32, _> = steps.iter().map(|(frame, _)| (*frame, (placed, *frame))).collect();
+                let views = images(device, queue, &shown.values().copied().collect::<Vec<_>>());
+                let animation = TextureAnimation { texture: 0, steps, interpolate: animation.interpolate };
+                let frames = shown.into_keys().zip(views).collect();
+                Some(Animated { sprite, animation, clock: AnimationClock::default(), frames })
+            });
+            let animated: Vec<Animated> = animated.collect();
+            let still: (Vec<u32>, Vec<_>) = (0..)
+                .zip(places.sprites.values())
+                .filter(|(_, placed)| placed.animation.is_none())
+                .map(|(sprite, placed)| (sprite, (placed, 0)))
+                .unzip();
+            let views = images(device, queue, &still.1);
+            let mut draws: Vec<_> =
+                still.0.iter().zip(&views).map(|(sprite, image)| Draw { sprite: *sprite, image, next: None }).collect();
+            let mut encoder = device.create_command_encoder(&Default::default());
+            draws.extend(animated.iter().map(Animated::draw));
+            draw(device, programs, &mut encoder, (&levels, &blocks, stride as u32), &draws);
+            queue.submit([encoder.finish()]);
+            (texture, levels, blocks, animated)
+        });
+        let (texture, levels, blocks, animated) = atlas?;
+        places.sprites.values_mut().for_each(|sprite| sprite.images = Vec::new());
+        Ok(SpriteAtlas { places, texture, levels, blocks, stride: stride as u32, animated })
+    }
+
+    /// One more tick for the animated images, those that change drawn again. The game does it once for a frame during
+    /// which the level runs, however many ticks went by.
+    pub fn tick(&mut self, device: &wgpu::Device, programs: &SpritePrograms, encoder: &mut wgpu::CommandEncoder) {
+        let mut changed = Vec::new();
+        for (rank, animated) in self.animated.iter_mut().enumerate() {
+            let before = animated.clock.frame(&animated.animation).0;
+            animated.clock.tick(&animated.animation);
+            if animated.animation.interpolate || animated.clock.frame(&animated.animation).0 != before {
+                changed.push(rank);
+            }
+        }
+        let draws: Vec<_> = changed.into_iter().map(|rank| self.animated[rank].draw()).collect();
+        if !draws.is_empty() {
+            draw(device, programs, encoder, (&self.levels, &self.blocks, self.stride), &draws);
+        }
+    }
+}
+
+impl Animated {
+    fn draw(&self) -> Draw<'_> {
+        let (frame, next, share) = self.clock.frame(&self.animation);
+        let next = self.animation.interpolate.then(|| (&self.frames[&next], share));
+        Draw { sprite: self.sprite, image: &self.frames[&frame], next }
+    }
+}
+
+/// Draws on every level of an atlas: its views, the blocks of its sprites and the bytes from one to the next.
+fn draw(
+    device: &wgpu::Device,
+    programs: &SpritePrograms,
+    encoder: &mut wgpu::CommandEncoder,
+    (levels, blocks, stride): (&[wgpu::TextureView], &wgpu::Buffer, u32),
+    draws: &[Draw<'_>],
+) {
+    let bind = |draw: &Draw<'_>| {
+        let program = if draw.next.is_some() { &programs.interpolate } else { &programs.blit };
+        let entries = program.given.iter().map(|(binding, given)| {
+            let resource = match given {
+                Given::Globals(buffer) => buffer.as_entire_binding(),
+                Given::Block => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: blocks,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(SPRITE_BLOCK as u64),
+                }),
+                Given::Image => wgpu::BindingResource::TextureView(draw.image),
+                Given::NextImage => wgpu::BindingResource::TextureView(draw.next.map_or(draw.image, |next| next.0)),
+                Given::Sampler => wgpu::BindingResource::Sampler(&programs.edges),
+            };
+            wgpu::BindGroupEntry { binding: *binding, resource }
+        });
+        let entries: Vec<_> = entries.collect();
+        let desc = wgpu::BindGroupDescriptor { label: Some("sprite"), layout: &program.layout, entries: &entries };
+        (program, device.create_bind_group(&desc))
+    };
+    let groups: Vec<_> = draws.iter().map(bind).collect();
+    for (level, view) in (0..).zip(levels) {
+        let ops = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("sprites of an atlas"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops,
+            })],
+            ..Default::default()
+        });
+        for (draw, (program, group)) in draws.iter().zip(&groups) {
+            let offset = [(draw.sprite * levels.len() as u32 + level) * stride];
+            let reads_block = program.given.iter().any(|(_, given)| matches!(given, Given::Block));
+            pass.set_pipeline(&program.pipeline);
+            pass.set_bind_group(0, group, &offset[..usize::from(reads_block)]);
+            // The programs find the share of the next image in the numbers of the vertices.
+            let first = draw.next.map_or(0, |next| next.1) << 3;
+            pass.draw(first..first + 6, 0..1);
+        }
+    }
+}
+
+/// Views of single frames (a sprite, a rank in its file) with all their levels: the programs read them up to the edges.
+fn images(device: &wgpu::Device, queue: &wgpu::Queue, frames: &[(&Placed, u32)]) -> Vec<wgpu::TextureView> {
+    let mut by_size: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
+    for (rank, (sprite, _)) in frames.iter().enumerate() {
+        by_size.entry((sprite.width, sprite.height)).or_default().push(rank);
+    }
+    let mut views: BTreeMap<usize, wgpu::TextureView> = BTreeMap::new();
+    let layers = device.limits().max_texture_array_layers as usize;
+    for ((width, height), ranks) in &by_size {
+        for ranks in ranks.chunks(layers) {
+            let (mut texels, mut levels) = (Vec::new(), 1);
+            for &rank in ranks {
+                let (sprite, frame) = frames[rank];
+                let [x, y] = sprite.frame(frame);
+                levels = sprite.images.len() as u32;
+                for (level, image) in sprite.images.iter().enumerate() {
+                    let rows = image.rgba.chunks_exact(image.width as usize * 4);
+                    for row in rows.skip((y >> level) as usize).take((height >> level) as usize) {
+                        texels.extend_from_slice(&row[(x >> level) as usize * 4..][..(width >> level) as usize * 4]);
+                    }
+                }
+            }
+            let desc = wgpu::TextureDescriptor {
+                label: Some("images of an atlas"),
+                size: wgpu::Extent3d { width: *width, height: *height, depth_or_array_layers: ranks.len() as u32 },
+                mip_level_count: levels,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            };
+            let texture = device.create_texture_with_data(queue, &desc, Default::default(), &texels);
+            views.extend((0..).zip(ranks).map(|(base_array_layer, rank)| {
+                let one = wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                };
+                (*rank, texture.create_view(&one))
+            }));
+        }
+    }
+    views.into_values().collect()
+}
+
+/// `make`, whose mistakes for the card are an `Err` instead of the end of the game.
+fn guarded<T>(device: &wgpu::Device, make: impl FnOnce() -> T) -> Result<T, String> {
+    use wgpu::ErrorFilter::{Internal, OutOfMemory, Validation};
+    let scopes = [Internal, OutOfMemory, Validation].map(|filter| device.push_error_scope(filter));
+    let made = make();
+    // The last one opened closes first.
+    let errors = scopes.into_iter().rev().filter_map(|scope| pollster::block_on(scope.pop()));
+    match errors.last() {
+        Some(error) => Err(error.to_string()),
+        None => Ok(made),
+    }
+}

@@ -1,7 +1,7 @@
 //! Block textures: PNG decoding to RGBA8, first frame of animated textures, resizing to
 //! the common size, transparency analysis per area (rule of `docs/specs/models.md`).
 
-use crate::source::{Assets, split_id};
+use crate::source::{Assets, read_int, split_id};
 
 impl std::fmt::Debug for Image {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -205,8 +205,7 @@ fn read_meta(assets: &Assets, file: &str) -> Option<serde_json::Value> {
 /// Strictly positive integer `key` of an `animation` section; `None` if absent or not positive.
 /// Read like the game: the low 32 bits, signed, and only then the sign (2³² is a zero, refused).
 fn positive(animation: &serde_json::Value, key: &str) -> Option<u32> {
-    let v = animation.get(key)?.as_u64()? as i32;
-    (v > 0).then_some(v as u32)
+    read_int(animation.get(key)?).filter(|v| *v > 0).map(|v| v as u32)
 }
 
 /// Size of the frames an `animation` section declares for a `width` × `height` image: its
@@ -266,7 +265,7 @@ pub(crate) fn cut(img: &Image, x0: u32, y0: u32, w: u32, h: u32) -> Image {
 }
 
 /// Mipmap strategy and alpha bias (`texture` section of the `.png.mcmeta`).
-fn mip_meta(json: Option<&serde_json::Value>) -> (crate::mip::Strategy, f32) {
+pub(crate) fn mip_meta(json: Option<&serde_json::Value>) -> (crate::mip::Strategy, f32) {
     let t = json.and_then(|v| v.get("texture"));
     let strategy = t
         .and_then(|t| t.get("mipmap_strategy"))
@@ -338,22 +337,21 @@ pub fn load_frames(assets: &Assets, file: &str) -> Option<(Vec<Image>, Option<An
 }
 
 /// Steps of an `animation` section over `count` frames; `None` with less than two of them.
-fn steps(meta: &serde_json::Value, count: u32) -> Option<Animation> {
+pub(crate) fn steps(meta: &serde_json::Value, count: u32) -> Option<Animation> {
     let time = positive(meta, "frametime").unwrap_or(1);
     let steps: Vec<(u32, u32)> = match meta.get("frames").and_then(serde_json::Value::as_array) {
         None => (0..count).map(|i| (i, time)).collect(),
         Some(list) => list
             .iter()
             .filter_map(|f| match f {
-                serde_json::Value::Number(n) => Some((n.as_u64()?, u64::from(time))),
                 serde_json::Value::Object(o) => {
-                    let index = o.get("index")?.as_u64()?;
-                    Some((index, o.get("time").map_or_else(|| Some(u64::from(time)), serde_json::Value::as_u64)?))
+                    let own = o.get("time").filter(|t| !t.is_null());
+                    Some((read_int(o.get("index")?)?, own.map_or(Some(time as i32), read_int)?))
                 }
-                _ => None,
+                number => Some((read_int(number)?, time as i32)),
             })
-            .filter(|&(i, t)| i < u64::from(count) && t > 0)
-            .map(|(i, t)| (i as u32, t.min(u64::from(u32::MAX)) as u32))
+            .filter(|&(i, t)| i >= 0 && (i as u32) < count && t > 0)
+            .map(|(i, t)| (i as u32, t as u32))
             .collect(),
     };
     let interpolate = meta.get("interpolate").and_then(serde_json::Value::as_bool).unwrap_or(false);

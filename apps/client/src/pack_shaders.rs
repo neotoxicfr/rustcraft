@@ -5,6 +5,9 @@
 pub(crate) mod post_chain;
 pub(crate) mod uniforms;
 
+#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+pub(crate) mod atlas;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
@@ -116,3 +119,5 @@ pub(crate) fn verdict_of_the_game(install: &rc_data::Install, replaced: &Replace
 pub(crate) mod tests;
 #[cfg(test)]
 mod tests_ecarts_sh07;
+#[cfg(test)]
+mod tests_ecarts_sh13;

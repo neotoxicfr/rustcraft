@@ -2561,6 +2561,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "libloading",
  "naga 30.0.2",
+ "png",
  "pollster",
  "rayon",
  "rc-assets",
