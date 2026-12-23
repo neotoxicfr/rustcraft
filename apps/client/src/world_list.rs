@@ -2518,6 +2518,8 @@ mod ecarts_am2_tests;
 #[cfg(test)]
 mod ecarts_am4_tests;
 #[cfg(test)]
+pub(crate) use ecarts_am4_tests::write_world;
+#[cfg(test)]
 mod ecarts_m31_tests;
 #[cfg(test)]
 #[path = "tests_ecarts_m29/world_list.rs"]

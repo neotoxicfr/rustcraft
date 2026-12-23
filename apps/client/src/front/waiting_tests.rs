@@ -131,6 +131,7 @@ fn opening_steps_go_on_without_a_menu_tick() {
     let name = format!("rc-front-opening-{}", std::process::id());
     let dir = rc_testdata::scratch(std::env::temp_dir().join(name));
     std::fs::create_dir_all(&dir).expect("world folder");
+    crate::world_list::write_world(&dir, rc_sim::chunk::DATA_VERSION);
     assert!(!rc_sim::storage::low_disk_space(&dir), "disk full: the game would ask before opening");
     let mut front = Front::new(Vec::new(), "x".into());
     let data = std::sync::Arc::new(rc_data::VersionData::default());

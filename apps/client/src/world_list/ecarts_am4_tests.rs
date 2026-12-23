@@ -37,11 +37,16 @@ pub(super) fn write_level(dir: &Path, version: i32) {
     write(&dir.join("level.dat"), data);
 }
 
+/// The files a world of `version` needs to open.
+pub(crate) fn write_world(dir: &Path, version: i32) {
+    write_level(dir, version);
+    write_settings(dir, &[]);
+}
+
 /// A world of `version` that opens, and the stack over the list that shows it.
 fn world(name: &str, version: i32) -> (PathBuf, Solo) {
     let dir = tmp(&format!("am4-{name}"));
-    write_level(&dir, version);
-    write_settings(&dir, &[]);
+    write_world(&dir, version);
     let mut s = solo();
     s.stack.push(list(vec![Summary::read(&dir)]));
     (dir, s)
