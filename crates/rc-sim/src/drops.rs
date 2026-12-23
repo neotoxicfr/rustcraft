@@ -592,7 +592,11 @@ impl Server {
             eprintln!("singleplayer: ground item {} ×{} at {pos:?} (delay {pickup_delay})", stack.id, stack.count);
         }
         let id = self.new_entity_id();
+        #[cfg(test)]
+        crate::compare_probe::own_draws(5);
         let yaw = self.life.rng.next_float() * 360.0;
+        #[cfg(test)]
+        crate::compare_probe::own_draws_end(true);
         let add = AddEntity {
             id,
             uuid: (self.life.rng.next_long() as u128) << 64 | self.life.rng.next_long() as u64 as u128,
@@ -656,8 +660,13 @@ impl Server {
 
     /// Random initial velocity.
     pub(crate) fn spawn_item_random(&mut self, pos: [f64; 3], stack: Stack, delay: i32) {
+        // The item's own draws in the game, after its UUID, its bobbing and its yaw.
+        #[cfg(test)]
+        crate::compare_probe::own_draws(6);
         let vx = self.life.rng.next_double() * 0.2 - 0.1;
         let vz = self.life.rng.next_double() * 0.2 - 0.1;
+        #[cfg(test)]
+        crate::compare_probe::own_draws_end(false);
         self.spawn_item(pos, [vx, 0.2, vz], stack, delay);
     }
 
@@ -774,8 +783,12 @@ impl Server {
     pub(crate) fn add_orb_dir(&mut self, pos: [f64; 3], dir: [f64; 3], v: i32) {
         let id = self.new_entity_id();
         let rr = &mut self.life.rng;
+        #[cfg(test)]
+        crate::compare_probe::own_draws(5);
         let mut vel =
             [(rr.next_double() * 0.2 - 0.1) * 2.0, rr.next_double() * 0.2 * 2.0, (rr.next_double() * 0.2 - 0.1) * 2.0];
+        #[cfg(test)]
+        crate::compare_probe::own_draws_end(true);
         let l2 = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2];
         let mut pos = pos;
         if l2 > 0.0 {
@@ -838,6 +851,8 @@ impl Server {
         let (value, count, age, health) = (get("Value", 0), get("Count", 1).max(1), get("Age", 0), get("Health", 5));
         let vel = nbt.and_then(|n| crate::nbtio::motion(n.get("Motion"))).unwrap_or_default();
         let id = self.new_entity_id();
+        #[cfg(test)]
+        crate::compare_probe::next_seed();
         let rr = &mut self.life.rng;
         let uuid = (rr.next_long() as u128) << 64 | rr.next_long() as u64 as u128;
         for e in self.orb_announcement(id, uuid, pos, vel, value) {

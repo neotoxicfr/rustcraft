@@ -328,6 +328,8 @@ impl Server {
             let hive_release = (source.is_none() && matches!(blast, Blast::Tnt(_) | Blast::TntCart { .. }))
                 || source.is_some_and(|m| matches!(m.kind, super::species::Kind::Creeper | super::species::Kind::Wither))
                 || self.prog.expl_cause_next == Some("minecraft:wither_skull");
+            #[cfg(test)]
+            crate::compare_probe::order_as_the_game(&mut blast_cells);
             self.mobs.rng.shuffle(&mut blast_cells);
             let decay_radius = decay.then_some(radius);
             // A TNT blown up here is primed for the living entity behind the blast: the author

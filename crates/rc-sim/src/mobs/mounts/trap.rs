@@ -25,7 +25,7 @@ pub struct Bolt {
     pub uuid: u128,
     life: i32,
     flashes: i32,
-    rng: JRand,
+    pub(crate) rng: JRand,
     pub(crate) pos: [f64; 3],
     /// Yaw, pitch and tags (a list, like a compound's `Tags`): only commands set and read them.
     pub(crate) rot: [f32; 2],

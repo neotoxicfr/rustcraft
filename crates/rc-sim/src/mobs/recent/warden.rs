@@ -81,8 +81,16 @@ pub struct Anger {
 impl Default for Anger {
     fn default() -> Anger {
         // Initial conversion delay drawn on a local unseeded random (0 to 2).
-        let mut r = JRand::from_time(0x5741_5244);
+        let mut r = JRand::from_time(0x414E_4752);
         Anger { suspects: Vec::new(), by_uuid: Vec::new(), highest: 0, conversion_delay: r.next_int_bound(3) }
+    }
+}
+
+/// A warden's anger takes a seed in the game (`crate::compare_probe::seed_for`).
+#[cfg(test)]
+fn seed_anger(a: &mut Anger) {
+    if let Some(n) = crate::compare_probe::next_seed() {
+        a.conversion_delay = JRand::new(n).next_int_bound(3);
     }
 }
 
@@ -171,7 +179,10 @@ pub fn brain(rng: &mut JRand) -> Brain {
     )
 }
 
-pub fn on_new(_m: &mut Mob) {}
+pub fn on_new(_m: &mut Mob) {
+    #[cfg(test)]
+    seed_anger(&mut _m.rec.anger);
+}
 
 // ---------- Tools ----------
 
@@ -774,6 +785,8 @@ pub fn on_receive_vibration(s: &mut Server, m: &mut Mob, info: VibInfo, owner: O
 
 pub fn load(m: &mut Mob, e: &Nbt) {
     let mut a = Anger::default();
+    #[cfg(test)]
+    seed_anger(&mut a);
     if let Some(Nbt::List(list)) = e.get("anger").and_then(|x| x.get("suspects")) {
         for s in list {
             let uuid = match s.get("uuid") {

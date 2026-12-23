@@ -213,6 +213,8 @@ impl Server {
             }
         }
         // Non-simulated entity: compound kept, spawn announced to the client.
+        #[cfg(test)]
+        crate::compare_probe::next_seed();
         self.next_entity += 1;
         let id = self.next_entity;
         let uuid = (self.life.rng.next_long() as u128) << 64 | self.life.rng.next_long() as u64 as u128;

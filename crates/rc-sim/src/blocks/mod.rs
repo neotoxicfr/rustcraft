@@ -119,6 +119,8 @@ mod redstone_experiments_tests; // the feature read from the world, oriented upd
 
 pub(crate) use table::{Kind, Table};
 
+use crate::rng::level_draw;
+
 /// Block position.
 pub(crate) type P = [i32; 3];
 
@@ -345,13 +347,19 @@ impl<V> JavaMap<V> {
 #[derive(Debug, Clone)]
 pub(crate) struct JavaRandom {
     seed: u64,
+    #[cfg(test)]
+    pub level: Option<crate::compare_probe::LevelRandom>,
 }
 
 impl JavaRandom {
     const MUL: u64 = 0x5DEE_CE66D;
 
     pub fn new(seed: i64) -> Self {
-        JavaRandom { seed: (seed as u64 ^ Self::MUL) & ((1 << 48) - 1) }
+        JavaRandom {
+            seed: (seed as u64 ^ Self::MUL) & ((1 << 48) - 1),
+            #[cfg(test)]
+            level: None,
+        }
     }
 
     fn next(&mut self, bits: u32) -> i32 {
@@ -360,6 +368,7 @@ impl JavaRandom {
     }
 
     pub fn next_int(&mut self) -> i32 {
+        level_draw!(self, next_int());
         self.next(32)
     }
 
@@ -367,6 +376,7 @@ impl JavaRandom {
         if bound <= 0 {
             return 0;
         }
+        level_draw!(self, next_int_bound(bound));
         if bound.isolate_lowest_one() == bound {
             return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;
         }
@@ -380,15 +390,18 @@ impl JavaRandom {
     }
 
     pub fn next_float(&mut self) -> f32 {
+        level_draw!(self, next_float());
         self.next(24) as f32 / (1 << 24) as f32
     }
 
     /// One bit drawn.
     pub fn next_bool(&mut self) -> bool {
+        level_draw!(self, next_bool());
         self.next(1) != 0
     }
 
     pub fn next_double(&mut self) -> f64 {
+        level_draw!(self, next_double());
         let hi = i64::from(self.next(26)) << 27;
         (hi + i64::from(self.next(27))) as f64 * (1.0 / (1u64 << 53) as f64)
     }

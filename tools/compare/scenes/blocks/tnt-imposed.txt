@@ -1,0 +1,31 @@
+# Three times the same explosion, its draws imposed: strength of the rays, order in which the blocks go,
+# fuse of the neighbour it lights, spot where the blocks drop. Two sides with the same rules write the same
+# record; `scenarios-blocks/tnt.txt` compares the order of the draws. Same `--before` as that one.
+region 4000 -61 4000 4014 -53 4014
+gamerule tnt_explosion_drop_decay true
+random min
+fill 4000 -60 4000 4014 -54 4014 minecraft:air
+fill 4003 -60 4003 4011 -58 4011 minecraft:dirt
+fill 4003 -60 4003 4005 -58 4011 minecraft:stone
+setblock 4007 -57 4009 minecraft:tnt
+setblock 4009 -57 4007 minecraft:sand
+summon minecraft:tnt 4007.5 -57 4007.5 {fuse:3}
+tick 50
+random mid
+fill 4000 -60 4000 4014 -54 4014 minecraft:air
+kill @e[type=item]
+fill 4003 -60 4003 4011 -58 4011 minecraft:dirt
+fill 4003 -60 4003 4005 -58 4011 minecraft:stone
+setblock 4007 -57 4009 minecraft:tnt
+setblock 4009 -57 4007 minecraft:sand
+summon minecraft:tnt 4007.5 -57 4007.5 {fuse:3}
+tick 50
+random max
+fill 4000 -60 4000 4014 -54 4014 minecraft:air
+kill @e[type=item]
+fill 4003 -60 4003 4011 -58 4011 minecraft:dirt
+fill 4003 -60 4003 4005 -58 4011 minecraft:stone
+setblock 4007 -57 4009 minecraft:tnt
+setblock 4009 -57 4007 minecraft:sand
+summon minecraft:tnt 4007.5 -57 4007.5 {fuse:3}
+tick 50

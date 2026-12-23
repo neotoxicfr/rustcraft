@@ -18,16 +18,37 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// First line of a draw of a level's generator: while the comparison probe plays a scene, the
+/// generators a level has here draw from a single one, as in the game (`compare_probe.rs`). Empty
+/// outside the tests.
+macro_rules! level_draw {
+    ($rng:expr, $draw:ident($($arg:expr),*)) => {
+        #[cfg(test)]
+        if let Some(l) = $rng.level {
+            return l.$draw($($arg),*);
+        }
+    };
+}
+pub(crate) use level_draw;
+
 /// Xoroshiro128++ generator and its draws (same formulas as the game).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rng {
     lo: u64,
     hi: u64,
+    #[cfg(test)]
+    pub(crate) level: Option<crate::compare_probe::LevelRandom>,
 }
 
 impl Rng {
     pub fn from_parts(lo: u64, hi: u64) -> Rng {
-        if lo | hi == 0 { Rng { lo: GOLDEN, hi: SILVER } } else { Rng { lo, hi } }
+        let (lo, hi) = if lo | hi == 0 { (GOLDEN, SILVER) } else { (lo, hi) };
+        Rng {
+            lo,
+            hi,
+            #[cfg(test)]
+            level: None,
+        }
     }
 
     /// 64-bit seed expanded then mixed.
@@ -61,6 +82,7 @@ impl Rng {
     }
 
     pub fn next_int(&mut self) -> i32 {
+        level_draw!(self, next_int());
         self.next_long() as i32
     }
 
@@ -69,6 +91,7 @@ impl Rng {
         if bound <= 0 {
             return 0;
         }
+        level_draw!(self, next_int_bound(bound));
         let b = bound as u64;
         let mut m = u64::from(self.next_int() as u32) * b;
         let mut frac = m & 0xFFFF_FFFF;
@@ -92,19 +115,23 @@ impl Rng {
     }
 
     pub fn next_float(&mut self) -> f32 {
+        level_draw!(self, next_float());
         self.bits(24) as f32 * 5.960_464_5e-8
     }
 
     pub fn next_double(&mut self) -> f64 {
+        level_draw!(self, next_double());
         self.bits(53) as f64 * f64::from(1.110_223e-16f32)
     }
 
     pub fn next_bool(&mut self) -> bool {
+        level_draw!(self, next_bool());
         self.next_long() & 1 != 0
     }
 
     /// Gaussian draw (Marsaglia polar method, no reserve kept between calls).
     pub fn next_gaussian(&mut self) -> f64 {
+        level_draw!(self, next_gaussian());
         loop {
             let a = 2.0 * self.next_double() - 1.0;
             let b = 2.0 * self.next_double() - 1.0;

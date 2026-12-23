@@ -451,6 +451,12 @@ impl PistonTarget for PushedSimEntity<'_> {
 
 impl Server {
     pub(crate) fn alloc_entity(&mut self) -> i32 {
+        // The game has one counter and gives the entity a generator: so does the comparison probe.
+        #[cfg(test)]
+        if crate::compare_probe::next_seed().is_some() {
+            self.next_entity += 1;
+            return self.next_entity;
+        }
         let e = &mut self.bs.entities;
         if e.next_id == 0 {
             e.next_id = 0x4000_0000;

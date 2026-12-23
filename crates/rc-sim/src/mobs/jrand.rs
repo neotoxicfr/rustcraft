@@ -1,6 +1,8 @@
 //! The game's "legacy" generator (48-bit linear congruential): each mob's random and the
 //! world's random for everything touching mobs (`server-mobs.md` § 5.1, § 5.3).
 
+use crate::rng::level_draw;
+
 const MULT: i64 = 0x5_DEEC_E66D;
 const MASK: i64 = (1 << 48) - 1;
 
@@ -8,22 +10,40 @@ const MASK: i64 = (1 << 48) - 1;
 pub struct JRand {
     seed: i64,
     next_gaussian: Option<f64>,
+    #[cfg(test)]
+    pub(crate) level: Option<crate::compare_probe::LevelRandom>,
 }
 
 impl JRand {
     pub fn new(seed: i64) -> JRand {
-        JRand { seed: (seed ^ MULT) & MASK, next_gaussian: None }
+        JRand {
+            seed: (seed ^ MULT) & MASK,
+            next_gaussian: None,
+            #[cfg(test)]
+            level: None,
+        }
     }
 
     /// "Unique" seed drawn from the clock, like the game (not reproducible). In tests, a
     /// followed seed specific to the test thread (`crate::rng::test_seed`): same draws from one run to
     /// the next.
     pub fn from_time(salt: i64) -> JRand {
+        // The seed the game would take, during a scene of the comparison probe.
+        #[cfg(test)]
+        if let Some(n) = crate::compare_probe::seed_for(salt) {
+            return JRand::new(n);
+        }
         #[cfg(test)]
         let n = crate::rng::test_seed();
         #[cfg(not(test))]
         let n = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(1, |d| d.as_nanos() as i64);
         JRand::new(n.wrapping_mul(0x5DEE_CE66).wrapping_add(salt.wrapping_mul(0x9E37_79B9)))
+    }
+
+    /// The 48 bits of its state (`rng` in a record of the comparison probe).
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> i64 {
+        self.seed
     }
 
     fn next(&mut self, bits: u32) -> i32 {
@@ -32,6 +52,7 @@ impl JRand {
     }
 
     pub fn next_int(&mut self) -> i32 {
+        level_draw!(self, next_int());
         self.next(32)
     }
 
@@ -40,6 +61,7 @@ impl JRand {
         if bound <= 0 {
             return 0;
         }
+        level_draw!(self, next_int_bound(bound));
         if bound & (bound - 1) == 0 {
             return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;
         }
@@ -58,20 +80,24 @@ impl JRand {
     }
 
     pub fn next_long(&mut self) -> i64 {
+        level_draw!(self, next_long());
         let hi = i64::from(self.next(32));
         let lo = i64::from(self.next(32));
         (hi << 32).wrapping_add(lo)
     }
 
     pub fn next_bool(&mut self) -> bool {
+        level_draw!(self, next_bool());
         self.next(1) != 0
     }
 
     pub fn next_float(&mut self) -> f32 {
+        level_draw!(self, next_float());
         self.next(24) as f32 * 5.960_464_5e-8
     }
 
     pub fn next_double(&mut self) -> f64 {
+        level_draw!(self, next_double());
         let hi = i64::from(self.next(26));
         let lo = i64::from(self.next(27));
         ((hi << 27) + lo) as f64 * f64::from(1.110_223e-16f32)
@@ -79,6 +105,7 @@ impl JRand {
 
     /// Marsaglia polar Gaussian with reserve (like the game).
     pub fn next_gaussian(&mut self) -> f64 {
+        level_draw!(self, next_gaussian());
         if let Some(g) = self.next_gaussian.take() {
             return g;
         }
