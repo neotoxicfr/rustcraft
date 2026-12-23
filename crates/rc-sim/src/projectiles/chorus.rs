@@ -122,8 +122,9 @@ impl Server {
                 if self.chorus_box_tag(&b, "minecraft:consumable_does_not_teleport_to") {
                     return false;
                 }
-                self.send_relative_teleport([xx, y, zz], 0.0, 0.0, crate::dims::rel::ROTATION);
-                self.mobs.player_vel = [0.0; 3];
+                // Its view and its momentum are kept (unlike a pearl).
+                let kept = crate::dims::rel::DELTA | crate::dims::rel::ROTATION;
+                self.send_relative_teleport([xx, y, zz], 0.0, 0.0, kept);
                 let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: 46 }));
                 return true;
             }
