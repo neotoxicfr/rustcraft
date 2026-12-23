@@ -214,6 +214,8 @@ pub(crate) struct SimEntity {
     pub drop_item: bool,
     /// Falling block: broken on arrival, without an item (`CancelDrop`).
     pub cancel_drop: bool,
+    /// Falling block: data given to the block entity it becomes (`TileEntityData`), kept as read.
+    pub block_data: Option<Box<Nbt>>,
     /// Falling block: damage per block of fall and cap (`HurtEntities`, anvil).
     pub hurt: Option<(f32, i32)>,
     /// Primed TNT: who primed it (`owner`), kept as read whether or not that entity is in the
@@ -258,6 +260,7 @@ impl SimEntity {
             fall: 0.0,
             drop_item: true,
             cancel_drop: false,
+            block_data: None,
             hurt: None,
             owner: None,
             used_portal: false,
@@ -617,6 +620,7 @@ impl Server {
                 e.hurt = flag("HurtEntities").unwrap_or(anvil).then_some((per, max));
                 e.drop_item = flag("DropItem").unwrap_or(true);
                 e.cancel_drop = flag("CancelDrop").unwrap_or(false);
+                e.block_data = n.get("TileEntityData").filter(|d| matches!(d, Nbt::Compound(_))).cloned().map(Box::new);
             }
             EntKind::Tnt(_) => {
                 e.kind = EntKind::Tnt(int(n, "fuse").map_or(80, |f| i32::from(f as i16)));
@@ -888,6 +892,7 @@ impl Server {
                             self.send_block(p);
                             e.removed = true;
                             self.on_land(p, st, cur, e.kept.silent);
+                            self.falling_gives_block_data(e, p);
                         } else if drops {
                             e.removed = true;
                             self.falling_broken(e, orig, p);
@@ -905,6 +910,20 @@ impl Server {
             }
         }
         e.vel = [e.vel[0] * 0.98, e.vel[1] * 0.98, e.vel[2] * 0.98];
+    }
+
+    /// The data the falling block `e` carried go to the block entity it became at `p`, over what
+    /// that one has.
+    fn falling_gives_block_data(&mut self, e: &mut SimEntity, p: P) {
+        if let Some(data) = e.block_data.take()
+            && let Nbt::Compound(fields) = *data
+            && let Some(mut be) = self.data_of_block(p)
+        {
+            for (key, value) in fields {
+                crate::nbtio::set(&mut be, &key, value);
+            }
+            self.set_block_data(p, be);
+        }
     }
 
     /// Fall distance of a non-living entity after a move `mv` starting from `from`
@@ -1248,6 +1267,9 @@ impl Server {
                 f.push(("HurtEntities".into(), flag(e.hurt.is_some())));
                 f.push(("FallHurtAmount".into(), Nbt::Float(per)));
                 f.push(("FallHurtMax".into(), Nbt::Int(max)));
+                if let Some(d) = &e.block_data {
+                    f.push(("TileEntityData".into(), (**d).clone()));
+                }
                 f.push(("CancelDrop".into(), flag(e.cancel_drop)));
             }
         }

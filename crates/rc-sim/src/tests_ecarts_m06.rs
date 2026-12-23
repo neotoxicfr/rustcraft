@@ -1034,3 +1034,21 @@ fn falling_blocks_and_villagers_have_the_name_of_what_they_are() {
     assert_eq!(count(&mut p, "@e[type=falling_block,name=x]"), 1);
     finish(p, dir);
 }
+
+/// A falling block gives the block it becomes the data it carried, over those of a new one.
+#[test]
+fn a_falling_block_gives_its_data_to_its_block() {
+    let (mut p, dir) = new_world("m06-block-data");
+    let data = "TileEntityData:{Items:[{Slot:4b,id:\"minecraft:stone\",count:3}],CustomName:\"Loot\"}";
+    run(&mut p, &format!("summon falling_block 8.5 -57 8.5 {{BlockState:{{Name:\"minecraft:chest\"}},{data}}}"));
+    assert_eq!(count(&mut p, &format!("@e[type=falling_block,nbt={{{data}}}]")), 1, "not kept");
+    p.s.save(true);
+    drop(p);
+    let mut p = open_world(&dir);
+    assert_eq!(count(&mut p, &format!("@e[type=falling_block,nbt={{{data}}}]")), 1, "not saved");
+    ticks(&mut p, 40);
+    assert_eq!(count(&mut p, "@e[type=falling_block]"), 0, "not landed");
+    result(&mut p, "execute if block 8 -60 8 minecraft:chest{Items:[{Slot:4b,id:\"minecraft:stone\",count:3}],CustomName:\"Loot\"}");
+    result(&mut p, "execute if items block 8 -60 8 container.4 minecraft:stone");
+    finish(p, dir);
+}
