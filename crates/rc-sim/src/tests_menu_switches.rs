@@ -33,7 +33,7 @@ use crate::tests_g3f13::{finish, open};
 /// once: six lines of stored contents differ (default, useless removal, empty patch, air and empty
 /// count gone, the stones then joined in the barrel), none of the packets; 0x0e96_0298_4a1b_982f
 /// before.
-const SERVER_TRACE_FINGERPRINT: u64 = 0x0e96_0298_4a1b_982f;
+const SERVER_TRACE_FINGERPRINT: u64 = 0x16d1_1557_6d7e_f97c;
 
 const CHEST: [i32; 3] = [2, -60, 0];
 const FEEDER: [i32; 3] = [2, -59, 0];

@@ -10,7 +10,7 @@
 //! is accepted.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use rc_proto::nbt::Nbt;
 
@@ -622,7 +622,7 @@ fn entries(v: &Nbt, entry: impl Fn(&str, &Nbt) -> (Read, Read), name: impl Fn(&s
     let mut wrong = Wrong::default();
     let mut missed: Fields = Vec::new();
     // Keys met, once there are too many to look through at each one.
-    let mut met = (fields.len() > 32).then(HashSet::new);
+    let mut met = (fields.len() > 32).then(BTreeSet::new);
     for (k, v) in fields {
         let (key, value) = entry(k, v);
         let error = joined(value.error, key.error);
