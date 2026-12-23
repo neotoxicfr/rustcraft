@@ -83,8 +83,9 @@ pub fn handles(k: Kind) -> bool {
 
 /// The game's "enemy" interface: monsters, slime, magma cube, phantom (not the sulfur cube).
 pub fn is_enemy(k: Kind) -> bool {
-    // F09: the zombie nautilus (monster category) is not an "enemy".
-    k.is_monster() && k != Kind::SulfurCube && !super::sealife::handles(k)
+    // The zombie nautilus, the zombie horse and the camel husk (monster category) are not
+    // "enemies".
+    k.is_monster() && k != Kind::SulfurCube && !super::sealife::handles(k) && !super::mounts::handles(k)
 }
 
 // ---------- Own state ----------

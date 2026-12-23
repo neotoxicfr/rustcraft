@@ -129,19 +129,9 @@ fn join_team(p: &mut Probe, id: i32, team: &str) {
 /// Fangs of `owner` at `pos` ticked once, on the tick they bite.
 fn bite(p: &mut Probe, owner: Option<i32>, pos: [f64; 3]) {
     p.s.next_entity += 1;
-    p.s.mobs.ill.fangs.push(spells::Fangs {
-        id: p.s.next_entity,
-        pos,
-        yaw: 0.0,
-        warmup: -7,
-        life: 15,
-        sent_spike: true,
-        owner,
-        removed: false,
-        rank: crate::walk::next_rank(),
-        seen: true,
-        kept: Default::default(),
-    });
+    let owner = owner.map(|id| p.s.mob_ref(id).expect("caster").uuid);
+    let fangs = spells::Fangs::new(p.s.next_entity, 0, pos, 0.0, -7, owner);
+    p.s.mobs.ill.fangs.push(spells::Fangs { life: 15, sent_spike: true, seen: true, ..fangs });
     let last = p.s.mobs.ill.fangs.len() - 1;
     p.s.fang_visit(last);
     assert_eq!(p.s.mobs.ill.fangs.pop().expect("fangs").warmup, -8, "the fangs did not tick");

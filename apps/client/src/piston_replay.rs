@@ -122,8 +122,8 @@ impl PistonTarget for TrackedTarget<'_> {
 }
 
 impl TrackedTarget<'_> {
-    /// A movement by `d` that something else gives it (piston, once capped; opening shulker box),
-    /// with its collisions; what has no physics is placed as is.
+    /// A movement by `d` that something else gives it (piston, once capped; the lid of a shulker or
+    /// of a shulker box), with its collisions; what has no physics is placed as is.
     fn shove(&mut self, d: [f64; 3]) {
         let start = self.bbox();
         if passes_through(self.e) {
@@ -277,7 +277,8 @@ impl App {
     /// this side too, the local player first, then the
     /// bodies simulated here and the tracked entities, by an ordinary movement (no cap).
     fn tick_lids(&mut self) {
-        let zones = self.block_entities.tick_lids();
+        let zones = self.block_entities.tick_lids().into_iter();
+        let zones = Vec::from_iter(zones.map(|(area, by)| entity_motion::LidPush { area, by, vehicle: None }));
         if zones.is_empty() {
             return;
         }
@@ -298,11 +299,11 @@ impl App {
         let own_world = GridWorld { colliders: &mine, ..world };
         let me = pushable.then_some((&mut self.player, &own_world as &dyn rc_physics::World));
         entity_motion::shulker_push(&mut self.entities, &zones, me, &world, &self.phys);
-        for (area, d) in zones {
-            self.push_tracked(None, false, 0, |b| area.intersects(b), |e| {
+        for entity_motion::LidPush { area, by, .. } in zones {
+            self.push_tracked(None, false, 0, |_, _, b| area.intersects(b), |e| {
                 // The server alone has a shulker teleport out of the way.
                 if e.e.kind != "shulker" {
-                    e.shove(d);
+                    e.shove(by);
                 }
             });
         }
@@ -319,7 +320,7 @@ impl App {
         let push = Push { pos, m, sweep: sweep.as_ref(), carry: carry.as_ref(), time };
         self.push_bodies(&push);
         let dragged = push.carry.is_some();
-        self.push_tracked(Some(m.movement()), dragged, time, |b| push.touches(b), |e| push.apply(e));
+        self.push_tracked(Some(m.movement()), dragged, time, |_, _, b| push.touches(b), |e| push.apply(e));
     }
 
     /// Items, orbs, TNT and falling blocks simulated here, pushed by the block at `push.pos`.
@@ -353,6 +354,19 @@ impl App {
         }
     }
 
+    /// The tracked entities moved by the lid of a shulker opening on this side, as the game does
+    /// before the server's position comes: not another shulker, not what carries it in the end (what
+    /// rides is never moved here), nor what has no physics (`lid_touches`) or a spectator.
+    pub(crate) fn push_tracked_by_lid(&mut self, lid: &entity_motion::LidPush) {
+        let carrier = lid.vehicle.map(|v| self.root_vehicle(v));
+        let spectators: Vec<u128> =
+            self.players.map.iter().filter(|(_, p)| p.game_mode == 3).map(|(&uuid, _)| uuid).collect();
+        let touches = |id: i32, e: &crate::entities::Entity, b: &Aabb| {
+            lid_touches(lid, carrier, id, e, b) && !spectators.contains(&e.uuid)
+        };
+        self.push_tracked(None, false, 0, touches, |target| target.shove(lid.by));
+    }
+
     /// Entities the client does not simulate as bodies, whose box `touches` what pushes them, moved
     /// by `push` like the game moves them on its side too: with collisions, the push added to their
     /// interpolation. The list is gathered first: each one collides with the solid entities but
@@ -363,7 +377,7 @@ impl App {
         noclip: Option<u8>,
         dragged: bool,
         time: i64,
-        touches: impl Fn(&Aabb) -> bool,
+        touches: impl Fn(i32, &crate::entities::Entity, &Aabb) -> bool,
         push: impl Fn(&mut TrackedTarget),
     ) {
         let dims = &self.entities.dims;
@@ -372,7 +386,7 @@ impl App {
         // for the few inside.
         let inside = (self.entities.map.iter())
             .filter(|(_, e)| e.motion.is_none() && e.vehicle.is_none() && !e.facts.item_frame)
-            .filter(|(_, e)| touches(&e.cached_box(dims, &|_| None, &|_| false)))
+            .filter(|&(&id, e)| touches(id, e, &e.cached_box(dims, &|_| None, &|_| false)))
             .filter(|(_, e)| pushed_as_tracked(e))
             .map(|(&id, _)| id);
         let mut touched = TOUCHED.take();
@@ -406,7 +420,7 @@ impl App {
             // push is kept and sent with it); its physics also takes the speed and ground flag.
             push(&mut TrackedTarget { e, dims: &self.entities.dims, w: &world, time, piloted_here, step, support });
             if piloted_here {
-                self.riding.pushed_by_piston(id, e.velocity, e.on_ground);
+                self.riding.pushed_here(id, e.velocity, e.on_ground);
             }
         }
         TOUCHED.set(touched);
@@ -466,6 +480,24 @@ impl App {
     }
 }
 
+/// Whether the push of `lid`, the lid of a shulker carried in the end by `carrier`, moves entity
+/// `e` (`id`) of box `b`: neither another shulker nor what has no physics (a bullet, the dragon, a
+/// trident on its way back).
+fn lid_touches(
+    lid: &entity_motion::LidPush,
+    carrier: Option<i32>,
+    id: i32,
+    e: &crate::entities::Entity,
+    b: &Aabb,
+) -> bool {
+    let spared = match e.kind.as_str() {
+        "shulker" | "shulker_bullet" | "ender_dragon" => true,
+        "trident" => e.meta_byte(8) & 2 != 0,
+        _ => false,
+    };
+    lid.area.intersects(b) && carrier != Some(id) && !spared
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,6 +544,34 @@ mod tests {
             TrackedTarget { e: &mut pig, dims: &PIG_SIZE, w: &WallFromX2, time, piloted_here: false, step: 0.6, support: None }.piston_push([0.4, 0.0, 0.0]);
         }
         assert!((pig.pos[0] - 1.55).abs() < 1e-6, "stopped by the wall: {}", pig.pos[0]);
+    }
+
+    /// A lid spares what carries its shulker, another shulker and what has no physics (its bullet,
+    /// the dragon, a trident on its way back); it moves the rest of what it meets.
+    #[test]
+    fn a_lid_spares_its_carrier_and_what_has_no_physics() {
+        let area = Aabb { min: [0.0; 3], max: [1.0; 3] };
+        let lid = entity_motion::LidPush { area, by: [0.0, 0.1, 0.0], vehicle: Some(5) };
+        let touched = |id: i32, kind: &str| lid_touches(&lid, Some(9), id, &spawn(kind, [0.0; 3]), &area);
+        assert!(touched(5, "pig") && touched(1, "arrow"));
+        assert!(!touched(9, "oak_boat") && !touched(1, "shulker") && !touched(1, "shulker_bullet"));
+        let mut trident = spawn("trident", [0.0; 3]);
+        assert!(!touched(1, "ender_dragon") && lid_touches(&lid, None, 1, &trident, &area));
+        trident.meta.insert(8, Meta::Byte(2));
+        assert!(!lid_touches(&lid, None, 1, &trident, &area), "coming back to its owner");
+        let aside = Aabb { min: [3.0; 3], max: [4.0; 3] };
+        assert!(!lid_touches(&lid, None, 1, &spawn("pig", [0.0; 3]), &aside));
+    }
+
+    /// The lid of a shulker moves an entity shown here by the whole push, without a piston's cap,
+    /// up to the wall.
+    #[test]
+    fn a_lid_push_has_no_cap_but_collides() {
+        let mut pig = spawn("pig", [0.0, 64.0, 0.5]);
+        for (push, at) in [([0.8, 0.0, 0.0], 0.8), ([0.9, 0.0, 0.0], 1.55)] {
+            TrackedTarget { e: &mut pig, dims: &PIG_SIZE, w: &WallFromX2, time: 1, piloted_here: false, step: 0.6, support: None }.shove(push);
+            assert!((pig.pos[0] - at).abs() < 1e-6, "{} instead of {at}", pig.pos[0]);
+        }
     }
 
     /// A push the wall stops entirely still stops what moves itself on its blocked axis (a

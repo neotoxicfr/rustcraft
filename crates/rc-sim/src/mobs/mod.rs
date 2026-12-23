@@ -154,6 +154,23 @@ use species::Kind;
 use crate::player::Stack;
 use crate::server::Server;
 
+/// Attacker whose hit is being applied, taken out of the list: its random, lent for the reaction
+/// to a kill, and what that reaction reads of it.
+#[derive(Clone)]
+pub struct Killer {
+    pub rng: jrand::JRand,
+    pub kind: Kind,
+    pub id: i32,
+    pub at: [i32; 3],
+    pub silent: bool,
+}
+
+impl Killer {
+    pub fn of(m: &Mob) -> Killer {
+        Killer { rng: m.rng, kind: m.kind, id: m.id, at: m.block_pos(), silent: m.x.silent }
+    }
+}
+
 /// State of the mobs of the open world.
 pub struct Mobs {
     /// Mobs in order of addition (list of ticking entities), changed only through its small API.
@@ -194,8 +211,8 @@ pub struct Mobs {
     /// Charged creeper exploding (identifier, head already dropped): only one victim
     /// drops its head (table `charged_creeper/root`).
     pub charged_skull: Option<(i32, bool)>,
-    /// F01: attacker whose hit is being applied (random lent for the reaction to a kill), species, identifier.
-    pub killer: Option<(jrand::JRand, Kind, i32, [i32; 3])>,
+    /// F01: attacker whose hit is being applied.
+    pub killer: Option<Killer>,
     /// F01: phantom spawner (next attempt).
     pub phantom_next: i32,
     pub rest_dead: bool,
@@ -259,6 +276,8 @@ pub struct Mobs {
     pub(crate) push_slots: Vec<usize>,
     /// Kept answers of "does the player hold this food?" for the current tick (tempted animals).
     pub(crate) held_food: std::cell::RefCell<goals::HeldFoodMemo>,
+    /// Structure starts read from disk (every dimension).
+    pub(crate) unloaded_starts: structure_spawn::UnloadedStarts,
 }
 
 impl Default for Mobs {
@@ -312,6 +331,7 @@ impl Default for Mobs {
             push_contacts: Vec::new(),
             push_slots: Vec::new(),
             held_food: Default::default(),
+            unloaded_starts: Default::default(),
         }
     }
 }
@@ -423,6 +443,7 @@ impl Server {
             }
         }
         self.end_adopt(loaded); // F15: crystals, clouds, dragon balls, bullets
+        self.fangs_adopt(loaded);
     }
 
     /// Mobs to write into the entity chunks (with the dropped items of S2).
@@ -440,6 +461,7 @@ impl Server {
             by_chunk.entry(c).or_default().push(self.save_with_passengers(m));
         }
         self.end_into_chunks(by_chunk); // F15
+        self.fangs_into_chunks(by_chunk);
     }
 
     /// Mob read (and its simulated passengers, recursively); the others stay as NBT.
@@ -478,6 +500,7 @@ impl Server {
             brains::reassess_weapon(self, &mut m);
         }
         if let Some(v) = vehicle {
+            end::shulker::asked_to_ride(&mut m);
             m.mount.vehicle = Some(v.id);
             v.mount.passengers.push(mob::Passenger::Mob(m.id));
             if kind.non_controlling_rider() {

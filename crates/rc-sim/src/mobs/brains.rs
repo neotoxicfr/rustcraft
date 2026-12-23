@@ -555,12 +555,11 @@ impl Server {
         let nb = m.block_pos();
         let pack = |d: i32| d.clamp(-127, 127) + 127;
         let diff = pack(nb[0] - ob[0]) << 16 | pack(nb[1] - ob[1]) << 8 | pack(nb[2] - ob[2]);
-        // The trail starts where it stood; its two sounds both come from where it arrives.
-        if !m.x.silent {
-            self.level_event(2018, ob, diff);
-            self.world_sound("minecraft:entity.enderman.teleport", 5, m.pos(), 1.0, 1.0);
-            self.mob_sound(m, "minecraft:entity.enderman.teleport", 1.0, 1.0);
-        }
+        self.mob_level_event(m, 2018, ob, diff);
+        // Both at the arrival: the game reads the sound of the departure at the position before
+        // the last move, which the teleport itself has just reset.
+        self.mob_sound(m, "minecraft:entity.enderman.teleport", 1.0, 1.0);
+        self.mob_sound(m, "minecraft:entity.enderman.teleport", 1.0, 1.0);
         true
     }
 

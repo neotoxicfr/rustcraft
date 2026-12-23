@@ -69,7 +69,7 @@ impl<'a> Loose<'a> {
             Loose::Hook(h) => h.p.uuid,
             Loose::Cloud(c) => c.uuid,
             Loose::Bolt(b) => b.uuid,
-            Loose::Fang(f) => f.uuid(),
+            Loose::Fang(f) => f.uuid,
             Loose::Ominous(o) => o.uuid,
         }
     }
@@ -331,13 +331,12 @@ impl Server {
 
     /// Who threw, primed or summoned `l`, by UUID (`execute on origin`).
     pub(crate) fn loose_owner(&self, l: Loose<'_>) -> Option<u128> {
-        let mob = |id: i32| self.mobs.mob_ref_any(id).map(|m| m.uuid);
         match l {
             Loose::Sim(e) => e.owner,
             Loose::Proj(p) => p.owner,
             Loose::Hook(h) => h.p.owner,
             Loose::Cloud(c) => c.owner,
-            Loose::Fang(f) => mob(f.owner?),
+            Loose::Fang(f) => f.owner,
             Loose::Bolt(_) | Loose::Ominous(_) => None,
         }
     }
@@ -395,6 +394,7 @@ impl Server {
         }
         if let Some(f) = self.mobs.ill.fangs.iter_mut().find(|f| f.id == id) {
             f.warmup = nbtio::int(n, "Warmup").unwrap_or(0) as i32;
+            f.owner = nbtio::uuid(n.get("Owner"));
         }
         if let Some(k) = self.mobs.spawners.blocks.items.iter().position(|o| o.id == id) {
             let o = &mut self.mobs.spawners.blocks.items[k];

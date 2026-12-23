@@ -277,7 +277,7 @@ impl Server {
         self.load_mob(&mut m, &full);
         self.load_portal_cooldown(m.id, &full);
         m.set_pos(pos);
-        m.old = pos;
+        m.old = m.pos();
         m.sync_data();
         for p in passengers {
             let passenger_type = p.get("id").and_then(Nbt::as_str).unwrap_or_default().to_owned();
@@ -287,6 +287,7 @@ impl Server {
             };
             let mut its_riders = Vec::new();
             let mut rider = self.summoned_mob(passenger_kind, &passenger_type, pos, Some(&p), &mut its_riders);
+            crate::mobs::end::shulker::asked_to_ride(&mut rider);
             rider.mount.vehicle = Some(m.id);
             m.mount.passengers.push(crate::mobs::mob::Passenger::Mob(rider.id));
             if passenger_kind.non_controlling_rider() {

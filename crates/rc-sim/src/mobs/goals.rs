@@ -1368,6 +1368,9 @@ impl Server {
                 if m.kind.base() == Kind::Spider && self.magic_light(m.block_pos()) >= 0.5 {
                     return false;
                 }
+                if *who == Who::Enemy && !super::end::shulker::defends(self, m) {
+                    return false;
+                }
                 if *interval > 0 && m.rng.next_int_bound(*interval) != 0 {
                     return false;
                 }
@@ -1390,7 +1393,12 @@ impl Server {
                 } else if !super::surface::may_hunt(m, w) {
                     None
                 } else {
-                    self.nearest_of(m, w, [follow, follow, follow], true, &mut |s, m, e| {
+                    let reach = if m.kind == Kind::Shulker {
+                        super::end::shulker::defense_reach(m, follow)
+                    } else {
+                        [follow; 3]
+                    };
+                    self.nearest_of(m, w, reach, true, &mut |s, m, e| {
                         s.targeting_ok(m, e, true, follow, true, true)
                     })
                 };

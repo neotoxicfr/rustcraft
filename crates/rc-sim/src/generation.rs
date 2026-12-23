@@ -440,6 +440,12 @@ impl Gen {
         (built.structures == structures).then(|| built.dg.clone())
     }
 
+    /// The generation thread's generator for `dimension` if it is already built, without waiting.
+    pub(crate) fn built_generator(&self, dimension: &str) -> Option<&DimGen> {
+        let built = self.thread_generator.get()?.as_ref()?;
+        (self.dimension == dimension).then_some(&*built.dg)
+    }
+
     /// Asks the thread for its proto-chunks not yet written (lazy write only); returns
     /// the end-signal channel (outputs then all in `rx`).
     fn flush(&self) -> Option<Receiver<()>> {

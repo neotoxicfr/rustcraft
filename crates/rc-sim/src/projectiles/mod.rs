@@ -635,6 +635,11 @@ impl Proj {
         p
     }
 
+    /// Entity without physics at this instant: a trident coming back, a shulker bullet always.
+    pub fn without_physics(&self) -> bool {
+        self.no_physics || self.kind == PKind::ShulkerBullet
+    }
+
     /// Collision box (feet at bottom center).
     pub fn bbox(&self) -> rc_physics::Aabb {
         let (w, h) = self.kind.size();

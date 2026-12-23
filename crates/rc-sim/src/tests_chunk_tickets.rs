@@ -134,18 +134,9 @@ pub(crate) fn fight_ticket_ticks_the_blocks_of_the_arena(fight: impl FnOnce() ->
 #[test]
 fn dimension_state_stays_with_its_world() {
     let (mut p, dir) = open("l9-swap");
-    let fangs = |id: i32, warmup: i32, sent_spike: bool| crate::mobs::illagers::spells::Fangs {
-        id,
-        pos: [2.5, -60.0, 2.5],
-        yaw: 0.0,
-        warmup,
-        life: 22,
-        sent_spike,
-        owner: None,
-        removed: false,
-        rank: 0,
-        seen: true,
-        kept: Default::default(),
+    let fangs = |id: i32, warmup: i32, sent_spike: bool| {
+        let f = crate::mobs::illagers::spells::Fangs::new(id, 0, [2.5, -60.0, 2.5], 0.0, warmup, None);
+        crate::mobs::illagers::spells::Fangs { sent_spike, rank: 0, seen: true, ..f }
     };
     p.s.mobs.ill.fangs.push(fangs(9001, 5, false));
     // Already bitten (its bite event went out before the player left).

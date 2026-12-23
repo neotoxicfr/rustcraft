@@ -177,7 +177,7 @@ impl GenSettings {
     }
 
     /// Compound of a dimension (`dimensions.<name>`).
-    fn dimension(&self, name: &str) -> Option<&Nbt> {
+    pub(crate) fn dimension(&self, name: &str) -> Option<&Nbt> {
         self.data()?.get("dimensions")?.get(name)
     }
 

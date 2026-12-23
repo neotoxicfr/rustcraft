@@ -3,6 +3,7 @@
 //! (400 ticks) of the illusioner. Fangs: delay, hit from 6 to −8, event 4, life 22 ticks.
 
 use rc_client::{EntityEvent, Event};
+use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::AddEntity;
 
 use super::super::allies::Party;
@@ -10,30 +11,59 @@ use super::super::mob::{Ent, Mob};
 use super::super::mth::{block_of, cos, dist2, sin};
 use super::super::species::Kind;
 use super::Spell;
+use crate::commands::loose_ents::Loose;
+use crate::common_fields::Kept;
+use crate::nbtio;
 use crate::server::Server;
+
+const FANGS: &str = "minecraft:evoker_fangs";
 
 /// Evoker fangs in flight.
 #[derive(Debug, Clone)]
 pub struct Fangs {
     pub id: i32,
+    pub uuid: u128,
     pub pos: [f64; 3],
     pub yaw: f32,
     pub warmup: i32,
     pub life: i32,
     pub sent_spike: bool,
-    pub owner: Option<i32>,
+    /// UUID of the caster.
+    pub owner: Option<u128>,
     pub removed: bool,
     /// Rank in the entity walk (`walk::next_rank`).
     pub rank: u64,
     /// Announced to the client (L9-TICK: false again once the player has left their world).
     pub seen: bool,
-    pub(crate) kept: crate::common_fields::Kept,
+    pub(crate) kept: Kept,
 }
 
 impl Fangs {
-    /// Made from their identifier: these fangs are never saved.
-    pub(crate) fn uuid(&self) -> u128 {
-        (self.id as u128) << 64 | 0x4600_0000_0000_0000
+    pub fn new(id: i32, uuid: u128, pos: [f64; 3], yaw: f32, warmup: i32, owner: Option<u128>) -> Fangs {
+        Fangs {
+            id,
+            uuid,
+            pos,
+            yaw,
+            warmup,
+            life: 22,
+            sent_spike: false,
+            owner,
+            removed: false,
+            rank: crate::walk::next_rank(),
+            seen: false,
+            kept: Kept::default(),
+        }
+    }
+
+    /// The life left after the bite is not saved: read back, they live it whole again.
+    fn load(id: i32, e: &Nbt) -> Fangs {
+        let [yaw, _] = nbtio::entity_rot(e);
+        let warmup = nbtio::int(e, "Warmup").unwrap_or(0) as i32;
+        let uuid = nbtio::uuid(e.get("UUID")).unwrap_or(0);
+        let mut f = Fangs::new(id, uuid, nbtio::entity_pos(e), yaw, warmup, nbtio::uuid(e.get("Owner")));
+        f.kept = Kept::read(e);
+        f
     }
 }
 
@@ -181,7 +211,7 @@ impl Server {
         let mut top = 0.0;
         loop {
             let below = [p[0], p[1] - 1, p[2]];
-            if self.face_sturdy_up(below) {
+            if self.bz_face_sturdy_up(below) {
                 if !self.is_air(p)
                     && let Some(mx) = self.phys.shape(self.st(p)).iter().map(|b| b.max[1]).reduce(f64::max)
                 {
@@ -202,23 +232,49 @@ impl Server {
         let id = self.next_entity;
         let pos = [x, f64::from(p[1]) + top, z];
         let yaw = angle * (180.0 / std::f32::consts::PI);
-        let mut f = Fangs {
-            id,
-            pos,
-            yaw,
-            warmup: delay,
-            life: 22,
-            sent_spike: false,
-            owner: Some(m.id),
-            removed: false,
-            rank: crate::walk::next_rank(),
-            seen: false,
-            kept: Default::default(),
-        };
+        let mut f = Fangs::new(id, self.end_uuid(), pos, yaw, delay, Some(m.uuid));
         self.fangs_pair(&mut f);
         self.mobs.ill.fangs.push(f);
         let src = Some(crate::mobs::recent::vibration::Src::Living(Ent::Mob(m.id)));
         self.game_event_src("minecraft:entity_place", pos, src, None);
+    }
+
+    /// `/summon` of fangs whose compound `e` is complete (position, type); their identifier.
+    pub(crate) fn fangs_summon(&mut self, e: &Nbt) -> i32 {
+        self.next_entity += 1;
+        self.load_portal_cooldown(self.next_entity, e);
+        let mut f = Fangs::load(self.next_entity, e);
+        if e.get("UUID").is_none() {
+            f.uuid = self.end_uuid();
+        }
+        self.fangs_pair(&mut f);
+        let id = f.id;
+        self.mobs.ill.fangs.push(f);
+        id
+    }
+
+    /// Fangs read with the chunks `loaded` made live (announced at their first tick).
+    pub(crate) fn fangs_adopt(&mut self, loaded: &[(i32, i32)]) {
+        for c in loaded {
+            let Some(list) = self.entities.get_mut(c) else { continue };
+            let read: Vec<(i32, Nbt)> =
+                list.extract_if(.., |(_, e)| e.get("id").and_then(Nbt::as_str) == Some(FANGS)).collect();
+            if !read.is_empty() {
+                self.life.drop_chunks.insert(*c); // rewritten: they are gone in the meantime
+            }
+            for (id, e) in &read {
+                self.load_portal_cooldown(*id, e);
+                self.mobs.ill.fangs.push(Fangs::load(*id, e));
+            }
+        }
+    }
+
+    /// Fangs to write into the entity chunks.
+    pub(crate) fn fangs_into_chunks(&self, by_chunk: &mut std::collections::BTreeMap<(i32, i32), Vec<Nbt>>) {
+        for f in self.mobs.ill.fangs.iter().filter(|f| !f.removed) {
+            let b = block_of(f.pos);
+            by_chunk.entry((b[0] >> 4, b[2] >> 4)).or_default().push(self.loose_nbt(Loose::Fang(f)));
+        }
     }
 
     /// Announces the fangs to the client. Only the entity itself: the bite event is never sent
@@ -227,8 +283,8 @@ impl Server {
     fn fangs_pair(&mut self, f: &mut Fangs) {
         let add = AddEntity {
             id: f.id,
-            uuid: f.uuid(),
-            kind: self.entity_kind_id("minecraft:evoker_fangs"),
+            uuid: f.uuid,
+            kind: self.entity_kind_id(FANGS),
             pos: f.pos,
             velocity: [0.0; 3],
             pitch: 0.0,
@@ -244,24 +300,22 @@ impl Server {
         f.seen = true;
     }
 
-    /// Full top face: approximated by a collision box
-    /// covering the whole top.
-    fn face_sturdy_up(&self, p: [i32; 3]) -> bool {
-        self.phys.shape(self.st(p)).iter().any(|b| {
-            b.max[1] >= 1.0 - 1.0e-7
-                && b.min[0] <= 1.0e-7
-                && b.min[2] <= 1.0e-7
-                && b.max[0] >= 1.0 - 1.0e-7
-                && b.max[2] >= 1.0 - 1.0e-7
-        })
-    }
-
     /// Fangs of slot `i`, at their rank in the entity walk: delay, hit at −8, event 4,
     /// disappearance. The list is taken out during their tick (newcomers appended after).
     pub(crate) fn fang_visit(&mut self, i: usize) {
         let mut list = std::mem::take(&mut self.mobs.ill.fangs);
         if let Some(f) = list.get_mut(i).filter(|f| !f.removed) {
-            self.fang_tick(f);
+            // Local network: the fangs of another player of this world tick with them installed,
+            // their owner being "the player" (like a cloud's).
+            match self.other_owner_seat_here(f.owner) {
+                Some(seat) => {
+                    let walk_player = self.installed_seat();
+                    self.switch_installed_player(seat);
+                    self.fang_tick(f);
+                    self.switch_installed_player(walk_player);
+                }
+                None => self.fang_tick(f),
+            }
         }
         list.append(&mut self.mobs.ill.fangs);
         self.mobs.ill.fangs = list;
@@ -305,18 +359,19 @@ impl Server {
             return;
         }
         let gone: Vec<Fangs> = self.mobs.ill.fangs.extract_if(.., |f| f.removed).collect();
-        gone.iter().for_each(|f| self.entity_scores_removed(f.uuid()));
+        gone.iter().for_each(|f| self.entity_scores_removed(f.uuid));
         let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|f| f.id).collect())));
     }
 
-    /// 6 magic (indirect if the caster lives), the caster's allies and invulnerable mobs spared;
-    /// every player of the world standing in the box is hurt on its own side.
+    /// 6 magic (indirect as long as the caster is in the world, its death animation included), the
+    /// caster's allies and invulnerable mobs spared; every player of the world standing in the box is
+    /// hurt on its own side.
     fn fangs_damage(&mut self, f: &Fangs, bb: &rc_physics::Aabb) {
         let ids: Vec<i32> = self
             .mobs
             .list
             .iter()
-            .filter(|o| o.alive() && !o.is_invulnerable() && o.touches(bb) && Some(o.id) != f.owner)
+            .filter(|o| o.alive() && !o.is_invulnerable() && o.touches(bb) && Some(o.uuid) != f.owner)
             .map(|o| o.id)
             .collect();
         let seats = self.seats_of_players_touching(bb);
@@ -328,11 +383,16 @@ impl Server {
             crate::poi::note_search_path("fangs without caster copy");
             return;
         }
-        let owner = f.owner.and_then(|id| self.mob_ref(id)).filter(|o| o.alive()).cloned();
+        let owner = f.owner.and_then(|u| self.mobs.get_uuid(u)).filter(|o| !o.removed).cloned();
         for id in ids {
             let Some(i) = self.mob_index(id) else { continue };
             let mut o = self.mobs.list.take(i).expect("mob");
             match &owner {
+                None if f.owner == Some(self.uuid) => {
+                    if !self.allied(Party::Player, Party::Mob(&o)) {
+                        self.mob_hurt(&mut o, "minecraft:indirect_magic", 6.0, Some(Ent::Player), Some(f.pos));
+                    }
+                }
                 None => {
                     self.mob_hurt(&mut o, "minecraft:magic", 6.0, None, None);
                 }
@@ -349,12 +409,36 @@ impl Server {
             }
             self.mobs.list.put(i, o);
         }
+        if f.owner == Some(self.uuid) {
+            self.fangs_hurt_other_players(f, bb);
+            return;
+        }
         for seat in seats {
             self.as_player(seat, |sv| sv.fangs_hurt_installed_player(f, owner.as_ref()));
         }
     }
 
-    /// The bite on the installed player, unless it is an ally of the living caster `owner`.
+    /// The bite of the installed player's fangs on the other players of the world, its teammates
+    /// spared (friendly fire or not); on the victim's side, the installed player is the author.
+    fn fangs_hurt_other_players(&mut self, f: &Fangs, bb: &rc_physics::Aabb) {
+        for (id, pos, _) in self.other_players_in(bb) {
+            let team = |name: &str| self.cmd.scores.team_of(name).map(|t| t.name.as_str());
+            let mine = team(&self.name);
+            if mine.is_some() && self.other_player(id).is_some_and(|c| team(&c.name) == mine) {
+                continue;
+            }
+            let author = self.author_of(f.owner);
+            let kb = Some((f.pos[0] - pos[0], f.pos[2] - pos[2]));
+            let hit = self.on_other_player(id, author, |sv| {
+                sv.player_hurt_by_other_players_projectile("minecraft:indirect_magic", 6.0, kb);
+            });
+            if let Some((_, report)) = hit {
+                self.credit_author(&report);
+            }
+        }
+    }
+
+    /// The bite on the installed player, unless it is an ally of the caster `owner` still in the world.
     fn fangs_hurt_installed_player(&mut self, f: &Fangs, owner: Option<&Mob>) {
         if !self.ent_alive(Ent::Player) {
             return;
