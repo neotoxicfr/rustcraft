@@ -35,6 +35,19 @@ fn a_wrong_checksum_does_not_hide_a_file() {
     assert_eq!(crate::packs::read_root(&path, "pack.mcmeta").as_deref(), Some(meta.as_bytes()));
 }
 
+/// Folders of a pack, in any namespace, root and overlays.
+#[test]
+fn folders_of_a_pack() {
+    let meta = br#"{"pack":{"description":"t","min_format":97,"max_format":97},
+        "overlays":{"entries":[{"directory":"over","min_format":97,"max_format":97}]}}"#;
+    let has = |name: &str, files: &[(&str, &[u8])]| Source::dir(&dir(name, files)).as_pack().has_folder(&["shaders"]);
+    assert!(has("folder-root", &[("assets/mine/shaders/a.vsh", b"")]));
+    assert!(has("folder-overlay", &[("pack.mcmeta", meta), ("over/assets/minecraft/shaders/a.vsh", b"")]));
+    assert!(!has("folder-inactive", &[("over/assets/minecraft/shaders/a.vsh", b"")]), "folder not declared");
+    assert!(!has("folder-deep", &[("assets/minecraft/textures/shaders/a.png", b""), ("shaders/a.vsh", b"")]));
+    assert!(!has("folder-empty", &[]));
+}
+
 #[test]
 fn identifiers() {
     assert_eq!(parse_id("a/b.glsl").as_deref(), Some("minecraft:a/b.glsl"));

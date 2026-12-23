@@ -2516,6 +2516,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rc-pack-shaders"
+version = "0.1.0"
+dependencies = [
+ "hashbrown 0.17.2",
+ "rc-assets",
+ "rc-data",
+ "rc-testdata",
+ "serde_json",
+ "sha1",
+ "zip",
+]
+
+[[package]]
 name = "rc-physics"
 version = "0.1.0"
 dependencies = [
