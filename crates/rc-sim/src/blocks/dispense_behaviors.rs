@@ -396,7 +396,7 @@ impl Server {
             id => {
                 let Some(kind) = crate::mobs::sealife::fish::bucket_kind(id) else { return Some(stack) };
                 let sound = crate::mobs::brainy::bucket_empty_sound(kind).unwrap_or("minecraft:item.bucket.empty_fish");
-                let ok = self.empty_water(front, None, sound);
+                let ok = self.empty_water(front, None, sound, false);
                 if ok {
                     // A mob bucket plays its own emptying sound instead of the water's, which gives
                     // off no `fluid_place`: only the mob placed is heard.

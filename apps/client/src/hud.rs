@@ -476,6 +476,12 @@ impl Hud {
         self.xp_level
     }
 
+    /// Something eaten on the spot by the player: food then saturation, bounded by the food.
+    pub fn eat(&mut self, food: i32, saturation: f32) {
+        self.food = (self.food + food).clamp(0, 20);
+        self.saturation = (self.saturation + saturation).clamp(0.0, self.food as f32);
+    }
+
     pub fn food_level(&self) -> i32 {
         self.food
     }

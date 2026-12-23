@@ -39,6 +39,9 @@ mod solid_entities; // the solid entities (shulkers, still happy ghasts) in the 
 mod solid_entities_tests;
 pub mod placement_prediction; // the client's block placement at the click, with the server's rules
 pub mod component_test; // component conditions of the item definitions, with the server's predicates
+pub mod click_prediction; // the client's reaction to a right click on a block, with the server's states
+pub mod item_on_block_prediction; // what the held item then does to the block, for the client
+mod neighbour_shapes; // the blocks around a change of the client, reshaped by the client itself
 pub mod entity_use_prediction; // the client's reaction to a right click on an entity, with the server's tables
 #[cfg(test)]
 mod placement_prediction_tests;
@@ -134,6 +137,8 @@ mod tests_g5f02e; // G5-F02e: contacts with crossed blocks, enchanted boots
 mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a mount, blocks the box touches
 #[cfg(test)]
 mod tests_ecarts_m02; // clicks on a block: block then item, triggers, limits, spectators, lecterns
+#[cfg(test)]
+mod tests_ecarts_m03; // clicks on a block foreseen by the client, shapes around a change
 #[cfg(test)]
 mod tests_ecarts_m04; // hoppers on double chests and shelves, dispensers on mobs, stands and rails
 #[cfg(test)]

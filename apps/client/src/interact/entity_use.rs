@@ -261,9 +261,10 @@ impl crate::App {
             })
     }
 
-    /// Right click in the air with something to wear: the server swaps it with what the slot holds.
+    /// Right click in the air with something to wear: swapped at once with what the slot holds, unless
+    /// it is the same or may not be taken off.
     /// `None`: the click does not put this stack on, which keeps its other uses.
-    pub(super) fn wear_held(&self, stack: &ItemStack, name: &str) -> Option<UseRes> {
+    pub(super) fn wear_held(&mut self, hand: usize, stack: &ItemStack, name: &str) -> Option<UseRes> {
         let info = usize::try_from(stack.item).ok().and_then(|i| self.data.items.get(i));
         let player = self.data.registry("minecraft:entity_type").map_or(&[][..], |r| r.entries.as_slice());
         let player = player.iter().position(|kind| kind == "minecraft:player").map_or(-1, |i| i as i32);
@@ -276,13 +277,14 @@ impl crate::App {
         if !allowed {
             return Some(UseRes::Pass);
         }
-        let worn = match slot {
-            1 => self.main_stack(),
-            6 => self.inventory.offhand(),
+        let worn_slot = match slot {
+            1 => Some(self.held_menu_slot(0)),
+            6 => Some(self.held_menu_slot(1)),
             // Armor slots of the inventory menu: 5 head to 8 feet.
-            2..=5 => self.inventory.menu.get(10 - usize::from(slot)).and_then(Option::as_ref),
+            2..=5 => Some(10 - usize::from(slot)),
             _ => None,
         };
+        let worn = worn_slot.and_then(|slot| self.inventory.menu.get(slot)?.as_ref());
         let refused = worn.is_some_and(|worn| {
             let same = worn.item == stack.item && worn.added == stack.added && worn.removed == stack.removed;
             let hold = crate::stack::Hold::NONE;
@@ -292,7 +294,13 @@ impl crate::App {
             let bound = crate::hand::enchantment_level(&view, enchantments, "minecraft:binding_curse") > 0;
             same || bound && self.env.game_mode != 1
         });
-        Some(if refused { UseRes::Fail } else { UseRes::Success { swing: true } })
+        if refused {
+            return Some(UseRes::Fail);
+        }
+        if let Some(worn_slot) = worn_slot {
+            self.put_on(hand, worn_slot);
+        }
+        Some(UseRes::Success { swing: true })
     }
 
     /// The entity type `kind_id` is in the received entity type tag `tag` (with or without namespace).
@@ -365,33 +373,38 @@ impl crate::App {
     /// Held stack exchanged for a filled one (the game's filled-result rule): with infinite
     /// materials and `creative_keeps`, the hand stays and the result is added once; otherwise
     /// one unit used, then the result in the emptied hand or in the inventory.
-    fn fill_held(&mut self, hand: usize, result: &str, creative_keeps: bool) {
-        let indexed = crate::item_ids::indexed_name_lookups();
-        let Some(item) = crate::item_ids::item_id(&self.data, &self.item_names, result, indexed) else { return };
-        let filled = ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() };
+    pub(super) fn fill_held(&mut self, hand: usize, result: &str, creative_keeps: bool) {
+        if let Some(filled) = self.plain_stack(result) {
+            self.fill_held_with(hand, filled, creative_keeps);
+        }
+    }
+
+    /// [`Self::fill_held`] with a stack of one that may carry components.
+    pub(super) fn fill_held_with(&mut self, hand: usize, filled: ItemStack, creative_keeps: bool) {
         let infinite = self.world_sounds.instabuild;
         if creative_keeps && infinite {
-            if !self.inventory.menu.iter().flatten().any(|s| s.item == item) {
+            let same = |s: &ItemStack| s.item == filled.item && s.added == filled.added && s.removed == filled.removed;
+            if !self.inventory.menu[5..].iter().flatten().any(same) {
                 self.add_to_inventory(filled);
             }
             return;
         }
         self.use_one_held(hand);
-        let slot = self.held_menu_slot(hand);
+        self.put_in_hand_or_inventory(self.held_menu_slot(hand), filled);
+    }
+
+    /// `made` in the emptied hand (its menu slot), else in the inventory.
+    pub(super) fn put_in_hand_or_inventory(&mut self, slot: usize, made: ItemStack) {
         match self.inventory.menu.get_mut(slot) {
-            Some(held @ None) => *held = Some(filled),
-            _ => self.add_to_inventory(filled),
+            Some(held @ None) => *held = Some(made),
+            _ => self.add_to_inventory(made),
         }
     }
 
-    /// An unstackable stack into the first empty inventory slot (hot bar first), like the
-    /// game's inventory; nothing when it is full (the server drops it).
-    fn add_to_inventory(&mut self, stack: ItemStack) {
-        let order = (36..45).chain(9..36);
-        let free = order.into_iter().find(|&s| self.inventory.menu.get(s).is_some_and(Option::is_none));
-        if let Some(s) = free {
-            self.inventory.menu[s] = Some(stack);
-        }
+    /// `stack` into the player's inventory ([`crate::inventory::PlayerInventory::add`]).
+    pub(super) fn add_to_inventory(&mut self, stack: ItemStack) {
+        let max = self.max_stack(&stack);
+        self.inventory.add(stack, self.hud.selected, max);
     }
 }
 

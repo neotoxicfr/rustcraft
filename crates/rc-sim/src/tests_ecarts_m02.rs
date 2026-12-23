@@ -638,7 +638,8 @@ fn buckets_follow_can_place_on_in_adventure() {
     assert_eq!(after_use(&mut p, &on("pig_spawn_egg", "stone")), "", "egg not used");
 }
 
-/// A sulfur cube comes out of its bucket by the ray of the item, heard at the cell's centre.
+/// A sulfur cube comes out of its bucket by the ray of the item; the player hears the bucket from
+/// its own client, not from the server.
 #[test]
 fn a_bucketed_sulfur_cube_comes_out_on_the_block_aimed_at() {
     let mut p = world("cube-bucket");
@@ -651,8 +652,7 @@ fn a_bucketed_sulfur_cube_comes_out_on_the_block_aimed_at() {
     assert_eq!(p.s.slots[36].as_ref().map(|s| s.id.as_str()), Some("minecraft:bucket"));
     let cube = p.s.mobs.list.iter().find(|m| m.kind == Kind::SulfurCube).expect("no cube");
     assert_eq!(cube.pos().map(|v| v.floor() as i32), [0, Y, 2]);
-    let heard = sounds(&p, "minecraft:item.bucket.empty_sulfur_cube");
-    assert_eq!(heard.iter().map(|s| s.pos).collect::<Vec<_>>(), [Some([0.5, f64::from(Y) + 0.5, 2.5])]);
+    assert!(sounds(&p, "minecraft:item.bucket.empty_sulfur_cube").is_empty(), "heard twice");
 }
 
 /// The ghastling's birth cry follows it, among the sounds of the blocks.

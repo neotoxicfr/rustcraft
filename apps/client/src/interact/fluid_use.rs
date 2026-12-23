@@ -5,6 +5,7 @@
 
 use rc_data::flags;
 use rc_physics::ray::{FACES, Fluids, RayHit, RayWorld, item_clip};
+use rc_proto_v777::item::ItemStack;
 
 use super::UseRes;
 
@@ -21,6 +22,12 @@ pub(super) enum RayItem {
     FullBucket {
         water: bool,
     },
+    /// Bucket of an aquatic mob: water, and a sound of its own.
+    MobBucket {
+        sound: &'static str,
+    },
+    /// Bucket of a sulfur cube: no fluid.
+    CubeBucket,
     GlassBottle,
     /// Spawn egg: on the client, any block touched (sources included) is enough.
     SpawnEgg,
@@ -36,12 +43,31 @@ impl RayItem {
             "bucket" => RayItem::EmptyBucket,
             "water_bucket" => RayItem::FullBucket { water: true },
             "lava_bucket" => RayItem::FullBucket { water: false },
+            "cod_bucket" | "salmon_bucket" | "pufferfish_bucket" | "tropical_fish_bucket" => {
+                RayItem::MobBucket { sound: "minecraft:item.bucket.empty_fish" }
+            }
+            "axolotl_bucket" => RayItem::MobBucket { sound: "minecraft:item.bucket.empty_axolotl" },
+            "tadpole_bucket" => RayItem::MobBucket { sound: "minecraft:item.bucket.empty_tadpole" },
+            "sulfur_cube_bucket" => RayItem::CubeBucket,
             "glass_bottle" => RayItem::GlassBottle,
             _ if n.ends_with("_spawn_egg") => RayItem::SpawnEgg,
             _ => return None,
         })
     }
 }
+
+/// What a bucket pours: the fluid, and the sound of the bucket emptied.
+#[derive(Clone, Copy)]
+struct Pouring {
+    water: bool,
+    sound: &'static str,
+    category: rc_audio::Category,
+}
+
+const WATER: Pouring =
+    Pouring { water: true, sound: "minecraft:item.bucket.empty", category: rc_audio::Category::Block };
+const LAVA: Pouring =
+    Pouring { water: false, sound: "minecraft:item.bucket.empty_lava", category: rc_audio::Category::Block };
 
 /// Fluid of a state: 1 water, 2 lava, 0 none.
 fn fluid_kind(data: &rc_data::VersionData, s: u32) -> u8 {
@@ -123,9 +149,21 @@ impl RayWorld for ClientRay<'_> {
     }
 }
 
+/// A bottle of water: `potion` with the contents component (id `contents`) that says so.
+fn water_bottle(data: &rc_data::VersionData, contents: Option<u16>, potion: Option<ItemStack>) -> Option<ItemStack> {
+    let mut bottle = potion?;
+    let water = data.registry("minecraft:potion")?.entries.iter().position(|n| n == "minecraft:water")?;
+    // Potion present, then neither color, effect nor name of its own.
+    let mut bytes = vec![1];
+    rc_proto::varint::write_varint(&mut bytes, water as i32);
+    bytes.extend([0, 0, 0]);
+    bottle.added.push((contents?, bytes.into()));
+    Some(bottle)
+}
+
 impl crate::App {
     /// Item ray from the local player's eyes, over its block interaction range.
-    fn item_ray(&self, mode: Fluids) -> RayHit {
+    pub(super) fn item_ray(&self, mode: Fluids) -> RayHit {
         let eye = [self.player.pos[0], self.player.pos[1] + self.player.eye_height(), self.player.pos[2]];
         let range = self.player.attribute("minecraft:block_interaction_range").unwrap_or(4.5);
         item_clip(&ClientRay { app: self }, eye, self.pitch, self.yaw, range, mode)
@@ -138,10 +176,17 @@ impl crate::App {
             RayItem::Boat => self.boat_use(),
             RayItem::OnWater { lily } => self.on_water_use(hand, lily),
             RayItem::EmptyBucket => self.bucket_use(hand, None),
-            RayItem::FullBucket { water } => self.bucket_use(hand, Some(water)),
-            RayItem::GlassBottle => self.bottle_use(),
-            // The server checks the liquid block and the difficulty; the client swings the hand.
+            RayItem::FullBucket { water: true } => self.bucket_use(hand, Some(WATER)),
+            RayItem::FullBucket { water: false } => self.bucket_use(hand, Some(LAVA)),
+            RayItem::MobBucket { sound } => {
+                self.bucket_use(hand, Some(Pouring { water: true, sound, category: rc_audio::Category::Neutral }))
+            }
+            RayItem::CubeBucket => self.cube_bucket_use(hand),
+            RayItem::GlassBottle => self.bottle_use(hand),
+            // The server checks the liquid block; the client swings the hand, unless the mob may not
+            // appear in peaceful.
             RayItem::SpawnEgg if self.item_ray(Fluids::SourceOnly).miss => UseRes::Pass,
+            RayItem::SpawnEgg if !self.egg_may_hatch(name) => UseRes::Fail,
             RayItem::SpawnEgg => UseRes::Success { swing: true },
         })
     }
@@ -276,8 +321,9 @@ impl crate::App {
         UseRes::Success { swing: true }
     }
 
-    /// Empty bucket (`full = None`, sources only) or full (water / lava, no fluid).
-    fn bucket_use(&mut self, hand: usize, full: Option<bool>) -> UseRes {
+    /// Empty bucket (`full = None`, sources only) or full (water / lava, no fluid). The held stack
+    /// changes at once: the bucket filled, or empty again (kept with infinite materials).
+    fn bucket_use(&mut self, hand: usize, full: Option<Pouring>) -> UseRes {
         let hit = self.item_ray(if full.is_none() { Fluids::SourceOnly } else { Fluids::None });
         if hit.miss {
             return UseRes::Pass;
@@ -294,34 +340,67 @@ impl crate::App {
         let d = FACES[usize::from(hit.face.min(5))];
         let next = [pos[0] + d[0], pos[1] + d[1], pos[2] + d[2]];
         match full {
-            None => self.bucket_pickup(pos, clicked),
-            Some(water) => {
-                let container = water && self.liquid_container(clicked);
+            None => self.bucket_pickup(hand, pos, clicked),
+            Some(pour) => {
+                let container = pour.water && self.liquid_container(clicked);
                 let place = if container { pos } else { next };
-                if self.bucket_empty(place, water, Some(next)) { UseRes::Success { swing: true } } else { UseRes::Fail }
+                if !self.bucket_empty(place, pour, Some(next)) {
+                    return UseRes::Fail;
+                }
+                self.bucket_emptied(hand);
+                UseRes::Success { swing: true }
             }
         }
     }
 
+    /// Bucket of a sulfur cube against a block: the cube comes out on the clicked face (the server
+    /// sends it), the bucket is empty.
+    fn cube_bucket_use(&mut self, hand: usize) -> UseRes {
+        let hit = self.item_ray(Fluids::None);
+        if hit.miss {
+            return UseRes::Pass;
+        }
+        let clicked = self.act_state(hit.pos);
+        let accepts = |s: &ItemStack| self.adventure_can_place_on(s, hit.pos, clicked);
+        if self.env.game_mode == 2 && !self.hand_stack(hand).is_some_and(accepts) {
+            return UseRes::Fail;
+        }
+        let d = FACES[usize::from(hit.face.min(5))];
+        let at = std::array::from_fn(|a| f64::from(hit.pos[a] + d[a]) + 0.5);
+        if let Some(a) = self.audio.get() {
+            a.play("minecraft:item.bucket.empty_sulfur_cube", rc_audio::Category::Neutral, Some(at), 1.0, 1.0, None);
+        }
+        self.bucket_emptied(hand);
+        UseRes::Success { swing: true }
+    }
+
+    /// The held bucket is empty again, or stays as it is with infinite materials.
+    fn bucket_emptied(&mut self, hand: usize) {
+        if !self.world_sounds.instabuild {
+            self.fill_held(hand, "minecraft:bucket", true);
+        }
+    }
+
     /// Picking up a source (water, lava), a waterlogged block or powder snow.
-    fn bucket_pickup(&mut self, pos: [i32; 3], s: u32) -> UseRes {
+    fn bucket_pickup(&mut self, hand: usize, pos: [i32; 3], s: u32) -> UseRes {
         let info = self.data.state(s).copied().unwrap_or_default();
         let name = self.data.block_of(s).map(|b| b.name.clone()).unwrap_or_default();
-        let (new, sound) = match name.as_str() {
+        let (new, sound, taken) = match name.as_str() {
             "minecraft:water" | "minecraft:lava" if info.has(flags::FLUID_SOURCE) => {
-                let snd = if name == "minecraft:water" {
-                    "minecraft:item.bucket.fill"
+                if name == "minecraft:water" {
+                    (self.air_state(), "minecraft:item.bucket.fill", "minecraft:water_bucket")
                 } else {
-                    "minecraft:item.bucket.fill_lava"
-                };
-                (self.air_state(), snd)
+                    (self.air_state(), "minecraft:item.bucket.fill_lava", "minecraft:lava_bucket")
+                }
             }
-            "minecraft:powder_snow" => (self.air_state(), "minecraft:item.bucket.fill_powder_snow"),
+            "minecraft:powder_snow" => {
+                (self.air_state(), "minecraft:item.bucket.fill_powder_snow", "minecraft:powder_snow_bucket")
+            }
             // Bubble column: picked up like a water source (water bucket, water sound).
-            "minecraft:bubble_column" => (self.air_state(), "minecraft:item.bucket.fill"),
+            "minecraft:bubble_column" => (self.air_state(), "minecraft:item.bucket.fill", "minecraft:water_bucket"),
             _ if self.state_prop(s, "waterlogged").as_deref() == Some("true") => {
                 let Some(dry) = self.with_prop(s, "waterlogged", "false") else { return UseRes::Fail };
-                (dry, "minecraft:item.bucket.fill")
+                (dry, "minecraft:item.bucket.fill", "minecraft:water_bucket")
             }
             _ => return UseRes::Fail,
         };
@@ -330,11 +409,13 @@ impl crate::App {
         if let Some(a) = self.audio.get() {
             a.play(sound, rc_audio::Category::Player, Some(at), 1.0, 1.0, None);
         }
+        self.fill_held(hand, taken, true);
         UseRes::Success { swing: true }
     }
 
     /// Emptying a bucket at `pos`; second attempt at `retry` (neighbor block of the touched face).
-    fn bucket_empty(&mut self, pos: [i32; 3], water: bool, retry: Option<[i32; 3]>) -> bool {
+    fn bucket_empty(&mut self, pos: [i32; 3], pour: Pouring, retry: Option<[i32; 3]>) -> bool {
+        let water = pour.water;
         let s = self.act_state(pos);
         let Some(info) = self.data.state(s).copied() else { return false };
         let air = info.has(flags::AIR);
@@ -350,7 +431,7 @@ impl crate::App {
         let sneaking = self.sneak_key();
         let inside = air || ((may_replace || loggable) && (!sneaking || retry.is_none()));
         if !inside {
-            return retry.is_some_and(|p| self.bucket_empty(p, water, None));
+            return retry.is_some_and(|p| self.bucket_empty(p, pour, None));
         }
         let c = pos.map(|v| f64::from(v) + 0.5);
         if water && self.dimension.ends_with("the_nether") {
@@ -376,15 +457,14 @@ impl crate::App {
                 self.act_set_block(pos, src);
             }
         }
-        let sound = if water { "minecraft:item.bucket.empty" } else { "minecraft:item.bucket.empty_lava" };
         if let Some(a) = self.audio.get() {
-            a.play(sound, rc_audio::Category::Block, Some(c), 1.0, 1.0, None);
+            a.play(pour.sound, pour.category, Some(c), 1.0, 1.0, None);
         }
         true
     }
 
-    /// Empty bottle on a targeted water source: filling sound.
-    fn bottle_use(&mut self) -> UseRes {
+    /// Empty bottle on a targeted water source: filling sound, and a water bottle in its place.
+    fn bottle_use(&mut self, hand: usize) -> UseRes {
         let hit = self.item_ray(Fluids::SourceOnly);
         if hit.miss || fluid_kind(&self.data, self.act_state(hit.pos)) != 1 {
             return UseRes::Pass;
@@ -392,6 +472,11 @@ impl crate::App {
         let at = self.player.pos;
         if let Some(a) = self.audio.get() {
             a.play("minecraft:item.bottle.fill", rc_audio::Category::Neutral, Some(at), 1.0, 1.0, None);
+        }
+        if let Some(water) =
+            water_bottle(&self.data, self.component_ids.of("potion_contents"), self.plain_stack("minecraft:potion"))
+        {
+            self.fill_held_with(hand, water, true);
         }
         UseRes::Success { swing: true }
     }
@@ -413,7 +498,24 @@ impl crate::App {
 
 #[cfg(test)]
 mod tests {
-    use super::RayItem;
+    use super::{ItemStack, RayItem, water_bottle};
+
+    /// The bottle filled at a source is told apart as water by what reads the held stack.
+    #[test]
+    fn a_bottle_filled_at_a_source_holds_water() {
+        let Some(d) = rc_testdata::version_data() else { return };
+        let potion = ItemStack { item: 1, count: 1, added: Vec::new(), removed: Vec::new() };
+        let ids = crate::item_use::UseIds::new(&d);
+        let components = crate::stack::ComponentIds::new(&d);
+        let bottle = water_bottle(&d, components.of("potion_contents"), Some(potion)).expect("water bottle");
+        let held = super::super::click_blocks::HeldStack {
+            stack: Some(&bottle),
+            data: &d,
+            ids: &ids,
+            components: &components,
+        };
+        assert!(rc_sim::click_prediction::HeldFacts::water(&held));
+    }
 
     #[test]
     fn ray_items() {
@@ -423,6 +525,11 @@ mod tests {
         assert_eq!(RayItem::of("minecraft:frogspawn"), Some(RayItem::OnWater { lily: false }));
         assert_eq!(RayItem::of("minecraft:water_bucket"), Some(RayItem::FullBucket { water: true }));
         assert_eq!(RayItem::of("minecraft:milk_bucket"), None);
+        let own = |sound| Some(RayItem::MobBucket { sound });
+        assert_eq!(RayItem::of("minecraft:cod_bucket"), own("minecraft:item.bucket.empty_fish"));
+        assert_eq!(RayItem::of("minecraft:axolotl_bucket"), own("minecraft:item.bucket.empty_axolotl"));
+        assert_eq!(RayItem::of("minecraft:tadpole_bucket"), own("minecraft:item.bucket.empty_tadpole"));
+        assert_eq!(RayItem::of("minecraft:sulfur_cube_bucket"), Some(RayItem::CubeBucket));
         assert_eq!(RayItem::of("minecraft:boat"), None);
     }
 }

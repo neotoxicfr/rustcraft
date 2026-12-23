@@ -392,6 +392,8 @@ pub struct Entity {
     pub death_time: i32,
     /// Swing: (hand, kind, duration, ticks) and animation (old, current).
     pub swing: Option<(i32, i32, i32, i32)>,
+    /// Furnace minecart: ticks of the fuels this player put in it, never counted down here.
+    pub furnace_fuel: i32,
     pub swing_anim: (f32, f32),
     /// Body rotation controller of mobs: stable head, counter, and "first passenger is a mob"
     /// (refreshed before each tick: the body then keeps its rotation while standing still).
@@ -1083,6 +1085,7 @@ impl Entity {
     /// One client tick (§ 1.1 of part 3).
     fn tick(&mut self) {
         self.age += 1;
+        self.tick_swing();
         self.pos_o = self.pos;
         self.yaw_o = self.yaw;
         self.pitch_o = self.pitch;
@@ -1111,7 +1114,7 @@ impl Entity {
                     let diff = (wrap_degrees(self.yaw) - dir).abs();
                     target = if diff > 95.0 && diff < 265.0 { dir - 180.0 } else { dir };
                 }
-                if self.swing.is_some() {
+                if self.swing_anim.1 > 0.0 {
                     target = self.yaw;
                 }
                 self.body += wrap_degrees(target - self.body) * 0.3;
@@ -1216,17 +1219,6 @@ impl Entity {
         if self.death_time > 0 {
             self.death_time += 1;
         }
-        // Arm swing.
-        self.swing_anim.0 = self.swing_anim.1;
-        if let Some((hand, kind, duration, ticks)) = self.swing {
-            self.swing_anim.1 = if duration > 0 { (ticks as f32 / duration as f32).min(1.0) } else { 1.0 };
-            self.swing = (ticks < duration).then_some((hand, kind, duration, ticks + 1));
-            if self.swing.is_none() {
-                self.swing_anim.1 = 0.0;
-            }
-        } else {
-            self.swing_anim.1 = 0.0;
-        }
         if self.graze > 0 {
             self.graze -= 1;
         }
@@ -1260,6 +1252,37 @@ impl Entity {
         let (dist, factor) = crate::entity_render::walk_target(self, (dx * dx + dz * dz).sqrt() as f32);
         self.walk_speed = self.walk_speed_o + (dist - self.walk_speed_o) * factor;
         self.walk_pos += self.walk_speed;
+    }
+
+    /// Swings the arm of `hand` over `duration` ticks, unless a swing is in its first half. One
+    /// started again before its first tick does not wait; another hand, kind or duration starts
+    /// from the arm at rest, the same swing goes on from where the arm is.
+    pub fn start_swing(&mut self, hand: i32, kind: i32, duration: i32) {
+        if self.swing.is_some_and(|(.., duration, ticks)| ticks > 0 && ticks <= duration / 2) {
+            return;
+        }
+        if self.swing.is_none_or(|(h, k, d, _)| (h, k, d) != (hand, kind, duration)) {
+            self.swing_anim = (0.0, 0.0);
+        }
+        self.swing = Some((hand, kind, duration, 0));
+    }
+
+    /// Tick of the arm swing: the arm stays one tick at the end of its course.
+    fn tick_swing(&mut self) {
+        self.swing_anim.0 = self.swing_anim.1;
+        let Some((hand, kind, duration, ticks)) = self.swing else {
+            self.swing_anim.1 = 0.0;
+            return;
+        };
+        if ticks > duration {
+            self.swing = None;
+            self.swing_anim.1 = 0.0;
+            return;
+        }
+        if duration > 0 {
+            self.swing_anim.1 = (ticks as f32 / duration as f32).min(1.0);
+        }
+        self.swing = Some((hand, kind, duration, ticks + 1));
     }
 
     /// Hit animation at render time.
@@ -1632,6 +1655,7 @@ impl Entities {
                         hurt_dir: 0.0,
                         death_time: 0,
                         swing: None,
+                        furnace_fuel: 0,
                         swing_anim: (0.0, 0.0),
                         stable_head: a.head_yaw,
                         head_still: 0,
@@ -1841,11 +1865,8 @@ impl Entities {
                 }
             }
             EntityEvent::Swing { id, hand, kind, duration } => {
-                if let Some(e) = self.get_mut(id) {
-                    let busy = e.swing.is_some_and(|s| s.3 > 0 && s.3 <= s.2 / 2);
-                    if !busy {
-                        e.swing = Some((hand, kind, duration, 0));
-                    }
+                if let Some(e) = self.get_mut(id).filter(|e| e.class != Kind::Other) {
+                    e.start_swing(hand, kind, duration);
                 }
             }
             // Shake (`hurt_animation`): the direction changes only here. On a server, it always follows
