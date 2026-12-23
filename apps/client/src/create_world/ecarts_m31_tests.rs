@@ -47,7 +47,7 @@ fn done(c: &mut CreateWorld) {
 /// The packs being loaded, once their loading has ended with `loaded`.
 fn loaded(c: &mut CreateWorld, loaded: Result<(), String>) {
     let Some(Sub::Validating(v)) = c.sub.pop() else { panic!("loading expected") };
-    c.validated(&rc_text::Lang::default(), loaded, v.packs, v.from);
+    c.validated(&rc_text::Lang::default(), loaded.map(|()| Loaded::default()), v.packs, v.from);
 }
 
 fn toast_of(m: &Msg) -> Option<(String, String)> {

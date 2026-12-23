@@ -74,6 +74,7 @@ pub mod book;
 pub mod containers;
 pub mod datapack;
 pub mod packs;
+mod world_presets; // world types, flat presets and biomes offered by the creation screen, data packs included
 mod pack_types; // dimension types, biomes and timelines in force, data packs included
 pub mod drops;
 mod block_loot;

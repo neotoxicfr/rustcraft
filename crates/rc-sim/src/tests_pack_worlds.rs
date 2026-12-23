@@ -775,3 +775,65 @@ fn phantoms_come_at_noon_to_an_overworld_without_sky_light() {
         assert_eq!(phantoms > 0, !sky, "sky light {sky}: {phantoms} phantoms");
     }
 }
+
+/// A world type of a pack: the world created has its ground and its dimensions, and opens. The
+/// same dimensions settled on the creation screen give the same settings.
+#[test]
+fn a_pack_world_type_gives_its_dimensions() {
+    let world_type = format!(
+        r#"{{"dimensions":{{"overworld":{{"type":"minecraft:overworld","generator":{{"type":"flat","settings":{{
+        "biome":"minecraft:desert","layers":[{{"block":"minecraft:gold_block","height":3}}]}}}}}},"t:deep":{LOW_DIMENSION}}}}}"#
+    );
+    let files = [
+        ("data/t/worldgen/world_preset/isles.json", world_type.as_str()),
+        ("data/t/dimension_type/low.json", LOW_TYPE),
+        ("data/t/world_clock/clock.json", "{}"),
+        ("data/t/timeline/pulse.json", r#"{"clock":"t:clock"}"#),
+        ("data/t/tags/timeline/mine.json", r#"{"values":["t:pulse"]}"#),
+    ];
+    let w = World::new("world-type", Preset::from_id("t:isles"), &files);
+    let dimensions = |w: &World| {
+        let file = w.dir.join("data").join("minecraft").join("world_gen_settings.dat");
+        let settings = crate::nbtio::read_dat(&file).expect("generation settings");
+        settings.get("data").and_then(|d| d.get("dimensions")).expect("dimensions").clone()
+    };
+    let Nbt::Compound(list) = dimensions(&w) else { panic!("dimensions") };
+    let kind = |(_, d): &(String, Nbt)| d.get("generator")?.get("type")?.as_str().map(str::to_owned);
+    assert_eq!(list.iter().find_map(kind).as_deref(), Some("minecraft:flat"), "written in full");
+    let mut names: Vec<&str> = list.iter().map(|(name, _)| name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["minecraft:overworld", "t:deep"]);
+    let mut p = w.open();
+    p.s.load_now(&[(0, 0)]);
+    assert_eq!([-64, -62, -61].map(|y| block(&p, [8, y, 8])), [
+        "minecraft:gold_block",
+        "minecraft:gold_block",
+        "minecraft:air"
+    ]);
+    let settled = World::new("world-type-settled", Preset::Dimensions(dimensions(&w)), &files);
+    assert_eq!(dimensions(&settled), dimensions(&w));
+}
+
+/// A world type naming what no pack has stops the load of the packs: the world does not open.
+#[test]
+fn a_world_type_with_a_missing_element_refuses_the_world() {
+    let w = World::new("world-type-refused", Preset::Flat, &[]);
+    for (generator, why) in [
+        (r#"{"type":"minecraft:noise","settings":"t:lost","biome_source":{"type":"minecraft:the_end"}}"#, "t:lost"),
+        (
+            r#"{"type":"minecraft:noise","settings":"minecraft:end","biome_source":{"type":"minecraft:fixed","biome":"t:lost"}}"#,
+            "t:lost",
+        ),
+        (r#"{"type":"minecraft:flat","settings":{"layers":[{"block":"t:lost","height":1}]}}"#, "t:lost"),
+        (r#"{"type":"minecraft:flat","settings":{"layers":[{"block":"stone","height":4065}]}}"#, "layer height"),
+        (r#"{"type":"t:generator"}"#, "t:generator"),
+    ] {
+        let dimension = format!(r#"{{"type":"minecraft:overworld","generator":{generator}}}"#);
+        let text = format!(r#"{{"dimensions":{{"minecraft:overworld":{dimension}}}}}"#);
+        w.write("data/t/worldgen/world_preset/isles.json", text.as_bytes());
+        let refusal = w.refusal();
+        assert!(refusal.contains("t:isles") && refusal.contains(why), "{refusal}");
+    }
+    w.write("data/t/worldgen/world_preset/isles.json", br#"{"dimensions":{}}"#);
+    assert!(w.refusal().contains("no overworld"));
+}

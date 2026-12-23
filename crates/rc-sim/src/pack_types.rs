@@ -54,12 +54,13 @@ fn frozen_folders() -> Vec<&'static str> {
     synced.chain(OTHER_FROZEN).collect()
 }
 
-/// Can a world open under the pack stack `jar`? All the checks of this module, for the screens that
+/// Can a world open under the pack stack `jar`? All the checks of this module and of the world types, for the screens that
 /// ask before anything is loaded.
 pub(crate) fn check(jar: &Jar, data: &VersionData) -> Result<(), crate::Error> {
     check_files(jar)?;
     let regs = crate::registries::load_jar(jar, data);
     check_tags(jar, &regs)?;
+    crate::world_presets::check(jar, data)?;
     types_of(&stacked_entries(&regs), data).map(|_| ())
 }
 

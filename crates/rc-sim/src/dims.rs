@@ -124,11 +124,15 @@ pub(crate) struct GenSettings {
 }
 
 /// Definition of a dimension from its file `text` (`None`: unreadable). The numbers keep the
-/// double precision the terrain is computed with, and the names of its type and of its generator
-/// get the namespace the file may leave out.
+/// double precision the terrain is computed with.
 fn declared_dimension(text: &[u8]) -> Option<Nbt> {
     let json = rc_worldgen::json::parse(std::str::from_utf8(text).ok()?).ok()?;
-    let mut definition = crate::newworld::json_to_nbt(&json);
+    Some(with_full_names(crate::newworld::json_to_nbt(&json)))
+}
+
+/// Dimension `definition`, the names of its type and of its generator given the namespace a file
+/// may leave out.
+pub(crate) fn with_full_names(mut definition: Nbt) -> Nbt {
     let complete = |n: &mut Nbt| {
         if let Some(name) = n.get("type").and_then(Nbt::as_str).map(crate::commands::args::id) {
             nbtio::set(n, "type", Nbt::String(name));
@@ -138,7 +142,7 @@ fn declared_dimension(text: &[u8]) -> Option<Nbt> {
     if let Some(generator) = nbtio::get_mut(&mut definition, "generator") {
         complete(generator);
     }
-    Some(definition)
+    definition
 }
 
 /// Attribute `key` (`minecraft:<name>`) of a dimension type or biome file, whose namespace the

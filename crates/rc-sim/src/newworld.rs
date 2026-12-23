@@ -32,10 +32,20 @@ pub enum Preset {
     /// A single biome at the surface (biome identifier).
     SingleBiome(String),
     Debug,
+    /// Any other type, by its identifier: one of a data pack.
+    Named(String),
+    /// Dimensions already settled on the creation screen (`dimensions` of the generation settings).
+    Dimensions(Nbt),
 }
 
 impl Preset {
-    fn id(&self) -> &'static str {
+    /// The world type `id` as the packs of the world define it, without any setting of its own.
+    pub fn from_id(id: &str) -> Preset {
+        let plain = [Preset::Normal, Preset::Flat, Preset::LargeBiomes, Preset::Amplified, Preset::Debug];
+        plain.into_iter().find(|p| p.id() == id).unwrap_or_else(|| Preset::Named(id.to_owned()))
+    }
+
+    fn id(&self) -> &str {
         match self {
             Preset::Normal => "minecraft:normal",
             Preset::Flat => "minecraft:flat",
@@ -43,6 +53,8 @@ impl Preset {
             Preset::Amplified => "minecraft:amplified",
             Preset::SingleBiome(_) => "minecraft:single_biome_surface",
             Preset::Debug => "minecraft:debug_all_block_states",
+            Preset::Named(id) => id,
+            Preset::Dimensions(_) => "dimensions chosen",
         }
     }
 }
@@ -171,22 +183,28 @@ pub fn create_world_with_packs(
     let mut regs = crate::registries::load_jar(&stacked, data);
     if !chosen.vanilla_only() {
         crate::pack_types::check_tags(&stacked, &regs)?;
+        crate::world_presets::check(&stacked, data)?;
     }
     let types_data = crate::pack_types::in_force(data.clone(), &mut regs)?;
     // Held until the server of this world takes them: the spawn search and the server find them again.
     let world_data = kept_world_data(data, &stacked.generation);
-    let preset = match &world_data {
+    let read_type = || match &world_data {
         Some(wd) => wd.pack.json("world_preset", w.preset.id()),
         None => rc_worldgen::data::DataPack::from_jar(&jar).and_then(|mut pack| {
             pack.apply(&stacked.generation)?;
             pack.json("world_preset", w.preset.id())
         }),
-    }
-    .map_err(|e| Error::Format(e.to_string()))?;
-    let mut dims = match preset.get("dimensions").map(json_to_nbt) {
-        Some(d @ Nbt::Compound(_)) => d,
-        _ => return Err(Error::Format("preset without dimensions".into())),
     };
+    let mut dims = match &w.preset {
+        Preset::Dimensions(chosen) => chosen.clone(),
+        _ => {
+            let preset = read_type().map_err(|e| Error::Format(e.to_string()))?;
+            crate::world_presets::dimensions_of(&json_to_nbt(&preset))
+        }
+    };
+    if dims.get("minecraft:overworld").is_none() {
+        return Err(Error::Format("world type without overworld".into()));
+    }
     if let Some(ow) = nbtio::get_mut(&mut dims, "minecraft:overworld").and_then(|o| nbtio::get_mut(o, "generator")) {
         if let Preset::SingleBiome(b) = &w.preset
             && let Some(src) = nbtio::get_mut(ow, "biome_source")

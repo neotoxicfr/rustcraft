@@ -471,11 +471,21 @@ pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) 
 /// left empty: other packs without the base pack never load. No pack at all is not a choice the load
 /// sees: `vanilla` takes its place first ([`new_world_choice`], [`select`]). Our reading stops at the
 /// JSON and at the files that can only be an object; a value wrong inside a well-formed file is only
-/// seen when `pack_types` checks it (tags, clocks and timelines).
+/// seen when `pack_types` checks it (tags, clocks and timelines) or `world_presets` does (world types).
 pub fn check(data: &rc_data::VersionData, avail: &[Pack], enabled: &[String], new_world: bool) -> Result<(), String> {
+    checked_stack(data, avail, enabled, new_world).map(|_| ())
+}
+
+/// The pack stack [`check`] accepted; `None`: the game's own packs alone, nothing to read.
+pub(crate) fn checked_stack(
+    data: &rc_data::VersionData,
+    avail: &[Pack],
+    enabled: &[String],
+    new_world: bool,
+) -> Result<Option<Jar>, String> {
     if world_packs(avail, enabled).next().is_none() {
         let base = enabled.iter().any(|id| id == VANILLA);
-        return if base { Ok(()) } else { Err("no pack fills the registries".into()) };
+        return if base { Ok(None) } else { Err("no pack fills the registries".into()) };
     }
     let mut jar = crate::registries::client_jar(data)
         .ok_or_else(|| "game jar not found".to_owned())
@@ -489,7 +499,7 @@ pub fn check(data: &rc_data::VersionData, avail: &[Pack], enabled: &[String], ne
     let needed = NEVER_EMPTY.iter().chain(if new_world { &NEW_WORLD_NEVER_EMPTY[..] } else { &[] });
     match needed.into_iter().find(|d| !filled(d)) {
         Some(dir) => Err(format!("registry {dir} empty")),
-        None => Ok(()),
+        None => Ok(Some(jar)),
     }
 }
 
@@ -1131,17 +1141,18 @@ pub fn backup_question(world: &Path, rules: OpenRules) -> Option<Unstable> {
     }
     let level = crate::storage::read_level(world, false).ok();
     let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
-    // A dimension of the settings is judged unless a chosen pack replaces it; one of the game's
-    // brought by neither makes the settings unstable.
-    let dims_unstable = match settings.and_then(|d| d.get("dimensions")) {
-        Some(Nbt::Compound(dims)) => {
-            let replaced = |k: &str| pack_dimension(&avail, &sel.enabled, k).is_some();
-            dims.iter().any(|(k, d)| !vanilla_like(k, d) && !(BUILTIN_DIMS.contains(&k.as_str()) && replaced(k)))
-                || BUILTIN_DIMS.iter().any(|b| !dims.iter().any(|(k, _)| k == b) && !replaced(b))
-        }
-        _ => false,
-    };
-    (dims_unstable || unstable_data(&avail, &sel.enabled)).then_some(Unstable::Experimental)
+    let dimensions = settings.and_then(|d| d.get("dimensions"));
+    (dimensions.is_some_and(|d| unstable_dimensions(d, &avail, &sel.enabled)) || unstable_data(&avail, &sel.enabled))
+        .then_some(Unstable::Experimental)
+}
+
+/// Do the `dimensions` of a world's settings make them experimental? Each one is judged unless a
+/// chosen pack replaces it; one of the game's brought by neither makes the settings unstable.
+pub fn unstable_dimensions(dimensions: &Nbt, avail: &[Pack], enabled: &[String]) -> bool {
+    let Nbt::Compound(dims) = dimensions else { return false };
+    let replaced = |k: &str| pack_dimension(avail, enabled, k).is_some();
+    dims.iter().any(|(k, d)| !vanilla_like(k, d) && !(BUILTIN_DIMS.contains(&k.as_str()) && replaced(k)))
+        || BUILTIN_DIMS.iter().any(|b| !dims.iter().any(|(k, _)| k == b) && !replaced(b))
 }
 
 /// Do the packs `enabled` of `avail` make a world's settings experimental on their own: registry

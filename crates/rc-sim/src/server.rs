@@ -569,7 +569,8 @@ impl Server {
         let mut regs = crate::registries::load_jar(&jar, &data);
         regs.known_packs = crate::packs::known_pack_ids(&builtin_packs, &packs.enabled);
         if !packs.vanilla_only()
-            && let Err(e) = crate::pack_types::check_tags(&jar, &regs)
+            && let Err(e) =
+                crate::pack_types::check_tags(&jar, &regs).and_then(|()| crate::world_presets::check(&jar, &data))
         {
             return fail(peer, e);
         }
