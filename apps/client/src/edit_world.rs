@@ -251,7 +251,8 @@ impl Optimizing {
     /// error: nothing was touched, the world is not optimised.
     pub fn new(dir: &Path, erase: bool) -> Result<Optimizing, rc_sim::Error> {
         let data = crate::create_world::shared_data();
-        let (name, dims) = rc_sim::storage::refresh_level(dir, data.as_deref())?;
+        let rules = rc_sim::packs::OpenRules { links: Some(crate::servers::allowed_symlinks()), safe_mode: false };
+        let (name, dims) = rc_sim::storage::refresh_level(dir, data.as_deref(), rules)?;
         let progress = Arc::new(rc_sim::storage::Optimize::new(dims));
         let p = progress.clone();
         let d = dir.to_owned();

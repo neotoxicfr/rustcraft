@@ -855,9 +855,14 @@ pub const OPTIMIZE_PASSES: [(&str, &str); 3] = [("entities", "entities"), ("poi"
 /// What the game does to a world before it optimises it: its `level.dat` read (ours alone never
 /// falls back on its copy: the screen this starts from does not open on a damaged file), brought to
 /// this version and written back with the date of the day, the former file kept as `level.dat_old`.
-/// Returns the name of the world and its dimensions, those of its data packs included when the game's jar is at hand (`data`). An error
-/// leaves every file as it was: the world is not to be optimised.
-pub fn refresh_level(world: &Path, data: Option<&rc_data::VersionData>) -> Result<(String, Vec<String>), Error> {
+/// Returns the name of the world and its dimensions, those of its data packs included when the
+/// game's jar is at hand (`data`), taken by the `rules` of an opening. An error leaves every file as
+/// it was: the world is not to be optimised.
+pub fn refresh_level(
+    world: &Path,
+    data: Option<&rc_data::VersionData>,
+    rules: crate::packs::OpenRules,
+) -> Result<(String, Vec<String>), Error> {
     let mut level = crate::level::Level::from_root(read_level(world, false)?)?;
     // The same worlds as at opening: what the conversion does not cover is never written over.
     let version = level.data_version;
@@ -869,7 +874,7 @@ pub fn refresh_level(world: &Path, data: Option<&rc_data::VersionData>) -> Resul
     let mut settings = crate::dims::GenSettings::read(world);
     let jar = data.and_then(crate::registries::client_jar).and_then(|j| crate::registries::Jar::read(&j).ok());
     if let Some(mut jar) = jar {
-        let (_, packs) = crate::packs::open(&mut jar, world, level.root.get("Data"));
+        let (_, packs) = crate::packs::open(&mut jar, world, level.root.get("Data"), rules);
         if let Some(d) = nbtio::get_mut(&mut level.root, "Data") {
             crate::packs::write_config(d, &packs);
         }
