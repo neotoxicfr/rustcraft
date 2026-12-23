@@ -7,6 +7,7 @@ pub(crate) mod atlas;
 pub(crate) mod copies;
 #[cfg_attr(not(test), expect(dead_code, reason = "some ways of recording belong to families that are not drawn yet"))]
 pub(crate) mod draws;
+pub(crate) mod fx;
 pub(crate) mod images;
 pub(crate) mod pipelines;
 pub(crate) mod post_chain;
@@ -139,5 +140,7 @@ mod tests_ecarts_sh08;
 pub(crate) mod tests_ecarts_sh09;
 #[cfg(test)]
 pub(crate) mod tests_ecarts_sh12;
+#[cfg(test)]
+mod tests_ecarts_sh12_fx;
 #[cfg(test)]
 pub(crate) mod tests_ecarts_sh13;

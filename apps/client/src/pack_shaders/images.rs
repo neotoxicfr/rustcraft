@@ -16,6 +16,23 @@ use super::uniforms::FrameValues;
 pub(crate) const CELESTIALS: &str = "minecraft:celestials";
 /// Those of `textures/`, without `.png`.
 pub(crate) const END_SKY: &str = "environment/end_sky";
+pub(crate) const PORTAL: &str = "entity/end_portal/end_portal";
+/// Of the beacons, of the gateways of the End.
+pub(crate) const BEAMS: [&str; 2] = ["entity/beacon/beacon_beam", "entity/end_portal/end_gateway_beam"];
+pub(crate) const FORCE_FIELD: &str = "misc/forcefield";
+/// By stage.
+pub(crate) const CRACKS: [&str; 10] = [
+    "block/destroy_stage_0",
+    "block/destroy_stage_1",
+    "block/destroy_stage_2",
+    "block/destroy_stage_3",
+    "block/destroy_stage_4",
+    "block/destroy_stage_5",
+    "block/destroy_stage_6",
+    "block/destroy_stage_7",
+    "block/destroy_stage_8",
+    "block/destroy_stage_9",
+];
 
 /// Atlases that a family reads.
 fn atlases_of(family: Family) -> &'static [&'static str] {
@@ -25,12 +42,21 @@ fn atlases_of(family: Family) -> &'static [&'static str] {
     }
 }
 
-/// Files that a family reads, and how many times each may be reduced.
-fn files_of(family: Family) -> &'static [(&'static str, u32)] {
+/// Files that a family reads.
+fn files_of(family: Family) -> &'static [&'static str] {
     match family {
-        Family::Sky => &[(END_SKY, 0)],
+        Family::Sky => &[END_SKY],
+        Family::WorldBorder => &[FORCE_FIELD],
+        Family::Beams => &BEAMS,
+        Family::Portals => &[END_SKY, PORTAL],
+        Family::Cracks => &CRACKS,
         _ => &[],
     }
+}
+
+/// How many times a file may be reduced.
+fn levels_of(file: &str) -> u32 {
+    if file == FORCE_FIELD { 4 } else { 0 }
 }
 
 /// What the images are made with.
@@ -72,8 +98,8 @@ impl Images {
                 sprites.atlases.insert(id, (atlas, view));
             }
         }
-        for (name, levels) in files_of(family) {
-            self.files.entry(name).or_insert_with(|| file(maker, name, *levels));
+        for name in files_of(family) {
+            self.files.entry(name).or_insert_with(|| file(maker, name, levels_of(name)));
         }
         Ok(())
     }

@@ -1094,19 +1094,8 @@ impl Renderer {
     /// Textures of the beams and End portals: whole images, however tall (the game draws them as
     /// plain textures, never cut into frames).
     pub fn load_block_fx(&mut self, assets: &rc_assets::Assets) {
-        let load = |p: &str| {
-            assets
-                .read(&format!("assets/minecraft/textures/{p}.png"))
-                .and_then(|b| rc_assets::texture::Image::decode_png(&b))
-                .unwrap_or_else(|| rc_assets::texture::Image { width: 1, height: 1, rgba: vec![255; 4] })
-        };
-        let imgs = [
-            load("entity/beacon/beacon_beam"),
-            load("entity/end_portal/end_gateway_beam"),
-            load("environment/end_sky"),
-            load("entity/end_portal/end_portal"),
-        ];
-        self.block_fx.set_textures(&self.device, &self.queue, [&imgs[0], &imgs[1], &imgs[2], &imgs[3]]);
+        let images = crate::block_fx::images(assets);
+        self.block_fx.set_textures(&self.device, &self.queue, images.each_ref());
     }
 
     /// Check (`RUSTCRAFT_MESHCHECK`): fingerprint of each column uploaded, and the last

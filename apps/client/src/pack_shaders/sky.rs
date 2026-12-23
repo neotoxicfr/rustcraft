@@ -104,7 +104,7 @@ enum Body {
 }
 
 impl Pencils<'_> {
-    fn moved(&mut self, model_view: Mat4, color: [f32; 4]) {
+    pub(super) fn moved(&mut self, model_view: Mat4, color: [f32; 4]) {
         self.draws.set(Block::Transforms(Transforms { model_view, color, ..Default::default() }));
     }
 

@@ -1170,18 +1170,18 @@ impl EntityRenderer {
         true
     }
 
-    /// Faces of a portal cube (§ 4.10, 4.11) in the camera frame.
+    /// Faces of a portal cube (§ 4.10, 4.11) in the camera frame. Their corners start where the game's do.
     fn push_portal_faces(&mut self, base: Vec3, y0: f32, y1: f32, faces: u8, layers: u32) {
         let v = |x: f32, y: f32, z: f32| PortalVertex { pos: [base.x + x, base.y + y, base.z + z], layers };
         let quad = |q: [PortalVertex; 4], out: &mut Vec<PortalVertex>| out.extend([0, 1, 2, 0, 2, 3].map(|k| q[k]));
         let out = &mut self.blocks.fx.portals;
         let defs: [(u8, [PortalVertex; 4]); 6] = [
-            (0, [v(0.0, y0, 0.0), v(1.0, y0, 0.0), v(1.0, y0, 1.0), v(0.0, y0, 1.0)]),
+            (0, [v(0.0, y0, 1.0), v(0.0, y0, 0.0), v(1.0, y0, 0.0), v(1.0, y0, 1.0)]),
             (1, [v(0.0, y1, 0.0), v(0.0, y1, 1.0), v(1.0, y1, 1.0), v(1.0, y1, 0.0)]),
-            (2, [v(0.0, y0, 0.0), v(0.0, y1, 0.0), v(1.0, y1, 0.0), v(1.0, y0, 0.0)]),
-            (3, [v(0.0, y0, 1.0), v(1.0, y0, 1.0), v(1.0, y1, 1.0), v(0.0, y1, 1.0)]),
-            (4, [v(0.0, y0, 0.0), v(0.0, y0, 1.0), v(0.0, y1, 1.0), v(0.0, y1, 0.0)]),
-            (5, [v(1.0, y0, 0.0), v(1.0, y1, 0.0), v(1.0, y1, 1.0), v(1.0, y0, 1.0)]),
+            (2, [v(1.0, y1, 0.0), v(1.0, y0, 0.0), v(0.0, y0, 0.0), v(0.0, y1, 0.0)]),
+            (3, [v(0.0, y1, 1.0), v(0.0, y0, 1.0), v(1.0, y0, 1.0), v(1.0, y1, 1.0)]),
+            (4, [v(0.0, y1, 0.0), v(0.0, y0, 0.0), v(0.0, y0, 1.0), v(0.0, y1, 1.0)]),
+            (5, [v(1.0, y1, 1.0), v(1.0, y0, 1.0), v(1.0, y0, 0.0), v(1.0, y1, 0.0)]),
         ];
         for (d, q) in defs {
             if faces & (1 << d) != 0 {

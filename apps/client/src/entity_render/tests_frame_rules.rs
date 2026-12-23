@@ -240,6 +240,16 @@ fn the_entity_list_keeps_its_storage_between_frames() {
 /// 64 × 64 image (BGRA) of the world pass of the last prepared frame, over white, seen by the
 /// kit's eye turned towards its entity. `lightmap`: its 64 × 64 texels (RGBA), black if shorter.
 pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
+    world_pass_over(k, lightmap, wgpu::Color::WHITE, &|_| {})
+}
+
+/// [`world_pass`] over `background`, and what `then` draws after the entities.
+pub(super) fn world_pass_over(
+    k: &mut Kit,
+    lightmap: &[u8],
+    background: wgpu::Color,
+    then: &dyn Fn(&mut wgpu::RenderPass<'_>),
+) -> Vec<u8> {
     use wgpu::util::DeviceExt;
     const SIZE: wgpu::Extent3d = wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 };
     let (device, queue) = k.gpu.clone();
@@ -306,7 +316,7 @@ pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
                 view: &color_view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::WHITE), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &depth_view,
@@ -320,6 +330,7 @@ pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
         });
         pass.set_bind_group(0, &camera_bind, &[]);
         k.r.draw(&mut pass);
+        then(&mut pass);
     }
     let copy = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

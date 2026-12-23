@@ -95,6 +95,8 @@ mod tests_state_textures;
 mod tests_block_entity_cracks;
 #[cfg(test)]
 mod tests_ecarts_m33;
+#[cfg(test)]
+mod tests_ecarts_sh12;
 pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick, widened_cull_box};
 pub(crate) use objects::{DisplaySub, ObjectsFrame, TerrainLook, TextDraw};
 #[cfg(test)]
@@ -2234,6 +2236,7 @@ enum Pass {
 /// (translucent faces of items, carried or falling translucent blocks), back faces
 /// culled.
 const PASSES: usize = 13;
+const PASS_BOLTS: usize = 4;
 const PASS_CUTOUT_CULL: usize = 8;
 const PASS_SOLID: usize = 9;
 const PASS_TRANSLUCENT_CULL: usize = 10;
@@ -2988,6 +2991,8 @@ pub struct EntityRenderer {
     /// Improved transparency active (set by the render): special models and solid faces of
     /// the items stored with the solids.
     pub oit: bool,
+    /// The bolts and the rays are drawn by the shaders of packs (set by the render).
+    pub lightning_by_packs: bool,
     /// Pipelines of the improved transparency (made on demand) and camera layout.
     oit_sets: Option<EntityOit>,
     camera_layout: wgpu::BindGroupLayout,
@@ -3748,6 +3753,7 @@ impl EntityRenderer {
             source: data.clone(),
             drawn: 0,
             oit: false,
+            lightning_by_packs: false,
             oit_sets: None,
             camera_layout: camera_layout.clone(),
         }
@@ -7152,6 +7158,7 @@ impl EntityRenderer {
             _ => bind,
         };
         let [beams, rays, gbeams] = [FREE_BEAM, FREE_RAYS, FREE_GBEAM].map(|k| self.free_verts[k].len() as u32);
+        let shows_lightning = !self.lightning_by_packs;
         let free_buf = self.free_buf.as_ref().map(|(b, _)| b).filter(|_| !hand && beams + rays + gbeams > 0);
         if batches.is_empty() && free_buf.is_none() && (hand || self.shadow_count == 0) {
             return;
@@ -7185,6 +7192,9 @@ impl EntityRenderer {
                 pass.draw(g_range.clone(), 0..1);
                 pass.set_vertex_buffer(1, inst.slice(..));
                 (current, bound) = (usize::MAX, u8::MAX);
+            }
+            if *p == PASS_BOLTS && !shows_lightning {
+                continue;
             }
             if *p != current {
                 pass.set_pipeline(
@@ -7226,11 +7236,27 @@ impl EntityRenderer {
                 pass.set_pipeline(&self.free_gbeam);
                 pass.draw(g_range, 0..1);
             }
-            if rays > 0 {
+            if rays > 0 && shows_lightning {
                 pass.set_pipeline(&self.free_rays);
                 pass.draw(beams..beams + rays, 0..1);
             }
         }
+    }
+
+    /// Corners of the lightning bolts of the frame, relative to the camera's integer origin, with their colour.
+    pub(crate) fn bolts(&self) -> impl Iterator<Item = ([Vec3; 4], u32)> {
+        self.instances[PASS_BOLTS].iter().flat_map(|&(_, first, count, inst)| {
+            let place = Mat4::from_cols_array_2d(&self.mats[inst.base as usize].m);
+            let mesh = &self.item_verts[first as usize..(first + count) as usize];
+            // Two triangles a face, in 16ths of a block.
+            let face = move |v: &[StaticVertex; 6]| [0, 1, 2, 5].map(|i| Vec3::from(v[i].pos) / 16.0);
+            mesh.as_chunks::<6>().0.iter().map(move |v| (face(v).map(|p| place.transform_point3(p)), inst.color))
+        })
+    }
+
+    /// Corners of the rays of the dying dragons, three by three, relative to the camera's integer origin, with their colour.
+    pub(crate) fn rays(&self) -> impl Iterator<Item = (Vec3, u32)> {
+        self.free_verts[FREE_RAYS].iter().map(|v| (Vec3::from(v.pos), v.color))
     }
 }
 

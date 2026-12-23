@@ -22,6 +22,12 @@ pub(crate) enum Layer {
     Translucent,
     /// Over the world, whatever hides it.
     Front,
+    /// Among the traces of the debug displays, each at its place there: fishing lines and what is opaque, then what
+    /// is not.
+    Traces,
+    BlendedTraces,
+    /// After the hand.
+    Crosshair,
 }
 
 /// Vertices of a draw. A program may count on their numbers to tell the corners apart: they are those of the game.

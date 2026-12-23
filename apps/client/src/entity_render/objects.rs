@@ -211,7 +211,7 @@ pub struct TextDraw {
 /// Lightning slots kept in the mesh buffer.
 const BOLT_SLOTS: usize = 16;
 /// Vertices of a lightning bolt: 4 layers × 14 segments × 4 quads × 6.
-const BOLT_VERTS: u32 = 4 * 14 * 4 * 6;
+pub(super) const BOLT_VERTS: u32 = 4 * 14 * 4 * 6;
 
 /// Geometry of a lightning bolt (§ 11) in blocks: quads (4 corners) in drawing order.
 fn bolt_quads(seed: u64) -> Vec<[[f32; 3]; 4]> {
@@ -2468,9 +2468,9 @@ impl EntityRenderer {
     /// After the frame's lines have been filled: fishing lines (black, line width
     /// of the window: max(2.5; width / 1920 × 2.5) pixels).
     pub fn push_fishing_lines(&self, lines: &mut crate::debug_render::DebugLines, window_width: u32) {
-        let width = (window_width as f32 / 1920.0 * 2.5).max(2.5);
+        let width = crate::outline::line_width(window_width);
         for &(a, b) in &self.objects.lines {
-            lines.line(crate::debug_render::Layer::Depth, a, b, 0xff00_0000, width);
+            lines.string(a, b, width);
         }
     }
 }

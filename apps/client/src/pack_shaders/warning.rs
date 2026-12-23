@@ -35,11 +35,21 @@ const DRAWN: &[&str] = &[
     EFFECTS,
     "blit_depth",
     "blit_screen",
+    "clouds",
+    "debug_point",
     "integrate_depth",
     "lightmap",
+    "position_color",
     "position_tex",
+    "rendertype_beacon_beam",
+    "rendertype_crumbling",
+    "rendertype_end_portal",
+    "rendertype_leash",
+    "rendertype_lightning",
+    "rendertype_lines",
     "sky",
     "stars",
+    "world_border",
 ];
 /// Stands for the screen effects in [`DRAWN`].
 const EFFECTS: &str = "post_effect";

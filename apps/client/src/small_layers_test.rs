@@ -401,7 +401,8 @@ impl Scene {
                 pass.set_bind_group(0, &target.cam_bind, &[]);
             }
             if drawn[1] {
-                self.block_fx.draw(&mut pass);
+                self.block_fx.draw_portals(&mut pass);
+                self.block_fx.draw_beams(&mut pass, false);
             }
             for late in [false, true] {
                 if drawn[2] {

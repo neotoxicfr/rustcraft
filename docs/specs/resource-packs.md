@@ -404,7 +404,7 @@ of the twelve atlases, under every setting, are those of our tests, along with 3
 Our shaders read data of their own, packed; those of a pack expect the vertices, the blocks and the images of the game. A
 pack that replaces a program sends its **family** to a second way of drawing (`pack_shaders/pipelines.rs`, `draws.rs`):
 all the pipelines of the family, touched by the pack or not, so that they keep one order. Without such a pack
-nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none yet.
+nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
 
 - **Failure**: a pipeline that cannot be translated, that the card refuses, or that reads under a name another kind of image
   than the one the game gives (the game draws something undefined) takes its two programs from the game, and so do all the
@@ -439,6 +439,21 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none
   seen larger.
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
+- **Sky and light** (`sky.rs`): the light levels are drawn once a tick, into the image that everything reads, ours too.
+- **Small things of the world** (`fx.rs`):
+  - Clouds: `clouds` or `flat_clouds`, four numbers a face and no vertex. `CloudFaces`, a buffer of signed bytes in the game, is
+    an image 4096 wide: per face, half of its cell in x, half in z, then a byte: direction (bits 0 to 2: down, up, north, south, west,
+    east), seen from inside (4), colour of the top (5), what the halves leave of z (6) and of x (7). Made again when the
+    camera changes cell or side.
+  - Border: a side per draw, with the scrolling in the matrix of the texture and the place of the wall in the offset.
+  - Lines: the outline (`lines_translucent`, or `secondary_block_outline` then `lines_depth_bias` in high contrast) gives a
+    true direction, a fishing line too, away from the other end at its last two vertices; the debug displays give the whole way
+    from one end to the other (`debug-f3.md` § 8), under `lines`, or `lines_translucent_no_depth_write`. Everything that the game
+    draws "nearer" has 1 − 1/4096 in its model view.
+  - 3D crosshair: three axes of length 1 from the origin; the place, the turn and the size are in the model view.
+  - Leashes: a strip of 100 vertices and a draw per rope. Beams: per image, the cores then the halos. Cracks: a draw per stage, from
+    the file of the stage and not from the atlas. Beams, cracks, lightning and faces of the debug displays go from the farthest
+    to the nearest; the rays of a dying dragon, the leashes, the portals and the lines keep their order.
 
 ## 7. Known differences in Rustcraft
 
@@ -453,6 +468,10 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none
 - "Always in front" traces of the debug overlays: written straight into the depth of the world that effects read, without the
   `integrate_depth` of a pack that replaces it. When no effect of the frame is applied, the game empties the depth of the world
   before drawing them, and an `entity_outline` of a pack that reads it then finds nothing but them; ours finds the world too.
+- The same traces, drawn by the shaders of a pack, are put at the nearest depth, one over the other in their order: the game
+  tests them among themselves on an empty depth. An effect that reads the depth finds that value.
+- The size of a point (`gl_PointSize`, points of the debug displays) is one pixel on DX12, which has none.
+- With "show invisible blocks" of structure blocks, the cubes stay ours beyond 32768 of them, whatever the packs.
 - An effect of a pack that asks to blend between the texels of a depth reads the nearest one on the rare cards that cannot
   blend floats of 32 bits.
 - Bench: `crates/rc-client/examples/pack_mock.rs` (fake server that pushes packs in

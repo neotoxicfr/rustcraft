@@ -21,9 +21,9 @@ use crate::small_layers::READ_BACK;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
-    pos: [f32; 3],
-    uv: [f32; 2],
-    stage: u32,
+    pub(crate) pos: [f32; 3],
+    pub(crate) uv: [f32; 2],
+    pub(crate) stage: u32,
 }
 
 /// Paths of the cracks; the tests set them per renderer to compare them in one process.
@@ -444,6 +444,11 @@ pub struct Cracks {
 }
 
 impl Cracks {
+    /// Vertices of the frame, two triangles a face: those of the opaque blocks, or (`late`) of the translucent ones.
+    pub(crate) fn vertices(&self, late: bool) -> &[Vertex] {
+        if late { &self.geometry.vertices.translucent } else { &self.geometry.vertices.opaque }
+    }
+
     /// Improved-transparency pipelines (once): back faces culled.
     pub fn ensure_oit(&mut self, device: &wgpu::Device, layouts: &crate::oit::Layouts) {
         if self.oit.is_some() {

@@ -913,7 +913,7 @@ fn both_ways_of_drawing_the_solid_things_call_the_packs() {
         .map(|family| format!("{family:?}"))
         .collect();
     let classic: BTreeSet<String> = called("draw_opaque_features").intersection(&without_stages).cloned().collect();
-    assert_eq!(classic, BTreeSet::from(["Leash".to_owned()]));
+    assert_eq!(classic, BTreeSet::from(["Leash".to_owned(), "Portals".to_owned()]));
     assert!(called("draw_solid_features").is_superset(&classic));
 }
 

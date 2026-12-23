@@ -13,6 +13,7 @@ use rc_pack_shaders::{Content, Orientation, Replaced, Slot, SlotKind, Sources, S
 use super::PackShaderSources;
 use super::atlas::SpritePrograms;
 use super::draws::{Draws, Layer, Texture, Vertices};
+use super::fx::Made;
 use super::images::{Images, Maker};
 use super::post_chain::{Compiler, guarded};
 use super::sky::LightImage;
@@ -62,7 +63,19 @@ impl Family {
 }
 
 /// Families that the frame draws from [`PackShaders`]. Whoever adds one adds its programs to those of `warning.rs`.
-pub(crate) const DRAWN: &[Family] = &[Family::Sky, Family::Light];
+pub(crate) const DRAWN: &[Family] = &[
+    Family::Sky,
+    Family::Clouds,
+    Family::WorldBorder,
+    Family::Lines,
+    Family::Debug,
+    Family::Lightning,
+    Family::Leash,
+    Family::Beams,
+    Family::Portals,
+    Family::Cracks,
+    Family::Light,
+];
 
 /// Family of a pipeline of the game; `None`: whole-screen passes, which belong to no family.
 pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
@@ -134,6 +147,7 @@ pub(crate) struct PackShaders {
     pub images: Images,
     /// With the family of the light only.
     pub(super) light: Option<LightImage>,
+    pub(super) made: Made,
     /// Those that improved transparency draws in stages. The frame does not do it their way: they are wholly ours while
     /// the option is on.
     staged: BTreeSet<Family>,
@@ -210,6 +224,7 @@ impl PackShaders {
             draws,
             images,
             light: None,
+            made: Made::default(),
             staged,
             of_staged,
             improved_transparency: false,

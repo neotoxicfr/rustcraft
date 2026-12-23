@@ -25,6 +25,7 @@ use crate::pack_shaders::PackShaderSources;
 use crate::pack_shaders::atlas;
 use crate::pack_shaders::copies::FullScreen;
 use crate::pack_shaders::draws::Layer;
+use crate::pack_shaders::fx::View;
 use crate::pack_shaders::images::Maker;
 use crate::pack_shaders::pipelines::{self, Family, PackShaders};
 use crate::pack_shaders::post_chain::{DepthsRead, Drawn, GameImages, Moments};
@@ -171,6 +172,19 @@ impl Renderer {
             packs.draws.set(Block::Projection(proj));
             packs.record_sky(sky_view, env);
             packs.record_light();
+            let seen = View { rotation: sky_view, eye: local, fog: &env.fog };
+            packs.record_clouds((&self.device, &self.queue), &seen, &self.sky);
+            packs.record_border(&seen, &self.weather.wall);
+            packs.record_cracks(&seen, &self.cracks);
+            packs.record_leashes(&seen, &self.leash.verts, &self.lightmap);
+            packs.record_lines(&seen, &self.outline, &self.debug_lines, size.0);
+            packs.record_debug(&seen, &self.debug_lines);
+            if let Some(e) = &self.entities {
+                packs.record_lightning(&seen, e);
+                packs.record_portals(&seen, &e.blocks.fx);
+                packs.record_beams(&seen, &e.blocks.fx);
+            }
+            packs.record_crosshair(perspective(self.view.hud_fov), &self.debug_lines);
             packs.draws.upload(&self.queue, &mut self.up);
         }
         // Appearance fade: visibilities of the recent columns (0 → 1 over `fade_secs`), or
@@ -221,8 +235,10 @@ impl Renderer {
         self.blur.release_idle_targets(frame_now);
         self.post_fx.release_idle_targets(frame_now);
         // Storage of the next frame's objects (solids or stages).
+        let lightning_by_packs = self.drawn_by_packs(Family::Lightning);
         if let Some(e) = &mut self.entities {
             e.oit = oit_on;
+            e.lightning_by_packs = lightning_by_packs;
         }
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -688,6 +704,20 @@ impl Renderer {
         drawn
     }
 
+    /// Same for the traces always in front. The programs of the packs test the depth, as in the game, which has emptied
+    /// it by then: here they are put in front of everything, and one trace over another by their order.
+    pub(super) fn packs_draw_front_lines(&self, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        if !self.drawn_by_packs(Family::Lines) {
+            return false;
+        }
+        // The hand has its own pass then: this one has the whole range of depths.
+        let whole = PassViewport::full((self.config.width, self.config.height));
+        whole.with_depth(1.0, 1.0).set(pass);
+        self.pack_draws(Family::Lines, Layer::Front, pass);
+        whole.set(pass);
+        true
+    }
+
     fn drawn_by_packs(&self, family: Family) -> bool {
         self.pack_shaders.as_ref().is_some_and(|packs| packs.family(family).is_some())
     }
@@ -825,7 +855,9 @@ impl Renderer {
         // 3D crosshair (F3): camera of the totem, whether the hand is shown or not (hand field, without fog, sway or
         // shake: it stays centred and only turns with the camera), hidden by the hand in front of it,
         // under the interface.
-        if self.debug_lines.has(crate::debug_render::Layer::Crosshair) {
+        if self.debug_lines.has(crate::debug_render::Layer::Crosshair)
+            && !self.pack_draws(Family::Lines, Layer::Crosshair, pass)
+        {
             pass.set_bind_group(0, &self.totem_bind, &[]);
             self.debug_lines.draw(pass, crate::debug_render::Layer::Crosshair);
         }

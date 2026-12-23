@@ -338,7 +338,13 @@ impl Renderer {
                 self.block_text.draw(pass);
                 self.text_displays.draw_offset(pass);
             }
-            self.block_fx.draw(pass);
+            self.pack_draws(Family::Lightning, Layer::Solid, pass);
+            if !self.pack_draws(Family::Portals, Layer::Solid, pass) {
+                self.block_fx.draw_portals(pass);
+            }
+            if !self.pack_draws(Family::Beams, Layer::Solid, pass) {
+                self.block_fx.draw_beams(pass, false);
+            }
         }
         if !self.pack_draws(Family::Lines, Layer::Solid, pass) {
             self.outline.draw(pass, false);
@@ -350,7 +356,7 @@ impl Renderer {
         }
         // Debug (F3+B, F3+G, F3+F6 tracers): with the outlines, before the translucent
         // terrain (the water in front tints the lines).
-        self.debug_lines.draw(pass, crate::debug_render::Layer::Depth);
+        self.debug_lines.draw_in_the_world(pass, &|family, layer, pass| self.pack_draws(family, layer, pass));
     }
 
     /// Improved transparency, solids pass: what follows the opaque and cutout terrain
@@ -371,7 +377,10 @@ impl Renderer {
             // Sign text: always opaque and without background, therefore solid in the game.
             self.block_text.draw(pass);
             self.text_displays.draw_solid(pass);
-            self.block_fx.draw_solid(pass);
+            if !self.pack_draws(Family::Portals, Layer::Solid, pass) {
+                self.block_fx.draw_portals(pass);
+            }
+            self.block_fx.draw_beams(pass, true);
         }
         self.outline.draw_solid(pass);
         pass.set_bind_group(0, &self.bind, &[]);
