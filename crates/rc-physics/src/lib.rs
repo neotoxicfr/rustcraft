@@ -148,28 +148,35 @@ pub trait World {
 /// State written by `World::states_in` for an unloaded cell (no state is that high).
 pub const UNLOADED: u32 = u32::MAX;
 
-/// The world as seen by the local player's collision searches: scaffolding and powder
+/// The world as seen by a player's collision searches: scaffolding and powder
 /// snow have a shape that depends on it (feet height, Shift, fall, boots); the rest
 /// is read as is.
-struct CtxWorld<'a> {
-    w: &'a dyn World,
-    t: &'a Tables,
+pub struct CtxWorld<'a> {
+    pub w: &'a dyn World,
+    pub t: &'a Tables,
     /// Bottom of the player's box.
-    bottom: f64,
+    pub bottom: f64,
     /// Shift held: the player goes down.
-    descending: bool,
+    pub descending: bool,
     /// Fall distance.
-    fall: f64,
+    pub fall: f64,
     /// Leather boots on the feet.
-    boots: bool,
+    pub boots: bool,
     /// Where the player stands (x, z): the border counts from there, whatever box is tested.
-    asker: [f64; 2],
+    pub asker: [f64; 2],
 }
 
 /// Unstable scaffolding: 2/16 slab at the foot of the block.
 const SCAFFOLDING_BOTTOM: Aabb = Aabb { min: [0.0; 3], max: [1.0, 0.125, 1.0] };
 
-impl CtxWorld<'_> {
+impl<'a> CtxWorld<'a> {
+    /// The world as a server looks at it to tell whether a movement ends in a new obstacle:
+    /// scaffolding and powder snow never are one.
+    pub fn without_passable_shapes(w: &'a dyn World, t: &'a Tables) -> Self {
+        let asker = w.asker_position().unwrap_or_default();
+        CtxWorld { w, t, bottom: f64::NEG_INFINITY, descending: false, fall: 0.0, boots: false, asker }
+    }
+
     /// Feet above the top `top` of a shape (within 1e-5, in `f32` like the game).
     fn above(&self, top: f64) -> bool {
         self.bottom > top - f64::from(1.0e-5f32)

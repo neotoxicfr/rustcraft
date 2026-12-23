@@ -608,10 +608,25 @@ pub(crate) fn move_meets_new_obstacle(room: &SimWorld, old_box: &Aabb, new_box: 
     // finds, the new box grown by 1e-7: an entity within that margin is new without touching it.
     boxes.clear();
     rc_physics::World::entity_colliders(room, &new, boxes);
-    boxes.iter().any(|s| !overlaps(s, &old)) || collide::meets_new_block_shape(room, &new, &old)
+    let blocks = rc_physics::CtxWorld::without_passable_shapes(room, room.tables);
+    boxes.iter().any(|s| !overlaps(s, &old)) || collide::meets_new_block_shape(&blocks, &new, &old)
 }
 
 impl Server {
+    /// `room` as the installed player meets it with its feet at `at`: the scaffolding it is in and
+    /// the powder snow let it through.
+    pub(crate) fn met_by_player<'a>(&'a self, room: &'a SimWorld<'a>, at: [f64; 3]) -> rc_physics::CtxWorld<'a> {
+        rc_physics::CtxWorld {
+            w: room,
+            t: &self.phys,
+            bottom: at[1],
+            descending: self.sneaking,
+            fall: self.life.vit.fall,
+            boots: self.wears_leather_boots(),
+            asker: [at[0], at[2]],
+        }
+    }
+
     pub(crate) fn world(&self) -> SimWorld<'_> {
         SimWorld {
             chunks: &self.chunks,
@@ -749,7 +764,8 @@ impl Server {
         // The replay, like both collision tests of the check, meets the solid entities the player
         // collides with; the border counts from where the player stands at each step.
         let player = self.room_for_player();
-        let m = collide::resolve(&self.world_for_room(player.standing_at(start)), &old_box, d, self.on_ground, 0.6);
+        let from_start = self.world_for_room(player.standing_at(start));
+        let m = collide::resolve(&self.met_by_player(&from_start, start), &old_box, d, self.on_ground, 0.6);
         let reached = [start[0] + m[0], start[1] + m[1], start[2] + m[2]];
         // Vertical difference always ignored (§ 4.2.8).
         let (ex, ez) = (target[0] - reached[0], target[2] - reached[2]);
@@ -757,7 +773,7 @@ impl Server {
         let fail = ex * ex + ez * ez > 0.0625 && self.game_mode != 1 && self.life.vit.impulse_grace == 0;
         // The game tests the old box with the player already moved by the replay.
         let room = self.world_for_room(player.standing_at(reached));
-        let was_colliding = !collide::is_free(&room, &old_box);
+        let was_colliding = !collide::is_free(&self.met_by_player(&room, reached), &old_box);
         let mut boxes = Vec::new();
         let new_contact = move_meets_new_obstacle(&room, &old_box, &pose.bbox_at(target, scale), &mut boxes);
         if rc_data::env_flag!("RUSTCRAFT_SOLOLOG") {

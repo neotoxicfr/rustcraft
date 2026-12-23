@@ -79,6 +79,28 @@ fn the_ground_is_found_again_after_a_teleport() {
     assert_eq!(p.s.pos, [4.5, G, 0.5], "and moved nothing for its client");
 }
 
+/// Scaffolding lets through who is inside it: neither a movement down it nor standing up in it
+/// meets an obstacle. Before: the player was sent back at each block of the descent.
+#[test]
+fn a_scaffolding_is_no_obstacle_to_who_is_in_it() {
+    let (mut p, _dir) = new_world("cp09-scaffolding");
+    p.run("setblock 2 -60 0 minecraft:scaffolding[distance=0]\nsetblock 2 -59 0 minecraft:scaffolding[distance=0]\nsetblock 2 -58 0 minecraft:scaffolding[distance=0]\n");
+    p.s.pos = [2.5, -57.0, 0.5];
+    p.s.last_good = p.s.pos;
+    p.s.sneaking = true;
+    let mut y = -57.0;
+    while y > -59.9 {
+        y -= 0.15;
+        p.s.handle(Input::Move { pos: Some([2.5, y, 0.5]), rot: None, on_ground: false, horizontal_collision: false });
+        assert!(p.s.teleport.is_none(), "sent back at {y}");
+        assert_eq!(p.s.pos[1], y);
+        p.s.vitals_tick();
+    }
+    p.s.sneaking = false;
+    p.s.vitals_tick();
+    assert_eq!(p.s.player_pose(), crate::mobs::PlayerPose::Standing, "room to stand up in it");
+}
+
 /// A ladder left in the air is where a deadly fall began, even when no movement was made on it.
 #[test]
 fn a_fall_remembers_the_ladder_of_the_last_tick() {

@@ -2098,7 +2098,8 @@ impl Server {
     /// precision like the game's sizes; boxes shrunk by 1e-7). The standing box is tried first,
     /// so the usual open air costs a single test.
     fn player_headroom(&self) -> Headroom {
-        let world = self.world_for_room(self.room_for_player());
+        let room = self.world_for_room(self.room_for_player());
+        let world = self.met_by_player(&room, self.pos);
         let scale = self.life.attrs.scale();
         let half_width = f64::from(0.6f32 * scale / 2.0);
         let p = self.pos;
