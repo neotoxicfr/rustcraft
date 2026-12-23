@@ -12,6 +12,8 @@ use crate::kept_text::Kept;
 use crate::screens::{Cached, refresh_fake};
 use crate::widgets::{self, Event, Panel, Widget, chars, tr};
 
+mod narration;
+
 #[cfg(test)]
 pub(crate) mod equivalence_tests;
 

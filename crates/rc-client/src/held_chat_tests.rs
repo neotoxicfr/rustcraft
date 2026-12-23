@@ -86,6 +86,7 @@ impl Bench<'_> {
     fn shown(&self) -> Vec<String> {
         self.events
             .try_iter()
+            .filter(|e| !matches!(e, Event::ChatNarration(_)))
             .map(|e| match e {
                 Event::Chat { component, .. } => format!("chat {}", last_text(&component)),
                 Event::DeleteChat(_) => "deleted".into(),

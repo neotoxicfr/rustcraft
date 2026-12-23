@@ -11,6 +11,7 @@ use super::ents::E;
 use super::src::{Fail, Src};
 use super::text::{self, GRAY, jf, lit};
 use super::{Parsed, R, Seg, args};
+use crate::lan::player_message::PlayerMessage;
 use crate::player::{BODY_SLOT, SADDLE_SLOT, Stack};
 use crate::server::Server;
 use crate::tr;
@@ -234,15 +235,11 @@ impl Server {
             "weather" => self.cmd_weather(s, p, seg),
             "gamerule" => self.cmd_gamerule(s, p, seg),
             "say" => {
-                let msg = self.arg_message(s, &a("message"));
-                let c = tr!("chat.type.announcement", s.display.clone(), msg);
-                self.chat_broadcast(c);
+                self.chat_broadcast(s, "minecraft:say_command", "chat.type.announcement", &a("message"));
                 Ok(1)
             }
             "me" => {
-                let msg = self.arg_message(s, &a("action"));
-                let c = tr!("chat.type.emote", s.display.clone(), msg);
-                self.chat_broadcast(c);
+                self.chat_broadcast(s, "minecraft:emote_command", "chat.type.emote", &a("action"));
                 Ok(1)
             }
             "msg" => self.cmd_msg(s, &a("targets"), &a("message")),
@@ -361,9 +358,17 @@ impl Server {
 
     /// A command's chat message broadcast to every player (`say`, `me`), tagged by its sender:
     /// the player who typed the command, or none (disguised as a system message).
-    pub fn chat_broadcast(&self, c: Component) {
-        let tag = self.chat_tag_from(self.cmd.typed_by_player);
-        self.chat_out(Event::Chat { component: Box::new(c), tag });
+    fn chat_broadcast(&mut self, s: &Src, kind: &'static str, key: &str, typed: &str) {
+        let content = self.arg_message(s, typed);
+        self.send_message(&PlayerMessage {
+            kind,
+            sender: self.cmd.typed_by_player,
+            name: s.display.clone(),
+            target: None,
+            typed,
+            line: tr!(key, s.display.clone(), content.clone()),
+            content,
+        });
     }
 
     /// `msg` (`tell`, `w`): to each target, the incoming line; to the source (unless silent, as in
@@ -372,25 +377,37 @@ impl Server {
     fn cmd_msg(&mut self, s: &Src, targets: &str, message: &str) -> R {
         let targets = self.arg_players(s, targets)?;
         let msg = self.arg_message(s, message);
-        let tag = self.chat_tag_from(self.cmd.typed_by_player);
+        let sender = self.cmd.typed_by_player;
         let whisper = |key: &str, who: Component| {
             let mut line = tr!(key, who, msg.clone());
             line.style.color = Some(GRAY);
             line.style.italic = Some(true);
             line
         };
+        let said = |kind: &'static str, target: Option<Component>, line: Component| PlayerMessage {
+            kind,
+            sender,
+            name: s.display.clone(),
+            target,
+            typed: message,
+            content: msg.clone(),
+            line,
+        };
         let source_player = s.entity.filter(|e| e.is_player());
         for &t in &targets {
-            let out = whisper("commands.message.display.outgoing", self.ent_display(t));
+            let to = self.ent_display(t);
+            let out = whisper("commands.message.display.outgoing", to.clone());
             match source_player {
                 _ if s.silent => {}
                 Some(me) => {
-                    let _ = self.on_player(me, |sv| sv.send_to_current(Event::Chat { component: Box::new(out), tag }));
+                    let out = said("minecraft:msg_command_outgoing", Some(to), out);
+                    let _ = self.on_player(me, |sv| sv.send_message_to_current(&out));
                 }
                 None => self.tell_source(s, out),
             }
             let inc = whisper("commands.message.display.incoming", s.display.clone());
-            let _ = self.on_player(t, |sv| sv.send_to_current(Event::Chat { component: Box::new(inc), tag }));
+            let inc = said("minecraft:msg_command_incoming", None, inc);
+            let _ = self.on_player(t, |sv| sv.send_message_to_current(&inc));
         }
         Ok(targets.len() as i32)
     }
@@ -466,11 +483,23 @@ impl Server {
         text::hover_text(&mut tname, tr!("chat.type.team.hover"));
         text::suggest_click(&mut tname, "/teammsg ".into());
         let line = |key: &str| tr!(key, tname.clone(), s.display.clone(), msg.clone());
-        let tag = self.chat_tag_from(self.cmd.typed_by_player);
+        let sender = self.cmd.typed_by_player;
         for &p in &receivers {
-            let key = if p == e { "chat.type.team.sent" } else { "chat.type.team.text" };
-            let ev = Event::Chat { component: Box::new(line(key)), tag };
-            let _ = self.on_player(p, |sv| sv.send_to_current(ev));
+            let (kind, key) = if p == e {
+                ("minecraft:team_msg_command_outgoing", "chat.type.team.sent")
+            } else {
+                ("minecraft:team_msg_command_incoming", "chat.type.team.text")
+            };
+            let m = PlayerMessage {
+                kind,
+                sender,
+                name: s.display.clone(),
+                target: Some(tname.clone()),
+                typed: text,
+                content: msg.clone(),
+                line: line(key),
+            };
+            let _ = self.on_player(p, |sv| sv.send_message_to_current(&m));
         }
         Ok(receivers.len() as i32)
     }
@@ -665,7 +694,7 @@ impl Server {
                     let n = text::to_nbt(&c);
                     match what.as_str() {
                         "subtitle" => Event::Subtitle(Some(n)),
-                        "actionbar" => Event::ActionBar(Box::new(c)),
+                        "actionbar" => Event::SilentActionBar(Box::new(c)),
                         _ => Event::Title(Some(n)),
                     }
                 }

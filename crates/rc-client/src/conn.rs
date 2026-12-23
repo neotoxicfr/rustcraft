@@ -208,7 +208,8 @@ fn run(
 /// Chat packet read and validated, whose display remains to be decided.
 enum ChatLine {
     System(Box<rc_text::Component>),
-    Disguised(Box<rc_text::Component>),
+    /// The line, then what the narrator says of it.
+    Disguised(Box<(rc_text::Component, rc_text::Component)>),
     /// With its validation and its time of arrival (ms).
     Player(Box<play::PlayerChat>, crate::chat_verify::Verdict, i64),
     Deleted(Box<crate::signing::Sig>),
@@ -245,7 +246,7 @@ struct Connection<'a> {
     dims: Vec<Option<DimensionHeight>>,
     biome_names: Vec<String>,
     clock_names: Vec<String>,
-    chat_types: Vec<rc_proto_v777::play::Decoration>,
+    chat_types: Vec<rc_proto_v777::play::ChatType>,
     chat_index: i32,
     /// Chat lines waiting for the account's block list, oldest first (`chat_line`).
     held_chat: VecDeque<ChatLine>,
@@ -953,7 +954,7 @@ impl<'a> Connection<'a> {
             }
             ChatPacket::ActionBar => {
                 let c = rc_proto::nbt::read(r)?.as_ref().and_then(rc_text::from_nbt);
-                out.push(Event::ActionBar(Box::new(c.unwrap_or_else(|| rc_text::Component::text("")))));
+                out.push(Event::SilentActionBar(Box::new(c.unwrap_or_else(|| rc_text::Component::text("")))));
             }
             ChatPacket::PlayerChat => return self.player_chat(r, out),
             ChatPacket::DeleteChat => {
@@ -985,9 +986,8 @@ impl<'a> Connection<'a> {
             ChatPacket::DisguisedChat => {
                 let (msg, kind, sender, target) = play::read_disguised_chat(r)?;
                 let content = msg.as_ref().and_then(rc_text::from_nbt).unwrap_or_else(|| rc_text::Component::text(""));
-                let component =
-                    crate::chat::decorate(&kind, &self.chat_types, content, sender.as_ref(), target.as_ref());
-                return self.chat_line(ChatLine::Disguised(Box::new(component)), out);
+                let texts = crate::chat::decorate(&kind, &self.chat_types, content, sender.as_ref(), target.as_ref());
+                return self.chat_line(ChatLine::Disguised(Box::new(texts)), out);
             }
         }
         Ok(Flow::Next)
@@ -1046,10 +1046,12 @@ impl<'a> Connection<'a> {
                 }
                 return Ok(Flow::Next);
             }
-            ChatLine::Disguised(component) => {
+            ChatLine::Disguised(texts) => {
                 // Like a player message: absent if player chat is off.
                 if crate::chat::visibility() == 0 && crate::session::player_chat_allowed() {
-                    out.push(Event::Chat { component, tag: crate::ChatTag::Disguised });
+                    let (component, told) = *texts;
+                    out.push(Event::Chat { component: Box::new(component), tag: crate::ChatTag::Disguised });
+                    out.push(Event::ChatNarration(Box::new(told)));
                 }
                 return Ok(Flow::Next);
             }
@@ -1078,6 +1080,7 @@ impl<'a> Connection<'a> {
         }
         if let Some(l) = line {
             out.push(Event::Chat { component: Box::new(l.component), tag: l.tag });
+            out.push(Event::ChatNarration(Box::new(l.told)));
             if let Some(o) = l.original {
                 out.push(Event::ChatOriginal(o));
             }

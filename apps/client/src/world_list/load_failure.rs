@@ -24,7 +24,7 @@ impl LoadFailure {
         LoadFailure { panel: Panel::default(), size: (-1, -1), dir }
     }
 
-    fn layout(&mut self, gui: &Gui) {
+    pub(super) fn layout(&mut self, gui: &Gui) {
         let size = (gui.width as i32, gui.height as i32);
         if self.size == size {
             return;

@@ -15,6 +15,8 @@ use crate::screens::{Cached, ScreenButton, SearchIndexKey, decorate, draw_toolti
 use crate::tooltips::shared_cache::{self, ExtendedTooltip};
 use crate::widgets::TextField;
 
+mod narration;
+
 #[cfg(test)]
 mod click_tests;
 #[cfg(test)]
@@ -209,6 +211,9 @@ pub struct CreativeScreen {
     pub bar_drag: bool,
     /// Left button held since a press in the search field: the selection follows the mouse.
     pub search_drag: bool,
+    /// The screen gave the search field its focus: clicked since the screen was laid out. Its tab
+    /// alone only makes the field take what is typed (`narrator.md` § 3).
+    search_clicked: bool,
     pub lists: CreativeLists,
     /// Stacks of the current tab's grid.
     grid: Grid,
@@ -344,6 +349,7 @@ impl CreativeScreen {
             scroll: 0.0,
             bar_drag: false,
             search_drag: false,
+            search_clicked: false,
             lists: CreativeLists::default(),
             grid: Grid::Copies(Vec::new()),
             search,
@@ -531,6 +537,7 @@ impl CreativeScreen {
     pub fn laid_out_again(&mut self, data: &rc_data::VersionData, hotbars: &[Option<ItemStack>]) {
         self.reload(data, hotbars, true);
         self.search.made_again();
+        self.search_clicked = false;
     }
 
     /// [`Self::reload`] starting at `row` (`None`: at the top).
@@ -675,8 +682,14 @@ impl CreativeScreen {
         self.search_drag = (x..x + w).contains(&mx) && (y..y + h).contains(&my);
         if self.search_drag {
             self.search.click(mx - x, w, shift, double);
+            self.search_clicked = true;
         }
         self.search_drag
+    }
+
+    /// What is typed goes to the search field as the component of the screen with the focus.
+    pub fn typing(&self, data: &rc_data::VersionData) -> bool {
+        self.search_clicked && self.kind(data) == CreativeKind::Search
     }
 
     /// Mouse moved with the button held since [`Self::search_press`].
@@ -700,6 +713,7 @@ impl CreativeScreen {
         (self.drag, self.last_hit, self.last_quick_moved) = (None, None, None);
         // The release of the button that opened the screen is not a click in it.
         (self.double, self.skip_release) = (false, true);
+        self.search_clicked = false;
         self.clear_search();
         self.update_lists(data, rec, params, hotbars, None);
         let tab = if self.visible(data, self.tab) { self.tab } else { Self::default_tab(data) };

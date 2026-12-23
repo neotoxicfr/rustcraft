@@ -34,7 +34,8 @@ de cette liste.
 | Optimisation | **133 missions sur 236** de la passe d'optimisation en cours faites, chacune mesurée |
 | Tests | environ **4 500** tests automatiques, dont beaucoup comparés bit à bit avec le jeu officiel |
 | Conversion des anciens mondes | commencée : les données sauvegardées par la 26.2 sont converties en 26.3 à la lecture ; un tronçon sauvegardé par une version plus ancienne n'est jamais écrasé et sa zone reste vide |
-| Narrateur, packs de shaders | prévus, pas commencés |
+| Narrateur | fait : écrans, discussion, annonces |
+| Packs de shaders | prévus, pas commencés |
 | Distance de rendu au-delà de 32 chunks, terrain lointain | prévus en options supplémentaires, désactivées par défaut ; pas commencés |
 | macOS | prévu en dernier |
 
@@ -82,7 +83,7 @@ d'attributs des infobulles.
 - **Linux** compile et se lance, mais a très peu servi en vraie partie. Il faut une carte graphique
   avec un pilote Vulkan : il n'y a pas de repli OpenGL, les vieilles puces intégrées tombent sur un
   rendu logiciel.
-- Pas de **narrateur**, pas de **packs de shaders**, et les packs de ressources qui remplacent les
+- Pas de **packs de shaders**, et les packs de ressources qui remplacent les
   shaders du jeu ne sont pas pris en charge.
 - Les données des **versions antérieures à la 26.2** ne sont pas encore converties : ouvre un tel
   monde avec la 26.3 et lances-y d'abord « Optimiser le monde » (l'ouvrir seulement ne convertit que

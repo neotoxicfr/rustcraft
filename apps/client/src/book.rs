@@ -11,6 +11,8 @@ use crate::gui::Gui;
 use crate::special::inside;
 use crate::widgets::TextField;
 
+mod narration;
+
 /// What the screen asks of the application.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BookAction {
@@ -677,6 +679,11 @@ impl Book {
         if let Mode::Edit { pages, area, .. } = &mut self.mode {
             area.set_value(&pages[page]);
         }
+    }
+
+    /// The title of the signing screen is not blank.
+    fn can_sign(&self) -> bool {
+        matches!(&self.mode, Mode::Edit { signing: Some(t), .. } if !t.value().trim().is_empty())
     }
 
     fn has_next(&self) -> bool {
