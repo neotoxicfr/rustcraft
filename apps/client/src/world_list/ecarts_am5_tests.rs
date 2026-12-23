@@ -9,6 +9,8 @@ use super::*;
 fn worlds_the_conversion_covers_can_be_upgraded() {
     let mut world = summary(Path::new("unused"));
     for (version, name) in [
+        (2860, "1.18"),
+        (3337, "1.19.4"),
         (3465, "1.20.1"),
         (3700, "1.20.4"),
         (3839, "1.20.6"),
