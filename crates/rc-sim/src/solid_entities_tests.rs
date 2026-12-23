@@ -310,8 +310,10 @@ fn generation_spawns_see_neither_solid_entities_nor_the_border() {
     border_west_edge_at(&mut p, first[0] as i32);
     // A shulker against the box's east face: the free-room search would find it, but the box does
     // not overlap it, so no species' entity obstruction test (strict) refuses the spot either.
-    let mut shulker = p.s.new_mob(Kind::Shulker, [spawn_box.max[0] + 0.5 + 1.0e-9, first[1], first[2]], 0.0);
+    let mut shulker = p.s.new_mob(Kind::Shulker, first, 0.0);
     shulker.no_ai = true;
+    shulker.mount.vehicle = Some(i32::MAX); // riding, the only time a shulker is off the grid
+    shulker.set_pos([spawn_box.max[0] + 0.5 + 1.0e-9, first[1], first[2]]);
     let gap = shulker.bbox().min[0] - spawn_box.max[0];
     assert!(gap > 0.0 && gap < 1.0e-7, "the shulker is {gap} away");
     p.s.add_mob(shulker);

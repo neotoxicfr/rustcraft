@@ -555,12 +555,11 @@ impl Server {
         let nb = m.block_pos();
         let pack = |d: i32| d.clamp(-127, 127) + 127;
         let diff = pack(nb[0] - ob[0]) << 16 | pack(nb[1] - ob[1]) << 8 | pack(nb[2] - ob[2]);
-        // The trail starts where it stood; its two sounds both come from where it arrives.
-        if !m.x.silent {
-            self.level_event(2018, ob, diff);
-            self.world_sound("minecraft:entity.enderman.teleport", 5, m.pos(), 1.0, 1.0);
-            self.mob_sound(m, "minecraft:entity.enderman.teleport", 1.0, 1.0);
-        }
+        self.mob_level_event(m, 2018, ob, diff);
+        // Both at the arrival: the game reads the sound of the departure at the position before
+        // the last move, which the teleport itself has just reset.
+        self.mob_sound(m, "minecraft:entity.enderman.teleport", 1.0, 1.0);
+        self.mob_sound(m, "minecraft:entity.enderman.teleport", 1.0, 1.0);
         true
     }
 
@@ -667,7 +666,7 @@ impl Server {
     /// light is at night.
     pub(crate) fn sun_burn(&mut self, m: &mut Mob) {
         const NIGHT: std::ops::Range<i64> = 12_542..23_460;
-        if !m.alive() || !m.kind.info().burns || !self.day_cycle().follows_day || self.day_is_within(NIGHT) {
+        if !m.alive() || !m.kind.info().burns || !self.dim_kind().day || self.day_is_within(NIGHT) {
             return;
         }
         let br = self.magic_light(m.block_pos());
@@ -1298,7 +1297,7 @@ impl Server {
     /// Gift chance (`gameplay/cat_waking_up_gift_chance`): "day" timeline, 0.7 from 23667 to 362
     /// (24000 loop), 0 elsewhere and in a world it does not apply to.
     pub(crate) fn cat_gift_chance(&self) -> f32 {
-        if self.day_cycle().follows_day && !self.day_is_within(362..23_667) { 0.7 } else { 0.0 }
+        if self.dim_kind().day && !self.day_is_within(362..23_667) { 0.7 } else { 0.0 }
     }
 
     /// Random jump within ±5/±2/±5 (no particles, outside blocks forbidden to cats) then

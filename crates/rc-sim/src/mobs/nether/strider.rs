@@ -319,10 +319,9 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> bool {
     if !consumed {
         return equip_saddle(s, m, slot);
     }
-    if food {
+    if food && !m.x.silent {
         let p = 1.0 + (m.rng.next_float() - m.rng.next_float()) * 0.2;
-        let at = m.pos();
-        s.world_sound("minecraft:entity.strider.eat", 6, at, 1.0, p);
+        s.mob_sound(m, "minecraft:entity.strider.eat", 1.0, p);
     }
     true
 }

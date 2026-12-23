@@ -88,6 +88,8 @@ mod tests_baby_gear;
 #[cfg(test)]
 mod tests_mannequin_skin;
 #[cfg(test)]
+mod tests_piglin_shaking;
+#[cfg(test)]
 mod tests_state_textures;
 #[cfg(test)]
 mod tests_block_entity_cracks;
@@ -385,11 +387,12 @@ fn blocks_this_tick(e: &Entity, data: &rc_data::VersionData) -> bool {
 }
 
 /// World context read at render for the poses: bed (step x, step z, yaw in degrees of the
-/// bed direction) and water contact.
+/// bed direction), water contact, a piglin or hoglin standing where they turn into zombified ones.
 #[derive(Clone, Copy, Debug, Default)]
 struct PoseEnv {
     bed: Option<(f32, f32, f32)>,
     in_water: bool,
+    zombifies: bool,
 }
 
 /// Dragon jaw and piglin ears of a skull (`kind` 4 and 5), worn or placed, at the rhythm
@@ -2913,8 +2916,6 @@ pub struct EntityRenderer {
     pub extra_ears: hashbrown::HashSet<u128>,
     /// Inputs of `spectators`, `upside_down` and `extra_ears` (`app_entity_sets::refresh_player_sets`).
     pub player_sets_stamp: Option<crate::app_entity_sets::PlayerSetsStamp>,
-    /// "nether" dimension (piglins and hoglins do not shake from zombification there).
-    nether: std::cell::Cell<bool>,
     /// Hand in first person: start of its instances in each pass (added after
     /// those of the world) and first of its batches.
     hand_from: [usize; PASSES],
@@ -3025,6 +3026,8 @@ pub struct ShadowWorld<'a> {
     /// Biome colours of a block (grass, foliage, dry foliage, water; RGB), unblended:
     /// tint of falling blocks.
     pub biome_tints: &'a dyn Fn(i32, i32, i32) -> [u32; 4],
+    /// Whether piglins and hoglins turn into zombified ones at a position.
+    pub piglins_zombify: &'a dyn Fn([f64; 3]) -> bool,
 }
 
 /// The game draws this entity even out of the view frustum: lightning, a fishing bobber, the
@@ -3715,7 +3718,6 @@ impl EntityRenderer {
             upside_down: hashbrown::HashSet::new(),
             extra_ears: hashbrown::HashSet::new(),
             player_sets_stamp: None,
-            nether: std::cell::Cell::new(false),
             hand_batch: 0,
             gui_from: None,
             gui_batch: 0,
@@ -3982,7 +3984,6 @@ impl EntityRenderer {
 
     /// Lights of the dimension ("nether" cardinal lighting).
     pub fn set_dimension(&self, queue: &wgpu::Queue, nether: bool) {
-        self.nether.set(nether);
         // Only the two lights (the shadow rectangle does not change).
         queue.write_buffer(&self.lights, 0, bytemuck::cast_slice(&world_lights(nether)));
     }
@@ -4888,6 +4889,7 @@ impl EntityRenderer {
         if matches!(e.kind.as_str(), "player" | "mannequin") && e.pose_anim.swim(pt) > 0.0 {
             env.in_water = self.touches_water(e, w);
         }
+        env.zombifies = matches!(e.kind.as_str(), "piglin" | "piglin_brute" | "hoglin") && (w.piglins_zombify)(e.pos);
         env
     }
 
@@ -4899,11 +4901,11 @@ impl EntityRenderer {
     }
 
     /// Shaking: full freeze (value 7 ≥ 140); conversions (zombie and drowned 18, zombie
-    /// villager 19, skeleton 16); piglins and hoglins outside the Nether if they are neither immune
-    /// nor without AI; suffocating strider (19).
-    fn shaking(&self, e: &Entity) -> bool {
+    /// villager 19, skeleton 16); piglins and hoglins where they turn into zombified ones, if they
+    /// are neither immune nor without AI; suffocating strider (19).
+    fn shaking(&self, e: &Entity, env: &PoseEnv) -> bool {
         let frozen = e.meta_int(7).unwrap_or(0) >= 140;
-        let zombify = |immune: u8| !e.meta_bool(immune) && e.meta_byte(15) & 1 == 0 && !self.nether.get();
+        let zombify = |immune: u8| !e.meta_bool(immune) && e.meta_byte(15) & 1 == 0 && env.zombifies;
         match e.kind.as_str() {
             "zombie" | "husk" | "drowned" => frozen || e.meta_bool(18),
             "zombie_villager" => frozen || e.meta_bool(19),
@@ -5189,7 +5191,7 @@ impl EntityRenderer {
                 }
             }
             let ctx = RotCtx {
-                shaking: self.shaking(e),
+                shaking: self.shaking(e, &env),
                 upside_down,
                 fall_flying,
                 swim: state.swim,

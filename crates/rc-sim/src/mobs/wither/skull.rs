@@ -64,7 +64,7 @@ impl Server {
         if secs > 0 {
             match t {
                 Ent::Player => {
-                    self.give_player_effect("minecraft:wither", 20 * secs, 1);
+                    self.give_player_effect_by("minecraft:wither", 20 * secs, 1, Some(self.effect_source(p)));
                 }
                 Ent::Mob(id) => {
                     if let Some(i) = self.mob_index(id)

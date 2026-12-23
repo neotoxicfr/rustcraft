@@ -570,6 +570,8 @@ impl Server {
                     self.cart_put(k, c);
                 }
             }
+            E::Item(_) | E::Orb(_) => self.remove_ground_entity(e),
+            E::Other(i) if self.loose_discard(i).is_some() => {}
             _ => self.ent_kill(e),
         }
     }

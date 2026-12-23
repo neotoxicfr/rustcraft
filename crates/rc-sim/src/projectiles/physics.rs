@@ -665,13 +665,13 @@ impl Server {
 
     /// Damage a block, a fire or an explosion does to a projectile; true if it is hurt. Only the
     /// shulker bullet is (any damage breaks it). A fireball ignores it; the others only send their
-    /// velocity again.
+    /// velocity again, unless protected (nobody causes this damage, and none of it gets through).
     pub(crate) fn proj_hurt(&mut self, p: &mut Proj) -> bool {
         if p.kind == PKind::ShulkerBullet {
             self.bullet_break(p);
             return true;
         }
-        p.sync_velocity |= !p.kind.hurting() && p.kind != PKind::EyeOfEnder;
+        p.sync_velocity |= !p.common.protected() && !p.kind.hurting() && p.kind != PKind::EyeOfEnder;
         false
     }
 
@@ -830,7 +830,7 @@ impl Server {
         if !p.in_water {
             p.vel = p.vel.map(|v| v * f64::from(0.99f32));
         }
-        if physics && !p.in_ground && !p.no_gravity {
+        if physics && !p.in_ground && !p.kept.no_gravity {
             p.vel[1] -= PKind::Arrow.gravity();
         }
         let pushed = !p.in_ground;
@@ -945,7 +945,7 @@ impl Server {
         if p.first_tick {
             self.thrown_in_column(p);
         }
-        if !p.no_gravity {
+        if !p.kept.no_gravity {
             p.vel[1] -= p.kind.gravity();
         }
         let inertia = if p.in_water { 0.8f32 } else { 0.99f32 };
@@ -1004,7 +1004,7 @@ impl Server {
             return;
         }
         p.vel = v.map(|c| c * f64::from(0.99f32));
-        if !p.no_gravity {
+        if !p.kept.no_gravity {
             p.vel[1] -= p.kind.gravity();
         }
         p.pos = std::array::from_fn(|i| p.pos[i] + v[i]);
@@ -1056,7 +1056,7 @@ impl Server {
         let yr = (atan2(v[0], v[2]) * DEG) as f32;
         p.pitch = lerp_rotation(p.pitch, xr);
         p.yaw = lerp_rotation(p.yaw, yr);
-        if p.fw_life == 0 && !p.silent {
+        if p.fw_life == 0 && !p.kept.silent {
             self.world_sound("minecraft:entity.firework_rocket.launch", 8, p.pos, 3.0, 1.0);
         }
         p.fw_life += 1;
@@ -1105,7 +1105,7 @@ impl Server {
             return;
         }
         let from = p.pos;
-        if p.no_physics {
+        if p.without_physics() {
             p.pos = [p.pos[0] + d[0], p.pos[1] + d[1], p.pos[2] + d[2]];
         } else {
             let d = p.piston_deltas.limit(self.time, d);
@@ -1124,18 +1124,25 @@ impl Server {
     }
 
     /// Push by an opening lid (an ordinary movement: no cap, the blocks crossed left to its own
-    /// tick). Without physics, a shulker box (`boxed`) places it as is and a shulker leaves it.
-    pub(crate) fn proj_shove(&mut self, p: &mut Proj, d: [f64; 3], boxed: bool) {
-        if p.no_physics && !boxed {
-            return;
-        }
-        if p.no_physics {
-            p.pos = std::array::from_fn(|i| p.pos[i] + d[i]);
+    /// tick). `lid`: box of the shulker whose lid it is, already grown (`None`: a shulker box).
+    /// Without physics, a shulker box places it as is and a shulker leaves it. A stuck arrow whose
+    /// tip is freed starts falling, unless the lid holds it: the shulker is out of the mob list
+    /// during its tick, the common test cannot see it.
+    pub(crate) fn proj_shove(&mut self, p: &mut Proj, d: [f64; 3], lid: Option<&Aabb>) {
+        if p.without_physics() {
+            if lid.is_none() {
+                p.pos = std::array::from_fn(|i| p.pos[i] + d[i]);
+            }
         } else {
             self.proj_move_collide(p, d);
         }
-        if p.kind.arrow_like() && p.in_ground && self.arrow_should_fall(p) {
-            arrow_start_falling(p);
+        if p.kind.arrow_like() && p.in_ground {
+            let tip = Aabb { min: p.pos.map(|v| v - 0.06), max: p.pos.map(|v| v + 0.06) };
+            let zone = rc_physics::entity_search_zone(&tip);
+            let held = lid.is_some_and(|lid| zone.is_some_and(|zone| lid.intersects(&zone)));
+            if !held && self.arrow_should_fall(p) {
+                arrow_start_falling(p);
+            }
         }
     }
 

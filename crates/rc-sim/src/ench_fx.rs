@@ -927,7 +927,7 @@ impl Server {
             }
             Some(Side::Other(e, _)) => {
                 let (id, ticks, amp) = draw(&mut self.mobs.rng);
-                self.give_effect(*e, crate::effects::Inst::new(&id, ticks, amp));
+                self.give_effect(*e, crate::effects::Inst::new(&id, ticks, amp), None);
             }
             _ => {}
         }
@@ -989,7 +989,7 @@ impl Server {
                 (Self::mob_sound_source(m), v, p)
             }
             Some(Side::Cart(c)) => (6, sample(&e["volume"], &mut c.rng), sample(&e["pitch"], &mut c.rng)),
-            Some(Side::Proj(p)) if p.silent => return,
+            Some(Side::Proj(p)) if p.kept.silent => return,
             Some(Side::Proj(p)) => (6, sample(&e["volume"], &mut p.rng), sample(&e["pitch"], &mut p.rng)),
             Some(Side::Other(o, _)) => {
                 let mut r = self.life.rng;

@@ -409,17 +409,8 @@ impl Mon for P<'_, '_> {
     fn elder(&mut self, x: i32, y: i32, z: i32) {
         let w = self.world(x, y, z);
         if self.zone.contains(w) {
-            // Elder guardian (persistent from the start) finalised by the game at placement (hand, follow
-            // bonus): done by the server at its first load.
-            let e = crate::structure_entities::with(
-                crate::structure_entities::mob(
-                    "minecraft:elder_guardian",
-                    [f64::from(w[0]) + 0.5, f64::from(w[1]), f64::from(w[2]) + 0.5],
-                    0.0,
-                    true,
-                ),
-                vec![("rc_finalize_structure".into(), rc_proto::nbt::Nbt::Byte(1))],
-            );
+            let at = [f64::from(w[0]) + 0.5, f64::from(w[1]), f64::from(w[2]) + 0.5];
+            let e = crate::structure_entities::finalized(self.r, "minecraft:elder_guardian", at);
             self.r.add_entity(w[0], w[2], e);
         }
     }

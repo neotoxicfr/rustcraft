@@ -208,7 +208,8 @@ mod tests {
         let Some(d) = rc_testdata::version_data() else { return };
         let t = rc_physics::Tables::new(&d);
         let mut player = rc_physics::Player::new([5.5, 1.0, 5.5], 0.0, 0.0);
-        let zone = lid::opening(BOX, 1, 0.0, 0.1);
+        let (area, by) = lid::opening(BOX, 1, 0.0, 0.1);
+        let zone = crate::entity_motion::LidPush { area, by, vehicle: None };
         let mut none = crate::entities::Entities::default();
         crate::entity_motion::shulker_push(&mut none, &[zone], Some((&mut player, &Air)), &Air, &t);
         assert!((player.pos[1] - 1.11).abs() < 1e-6, "{}", player.pos[1]);

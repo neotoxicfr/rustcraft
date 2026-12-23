@@ -25,7 +25,7 @@ mod tests;
 
 pub(crate) use hanging::framed_map_of;
 pub(crate) use living_blocks::decoration_sound_rng;
-pub(crate) use summoned::{entity_fields, summoned};
+pub(crate) use summoned::{default_description, entity_fields, summoned};
 
 use hashbrown::HashSet;
 
@@ -772,6 +772,29 @@ impl Server {
                 let _ = self.send(Event::Attributes { entity: id, attributes });
             }
         }
+    }
+
+    /// Where the clients place kept entity `e`, and its angles.
+    fn announced_place(e: &Nbt) -> ([f64; 3], [f32; 2]) {
+        (synced_position(e), nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default())
+    }
+
+    /// Kept entity `id`, read again as `new` (`/data`) instead of `old`: the clients are told when
+    /// it is elsewhere or turned. The tick of an armor stand or of a mannequin tells it itself.
+    pub(crate) fn announce_kept_move(&mut self, id: i32, old: &Nbt, new: &Nbt) {
+        let (place, was) = (Self::announced_place(new), Self::announced_place(old));
+        // The angles of a hung one follow the side it hangs on, not those of its compound.
+        let turned = was.1 != place.1 && !kind_of(new).is_some_and(DKind::hanging);
+        if !client_visible(new) || (was.0 == place.0 && !turned) {
+            return;
+        }
+        if tracked_position(new).is_some() {
+            if let Some(l) = self.deco.live.iter_mut().find(|l| l.id == id) {
+                l.track.needs_sync = true;
+            }
+            return;
+        }
+        self.announce_still_move(id, place.0, [0.0; 3], place.1, flag(new, "OnGround"));
     }
 
     /// Data specific to decorations, added to those of `send_entity_meta`.

@@ -113,17 +113,32 @@ impl CommandGenerators {
 }
 
 impl Server {
-    /// Generation data of the game (jar and reports), without building any generator: what the
-    /// template and structure blocks need.
+    /// Generation data of the world (jar, reports and data packs), without building any generator:
+    /// what the template and structure blocks need.
     pub(crate) fn world_data(&mut self) -> Option<Arc<WorldData>> {
         if let Some(wd) = &self.command_gens.data {
             return Some(wd.clone());
         }
-        let jar = crate::registries::client_jar(&self.data)?;
-        let reports = crate::generation::reports_dir(&self.data);
-        let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &self.data).ok()?;
+        let wd = crate::generation::world_data(&self.data, &self.wgs.packs).ok()?;
         self.command_gens.data = Some(wd.clone());
         Some(wd)
+    }
+
+    /// After a data reload, `reread` being the packs' generation files now: the structure templates
+    /// and the block tags serve from the next chunk on, everything else waits for a restart.
+    pub(crate) fn reload_generation_packs(&mut self, reread: &rc_worldgen::PackOverlay) {
+        let packs = self.wgs.packs.reloaded_with(reread);
+        if packs == *self.wgs.packs {
+            return;
+        }
+        self.wgs.packs = Arc::new(packs);
+        self.command_gens = CommandGenerators::default();
+        self.cmd.locgen = None;
+        self.prog.place = None;
+        let parked = self.dims.parked.iter_mut().filter_map(|w| w.generator.as_mut());
+        for g in self.generator.iter_mut().chain(parked) {
+            g.reload_packs(self.wgs.packs.clone());
+        }
     }
 
     /// Generation data for the template and structure blocks (`RUSTCRAFT_OPT_COMMAND_WORLD_DATA_ONLY`).
@@ -163,7 +178,7 @@ impl Server {
 
     /// New generator of the open dimension, as the world settings describe it.
     pub(crate) fn build_command_generator(&mut self, structures: bool) -> Option<DimGen> {
-        let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
+        let (spec, seed) = self.wgs.spec(&self.dim.name)?;
         let wd = self.world_data()?;
         let mut dg = DimGen::with_height(&wd, &spec, &self.dim.name, self.dim.height.bottom_and_blocks(), seed).ok()?;
         if structures {
@@ -223,12 +238,14 @@ pub(crate) fn take_new_world(
     dimension: &str,
     spec: &GenSpec,
     seed: i64,
+    packs: &rc_worldgen::PackOverlay,
 ) -> Option<(Arc<WorldData>, Option<BuiltGenerator>)> {
     let world = world_key(world);
     let mut kept = new_worlds();
     let i = kept.iter().position(|k| k.world == world)?;
     let k = kept.remove(i);
-    (k.dimension == dimension && k.seed == seed && k.spec == *spec).then_some((k.data, k.generator))
+    let same = k.dimension == dimension && k.seed == seed && k.spec == *spec && *k.data.packs == *packs;
+    same.then_some((k.data, k.generator))
 }
 
 /// Tests: what is kept for this world (`Some(true)`: with its generator).

@@ -685,8 +685,10 @@ Implementation: `projectile_sim.rs`, `entity_motion.rs`, `entity_fx.rs`.
 
 ## Uncertain points
 
-- Biome ambient particles: the attribute is not extracted; the four base biomes are
-  coded by name (a data pack that changes them is not tracked).
+- Ambient particles of the biomes and dimension types: read from the contents a server or a data
+  pack sends (`rc_data::WorldTypes`). The data cache does not hold the game's own four, completed by
+  name in `world_types.rs`. A particle of a pack that this client does not draw is left out; the
+  dripstone attribute (`visual/default_dripstone_particle`) is not read.
 - Not done (incomplete network codec, `rc-proto-v777`): `vibration`, `trail`, arrival colour and
   scale of `dust_color_transition` received, `noxious_gas_cloud`; TNT minecart smoke (fuse given
   by entity event 10).

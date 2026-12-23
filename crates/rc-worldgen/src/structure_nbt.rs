@@ -411,12 +411,7 @@ pub fn chunk_structures_from(
     band: Option<(i32, i32)>,
     references: &References,
 ) -> Nbt {
-    let starts: Vec<(String, Nbt)> = sg
-        .starts(cx, cz, t, b)
-        .iter()
-        .filter(|s| band.is_none_or(|(lo, hi)| s.bbox.min[1] >= lo && s.bbox.max[1] < hi))
-        .map(|s| (sg.defs[s.structure].id.clone(), start_nbt(sg, s)))
-        .collect();
+    let starts = chunk_starts(sg, cx, cz, t, b, band);
     let refs: Vec<(String, Nbt)> = references
         .iter()
         .map(|(&s, lists)| {
@@ -427,7 +422,21 @@ pub fn chunk_structures_from(
             (sg.defs[s].id.clone(), Nbt::LongArray(keys))
         })
         .collect();
-    Nbt::Compound(vec![("References".into(), Nbt::Compound(refs)), ("starts".into(), Nbt::Compound(starts))])
+    Nbt::Compound(vec![("References".into(), Nbt::Compound(refs)), ("starts".into(), starts)])
+}
+
+/// The `starts` compound of [`chunk_structures_in`] alone, without walking the references.
+pub fn chunk_starts(
+    sg: &StructureGen,
+    cx: i32,
+    cz: i32,
+    t: &TerrainGenerator,
+    b: &Blocks,
+    band: Option<(i32, i32)>,
+) -> Nbt {
+    let starts = sg.starts(cx, cz, t, b);
+    let kept = starts.iter().filter(|s| band.is_none_or(|(lo, hi)| s.bbox.min[1] >= lo && s.bbox.max[1] < hi));
+    Nbt::Compound(kept.map(|s| (sg.defs[s.structure].id.clone(), start_nbt(sg, s))).collect())
 }
 
 /// Piece whose saved fields change when it is placed: kept height and moved box (pyramid,

@@ -1787,8 +1787,8 @@ impl Server {
             self.unpair(&mut m);
             self.leash_leave_world(&mut m);
         }
-        m.set_pos(t.pos);
-        m.old = t.pos;
+        m.place(t.pos);
+        m.old = m.pos();
         m.inside.clear();
         let (vel, yaw, pitch) = transition_motion(t, m.vel, m.yaw, m.pitch);
         if t.relative & rel::Y_ROT != 0 {
@@ -1801,6 +1801,9 @@ impl Server {
                 let rank = riders.iter().position(|r| r.id() == p.id).unwrap_or(0);
                 p.to.pos = self.seat_of(&m, rank, None);
             }
+        }
+        if leaves {
+            m.made_again();
         }
         m
     }
@@ -2082,19 +2085,19 @@ impl Server {
         let t = self.entity_destination(pr, e.pos, FALLING_SIZE, FALLING_SIZE, false, false)?;
         let from = self.dim.name.clone();
         let tnt = matches!(e.kind, EntKind::Tnt(_));
-        // Falling block and TNT: zero yaw.
-        let vel = transition_motion(&t, e.vel, 0.0, 0.0).0;
+        let (vel, yaw, pitch) = transition_motion(&t, e.vel, e.rot[0], e.rot[1]);
         if t.dim == from {
             e.pos = t.pos;
             e.old = t.pos;
             e.vel = vel;
+            e.rot = [yaw, pitch];
             e.used_portal |= tnt;
             let _ = self.send(Event::Entity(EntityEvent::Teleport(rc_proto_v777::entity::TeleportEntity {
                 id: e.id,
                 pos: e.pos,
                 velocity: e.vel,
-                yaw: 0.0,
-                pitch: 0.0,
+                yaw,
+                pitch,
                 relative: 0,
                 on_ground: e.on_ground,
             })));
@@ -2105,9 +2108,11 @@ impl Server {
         copy.pos = t.pos;
         copy.old = t.pos;
         copy.vel = vel;
+        copy.rot = [yaw, pitch];
         copy.used_portal |= tnt;
         copy.track = Default::default();
         e.removed = true;
+        e.went_through_portal = true;
         let cooldown = self.dims.ents.remove(&e.id).unwrap_or_default();
         let dim = t.dim.clone();
         // Arrival in the player's dimension from a parked dimension: announced.
@@ -2117,13 +2122,7 @@ impl Server {
             s.dims.ents.insert(copy.id, EntPortal { cooldown: cooldown.cooldown, proc: cooldown.proc });
             if to_player {
                 let muted = std::mem::replace(&mut s.muted, false);
-                match copy.kind {
-                    EntKind::Falling(st) => s.add_entity_packet(&copy, "minecraft:falling_block", st as i32),
-                    EntKind::Tnt(fuse) => {
-                        s.add_entity_packet(&copy, "minecraft:tnt", 0);
-                        let _ = s.send(Event::Entity(EntityEvent::Data { id: copy.id, values: copy.tnt_data(fuse) }));
-                    }
-                }
+                s.announce_sim_entity(&copy);
                 s.muted = muted;
             }
             copy.rank = crate::walk::next_rank();

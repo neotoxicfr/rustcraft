@@ -230,7 +230,7 @@ fn throw_stack(s: &mut Server, m: &Mob, st: Stack, target: [f64; 3], vel: [f64; 
     let v = [n[0] * vel[0], n[1] * vel[1], n[2] * vel[2]];
     let pos = [m.pos()[0], m.eye_y() - f64::from(hand), m.pos()[2]];
     s.spawn_item(pos, v, st, 10);
-    s.set_last_thrower(Ent::Mob(m.id)); // W8c: thrower
+    s.set_last_thrower(m.uuid); // W8c: thrower
 }
 
 // ---------- Flight ----------

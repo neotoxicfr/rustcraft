@@ -28,7 +28,7 @@ use crate::world_options::{RulesEditor, RulesOut};
 // ---------- Shared data ----------
 
 static SHARED: Mutex<Option<Arc<VersionData>>> = Mutex::new(None);
-/// Biomes and flat presets (read once, in the background).
+/// Biomes, flat presets and world types of the game (read once, in the background).
 static CREATION: Mutex<Option<Arc<CreationData>>> = Mutex::new(None);
 static LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -40,22 +40,38 @@ pub fn shared_data() -> Option<Arc<VersionData>> {
     SHARED.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
-/// Biomes and flat presets, read in the background on first request.
+/// Biomes, flat presets and world types of the game, read in the background on first request.
 fn creation_data(data: &Arc<VersionData>) -> Option<Arc<CreationData>> {
-    if let Some(c) = CREATION.lock().unwrap_or_else(|p| p.into_inner()).clone() {
-        return Some(c);
+    let read = CREATION.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if read.is_some() {
+        return read;
     }
     if !LOADING.swap(true, std::sync::atomic::Ordering::AcqRel) {
         let data = data.clone();
         let _ = std::thread::Builder::new().name("creation-data".into()).spawn(move || {
-            let c = rc_sim::storage::creation_data(&data).unwrap_or_else(|e| {
-                eprintln!("creation data: {e}");
-                CreationData::default()
-            });
-            *CREATION.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(c));
+            read_creation_data(&data);
         });
     }
     None
+}
+
+/// The same, read now if they are not yet; `None`: unreadable.
+fn read_creation_data(data: &VersionData) -> Option<Arc<CreationData>> {
+    let read = CREATION.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if read.is_some() {
+        return read;
+    }
+    match rc_sim::storage::creation_data(data) {
+        Ok(c) => {
+            let c = Arc::new(c);
+            *CREATION.lock().unwrap_or_else(|p| p.into_inner()) = Some(c.clone());
+            Some(c)
+        }
+        Err(e) => {
+            eprintln!("creation data: {e}");
+            None
+        }
+    }
 }
 
 // ---------- Settings ----------
@@ -264,11 +280,22 @@ impl Mode {
 }
 
 const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
-/// World types of the `extended` tag (`worldgen/world_preset`): those of the `normal` tag (the
-/// first `NORMAL_PRESETS`), then the debug world, offered only with Alt held.
-const PRESETS: [&str; 6] = ["normal", "flat", "large_biomes", "amplified", "single_biome_surface", "debug_all_block_states"];
-const NORMAL_PRESETS: usize = 5;
-const DEBUG_PRESET: usize = 5;
+/// World types of the game's `extended` tag: those of its `normal` tag (the first
+/// `GAME_NORMAL_TYPES`), then the debug world. Offered until packs are loaded.
+const GAME_TYPES: [&str; 6] =
+    [NORMAL_TYPE, FLAT_TYPE, "minecraft:large_biomes", AMPLIFIED_TYPE, SINGLE_BIOME_TYPE, DEBUG_TYPE];
+const GAME_NORMAL_TYPES: usize = 5;
+const NORMAL_TYPE: &str = "minecraft:normal";
+const FLAT_TYPE: &str = "minecraft:flat";
+const AMPLIFIED_TYPE: &str = "minecraft:amplified";
+const SINGLE_BIOME_TYPE: &str = "minecraft:single_biome_surface";
+const DEBUG_TYPE: &str = "minecraft:debug_all_block_states";
+const OVERWORLD: &str = "minecraft:overworld";
+
+/// Types with a screen of their own ("Customize"), known by their name whatever a pack makes of them.
+fn has_editor(world_type: &str) -> bool {
+    matches!(world_type, FLAT_TYPE | SINGLE_BIOME_TYPE)
+}
 
 /// Alt key held (extended list of buttons with an alternate list), tracked by the window.
 static ALT_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -277,26 +304,23 @@ pub(crate) fn set_alt_down(down: bool) {
     ALT_DOWN.store(down, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Next world type: the list walked depends on Alt at the time of the click, the index is kept
-/// (from debug without Alt, index 5 + 1 falls back into the short list).
-fn cycle_preset(p: usize, d: i32, alt: bool) -> usize {
-    let n = if alt { PRESETS.len() } else { NORMAL_PRESETS };
-    (p as i32 + d).rem_euclid(n as i32) as usize
+fn alt_down() -> bool {
+    ALT_DOWN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Generator of a re-created overworld.
-enum RecreatedGenerator<'a> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecreatedGenerator {
     Noise,
-    /// With its settings.
-    Flat(&'a Nbt),
+    Flat,
     Debug,
 }
 
 /// Overworld generator among the dimensions of a world to re-create. Like the game, the dimensions
 /// are read all or nothing: one without its type, or whose generator or biome source is unknown or
-/// lacks its settings, refuses the whole re-creation, as does a missing overworld. (The names the
-/// settings refer to are not checked against the packs.)
-fn overworld_generator(dimensions: Option<&Nbt>) -> Result<RecreatedGenerator<'_>, String> {
+/// lacks its settings, refuses the whole re-creation, as does a missing overworld. The names the
+/// settings refer to are checked against the packs (`load_for_creation`).
+fn overworld_generator(dimensions: Option<&Nbt>) -> Result<RecreatedGenerator, String> {
     let Some(Nbt::Compound(dimensions)) = dimensions else { return Err("world_gen_settings without dimensions".into()) };
     let mut overworld = None;
     for (name, dimension) in dimensions {
@@ -318,7 +342,10 @@ fn overworld_generator(dimensions: Option<&Nbt>) -> Result<RecreatedGenerator<'_
                 }
                 RecreatedGenerator::Noise
             }
-            Some("minecraft:flat") => RecreatedGenerator::Flat(settings?),
+            Some("minecraft:flat") => {
+                settings?;
+                RecreatedGenerator::Flat
+            }
             Some("minecraft:debug") => RecreatedGenerator::Debug,
             other => return Err(format!("dimension {name}: unknown generator {other:?}")),
         };
@@ -329,7 +356,37 @@ fn overworld_generator(dimensions: Option<&Nbt>) -> Result<RecreatedGenerator<'_
     overworld.ok_or_else(|| "world_gen_settings without overworld".into())
 }
 
-/// Default flat world settings (preset `minecraft:flat`).
+/// Is `value` the name `minecraft:<name>`, its namespace left out or not?
+fn names(value: Option<&Nbt>, name: &str) -> bool {
+    value.and_then(Nbt::as_str).is_some_and(|v| v.strip_prefix("minecraft:").unwrap_or(v) == name)
+}
+
+/// Generator of the overworld of `dimensions`.
+fn generator_of(dimensions: &Nbt) -> Option<&Nbt> {
+    dimensions.get(OVERWORLD)?.get("generator")
+}
+
+/// Biome the single biome screen opens on: the first one the generator uses. One that takes its
+/// biomes from a named list, or has none: plains, or the first biome when a pack removed them.
+fn first_biome(generator: Option<&Nbt>, biomes: &[String]) -> String {
+    let source = |g: &'_ Nbt| if names(g.get("type"), "flat") { g.get("settings").cloned() } else { g.get("biome_source").cloned() };
+    let named = generator.and_then(source).and_then(|s| {
+        if names(s.get("type"), "the_end") {
+            return Some("minecraft:the_end".to_owned());
+        }
+        let listed = rc_sim::nbtio::list(s.get("biomes")).first().map(|b| b.get("biome").unwrap_or(b));
+        s.get("biome").or(listed).and_then(Nbt::as_str).map(full_id)
+    });
+    let known = |id: &String| biomes.is_empty() || biomes.contains(id);
+    let plains = || Some("minecraft:plains".to_owned()).filter(known);
+    named.or_else(plains).or_else(|| biomes.first().cloned()).unwrap_or_default()
+}
+
+fn full_id(id: &str) -> String {
+    if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") }
+}
+
+/// Default flat world settings.
 fn default_flat() -> Nbt {
     let layer =
         |b: &str, h: i32| Nbt::Compound(vec![("block".into(), Nbt::String(b.into())), ("height".into(), Nbt::Int(h))]);
@@ -357,7 +414,7 @@ fn layers(flat: &Nbt) -> Vec<(String, i32)> {
     rc_sim::nbtio::list(flat.get("layers"))
         .iter()
         .filter_map(|l| {
-            let b = l.get("block")?.as_str()?.to_owned();
+            let b = full_id(l.get("block")?.as_str()?);
             let h = rc_sim::nbtio::int(l, "height").unwrap_or(1) as i32;
             Some((b, h))
         })
@@ -377,7 +434,7 @@ fn flat_text(flat: &Nbt) -> String {
     let l: Vec<String> =
         layers(flat).iter().map(|(b, h)| if *h > 1 { format!("{h}*{b}") } else { b.clone() }).collect();
     let biome = flat.get("biome").and_then(Nbt::as_str).unwrap_or("minecraft:plains");
-    format!("{};{biome}", l.join(","))
+    format!("{};{}", l.join(","), full_id(biome))
 }
 
 /// Parsing the sharing text (layers limited to a total height of 4064); `None`: invalid.
@@ -557,10 +614,15 @@ pub struct CreateWorld {
     /// Commands chosen (otherwise: depending on the mode, enabled in creative).
     commands: Option<bool>,
     seed: String,
-    /// World type (index into `PRESETS`).
-    preset: usize,
-    flat: Nbt,
-    biome: String,
+    /// World type (its identifier); `None`: a re-created world whose type the packs do not have.
+    world_type: Option<String>,
+    /// Place of the type button in its list, kept when the list changes (-1: in none so far).
+    type_index: i32,
+    /// Dimensions of the world, once they are no longer just those its type gives: customised,
+    /// taken from a re-created world, or kept from the packs before.
+    dimensions: Option<Nbt>,
+    /// What the packs loaded last offer; `None`: the game's own, none loaded yet.
+    loaded: Option<Arc<CreationData>>,
     structures: bool,
     bonus: bool,
     rules: Vec<(String, String)>,
@@ -617,9 +679,18 @@ enum Chooser {
 
 struct Validating {
     message: Message,
-    loading: std::thread::JoinHandle<Result<(), String>>,
+    loading: std::thread::JoinHandle<Result<Loaded, String>>,
     packs: Packs,
     from: Chooser,
+}
+
+/// Outcome of the loading of the chosen packs.
+#[derive(Default)]
+struct Loaded {
+    /// What they offer (`None`: the game's data cannot be read).
+    offered: Option<Arc<CreationData>>,
+    /// Dimensions of the world as they were chosen before the loading.
+    dimensions: Option<Nbt>,
 }
 
 impl CreateWorld {
@@ -636,9 +707,10 @@ impl CreateWorld {
             difficulty: 2,
             commands: None,
             seed: String::new(),
-            preset: 0,
-            flat: default_flat(),
-            biome: "minecraft:plains".into(),
+            world_type: Some(NORMAL_TYPE.into()),
+            type_index: 0,
+            dimensions: None,
+            loaded: None,
             structures: true,
             bonus: false,
             rules: Vec::new(),
@@ -691,7 +763,8 @@ impl CreateWorld {
         c.seed = rc_sim::nbtio::int(d, "seed").ok_or("world_gen_settings without seed")?.to_string();
         c.structures = rc_sim::nbtio::int(d, "generate_structures") != Some(0);
         c.bonus = rc_sim::nbtio::int(d, "bonus_chest") == Some(1);
-        c.set_recreated_type(overworld_generator(d.get("dimensions"))?);
+        let dimensions = d.get("dimensions").cloned().unwrap_or(Nbt::Compound(Vec::new()));
+        let generator = overworld_generator(Some(&dimensions))?;
         if let Ok(rules) = rc_sim::nbtio::read_dat(&dir.join("data").join("minecraft").join("game_rules.dat"))
             && let Some(Nbt::Compound(m)) = rules.get("data")
         {
@@ -713,7 +786,9 @@ impl CreateWorld {
         let (enabled, disabled, flags) = data_packs::config_of(level.root.get("Data"));
         let sel = data_packs::select(&c.read, &enabled, &disabled, &flags);
         c.packs = Packs { enabled: sel.enabled, disabled: sel.disabled, features: sel.features, folder: None };
-        data_packs::check(&c.data, &c.read, &c.packs.enabled, false)?;
+        let load = rc_sim::storage::load_for_creation;
+        c.loaded = load(&c.data, &c.read, &c.packs.enabled, false, Some(&dimensions))?;
+        c.set_recreated_type(generator, dimensions);
         c.copy_world_packs(&folder);
         if d.get("legacy_custom_options").is_some() {
             let button = |id: u32, key: &str| (id, tr(lang, key, &[]), 150);
@@ -754,27 +829,124 @@ impl CreateWorld {
         })
     }
 
-    /// Type of a re-created world, deduced from its generator like the game: flat → "Superflat" (setting
-    /// kept), debug → debug, noise → "Default". Quirk reproduced: since the "Default" type
-    /// has no editor, the game reapplies it and resets the generator to new;
-    /// an amplified, large-biomes or single-biome world is therefore re-created as a normal world.
-    fn set_recreated_type(&mut self, generator: RecreatedGenerator) {
-        self.preset = match generator {
-            RecreatedGenerator::Flat(settings) => {
-                self.flat = settings.clone();
-                1
-            }
-            RecreatedGenerator::Debug => DEBUG_PRESET,
-            RecreatedGenerator::Noise => 0,
+    /// Type of a re-created world, deduced from its generator like the game: flat → "Superflat", debug →
+    /// debug, noise → "Default". Quirk reproduced: a type without editor is applied again, its
+    /// dimensions as new; an amplified, large-biomes or single-biome world is therefore re-created
+    /// as a normal world. The world keeps its own dimensions when flat, or when the packs lack the type.
+    fn set_recreated_type(&mut self, generator: RecreatedGenerator, dimensions: Nbt) {
+        let id = match generator {
+            RecreatedGenerator::Flat => FLAT_TYPE,
+            RecreatedGenerator::Debug => DEBUG_TYPE,
+            RecreatedGenerator::Noise => NORMAL_TYPE,
         };
+        let known = self.loaded.as_ref().is_none_or(|c| c.dimensions(id).is_some());
+        self.world_type = known.then(|| id.to_owned());
+        self.dimensions = (!known || has_editor(id)).then_some(dimensions);
+        self.type_index = -1;
+        self.place_type(false);
     }
 
-    /// Chosen type: like the game, its settings restart from those of the type (flat layers and default
-    /// single biome); a customised setting is lost when cycling through the types.
-    fn set_preset(&mut self, p: usize) {
-        self.preset = p;
-        self.flat = default_flat();
-        self.biome = "minecraft:plains".into();
+    /// What the screens offer (`None`: the game's data are still being read).
+    fn offered(&self) -> Option<Arc<CreationData>> {
+        self.loaded.clone().or_else(|| creation_data(&self.data))
+    }
+
+    /// Types the type button goes through (`alt`: with Alt held).
+    fn offered_types(&self, alt: bool) -> Vec<String> {
+        match &self.loaded {
+            Some(c) => if alt { &c.extended_types } else { &c.normal_types }.clone(),
+            None => {
+                let game = if alt { &GAME_TYPES[..] } else { &GAME_TYPES[..GAME_NORMAL_TYPES] };
+                game.iter().map(|id| (*id).to_owned()).collect()
+            }
+        }
+    }
+
+    /// Place of the type in the list of the button, which stays where it was for a type of another list.
+    fn place_type(&mut self, alt: bool) {
+        let types = self.offered_types(alt);
+        if let Some(i) = types.iter().position(|id| Some(id) == self.world_type.as_ref()) {
+            self.type_index = i as i32;
+        }
+    }
+
+    /// Next world type: the list walked depends on Alt at the time of the click, the place is kept
+    /// (from debug without Alt, 5 + 1 falls back into the short list).
+    fn cycle_type(&mut self, d: i32, alt: bool) {
+        let mut types = self.offered_types(alt);
+        if self.world_type.is_none() || types.is_empty() {
+            return;
+        }
+        self.type_index = (self.type_index + d).rem_euclid(types.len() as i32);
+        self.world_type = Some(types.swap_remove(self.type_index as usize));
+        // Its settings start again from those of the type.
+        self.dimensions = None;
+    }
+
+    /// Packs loaded: the type stays if they have it, otherwise it is the first of their list. Its
+    /// dimensions are read again from them, except for the types with an editor. Quirk reproduced:
+    /// one of these that is gone leaves the world its dimensions, `previous`, under the new name.
+    fn take_offer(&mut self, offered: Option<Arc<CreationData>>, previous: Option<Nbt>) {
+        self.loaded = offered;
+        if let Some(id) = &self.world_type {
+            self.dimensions = if has_editor(id) { previous } else { None };
+            if self.loaded.as_ref().is_some_and(|c| c.dimensions(id).is_none()) {
+                self.world_type = self.offered_types(false).into_iter().next();
+            }
+            self.place_type(alt_down());
+        }
+        self.relayout();
+    }
+
+    /// Generator of the overworld as chosen so far (`None`: the game's data cannot be read).
+    fn chosen_generator(&self) -> Option<Nbt> {
+        self.chosen_dimensions().as_ref().and_then(generator_of).cloned()
+    }
+
+    fn chosen_dimensions(&self) -> Option<Nbt> {
+        chosen_dimensions(&self.data, self.dimensions.as_ref(), self.loaded.as_deref(), self.world_type.as_deref())
+    }
+
+    /// Customised type: another generator for the overworld, nothing else of its dimensions changed.
+    fn set_generator(&mut self, generator: Vec<(&str, Nbt)>) {
+        let Some(mut dimensions) = self.chosen_dimensions() else { return };
+        if let Some(overworld) = rc_sim::nbtio::get_mut(&mut dimensions, OVERWORLD) {
+            let generator = generator.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+            rc_sim::nbtio::set(overworld, "generator", Nbt::Compound(generator));
+        }
+        self.dimensions = Some(dimensions);
+    }
+
+    fn set_flat(&mut self, settings: Nbt) {
+        self.set_generator(vec![("type", Nbt::String("minecraft:flat".into())), ("settings", settings)]);
+    }
+
+    fn set_biome(&mut self, biome: String) {
+        let text = |v: &str| Nbt::String(v.into());
+        let source = Nbt::Compound(vec![("type".into(), text("minecraft:fixed")), ("biome".into(), Nbt::String(biome))]);
+        self.set_generator(vec![
+            ("type", text("minecraft:noise")),
+            ("settings", text(OVERWORLD)),
+            ("biome_source", source),
+        ]);
+    }
+
+    /// "Customize": the screen of the type, on the settings chosen so far.
+    fn customize(&mut self) {
+        let generator = self.chosen_generator();
+        match self.world_type.as_deref() {
+            Some(FLAT_TYPE) => {
+                let flat = generator.filter(|g| names(g.get("type"), "flat"));
+                let settings = flat.and_then(|g| g.get("settings").cloned()).unwrap_or_else(default_flat);
+                self.sub.push(Sub::Flat(Box::new(FlatEdit::new(settings))));
+            }
+            Some(SINGLE_BIOME_TYPE) => {
+                let offered = self.offered();
+                let biome = first_biome(generator.as_ref(), offered.as_deref().map_or(&[][..], |c| &c.biomes[..]));
+                self.sub.push(Sub::Buffet(Box::new(Buffet::new(biome))));
+            }
+            _ => {}
+        }
     }
 
     pub fn panel_mut(&mut self) -> &mut Panel {
@@ -801,9 +973,15 @@ impl CreateWorld {
         }
     }
 
-    /// Debug world: spectator mode forced (neither hardcore nor creative).
+    /// Debug world: spectator mode forced (neither hardcore nor creative). Known by the generator of
+    /// the overworld, whatever the type is called.
     fn debug(&self) -> bool {
-        self.preset == DEBUG_PRESET
+        let id = self.world_type.as_deref().unwrap_or("");
+        let dimensions = self.dimensions.as_ref().or_else(|| self.loaded.as_ref()?.dimensions(id));
+        match dimensions {
+            Some(d) => generator_of(d).is_some_and(|g| names(g.get("type"), "debug")),
+            None => id == DEBUG_TYPE,
+        }
     }
 
     fn hardcore(&self) -> bool {
@@ -860,11 +1038,14 @@ impl CreateWorld {
     }
 
     fn preset_key(&self) -> String {
-        format!("generator.minecraft.{}", PRESETS[self.preset])
+        match &self.world_type {
+            Some(id) => format!("generator.{}", id.replacen(':', ".", 1)),
+            None => "generator.custom".into(),
+        }
     }
 
     fn customizable(&self) -> bool {
-        matches!(self.preset, 1 | 4)
+        !self.debug() && self.world_type.as_deref().is_some_and(has_editor)
     }
 
     /// Components of the open tab, then "Create" and "Cancel".
@@ -945,7 +1126,8 @@ impl CreateWorld {
                     20,
                     chars(&gv(gui, "selectWorld.mapType", &t(gui, &self.preset_key()))),
                 );
-                if self.preset == 3 {
+                ty.active = self.world_type.is_some();
+                if self.world_type.as_deref() == Some(AMPLIFIED_TYPE) {
                     ty.set_tooltip(gui, &t(gui, "generator.minecraft.amplified.info"));
                 }
                 v.push(ty);
@@ -1038,17 +1220,11 @@ impl CreateWorld {
         // A name left empty stays empty in the world: only its folder takes the default name.
         let mut w = NewWorld::new(rc_text::java_trim(&self.name));
         w.seed = rc_sim::newworld::seed_from_text(&self.seed);
-        w.preset = match self.preset {
-            1 => Preset::Flat,
-            2 => Preset::LargeBiomes,
-            3 => Preset::Amplified,
-            4 => Preset::SingleBiome(self.biome.clone()),
-            DEBUG_PRESET => Preset::Debug,
-            _ => Preset::Normal,
+        w.preset = match (&self.dimensions, &self.world_type) {
+            (Some(dimensions), _) => Preset::Dimensions(dimensions.clone()),
+            (None, Some(id)) => Preset::from_id(id),
+            (None, None) => Preset::Normal,
         };
-        if self.preset == 1 {
-            w.flat_settings = Some(self.flat.clone());
-        }
         w.game_mode = if self.mode == Mode::Creative { 1 } else { 0 };
         w.hardcore = self.hardcore();
         w.difficulty = DIFFICULTIES[self.difficulty()].into();
@@ -1150,7 +1326,12 @@ impl CreateWorld {
         self.read = read_packs(self.pack_folder.path());
         let packs = Packs::of(&self.read, &data_packs::new_world_choice(&self.read, &packs.enabled, &packs.disabled));
         let (data, read, enabled) = (self.data.clone(), self.read.clone(), packs.enabled.clone());
-        let load = move || data_packs::check(&data, &read, &enabled, true);
+        let (dimensions, before, world_type) = (self.dimensions.clone(), self.loaded.clone(), self.world_type.clone());
+        let load = move || {
+            let dimensions = chosen_dimensions(&data, dimensions.as_ref(), before.as_deref(), world_type.as_deref());
+            let offered = rc_sim::storage::load_for_creation(&data, &read, &enabled, true, dimensions.as_ref())?;
+            Ok(Loaded { offered: offered.or_else(|| read_creation_data(&data)), dimensions })
+        };
         match crate::world_list::spawn("data-pack-validation", load) {
             Ok(loading) => {
                 let message = Message::new("dataPack.validation.working", None);
@@ -1161,10 +1342,13 @@ impl CreateWorld {
     }
 
     /// End of the loading: the packs are kept, or a question offers to choose again.
-    fn validated(&mut self, lang: &rc_text::Lang, loaded: Result<(), String>, packs: Packs, from: Chooser) {
-        let Err(e) = loaded else {
-            self.packs = packs;
-            return;
+    fn validated(&mut self, lang: &rc_text::Lang, loaded: Result<Loaded, String>, packs: Packs, from: Chooser) {
+        let e = match loaded {
+            Ok(loaded) => {
+                self.packs = packs;
+                return self.take_offer(loaded.offered, loaded.dimensions);
+            }
+            Err(e) => e,
         };
         eprintln!("data packs refused: {e}");
         let button = |id: u32, key: &str| (id, tr(lang, key, &[]), 150);
@@ -1272,8 +1456,7 @@ impl CreateWorld {
                     self.relayout();
                 }
                 Event::Cycle(TYPE, d) => {
-                    let alt = ALT_DOWN.load(std::sync::atomic::Ordering::Relaxed);
-                    self.set_preset(cycle_preset(self.preset, d, alt));
+                    self.cycle_type(d, alt_down());
                     self.relayout();
                 }
                 Event::Cycle(STRUCTURES, _) => {
@@ -1284,11 +1467,7 @@ impl CreateWorld {
                     self.bonus = !self.bonus;
                     self.relayout();
                 }
-                Event::Press(CUSTOMIZE) => match self.preset {
-                    1 => self.sub.push(Sub::Flat(Box::new(FlatEdit::new(self.flat.clone())))),
-                    4 => self.sub.push(Sub::Buffet(Box::new(Buffet::new(self.biome.clone())))),
-                    _ => {}
-                },
+                Event::Press(CUSTOMIZE) => self.customize(),
                 Event::Press(RULES) => {
                     self.sub.push(Sub::Rules(Box::new(Rules::new(&self.rules, &self.packs.features))));
                 }
@@ -1324,7 +1503,12 @@ impl CreateWorld {
     /// experimental features only for a re-created one: for the others the choice of the packs
     /// has already warned.
     fn asks_before_creating(&self) -> bool {
-        self.recreated && self.packs.experimental() || data_packs::unstable_data(&self.read, &self.packs.enabled)
+        self.recreated && self.packs.experimental()
+            || data_packs::unstable_data(&self.read, &self.packs.enabled)
+            || self
+                .dimensions
+                .as_ref()
+                .is_some_and(|d| data_packs::unstable_dimensions(d, &self.read, &self.packs.enabled))
     }
 
     /// "Create": question first for a world with experimental settings.
@@ -1344,7 +1528,7 @@ impl CreateWorld {
     }
 
     fn sub_input(&mut self, gui: &Gui, i: &In<'_>) -> Vec<Msg> {
-        let creation = creation_data(&self.data);
+        let creation = self.offered();
         let biomes = creation.as_deref().map_or(&[][..], |c| &c.biomes[..]);
         let presets = creation.as_deref().map_or(&[][..], |c| &c.flat_presets[..]);
         let Some(top) = self.sub.last_mut() else { return Vec::new() };
@@ -1387,7 +1571,7 @@ impl CreateWorld {
             }
             SubOut::Flat(f) => {
                 self.sub.pop();
-                self.flat = f;
+                self.set_flat(f);
             }
             SubOut::OpenPresets(current) => {
                 self.sub.push(Sub::Presets(Box::new(FlatPresets::new(&current))));
@@ -1400,7 +1584,7 @@ impl CreateWorld {
             }
             SubOut::Biome(b) => {
                 self.sub.pop();
-                self.biome = b;
+                self.set_biome(b);
             }
             SubOut::Yes => match self.sub.pop() {
                 Some(Sub::Confirm(_, ConfirmKind::Create)) => out.extend(self.create(gui)),
@@ -1426,19 +1610,17 @@ impl CreateWorld {
     }
 
     pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>, time: f64) {
-        let data = self.data.clone();
+        let offered = if self.sub.is_empty() { None } else { self.offered() };
         match self.sub.last_mut() {
             Some(Sub::Rules(r)) => return r.draw(gui, q, o, mouse, time),
             Some(Sub::Experiments(e)) => return e.draw(gui, q, o, mouse, time),
             Some(Sub::Packs(p)) => return p.draw(gui, q, o, mouse),
             Some(Sub::Flat(f)) => return f.draw(gui, q, o, mouse, time),
             Some(Sub::Presets(p)) => {
-                let c = creation_data(&data);
-                return p.draw(gui, q, o, mouse, time, c.as_deref().map_or(&[][..], |c| &c.flat_presets[..]));
+                return p.draw(gui, q, o, mouse, time, offered.as_deref().map_or(&[][..], |c| &c.flat_presets[..]));
             }
             Some(Sub::Buffet(b)) => {
-                let c = creation_data(&data);
-                return b.draw(gui, q, o, mouse, time, c.as_deref().map_or(&[][..], |c| &c.biomes[..]));
+                return b.draw(gui, q, o, mouse, time, offered.as_deref().map_or(&[][..], |c| &c.biomes[..]));
             }
             Some(Sub::Confirm(c, _)) => return c.draw(gui, q, o, mouse, time),
             Some(Sub::ExpConfirm(e)) => return e.draw(gui, q, o, mouse, time),
@@ -1496,6 +1678,23 @@ impl CreateWorld {
                 widgets::request_cursor(widgets::Cursor::Hand);
             }
         }
+    }
+}
+
+/// Dimensions of a world to create: `dimensions` once settled, otherwise those `offered` (by default
+/// the game) gives the type.
+fn chosen_dimensions(
+    data: &VersionData,
+    dimensions: Option<&Nbt>,
+    offered: Option<&CreationData>,
+    world_type: Option<&str>,
+) -> Option<Nbt> {
+    if dimensions.is_some() {
+        return dimensions.cloned();
+    }
+    match offered {
+        Some(c) => c.dimensions(world_type?).cloned(),
+        None => read_creation_data(data)?.dimensions(world_type?).cloned(),
     }
 }
 
@@ -2225,7 +2424,7 @@ impl FlatPresets {
             .iter()
             .map(|p| {
                 let k = format!("flat_world_preset.{}", p.id.replace(':', "."));
-                if gui.lang.map.contains_key(&k) { t(gui, &k) } else { t(gui, "flat_world_preset.unknown") }
+                t(gui, &k)
             })
             .collect();
         let selected = self.panel.list.as_ref().and_then(|l| l.selected);
@@ -2465,6 +2664,8 @@ impl Buffet {
 #[cfg(test)]
 mod ecarts_m31_tests;
 #[cfg(test)]
+mod pack_world_types_tests;
+#[cfg(test)]
 mod pack_folder_tests;
 
 #[cfg(test)]
@@ -2496,7 +2697,7 @@ mod tests {
             let overworld =
                 Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:overworld".into())), ("generator".into(), generator)]);
             let dimensions = Nbt::Compound(vec![("minecraft:overworld".into(), overworld)]);
-            c.set_recreated_type(overworld_generator(Some(&dimensions)).unwrap());
+            c.set_recreated_type(overworld_generator(Some(&dimensions)).unwrap(), dimensions);
         };
         let fixed = Nbt::Compound(vec![
             ("type".into(), Nbt::String("minecraft:fixed".into())),
@@ -2509,18 +2710,23 @@ mod tests {
             noise("minecraft:overworld", fixed),
         ] {
             recreate(&mut c, g);
-            assert_eq!(c.preset, 0);
+            assert_eq!((c.world_type.as_deref(), c.type_index), (Some(NORMAL_TYPE), 0));
             assert_eq!(c.new_world().preset, Preset::Normal);
         }
         let mut flat = default_flat();
         set_layers(&mut flat, &[("minecraft:stone".into(), 5)]);
         let g = Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:flat".into())), ("settings".into(), flat.clone())]);
         recreate(&mut c, g);
-        assert_eq!(c.preset, 1);
-        assert_eq!(c.new_world().flat_settings, Some(flat));
+        assert_eq!((c.world_type.as_deref(), c.type_index), (Some(FLAT_TYPE), 1));
+        let Preset::Dimensions(d) = c.new_world().preset else { panic!("dimensions of the world") };
+        assert_eq!(generator_of(&d).and_then(|g| g.get("settings")), Some(&flat));
         let g = Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:debug".into()))]);
         recreate(&mut c, g);
-        assert_eq!(c.preset, DEBUG_PRESET);
+        assert_eq!(c.new_world().preset, Preset::Debug);
+        // In none of the short list's places: the next type is its first.
+        assert_eq!(c.type_index, -1);
+        c.cycle_type(1, false);
+        assert_eq!(c.world_type.as_deref(), Some(NORMAL_TYPE));
     }
 
     /// Re-creation of a world whose generation settings the game cannot read: refused (the list
@@ -2578,17 +2784,16 @@ mod tests {
         assert!(recreate(&[("dimensions", dims)]).is_err(), "no seed");
     }
 
-    /// Changing type resets the flat layers and the single biome to their default.
+    /// Changing type forgets the customised settings: the type gives its own again.
     #[test]
     fn changing_type_resets_its_settings() {
         let mut c = CreateWorld::base(Arc::new(VersionData::default()));
-        set_layers(&mut c.flat, &[("minecraft:stone".into(), 5)]);
-        c.biome = "minecraft:desert".into();
-        c.set_preset(cycle_preset(1, 1, false));
-        c.set_preset(cycle_preset(2, -1, false));
-        assert_eq!(c.preset, 1);
-        assert_eq!(c.flat, default_flat());
-        assert_eq!(c.biome, "minecraft:plains");
+        c.cycle_type(1, false);
+        let flat = c.world_type.clone();
+        c.dimensions = Some(Nbt::Compound(Vec::new()));
+        c.cycle_type(1, false);
+        c.cycle_type(-1, false);
+        assert_eq!((c.world_type, c.dimensions), (flat, None));
     }
 
     /// Enter creates the world even with the name field focused (initial focus of the screen), through the
@@ -2781,14 +2986,18 @@ mod tests {
 
     #[test]
     fn alt_list_reaches_the_debug_world() {
+        let mut c = CreateWorld::base(Arc::new(VersionData::default()));
+        let mut cycle = |d: i32, alt: bool| {
+            c.cycle_type(d, alt);
+            c.world_type.clone().unwrap()
+        };
         // Without Alt: 5 types, debug is never reached.
-        assert_eq!(cycle_preset(4, 1, false), 0);
-        assert_eq!(cycle_preset(0, -1, false), 4);
+        assert_eq!(cycle(-1, false), SINGLE_BIOME_TYPE);
+        assert_eq!(cycle(1, false), NORMAL_TYPE);
         // Alt: extended list (tag `extended`), debug last.
-        assert_eq!(PRESETS[cycle_preset(4, 1, true)], "debug_all_block_states");
-        assert_eq!(cycle_preset(0, -1, true), DEBUG_PRESET);
-        // From debug without Alt: the kept index falls back into the short list.
-        assert_eq!(cycle_preset(DEBUG_PRESET, 1, false), 1);
+        assert_eq!(cycle(-1, true), DEBUG_TYPE);
+        // From debug without Alt: the kept place falls back into the short list.
+        assert_eq!(cycle(1, false), FLAT_TYPE);
     }
 
     #[test]
@@ -2797,7 +3006,7 @@ mod tests {
         c.mode = Mode::Hardcore;
         c.bonus = true;
         c.rules = vec![("minecraft:pvp".into(), "false".into())];
-        c.preset = DEBUG_PRESET;
+        c.world_type = Some(DEBUG_TYPE.into());
         let w = c.new_world();
         assert_eq!(w.preset, Preset::Debug);
         assert_eq!((w.game_mode, w.hardcore, w.allow_commands), (3, false, true));

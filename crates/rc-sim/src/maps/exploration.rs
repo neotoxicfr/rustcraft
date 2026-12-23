@@ -168,15 +168,9 @@ impl Server {
     /// whole box holding `p` (12 blocks wider when the structure adapts the terrain).
     fn start_box_holds(&self, cx: i32, cz: i32, name: &str, p: [i32; 3]) -> bool {
         let grow = self.structure_adapts_terrain(name);
-        let holds = |root: &Nbt| {
-            let start = root.get("structures").and_then(|s| s.get("starts")).and_then(|s| s.get(name));
-            let Some(Nbt::List(children)) = start.and_then(|s| s.get("Children")) else { return false };
-            full_box_of(children, grow).is_some_and(|bb| box_holds(&bb, p))
-        };
-        match self.chunks.get(&(cx, cz)) {
-            Some(Some(chunk)) => holds(&chunk.root),
-            _ => self.dim.load_raw("region", &[(cx, cz)]).pop().and_then(|(_, root)| root).is_some_and(|r| holds(&r)),
-        }
+        let Some(starts) = self.structure_starts_of((cx, cz)) else { return false };
+        let Some(Nbt::List(children)) = starts.get(name).and_then(|s| s.get("Children")) else { return false };
+        full_box_of(children, grow).is_some_and(|bb| box_holds(&bb, p))
     }
 }
 

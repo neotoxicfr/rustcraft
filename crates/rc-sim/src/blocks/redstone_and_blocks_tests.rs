@@ -43,7 +43,7 @@ fn summon(p: &mut Probe, ty: &str, pos: [f64; 3], nbt: &str) -> i32 {
 }
 
 /// Primed TNTs still in the world, with their owner.
-fn primed_tnt_owners(p: &Probe) -> Vec<Option<Ent>> {
+fn primed_tnt_owners(p: &Probe) -> Vec<Option<u128>> {
     p.s.bs.entities.list.iter().filter(|e| !e.removed && matches!(e.kind, EntKind::Tnt(_))).map(|e| e.owner).collect()
 }
 
@@ -59,7 +59,7 @@ fn a_chained_tnt_keeps_the_player_as_its_author() {
     p.s.tnt_prime_by([110, -59, 110], Some(Ent::Player));
     p.run("tick 81\n");
     assert_eq!(name_at(&p, [112, -59, 110]), "minecraft:air", "second TNT blown up");
-    assert_eq!(primed_tnt_owners(&p), [Some(Ent::Player)], "chained TNT primed for the player");
+    assert_eq!(primed_tnt_owners(&p), [Some(p.s.uuid)], "chained TNT primed for the player");
     // Out of the first blast's reach (8.5 blocks), inside the chained one's (6.5 blocks).
     let mut pig = p.s.new_mob(MobKind::Pig, [119.0, -59.0, 110.5], 0.0);
     pig.health = 1.0;
@@ -84,8 +84,8 @@ fn a_chained_tnt_follows_the_game_for_crystals_and_vanished_mobs() {
     let center = [110.5, -59.0, 110.5];
     p.s.explode_with(None, Some(Ent::Player), None, center, 6.0, false, "minecraft:player_explosion", Blast::Block);
     assert_eq!(primed_tnt_owners(&p), [None], "behind a crystal's blast: no author");
-    assert_eq!(p.s.tnt_owner_still_present(Some(Ent::Player)), Some(Ent::Player));
-    assert_eq!(p.s.tnt_owner_still_present(Some(Ent::Mob(987_654))), None, "gone creeper: no author");
+    assert_eq!(p.s.living_owner(Some(p.s.uuid)), Some(Ent::Player));
+    assert_eq!(p.s.living_owner(Some(987_654)), None, "gone creeper: no author");
 }
 
 // ---------- Water on candles ----------

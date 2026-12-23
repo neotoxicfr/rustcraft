@@ -18,7 +18,7 @@ use crossbeam_channel::Receiver;
 
 use crate::Error;
 use crate::chunk::DATA_VERSION;
-use crate::generation::{Out, Setup, Worker, spec_from_nbt};
+use crate::generation::{Out, Worker};
 use crate::nbtio;
 use crate::region::{RegionFile, local_index, region_name};
 
@@ -32,10 +32,20 @@ pub enum Preset {
     /// A single biome at the surface (biome identifier).
     SingleBiome(String),
     Debug,
+    /// Any other type, by its identifier: one of a data pack.
+    Named(String),
+    /// Dimensions already settled on the creation screen (`dimensions` of the generation settings).
+    Dimensions(Nbt),
 }
 
 impl Preset {
-    fn id(&self) -> &'static str {
+    /// The world type `id` as the packs of the world define it, without any setting of its own.
+    pub fn from_id(id: &str) -> Preset {
+        let plain = [Preset::Normal, Preset::Flat, Preset::LargeBiomes, Preset::Amplified, Preset::Debug];
+        plain.into_iter().find(|p| p.id() == id).unwrap_or_else(|| Preset::Named(id.to_owned()))
+    }
+
+    fn id(&self) -> &str {
         match self {
             Preset::Normal => "minecraft:normal",
             Preset::Flat => "minecraft:flat",
@@ -43,6 +53,8 @@ impl Preset {
             Preset::Amplified => "minecraft:amplified",
             Preset::SingleBiome(_) => "minecraft:single_biome_surface",
             Preset::Debug => "minecraft:debug_all_block_states",
+            Preset::Named(id) => id,
+            Preset::Dimensions(_) => "dimensions chosen",
         }
     }
 }
@@ -111,7 +123,7 @@ pub fn seed_from_text(text: &str) -> i64 {
     i64::from(h)
 }
 
-fn json_to_nbt(j: &Json) -> Nbt {
+pub(crate) fn json_to_nbt(j: &Json) -> Nbt {
     match j {
         Json::Null => Nbt::Compound(Vec::new()),
         Json::Bool(b) => Nbt::Byte(i8::from(*b)),
@@ -130,24 +142,69 @@ fn s(v: &str) -> Nbt {
     Nbt::String(v.to_owned())
 }
 
+/// Data packs chosen on the creation screen, those of a folder already in the world's `datapacks`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChosenPacks {
+    /// Identifiers, in the order they are stacked.
+    pub enabled: Vec<String>,
+    pub disabled: Vec<String>,
+    /// Feature flags enabled.
+    pub features: Vec<String>,
+}
+
+impl Default for ChosenPacks {
+    fn default() -> Self {
+        let (enabled, disabled, features) = crate::packs::config_of(None);
+        ChosenPacks { enabled, disabled, features }
+    }
+}
+
 /// Creates the world in `dir` (new or empty folder). The game jar and the reports of the data generator
 /// must be present (as for playing singleplayer).
 pub fn create_world(dir: &Path, data: &Arc<VersionData>, w: &NewWorld) -> Result<(), Error> {
+    create_world_with_packs(dir, data, w, ChosenPacks::default())
+}
+
+/// [`create_world`] under data packs: its world type, its dimensions and the terrain of the spawn
+/// search are those of the chosen packs. Recording the choice in `level.dat` is left to the caller.
+pub fn create_world_with_packs(
+    dir: &Path,
+    data: &Arc<VersionData>,
+    w: &NewWorld,
+    packs: ChosenPacks,
+) -> Result<(), Error> {
     if dir.join("level.dat").exists() {
         return Err(Error::Refused(format!("{}: a world already exists", dir.display())));
     }
     let jar = crate::registries::client_jar(data).ok_or_else(|| Error::Refused("game jar not found".into()))?;
-    // Held until the server of this world takes them: the spawn search and the server find them again.
-    let world_data = kept_world_data(&jar, data);
-    let preset = match &world_data {
-        Some(wd) => wd.pack.json("world_preset", w.preset.id()),
-        None => rc_worldgen::data::DataPack::from_jar(&jar).and_then(|pack| pack.json("world_preset", w.preset.id())),
+    let mut stacked = crate::registries::Jar::read(&jar)?;
+    let (_, chosen) = crate::packs::open_configured(&mut stacked, dir, (packs.enabled, packs.disabled, packs.features));
+    crate::pack_types::check_files(&stacked)?;
+    let mut regs = crate::registries::load_jar(&stacked, data);
+    if !chosen.vanilla_only() {
+        crate::pack_types::check_tags(&stacked, &regs)?;
+        crate::world_presets::check(&stacked, data)?;
     }
-    .map_err(|e| Error::Format(e.to_string()))?;
-    let mut dims = match preset.get("dimensions").map(json_to_nbt) {
-        Some(d @ Nbt::Compound(_)) => d,
-        _ => return Err(Error::Format("preset without dimensions".into())),
+    let types_data = crate::pack_types::in_force(data.clone(), &mut regs)?;
+    // Held until the server of this world takes them: the spawn search and the server find them again.
+    let world_data = kept_world_data(data, &stacked.generation);
+    let read_type = || match &world_data {
+        Some(wd) => wd.pack.json("world_preset", w.preset.id()),
+        None => rc_worldgen::data::DataPack::from_jar(&jar).and_then(|mut pack| {
+            pack.apply(&stacked.generation)?;
+            pack.json("world_preset", w.preset.id())
+        }),
     };
+    let mut dims = match &w.preset {
+        Preset::Dimensions(chosen) => chosen.clone(),
+        _ => {
+            let preset = read_type().map_err(|e| Error::Format(e.to_string()))?;
+            crate::world_presets::dimensions_of(&json_to_nbt(&preset))
+        }
+    };
+    if dims.get("minecraft:overworld").is_none() {
+        return Err(Error::Format("world type without overworld".into()));
+    }
     if let Some(ow) = nbtio::get_mut(&mut dims, "minecraft:overworld").and_then(|o| nbtio::get_mut(o, "generator")) {
         if let Preset::SingleBiome(b) = &w.preset
             && let Some(src) = nbtio::get_mut(ow, "biome_source")
@@ -176,7 +233,12 @@ pub fn create_world(dir: &Path, data: &Arc<VersionData>, w: &NewWorld) -> Result
     std::fs::create_dir_all(&data_dir).map_err(|e| Error::io(&data_dir, e))?;
     write_dat(&data_dir.join("world_gen_settings.dat"), &wgs)?;
     let overworld = "minecraft:overworld";
-    let spec = dims.get(overworld).and_then(|d| d.get("generator")).and_then(spec_from_nbt);
+    let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&stacked);
+    let mut settings = crate::dims::GenSettings::read(dir).with_pack_dimensions(&dimension_pack);
+    settings.packs = stacked.generation.clone();
+    // The spawn search builds the main one.
+    crate::generation::check_dimensions(data, dir, &settings, &dimension_pack, (overworld, None))?;
+    let spec = settings.spec(overworld).map(|(spec, _)| spec);
     let debug = matches!(spec, Some(GenSpec::Debug));
     let mut game_rules = w.game_rules.clone();
     if debug {
@@ -208,7 +270,10 @@ pub fn create_world(dir: &Path, data: &Arc<VersionData>, w: &NewWorld) -> Result
             [0, 80, 0]
         }
         None => [0, 80, 0],
-        Some(spec) => find_spawn(dir, data, &jar, spec, w.seed, w.bonus_chest)?,
+        Some(_) => {
+            let height = settings.height(data, &dimension_pack, overworld);
+            find_spawn(dir, &types_data, &regs, &settings, height, w.bonus_chest)?
+        }
     };
     write_dat(&dir.join("level.dat"), &level_dat(w, spawn, debug))?;
     Ok(())
@@ -217,12 +282,14 @@ pub fn create_world(dir: &Path, data: &Arc<VersionData>, w: &NewWorld) -> Result
 /// Generation data kept from the creation of a world to its opening
 /// (`RUSTCRAFT_OPT_KEEP_NEW_WORLD_DATA`); `None`: switch off or data unreadable (the old path then
 /// reports the error where it always did).
-fn kept_world_data(jar: &Path, data: &VersionData) -> Option<Arc<rc_worldgen::chunkgen::WorldData>> {
+fn kept_world_data(
+    data: &VersionData,
+    packs: &Arc<rc_worldgen::PackOverlay>,
+) -> Option<Arc<rc_worldgen::chunkgen::WorldData>> {
     if !crate::generation::command_generators::keep_new_world_data() {
         return None;
     }
-    let reports = crate::generation::reports_dir(data);
-    rc_worldgen::chunkgen::WorldData::shared(jar, reports.is_dir().then_some(reports.as_path()), data).ok()
+    crate::generation::world_data(data, packs).ok()
 }
 
 /// Leaves the main world's generation data (and generator) for the server that opens the world.
@@ -338,25 +405,17 @@ fn level_dat(w: &NewWorld, spawn: [i32; 3], debug: bool) -> Nbt {
 fn find_spawn(
     dir: &Path,
     data: &Arc<VersionData>,
-    jar: &Path,
-    spec: GenSpec,
-    seed: i64,
+    regs: &crate::registries::Registries,
+    settings: &crate::dims::GenSettings,
+    height: crate::chunk::Height,
     bonus_chest: bool,
 ) -> Result<[i32; 3], Error> {
-    let regs = crate::registries::load(jar, data)?;
     let dimension = "minecraft:overworld";
-    let height = crate::dimension_height(data, dimension);
     let (tx, rx) = crossbeam_channel::unbounded();
-    let kept_spec = spec.clone();
-    let setup = Setup {
-        data: data.clone(),
-        world: dir.to_owned(),
-        dimension: dimension.into(),
-        height,
-        biome_registry: regs.entries("minecraft:worldgen/biome").to_vec(),
-        spec,
-        seed,
-    };
+    let biomes = regs.entries("minecraft:worldgen/biome").to_vec();
+    let setup = crate::generation::setup_for(data, dir, settings, dimension, height, biomes)
+        .ok_or_else(|| Error::Format("generation settings unreadable".into()))?;
+    let (kept_spec, seed) = (setup.spec.clone(), setup.seed);
     let mut w = Worker::new(setup, tx).map_err(Error::Refused)?;
     let origin = w.dim_gen().spawn_chunk();
     let fallback_y = w.dim_gen().spawn_height();
@@ -391,7 +450,7 @@ fn find_spawn(
     sink.absorb(&mut fulls)?;
     let spawn = found.unwrap_or([origin.0 * 16 + 8, fallback_y, origin.1 * 16 + 8]);
     if bonus_chest {
-        bonus_chest_at(&mut fulls, spawn, data, &regs, &mut w, &mut sink, height)?;
+        bonus_chest_at(&mut fulls, spawn, data, regs, &mut w, &mut sink, height)?;
     }
     // Proto-chunks still in memory (lazy writing): returned before writing; never
     // a full one (those follow and would replace their proto anyway).

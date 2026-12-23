@@ -31,6 +31,13 @@ pub(super) fn states(d: &rc_data::VersionData) -> States {
     }
 }
 
+/// Enters the game's overworld, its types being the game's own.
+fn enter_overworld(e: &mut EnvState, d: &rc_data::VersionData, biomes: &[String]) {
+    let own = "minecraft:overworld";
+    let dimension_type = d.dimension_types.iter().position(|t| t.name == own).expect("overworld type") as i32;
+    e.join(d, &d.world_types(), dimension_type, own, biomes, false);
+}
+
 /// Test terrain: stone floor up to y = 62, water pool, lava pool, pile of powder snow,
 /// and four biomes in a checkerboard of quarts.
 fn block(s: &States, x: i32, y: i32, z: i32) -> u32 {
@@ -109,7 +116,7 @@ fn near_plane_follows_the_fov_option() {
     let top = 63.0 + f64::from(t.fluids.camera_height(s.lava, 0));
     let eye = [16.5, top + 0.05, 16.5];
     let mut e = EnvState::default();
-    e.join(&d, "minecraft:overworld", "minecraft:overworld", &["minecraft:plains".to_owned()], false);
+    enter_overworld(&mut e, &d, &["minecraft:plains".to_owned()]);
     let kind = |e: &EnvState| e.camera_kind(&w, &t, &d, eye, 0.0, 0.0, 16.0 / 9.0);
     assert_eq!(kind(&e), FogKind::Atmospheric, "default option (70°)");
     for (fov, expected) in [(70, FogKind::Atmospheric), (100, FogKind::Lava), (110, FogKind::Lava)] {
@@ -166,7 +173,7 @@ fn frame_env_identical_with_and_without_cache() {
         ["plains", "desert", "snowy_plains", "swamp"].iter().map(|b| format!("minecraft:{b}")).collect();
     let (mut off, mut on) = (EnvState::default(), EnvState::default());
     for (e, cache) in [(&mut off, false), (&mut on, true)] {
-        e.join(&d, "minecraft:overworld", "minecraft:overworld", &biomes, false);
+        enter_overworld(e, &d, &biomes);
         e.cache.on = cache;
         e.env.clocks.set_time(0, &[("minecraft:overworld".into(), 6000, 0.0, 1.0)]);
         // Rain: the biome at the eye's block (precipitation) matters for the fog.

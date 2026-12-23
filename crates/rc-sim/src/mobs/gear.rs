@@ -4,7 +4,7 @@
 //! stack seen on the previous tick; for each changed slot the old stack's modifiers are removed,
 //! then those of the new stack (if it is not broken) replace any modifier with the same
 //! identifier. Transient modifiers: never saved. Those of an attribute the simulation does not
-//! read (scale…) are kept apart and told to the clients (`attrs::wear_on_kept`).
+//! read (camera distance…) are kept apart and told to the clients (`attrs::wear_on_kept`).
 
 use super::mob::{Mob, SLOT_NAMES, intern};
 use super::species::Kind;

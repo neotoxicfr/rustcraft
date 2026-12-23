@@ -152,14 +152,30 @@ pub fn baby_dims(k: Kind) -> Option<(f32, f32, f32)> {
     })
 }
 
-/// Sea level of the dimension (flat world: −63).
+/// Sea level of the dimension, its generator's (flat: −63).
 pub(crate) fn sea_level(s: &Server) -> i32 {
-    match s.dim.name.as_str() {
-        "minecraft:the_nether" => 32,
-        "minecraft:the_end" => 0,
-        _ if s.flat() => -63,
-        _ => 63,
-    }
+    *s.dim.sea_level.get_or_init(|| {
+        if s.flat() {
+            return -63;
+        }
+        let generator = s.wgs.dimension(&s.dim.name).and_then(|d| d.get("generator"));
+        let level = match generator.and_then(|g| g.get("settings")) {
+            Some(rc_proto::nbt::Nbt::String(id)) => {
+                let settings = s.life.pack.get("worldgen/noise_settings", id.trim_start_matches("minecraft:"));
+                settings.and_then(|v| v["sea_level"].as_i64())
+            }
+            Some(written_in_place) => crate::nbtio::int(written_in_place, "sea_level"),
+            None => None,
+        };
+        level.map_or_else(
+            || match s.dim.name.as_str() {
+                "minecraft:the_nether" => 32,
+                "minecraft:the_end" => 0,
+                _ => 63,
+            },
+            |v| v as i32,
+        )
+    })
 }
 
 // ---------- Own state ----------

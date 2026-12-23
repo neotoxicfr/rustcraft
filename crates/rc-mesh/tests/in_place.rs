@@ -370,7 +370,7 @@ fn reference_meshes() -> Option<Vec<BlockMesh>> {
     let models = Arc::new(rc_assets::build(&assets, &d));
     let maps = rc_assets::texture::Colormaps::load(&assets);
     let names: Vec<String> = d.biomes.iter().map(|b| b.name.clone()).collect();
-    let palette = rc_mesh::blocks::biome_palette(&d, &maps, &names);
+    let palette = rc_mesh::blocks::biome_palette(&d.world_types(), &maps, &names);
     let t = rc_mesh::blocks::Tables::new(&d, models);
     let mut keys: Vec<_> = cols.keys().copied().collect();
     keys.sort_unstable();

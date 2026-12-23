@@ -124,7 +124,7 @@ fn attributes_round_trip() {
     m.attrs.safe_fall.saved = true;
     m.attrs.speed.set_mod("minecraft:effect.speed", 0.2, 2);
     m.attrs.extra.push(Nbt::Compound(vec![
-        ("id".into(), Nbt::String("minecraft:scale".into())),
+        ("id".into(), Nbt::String("minecraft:camera_distance".into())),
         ("base".into(), Nbt::Double(2.0)),
     ]));
     let e = m.save();

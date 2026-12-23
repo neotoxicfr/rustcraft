@@ -80,13 +80,14 @@ fn adult_alive(m: &Mob) -> bool {
 
 /// False only when the box of the solid mob `o` cannot touch `zone`. A shulker's box is the unit
 /// box at its position grown by its lid's opening, one block at most toward one side; a happy ghast
-/// has its species' bound. `RUSTCRAFT_OPT_PUSHFILTER=0` turns both bounds off, like the other
+/// has its species' bound; a shulker grown by its `scale` attribute has none.
+/// `RUSTCRAFT_OPT_PUSHFILTER=0` turns both bounds off, like the other
 /// species bounds.
 pub(crate) fn box_may_touch(o: &Mob, zone: &Aabb) -> bool {
     if o.kind != Kind::Shulker {
         return o.may_touch(zone);
     }
-    if !crate::mobs::mob::push_filter() {
+    if o.scale > 1.0 || !crate::mobs::mob::push_filter() {
         return true;
     }
     let p = o.pos();

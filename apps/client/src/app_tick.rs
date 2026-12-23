@@ -101,6 +101,7 @@ impl App {
             self.paused_tick();
             return;
         }
+        self.player.fast_lava = self.env.fast_lava();
         // What this tick's clicks and mining aim at: taken before anything moves, where the last
         // tick left the player and the entities.
         let miss = crate::gaze::Aim { hit: crate::pick::Hit::Miss, feet: None };
@@ -163,6 +164,7 @@ impl App {
             // Projectiles, items, orbs, falling blocks, TNT: also simulated client-side between
             // two server resyncs (`projectile_sim.rs`, `entity_motion.rs`).
             let zones = entity_motion::shulker_peeks(&mut self.entities);
+            zones.iter().for_each(|lid| self.push_tracked_by_lid(lid));
             let pushable = self.positioned && self.env.game_mode != 3 && self.moves_freely();
             let colliders = entity_motion::colliders(&self.entities, None, None);
             let world = GridWorld {
