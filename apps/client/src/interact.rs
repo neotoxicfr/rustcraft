@@ -83,6 +83,9 @@ pub struct Interact {
     /// Presses not consumed: left, right, middle; buttons held.
     presses: [u32; 3],
     held: [bool; 3],
+    /// Presses of the spectator menu key not consumed: counted in every game mode, used by a
+    /// spectator after its block picks.
+    spectator_presses: u32,
     /// Keys: drop (Ctrl held?), swap hands.
     drop: Option<bool>,
     swap: bool,
@@ -191,6 +194,25 @@ impl Interact {
     /// Mouse released or screen open: nothing is held any more.
     pub fn release_all(&mut self) {
         self.held = [false; 3];
+    }
+
+    /// Key of the spectator menu pressed, handled at the tick.
+    pub fn spectator_press(&mut self) {
+        self.spectator_presses += 1;
+    }
+
+    /// Next press of the spectator menu key for the game mode `mode`: kept until the player is a
+    /// spectator.
+    pub(crate) fn take_spectator_press(&mut self, mode: i32) -> bool {
+        let taken = mode == 3 && self.spectator_presses > 0;
+        self.spectator_presses -= u32::from(taken);
+        taken
+    }
+
+    /// Screen opened or mouse released: the presses not consumed are lost.
+    pub(crate) fn forget_presses(&mut self) {
+        self.presses = [0; 3];
+        self.spectator_presses = 0;
     }
 
     /// "Drop" key (Ctrl: whole stack), handled at the tick.
@@ -1857,7 +1879,7 @@ impl crate::App {
             if blocked {
                 self.act.miss = 10000;
             }
-            self.act.presses = [0; 3];
+            self.act.forget_presses();
             self.act.release_all();
         }
         // The demonstration script has just turned the view: it aims again.
@@ -1895,6 +1917,9 @@ impl crate::App {
         while self.act.presses[2] > 0 {
             self.act.presses[2] -= 1;
             self.pick_block(hit);
+        }
+        while self.act.using.is_none() && self.act.take_spectator_press(self.env.game_mode) {
+            self.spectator_menu_key();
         }
         if self.act.held[1] && grabbed && !blocked && self.act.right_delay == 0 && self.act.using.is_none() {
             self.start_use(aimed);

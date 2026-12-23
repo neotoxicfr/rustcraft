@@ -139,10 +139,15 @@ pub fn hover_text(c: &mut Component, t: Component) {
 /// Reals written like the game (`1.0`, `0.5`, `1.0E7`, `1.0E-4`), shared with the parsing.
 pub use rc_commands::javafmt::{jd, jf};
 
-/// `String.format(Locale.ROOT, "%.2f")`. Java rounds half up on the shortest decimal digits of
-/// the real (1.125 gives 1.13, and 1.005 gives 1.01), where Rust rounds the exact binary value
-/// half to even.
+/// `String.format(Locale.ROOT, "%.2f")`.
 pub fn f2(v: f64) -> String {
+    fixed(v, 2)
+}
+
+/// `String.format(Locale.ROOT, "%.<places>f")`. Java rounds half up on the shortest decimal digits
+/// of the real (1.125 gives 1.13, and 1.005 gives 1.01), where Rust rounds the exact binary value
+/// half to even.
+pub fn fixed(v: f64, places: u8) -> String {
     if v.is_nan() {
         return "NaN".into();
     }
@@ -154,8 +159,10 @@ pub fn f2(v: f64) -> String {
     let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
     let digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).map(|b| b - b'0').collect();
     let exp: i32 = exp.parse().unwrap_or(0);
-    // The value in hundredths, as decimal digits: the leading `keep` digits, zeros past the last.
-    let keep = exp + 3;
+    // The value in units of the last place, as decimal digits: the leading `keep` digits, zeros
+    // past the last.
+    let places = usize::from(places);
+    let keep = exp + 1 + places as i32;
     let mut n: Vec<u8> = match usize::try_from(keep) {
         Ok(k) if k >= digits.len() => {
             let mut n = digits.clone();
@@ -178,12 +185,13 @@ pub fn f2(v: f64) -> String {
             }
         }
     }
-    while n.len() < 3 {
+    while n.len() <= places {
         n.insert(0, 0);
     }
     let text: String = n.iter().map(|&d| char::from(b'0' + d)).collect();
-    let (int, frac) = text.split_at(text.len() - 2);
-    format!("{}{int}.{frac}", if v.is_sign_negative() { "-" } else { "" })
+    let (int, frac) = text.split_at(text.len() - places);
+    let (sign, dot) = (if v.is_sign_negative() { "-" } else { "" }, if places == 0 { "" } else { "." });
+    format!("{sign}{int}{dot}{frac}")
 }
 
 /// Component → network NBT (the game's compact form: bare string if unstyled text).
@@ -411,6 +419,18 @@ mod tests {
             (f64::NEG_INFINITY, "-Infinity"),
         ] {
             assert_eq!(f2(v), want, "{v:?}");
+        }
+        for (v, places, want) in [
+            (2.5, 0, "3"),
+            (0.5, 0, "1"),
+            (0.4, 0, "0"),
+            (99.5, 0, "100"),
+            (59_999_968.0, 0, "59999968"),
+            (10.25, 1, "10.3"),
+            (0.05, 1, "0.1"),
+            (99.96, 1, "100.0"),
+        ] {
+            assert_eq!(fixed(v, places), want, "{v:?} with {places}");
         }
     }
 

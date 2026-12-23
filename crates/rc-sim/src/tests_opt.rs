@@ -139,7 +139,10 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// `SleepTimer` of ECART-M11 (eed28b32…3373, 712 for ECART-M08 whole); with it, the value below.
 /// Then ECART-M09: the player file carries `warden_spawn_tracker`, like the game's, the only cause of
 /// the change (without that key 8fc67c5c…fb44, 712 comes back, measured).
-const EXPECTED_NEW: (&str, usize) = ("c9025978989339c3f90634c57ddaa8ee0064c4db72521ea3ad3487fc544e6aa4", 712);
+/// Then ECART-M21: a save surveys the loaded chunks whose points of interest nothing had asked for,
+/// so that `poi/` covers the whole world like the game's: one file more, the value below; without
+/// that survey c9025978…6aa4, 712 comes back (measured).
+const EXPECTED_NEW: (&str, usize) = ("d6e33d307196148b8c9b8b3a8ece96459aa87f3dac182f9fe217ef09d8edd31b", 713);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -554,7 +557,9 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// Then ECART-M08, the marked fluids and the delay of the saved ticks (see `EXPECTED_NEW`): alone
 /// f9f4e4c8…8b20, 1238 and ed0d075a…1b40, 1237; both taken out 030c72a3…45d4, 1237 comes back
 /// (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("d290c89ee595a62e1ba2f3e92ee525765eccd8d9244b4b3263631f056e8687bf", 1238);
+/// Then ECART-M21, the survey of the points of interest at each save (see `EXPECTED_NEW`): 6 chunks
+/// of the Overworld's `poi/`; without it d290c89e…87bf, 1238 comes back under every variant (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("ee305b5e97ea6ce16e370eb0e216a3f3a9ef9f9ecaac8c83827ea990e2094250", 1244);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and
@@ -1201,6 +1206,7 @@ mod loading {
             uuid,
             info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         match Server::open(opts, uuid, data, peer, Arc::new(std::sync::atomic::AtomicBool::new(false))) {
             Ok(s) => (s, session),

@@ -374,7 +374,7 @@ fn nether_portal_exit_is_clamped_by_the_arrival_worlds_border() {
     let _ = run(&mut p, "worldborder set 1000");
     let _ = run(&mut p, "execute in minecraft:the_nether run tp @a 200.5 80 0.5");
     assert_eq!(p.s.dim.name, NETHER, "player not in the Nether");
-    let exit = p.s.nether_destination([200, 80, 0], [200.5, 80.0, 0.5], 0.6, 1.8, false).expect("portal exit");
+    let exit = p.s.nether_destination([200, 80, 0], [200.5, 80.0, 0.5], 0.6, 1.8, false, true).expect("portal exit");
     assert_eq!(exit.dim, OVERWORLD);
     assert!(exit.pos[0] > 480.0 && exit.pos[0] < 500.0, "exit x {} not near the overworld border", exit.pos[0]);
     assert!(exit.pos[1] < 0.0, "exit y {}: built in the air instead of on the flat ground", exit.pos[1]);
@@ -389,10 +389,10 @@ fn nether_portal_ticket_sits_at_the_portal_block_found() {
     let (mut p, _dir) = new_world("portal-ticket-block");
     let _ = run(&mut p, "execute in minecraft:the_nether run tp @a 20.5 80 0.5");
     assert_eq!(p.s.dim.name, NETHER, "player not in the Nether");
-    let built = p.s.nether_destination([20, 80, 0], [20.5, 80.0, 0.5], 0.6, 1.8, false).expect("portal built");
+    let built = p.s.nether_destination([20, 80, 0], [20.5, 80.0, 0.5], 0.6, 1.8, false, true).expect("portal built");
     assert_eq!(built.ticket, Some(TicketSpot::AtArrival), "a built portal holds the ticket at the arrival");
     assert_eq!(built.ticket_pos(), Some(built.pos));
-    let found = p.s.nether_destination([20, 80, 0], [20.5, 80.0, 0.5], 0.6, 1.8, false).expect("portal found");
+    let found = p.s.nether_destination([20, 80, 0], [20.5, 80.0, 0.5], 0.6, 1.8, false, true).expect("portal found");
     let Some(TicketSpot::AtPortalBlock(block)) = found.ticket else {
         panic!("an existing portal holds the ticket at the arrival: {:?}", found.ticket)
     };

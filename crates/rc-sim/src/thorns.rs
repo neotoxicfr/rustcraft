@@ -43,7 +43,7 @@ impl Server {
     /// `ty`: a mob still in the list (shooter gone or the player itself: nothing).
     pub(crate) fn player_thorns_by(&mut self, by: Option<Ent>, ty: &str) {
         if matches!(by, Some(Ent::Mob(_))) {
-            self.post_attack_by(Ent::Player, by, ty);
+            self.post_attack_by(Ent::Player, by, ty, None);
         }
     }
 }
