@@ -475,9 +475,9 @@ impl Server {
         }
     }
 
-    /// Nearest existing portal: square of radius 16 (towards
-    /// the Nether) or 128, present chunks (finished or not) read without generation; the nearest then the lowest, then
-    /// the first in the game's walk of the chunks (row by row along z, each row along x).
+    /// Nearest existing portal: square of radius 16 (towards the Nether) or 128, present chunks
+    /// (finished or not) read without generation; the nearest then the lowest, then the first in the
+    /// game's walk of the chunks (row by row along z, each row along x).
     pub(crate) fn find_closest_portal(&mut self, approx: P, to_nether: bool) -> Option<P> {
         self.find_closest_portal_with(approx, to_nether, portal_search_memory_enabled())
     }

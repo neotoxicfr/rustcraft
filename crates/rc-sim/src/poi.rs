@@ -963,8 +963,8 @@ impl Server {
     }
 
     /// Indexes a loaded chunk: sections read from `poi/` kept if valid, otherwise scanned (what is
-    /// recorded at a position that still has some point of interest stays, type and tickets). True if the chunk is indexed afterwards
-    /// (false: not loaded).
+    /// recorded at a position that still has some point of interest stays, type and tickets). True
+    /// if the chunk is indexed afterwards (false: not loaded).
     pub(crate) fn poi_ensure(&mut self, cx: i32, cz: i32) -> bool {
         if self.mobs.poi.indexed.contains(&(cx, cz)) {
             return true;
