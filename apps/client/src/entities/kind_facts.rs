@@ -71,7 +71,7 @@ pub enum MotionFamily {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct KindFacts {
     pub pick: PickRule,
-    /// Aimed-at box inflated by 1 (fireballs, wind charges).
+    /// Aimed-at box inflated by 1: every projectile one can aim at.
     pub pick_radius_one: bool,
     /// The `player` type (remote players).
     pub player: bool,
@@ -105,7 +105,7 @@ impl KindFacts {
         let vehicle_like = name.ends_with("boat") || name.ends_with("raft") || name.ends_with("minecart");
         KindFacts {
             pick: pick_rule(name, living, vehicle_like),
-            pick_radius_one: matches!(name, "fireball" | "wind_charge" | "breeze_wind_charge"),
+            pick_radius_one: matches!(name, "shulker_bullet" | "fireball" | "wind_charge" | "breeze_wind_charge"),
             player: name == "player",
             avatar: matches!(name, "player" | "mannequin"),
             boat_or_raft: name.ends_with("boat") || name.ends_with("raft"),

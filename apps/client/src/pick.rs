@@ -635,6 +635,11 @@ pub fn pick_along<'a>(
     }
 }
 
+/// The box of one of these entities, inflated by its selection radius, holds the eyes `eye`.
+pub fn holds_eyes(eye: [f64; 3], mut entities: impl Iterator<Item = Candidate>) -> bool {
+    entities.any(|c| contains(&inflate(&c.bb, c.radius), eye))
+}
+
 /// Block returned by attack targeting: missed beyond the block range.
 fn filter_block(block: Option<Hit>, eye: [f64; 3], range: f64) -> Hit {
     match block {
