@@ -494,15 +494,15 @@ fn sprites_are_cut_like_in_the_game() {
         at([0.0, 3.0, 3.0, 14.0], [0.0, 3.0]),
         at([0.0, 17.0, 3.0, 14.0], [0.0, 3.0]),
         at([0.0, 31.0, 3.0, 6.0], [0.0, 3.0]),
-        at([207.0, 3.0, 3.0, 14.0], [197.0, 3.0]),
-        at([207.0, 17.0, 3.0, 14.0], [197.0, 3.0]),
-        at([207.0, 31.0, 3.0, 6.0], [197.0, 3.0]),
         at([3.0, 3.0, 194.0, 14.0], [3.0, 3.0]),
         at([3.0, 17.0, 194.0, 14.0], [3.0, 3.0]),
         at([3.0, 31.0, 194.0, 6.0], [3.0, 3.0]),
         at([197.0, 3.0, 10.0, 14.0], [3.0, 3.0]),
         at([197.0, 17.0, 10.0, 14.0], [3.0, 3.0]),
         at([197.0, 31.0, 10.0, 6.0], [3.0, 3.0]),
+        at([207.0, 3.0, 3.0, 14.0], [197.0, 3.0]),
+        at([207.0, 17.0, 3.0, 14.0], [197.0, 3.0]),
+        at([207.0, 31.0, 3.0, 6.0], [197.0, 3.0]),
     ];
     check("widget/button", &button(210.0, 40.0), &large);
     check("widget/button", &button(0.0, 20.0), &[]);
@@ -515,6 +515,31 @@ fn sprites_are_cut_like_in_the_game() {
     let name = "hud/experience_bar_progress";
     let progress = |g: &mut Gui| g.sprite_region(name, 182.0, 5.0, 91.0, 0.0, 5.0, 6.0, 50.0, 5.0);
     check(name, &progress, &[([5.0, 6.0, 50.0, 5.0], [0.5, 0.0, 141.0 / 182.0, 1.0])]);
+}
+
+/// Without packs: a border goes to the half of the size in whole units, and what is left between two borders is the inside.
+#[test]
+fn borders_of_a_small_sprite_stop_at_whole_units() {
+    let Some(install) = installed() else { return };
+    let shaders = accepted_pack(&install, &witness_pack(&install, "small"));
+    let Some(card) = cards().into_iter().next() else { return };
+    let mut screen = Screen::new(&card, game(&install), &shaders, DRAWN);
+    let mut ours = our_gui(&screen.env);
+    ours.scale_option = 2;
+    ours.begin(W, H);
+    ours.sprite("widget/button", 10.0, 10.0, 5.0, 5.0, 0xffff_ffff);
+    // Place, place in the image of 200 by 20, size.
+    for (x, u, w) in [(0.0, 0.0, 2.0), (2.0, 2.0, 1.0), (3.0, 198.0, 2.0)] {
+        for (y, v, h) in [(0.0, 0.0, 2.0), (2.0, 2.0, 1.0), (3.0, 18.0, 2.0)] {
+            ours.sprite_region("widget/button", 200.0, 20.0, u, v, 30.0 + x, 10.0 + y, w, h);
+        }
+    }
+    let image = draw_ours(&screen.env, &mut ours, &mut screen.up);
+    let at = |left: u32| -> Vec<[u8; 4]> {
+        (20..30).flat_map(|y| (left..left + 10).map(move |x| (x, y))).map(|(x, y)| texel(&image, x, y)).collect()
+    };
+    assert!(at(60).iter().all(|&texel| texel != BEHIND));
+    assert_eq!(at(20), at(60));
 }
 
 /// What limits a face is a rectangle of whole units, not a cut of its corners; what it hides is not drawn at all.

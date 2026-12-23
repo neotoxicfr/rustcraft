@@ -1490,10 +1490,12 @@ impl Gui {
                 if w == sw && h == sh {
                     return self.sprite_part(&s, [x, y, x + w, y + h], [0.0, 0.0, 1.0, 1.0], c);
                 }
-                let l = (border[0] as f32).min(w / 2.0);
-                let t = (border[1] as f32).min(h / 2.0);
-                let r = (border[2] as f32).min(w / 2.0);
-                let b = (border[3] as f32).min(h / 2.0);
+                // Whole units: a border never goes past the middle.
+                let half = |size: f32| (size as i32 / 2) as f32;
+                let l = (border[0] as f32).min(half(w));
+                let t = (border[1] as f32).min(half(h));
+                let r = (border[2] as f32).min(half(w));
+                let b = (border[3] as f32).min(half(h));
                 let xs = [x, x + l, x + w - r, x + w];
                 let ys = [y, y + t, y + h - b, y + h];
                 let fu = [0.0, l / sw, 1.0 - r / sw, 1.0];

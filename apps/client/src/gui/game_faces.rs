@@ -239,7 +239,7 @@ impl Gui {
             (true, true) => &[(3, 3)],
             (false, true) => &[(0, 3), (1, 3), (2, 3)],
             (true, false) => &[(3, 0), (3, 1), (3, 2)],
-            (false, false) => &[(0, 0), (1, 0), (2, 0), (0, 2), (1, 2), (2, 2), (0, 1), (2, 1), (1, 1)],
+            (false, false) => &[(0, 0), (1, 0), (2, 0), (0, 2), (1, 2), (2, 2), (0, 1), (1, 1), (2, 1)],
         };
         for &(i, j) in parts {
             let ([dx, width, u, across], [dy, height, v, down]) = (columns[i], rows[j]);

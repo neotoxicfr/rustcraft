@@ -446,8 +446,8 @@ panorama.
   - The sprites are on the atlases `gui`, `map_decorations` and `banner_patterns`; every other image is one of its own, that
     repeats past its edges unless its `.mcmeta` says `clamp`. A repeated background is thus a single face, whose coordinates go
     past 1; only the background of a tab of the advancements has a face per tile.
-  - A sprite with borders or tiles: the corners, the first and last edges, then the middle, tiles column after column. A part of it is
-    the whole sprite behind a scissor.
+  - A sprite with borders or tiles: the four corners with the top and bottom edges, row by row, then the left edge, the middle and the
+    right edge, tiles column after column. A part of it is the whole sprite behind a scissor.
   - Items are images that the game has drawn itself: their first row is at the bottom, so their coordinates are turned over.
   - Panorama: a cube of six faces, its veil being the first shape of the interface.
   - Drawn aside in an image of their place times the interface scale, one image for each, then shown as one face of
@@ -476,6 +476,10 @@ panorama.
 - The flag shown in the loom is a flat drawing of ours, in an image that the program of the pack shows (§ 6.3), but it does not go
   through `entity`; the slices of the pie chart of the debug screen go through `position_color` only when the pack also
   replaces a program of the interface.
+- Within one layer the game sorts the faces of the interface by scissor, pipeline and image; ours keep the order in which they
+  are asked for. They do not overlap: only a program that reads the number of the vertices can tell.
+- The face of a player shown in the interface is an image of 8 by 8 of ours, hat included. The game shows two parts of the whole skin
+  (64 by 64), the head then the hat: only a program that reads the size of the image or its coordinates can tell.
 - Bench: `crates/rc-client/examples/pack_mock.rs` (fake server that pushes packs in
   configuration), demonstrations `RUSTCRAFT_RELOADTEST`, `RUSTCRAFT_PACKPROMPT`,
   `RUSTCRAFT_PACKSCREEN`.
