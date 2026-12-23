@@ -250,6 +250,21 @@ server told **0**: refusing would shut the player out of a server that requires 
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use, but nothing draws
 with them yet.
 
+**Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
+loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
+sent and nothing waits for it. The most serious case, of the highest pack:
+
+1. compiler of the game not found: repeated at every load, since the player can repair it;
+2. some of the shaders are not drawn with (all of them for now);
+3. the terrain is drawn the way of the pack: fewer frames, more memory;
+4. another costly family is (interface, text, entities, items...).
+
+Nothing for what costs nothing (screen effects, light, sky), nor for shaders the game does not draw with either: left
+from another version, or an effect that cannot be read. A pack is spoken of once: the fingerprint of its shaders and
+effects (neither its name nor its other files) is added to `shader_warnings.txt` in the cache folder. The sentence is in
+French when the language of the game is a French one, in English otherwise; the packs screen shows it over the name of
+the pack, whose files are looked at on another thread the first time the mouse gets there.
+
 ## 7. Known differences in Rustcraft
 
 - No merging between packs (languages, `sounds.json`, fonts, atlases): the first file found
