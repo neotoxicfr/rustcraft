@@ -612,7 +612,9 @@ impl Blocks {
         let raw = data.block_tags();
         let mut resolving = Vec::new();
         for name in raw.keys() {
-            resolve_tag(name, &raw, &by_name, v.blocks.len(), &mut tags, &mut tag_by_name, &mut resolving)?;
+            // A data pack's tag missing one of its references is left out, like the game: what asks
+            // for it by name says so.
+            let _ = resolve_tag(name, &raw, &by_name, v.blocks.len(), &mut tags, &mut tag_by_name, &mut resolving);
         }
         let tag = |n: &str| -> BlockSet { tag_by_name.get(n).map(|&i| tags[i as usize].0.clone()).unwrap_or_default() };
         let motion = tag("minecraft:blocks_motion_in_heightmap");

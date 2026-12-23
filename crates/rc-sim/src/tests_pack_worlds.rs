@@ -697,6 +697,7 @@ fn a_tag_without_its_entries_refuses_the_world() {
     w.write("data/minecraft/tags/timeline/in_end.json", br#"{"values":[{"id":"t:lost","required":"no"}]}"#);
     w.write("data/t/tags/timeline/mine.json", lost_tag.as_bytes());
     w.write("data/t/tags/item/mine.json", lost.as_bytes());
+    w.write("data/t/tags/block/mine.json", lost.as_bytes());
     assert_eq!(check(&w), Ok(()));
     let p = w.open();
     assert!(p.s.dim_kind().day, "the timelines of the game kept");
