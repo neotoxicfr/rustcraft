@@ -128,6 +128,12 @@ pub(crate) fn rider_attach(r: &Entity, scale: f64) -> f64 {
     seats::vehicle_attach(&r.kind, r.baby()) * own_stretch(r) * scale
 }
 
+/// Width and height of the box the steered vehicle `e` collides with, its scale attribute included.
+pub(crate) fn collision_size(e: &Entity, table: &[[f32; 4]]) -> (f64, f64) {
+    let s = e.size(table);
+    (f64::from(s.w), f64::from(s.h))
+}
+
 /// What the size of a phantom, or the leap of a goat, does to its attachment points.
 fn own_stretch(e: &Entity) -> f64 {
     f64::from(match e.kind.as_str() {
@@ -561,12 +567,6 @@ impl App {
         self.renderer.as_ref().and_then(|r| r.entities.as_ref()).map_or(&[][..], |e| e.dims.as_slice())
     }
 
-    /// Width (dimension table) and current height of an entity.
-    fn width_height(&self, e: &Entity) -> (f64, f64) {
-        let s = e.base_size(self.dims_table());
-        (f64::from(s.w), f64::from(s.h))
-    }
-
     /// Scale of another entity as the game reads it for seats: the synchronised attribute in
     /// single precision, brought within its type's limits (1 without the entity).
     fn entity_scale(&self, id: i32) -> f32 {
@@ -711,7 +711,7 @@ impl App {
     fn simulate(&mut self, root: i32) -> f32 {
         let Some(e) = self.entities.map.get(&root) else { return 0.0 };
         let Some(kind) = mount_kind(&e.kind) else { return 0.0 };
-        let (w, h) = self.width_height(e);
+        let (w, h) = collision_size(e, self.dims_table());
         let mut m = match self.riding.sim.take() {
             Some((id, m)) if id == root && m.kind == kind => m,
             _ => {

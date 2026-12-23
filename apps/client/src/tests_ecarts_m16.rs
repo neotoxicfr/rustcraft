@@ -5,7 +5,7 @@ use rc_client::EntityEvent;
 use rc_proto_v777::entity::{AddEntity, Meta};
 
 use crate::entities::{Entities, Entity};
-use crate::riding::{passenger_point, rider_attach};
+use crate::riding::{collision_size, passenger_point, rider_attach};
 
 /// Dimensions of the only type of these worlds: width, height, eyes, name.
 type Dims = [f32; 4];
@@ -82,4 +82,14 @@ fn scale_size_and_pose_move_the_seat() {
     assert_seat(seat(&sniffer, [1.9, 1.75, 1.05, 1.75]), [0.0, 1.35, 0.0], "a digging sniffer");
     let goat = entity("goat", vec![(6, Meta::Pose(6))]);
     assert_seat(seat(&goat, [0.9, 1.3, 1.105, 1.3]), [0.0, 1.1125 * 0.7, 0.0], "a leaping goat");
+}
+
+/// A steered mount collides with the box its scale attribute gives it. Before: with that of its type, so
+/// a small horse was stopped where it fits, and a large one ran into walls until the server put it back.
+#[test]
+fn a_steered_mount_collides_at_its_scale() {
+    let mut horse = entity("horse", Vec::new());
+    assert_eq!(collision_size(&horse, &[[1.5, 1.5, 1.5, 1.5]]), (1.5, 1.5));
+    horse.scale = 0.5;
+    assert_eq!(collision_size(&horse, &[[1.5, 1.5, 1.5, 1.5]]), (0.75, 0.75));
 }
