@@ -38,6 +38,10 @@ fn world(tag: &str) -> Probe {
 /// `summon` of what stands in an End portal next to the player.
 fn on_portal(p: &mut Probe, what: &str, nbt: &str) {
     run(p, "setblock 3 -60 3 minecraft:end_portal");
+    summon_in_portal(p, what, nbt);
+}
+
+fn summon_in_portal(p: &mut Probe, what: &str, nbt: &str) {
     let [x, y, z] = IN_PORTAL;
     run(p, &format!("summon {what} {x} {y} {z} {{NoGravity:1b{nbt}}}"));
 }
@@ -381,6 +385,103 @@ fn a_gateway_moves_a_boat_and_its_riders_in_place() {
     assert_eq!(told, [(arrived, rel::DELTA | rel::ROTATION)], "the pilot is told the passage itself");
 }
 
+/// A farmer in a minecart, its trade screen open to the player, who gets a discount.
+fn farmer_trading_in_a_minecart(p: &mut Probe, pos: [f64; 3]) -> (i32, i32) {
+    let [x, y, z] = pos;
+    let offers = "Offers:{Recipes:[{buy:{id:\"minecraft:wheat\",count:20},sell:{id:\"minecraft:emerald\",count:1},maxUses:16}]}";
+    let farmer = format!("{{id:\"minecraft:villager\",VillagerData:{{profession:\"minecraft:farmer\",level:1,type:\"minecraft:plains\"}},{offers}}}");
+    run(p, &format!("summon minecraft:minecart {x} {y} {z} {{NoGravity:1b,Passengers:[{farmer}]}}"));
+    let (cart, villager) = (last_vehicle(p), last_mob(p, Kind::Villager));
+    trade_with(&mut p.s, villager);
+    p.s.mobs.get_mut(villager).and_then(|m| m.npc.as_mut()).expect("trader").offers.as_mut().expect("offers")[0]
+        .special = -3;
+    (cart, villager)
+}
+
+/// A click on a trader opens its screen.
+#[track_caller]
+fn trade_with(s: &mut Server, id: i32) {
+    with_mob(s, id, |s, m| assert_eq!(s.npc_interact(m, ""), Some(true)));
+    assert!(trades(s, id), "the trader trades");
+    assert!(s.life.menu.as_ref().is_some_and(|m| m.merchant.is_some()), "its screen is open");
+}
+
+fn trades(s: &Server, id: i32) -> bool {
+    s.npc_trading(s.mob_ref(id).expect("trader"))
+}
+
+/// A villager carried through a portal while the player trades with it stops trading: the screen
+/// closes, its discounts go, and it trades again where it arrives. Before: it went on "trading" with
+/// nobody in the other world, and refused every trade there.
+#[test]
+fn a_trader_that_changes_world_stops_trading() {
+    let mut p = world("m05-trade-portal");
+    run(&mut p, "setblock 3 -60 3 minecraft:end_portal");
+    let (_, villager) = farmer_trading_in_a_minecart(&mut p, IN_PORTAL);
+    p.s.carts_portal_tick();
+    assert!(p.s.mob_ref(villager).is_none(), "setup: the villager passed");
+    assert!(p.s.life.menu.is_none(), "the screen is closed");
+    p.s.in_world(END, |s| {
+        assert!(!trades(s, villager), "trades no more");
+        let n = s.mob_ref(villager).and_then(|m| m.npc.as_ref()).expect("trader");
+        assert_eq!(n.offers.as_ref().expect("offers")[0].special, 0, "discount gone");
+    });
+    p.s.change_dimension(arrival(END, [100.5, 50.0, 0.5]));
+    trade_with(&mut p.s, villager);
+}
+
+/// The same within one world, by a gateway or a command, however near the player still is. Before:
+/// the screen stayed open.
+#[test]
+fn a_trader_that_teleports_stops_trading() {
+    let mut p = world("m05-trade-gateway");
+    run(&mut p, "setblock 3 -60 3 minecraft:end_gateway{exit_portal:[I;2,-60,2],ExactTeleport:1b}");
+    let (cart, villager) = farmer_trading_in_a_minecart(&mut p, IN_PORTAL);
+    p.s.carts_portal_tick();
+    assert_eq!(p.s.cart_ref(cart).expect("minecart").pos, [2.5, -60.0, 2.5], "setup: passed");
+    assert!(!trades(&p.s, villager) && p.s.life.menu.is_none(), "by a gateway");
+
+    run(&mut p, "kill @e[type=minecraft:minecart]");
+    trade_with(&mut p.s, villager);
+    run(&mut p, "tp @e[type=minecraft:villager] 1 -60 1");
+    assert_eq!(at(&p.s, villager), [1.5, -60.0, 1.5], "setup: moved");
+    assert!(!trades(&p.s, villager) && p.s.life.menu.is_none(), "by a command");
+}
+
+/// Under `tick freeze`, what carries a player still ticks, portals included; everything else stays.
+/// Before: no portal took a ridden horse or a minecart until the game ran again.
+#[test]
+fn a_frozen_game_still_takes_the_vehicle_of_a_player_through() {
+    let mut p = world("m05-frozen");
+    on_portal(&mut p, "minecraft:cow", "");
+    summon_in_portal(&mut p, "minecraft:minecart", "");
+    summon_in_portal(&mut p, "minecraft:horse", ",Tame:1b");
+    let (cow, empty) = (last_mob(&p, Kind::Cow), last_vehicle(&p));
+    let horse = last_mob(&p, Kind::Horse);
+    p.s.cmd.ticking.set_frozen(true);
+    p.s.cmd.ticking.tick();
+    p.s.mobs_portal_tick();
+    p.s.carts_portal_tick();
+    assert!(p.s.mob_ref(horse).is_some(), "nobody on it yet: frozen");
+    assert!(p.s.mob_ref(cow).is_some() && p.s.cart_ref(empty).is_some(), "frozen");
+    with_mob(&mut p.s, horse, |s, m| assert!(s.player_start_riding(m), "setup: in the saddle"));
+    p.s.dims_tick();
+    assert_eq!(p.s.dim.name, END, "the horse passes with its player");
+    assert_eq!(p.s.mobs.mounts.riding.vehicle, Some(horse), "in the saddle");
+    p.s.in_world(OVERWORLD, |s| {
+        assert!(s.mob_ref(cow).is_some() && s.cart_ref(empty).is_some(), "the others stay");
+    });
+
+    let mut p = world("m05-frozen-cart");
+    on_portal(&mut p, "minecraft:minecart", "");
+    let cart = last_vehicle(&p);
+    with_boat(&mut p.s, cart, |s, c| assert!(s.player_start_riding_cart(c), "setup: aboard"));
+    p.s.cmd.ticking.set_frozen(true);
+    p.s.cmd.ticking.tick();
+    p.s.dims_tick();
+    assert_eq!((p.s.dim.name.as_str(), p.s.pcart.vehicle), (END, Some(cart)), "the minecart too");
+}
+
 // ---------- Boats on a lead ----------
 
 /// A lead in hand ties the boat clicked instead of boarding it; the next click unties it, the lead
@@ -642,6 +743,33 @@ fn a_fence_knot_does_not_outlive_the_passage_of_its_animal() {
     assert_eq!(p.s.knot_at(fence), None, "the knot is gone");
     let anchor = p.s.in_world(END, |s| s.mob_ref(cow).and_then(|m| m.leash.as_ref()).map(|l| (l.holder, l.anchor)));
     assert_eq!(anchor, Some((None, Anchor::Pos(fence))));
+    p.s.in_world(END, |s| {
+        with_mob(s, cow, |s, m| {
+            m.set_pos([100.5, 49.0, 0.5]);
+            s.leash_tick(m);
+            assert_eq!(m.leash, None, "tied again to the place of the fence, too far: it snaps");
+        });
+        assert_eq!(leads_dropped(s), 1, "the lead falls there");
+        assert_eq!(s.knot_at(fence), None, "and the new knot goes");
+    });
+}
+
+/// A player who watches the end credits is out of its world: the animals it holds are let go, their
+/// leads fall. Before: they stayed held until it reappeared.
+#[test]
+fn the_credits_let_go_of_the_animals_held() {
+    let mut p = world("m05-credits-lead");
+    let cow = spawn(&mut p, Kind::Cow, [2.5, G, 2.5]);
+    let me = Anchor::Uuid(p.s.uuid);
+    p.s.mobs.get_mut(cow).expect("cow").leash = Some(Leash::new(Some(Holder::Player), me));
+    with_mob(&mut p.s, cow, |s, m| s.leash_tick(m));
+    assert_eq!(leads_dropped(&p.s), 0, "setup: held");
+    p.s.dims.won_game = true;
+    with_mob(&mut p.s, cow, |s, m| {
+        s.leash_tick(m);
+        assert_eq!(m.leash, None, "let go");
+    });
+    assert_eq!(leads_dropped(&p.s), 1);
 }
 
 // ---------- Portal delay of a mob that changes form ----------

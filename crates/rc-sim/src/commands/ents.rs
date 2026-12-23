@@ -568,6 +568,14 @@ impl Server {
                 let _ = self.on_player(e, |sv| sv.ent_teleport(E::Player, pos, rot));
             }
             E::Mob(i) => {
+                // A trader moved by a command stops trading, wherever it lands.
+                if self.mobs.get(i).is_some_and(|m| self.npc_trading(m))
+                    && let Some(slot) = self.mob_index(i)
+                    && let Some(mut m) = self.mobs.list.take(slot)
+                {
+                    self.npc_stop_trading(&mut m);
+                    self.mobs.list.put(slot, m);
+                }
                 if let Some(m) = self.mobs.get_mut(i) {
                     m.set_pos(pos);
                     m.old = pos;

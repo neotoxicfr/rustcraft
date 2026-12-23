@@ -950,8 +950,10 @@ impl Server {
         if runs {
             self.gateways_tick();
             self.drops_portal_tick();
-            self.mobs_portal_tick();
-            self.carts_portal_tick(); // G5-F06
+        }
+        self.mobs_portal_tick(); // frozen too: a vehicle that carries a player still ticks
+        self.carts_portal_tick(); // G5-F06
+        if runs {
             self.crystals_portal_tick();
         }
         self.player_portal_tick();
@@ -1152,11 +1154,15 @@ impl Server {
         if runs {
             self.tick_block_entities();
         }
-        if runs && !portals_already_ticked {
-            self.drops_portal_tick();
-            self.mobs_portal_tick();
+        if !portals_already_ticked {
+            if runs {
+                self.drops_portal_tick();
+            }
+            self.mobs_portal_tick(); // frozen too, like the walk above
             self.carts_portal_tick();
-            self.crystals_portal_tick();
+            if runs {
+                self.crystals_portal_tick();
+            }
         }
         // Every family walked: when the world goes back to a parked tick, what no longer ticks
         // there leaves the list again (`walk_park_sweep`).

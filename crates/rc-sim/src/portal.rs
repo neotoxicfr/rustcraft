@@ -1599,13 +1599,15 @@ impl Server {
     }
 
     /// Minecarts and boats in a portal (return delay 10 like any vehicle): the vehicle passes with
-    /// everything it carries, mobs and players, who stay seated.
+    /// everything it carries, mobs and players, who stay seated. Frozen (`tick freeze`), only one
+    /// that carries a player passes.
     pub(crate) fn carts_portal_tick(&mut self) {
+        let runs = self.cmd.ticking.runs();
         let mut i = 0;
         while i < self.carts.list.len() {
             let Some((id, at, (width, height))) = self.carts.list[i]
                 .as_ref()
-                .filter(|c| !c.removed)
+                .filter(|c| !c.removed && (runs || self.passengers_carry_player(&c.passengers, c.id)))
                 .map(|c| (c.id, Stance { pos: c.pos, yaw: c.yaw, pitch: c.pitch }, c.kind.size()))
             else {
                 i += 1;
@@ -1754,6 +1756,9 @@ impl Server {
 
     /// Mob `m`, out of its slot, passes by `t` after its riders; it forgets the world it leaves.
     fn mob_passes(&mut self, mut m: Box<Mob>, t: &Transition, leaves: bool, aboard: &mut Aboard) -> Box<Mob> {
+        // Whoever teleports stops trading: the flag would follow a trader into a world where nothing
+        // clears it, and it would refuse every trade there.
+        self.npc_stop_trading(&mut m);
         let riders = m.mount.passengers.clone();
         if leaves && m.kind == crate::mobs::species::Kind::HappyGhast && !riders.is_empty() {
             // It feels its riders get off here, all of them, and get on again where it arrives.
@@ -1944,11 +1949,14 @@ impl Server {
 
     /// Mobs in a portal: passage (same rules as items), with everything they carry, mobs and
     /// players, who stay seated. A mount ridden first by a player returns as soon as that player
-    /// could (10 ticks).
+    /// could (10 ticks). Frozen (`tick freeze`), only a mob that carries a player passes.
     pub(crate) fn mobs_portal_tick(&mut self) {
+        let runs = self.cmd.ticking.runs();
         let mut i = 0;
         while i < self.mobs.list.len() {
-            let Some(m) = self.mobs.list.get(i).filter(|m| !m.removed && !m.dead) else {
+            let Some(m) =
+                self.mobs.list.get(i).filter(|m| !m.removed && !m.dead && (runs || self.carries_player(m)))
+            else {
                 i += 1;
                 continue;
             };
