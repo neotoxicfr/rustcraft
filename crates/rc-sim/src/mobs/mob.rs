@@ -1115,6 +1115,9 @@ impl Mob {
             wither: super::wither::Wither::default(),
             leash: None,
         };
+        if kind.is_cube() {
+            m.cube.dir = super::cubes::first_direction(&mut m.rng);
+        }
         if super::recent::handles(kind) {
             super::recent::on_new(&mut m);
         }

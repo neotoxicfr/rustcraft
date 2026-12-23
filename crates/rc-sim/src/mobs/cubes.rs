@@ -105,8 +105,7 @@ impl Default for CubeState {
             squish: 0.0,
             o_squish: 0.0,
             target_squish: 0.0,
-            // `180 × yaw / π` at construction, yaw still zero: 0 (game default, kept).
-            dir: 0.0,
+            dir: 0.0, // drawn with the mob (`first_direction`)
             jump_delay: 0,
             aggressive: false,
             age_locked: false,
@@ -126,6 +125,13 @@ impl Default for CubeState {
             last_body: None,
         }
     }
+}
+
+/// The direction a cube turns to from its first tick, until its goals choose another: the angle, in
+/// radians, that every creature is made with, brought to degrees for the cubes alone.
+pub(crate) fn first_direction(rng: &mut super::jrand::JRand) -> f32 {
+    let made_with = rng.next_float() * std::f32::consts::TAU;
+    180.0 * made_with / std::f32::consts::PI
 }
 
 /// World data for the cubes (seed, known player speed, archetypes).

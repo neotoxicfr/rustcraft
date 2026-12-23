@@ -302,9 +302,11 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// Then ECART-M12: the server simulates the player's velocity, sent at the tracking that follows a
 /// hurt; with the former damping and sending alone put back 28d57d48…eb81, 337,239 comes back
 /// (measured).
+/// Then ECART-CP-02R: the cubes start with a direction of their own; without it b5f36125…2441, 337,243
+/// comes back (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("b5f36125b6094a66152ec95faa9a78906e8518ab8da942e853b96c176d292441", 337_243);
+    ("113e1dc97c3aef705b09e1b4423c26b7e3418c1dfe068792b95e5c5ad769fe48", 331_778);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

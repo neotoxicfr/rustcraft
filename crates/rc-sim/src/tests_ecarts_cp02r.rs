@@ -5,7 +5,9 @@
 use rc_proto_v777::entity::Meta;
 
 use crate::blocks::probe::Probe;
+use crate::mobs::jrand::JRand;
 use crate::mobs::mob::Mob;
+use crate::mobs::mth;
 use crate::mobs::species::Kind;
 use crate::tests_g3f13::{finish, open, reopen};
 
@@ -33,6 +35,11 @@ fn saved_and_reopened(p: Probe, dir: &std::path::Path) -> Probe {
     let data = p.s.data.clone();
     drop(p);
     reopen(dir, data)
+}
+
+/// Angle between two headings, whatever the number of turns.
+fn turn_between(a: f32, b: f32) -> f32 {
+    mth::wrap(a - b).abs()
 }
 
 /// A mob read from a compound has the health of the maximum that compound gives it: all of it
@@ -77,5 +84,30 @@ fn a_boosted_mob_keeps_its_health_across_a_save() {
     assert_eq!((zombie.health, zombie.max_health()), (40.0, 40.0));
     cmd(&mut p, "effect clear @e[type=minecraft:zombie]");
     assert_eq!((the(&p, Kind::Zombie).health, the(&p, Kind::Zombie).max_health()), (20.0, 20.0));
+    finish(p, dir);
+}
+
+/// A cube turns from its first tick to a direction drawn when it is made (a quarter turn per tick at
+/// most), long before its goals choose one on the ground. Before: always to the south.
+#[test]
+fn a_new_cube_turns_to_the_direction_it_was_made_with() {
+    // The angle every creature draws, in radians, then in degrees.
+    let drawn = 180.0 * (JRand::new(42).next_float() * std::f32::consts::TAU) / std::f32::consts::PI;
+    for kind in [Kind::Slime, Kind::MagmaCube, Kind::SulfurCube] {
+        let cube = Mob::new(kind, 7, 1, [0.5, 64.0, 0.5], 0.0, JRand::new(42));
+        assert_eq!(cube.cube.dir, drawn, "{kind:?}");
+    }
+    let (mut p, dir) = open("cp02r-cubes");
+    for x in 4..12 {
+        cmd(&mut p, &format!("summon minecraft:slime {x}.5 -20 0.5 {{PersistenceRequired:1b}}"));
+    }
+    let wanted: Vec<f32> = p.s.mobs.of_kind(Kind::Slime).map(|m| m.cube.dir).collect();
+    game_ticks(&mut p, 4); // still falling
+    let turned: Vec<f32> = p.s.mobs.of_kind(Kind::Slime).map(|m| m.yaw).collect();
+    assert_eq!(turned.len(), 8);
+    for (yaw, dir) in turned.iter().zip(&wanted) {
+        assert!(turn_between(*yaw, *dir) < 1e-3, "turned to {yaw}, wanted {dir}");
+    }
+    assert!(turned.iter().any(|yaw| turn_between(*yaw, turned[0]) > 1.0), "all the same way: {turned:?}");
     finish(p, dir);
 }
