@@ -32,6 +32,11 @@ receives and draws to), needed only when a resource pack replaces shaders. `rc_d
 it at that moment, once per version (about 2.5 s), and keeps `shader_pipelines.bin` next to `data.bin`
 under a fingerprint of its own: changing it does not rebuild `data.bin`.
 
+`datafix_tables/DatafixTablesExtractor.java` too: it takes out the three long tables that the conversion
+of worlds from before 1.13 reads (block numbers, items by damage value, item numbers). `rc_data::datafix_tables`
+runs it when the first such file is converted, without starting the game (about 3 s), and keeps `datafix_tables.bin`;
+`tables.py`, next to it, runs it by hand.
+
 `datafix_oracle/` (development tool, run by hand through its `oracle.py`) calls the game's own data
 conversion on NBT files we write, to give the reference outputs of the `rc-datafix` comparison
 tests (`docs/specs/datafix.md`, Proof). Its tests: `test_oracle.py`, in the same folder.

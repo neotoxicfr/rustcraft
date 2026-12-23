@@ -4,12 +4,10 @@
 //! seconds), the answer stays in the cache. The ordinary preparation never does it.
 
 use std::path::Path;
-use std::process::Command;
-use std::sync::{Mutex, PoisonError};
 
 use crate::bin::R;
-use crate::prepare::{Install, absolute, cache_root, client_classpath, fnv_sources, locate, run_java};
-use crate::{Error, Result};
+use crate::prepare::{Install, cache_root, client_classpath, locate};
+use crate::{Error, Result, on_demand};
 
 const PIPELINE_EXTRACTOR_SRC: &str = include_str!("../../../tools/extractor/PipelineExtractor.java");
 
@@ -196,43 +194,14 @@ fn load_or_extract(
     source: &str,
     extract: impl FnOnce() -> Result<Vec<u8>>,
 ) -> Result<ShaderTable> {
-    // Several callers at once: the first one extracts, the others read its file.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    let path = dir.join("shader_pipelines.bin");
-    let fingerprint = fnv_sources(&[version, source]).to_le_bytes();
-    if let Ok(bytes) = std::fs::read(&path)
-        && let Some(body) = bytes.strip_prefix(&fingerprint)
-        && let Ok(table) = decode(body, version)
-    {
-        return Ok(table);
-    }
-    let body = extract()?;
-    let table = decode(&body, version)?;
-    std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
-    let tmp = dir.join(format!("shader_pipelines-{}.tmp", std::process::id()));
-    std::fs::write(&tmp, [&fingerprint[..], &body].concat()).map_err(|e| Error::io(&tmp, e))?;
-    std::fs::rename(&tmp, &path).map_err(|e| Error::io(&path, e))?;
-    Ok(table)
+    on_demand::load_or_extract(dir, "shader_pipelines", &[version, source], |body| decode(body, version), extract)
 }
 
-/// Runs the extractor in a folder of `dir` of its own (two clients may do it at once), removed afterwards.
 fn extract(install: &Install, dir: &Path) -> Result<Vec<u8>> {
     let java = install.java.as_deref().ok_or_else(|| Error::Missing("launcher's Java not found".into()))?;
     let cp = client_classpath(install)
         .ok_or_else(|| Error::Missing(format!("version {}: files of the game missing", install.version)))?;
-    let cp = std::env::join_paths(&cp).map_err(|e| Error::Format(e.to_string()))?;
-    let work = absolute(&dir.join(format!("shader_pipelines-{}", std::process::id())))?;
-    std::fs::create_dir_all(&work).map_err(|e| Error::io(&work, e))?;
-    let (src, out) = (work.join("PipelineExtractor.java"), work.join("pipelines.bin"));
-    let body = std::fs::write(&src, PIPELINE_EXTRACTOR_SRC)
-        .map_err(|e| Error::io(&src, e))
-        .and_then(|()| {
-            run_java(Command::new(absolute(java)?).current_dir(&work).arg("-cp").arg(cp).arg(&src).arg(&out))
-        })
-        .and_then(|()| std::fs::read(&out).map_err(|e| Error::io(&out, e)));
-    let _ = std::fs::remove_dir_all(&work);
-    body
+    on_demand::extract(java, &cp, dir, "shader_pipelines", PIPELINE_EXTRACTOR_SRC)
 }
 
 /// Output of the extractor, which writes the fields in this order.
