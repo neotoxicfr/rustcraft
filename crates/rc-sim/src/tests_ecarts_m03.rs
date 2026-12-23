@@ -112,6 +112,13 @@ const CLICKS: &[(&str, &str, usize, BlockAnswer, &str)] = &[
     ("decorated_pot", "", 0, Swing, ""),
     ("decorated_pot", "stick", 1, Swing, ""),
     ("light", "stick", 0, Quiet, ""),
+    ("chest", "stone", 0, Swing, ""),
+    ("chest", "", 0, Swing, ""),
+    ("copper_chest", "stone", 0, Swing, ""),
+    ("copper_chest", "", 0, Swing, ""),
+    ("copper_chest", "stick", 1, Item, ""),
+    ("waxed_oxidized_copper_chest", "stone", 0, Swing, ""),
+    ("waxed_oxidized_copper_chest", "", 0, Swing, ""),
     ("campfire", "beef", 0, Quiet, ""),
     ("campfire", "beef", 1, Quiet, ""),
     ("campfire", "wooden_shovel", 0, Swing, "lit=false"),
@@ -232,7 +239,7 @@ fn the_client_foresees_the_answer_of_the_clicked_block() {
             continue;
         }
         p.s.mobs.interaction_swing = InteractSwing::Predicted;
-        assert!(p.s.use_hand_on_block(hand as i32, AT, face, at), "{what}: the server takes the click too");
+        assert!(server_takes(&mut p, hand, face, at), "{what}: the server takes the click too");
         assert_eq!(
             matches!(p.s.mobs.interaction_swing, InteractSwing::Predicted),
             answer == Swing,
@@ -242,6 +249,45 @@ fn the_client_foresees_the_answer_of_the_clicked_block() {
             assert_eq!(given, state_string(&p.s, p.s.get(AT)), "{what}: the server's own state");
         }
     }
+}
+
+/// The server's own answer to the click: menu or bed first, then the block, then the item.
+fn server_takes(p: &mut Probe, hand: usize, face: Dir, at: [f32; 3]) -> bool {
+    let took = hand == 0 && p.s.use_block_or_bed(AT) || p.s.use_hand_on_block(hand as i32, AT, face, at);
+    p.s.close_menu(false);
+    took
+}
+
+/// Every block of the game, clicked with a bare hand and with a stick (which does nothing by
+/// itself): the client answers what the server does, so that no block with a reaction of its own is
+/// forgotten. Dust is left out: the client switches it before it asks for the block's answer.
+#[test]
+fn no_block_that_takes_the_click_is_forgotten() {
+    let mut p = world("all-blocks");
+    p.s.game_mode = 0;
+    p.s.yaw = 0.0;
+    let blocks: Vec<String> = p.s.data.blocks.iter().map(|b| b.name.replace("minecraft:", "")).collect();
+    assert!(blocks.iter().any(|b| b == "weathered_copper_chest"), "the block table is there");
+    let mut wrong = Vec::new();
+    for block in blocks.iter().filter(|b| *b != "redstone_wire") {
+        for item in ["", "stick"] {
+            p.s.slots.fill(None);
+            p.s.life.vit.food = 10;
+            place_raw(&mut p, [3, Y + 1, 3], "air");
+            place_raw(&mut p, AT, "air");
+            place_raw(&mut p, AT, block);
+            hold(&mut p, 0, item);
+            let at = [0.5, 0.6, 0.0];
+            let answer = foresee(&p, 0, Dir::North, at).answer;
+            p.s.mobs.interaction_swing = InteractSwing::Predicted;
+            let took = server_takes(&mut p, 0, Dir::North, at);
+            let swings = took && matches!(p.s.mobs.interaction_swing, InteractSwing::Predicted);
+            if (took, swings) != (answer != Item, answer == Swing) {
+                wrong.push(format!("{block}, {item:?}: {answer:?}, server takes it: {took}, swing left to the client: {swings}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// What the click uses up or gives, and what it shows: one unit of the item put in or on the
@@ -313,6 +359,26 @@ fn signs_take_the_click() {
     assert_eq!(answer("oak_sign", true, "", Dir::North), Swing);
     assert_eq!(answer("oak_hanging_sign", false, "oak_hanging_sign", Dir::Down), Item);
     assert_eq!(answer("oak_hanging_sign", false, "oak_hanging_sign", Dir::North), Quiet);
+}
+
+/// A sign just placed, whose data have not come from the server yet, is a blank one: it uses up the
+/// click too, and lets another sign hang under it.
+#[test]
+fn a_sign_without_data_yet_takes_the_click() {
+    let mut p = world("blank-sign");
+    let mut answer = |block: &str, item: &str, face: Dir| {
+        place_raw(&mut p, AT, "air");
+        place_raw(&mut p, AT, block);
+        p.s.remove_block_entity(AT);
+        assert!(p.s.be_get(AT).is_none(), "no data");
+        hold(&mut p, 0, item);
+        foresee(&p, 0, face, [0.5, 0.5, 0.0]).answer
+    };
+    assert_eq!(answer("oak_sign", "", Dir::North), Quiet);
+    assert_eq!(answer("oak_sign", "stone", Dir::North), Quiet);
+    assert_eq!(answer("oak_sign", "red_dye", Dir::North), Swing);
+    assert_eq!(answer("oak_hanging_sign", "oak_hanging_sign", Dir::Down), Item);
+    assert_eq!(answer("oak_hanging_sign", "oak_hanging_sign", Dir::North), Quiet);
 }
 
 /// A comparator switched by hand is lit or not by what its client sees of its input and sides.

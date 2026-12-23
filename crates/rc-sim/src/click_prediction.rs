@@ -54,7 +54,7 @@ pub struct BlockUse<'a> {
     pub yaw: f32,
     /// Horizontal position of the player (x, z).
     pub player: [f64; 2],
-    /// Data of the clicked sign as the client knows them.
+    /// Data of the clicked sign as the client knows them, `None` before they arrive.
     pub sign: Option<&'a Nbt>,
 }
 
@@ -356,10 +356,11 @@ impl<R: BlockReader> Use<'_, R> {
     }
 
     /// Sign: a hanging one lets another hang under it (unless its text runs a command); otherwise
-    /// the click is used up, with a swing when something may be applied to it or it is waxed.
+    /// the click is used up, with a swing when something may be applied to it or it is waxed. One
+    /// whose data have not arrived yet (just placed) is blank and not waxed.
     fn sign(&self, name: &str) -> ToItem {
-        let Some(sign) = self.c.sign else { return ToItem::Item };
-        let waxed = sign.get("is_waxed").and_then(Nbt::as_i64).unwrap_or(0) != 0;
+        let sign = self.c.sign;
+        let waxed = sign.and_then(|s| s.get("is_waxed")).and_then(Nbt::as_i64).unwrap_or(0) != 0;
         if self.c.item.ends_with("_hanging_sign") && name.ends_with("_hanging_sign") {
             let chains = if name.ends_with("_wall_hanging_sign") {
                 self.face().axis() != self.r.view().facing(self.s).axis()
@@ -368,7 +369,7 @@ impl<R: BlockReader> Use<'_, R> {
             };
             let front =
                 crate::solo_packets::sign_front_towards(&self.r.view(), self.s, name, self.c.pos, self.c.player);
-            if chains && !(waxed && crate::solo_packets::sign_runs_command(sign, front)) {
+            if chains && !(waxed && sign.is_some_and(|s| crate::solo_packets::sign_runs_command(s, front))) {
                 return ToItem::Item;
             }
         }
@@ -453,7 +454,7 @@ impl<R: BlockReader> Use<'_, R> {
             }
             // The server alone lays the player down: it asks for the swing.
             _ if name.ends_with("_bed") => BlockAnswer::Quiet,
-            _ if name.ends_with("anvil") || name.ends_with("shulker_box") => BlockAnswer::Swing,
+            _ if ["anvil", "shulker_box", "copper_chest"].iter().any(|menu| name.ends_with(menu)) => BlockAnswer::Swing,
             _ => BlockAnswer::Item,
         }
     }
