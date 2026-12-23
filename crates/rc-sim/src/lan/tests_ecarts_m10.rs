@@ -439,3 +439,36 @@ fn a_spectator_looks_through_what_can_be_aimed_at() {
     t.s.spectator_camera_tick();
     assert_eq!(t.s.spectated_entity(), None);
 }
+
+// ---- commands -------------------------------------------------------------------------------
+
+/// `execute if loaded` asks for a chunk where the entities live, not only one the player sees:
+/// false beyond the simulation distance, true again once the chunk is forced.
+#[test]
+fn execute_if_loaded_needs_a_ticking_chunk() {
+    let mut t = open("m10-if-loaded");
+    (t.s.view, t.s.sim_dist) = (8, 2);
+    t.s.load_now(&[(1, 0), (6, 0)]);
+    let far = [6 * 16, FLOOR, 0];
+    assert!(t.s.is_loaded(far), "setup: seen");
+    let loaded = |t: &mut T, x: i32| command(t, &format!("execute if loaded {x} {FLOOR} 0"));
+    assert_eq!(loaded(&mut t, 16), (true, 1));
+    assert_eq!(loaded(&mut t, 6 * 16), (false, 0), "seen, not simulated");
+    assert!(command(&mut t, "forceload add 96 0").0);
+    assert_eq!(loaded(&mut t, 6 * 16), (true, 1), "forced");
+}
+
+/// The lines a command tells its source go to the player it runs as, not to the one who typed it.
+#[test]
+fn a_command_run_as_another_player_answers_that_player() {
+    let (mut t, g) = with_guests("m10-run-as", &[NEAR]);
+    let chat = ids(&t).system_chat;
+    let read_by_guest = |g: &G| guest_packets(g).iter().filter(|p| id_of(p) == chat).count();
+    let read_by_host = |t: &T| drain(t).iter().filter(|e| matches!(e, Event::Chat { .. })).count();
+    (read_by_guest(&g[0]), read_by_host(&t));
+    assert!(command(&mut t, "version").0);
+    let lines = read_by_host(&t);
+    assert!(lines > 0 && read_by_guest(&g[0]) == 0, "setup: the host reads its own answer");
+    assert!(command(&mut t, "execute as Guest0 run version").0);
+    assert_eq!((read_by_guest(&g[0]), read_by_host(&t)), (lines, 0));
+}
