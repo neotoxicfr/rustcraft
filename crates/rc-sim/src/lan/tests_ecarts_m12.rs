@@ -254,3 +254,86 @@ fn worn_enchantments_belong_to_their_wearer() {
         assert_eq!(t.s.as_player(Some(0), efficiency), 0.0, "guest off it, tick {tick}");
     }
 }
+
+/// A guest reached by the sweep of a blow on somebody else hears nothing during the blow: the
+/// server keeps the push, sends it once at the tracking of the next tick, before the guest's own
+/// tick, and then simulates it (0.6 x 0.91 along the ground, gravity upwards). Before: sent at once,
+/// then forgotten by the server, as for the target of the blow.
+#[test]
+fn a_swept_guest_gets_its_velocity_at_the_next_tick() {
+    let (mut t, g, id) = host_and_guest("m12-swept");
+    let y = f64::from(FLOOR) + 1.0;
+    guest(&mut t).pos = [1.3, y, 1.5];
+    for _ in 0..3 {
+        server_tick(&mut t);
+    }
+    arm_host(&mut t, Some(Stack { id: "minecraft:iron_sword".into(), count: 1, components: None }));
+    t.s.on_ground = true;
+    t.s.proj_player.known_move = [0.0; 3];
+    guest(&mut t).vit.cooldown = 0;
+    guest(&mut t).on_ground = true;
+    let mut zombie = t.s.new_mob(Kind::Zombie, [0.5, y, 1.5], 180.0);
+    (zombie.attrs.max_health.base, zombie.health) = (500.0, 500.0);
+    let before = guest(&mut t).player_vel;
+    let _ = guest_packets(&g);
+    t.s.player_attack_mob(&mut zombie);
+    assert!(guest(&mut t).vit.health < 20.0, "setup: the guest was not swept");
+    assert!(motion_bodies(&t, &g).is_empty(), "sent during the blow");
+    let raw = guest(&mut t).player_vel;
+    assert!(raw[2] > before[2] + 0.3, "the push stays on the server: {raw:?}");
+    server_tick(&mut t);
+    let ticked = guest(&mut t).player_vel;
+    assert_eq!(motion_bodies(&t, &g), vec![motion_body(id, raw)], "one velocity");
+    let expected = [raw[0] * 0.546, (raw[1] - 0.08) * 0.98, raw[2] * 0.546];
+    assert!((0..3).all(|i| (ticked[i] - expected[i]).abs() < 1.0e-6), "{ticked:?} instead of {expected:?}");
+    server_tick(&mut t);
+    assert!(motion_bodies(&t, &g).is_empty(), "sent again");
+}
+
+/// A player who goes to another world within 100 ticks of its hit is still credited with the death:
+/// `mob_kills`, the score, the advancement, the rods that only drop for a player, the name in the
+/// death message; the same between players, and `on attacker` still finds it. Once out of the game,
+/// it is credited with nothing. Before: a player of another world counted as gone.
+#[test]
+fn a_death_is_credited_to_a_player_gone_to_another_world() {
+    let (mut t, _g, id) = host_and_guest("m12-credit-worlds");
+    let run = |t: &mut T, command: &str| {
+        let src = t.s.server_source();
+        assert!(t.s.perform(src, command).0, "{command}");
+    };
+    run(&mut t, "scoreboard objectives add total totalKillCount");
+    let at = [0.5, f64::from(FLOOR) + 1.0, 4.5];
+    let world = guest(&mut t).client_world.clone();
+    let twenty_deaths = |t: &mut T| {
+        t.s.life.drops.clear();
+        for _ in 0..20 {
+            guest(t).client_world.clone_from(&world);
+            let mut m = t.s.new_mob(Kind::Blaze, at, 0.0);
+            t.s.as_guest(0, |s| assert!(s.mob_hurt(&mut m, "minecraft:player_attack", 1.0, Some(Ent::Player), None)));
+            guest(t).client_world = crate::dims::NETHER.to_owned();
+            assert!(t.s.mob_kill_credit(&m).is_some(), "nobody named by the death message");
+            m.damage_cooldown = 0;
+            assert!(t.s.mob_hurt(&mut m, "minecraft:magic", 1000.0, None, None));
+            assert!(m.dead);
+        }
+        t.s.life.drops.iter().filter(|d| d.stack.id == "minecraft:blaze_rod").count()
+    };
+    assert!(twenty_deaths(&mut t) > 0, "no rod");
+    assert_eq!(guest(&mut t).client_world, crate::dims::NETHER, "the guest was moved");
+    let kills = |s: &crate::server::Server| s.stat_value("minecraft:custom", "minecraft:mob_kills");
+    assert_eq!(t.s.as_guest(0, |s| kills(s)), 20, "statistic");
+    let name = guest(&mut t).name.clone();
+    assert_eq!(t.s.cmd.scores.get(&name, "total"), Some(20), "score");
+    let kill_a_mob = t.s.prog.tree.get("minecraft:adventure/kill_a_mob").expect("advancement");
+    assert!(guest(&mut t).prog.done(kill_a_mob), "advancement");
+    // Between players: the host, hit by the guest who then left.
+    guest(&mut t).client_world = world;
+    (t.s.life.vit.health, t.s.life.vit.cooldown) = (20.0, 0);
+    assert!(t.s.hurt_by_player("minecraft:player_attack", 1.0, id));
+    guest(&mut t).client_world = crate::dims::NETHER.to_owned();
+    assert_eq!(t.s.relation_attacker(E::Player), Some(E::OtherPlayer(id)), "on attacker");
+    t.s.life.vit.cooldown = 0;
+    assert!(t.s.hurt("minecraft:magic", 1000.0) && t.s.life.vit.dead);
+    let player_kills = t.s.as_guest(0, |s| s.stat_value("minecraft:custom", "minecraft:player_kills"));
+    assert_eq!(player_kills, 1, "the host's death");
+}

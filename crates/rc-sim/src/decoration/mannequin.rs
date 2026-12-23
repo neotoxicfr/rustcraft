@@ -205,7 +205,7 @@ impl Server {
             use crate::mobs::mth::{DEG, cos, sin};
             let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));
             self.deco_knockback(id, f64::from(knockback), f64::from(s), f64::from(-c));
-            self.life.vit.sprinting = false;
+            self.player_gave_knockback();
         }
         let bbox = self.deco_box(&e).unwrap_or(Aabb { min: pos, max: pos });
         self.player_swing_feedback(&swing, id, &bbox);

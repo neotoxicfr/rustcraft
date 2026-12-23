@@ -907,16 +907,11 @@ impl Server {
     }
 
     /// Entity credited with the death without an author: the player who hurt the player at most
-    /// 100 ticks ago (none if it left this world: the game then names no mob either), otherwise the
+    /// 100 ticks ago (none if it left the game: the game then names no mob either), otherwise the
     /// last mob that hurt it at most 100 ticks ago, still alive.
     fn kill_credit(&self) -> Option<rc_text::Component> {
         if let Some(id) = self.recent_player_attacker() {
-            let killer = if id == self.player_id {
-                crate::commands::ents::E::Player
-            } else {
-                crate::commands::ents::E::OtherPlayer(id)
-            };
-            return self.player_in_this_world(id).then(|| self.ent_display(killer));
+            return self.player_in_game(id).map(|killer| self.ent_display(killer));
         }
         let (who, ts) = self.mobs.player_hurt_by?;
         if self.mobs.player_ticks - ts > 100 {
@@ -1075,9 +1070,7 @@ impl Server {
     pub(crate) fn mob_kill_credit(&self, m: &crate::mobs::mob::Mob) -> Option<rc_text::Component> {
         use crate::mobs::mob::Ent as E;
         if m.last_hurt_by_player > 0 {
-            let player = self.player_with_uuid(m.credited_player)?;
-            self.player_in_world(self.ent_id(player), &self.dim.name)?;
-            return Some(self.ent_display(player));
+            return self.credited_player(m).map(|player| self.ent_display(player));
         }
         match m.last_hurt_by_mob?.0 {
             E::Player => Some(self.player_display_name()),

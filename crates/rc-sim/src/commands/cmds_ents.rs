@@ -320,12 +320,12 @@ impl Server {
             E::Player => {
                 let m = &self.mobs;
                 let player = m.player_hurt_by_player.filter(|_| !m.player_attacker_died);
-                self.remembered_attacker(m.player_hurt_by, player, m.player_ticks, &self.client_world)
+                self.remembered_attacker(m.player_hurt_by, player, m.player_ticks)
             }
             E::OtherPlayer(id) => {
                 let c = self.other_player(id)?;
                 let player = c.player_hurt_by_player.filter(|_| !c.player_attacker_died);
-                self.remembered_attacker(c.player_hurt_by, player, c.player_ticks, &c.client_world)
+                self.remembered_attacker(c.player_hurt_by, player, c.player_ticks)
             }
             // G5-F05: interaction entity: the player of its last recorded hit.
             E::Other(i) => self.interaction_relation(i, "attack"),

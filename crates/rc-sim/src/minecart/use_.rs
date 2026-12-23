@@ -136,7 +136,7 @@ impl Server {
             c.vel[1] += 0.1;
             c.vel[2] += f64::from(co * kb);
             c.needs_sync = true;
-            self.life.vit.sprinting = false;
+            self.player_gave_knockback();
         }
         self.player_swing_feedback(&swing, c.id, &c.bbox());
         // Non-living target: the player forgets their last victim (wolf that helps them).

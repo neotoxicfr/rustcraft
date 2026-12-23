@@ -2,7 +2,8 @@
 //! the server still ticks its body like any other (friction, gravity, collisions) and only puts
 //! the position back afterwards. That velocity reaches the client when a hurt asks for it, at the
 //! entity tracking of the next tick: a knockback has then gone through one simulated tick, and a
-//! player hit in the air keeps its fall. A blow of another player goes out at once, raw.
+//! player hit in the air keeps its fall. The target of another player's blow gets it at once, raw;
+//! the players its sweep reaches get theirs like any hurt.
 
 use rc_physics::{Player, Pose};
 
@@ -166,6 +167,14 @@ impl Server {
         self.player_add_velocity(v);
         self.request_player_velocity();
         self.send_requested_velocity();
+    }
+
+    /// The installed player's swing or stab knocked its target back: it stops sprinting and keeps 0.6
+    /// of its horizontal velocity, as its client does by itself.
+    pub(crate) fn player_gave_knockback(&mut self) {
+        let v = self.mobs.player_vel;
+        self.mobs.player_vel = [v[0] * 0.6, v[1], v[2] * 0.6];
+        self.life.vit.sprinting = false;
     }
 
     /// Share (`xa`, `za`) of the push between the installed player and a living entity it touches,

@@ -1,6 +1,6 @@
 //! Combat, enchantments of a data pack: the blow and its knockback, the wear of an item, the
-//! crossbow of a creature, the effects on the world, on the struck block and where the wearer stands. Fresh flat world; the 26.3 data cache and the client jar are required
-//! (absent: FAILURE).
+//! crossbow of a creature, the effects on the world, on the struck block and where the wearer
+//! stands. Fresh flat world; the 26.3 data cache and the client jar are required (absent: FAILURE).
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;

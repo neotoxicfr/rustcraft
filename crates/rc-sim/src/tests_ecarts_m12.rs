@@ -456,3 +456,82 @@ fn an_armor_stand_pushes_the_minecart_it_stands_on() {
         p.s.deco_post();
     }
 }
+
+/// The same in singleplayer: the player hurts a creature and leaves for the Nether, the creature dies
+/// in the overworld. Before: nobody's death.
+#[test]
+fn a_death_in_the_world_left_is_still_the_players() {
+    let mut p = world("m12-credit-left");
+    let mut m = sturdy(&mut p, Kind::Pig, [0.5, G, 2.0]);
+    assert!(p.s.mob_hurt(&mut m, "minecraft:player_attack", 1.0, Some(Ent::Player), None));
+    m.damage_cooldown = 0;
+    let mut src = p.s.player_source();
+    src.level = 4;
+    assert!(p.s.perform(src, "execute in minecraft:the_nether run tp @s 0.5 80 0.5").0);
+    assert_eq!(p.s.dim.name, crate::dims::NETHER, "setup");
+    p.s.in_world(crate::dims::OVERWORLD, |s| assert!(s.mob_hurt(&mut m, "minecraft:magic", 1000.0, None, None)));
+    assert!(m.dead);
+    assert_eq!(custom_stat(&p, "mob_kills"), 1);
+    assert_eq!(p.s.dim.name, crate::dims::NETHER, "the server changed world");
+}
+
+/// A creaking bound to its heart, bitten by the player's wolf: the heart answers and the bite is the
+/// player's; within 100 ticks, magic without an author reaches it too, no longer after. Bitten by
+/// a wild wolf it plays its animation and the heart stays silent. Before: only the player's own
+/// hit counted.
+#[test]
+fn a_bound_creaking_answers_the_players_wolf() {
+    let mut p = world("m12-creaking");
+    let owner = p.s.uuid;
+    let heart = [6, -60, 6];
+    run(&mut p, "setblock 6 -60 6 minecraft:creaking_heart");
+    let mut m = p.s.new_mob(Kind::Creaking, [0.5, G, 2.0], 0.0);
+    m.no_ai = true;
+    m.rec.home = Some(heart);
+    let link = crate::mobs::recent::heart::Link { uuid: m.uuid, id: Some(m.id) };
+    p.s.mobs.rec.hearts.map.entry(heart).or_default().link = Some(link);
+    let id = add(&mut p, m);
+    let mut wolf = p.s.new_mob(Kind::Wolf, [0.5, G, 3.0], 0.0);
+    // Whether the creaking took the hit, and whether its heart answered.
+    let answer = |p: &mut Probe, hit: &mut dyn FnMut(&mut Probe) -> bool| {
+        p.s.mobs.rec.hearts.map.get_mut(&heart).expect("heart").emitter = 0;
+        with_mob(p, id, |_, m| m.rec.invul_anim = 0);
+        let taken = hit(p);
+        (taken, p.s.mobs.rec.hearts.map[&heart].emitter > 0)
+    };
+    let magic = |p: &mut Probe| with_mob(p, id, |s, m| s.mob_hurt(m, "minecraft:magic", 1.0, None, None));
+    let mut bite = |p: &mut Probe| p.s.mob_attack(&mut wolf, Ent::Mob(id));
+    assert_eq!(answer(&mut p, &mut bite), (true, false), "wild wolf");
+    assert!(matches!(mob(&p, id).last_hurt_by_mob, Some((Ent::Mob(_), _))), "last attacker");
+    assert_eq!(answer(&mut p, &mut { magic }), (false, false), "magic, nobody responsible");
+    (wolf.tame, wolf.owner) = (true, Some(owner));
+    let mut bite = |p: &mut Probe| p.s.mob_attack(&mut wolf, Ent::Mob(id));
+    assert_eq!(answer(&mut p, &mut bite), (true, true), "the player's wolf");
+    assert_eq!((mob(&p, id).last_hurt_by_player, mob(&p, id).credited_player), (100, owner));
+    assert_eq!(answer(&mut p, &mut { magic }), (true, true), "magic, the player remembered");
+    with_mob(&mut p, id, |_, m| m.last_hurt_by_player = 0);
+    assert_eq!(answer(&mut p, &mut { magic }), (false, false), "magic, the player forgotten");
+}
+
+/// The server slows the player down like its client when its hit or its stab knocks the target back,
+/// and gives it its share of a mannequin's push. Before: it kept its whole velocity in both cases.
+#[test]
+fn the_players_own_velocity_follows_its_knockback_and_a_mannequin() {
+    let mut p = world("m12-own-velocity");
+    let mut hit = |sprinting: bool| {
+        let mut m = sturdy(&mut p, Kind::Pig, [0.5, G, 2.0]);
+        arm(&mut p, None);
+        p.s.life.vit.sprinting = sprinting;
+        p.s.mobs.player_vel = [0.5, 0.25, -1.0];
+        p.s.player_attack_mob(&mut m);
+        assert!(m.health < 500.0, "setup: missed");
+        (p.s.mobs.player_vel, p.s.life.vit.sprinting)
+    };
+    assert_eq!(hit(false), ([0.5, 0.25, -1.0], false), "no knockback of its own");
+    assert_eq!(hit(true), ([0.5 * 0.6, 0.25, -0.6], false), "sprinting");
+    let _ = summon(&mut p, "minecraft:mannequin", [0.8, G, 0.5], "{immovable:1b}");
+    p.s.mobs.player_vel = [0.0; 3];
+    p.s.deco_tick();
+    let pushed = p.s.mobs.player_vel;
+    assert!(pushed[0] < 0.0 && pushed[2] == 0.0, "pushed by the mannequin: {pushed:?}");
+}

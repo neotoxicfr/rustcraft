@@ -226,25 +226,16 @@ impl Server {
     }
 
     /// Death of a mob: credit to the player who hurt it recently, itself or through its tamed wolf,
-    /// if it still stands in this world.
+    /// in whatever world that player stands now.
     pub(crate) fn s9_mob_died(&mut self, m: &Mob, ty: &str, by: Option<Ent>) {
-        let Some(seat) = self.credited_player_seat(m) else { return };
+        let Some(seat) = self.credited_player(m).and_then(|e| self.seat_of_player(e)) else { return };
         // Display name taken from `m`: a mob that dies during its tick is out of the list, not
         // findable by its UUID.
         self.as_player(seat, |sv| {
-            sv.s9_living_killed(m.kind.info().name, m.uuid, Who::Mob(m), m.pos(), &|s| s.mob_display(m), ty, by);
+            sv.in_players_world(|sv| {
+                sv.s9_living_killed(m.kind.info().name, m.uuid, Who::Mob(m), m.pos(), &|s| s.mob_display(m), ty, by);
+            });
         });
-    }
-
-    /// Seat (for `as_player`) of the player the death of `m` is credited to: `None` when no player
-    /// hurt it recently, or when that one is no longer in this world.
-    pub(crate) fn credited_player_seat(&self, m: &Mob) -> Option<Option<usize>> {
-        if m.last_hurt_by_player <= 0 {
-            return None;
-        }
-        let credited = self.ent_id(self.player_with_uuid(m.credited_player)?);
-        self.player_in_world(credited, &self.dim.name)?;
-        self.seat_of_uuid(m.credited_player)
     }
 
     /// Kill of a non-player living entity credited to the player: statistics `mob_kills` and, when
@@ -313,14 +304,14 @@ impl Server {
 
     /// Death of the player: statistics, scores, `entity_killed_player`. Like the game, the player
     /// who hurt it in the last 100 ticks is credited before any mob (no mob either when that player
-    /// is no longer in this world), and gets the kill unless it is the victim itself.
+    /// is no longer in the game), and gets the kill unless it is the victim itself.
     pub(crate) fn s9_player_died(&mut self, ty: &str) {
         let player_killer = self.recent_player_attacker();
         let killer = if player_killer.is_some() { None } else { self.mob_killer() };
         if let Some(k) = &killer {
             self.award_stat("minecraft:killed_by", k.kind.info().name, 1);
         }
-        if let Some(id) = player_killer.filter(|&id| self.player_in_this_world(id)) {
+        if let Some(id) = player_killer.filter(|&id| self.player_in_game(id).is_some()) {
             self.award_stat("minecraft:killed_by", "minecraft:player", 1);
             if id != self.player_id {
                 let victim = self.name.clone();

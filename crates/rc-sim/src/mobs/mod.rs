@@ -168,7 +168,7 @@ pub struct Mobs {
     /// Player: last player who hurt it (entity id, timestamp), credited with its death for 100
     /// ticks; also its last attacker while no mob hit it since (`player_hurt_by` empty then).
     pub player_hurt_by_player: Option<(i32, i32)>,
-    /// The player of `player_hurt_by_player` died in this player's world since the hit: no longer
+    /// The player of `player_hurt_by_player` died since the hit, in whatever world: no longer
     /// its last attacker (nobody avenges it, `execute on attacker` finds nobody), still credited
     /// with its death.
     pub player_attacker_died: bool,

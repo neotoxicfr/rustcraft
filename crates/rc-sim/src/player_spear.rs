@@ -642,7 +642,7 @@ impl Server {
                 p.vel = [p.vel[0] + xa, p.vel[1] + 0.1, p.vel[2] + za];
                 p.needs_sync = true;
             }
-            self.life.vit.sprinting = false;
+            self.player_gave_knockback();
         }
     }
 
@@ -711,7 +711,7 @@ impl Server {
                 if !on_dragon_part {
                     self.mob_knockback(m, f64::from(power), xd, zd, Some(Ent::Player), damage, from_effect);
                 }
-                self.life.vit.sprinting = false;
+                self.player_gave_knockback();
             }
         }
     }

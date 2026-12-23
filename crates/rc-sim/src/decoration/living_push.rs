@@ -79,17 +79,17 @@ impl Server {
             && self.player_aabb().intersects(&bbox)
             && self.push_team_allows(team, None)
         {
-            players.push(self.pos);
+            players.push((self.installed_seat(), self.pos));
             riders += i32::from(self.player_riding_any());
         }
-        for (_, c) in self.kept_players() {
+        for (seat, c) in self.kept_players() {
             if c.game_mode != 3
                 && !c.vit.dead
                 && self.stands_here(&c.client_world)
                 && crate::mobs::guest_box(c).intersects(&bbox)
                 && self.push_team_allows_player(team, &c.name)
             {
-                players.push(c.pos);
+                players.push((seat, c.pos));
                 riders += i32::from(c.vehicle_id().is_some());
             }
         }
@@ -135,9 +135,17 @@ impl Server {
                 crate::boat::physics::boat_moves_aside(c, pos);
             }
         }
-        for player in players {
-            add(&mut general, Self::entity_push_amount(player, pos));
+        let installed = self.installed_seat();
+        for (seat, player) in players {
+            let given = Self::entity_push_amount(player, pos);
+            // Its own share, in the velocity the server keeps for that player.
+            if let Some((xa, za)) = given {
+                self.switch_installed_player(seat);
+                self.player_pushed_apart(-xa, -za);
+            }
+            add(&mut general, given);
         }
+        self.switch_installed_player(installed);
         for j in mannequins {
             add(&mut general, self.mannequin_pushed_by(j, pos));
         }

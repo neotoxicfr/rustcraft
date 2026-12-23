@@ -535,29 +535,10 @@ impl Server {
             m.hurt_time = 10;
             true
         };
-        if let Some(b) = by
-            && !self.dmg_tag(ty, "minecraft:no_anger")
-            // `#no_anger_from_wind_charge`: the wind charge does not designate the thrower.
-            && !(ty == "minecraft:wind_charge" && m.kind.no_anger_from_wind_charge())
-        {
-            m.last_hurt_by_mob = Some((b, m.tick_count));
-            self.npc_hurt_by(m, b); // F05: reputation
-        }
-        match by {
-            Some(Ent::Player) => {
-                m.last_hurt_by_player = 100;
-                m.credited_player = self.uuid;
-                // Its attacker and its anger name this player.
-                self.bind_mob_to_installed_player(m);
-            }
-            // G5-F04: a tamed wolf credits its owner (tamed without an owner: memory forgotten).
-            Some(Ent::Mob(id)) => {
-                if let Some(owner) = self.mob_ref(id).filter(|w| w.kind == Kind::Wolf && w.tame).map(|w| w.owner) {
-                    m.last_hurt_by_player = if owner.is_some() { 100 } else { 0 };
-                    m.credited_player = owner.unwrap_or(0);
-                }
-            }
-            None => {}
+        self.mob_blames(m, ty, by);
+        if by == Some(Ent::Player) {
+            // Its attacker and its anger name this player.
+            self.bind_mob_to_installed_player(m);
         }
         if full {
             let _ = self.send(Event::Entity(EntityEvent::Hurt { id: m.id, yaw: 0.0 }));
@@ -646,6 +627,33 @@ impl Server {
             self.zombie_reinforcements(m, by);
         }
         true
+    }
+
+    /// Who is responsible for a hurt of `m` by `by`: its last attacker, unless the damage angers
+    /// nobody; then the player its death is credited to for 100 ticks, who hit it itself or through
+    /// its tamed wolf (tamed without an owner: memory forgotten).
+    pub(crate) fn mob_blames(&mut self, m: &mut Mob, ty: &str, by: Option<Ent>) {
+        if let Some(b) = by
+            && !self.dmg_tag(ty, "minecraft:no_anger")
+            // `#no_anger_from_wind_charge`: the wind charge does not designate the thrower.
+            && !(ty == "minecraft:wind_charge" && m.kind.no_anger_from_wind_charge())
+        {
+            m.last_hurt_by_mob = Some((b, m.tick_count));
+            self.npc_hurt_by(m, b); // F05: reputation
+        }
+        match by {
+            Some(Ent::Player) => {
+                m.last_hurt_by_player = 100;
+                m.credited_player = self.uuid;
+            }
+            Some(Ent::Mob(id)) => {
+                if let Some(owner) = self.mob_ref(id).filter(|w| w.kind == Kind::Wolf && w.tame).map(|w| w.owner) {
+                    m.last_hurt_by_player = if owner.is_some() { 100 } else { 0 };
+                    m.credited_player = owner.unwrap_or(0);
+                }
+            }
+            None => {}
+        }
     }
 
     /// Protection against death of a mob, like any living entity's: unless the damage bypasses
@@ -843,8 +851,8 @@ impl Server {
         let loot_ok = super::piglins::drops_loot(m).unwrap_or_else(|| monster || !m.is_baby());
         self.wild_death_loot(m); // F11: fox's mouth item
         if loot_ok && self.rule("minecraft:mob_drops", true) {
-            // The table's own "killed by a player" wants that player still in this world.
-            self.drop_loot(m, ty, by, player_killed && self.credited_player_seat(m).is_some());
+            // The table's own "killed by a player" wants that player still in the game.
+            self.drop_loot(m, ty, by, self.credited_player(m).is_some());
             self.drop_equipment(m, by, player_killed);
             self.wither_death_loot(m); // F16: nether star
         }
@@ -1002,7 +1010,8 @@ impl Server {
             origin: Some(m.pos()),
             attacker: source,
             direct_attacker: direct_who,
-            attacking_player: player_killed.then_some(Who::E(crate::commands::ents::E::Player)),
+            attacking_player: player_killed
+                .then(|| Who::E(self.credited_player(m).unwrap_or(crate::commands::ents::E::Player))),
             damage: Some(Dmg { ty: ty.to_owned(), source, direct: direct_who, pos: None }),
             ..Default::default()
         });
@@ -1422,7 +1431,7 @@ impl Server {
         if knockback > 0.0 {
             let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));
             self.mob_knockback(m, f64::from(knockback), f64::from(s), f64::from(-c), Some(Ent::Player), swing.total(), true);
-            self.life.vit.sprinting = false;
+            self.player_gave_knockback();
         }
         // Struck mob out of the list: still found by id during the sweep (raid bar of a neighbor of
         // the same raid).
@@ -1580,7 +1589,16 @@ impl Server {
         let knockback = self.player_swing_knockback(&swing, Side::Other(other, pos));
         let hit = self.pvp_hit(&swing.ty, swing.weapon.as_ref(), swing.total(), knockback);
         // A kill is credited by the victim's own death (it records this player as its attacker).
-        let (parts, landed) = self.as_player(who, |sv| sv.pvp_receive(&hit));
+        let (parts, landed) = self.as_player(who, |sv| {
+            let velocity_before = sv.mobs.player_vel;
+            let received = sv.pvp_receive(&hit);
+            // Only the target of the blow itself: a swept player keeps its push on the server and
+            // hears of it at the next tracking.
+            if received.1.is_some() {
+                sv.send_velocity_of_blow(velocity_before);
+            }
+            received
+        });
         // The victim's hurt went past its invulnerability window (even fully parried).
         if let Some((original, taken, blocked)) = parts {
             self.s9_player_hurt_player(&swing.ty, original, taken, blocked);
@@ -1590,7 +1608,7 @@ impl Server {
             return;
         };
         if hit.knockback > 0.0 {
-            self.life.vit.sprinting = false;
+            self.player_gave_knockback();
         }
         self.player_swing_feedback(&swing, id, &b);
         self.set_last_hurt_player(id);
@@ -1625,7 +1643,6 @@ impl Server {
         let ty = hit.ty.as_str();
         let full = self.life.vit.cooldown <= 10;
         let old = self.life.vit.health;
-        let velocity_before = self.mobs.player_vel;
         let (parts, ok) = self.pvp_hurt(hit);
         if !ok {
             return (parts, None);
@@ -1637,7 +1654,6 @@ impl Server {
             let (s, c) = (sin(hit.yaw * DEG), cos(hit.yaw * DEG));
             self.player_knockback(f64::from(hit.knockback), f64::from(s), f64::from(-c));
         }
-        self.send_velocity_of_blow(velocity_before);
         (parts, Some((old, self.life.vit.health)))
     }
 
@@ -1699,8 +1715,7 @@ impl Server {
         // which the mob attacker slot cannot hold.
         self.mobs.player_hurt_by_player = Some((author, self.mobs.player_ticks));
         // An arrow may outlive the player who shot it.
-        self.mobs.player_attacker_died =
-            self.other_player(author).is_some_and(|c| c.vit.dead && c.client_world == self.client_world);
+        self.mobs.player_attacker_died = self.other_player(author).is_some_and(|c| c.vit.dead);
         self.mobs.player_hurt_by = None;
         self.prog.hurt_parts = None;
         let ok = self.hurt(ty, amount);
@@ -1717,10 +1732,24 @@ impl Server {
         (self.mobs.player_ticks - ts <= 100).then_some(id)
     }
 
-    /// The player of entity `id` (the installed one included) stands in the installed player's
-    /// world: the game looks for a remembered attacker among that world's players only.
-    pub(crate) fn player_in_this_world(&self, id: i32) -> bool {
-        self.player_in_world(id, &self.client_world).is_some()
+    /// The player of entity `id` (the installed one included) as a command entity: the game looks
+    /// for a remembered attacker among all the players connected, whatever world each stands in.
+    /// Nobody once that player is removed after its death, until it respawns.
+    pub(crate) fn player_in_game(&self, id: i32) -> Option<crate::commands::ents::E> {
+        use crate::commands::ents::E;
+        if id == self.player_id {
+            return (!self.life.vit.removed_after_death()).then_some(E::Player);
+        }
+        self.other_player(id).filter(|c| !c.vit.removed_after_death()).map(|_| E::OtherPlayer(id))
+    }
+
+    /// The player the death of `m` is credited to: the last one who hurt it, itself or through its
+    /// tamed wolf, in the last 100 ticks, if it is still in the game.
+    pub(crate) fn credited_player(&self, m: &Mob) -> Option<crate::commands::ents::E> {
+        if m.last_hurt_by_player <= 0 {
+            return None;
+        }
+        self.player_in_game(self.ent_id(self.player_with_uuid(m.credited_player)?))
     }
 
     /// The player of entity `id` as a command entity, when it stands in world `world`.
@@ -1734,14 +1763,12 @@ impl Server {
 
     /// The last attacker a player remembers, as a command entity (the game's last hurt-by): its
     /// mob attacker (`mob`), otherwise the player who hurt it (`player`: entity id and time on the
-    /// victim's clock `ticks`; none if they died since) in the last 100 ticks, found only in the
-    /// victim's world.
+    /// victim's clock `ticks`; none if they died since) in the last 100 ticks.
     pub(crate) fn remembered_attacker(
         &self,
         mob: Option<(Ent, i32)>,
         player: Option<(i32, i32)>,
         ticks: i32,
-        victim_world: &str,
     ) -> Option<crate::commands::ents::E> {
         use crate::commands::ents::E;
         if let Some((e, _)) = mob {
@@ -1751,7 +1778,7 @@ impl Server {
             });
         }
         let (id, _) = player.filter(|&(_, ts)| ticks - ts <= 100)?;
-        self.player_in_world(id, victim_world)
+        self.player_in_game(id)
     }
 
     /// Hit from the current player on another player: `total` damage of type `ty` with `weapon`,
@@ -1801,7 +1828,10 @@ impl Server {
         }
         let Some(r) = received else { return false };
         if fx.deals_knockback {
-            self.life.vit.sprinting = false;
+            self.player_gave_knockback();
+            if hit.knockback > 0.0 {
+                self.player_gave_knockback();
+            }
         }
         if !r.hurt && !fx.deals_knockback && !r.dismounted {
             return false;
