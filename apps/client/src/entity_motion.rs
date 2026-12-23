@@ -122,7 +122,7 @@ pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physic
         for (id, e) in &ents.map {
             if e.kind == "player" {
                 let eye = f64::from(e.size(&ents.dims).eye);
-                let (spectator, dead) = ((cx.spectator)(e.uuid), e.death_time > 0);
+                let (spectator, dead) = ((cx.spectator)(e.uuid), !e.alive());
                 players.push(Follow { id: *id, pos: e.pos, eye, spectator, dead });
             }
         }
@@ -211,7 +211,7 @@ pub(crate) fn colliders(ents: &Entities, exclude: Option<i32>, viewer_y: Option<
             continue;
         }
         if k == "shulker" {
-            if e.death_time > 0 {
+            if !e.alive() {
                 continue;
             }
             // Scaled cube pushed toward the face opposite the attachment (`Entity::shulker_box`).
@@ -221,7 +221,7 @@ pub(crate) fn colliders(ents: &Entities, exclude: Option<i32>, viewer_y: Option<
         // Current box (type size, baby and scale attribute included).
         let b = e.bounding_box(&ents.dims, &|_| None, false).1;
         if k == "happy_ghast" {
-            let ok = e.death_time == 0 && !e.baby() && (viewer_y.is_some_and(|y| y >= b.max[1]) || e.meta_bool(18));
+            let ok = e.alive() && !e.baby() && (viewer_y.is_some_and(|y| y >= b.max[1]) || e.meta_bool(18));
             if !ok {
                 continue;
             }

@@ -2244,6 +2244,8 @@ impl Server {
         // A spectator no longer counts among the active sleeping players of the world the player
         // stands in, even when the command runs in another one (`execute in`).
         self.in_players_world(Server::update_sleeping_list);
+        // Nor does it always load chunks (`spectators_generate_chunks`).
+        self.in_players_world(Server::generation_follows_players);
         self.send_attributes();
     }
 }

@@ -650,7 +650,7 @@ impl crate::App {
         self.inventory.hotbar(self.hud.selected)
     }
 
-    fn hand_stack(&self, hand: usize) -> Option<&ItemStack> {
+    pub(crate) fn hand_stack(&self, hand: usize) -> Option<&ItemStack> {
         if hand == 0 { self.main_stack() } else { self.inventory.offhand() }
     }
 

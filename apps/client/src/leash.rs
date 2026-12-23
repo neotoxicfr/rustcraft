@@ -93,7 +93,7 @@ fn attach(e: &Entity, ctx: &Ctx<'_>, w: f64, h: f64, eye: f64) -> [f64; 3] {
         // Below the driver's seat, which follows a camel sitting down or standing up.
         "camel" | "camel_husk" => {
             let age: f32 = if e.baby() { 0.6 } else { 1.0 };
-            let pose = crate::riding::camel_pose(e, ctx.game_time);
+            let pose = crate::entity_render::camel_pose(e, ctx.game_time);
             let seat = crate::riding::camel_seat_height(h, age, e.baby(), true, pose, ctx.pt);
             return [0.0, seat - f64::from(0.2 * age), 0.56 * w];
         }
