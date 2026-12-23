@@ -830,6 +830,7 @@ impl Server {
             // The common conversion (the "on fire" flag of a burning slime included), the age in
             // the cube's own fields.
             Self::copy_conversion_common(m, &mut c, false);
+            self.copy_portal_cooldown(m.id, c.id);
             if m.kind == Kind::SulfurCube {
                 c.cube_set_age(m.age);
                 c.cube.forced_age = m.cube.forced_age;
@@ -1053,6 +1054,14 @@ impl Server {
         for (ty, amount, attr) in m.cube.contacts.clone() {
             let a = crate::ench_fx::sample(&amount, &mut m.rng);
             self.cart_hurt(c, &ty, a, attr.then_some(Ent::Mob(m.id)));
+        }
+    }
+
+    /// The same on mannequin `id`.
+    pub(crate) fn sulfur_contact_mannequin(&mut self, m: &mut Mob, id: i32) {
+        for (ty, amount, attr) in m.cube.contacts.clone() {
+            let a = crate::ench_fx::sample(&amount, &mut m.rng);
+            self.mannequin_hurt(id, &ty, a, attr.then_some(Ent::Mob(m.id)), Some(m.pos()));
         }
     }
 

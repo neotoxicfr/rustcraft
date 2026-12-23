@@ -79,7 +79,11 @@ Drawing: `option-menus.md` § 3.13. Title `resourcePack.title`.
   pack that stays selected keeps those already on screen (search included), except its icon,
   re-read for every pack. No entry is highlighted any more after a re-read.
 - Dropping files onto the window (`pack.dropInfo`): confirmation `pack.dropConfirm`, copy into
-  the folder, packs re-read at once.
+  the folder, packs re-read at once. A copy that fails (a file already there) → notification
+  `pack.copyFailure` with the folder; the other files are copied all the same.
+- Opening: "Selected" shows the packs as last read (launch, reload of the resources, last visit),
+  "Available" as read again now.
+- Same screen for the data packs of a new world (`world-screens.md` § 2).
 - "Done" / Escape: choice confirmed, `options.txt` rewritten; if the list of ids
   changed, resources are reloaded (§ 6).
 

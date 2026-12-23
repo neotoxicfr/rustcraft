@@ -435,6 +435,7 @@ fn bench_g5f04_gear_and_post_attack() {
                 ty: "minecraft:player_attack",
                 victim: crate::ench_fx::Side::Mob(&mut *m),
                 attacker: Some(crate::ench_fx::Side::Player),
+                proj: None,
                 direct: true,
             };
             p.s.post_attack(black_box(&mut hit), None);
@@ -448,6 +449,7 @@ fn bench_g5f04_gear_and_post_attack() {
             ty: "minecraft:player_attack",
             victim: crate::ench_fx::Side::Mob(&mut armored),
             attacker: Some(crate::ench_fx::Side::Player),
+            proj: None,
             direct: true,
         };
         p.s.post_attack(black_box(&mut hit), None);
@@ -630,14 +632,14 @@ fn own_projectile_meets_own_thorns() {
     p.s.set_difficulty(2, true);
     let thorny = enchanted("minecraft:iron_chestplate", &[("minecraft:thorns", 10)]);
     p.s.slots[6] = Some(thorny.clone());
-    p.s.post_attack_by(Ent::Player, Some(Ent::Player), "minecraft:arrow");
+    p.s.post_attack_by(Ent::Player, Some(Ent::Player), "minecraft:arrow", None);
     assert_eq!(wear(p.s.slots[6].as_ref()), 3, "player's thorns wear");
     assert!(p.s.life.vit.health < 20.0, "player's thorns on itself");
     let mut z = tank(&mut p, [110.5, -59.0, 113.5]);
     z.equipment[4] = Some(thorny);
     let zid = z.id;
     p.s.add_mob(z);
-    p.s.post_attack_by(Ent::Mob(zid), Some(Ent::Mob(zid)), "minecraft:arrow");
+    p.s.post_attack_by(Ent::Mob(zid), Some(Ent::Mob(zid)), "minecraft:arrow", None);
     let z = p.s.mob_ref(zid).expect("zombie");
     assert_eq!(wear(z.equipment[4].as_ref()), 2, "mob's thorns wear");
     assert!(z.health < 500.0, "mob's thorns on itself");

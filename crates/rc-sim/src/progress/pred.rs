@@ -115,6 +115,8 @@ pub struct Ctx<'a> {
     pub tool: Option<Option<&'a Stack>>,
     pub block: Option<u32>,
     pub explosion: Option<f32>,
+    /// Whether the effect of an enchantment tied to a place already acts there.
+    pub enchantment_active: Option<bool>,
     /// The conditions reading `this` already answered in the world holding it
     /// ([`Server::answers_about_this`]); empty almost always.
     pub answers_about_this: &'a [AnswerAboutThis],
@@ -879,18 +881,24 @@ impl Server {
         true
     }
 
-    fn p_fluid(&self, f: &Value, p: [i32; 3]) -> bool {
-        if !self.is_loaded(p) {
-            return false;
-        }
+    /// Identifier of the fluid at `p` (`minecraft:empty` without one).
+    pub(crate) fn fluid_name(&self, p: [i32; 3]) -> &'static str {
         let fl = self.fluid_at(p);
-        let name = match (fl.kind, fl.source) {
+        match (fl.kind, fl.source) {
             (1, true) => "minecraft:water",
             (1, false) => "minecraft:flowing_water",
             (2, true) => "minecraft:lava",
             (2, false) => "minecraft:flowing_lava",
             _ => "minecraft:empty",
-        };
+        }
+    }
+
+    fn p_fluid(&self, f: &Value, p: [i32; 3]) -> bool {
+        if !self.is_loaded(p) {
+            return false;
+        }
+        let fl = self.fluid_at(p);
+        let name = self.fluid_name(p);
         if let Some(set) = f.get("fluids")
             && !self.p_set("minecraft:fluid", set, name)
         {
@@ -1124,7 +1132,7 @@ impl Server {
 
     /// Known movement: last move received from the client for the player (or that of what carries
     /// it), that of its rider for a steered mount, velocity otherwise.
-    fn w_velocity(&self, w: Who<'_>) -> [f64; 3] {
+    pub(crate) fn w_velocity(&self, w: Who<'_>) -> [f64; 3] {
         match w {
             Who::E(E::Player) => self.player_known_movement(),
             Who::E(E::OtherPlayer(id)) => self.other_player(id).map_or([0.0; 3], |c| self.other_known_movement(c)),
@@ -1268,9 +1276,11 @@ impl Server {
             }
             "minecraft:periodic_tick" => {
                 let n = v.as_i64().unwrap_or(1).max(1);
-                let tc = match self.w_mob(w) {
-                    Some(m) => i64::from(m.tick_count),
-                    None => self.tick as i64,
+                let tc = match (self.w_mob(w), w) {
+                    (Some(m), _) => i64::from(m.tick_count),
+                    (None, Who::E(E::Player)) => self.life.vit.age as i64,
+                    (None, Who::E(E::OtherPlayer(id))) => self.other_player(id).map_or(0, |c| c.vit.age as i64),
+                    (None, _) => self.tick as i64,
                 };
                 tc % n == 0
             }
@@ -1691,7 +1701,7 @@ impl Server {
                 self.p_int_range(&v["value"], t as i32, ctx)
             }
             "minecraft:survives_explosion" => ctx.explosion.is_none_or(|r| LocalRand.next_float() <= 1.0 / r),
-            "minecraft:enchantment_active_check" => false,
+            "minecraft:enchantment_active_check" => ctx.enchantment_active.is_some_and(|a| opt_bool(v, "active") == Some(a)),
             // Chance, value and bounds are number providers: the loot engine's evaluator.
             "minecraft:random_chance" => self.with_loot(ctx, |loot, lctx, rng| {
                 let chance = loot.float(&v["chance"], lctx, rng);

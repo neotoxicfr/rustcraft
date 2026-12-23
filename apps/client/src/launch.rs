@@ -24,6 +24,10 @@ pub struct Launch {
     pub asset_index: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// `--fullscreenWidth`, `--fullscreenHeight`: exclusive fullscreen mode wanted when the options
+    /// choose none.
+    pub fullscreen_width: Option<u32>,
+    pub fullscreen_height: Option<u32>,
     pub fullscreen: bool,
     pub demo: bool,
     /// `--offlineDeveloperMode`: friends list unavailable.
@@ -214,6 +218,8 @@ impl Launch {
             "assetIndex" => self.asset_index = value,
             "width" => self.width = num(&value),
             "height" => self.height = num(&value),
+            "fullscreenWidth" => self.fullscreen_width = num(&value),
+            "fullscreenHeight" => self.fullscreen_height = num(&value),
             "quickPlayMultiplayer" => {
                 self.quick_play_count += 1;
                 self.quick_play_multiplayer =
@@ -286,11 +292,24 @@ impl Launch {
 
 static WINDOW: OnceLock<(u32, u32)> = OnceLock::new();
 
-/// Window size requested by the launcher (`--width`, `--height`), in pixels.
-pub fn set_window_size(launch: &Launch) {
-    if launch.width.is_some() || launch.height.is_some() {
-        let _ = WINDOW.set((launch.width.unwrap_or(854), launch.height.unwrap_or(480)));
+/// Window size: the launcher's (`--width`, `--height`), replaced by that of the options
+/// (`overrideWidth`, `overrideHeight`) when both are positive. In pixels.
+pub(crate) fn launch_size(launcher: (u32, u32), options: (i32, i32)) -> (u32, u32) {
+    match (u32::try_from(options.0), u32::try_from(options.1)) {
+        (Ok(w @ 1..), Ok(h @ 1..)) => (w, h),
+        _ => launcher,
     }
+}
+
+/// Sizes requested by the launcher and by the options: window, then exclusive fullscreen mode, which
+/// becomes that of the options as in the game (the slider shows it, "Current" replaces it for good).
+pub fn set_window_size(launch: &Launch, options: &mut crate::options::Options) {
+    let launcher = (launch.width.unwrap_or(854), launch.height.unwrap_or(480));
+    let _ = WINDOW.set(launch_size(launcher, (options.i("overrideWidth"), options.i("overrideHeight"))));
+    let of_launcher = launch.fullscreen_width.zip(launch.fullscreen_height);
+    let mode = crate::video::wanted_mode(options.s("fullscreenResolution"), of_launcher);
+    let mode = mode.map(|m| m.write()).unwrap_or_default();
+    options.set("fullscreenResolution", crate::options::Val::S(mode));
 }
 
 /// Initial size of the client area in pixels: the launcher's, otherwise 854 × 480 (the game's
