@@ -882,10 +882,20 @@ impl Server {
     ) {
         t.begin(pos, vel, on_ground);
         if self.rides.carried(id) {
+            // Seated, its place is its vehicle's: only a turn is sent.
+            let (yaw, pitch) = (pack_degrees(rot[0]), pack_degrees(rot[1]));
+            if !std::mem::replace(&mut t.was_riding, true) {
+                (t.last_yaw, t.last_pitch) = (yaw, pitch);
+            } else if (t.tick % interval == 0 || t.needs_sync) && (yaw, pitch) != (t.last_yaw, t.last_pitch) {
+                (t.last_yaw, t.last_pitch) = (yaw, pitch);
+                let mv = Move { id, on_ground, delta: None, rot: Some((unpack(yaw), unpack(pitch))) };
+                let _ = self.send(Event::Entity(EntityEvent::Move(mv)));
+            }
             t.rides_at(pos, vel);
             t.tick += 1;
             return;
         }
+        t.was_riding = false;
         let tick = t.tick;
         if tick % interval == 0 || t.needs_sync {
             t.needs_sync = false;
