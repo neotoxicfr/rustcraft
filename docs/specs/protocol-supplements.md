@@ -269,7 +269,9 @@ Follow-up for an accepted pack (on every client tick):
   all the other packs not yet active (even successful ones);
 - when no download is in progress any more: resource reload with the server
   packs on top of the stack; success → `0` for each loaded pack; failure → `6` for the packs
-  being activated, `7` for the inactive ones.
+  being activated (nothing for those being removed), `7` for the inactive ones. The player's packs
+  are then removed and the resources loaded once more with the packs already in use, which are told
+  `0` again; if that fails too, the session is left for the title screen.
 - `pop`: removes the pack (or all) and reloads; **no message** sent for a requested removal.
 
 Vanilla server: in configuration, it waits for a **terminal** response before continuing (without a
@@ -289,9 +291,10 @@ Fields: `host: string(32767)`, `port: varint`.
    `connect.failed.transfer`) toward `host:port`, **with the same server entry** (pack
    preferences, code of conduct) and handshake intention **3**. Return after failure: the original
    screen (server list) or the title screen.
-4. Data passed to the new connection: cookies (§8), players already seen (player-list
-   profiles) and "insecure chat warning already seen". Everything else starts from zero:
-   server brand, links, report details, chat state, world.
+4. Data passed to the new connection: cookies (§8) and players already seen (player-list
+   profiles). The "insecure chat warning already seen" mark is put in that data too but never read
+   back: the warning comes again after every transfer, only a reconfiguration keeps the mark.
+   Everything else starts from zero: server brand, links, report details, chat state, world.
 - Vanilla target server: refuses intention 3 if `accepts-transfers=false` (disconnect).
 - Singleplayer game: error (not applicable to Rustcraft).
 

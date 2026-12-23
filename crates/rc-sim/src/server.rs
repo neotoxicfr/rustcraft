@@ -52,6 +52,8 @@ pub struct Options {
 /// Integrated server thread, seen from the client.
 pub struct Handle {
     thread: Option<JoinHandle<()>>,
+    /// Set by the very last instruction of the thread: a finished thread without it panicked.
+    ended: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     saving: Arc<AtomicBool>,
     /// Changes of the world options screen, applied by the server in their order.
@@ -141,6 +143,12 @@ impl Handle {
         *self.host_state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The server's thread panicked: nothing answers the client any more, nothing saves the world.
+    /// False for a server that closed, or whose world could not be opened (told by its events).
+    pub fn died(&self) -> bool {
+        self.thread.as_ref().is_some_and(JoinHandle::is_finished) && !self.ended.load(Ordering::Acquire)
+    }
+
     /// Waits for the server to finish (closing save included); to call after having
     /// closed the link (`Link::disconnect`).
     pub fn wait(mut self) {
@@ -191,6 +199,8 @@ pub fn start_in_language(
     let gd = gen_debug.clone();
     let debug_report: Arc<crate::debug_report::DebugReport> = Arc::default();
     let dr = debug_report.clone();
+    let ended = Arc::new(AtomicBool::new(false));
+    let en = ended.clone();
     let debug_chunks: Arc<crate::debug_chunks::DebugChunks> = Arc::default();
     let dc = debug_chunks.clone();
     let thread = std::thread::Builder::new().name("singleplayer".into()).stack_size(SOLO_STACK).spawn(move || {
@@ -218,9 +228,11 @@ pub fn start_in_language(
                 let _ = peer.send(Event::Disconnected(e.to_string()));
             }
         }
+        en.store(true, Ordering::Release);
     })?;
     Ok((session, Handle {
         thread: Some(thread),
+        ended,
         paused,
         saving,
         world_options,
@@ -925,7 +937,7 @@ impl Server {
             login: Box::new(login),
             height,
             biomes: self.states.biome_names.clone(),
-            dimension: self.dim.name.clone(),
+            dimension: self.dimension_type_of(&self.dim.name),
             flat,
         });
         let _ = self.send(Event::Difficulty { id: self.level.difficulty_id(), locked: self.level.difficulty_locked });
@@ -1118,7 +1130,11 @@ impl Server {
         // queue.
         self.queue.clear();
         // The entities tracked by distance: the other players still holding them keep them.
-        let (held, bars) = self.untrack_installed_player();
+        // Told now, not left to the next tracking pass: a respawn at once comes before that pass and
+        // forgets the pairings, and in the same world the client keeps what it was not told is gone.
+        let (mut held, bars) = self.untrack_installed_player();
+        // The clouds have one mark for every client: kept, the others still see them.
+        held.extend(self.proj.clouds.iter().filter(|c| c.seen).map(|c| c.id));
         for id in bars {
             self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id, op: rc_proto_v777::play::BossOp::Remove }));
         }
@@ -2080,6 +2096,7 @@ mod handle_tests {
     fn handle(server: fn()) -> super::Handle {
         super::Handle {
             thread: Some(std::thread::spawn(server)),
+            ended: Arc::default(),
             paused: Arc::default(),
             saving: Arc::default(),
             world_options: Arc::default(),
@@ -2098,6 +2115,39 @@ mod handle_tests {
     fn a_panicked_server_did_not_close_cleanly() {
         assert!(handle(|| ()).closed_cleanly());
         assert!(!handle(|| panic!("expected by the test")).closed_cleanly());
+    }
+
+    /// The thread of a crashed server is over without having said so; that of a running or stopped
+    /// one is not taken for it.
+    #[test]
+    fn a_crashed_server_is_told_from_a_stopped_one() {
+        static RUNNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let over = |h: &super::Handle| {
+            while !h.thread.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
+                std::thread::yield_now();
+            }
+        };
+        let lock = RUNNING.lock().expect("lock");
+        let h = handle(|| {
+            let _wait = RUNNING.lock();
+            panic!("expected by the test");
+        });
+        assert!(!h.died(), "running");
+        drop(lock);
+        over(&h);
+        assert!(h.died());
+        h.ended.store(true, std::sync::atomic::Ordering::Release);
+        assert!(!h.died(), "stopped by itself");
+        // The real thread says so when it stops, the client having left.
+        let Some(data) = rc_testdata::version_data().map(Arc::new) else { return };
+        let dir = std::env::temp_dir().join(format!("rc-server-ended-{}", std::process::id()));
+        let dir = rc_testdata::scratch(dir);
+        crate::newworld::create_world(&dir, &data, &crate::newworld::NewWorld::new("ended")).expect("world creation");
+        let (session, h, _) = crate::tests::start_test(&dir, data);
+        assert!(!h.died(), "playing");
+        session.link.disconnect();
+        over(&h);
+        assert!(!h.died(), "world left");
     }
 }
 

@@ -626,13 +626,10 @@ impl Server {
                 l.online_mode.encode(w);
                 l.enforces_secure_chat.encode(w);
             })),
-            Event::Respawn { keep, .. } => {
-                let info = self.lan_spawn_info();
-                out.push(pk(ids.respawn, |w| {
-                    spawn_info(w, &info);
-                    w.push(*keep);
-                }));
-            }
+            Event::Respawn { spawn, keep, .. } => out.push(pk(ids.respawn, |w| {
+                spawn_info(w, spawn);
+                w.push(*keep);
+            })),
             Event::Time { game_time, clocks } => {
                 let names = self.regs.entries("minecraft:world_clock");
                 out.push(pk(ids.set_time, |w| {
@@ -1129,6 +1126,17 @@ impl Server {
     /// (Nether 32, End 0, flat −63, otherwise 63), not one drawn from the flat flag.
     pub(crate) fn spawn_info_sea_level(&self) -> i32 {
         crate::mobs::surface::sea_level(self)
+    }
+
+    /// The current player's client joins the world it is now in, keeping of its player what `keep`
+    /// says.
+    pub(crate) fn send_respawn(&mut self, keep: u8) {
+        let _ = self.send(Event::Respawn {
+            spawn: Box::new(self.lan_spawn_info()),
+            height: self.current_height(),
+            dimension: self.dimension_type_of(&self.dim.name),
+            keep,
+        });
     }
 
     /// Spawn information of the current player (`respawn`).
@@ -1648,7 +1656,7 @@ fn spawn_info_flat_flag_and_sea_level_follow_the_game() {
 fn spawn_info_flat_flag_of_the_hosts_client() {
     use crate::other_dimension_send_tests::{new_world, run};
     let flags = |events: Vec<Event>| -> Vec<bool> {
-        events.iter().filter_map(|e| if let Event::Respawn { flat, .. } = e { Some(*flat) } else { None }).collect()
+        events.iter().filter_map(|e| if let Event::Respawn { spawn, .. } = e { Some(spawn.flat) } else { None }).collect()
     };
     let (mut p, _dir) = new_world("host-flat-flag");
     assert_eq!(flags(run(&mut p, "execute in minecraft:the_nether run tp @a 0.5 80 0.5")), [true], "travel");

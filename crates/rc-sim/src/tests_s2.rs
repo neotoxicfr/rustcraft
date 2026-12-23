@@ -268,11 +268,11 @@ fn survival_loop() {
     eprintln!("death message: {message:?}");
     link.send_client_command(0).unwrap();
     let respawn = wait(&s, 5, |e| matches!(e, Event::Respawn { .. }));
-    let Some(Event::Respawn { last_death, .. }) = respawn else { panic!("no respawn") };
+    let Some(Event::Respawn { spawn, .. }) = respawn else { panic!("no respawn") };
     // Place of death passed on respawn (recovery compass).
-    let (dim, at) = last_death.expect("place of death missing from the spawn info");
+    let (dim, at) = spawn.last_death.expect("place of death missing from the spawn info");
     assert_eq!(dim, "minecraft:overworld");
-    assert_eq!([at[0], at[2]], [x0.floor() as i32, z0.floor() as i32], "place of death {at:?}");
+    assert_eq!([at.x, at.z], [x0.floor() as i32, z0.floor() as i32], "place of death {at:?}");
     let h = wait(&s, 5, |e| matches!(e, Event::Health { health, .. } if *health == 20.0));
     assert!(h.is_some(), "health not given back");
     s.link.disconnect();

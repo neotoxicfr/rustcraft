@@ -71,11 +71,11 @@ impl Server {
         self.proj.hooks[slot].as_mut()
     }
 
-    /// The current player's bobber leaves this world without a word to the clients (they forget
-    /// it with the world); its slot stays, emptied, until the end of the walk.
+    /// The current player leaves its bobber behind: gone, for every client of this world; its slot
+    /// stays, emptied, until the end of the walk.
     pub(crate) fn drop_own_hook(&mut self) {
-        if let Some(slot) = self.own_hook_slot() {
-            self.proj.hooks[slot] = None;
+        if let Some(h) = self.own_hook_slot().and_then(|slot| self.proj.hooks[slot].take()) {
+            self.hook_gone(&h);
         }
     }
 

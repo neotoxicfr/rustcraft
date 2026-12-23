@@ -143,8 +143,11 @@ impl App {
         let cookies = self.session.link.cookies.clone();
         eprintln!("transfer to {host}:{port}");
         self.disconnect_quietly();
-        let ip = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
-        self.connect_to(crate::servers::ServerEntry::new(ip.clone(), ip), Some(cookies));
+        self.front.ensure_parent(&self.options);
+        let address = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
+        let transfer = crate::flow::Transfer { address, cookies };
+        let entry = crate::flow::transfer_entry(self.misc.server.as_ref(), &transfer);
+        self.connect_to(entry, Some(transfer));
         self.front.set_status("connect.transferring");
     }
 

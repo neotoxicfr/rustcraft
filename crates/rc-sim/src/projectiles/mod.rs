@@ -1331,7 +1331,6 @@ impl Server {
         for c in &mut self.proj.clouds {
             c.seen = false;
         }
-        self.drop_own_hook();
     }
 
     /// One tick of a projectile according to its kind.

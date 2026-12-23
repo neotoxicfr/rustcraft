@@ -147,7 +147,7 @@ pub(crate) fn run() {
     let progress = resources::LoadProgress::default();
     let lang = resources::LanguageToLoad { code: opts.s("lang"), in_use: None };
     let (loaded, dropped) =
-        resources::load_recovering(&data, &server_paths, &player_paths, &lang, &progress, &mut |assets| {
+        resources::load_recovering(&data, &server_paths, &player_paths, &[], &lang, &progress, &mut |assets| {
             if !no_audio && aopt.join {
                 // Called for each stack tried (`AUDIOEARLY`): the last one is the one retained.
                 audio.respawn(
@@ -312,6 +312,7 @@ pub(crate) fn run() {
             meshes: Default::default(),
             counter: 0,
             hm_rules: Vec::new(),
+            held_over: Vec::new(),
         },
         renderer: None,
         early_gpu,
