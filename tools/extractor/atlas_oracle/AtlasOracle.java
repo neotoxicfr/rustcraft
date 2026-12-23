@@ -177,6 +177,13 @@ public class AtlasOracle {
         return (seed >>> 16) % bound;
     }
 
+    /** The refused piece, in a line of ours: the exception only names it in its message, compared with that of each. */
+    static String refused(List<Box> boxes, StitcherException e) {
+        Box box = boxes.stream().filter(b -> new StitcherException(b, List.of()).getMessage().equals(e.getMessage()))
+                .findFirst().orElseThrow();
+        return "no room\t" + box.name() + "\t" + box.width() + "\t" + box.height() + "\n";
+    }
+
     static String random(int cases) {
         Print all = new Print();
         int failed = 0;
@@ -184,15 +191,17 @@ public class AtlasOracle {
             seed = c;
             int side = 64 << draw(5), levels = draw(5), anisotropy = draw(6), count = 1 + draw(60);
             Stitcher<Box> stitcher = new Stitcher<>(side, side, levels, anisotropy);
+            List<Box> boxes = new ArrayList<>();
             for (int i = 0; i < count; i++) {
                 int width = draw(3) == 0 ? 1 + draw(70) : 1 << draw(7), height = draw(3) == 0 ? 1 + draw(70) : 1 << draw(7);
                 String name = "n" + draw(4) + ":" + (char) ('a' + draw(26)) + "/" + i;
-                stitcher.registerSprite(new Box(Identifier.parse(name), width, height));
+                boxes.add(new Box(Identifier.parse(name), width, height));
             }
+            boxes.forEach(stitcher::registerSprite);
             try {
                 stitcher.stitch();
             } catch (StitcherException e) {
-                all.add(e.getMessage() + "\n");
+                all.add(refused(boxes, e));
                 failed++;
                 continue;
             }

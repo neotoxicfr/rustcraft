@@ -60,14 +60,12 @@ fn pieces_of_any_size_go_where_the_game_puts_them() {
             }
             Err(rank) => {
                 let Piece { name, width, height } = pieces[rank];
-                all.add(format!(
-                    "Unable to fit: {name} - size: {width}x{height} - Maybe try a lower resolution resourcepack?\n"
-                ));
+                all.add(format!("no room\t{name}\t{width}\t{height}\n"));
                 failed += 1;
             }
         }
     }
-    assert_eq!((failed, format!("{:016x}", all.0)), (1737, "76db59986f59df50".to_owned()));
+    assert_eq!((failed, format!("{:016x}", all.0)), (1737, "00422163f2fa45b6".to_owned()));
 }
 
 /// Atlas, levels asked, exponent of the anisotropic filtering, then the answer of the game: width, height, levels,
