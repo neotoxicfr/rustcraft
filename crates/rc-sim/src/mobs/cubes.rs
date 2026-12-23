@@ -825,8 +825,6 @@ impl Server {
             let xd = ((i % 2) as f32 - 0.5) * off;
             let zd = ((i / 2) as f32 - 0.5) * off;
             let mut c = self.new_mob(m.kind, m.pos(), 0.0);
-            c.head_yaw = 0.0;
-            c.body_yaw = 0.0;
             // The common conversion (the "on fire" flag of a burning slime included), the age in
             // the cube's own fields.
             Self::copy_conversion_common(m, &mut c, false);

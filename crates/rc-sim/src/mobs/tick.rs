@@ -976,8 +976,6 @@ impl Server {
         m.set_pos(at);
         m.old = at;
         m.yaw = 0.0;
-        m.head_yaw = 0.0;
-        m.body_yaw = 0.0;
         m.pitch = 0.0;
         self.add_mob(m);
     }
@@ -1058,12 +1056,9 @@ impl Server {
         let mut z = self.new_mob(Kind::Zombie, [0.0; 3], 0.0);
         let mut g = super::spawn::Group::default();
         self.finalize_spawn(&mut z, super::spawn::Reason::Event, &mut g);
-        let yaw = self.mobs.rng.next_float() * 360.0;
         z.set_pos(at);
         z.old = at;
-        z.yaw = yaw;
-        z.head_yaw = yaw;
-        z.body_yaw = yaw;
+        z.yaw = self.mobs.rng.next_float() * 360.0;
         z.pitch = 0.0;
         self.add_mob(z);
     }

@@ -1017,16 +1017,15 @@ impl Server {
         let only_id = matches!(ent, Nbt::Compound(f) if f.len() == 1);
         let mut riders = Vec::new();
         let mut m = if only_id {
-            let yaw = self.mobs.rng.next_float() * 360.0;
-            self.new_mob(kind, pos, yaw)
+            let mut m = self.new_mob_facing_south(kind, pos);
+            m.yaw = self.mobs.rng.next_float() * 360.0;
+            m
         } else {
             let mut full = ent.clone();
             self.join_teams_of_compound(&mut full);
             let type_name = kind.info().name;
             self.loaded_mob(kind, type_name, pos, &full, crate::mobs::spawn::LoadedFacing::Drawn, &mut riders)
         };
-        m.head_yaw = m.yaw;
-        m.body_yaw = m.yaw;
         if !self.spawn_obstruction(&m, crate::mobs::spawn::SpawnRegion::LiveWorld) {
             return None;
         }

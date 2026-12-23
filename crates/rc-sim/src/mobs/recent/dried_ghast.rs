@@ -91,8 +91,6 @@ impl Server {
         let mut g = self.new_mob(Kind::HappyGhast, pos, yaw);
         g.age = -24000;
         g.head_yaw = yaw;
-        g.body_yaw = yaw;
-        g.yaw = yaw;
         // The sound follows the ghastling, in the blocks' category.
         let id = g.id;
         self.add_mob(g);

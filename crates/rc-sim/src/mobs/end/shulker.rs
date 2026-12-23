@@ -390,6 +390,8 @@ impl Server {
             return;
         }
         let mut baby = self.new_mob(Kind::Shulker, snap(old_pos), 0.0);
+        // Placed without a yaw: it keeps the small one it was built with.
+        baby.yaw = baby.head_yaw;
         baby.end.color = m.end.color;
         self.add_mob(baby);
     }

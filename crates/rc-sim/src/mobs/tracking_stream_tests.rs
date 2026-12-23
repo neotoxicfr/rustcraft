@@ -304,9 +304,12 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// (measured).
 /// Then ECART-M16: an item stopped by a block is sent at its full place when the encoded step would
 /// not land there; with that rule alone turned off b5f36125…2441, 337,243 comes back (measured).
+/// And a mob appears with its head and its body to the south whatever its yaw, which is no longer
+/// brought back between -180 and 180; with both put back b5064fcb…daae, 337,243 comes back
+/// (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("b5064fcb4b89b2d7692159199ae933a9f24f787929f85ce34035a4ede552daae", 337_243);
+    ("cd7921515088001a8b4b36f6694538422feae434dadc5987df524157ff2dc26c", 337_204);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

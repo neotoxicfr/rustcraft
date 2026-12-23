@@ -108,6 +108,8 @@ impl Server {
         }
         let pos = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
         let mut m = self.new_mob(Kind::Pillager, pos, 0.0);
+        // Placed without a yaw: it keeps the small one it was built with.
+        m.yaw = m.head_yaw;
         if leader {
             m.ill.patrol_leader = true;
             // The game picks the target BEFORE placing the mob, still at the origin (0, 0, 0):

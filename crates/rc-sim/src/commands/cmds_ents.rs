@@ -31,14 +31,6 @@ fn instant(id: &str) -> bool {
     crate::effects::def(id).is_some_and(|d| d.instant)
 }
 
-/// A summoned mob without a `Rotation`: yaw, head and body turned the same random way.
-fn face_any_way(m: &mut Mob) {
-    let yaw = m.rng.next_float() * std::f32::consts::TAU;
-    m.yaw = yaw;
-    m.head_yaw = yaw;
-    m.body_yaw = yaw;
-}
-
 impl Server {
     /// Commands not handled by `dispatch`.
     pub(crate) fn dispatch_more(&mut self, s: &Src, p: &Parsed, seg: &Seg, _path: &str) -> R {
@@ -157,12 +149,8 @@ impl Server {
             self.summon_uuids_free(nbt.as_ref())?;
             let mut riders = Vec::new();
             let mut m = match &nbt {
-                Some(n) => self.loaded_mob(kind, ty, pos, n, LoadedFacing::Summoned, &mut riders),
-                None => {
-                    let mut m = self.new_mob(kind, pos, 0.0);
-                    face_any_way(&mut m);
-                    m
-                }
+                Some(n) => self.loaded_mob(kind, ty, pos, n, LoadedFacing::Read, &mut riders),
+                None => self.new_mob_facing_south(kind, pos),
             };
             if finalize {
                 // F11: reread of the `{id}` compound done by the game before finalization.
@@ -333,9 +321,6 @@ impl Server {
         riders: &mut Vec<Mob>,
     ) -> Mob {
         let mut m = self.new_mob(kind, pos, 0.0);
-        if facing == LoadedFacing::Summoned {
-            face_any_way(&mut m);
-        }
         let mut full = n.clone();
         let passengers = crate::mobs::mounts::riding::take_passengers(&mut full);
         crate::nbtio::set(&mut full, "id", Nbt::String(ty.to_owned()));
@@ -345,7 +330,7 @@ impl Server {
         m.set_pos(pos);
         m.old = pos;
         if facing == LoadedFacing::Drawn {
-            m.yaw = crate::mobs::mth::wrap(self.mobs.rng.next_float() * 360.0);
+            m.yaw = self.mobs.rng.next_float() * 360.0;
             m.pitch = 0.0;
         }
         m.sync_data();

@@ -1206,8 +1206,6 @@ impl Server {
         if let Some(i) = self.regs.entries("minecraft:chicken_variant").iter().position(|n| *n == name) {
             m.variant = i as i32;
         }
-        m.head_yaw = m.yaw;
-        m.body_yaw = m.yaw;
         let dims = m.dims_wh();
         if !self.refit_after_growth(&mut m, (0.0, 0.0), dims) {
             return false;
@@ -1259,8 +1257,6 @@ impl Server {
         if p.rng.next_float() < 0.05 && self.rule("minecraft:spawn_monsters", true) && self.level.difficulty_id() != 0 {
             let mut m = self.new_mob(Kind::Endermite, owner_pos, yaw);
             m.pitch = pitch;
-            m.head_yaw = m.yaw;
-            m.body_yaw = m.yaw;
             self.add_mob(m);
         }
         // Pearl in return delay (passed through a portal): the player too.

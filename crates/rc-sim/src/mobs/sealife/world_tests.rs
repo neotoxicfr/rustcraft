@@ -104,6 +104,8 @@ fn fish_swim_flop_and_bucket() {
     run_ticks(&s, 10, |_| {});
     let mut gone = false;
     for _ in 0..20 {
+        // It swims: brought back within reach first.
+        cmd(&s, &format!("tp @e[type=cod] {} {} {}", c[0], c[1], c[2]));
         s.link.send_interact(cod, 0, [0.0, 0.1, 0.0], false).unwrap();
         gone = drain_until(&s, 1, |e| matches!(e, Event::Entity(EntityEvent::Remove(l)) if l.contains(&cod)));
         if gone {

@@ -92,6 +92,9 @@ impl Server {
             && !self.bname([p[0], p[1] - 1, p[2]]).ends_with("lightning_rod");
         if trap {
             let mut h = self.new_mob(Kind::SkeletonHorse, p.map(f64::from), 0.0);
+            // Placed without a yaw, like the riders and mounts below: it keeps the small one it was
+            // built with.
+            h.yaw = h.head_yaw;
             h.mount.trap = true;
             Self::add_trap_goal(&mut h);
             h.age = 0;
@@ -642,6 +645,7 @@ impl Server {
         self.add_mob(sk);
         for _ in 0..3 {
             let mut o = self.new_mob(Kind::SkeletonHorse, h.pos(), 0.0);
+            o.yaw = o.head_yaw;
             let mut g = Group::default();
             self.finalize_spawn(&mut o, Reason::SpawnEgg, &mut g);
             o.set_pos(h.pos());
@@ -667,6 +671,7 @@ impl Server {
     /// `mob_spawn_equipment` (horse's local difficulty, skeleton's random).
     fn trap_skeleton(&mut self, horse: &Mob) -> Mob {
         let mut s = self.new_mob(Kind::Skeleton, horse.pos(), 0.0);
+        s.yaw = s.head_yaw;
         let mut g = Group::default();
         self.finalize_spawn(&mut s, Reason::SpawnEgg, &mut g);
         s.set_pos(horse.pos());
@@ -751,6 +756,7 @@ impl Server {
     /// Natural husk (10% if the space is free): camel husk ridden, parched at the back.
     pub(crate) fn husk_camel_jockey(&mut self, husk: &mut Mob) {
         let mut c = self.new_mob(Kind::CamelHusk, husk.pos(), 0.0);
+        c.yaw = c.head_yaw;
         let mut g = Group::default();
         self.finalize_spawn(&mut c, Reason::Natural, &mut g);
         if self.mob_start_riding(husk, &mut c, true) {

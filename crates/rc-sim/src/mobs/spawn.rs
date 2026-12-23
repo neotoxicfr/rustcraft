@@ -346,7 +346,10 @@ impl Server {
 
     // ---------- Creation ----------
 
-    /// New mob (next id, own random source), position and yaw.
+    /// New mob (next id, own random source), position and yaw. Its body faces south and its head
+    /// too but for a few degrees: the game draws an angle in radians and reads it as degrees, then
+    /// most of what places a mob gives it a yaw without turning either. The angle comes from bits of
+    /// the UUID, itself random, so that the mob's own draws keep their order.
     pub(crate) fn new_mob(&mut self, kind: Kind, pos: [f64; 3], yaw: f32) -> Mob {
         self.next_entity += 1;
         let id = self.next_entity;
@@ -355,9 +358,20 @@ impl Server {
         // UUID version 4, IETF variant.
         let uuid = (uuid & !(0xF000u128 << 64) | (0x4000u128 << 64)) & !(0xC000_0000_0000_0000u128)
             | 0x8000_0000_0000_0000u128;
-        let mut m = Mob::new(kind, id, uuid, pos, super::mth::wrap(yaw), rng);
+        let mut m = Mob::new(kind, id, uuid, pos, yaw, rng);
+        m.head_yaw = (uuid as u32 >> 8) as f32 / 16_777_216.0 * std::f32::consts::TAU;
+        m.head_yaw_o = 0.0;
+        m.body_yaw = 0.0;
         self.end_reserve_parts(kind); // F15: ids of the dragon's parts
         self.init_mob(&mut m);
+        m
+    }
+
+    /// New mob read from a compound that only names its species: its yaw, its head and its body
+    /// are at 0, exactly south.
+    pub(crate) fn new_mob_facing_south(&mut self, kind: Kind, pos: [f64; 3]) -> Mob {
+        let mut m = self.new_mob(kind, pos, 0.0);
+        m.head_yaw = 0.0;
         m
     }
 
@@ -1508,6 +1522,7 @@ impl Server {
             return;
         }
         let prob = self.creature_generation_spawn_probability(corner);
+        let last_before = self.next_entity;
         let total: i32 = list.iter().map(|e| e["weight"].as_i64().unwrap_or(0) as i32).sum();
         let mut g = JRand::new(seed);
         let (a, b) = (g.next_long() | 1, g.next_long() | 1);
@@ -1570,6 +1585,14 @@ impl Server {
                         z = sz + g.next_int_bound(5) - g.next_int_bound(5);
                     }
                 }
+            }
+        }
+        // A chunk being generated keeps its entities as saved and reads them once it goes live:
+        // head and body then follow the yaw.
+        if self.next_entity > last_before {
+            for m in self.mobs.list.iter_mut().filter(|m| m.id > last_before) {
+                m.head_yaw = m.yaw;
+                m.body_yaw = m.yaw;
             }
         }
     }
@@ -2116,7 +2139,7 @@ impl Server {
         let species_only = matches!(spawn.compound, Nbt::Compound(fields) if fields.len() == 1);
         let mut riders = Vec::new();
         let mut m = if species_only {
-            self.new_mob(kind, pos, 0.0)
+            self.new_mob_facing_south(kind, pos)
         } else {
             let mut full = spawn.compound.clone();
             self.join_teams_of_compound(&mut full);
@@ -2126,10 +2149,8 @@ impl Server {
         if near as i32 >= spawn.max_near {
             return SpawnerAttempt::GaveUp;
         }
-        let yaw = self.mobs.rng.next_float() * 360.0;
-        m.yaw = yaw;
-        m.head_yaw = yaw;
-        m.body_yaw = yaw;
+        // Its head and its body stay as read.
+        m.yaw = self.mobs.rng.next_float() * 360.0;
         m.pitch = 0.0;
         let walk_ok = spawn.custom_rules.is_some() || self.walk_target_value(&m, bp) >= 0.0;
         if !walk_ok || !self.spawn_obstruction(&m, SpawnRegion::LiveWorld) {
@@ -2658,12 +2679,10 @@ pub(super) fn spawn_box(kind: Kind, pos: [f64; 3]) -> rc_physics::Aabb {
 /// Which way a mob read from a compound faces once placed.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoadedFacing {
-    /// As its compound says, any way when it says nothing (`/summon`).
-    Summoned,
-    /// As its compound says (monster spawner).
+    /// As its compound says, south when it says nothing (`/summon`, monster spawner).
     Read,
-    /// A yaw drawn from the world's random as each is read, the vehicle before its riders
-    /// (trial spawner).
+    /// The same for its head and its body, but a yaw drawn from the world's random as each is read,
+    /// the vehicle before its riders (trial spawner).
     Drawn,
 }
 

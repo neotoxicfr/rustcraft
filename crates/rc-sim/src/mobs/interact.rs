@@ -204,8 +204,6 @@ impl Server {
         baby.old = m.pos();
         baby.yaw = 0.0;
         baby.pitch = 0.0;
-        baby.head_yaw = 0.0;
-        baby.body_yaw = 0.0;
         self.apply_species_components(&mut baby, egg);
         Self::apply_stack_name_and_data(&mut baby, egg);
         match m.kind {

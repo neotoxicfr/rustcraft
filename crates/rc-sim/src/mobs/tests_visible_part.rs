@@ -364,7 +364,9 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
 /// in single precision; with the former double sizes ba951c19508429c9 again (measured).
 /// Then ECART-M12: the player's velocity on the server is simulated at each tick; with the former
 /// damping and sending alone put back 305921969fff2620 again (measured).
-const FROZEN_TWENTY_TNT: &str = "0d0a6243ffd04d9d";
+/// Then ECART-M16: a summoned mob faces exactly south and draws nothing for it; with the former draw
+/// put back 0d0a6243ffd04d9d again (measured).
+const FROZEN_TWENTY_TNT: &str = "f3cdd6872ba8f8c5";
 
 #[test]
 fn twenty_tnt_push_and_hurt_like_the_former_paths() {

@@ -384,8 +384,6 @@ impl Server {
             let p = [b[0] + dx, b[1] + 1, b[2] + dz];
             let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
             let mut v = self.new_mob(Kind::Vex, pos, 0.0);
-            v.head_yaw = 0.0;
-            v.body_yaw = 0.0;
             let mut g = super::super::spawn::Group::default();
             self.finalize_spawn(&mut v, super::super::spawn::Reason::MobSummoned, &mut g);
             v.ill.owner = Some(m.uuid);

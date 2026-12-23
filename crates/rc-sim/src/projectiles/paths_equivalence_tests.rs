@@ -312,10 +312,12 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// ECART-M12: the player's velocity on the server is simulated at each tick; with the former damping
 /// and sending alone put back 0x9da6_54c1_1343_e3bb comes back (measured).
 /// ECART-M16: an item stopped by a block is sent at its full place when the encoded step would not
-/// land there; with that rule alone turned off 0x0b07_f227_166a_731b comes back (measured).
+/// land there; with that rule alone turned off 0x0b07_f227_166a_731b comes back (measured). And a
+/// summoned mob faces exactly south, drawing nothing for it; with the former draw put back
+/// 0x4ba3_972e_2d44_59a7 comes back (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x4ba3_972e_2d44_59a7);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xeca5_a59f_2243_c034);
 }
 
 // ---------- Dimension change during a projectile's tick ----------

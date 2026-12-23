@@ -1807,18 +1807,23 @@ impl Mob {
         if let Some(v) = nbtio::motion(e.get("Motion")) {
             self.vel = v;
         }
-        if let Some([y, p]) = nbtio::f32s::<2>(e.get("Rotation")) {
-            // Head and body take the yaw as written, the yaw itself is then reduced to one turn;
-            // the pitch is clamped. A non-finite angle is ignored.
-            if y.is_finite() {
-                self.yaw = y;
-            }
-            self.head_yaw = self.yaw;
-            self.body_yaw = self.yaw;
-            self.yaw %= 360.0;
-            if p.is_finite() {
-                self.pitch = (p % 360.0).clamp(-90.0, 90.0);
-            }
+        // Head and body take the yaw as written, the yaw itself is then reduced to one turn; the
+        // pitch is clamped. A non-finite angle is ignored, none at all is 0.
+        let [y, p] = nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default();
+        if y.is_finite() {
+            self.yaw = y;
+        }
+        // The head of a goat turns first, within the reach of its neck, from the body it has.
+        self.head_yaw = if self.kind == Kind::Goat {
+            let reach = super::goals::max_head_y(self.kind);
+            self.body_yaw + super::mth::degrees_difference(self.body_yaw, self.yaw).clamp(-reach, reach)
+        } else {
+            self.yaw
+        };
+        self.body_yaw = self.yaw;
+        self.yaw %= 360.0;
+        if p.is_finite() {
+            self.pitch = (p % 360.0).clamp(-90.0, 90.0);
         }
         let flag = |k: &str| int(e, k).is_some_and(|v| v != 0);
         self.on_ground = flag("OnGround");

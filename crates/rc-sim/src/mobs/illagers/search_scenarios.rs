@@ -264,8 +264,10 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 /// the former sizes put back). The last one then followed eb90ba22, the player's velocity simulated
 /// by the server like the game: mobs that touch the player push it and its own tick slows it, so
 /// the witch's potions land elsewhere and poison for other durations (0x1872_2fe4_8abd_54f1
-/// before, which comes back with the former damping and without the pushes).
-const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xb7a5_0bea_19eb_b48d, 0x572d_9c0a_e08e_3e69];
+/// before, which comes back with the former damping and without the pushes). The raid then followed
+/// ECART-M16, a mob appearing with its head and its body to the south whatever its yaw, like the
+/// game (0xb7a5_0bea_19eb_b48d before, which comes back with both turned at once; measured).
+const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xc1fd_84f3_3f9c_7f94, 0x572d_9c0a_e08e_3e69];
 
 /// The village of an ongoing raid moves two sections east: with the new bell claimed before the
 /// raid's tick, the same raid goes on, its centre in the closest village section; claimed only

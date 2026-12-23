@@ -548,6 +548,101 @@ fn a_trial_spawner_follows_the_tnt_and_the_falling_blocks_it_places() {
     }
 }
 
+// ---------- Which way a mob faces when it appears ----------
+
+/// Yaw, head and body of the only mob of `kind`.
+fn facing(p: &Probe, kind: Kind) -> [f32; 3] {
+    let list = mobs(p, kind);
+    assert_eq!(list.len(), 1, "one {kind:?}");
+    [list[0].yaw, list[0].head_yaw, list[0].body_yaw]
+}
+
+/// A summoned mob faces exactly south when nothing turns it, head and body as well, and as its
+/// `Rotation` says otherwise; the neck of a goat only lets its head follow by 15 degrees. Before: a
+/// few degrees off, drawn at random.
+#[test]
+fn a_summoned_mob_faces_south_exactly() {
+    let (mut p, dir) = open("m16-summon-facing");
+    cmd(&mut p, "summon minecraft:pig 10.5 -60 0.5");
+    assert_eq!(facing(&p, Kind::Pig), [0.0; 3], "without data");
+    cmd(&mut p, "summon minecraft:cow 12.5 -60 0.5 {NoAI:1b}");
+    assert_eq!(facing(&p, Kind::Cow), [0.0; 3], "without a rotation");
+    cmd(&mut p, "summon minecraft:sheep 14.5 -60 0.5 {Rotation:[90f,10f]}");
+    assert_eq!(facing(&p, Kind::Sheep), [90.0; 3], "as its rotation");
+    cmd(&mut p, "summon minecraft:goat 16.5 -60 0.5 {Rotation:[90f,0f]}");
+    assert_eq!(facing(&p, Kind::Goat), [90.0, 15.0, 90.0], "goat");
+    finish(p, dir);
+}
+
+/// The mobs of a natural group look a random way, but their head stays to the south but for a few
+/// degrees and their body too, until they walk or look at something. Before: both turned at once.
+#[test]
+fn a_naturally_spawned_mob_keeps_its_head_to_the_south() {
+    let (mut p, dir) = open("m16-natural-facing");
+    cmd(&mut p, "gamerule spawn_mobs true");
+    p.s.mobs.list.iter_mut().for_each(|m| m.removed = true);
+    p.s.pos = [60.5, 140.0, 0.5];
+    p.s.time = 400;
+    for _ in 0..400 {
+        p.s.natural_spawn_tick();
+    }
+    let born: Vec<&Mob> = p.s.mobs.list.iter().filter(|m| !m.removed).collect();
+    assert!(born.len() >= 3, "setup: {} animals", born.len());
+    for m in &born {
+        assert!((0.0..std::f32::consts::TAU).contains(&m.head_yaw), "head of {:?}: {}", m.kind, m.head_yaw);
+        assert_eq!(m.body_yaw, 0.0, "body of {:?}", m.kind);
+    }
+    assert!(born.iter().any(|m| m.head_yaw != 0.0), "heads a few degrees off");
+    assert!(born.iter().any(|m| m.yaw > std::f32::consts::TAU), "yaws of any value");
+    finish(p, dir);
+}
+
+/// The animals placed with a new chunk are read back from it once it goes live: head and body
+/// follow their yaw, unlike those born later.
+#[test]
+fn the_animals_of_a_new_chunk_face_their_yaw() {
+    let (mut p, dir) = open("m16-chunk-facing");
+    // A flat world places none; the rule itself is the same for every generator.
+    p.s.generator.as_mut().expect("the flat world's generator").mob_gen = true;
+    cmd(&mut p, "gamerule spawn_mobs true");
+    let mut chunks = (-2..=9).flat_map(|x| (-2..=2).map(move |z| (x, z)));
+    let born = |p: &Probe| p.s.mobs.list.iter().filter(|m| !m.removed).map(|m| [m.yaw, m.head_yaw, m.body_yaw]).collect::<Vec<_>>();
+    p.s.mobs.list.iter_mut().for_each(|m| m.removed = true);
+    while born(&p).len() < 3 {
+        p.s.spawn_original_mobs(chunks.next().expect("animals in sixty chunks"));
+    }
+    for [yaw, head, body] in born(&p) {
+        assert_eq!([head, body], [yaw; 2]);
+    }
+    finish(p, dir);
+}
+
+/// What a spawner places looks a random way with its head and body as its data says, exactly south
+/// without a rotation; a mob from an egg faces its yaw all over. Before: spawners turned both.
+#[test]
+fn a_spawner_leaves_the_head_of_its_mobs_as_read() {
+    let (mut p, dir) = open("m16-spawner-facing");
+    let at = [20, -60, 0];
+    for (entity, turned) in [("", 0.0), (",Health:5f", 0.0), (",Rotation:[90f,20f]", 90.0)] {
+        let data = format!("SpawnData:{{entity:{{id:\"minecraft:zombie\"{entity}}},custom_spawn_rules:{{}}}}");
+        spawner(&mut p, at, &data);
+        spawn_now(&mut p, at);
+        let zombies = mobs(&p, Kind::Zombie);
+        assert!(!zombies.is_empty(), "nothing spawned");
+        for m in &zombies {
+            assert_eq!((m.head_yaw, m.body_yaw, m.pitch), (turned, turned, 0.0), "with {entity:?}");
+        }
+        assert!(zombies.iter().any(|m| m.yaw != turned), "a yaw of its own");
+        p.s.mobs.list.iter_mut().for_each(|m| m.removed = true);
+        cmd(&mut p, "setblock 20 -60 0 minecraft:air");
+    }
+    let egg = crate::player::Stack { id: "minecraft:pig_spawn_egg".into(), count: 1, components: None };
+    p.s.spawn_mob_from_stack(Kind::Pig, [10.5, -60.0, 0.5], &egg);
+    let [yaw, head, body] = facing(&p, Kind::Pig);
+    assert_eq!([head, body], [yaw; 2], "from an egg");
+    finish(p, dir);
+}
+
 // ---------- Who is shown the clouds, primed TNT, falling blocks… ----------
 
 use crate::lan::tests_ecarts_m09::{Told, add_guest, guest_told, host_told, open as open_lan, step};

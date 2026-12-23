@@ -57,8 +57,7 @@ impl Server {
                         let x = f64::from(p[0]) + off(self);
                         let z = f64::from(p[2]) + off(self);
                         let yaw = (1 + self.bs.rng.next_int_bound(360)) as f32;
-                        let mut t =
-                            self.new_mob(Kind::Tadpole, [x, f64::from(p[1]) - 0.5, z], super::super::mth::wrap(yaw));
+                        let mut t = self.new_mob(Kind::Tadpole, [x, f64::from(p[1]) - 0.5, z], yaw);
                         t.persistent = true;
                         self.add_mob(t);
                     }
