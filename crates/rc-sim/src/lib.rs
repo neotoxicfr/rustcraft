@@ -158,6 +158,8 @@ mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftov
 #[cfg(test)]
 mod tests_ecarts_m15; // vex, shulker, silent mobs, warden, fangs, structure starts on disk
 #[cfg(test)]
+mod tests_ecarts_cp02r; // cubes, rabbit, ominous item spawner, guardians, blown-up TNT, tiny movements
+#[cfg(test)]
 mod tests_ecarts_m17; // projectiles in blocks, everything they hit, bobber, dragon's breath, lightning
 mod thorns; // G5-F02d: player thorns
 mod tests_g5f02d;

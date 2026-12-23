@@ -1902,9 +1902,6 @@ impl Mob {
         self.visual_fire = int(e, "HasVisualFire").is_some_and(|v| v != 0);
         self.air = int(e, "Air").map_or(300, |v| v as i32);
         self.ticks_frozen = int(e, "TicksFrozen").unwrap_or(0) as i32;
-        if let Some(h) = nbtio::float(e, "Health") {
-            self.health = h;
-        }
         self.hurt_time = int(e, "HurtTime").unwrap_or(0) as i32;
         self.death_time = int(e, "DeathTime").unwrap_or(0) as i32;
         self.persistent = flag("PersistenceRequired");
@@ -1950,6 +1947,9 @@ impl Mob {
         if let Some(Nbt::List(list)) = e.get("attributes") {
             self.attrs.load(list);
         }
+        // Then the health, within the maximum just read; without any, that maximum.
+        let max = self.max_health();
+        self.health = nbtio::float(e, "Health").unwrap_or(max).min(max).max(0.0);
         match self.kind {
             Kind::Creeper => {
                 self.fuse = int(e, "Fuse").map_or(30, |v| v as i32);
