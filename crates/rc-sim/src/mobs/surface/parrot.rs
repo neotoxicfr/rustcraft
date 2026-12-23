@@ -206,18 +206,8 @@ pub fn move_control(m: &mut Mob) {
 }
 
 pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
-    let consume = |s: &mut Server| {
-        if s.game_mode != 1
-            && let Some(st) = &mut s.slots[slot]
-        {
-            st.count -= 1;
-            if st.count <= 0 {
-                s.slots[slot] = None;
-            }
-        }
-    };
     if !m.tame && s.item_tag(item, "minecraft:parrot_food") {
-        consume(s);
+        s.feed_from(slot);
         // Silent: neither sound nor pitch draws.
         if !m.x.silent {
             let p = 1.0 + (m.rng.next_float() - m.rng.next_float()) * 0.2;
@@ -240,14 +230,14 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         }
         return None;
     }
-    consume(s);
+    s.feed_from(slot);
     // Poison 900 ticks (mob effects: S7), then the player's infinite damage.
     s.give_mob_effect(m, "minecraft:poison", 900, 0);
     s.mob_hurt(m, "minecraft:player_attack", f32::MAX, Some(super::super::mob::Ent::Player), Some(s.pos));
     Some(true)
 }
 
-/// Tick of the tamed panic: joins its owner if it is too far.
+/// Tick of the tamed panic (parrot, wolf, cat): joins its owner if it is too far.
 pub fn panic_tick(s: &mut Server, m: &mut Mob) {
     let owner_here = m.tame && m.owner == Some(s.uuid);
     if !owner_here || s.unable_to_move_to_owner(m) {

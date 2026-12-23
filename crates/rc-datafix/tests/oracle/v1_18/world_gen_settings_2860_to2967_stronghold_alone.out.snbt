@@ -1,0 +1,27 @@
+{
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {structures: {"minecraft:stronghold": {type: "minecraft:concentric_rings"}}},
+                type: "minecraft:flat"
+            }
+        },
+        "mymod:text": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {
+                    structures: {
+                        "minecraft:village": {type: "minecraft:random_spread", spacing: 1},
+                        "minecraft:stronghold": "x"
+                    }
+                },
+                type: "minecraft:flat"
+            }
+        },
+        "mymod:over_number": {
+            type: "minecraft:overworld",
+            generator: {settings: {structures: 5}, type: "minecraft:flat"}
+        }
+    }
+}

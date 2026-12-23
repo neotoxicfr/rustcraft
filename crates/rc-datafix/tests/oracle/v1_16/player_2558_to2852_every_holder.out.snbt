@@ -1,0 +1,18 @@
+{
+    ShoulderEntityLeft: {pickup: 0b, id: "minecraft:arrow"},
+    RootVehicle: {
+        Entity: {
+            Passengers: [{pickup: 0b, id: "minecraft:arrow"}],
+            Items: [{id: "minecraft:dirt_path", Count: 1b}],
+            id: "minecraft:chest_minecart"
+        },
+        Attach: [I; 1, 2, 3, 4]
+    },
+    recipeBook: {recipes: ["minecraft:grass_path"], toBeDisplayed: ["minecraft:grass_path"]},
+    ender_pearls: [{pickup: 0b, id: "minecraft:arrow"}],
+    EnderItems: [{id: "minecraft:dirt_path", Count: 1b}],
+    DataVersion: 2558,
+    SelectedItem: {id: "minecraft:grass_path", Count: 1b},
+    Inventory: [{id: "minecraft:dirt_path", Count: 1b}],
+    ShoulderEntityRight: {pickup: 0b, id: "minecraft:arrow"}
+}

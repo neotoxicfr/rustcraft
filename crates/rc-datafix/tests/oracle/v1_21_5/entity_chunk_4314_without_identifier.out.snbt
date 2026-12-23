@@ -1,0 +1,7 @@
+{
+    DataVersion: 4314,
+    Entities: [
+        {Passengers: [{Health: 1.0f}], id: "minecraft:villager", VillagerDataFinalized: 1b},
+        {Item: 5, id: "minecraft:item"}
+    ]
+}

@@ -1,0 +1,5 @@
+{
+    DataVersion: 1470,
+    "recipes/redstone/noteblock": {done: true}, "minecraft:recipes/redstone/note_block": {done: true}, "minecraft:recipes/decorations/snow_layer": {done: true},
+    "minecraft:recipes/building_blocks/snow": {done: true}, "minecraft:recipes/building_blocks/nether_brick": {done: true}
+}

@@ -170,14 +170,16 @@ impl Server {
         // `same_team` with each entity, the attacker's team looked up once and the entities'
         // UUIDs never formatted (team found by UUID).
         let attacker_team = self.cmd.scores.team_of(attacker_name).map(|t| t.name.clone());
-        let ally = |s: &Self, uuid: u128| attacker_team.as_ref().is_some_and(|own| s.cmd.scores.uuid_in_team(uuid, own));
+        let ally = |team: Option<&crate::commands::scores::Team>| {
+            attacker_team.as_deref().is_some_and(|own| team.is_some_and(|t| t.name == own))
+        };
         let ids: Vec<i32> = self
             .mobs
             .list
             .iter()
             .filter(|o| Ent::Mob(o.id) != attacker && Ent::Mob(o.id) != t.ent && o.touches(&area) && near(o.pos()))
             .filter(|o| !(o.tame && o.owner == Some(t.uuid) && crate::mobs::species::tamable(o.kind)))
-            .filter(|o| !ally(self, o.uuid) && !attacker_mob.is_some_and(|a| crate::mobs::illagers::allied(self, a, o)))
+            .filter(|o| !ally(self.team_of_mob(o)) && !attacker_mob.is_some_and(|a| crate::mobs::illagers::allied(self, a, o)))
             .map(|o| o.id)
             .collect();
         for id in ids {
@@ -196,7 +198,7 @@ impl Server {
             {
                 continue;
             }
-            if ally(self, d.uuid) {
+            if ally(self.cmd.scores.team_of_uuid(d.uuid)) {
                 continue;
             }
             let res = self.deco_attribute(d.id, "minecraft:knockback_resistance").unwrap_or(0.0);

@@ -1,0 +1,5 @@
+{
+    generatorOptions: {a: [1b, "b", {c: 2b}], d: [1b, 300s, 2.5f]},
+    generatorName: "buffet",
+    DataVersion: 1505
+}

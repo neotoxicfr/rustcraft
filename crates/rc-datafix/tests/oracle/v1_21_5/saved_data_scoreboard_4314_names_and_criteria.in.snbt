@@ -1,0 +1,21 @@
+{DataVersion: 4314, data: {
+  Objectives: [
+    {Name: "a", DisplayName: {text: "", hover_event: {action: "show_item", id: "chain"}}, CriteriaName: "minecraft.mined:minecraft.chain", RenderType: "integer"},
+    {Name: "b", DisplayName: "b", CriteriaName: "minecraft.used:minecraft.chain"},
+    {Name: "c", DisplayName: "c", CriteriaName: "minecraft.crafted:minecraft.chain_command_block"},
+    {Name: "d", DisplayName: "d", CriteriaName: "minecraft.dropped:minecraft.chain"},
+    {Name: "e", DisplayName: "e", CriteriaName: "minecraft.killed:minecraft.zombie"},
+    {Name: "f", DisplayName: "f", CriteriaName: "minecraft.custom:minecraft.chain"},
+    {Name: "g", DisplayName: "g", CriteriaName: "dummy"},
+    {Name: "h", DisplayName: "h", CriteriaName: "mymod.mined:minecraft.chain"},
+    {Name: "i", DisplayName: "i", CriteriaName: "minecraft.mined:chain"},
+    {Name: "j", CriteriaName: 5}
+  ],
+  Teams: [{
+    Name: "t", DisplayName: {text: "", hover_event: {action: "show_item", id: "chain"}},
+    MemberNamePrefix: {text: "", hover_event: {action: "show_item", id: "chain"}},
+    MemberNameSuffix: {text: "", hover_event: {action: "show_item", id: "chain"}}, Players: ["p"]
+  }],
+  PlayerScores: [{Name: "p", Objective: "a", Score: 3, display: {text: "", hover_event: {action: "show_item", id: "chain"}}}],
+  DisplaySlots: {sidebar: "a"}
+}}

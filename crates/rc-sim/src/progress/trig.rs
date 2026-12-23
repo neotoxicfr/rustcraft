@@ -835,16 +835,7 @@ fn typed_cause_ok(sv: &Server, cond: Option<&Value>, ty: Option<&str>) -> bool {
     if cond.is_none_or(Value::is_null) {
         return true;
     }
-    ty.is_some_and(|ty| {
-        sv.on_known_entity(cond, &|p| {
-            p.as_object().is_some_and(|parts| {
-                parts.iter().all(|(k, v)| {
-                    matches!(full_id(k).as_ref(), "minecraft:entity_type" | "minecraft:type")
-                        && sv.p_set("minecraft:entity_type", v, ty)
-                })
-            })
-        })
-    })
+    ty.is_some_and(|ty| sv.on_known_entity(cond, &|p| sv.p_entity_of_type(p, ty)))
 }
 
 /// Damage predicate.

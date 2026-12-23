@@ -1,0 +1,12 @@
+{
+DataVersion: 3955,
+Attributes: [{Name: "generic.luck"}],
+attributes: [{id: "minecraft:generic.movement_speed", base: 0.1d, modifiers: [{id: "minecraft:sprinting", amount: 0.3d, operation: "add_multiplied_total"}]}],
+Inventory: [
+  {Slot: 0b, id: "minecraft:mace", count: 1, components: {"minecraft:attribute_modifiers": {modifiers: [{type: "minecraft:generic.attack_damage", id: "minecraft:base_attack_damage", amount: 5.0d, operation: "add_value", slot: "mainhand"}]}, "minecraft:custom_name": "\"Hammer\""}},
+  {Slot: 1b, id: "minecraft:netherite_ingot", count: 3, components: {"minecraft:fire_resistant": {}}},
+  {Slot: 2b, id: "minecraft:mushroom_stew", count: 1, components: {"minecraft:food": {nutrition: 6, saturation: 7.2f, can_always_eat: 1b, eat_seconds: 0.8f, using_converts_to: {id: "minecraft:bowl", count: 1}, effects: [{effect: {id: "minecraft:nausea", duration: 40, show_icon: 1b}, probability: 0.25f}]}}},
+  {Slot: 3b, id: "minecraft:shulker_box", count: 1, components: {"minecraft:lock": "Bob's key", "minecraft:container": [{slot: 0, item: {id: "minecraft:white_banner", count: 1, components: {"minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}", "minecraft:hide_additional_tooltip": {}}}}]}}
+],
+RootVehicle: {Attach: [I; 1, 2, 3, 4], Entity: {id: "minecraft:chest_boat", Type: "mangrove", Items: [{Slot: 0b, id: "minecraft:apple", count: 5}]}}
+}

@@ -1,0 +1,31 @@
+{
+    DataVersion: 4655,
+    Entities: [
+        {
+            Passengers: [
+                {
+                    Passengers: [{id: "minecraft:villager", VillagerDataFinalized: 1b}],
+                    id: "minecraft:nautilus"
+                }
+            ],
+            id: "minecraft:pig"
+        },
+        {
+            Passengers: [
+                {
+                    Passengers: [{id: "minecraft:villager", VillagerDataFinalized: 1b}],
+                    id: "minecraft:zombie_nautilus"
+                }
+            ],
+            id: "minecraft:pig"
+        },
+        {
+            Passengers: [{Passengers: [{id: "minecraft:villager"}], id: "minecraft:camel_husk"}],
+            id: "minecraft:pig"
+        },
+        {
+            Passengers: [{Passengers: [{id: "minecraft:villager"}], id: "minecraft:parched"}],
+            id: "minecraft:pig"
+        }
+    ]
+}

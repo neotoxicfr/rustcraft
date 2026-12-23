@@ -1,0 +1,15 @@
+{DataVersion: 4291, block_entities: [
+    {id: "minecraft:chest", CustomName: {text: "0", clickEvent: {action: "open_url", value: "http://[::01.2.3.4]/"}}},
+    {id: "minecraft:chest", CustomName: {text: "1", clickEvent: {action: "open_url", value: "http://[::1.2.3.004]"}}},
+    {id: "minecraft:chest", CustomName: {text: "2", clickEvent: {action: "open_url", value: "http://[1:2:3:4:5:6:001.2.3.4]"}}},
+    {id: "minecraft:chest", CustomName: {text: "3", clickEvent: {action: "open_url", value: "http://[::000.0.0.0]"}}},
+    {id: "minecraft:chest", CustomName: {text: "4", clickEvent: {action: "open_url", value: "http://[::ffff:0000000001.02.3.4]:80/a"}}},
+    {id: "minecraft:chest", CustomName: {text: "5", clickEvent: {action: "open_url", value: "http://[::1..2.3]"}}},
+    {id: "minecraft:chest", CustomName: {text: "6", clickEvent: {action: "open_url", value: "http://[::0256.1.1.1]"}}},
+    {id: "minecraft:chest", CustomName: {text: "7", clickEvent: {action: "open_url", value: "http://[::01.2.3]"}}},
+    {id: "minecraft:chest", CustomName: {text: "8", clickEvent: {action: "open_url", value: "http://[::1.2.3.4.]"}}},
+    {id: "minecraft:chest", CustomName: {text: "9", clickEvent: {action: "open_url", value: "http://[::1.2.3.0x4]"}}},
+    {id: "minecraft:chest", CustomName: {text: "10", clickEvent: {action: "open_url", value: "http://[::99999999999.1.1.1]/"}}},
+    {id: "minecraft:chest", CustomName: {text: "11", clickEvent: {action: "open_url", value: "http://[00001::1.2.3.4]"}}},
+    {id: "minecraft:chest", CustomName: {text: "12", clickEvent: {action: "open_url", value: "http://[::1.2.3.4%1]"}}}
+]}

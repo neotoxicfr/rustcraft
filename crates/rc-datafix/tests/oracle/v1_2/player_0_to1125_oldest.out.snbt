@@ -1,0 +1,14 @@
+{
+    Inventory: [
+        {Slot: 0b, id: "minecraft:diamond_sword", Count: 1b, Damage: 12s},
+        {Slot: 1b, id: "minecraft:bed", Count: 1b, Damage: 14s},
+        {
+            Slot: 2b,
+            id: "minecraft:spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "minecraft:zombie"}},
+            Damage: 0s
+        }
+    ],
+    DataVersion: 0
+}

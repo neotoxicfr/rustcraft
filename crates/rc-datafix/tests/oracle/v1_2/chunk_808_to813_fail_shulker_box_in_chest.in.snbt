@@ -1,0 +1,11 @@
+{
+    DataVersion: 808,
+    Level: {
+        TileEntities: [
+            {
+                id: "minecraft:chest",
+                Items: [{id: "minecraft:shulker_box", Count: 1b, tag: {BlockEntityTag: {}}}]
+            }
+        ]
+    }
+}

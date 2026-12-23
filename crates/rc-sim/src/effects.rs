@@ -390,7 +390,7 @@ impl Effects {
     }
 
     /// Each modifier of the effects on an attribute, in their order: identifier, amount, operation.
-    pub(crate) fn for_each_modifier(&self, attr: &str, mut visit: impl FnMut(&str, f64, i32)) {
+    pub(crate) fn visit_bonuses(&self, attr: &str, mut visit: impl FnMut(&str, f64, i32)) {
         for e in &self.list {
             let Some(d) = def(&e.id) else { continue };
             for (a, id, amount, op) in d.attrs {
@@ -551,7 +551,7 @@ impl Server {
         names.dedup();
         for name in names {
             let mut mods = self.stored_mods(name);
-            self.life.fx.for_each_modifier(name, |id, amount, op| {
+            self.life.fx.visit_bonuses(name, |id, amount, op| {
                 mods.retain(|m| m.0 != id);
                 mods.push((id.to_owned(), amount, op));
             });

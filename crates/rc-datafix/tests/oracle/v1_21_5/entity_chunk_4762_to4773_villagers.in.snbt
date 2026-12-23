@@ -1,0 +1,4 @@
+{DataVersion: 4762, Entities: [
+  {id: "minecraft:villager"}, {id: "minecraft:villager", VillagerDataFinalized: 0b}, {id: "zombie_villager", VillagerDataFinalized: "x"},
+  {id: "minecraft:wandering_trader"}, {id: "minecraft:zombie", VillagerDataFinalized: 0b}
+]}

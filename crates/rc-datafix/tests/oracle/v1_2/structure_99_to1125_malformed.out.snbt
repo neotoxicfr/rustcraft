@@ -1,0 +1,17 @@
+{
+    palette: [{Name: "minecraft:stone"}],
+    DataVersion: 99,
+    entities: [
+        {nbt: {CanPickUpLoot: 1b, id: "minecraft:villager"}},
+        {nbt: {id: "NoSuchMob"}},
+        {nbt: 5},
+        {pos: [0.0d]},
+        {
+            nbt: {
+                Passengers: [{Riding: {id: "Pig"}, CanPickUpLoot: 1b, id: "minecraft:villager"}],
+                id: "minecraft:pig"
+            }
+        }
+    ],
+    blocks: [{nbt: {Items: [{id: 54s}], id: "Chest"}}, 5]
+}

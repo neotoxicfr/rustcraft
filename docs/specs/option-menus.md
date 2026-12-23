@@ -35,7 +35,18 @@ box), `text.md` (font), `chat.md` § 3.1 (chat settings), `sounds.md`.
   (88). Esc = 41, Tab = 43.
 - **System cursor** (option "change the cursor"): pointing hand when hovering an
   active component, "forbidden" when hovering an inactive one; horizontal arrows while dragging a
-  slider; insertion bar on a text field.
+  slider; insertion bar on a text field ("forbidden" if it cannot be edited). The last request of
+  the frame wins, and the shape is applied on every frame. The in-game screens ask for it too:
+  - scroll bars (creative inventory, loom, stonecutter): hand, vertical arrows while dragging,
+    "forbidden" when there is nothing to scroll; merchant: on the handle alone, nothing when the
+    list does not scroll;
+  - hand on the zones to click: creative and recipe book tabs not chosen, buttons and arrows of
+    the recipe book (not its recipes), crafter cells even full or switched off, stonecutter
+    recipes even chosen, loom patterns not chosen, enchantments within reach, trade offers, the
+    whole suggestion list; buttons of the beacon, the book, the sign, the bed and the death
+    screen like any button;
+  - advancements: hand on a tab not chosen; while dragging, arrows in the directions the content
+    can go, nothing when it stands still.
 
 ### 1.2 Nine-slice sprites
 

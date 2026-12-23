@@ -1,0 +1,7 @@
+{
+    DataVersion: 1509,
+    Level: {Sections: [{Y: 0b, Palette: [
+        {Name: "minecraft:oak_bark"}, {Name: "minecraft:spruce_bark"}, {Name: "minecraft:birch_bark"}, {Name: "minecraft:jungle_bark"}, {Name: "minecraft:acacia_bark"}, {Name: "minecraft:dark_oak_bark"},
+        {Name: "minecraft:stripped_oak_bark"}, {Name: "minecraft:stripped_spruce_bark"}, {Name: "minecraft:stripped_birch_bark"}, {Name: "minecraft:stripped_jungle_bark"}, {Name: "minecraft:stripped_acacia_bark"}, {Name: "minecraft:stripped_dark_oak_bark"}
+    ]}]}
+}

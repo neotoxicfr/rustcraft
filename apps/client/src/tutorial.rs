@@ -173,7 +173,7 @@ impl crate::App {
         {
             self.toasts.tutorial_hide(id);
         }
-        let multiplayer = self.solo.is_none() || self.menus.world.published.is_some();
+        let multiplayer = self.solo.is_none() || self.open_to_lan();
         if !self.positioned || !multiplayer || self.options.b("joinedFirstServer") {
             return;
         }

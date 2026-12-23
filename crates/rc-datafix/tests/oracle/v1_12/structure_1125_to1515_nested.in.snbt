@@ -1,0 +1,19 @@
+{
+    DataVersion: 1125, size: [1, 1, 1], author: "x",
+    palette: [{Name: "minecraft:stone", Properties: {variant: "granite"}}, {Name: "minecraft:tnt", Properties: {explode: "false"}}],
+    palettes: [[{Name: "minecraft:stone", Properties: {variant: "stone"}}], [{Name: "minecraft:stone", Properties: {variant: "diorite"}}]],
+    blocks: [
+        {pos: [0, 0, 0], state: 0, nbt: {id: "minecraft:noteblock", note: 1b}},
+        {pos: [0, 0, 0], state: 0, nbt: {id: "flower_pot", Item: 38, Data: 0}},
+        {pos: [0, 0, 0], state: 0, nbt: {id: "minecraft:chest", CustomName: "C", Items: [{id: "minecraft:web", Count: 1b, Slot: 0b}]}},
+        {pos: [0, 0, 0], state: 0, nbt: {id: "minecraft:trapped_chest", CustomName: "T", Items: [{id: "minecraft:web", Count: 1b, Slot: 0b}]}},
+        {pos: [0, 0, 0], state: 0, nbt: {id: "minecraft:piston", blockId: 5, blockData: 2}},
+        {pos: [0, 0, 0], state: 1}
+    ],
+    entities: [
+        {pos: [0.5d, 0.0d, 0.5d], blockPos: [0, 0, 0], nbt: {id: "minecraft:arrow", inTile: 1b, inData: 2b}},
+        {pos: [0.5d, 0.0d, 0.5d], nbt: {id: "minecraft:enderman", carried: "grass", carriedData: 0s, Passengers: [{id: "minecraft:falling_block", Block: "sand", Data: 1b}]}},
+        {pos: [0.5d, 0.0d, 0.5d], nbt: {id: "minecraft:nope", HandItems: [{id: "minecraft:web", Count: 1b}]}},
+        {pos: [0.5d, 0.0d, 0.5d], nbt: {id: "minecraft:snowball", inTile: 1b}}
+    ]
+}

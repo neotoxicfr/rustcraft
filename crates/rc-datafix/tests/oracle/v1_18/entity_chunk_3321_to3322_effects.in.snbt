@@ -1,0 +1,49 @@
+{
+    DataVersion: 3321,
+    Entities: [
+        {
+            id: "minecraft:zombie",
+            ActiveEffects: [
+                {
+                    Id: 33b,
+                    Duration: 300,
+                    FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                }
+            ],
+            Passengers: [
+                {
+                    id: "minecraft:cow",
+                    ActiveEffects: [
+                        {
+                            Id: 33b,
+                            Duration: 300,
+                            FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                        }
+                    ]
+                }
+            ]
+        },
+        {id: "minecraft:area_effect_cloud", Effects: 5},
+        {
+            id: "minecraft:area_effect_cloud",
+            Effects: [
+                {
+                    Id: 33b,
+                    Duration: 300,
+                    FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                }
+            ]
+        },
+        {
+            id: "minecraft:arrow",
+            CustomPotionEffects: [
+                {
+                    Id: 33b,
+                    Duration: 300,
+                    FactorCalculationData: {effect_changed_timestamp: 1200, factor_start: 0.5f, ticks_active: 9}
+                }
+            ]
+        },
+        {id: "minecraft:cow", Effects: [I; 1, 2], ActiveEffects: [5, "a"]}
+    ]
+}

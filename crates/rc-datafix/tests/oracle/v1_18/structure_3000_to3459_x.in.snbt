@@ -1,0 +1,6 @@
+{DataVersion: 3000, size: [I; 1, 1, 1], palette: [{Name: "minecraft:chest"}], blocks: [], entities: [{pos: [0.0d, 0.0d, 0.0d], blockPos: [I; 0, 0, 0], nbt: {id: "minecraft:item", Item: {id: "minecraft:writable_book", Count: 1b, tag: {filtered_pages: {"0": "x"}, EntityTag: {id: "minecraft:allay", ActiveEffects: [{Id: 33b, Duration: 10, FactorCalculationData: {effect_changed_timestamp: 40}}],
+ HandItems: [{id: "minecraft:oak_sign", Count: 1b, tag: {BlockEntityTag: {id: "minecraft:sign", Text1: "{\"text\":\"a\"}", FilteredText1: "{\"text\":\"f\"}"}}},
+  {id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:cow"}}}],
+ ArmorItems: [{id: "minecraft:potion", Count: 1b, tag: {CustomPotionEffects: [{Id: 33b, Duration: 10, FactorCalculationData: {effect_changed_timestamp: 40}}]}},
+  {id: "minecraft:pottery_shard_archer", Count: 1b}],
+ Passengers: [{id: "minecraft:cat", variant: "minecraft:british"}]}}}}}]}

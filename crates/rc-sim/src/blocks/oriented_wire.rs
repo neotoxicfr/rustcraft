@@ -13,7 +13,7 @@ use hashbrown::{HashMap, HashSet};
 use rc_data::PropKey;
 
 use super::orientation::{Orientation, SideBias};
-use super::rules::SignalRules;
+use super::rules::{BlockReader, SignalRules};
 use super::{Dir, P, flag, rel};
 use crate::server::Server;
 
@@ -169,11 +169,11 @@ impl Server {
         }
         for v in o.vertical() {
             let vp = rel(p, v);
-            let covered = self.view().conductor(self.get(vp));
+            let covered = self.conducts(vp);
             for d in o.horizontal() {
                 let reach = match v {
                     Dir::Up => !covered,
-                    _ => !self.view().conductor(self.get(rel(p, d))),
+                    _ => !self.conducts(rel(p, d)),
                 };
                 if reach {
                     self.oriented_wire_enqueue(work, rel(vp, d), power, o.with_front(d), may_turn_off);
@@ -237,7 +237,7 @@ impl Server {
                 let ns = self.get(np);
                 let no = o.with_front_keeping_up(d);
                 self.neighbor_changed_full_oriented(ns, np, wire, false, Some(no));
-                if self.view().conductor(ns) {
+                if self.conducts(np) {
                     for d2 in no.neighbours().into_iter().filter(|&d2| d2 != d.opposite()) {
                         self.neighbor_changed_oriented(rel(np, d2), wire, Some(no.with_front_keeping_up(d2)));
                     }

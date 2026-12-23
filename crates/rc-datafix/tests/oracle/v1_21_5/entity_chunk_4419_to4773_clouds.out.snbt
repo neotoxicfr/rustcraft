@@ -1,0 +1,18 @@
+{
+    DataVersion: 4419,
+    Entities: [
+        {Radius: 1.0f, id: "minecraft:area_effect_cloud"},
+        {
+            Particle: {item: "minecraft:chain", type: "minecraft:item"},
+            custom_particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:iron_chain"}},
+            potion_duration_scale: 0.25f,
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: "minecraft:flame",
+            custom_particle: {block_state: {Name: "minecraft:chain"}, type: "minecraft:block"},
+            id: "minecraft:area_effect_cloud"
+        },
+        {Particle: {type: "minecraft:flame"}, id: "minecraft:pig"}
+    ]
+}

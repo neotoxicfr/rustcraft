@@ -93,15 +93,11 @@ fn closer_center(p: [i32; 3], pos: [f64; 3], d: f64) -> bool {
 }
 
 impl Server {
-    fn dark_outside(&self) -> bool {
-        self.dim.name == "minecraft:overworld" && self.mob_sky_darken() >= 4
-    }
-
     pub(crate) fn tgoal_can_use(&mut self, g: &mut TGoal, m: &mut Mob) -> bool {
         match g {
             TGoal::UseItem { potion } => {
                 if *potion {
-                    self.dark_outside() && !m.invisible()
+                    self.is_dark_outside() && !m.invisible()
                 } else {
                     self.bright_outside() && m.invisible()
                 }
@@ -207,7 +203,7 @@ impl Server {
 
     pub(crate) fn tgoal_can_continue(&mut self, g: &mut TGoal, m: &mut Mob) -> bool {
         match g {
-            TGoal::UseItem { .. } => m.npc.as_ref().is_some_and(|n| n.drinking > 0),
+            TGoal::UseItem { .. } => m.use_ticks >= 0,
             TGoal::TradeWithPlayer => {
                 // The default continuation test: the start condition.
                 m.alive()
@@ -244,11 +240,9 @@ impl Server {
                     );
                 }
                 self.hold_in_main_hand(m, Some(item));
-                // Use duration of a potion and a milk bucket: 32 ticks. A drink in progress is not
-                // started over: the item just swapped in puts an end to it (`trader_post_tick`).
-                if let Some(n) = m.npc.as_mut().filter(|n| n.drinking == 0) {
-                    n.drinking = 32;
-                }
+                // A drink in progress is not started over: the item just swapped in puts an end to
+                // it at the next tick of use.
+                self.mob_start_using(m, 0);
             }
             TGoal::TradeWithPlayer => m.nav.stop(),
             TGoal::LookAtTradingPlayer { time } => *time = super::super::mth::reduced(40 + m.rng.next_int_bound(40)),
@@ -265,9 +259,6 @@ impl Server {
         match g {
             TGoal::UseItem { potion } => {
                 self.hold_in_main_hand(m, None);
-                if let Some(n) = m.npc.as_mut() {
-                    n.drinking = 0;
-                }
                 let s = if *potion {
                     "minecraft:entity.wandering_trader.disappeared"
                 } else {
@@ -326,40 +317,8 @@ impl Server {
         }
     }
 
-    /// Use of the held item (drinking) and despawn delay.
+    /// Despawn delay.
     pub(crate) fn trader_post_tick(&mut self, m: &mut Mob) {
-        let drinking = m.npc.as_ref().map_or(0, |n| n.drinking);
-        let held = m.equipment[0].as_ref().map(|s| s.id.as_str());
-        // The hand no longer holds what is being drunk (the other drink goal started, a command
-        // changed it): the drink ends without effect.
-        let swapped = |g: &Goal| matches!(g, Goal::Npc(TGoal::UseItem { potion }) if held != Some(drink_item(*potion)));
-        if drinking > 0 && m.goals.running(swapped) {
-            if let Some(n) = m.npc.as_mut() {
-                n.drinking = 0;
-            }
-        } else if drinking > 0 {
-            let left = drinking - 1;
-            if let Some(n) = m.npc.as_mut() {
-                n.drinking = left;
-            }
-            if left > 0 && left % 4 == 0 {
-                let snd = if m.equipment[0].as_ref().is_some_and(|s| s.id == "minecraft:milk_bucket") {
-                    "minecraft:entity.wandering_trader.drink_milk"
-                } else {
-                    "minecraft:entity.wandering_trader.drink_potion"
-                };
-                let pitch = m.rng.next_float() * 0.2 + 0.9;
-                self.mob_sound(m, snd, 0.5, pitch);
-            }
-            if left == 0 {
-                // End of use: effects of the item.
-                if m.equipment[0].as_ref().is_some_and(|s| s.id == "minecraft:milk_bucket") {
-                    self.clear_mob_effects(m);
-                } else {
-                    self.give_mob_effect(m, "minecraft:invisibility", 3600, 0);
-                }
-            }
-        }
         let trading = self.npc_trading(m);
         if let Some(n) = m.npc.as_mut()
             && n.despawn_delay > 0

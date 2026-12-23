@@ -15,14 +15,6 @@ const SIDES: [Dir; 4] = [Dir::North, Dir::East, Dir::South, Dir::West];
 impl Server {
     // --- Pale moss carpet. ---
 
-    pub(crate) fn moss_carpet_update_shape(&self, s: u32, p: P) -> u32 {
-        if !self.moss_carpet_survives(s, p) {
-            return self.air();
-        }
-        let n = self.moss_carpet_sides(s, p, false);
-        if self.moss_carpet_has_faces(n) { n } else { self.air() }
-    }
-
     /// Top layer of a carpet placed at `p`: without base, new sides, each side kept if
     /// `keep` (random draw) accepts it; air if nothing holds or nothing changes.
     pub(crate) fn moss_carpet_topper(&mut self, carpet_state: u32, p: P, mut keep: impl FnMut(&mut Self) -> bool) -> u32 {
@@ -59,9 +51,7 @@ impl Server {
         if !self.hanging_moss_survives(s, p) {
             self.schedule_tick(p, v.block(s), 1);
         }
-        let v = self.view();
-        let tip = v.block(self.get(below(p))) != v.block(s);
-        v.set_bool(s, PropKey::Tip, tip)
+        self.hanging_moss_tip(s, p)
     }
 
     pub(crate) fn hanging_moss_tick(&mut self, s: u32, p: P) {
@@ -77,6 +67,21 @@ impl Server {
 /// Survival and placement rules of moss and huge mushrooms, shared by the server and the
 /// client's placement prediction (one source, read through [`BlockReader`]).
 pub(crate) trait MossRules: BlockReader {
+    /// Pale hanging moss `s` at `p`: the tip is the one with nothing similar below.
+    fn hanging_moss_tip(&self, s: u32, p: P) -> u32 {
+        let v = self.view();
+        let tip = v.block(self.get(below(p))) != v.block(s);
+        v.set_bool(s, PropKey::Tip, tip)
+    }
+
+    fn moss_carpet_update_shape(&self, s: u32, p: P) -> u32 {
+        if !self.moss_carpet_survives(s, p) {
+            return self.air_state();
+        }
+        let n = self.moss_carpet_sides(s, p, false);
+        if self.moss_carpet_has_faces(n) { n } else { self.air_state() }
+    }
+
     /// Sides recomputed: a side exists against a full face; new (`create`, or base) it is
     /// low, otherwise it keeps its value; low under a hanging carpet on the same side → tall; without base,
     /// erased above a carpet that does not have this side.

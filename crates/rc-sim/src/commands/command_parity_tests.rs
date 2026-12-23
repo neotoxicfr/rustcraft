@@ -237,6 +237,30 @@ fn command_stacks_are_checked_strictly() {
     assert!(w.run("give @s minecraft:stone[enchantments={\"minecraft:sharpness\":2}]").0, "a compound is accepted");
 }
 
+/// The components of `/particle item{…}` go to the client with the item: it draws the shards of
+/// the model they give. An item without any, or given by its identifier, goes alone.
+#[test]
+fn particle_items_keep_their_components() {
+    let mut w = world("particle-item");
+    let _ = w.p.take_events();
+    let mut sent = |options: &str| {
+        w.cmd(&format!("particle item{options} ~ ~ ~ 0 0 0 0 1"));
+        let item = w.p.take_events().into_iter().find_map(|e| match e {
+            rc_client::Event::Particles(p) => p.particle.item,
+            _ => None,
+        });
+        item.unwrap_or_else(|| panic!("no item sent for {options}"))
+    };
+    let named = sent("{item:\"minecraft:diamond\"}");
+    assert!(named.item > 0 && named.added.is_empty());
+    let plain = sent("{item:{id:diamond}}");
+    assert_eq!((plain.item, plain.added.len()), (named.item, 0));
+    let modelled = sent("{item:{id:diamond,components:{\"minecraft:item_model\":\"minecraft:stick\"}}}");
+    assert_eq!((modelled.item, modelled.count), (named.item, 1));
+    let [(_, value)] = &modelled.added[..] else { panic!("{:?}", modelled.added) };
+    assert!(value.ends_with(b"minecraft:stick"), "{value:?}");
+}
+
 /// `ride` refuses a player standing in another world than the vehicle's.
 #[test]
 fn ride_refuses_a_player_in_another_world() {

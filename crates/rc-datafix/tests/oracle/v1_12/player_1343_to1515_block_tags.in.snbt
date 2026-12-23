@@ -1,0 +1,34 @@
+{
+    DataVersion: 1343,
+    Inventory: [
+        {id: "minecraft:shield", Count: 1b, tag: {BlockEntityTag: {Base: 4, Patterns: [{Pattern: "cs", Color: 0}, {Pattern: "bo"}]}}},
+        {id: "minecraft:banner", Count: 1b, Damage: 4s, tag: {BlockEntityTag: {id: "minecraft:chest", Base: 11, CustomName: "Flag"}}},
+        {id: "minecraft:enchanting_table", Count: 1b, tag: {BlockEntityTag: {CustomName: "x"}}},
+        {id: "minecraft:enchanting_table", Count: 1b, tag: {BlockEntityTag: {id: "enchanting_table", CustomName: "x"}}},
+        {id: "minecraft:boat", Count: 1b, tag: {EntityTag: {CustomName: "y"}}},
+        {id: "minecraft:item_frame", Count: 1b, tag: {EntityTag: {Item: {id: "minecraft:web", Count: 1b}}}},
+        {id: "minecraft:noteblock", Count: 1b, tag: {BlockEntityTag: {note: 5b}}},
+        {id: "minecraft:flower_pot", Count: 1b, tag: {BlockEntityTag: {Item: "minecraft:red_flower"}, display: {Name: "Pot"}}},
+        {id: "minecraft:stone", Count: 1b, tag: {BlockEntityTag: {id: "flower_pot", Item: 38, Data: 1}, EntityTag: {id: "minecraft:nope"}, ench: [{id: 16s, lvl: 1s}]}},
+        {id: "minecraft:stone", Count: 1b, tag: {BlockEntityTag: {Items: [{id: "minecraft:web", Count: 1b}]}}},
+        {id: "minecraft:dispenser", Count: 1b, tag: {BlockEntityTag: {id: "minecraft:chest", CustomName: "", Items: [{id: "minecraft:web", Count: 1b, Slot: 0b}]}}},
+        {id: "minecraft:trapped_chest", Count: 1b, tag: {BlockEntityTag: {id: "minecraft:trapped_chest", CustomName: "T", Items: [{id: "minecraft:web", Count: 1b, Slot: 0b}]}}},
+        {id: "minecraft:jukebox", Count: 1b, tag: {BlockEntityTag: {Record: 2256}}},
+        {id: "minecraft:command_block", Count: 1b, tag: {BlockEntityTag: {CustomName: "@", Command: "say a"}}},
+        {id: "minecraft:skull", Count: 1b, Damage: 1s, tag: {BlockEntityTag: {SkullType: 1b}}},
+        {id: "minecraft:bed", Count: 1b, Damage: 0s, tag: {BlockEntityTag: {color: 0}}},
+        {
+            id: "minecraft:purple_shulker_box", Count: 1b,
+            tag: {BlockEntityTag: {CustomName: "Outer", Items: [
+                {id: "minecraft:silver_shulker_box", Count: 1b, Slot: 0b, tag: {BlockEntityTag: {Items: [{id: "minecraft:diamond_sword", Count: 1b, Slot: 3b, Damage: 9s, tag: {display: {Name: "Cut"}, ench: [{id: 16s, lvl: 5s}]}}]}}},
+                {id: "minecraft:written_book", Count: 1b, Slot: 1b, tag: {pages: ["{\"text\":\"a\"}"], title: "t", author: "a"}}
+            ]}}
+        },
+        {id: "minecraft:diamond_pickaxe", Count: 1b, Damage: 0s, tag: {
+            CanDestroy: ["minecraft:log", "stone", "minecraft:skull", "mymod:ore", "minecraft:Bad", "minecraft:leaves", "minecraft:lit_furnace", "minecraft:purple_shulker_box", 1, 16s, 5000, -1, 2272.9d],
+            CanPlaceOn: [I; 1, 16, 560]
+        }},
+        {id: "minecraft:stone", Count: 1b, tag: {CanDestroy: ["minecraft:grass", {}], CanPlaceOn: "minecraft:grass"}},
+        {id: "minecraft:stone", Count: 1b, tag: {CanDestroy: [I;], CanPlaceOn: []}}
+    ]
+}

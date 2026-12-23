@@ -1,0 +1,11 @@
+{
+    data: {
+        Raids: [
+            {HeroesOfTheVillage: [[I; 0, 1, 0, 2], {UUIDMost: 1L, UUIDLeast: 0L}, 5]},
+            {HeroesOfTheVillage: []},
+            {Id: 1},
+            5
+        ]
+    },
+    DataVersion: 2513
+}

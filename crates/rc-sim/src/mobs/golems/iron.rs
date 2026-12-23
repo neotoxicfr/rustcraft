@@ -83,6 +83,7 @@ impl Server {
             Ent::Player => {
                 let kb = (m.pos()[0] - self.pos[0], m.pos()[2] - self.pos[2]);
                 let r = self.player_hurt_by_mob(m, ty, dmg, Some(kb));
+                self.forgive_player_it_killed(m);
                 if r {
                     // `0.4 × max(0, 1 − knockback resistance)` (player attribute).
                     let scale = (1.0 - self.player_attribute("minecraft:knockback_resistance")).max(0.0);

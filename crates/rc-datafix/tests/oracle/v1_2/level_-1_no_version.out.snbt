@@ -1,0 +1,32 @@
+{
+    difficulty_settings: {difficulty: "normal", locked: 0b, hardcore: 0b},
+    wandering_trader_migration_data: {spawn_delay: 24000, spawn_chance: 25},
+    Player: {
+        Pos: [0.5d, 64.0d, 0.5d],
+        Dimension: 0,
+        Inventory: [{Slot: 0b, id: 276s, Count: 1b, Damage: 0s}]
+    },
+    Time: 5000L,
+    GameType: 0,
+    version: 19133,
+    LastPlayed: 1330000000000L,
+    spawn: {pitch: 0.0f, dimension: "minecraft:overworld", pos: [I; 10, 64, -20], yaw: 0.0f},
+    weather_data: {raining: 0b, thundering: 0b, thunder_time: 2000, clear_weather_time: 0, rain_time: 1000},
+    scheduled_events: {events: []},
+    world_gen_settings: {RandomSeed: 1234L, generatorName: "default", generatorVersion: 1, MapFeatures: 1b},
+    dragon_fight: {},
+    LevelName: "World",
+    world_clocks: {"minecraft:overworld": {total_ticks: 5000L, paused: 0b}},
+    world_border: {
+        center_z: 0.0d,
+        damage_per_block: 0.2d,
+        size: 59999968.0d,
+        warning_time: 15,
+        safe_zone: 5.0d,
+        warning_blocks: 5,
+        lerp_target: 0.0d,
+        lerp_time: 0L,
+        center_x: 0.0d
+    },
+    SizeOnDisk: 0L
+}

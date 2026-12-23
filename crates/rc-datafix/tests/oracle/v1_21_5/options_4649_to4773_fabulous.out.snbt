@@ -1,0 +1,10 @@
+{
+    vignette: "true",
+    improvedTransparency: "true",
+    musicToast: "pause_and_toast",
+    graphicsMode: "2",
+    weatherRadius: "10",
+    version: "4649",
+    cutoutLeaves: "true",
+    graphicsPreset: "custom"
+}

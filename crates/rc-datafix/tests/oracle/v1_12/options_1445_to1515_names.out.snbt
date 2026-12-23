@@ -1,0 +1,14 @@
+{
+    key_c: "scancode.42",
+    key_b: "key.mouse.left",
+    key_a: "key.keyboard.left.shift",
+    key_g: "key.keyboard.e.4",
+    key_f: "key.mouse",
+    key_e: "key.keyboard.",
+    key_d: "key.keyboard.unknown",
+    key_h: "key.keyboard.keyboard.a",
+    keyx: "1",
+    lang: "fr_fr",
+    version: "1445",
+    key: "ab"
+}

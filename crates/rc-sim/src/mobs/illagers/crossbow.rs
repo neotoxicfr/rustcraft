@@ -16,7 +16,7 @@ const CHARGED: &str = "minecraft:charged_projectiles";
 
 impl Server {
     /// Hand holding the crossbow: 0 right, 1 left.
-    fn crossbow_hand(m: &Mob) -> usize {
+    pub(crate) fn crossbow_hand(m: &Mob) -> usize {
         if m.equipment[0].as_ref().is_some_and(|s| s.id == "minecraft:crossbow") { 0 } else { 1 }
     }
 
@@ -38,10 +38,11 @@ impl Server {
 
     /// Crossbow use tick, called before the use counter advances:
     /// start and middle sounds (flags shared by all crossbows, like the game's single
-    /// item), loading and end sound at 100%.
+    /// item), loading and end sound at 100%. A crossbow given the spear's component is used as a
+    /// spear: it never loads.
     pub(crate) fn crossbow_use_tick(&mut self, m: &mut Mob) {
         let h = Self::crossbow_hand(m);
-        if m.equipment[h].as_ref().is_none_or(|s| s.id != "minecraft:crossbow") {
+        if m.equipment[h].as_ref().is_none_or(|s| s.id != "minecraft:crossbow") || self.mob_kinetic(m, h).is_some() {
             return;
         }
         let pct = m.use_ticks as f32 / self.crossbow_charge_duration(m) as f32;
@@ -94,17 +95,6 @@ impl Server {
             self.send_mob_equipment(m, &[h]);
             let p = 1.0 / (self.mobs.rng.next_float() * 0.5 + 1.0) + 0.2;
             self.mob_sound_unmuted(m, "minecraft:item.crossbow.loading_end", 1.0, p);
-        }
-    }
-
-    /// Loaded projectiles removed (goal interrupted).
-    pub(crate) fn crossbow_unload(&mut self, m: &mut Mob) {
-        let h = Self::crossbow_hand(m);
-        if let Some(s) = m.equipment[h].as_mut()
-            && crate::items::component(s, CHARGED).is_some()
-        {
-            crate::items::remove_component(s, CHARGED);
-            self.send_mob_equipment(m, &[h]);
         }
     }
 

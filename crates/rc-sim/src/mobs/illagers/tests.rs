@@ -96,14 +96,13 @@ fn drinking_witch_sets_no_used_item_flag() {
     let mut m = super::super::mob::Mob::new(Kind::Witch, 1, 1, [0.0; 3], 0.0, super::super::jrand::JRand::new(1));
     m.define_data();
     m.ill.drinking = true;
-    m.use_ticks = 0;
-    sync_data(&mut m);
+    m.sync_data();
     assert_eq!(m.get(8), Some(&Meta::Byte(0)));
     assert_eq!(m.get(17), Some(&Meta::Bool(true)));
     let mut p = super::super::mob::Mob::new(Kind::Pillager, 2, 2, [0.0; 3], 0.0, super::super::jrand::JRand::new(1));
     p.define_data();
     p.use_ticks = 0;
-    sync_data(&mut p);
+    p.sync_data();
     assert_eq!(p.get(8), Some(&Meta::Byte(1)));
 }
 

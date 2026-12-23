@@ -115,6 +115,12 @@ impl Server {
         if seen.iter().any(Option::is_some) {
             m.gear_seen = Some(seen);
         }
+        // Shown to the players already following the mob (one it starts to follow is told all of
+        // it then), whatever wrote the slot: the mob itself, a command, a dispenser.
+        let shown: smallvec::SmallVec<[usize; 8]> = (0..8).filter(|&k| changed[k]).collect();
+        if !shown.is_empty() {
+            self.send_mob_equipment(m, &shown);
+        }
     }
 
     /// Modifiers of the stack `s` worn in the slot `k` removed (change of item, break).
@@ -168,8 +174,8 @@ impl Server {
     /// other components) plays the equip sound of the new stack when that stack is worn in this
     /// very slot, unless the mob is silent, and gives off the `equip` game event (a wearable
     /// stack) or `unequip` (anything else, an emptied slot included). A skeleton then chooses its
-    /// weapon goal again, whatever the slot. The caller sends the equipment to the clients as
-    /// before.
+    /// weapon goal again, whatever the slot. The mob's next tick shows the change to the players
+    /// following it (`mob_gear_tick`).
     pub(crate) fn mob_set_item_slot(&mut self, m: &mut Mob, k: usize, new: Option<Stack>) -> Option<Stack> {
         let old = std::mem::replace(&mut m.equipment[k], new);
         self.mob_equip_reaction(m, k, old.as_ref());

@@ -1,0 +1,7 @@
+{
+    DataVersion: 1343,
+    "minecraft:recipes/building_blocks/nether_brick": {criteria: {has_netherbrick: "2017-01-01 00:00:00 +0000"}, done: true},
+    "minecraft:story/root": {criteria: {crafting_table: "2017-01-01 00:00:00 +0000"}, done: true},
+    "minecraft:adventure/adventuring_time": {criteria: {"minecraft:plains": "2017-01-01 00:00:00 +0000"}, done: false},
+    "minecraft:adventure/kill_all_mobs": {criteria: {"minecraft:evocation_illager": "2017-01-01 00:00:00 +0000", "minecraft:zombie_pigman": "2017-01-01 00:00:00 +0000"}, done: false}
+}

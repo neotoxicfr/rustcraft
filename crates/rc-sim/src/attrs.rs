@@ -137,6 +137,15 @@ pub(crate) fn type_default(ty: &str, name: &str) -> Option<f64> {
     }
 }
 
+/// Step height of a living entity of type `ty` (`minecraft:…`) that no attribute changes: what the
+/// client counts with for an entity whose server never sent the attribute.
+pub fn default_step_height(ty: &str) -> f64 {
+    match ty {
+        "minecraft:armor_stand" => 0.0,
+        _ => crate::mobs::species::Kind::from_name(ty).map_or(0.6, |k| k.info().step),
+    }
+}
+
 /// Modifiers of an attribute: identifier, amount, operation.
 pub(crate) type Mods = Vec<(String, f64, i32)>;
 
@@ -616,7 +625,7 @@ impl Server {
         for m in self.life.attrs.mods.iter().filter(|m| m.attr == name) {
             visit(&m.id, m.amount, m.op);
         }
-        self.life.fx.for_each_modifier(name, visit);
+        self.life.fx.visit_bonuses(name, visit);
     }
 
     /// Whether the modifiers of player attribute `name` are exactly `mods`, in order.

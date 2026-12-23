@@ -90,15 +90,25 @@ pub struct Dimension {
     /// Region files kept open for reading between loads (`RUSTCRAFT_OPT_REGION_HANDLE_CACHE`),
     /// shared by the clones; closed with the last clone or by [`Dimension::close_region_files`].
     pub(crate) region_files: std::sync::Arc<SharedRegions>,
-    /// The overworld, by its name, decided once at the creation (`RUSTCRAFT_OPT_DIMFLAGS`).
-    overworld: bool,
+    /// What its type says of its time, read once at first use (`RUSTCRAFT_OPT_DIMFLAGS`).
+    pub(crate) day_cycle: std::sync::OnceLock<DayCycle>,
 }
 
-/// `RUSTCRAFT_OPT_DIMFLAGS` (default on): the overworld test of the hot mob paths reads a flag
-/// decided when the dimension is created instead of comparing its name at every call. (The
-/// Nether test it also covered is gone: the mobs' light reads the ambient light of the type.)
-fn dimension_flags() -> bool {
+/// `RUSTCRAFT_OPT_DIMFLAGS` (default on): the day cycle of the open dimension, asked by the hot
+/// mob paths, is read from its type once instead of at every call.
+pub(crate) fn dimension_flags() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_DIMFLAGS")
+}
+
+/// What the type of a dimension says of its time (`Server::day_cycle`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DayCycle {
+    /// Time stands still there (Nether, End): neither day nor night.
+    pub fixed_time: bool,
+    /// The day timeline applies: the sky darkens at night, the undead burn by day, bees go home…
+    pub follows_day: bool,
+    /// Rain and thunder darken its sky.
+    pub weather: bool,
 }
 
 /// Flags of a dimension type, same rules as the lookups they replace: unknown type
@@ -142,25 +152,15 @@ impl Dimension {
             height,
             kind: std::sync::OnceLock::new(),
             region_files: Default::default(),
-            overworld: name == crate::dims::OVERWORLD,
+            day_cycle: std::sync::OnceLock::new(),
         }
     }
 
-    /// The overworld (flag kept since the creation; old path: name compared).
-    pub(crate) fn is_overworld(&self) -> bool {
-        if !dimension_flags() {
-            return self.name == crate::dims::OVERWORLD;
-        }
-        #[cfg(test)]
-        assert_eq!(self.overworld, self.name == crate::dims::OVERWORLD, "dimension renamed without `rename`");
-        self.overworld
-    }
-
-    /// Renames the dimension in a test (its flag follows).
+    /// Renames the dimension in a test (its day cycle is read again).
     #[cfg(test)]
     pub(crate) fn rename(&mut self, name: &str) {
         self.name = name.to_owned();
-        self.overworld = name == crate::dims::OVERWORLD;
+        self.day_cycle = std::sync::OnceLock::new();
     }
 
     /// Closes the region files kept for reading (world closed: its folder may be deleted, renamed

@@ -1,0 +1,40 @@
+{
+    DataVersion: 3088,
+    Inventory: [
+        {id: "minecraft:painting", Count: 1b, tag: {EntityTag: {Motive: "minecraft:kebab"}}},
+        {
+            id: "minecraft:item_frame",
+            Count: 1b,
+            tag: {EntityTag: {Motive: "minecraft:kebab", Facing: 2b}}
+        },
+        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: 0}},
+        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: 1}},
+        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: 2}},
+        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: 3b}},
+        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: 4}},
+        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: 5, instrument: "x"}},
+        {id: "goat_horn", Count: 1b, tag: {SoundVariant: 6}},
+        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: 7}},
+        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: 8}},
+        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: -1}},
+        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: "3"}},
+        {id: "minecraft:goat_horn", Count: 1b, tag: {display: {Name: "{\"text\":\"x\"}"}}},
+        {id: "minecraft:goat_horn", Count: 1b},
+        {id: "minecraft:goat_horn", Count: 1b, tag: 5},
+        {id: "minecraft:stone", Count: 1b, tag: {SoundVariant: 1}},
+        {
+            id: "minecraft:written_book",
+            Count: 1b,
+            tag: {
+                title: "t",
+                filtered_title: "f",
+                author: "a",
+                pages: ["{\"text\":\"x\"}"],
+                filtered_pages: {0: "{\"text\":\"x\"}"}
+            }
+        },
+        {id: "writable_book", Count: 1b, tag: {pages: ["p"], filtered_title: 5, filtered_pages: 5}},
+        {id: "minecraft:written_book", Count: 1b},
+        {id: "minecraft:book", Count: 1b, tag: {filtered_title: "f"}}
+    ]
+}

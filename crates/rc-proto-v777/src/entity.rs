@@ -271,8 +271,8 @@ pub struct Particle {
     pub color: u32,
     /// Block state (`block`…), integer (`shriek`) or water blocks (`geyser`…), otherwise 0.
     pub state: i32,
-    /// Item (`item`), otherwise −1.
-    pub item: i32,
+    /// Stack (`item`), components included, otherwise `None`.
+    pub item: Option<Box<ItemStack>>,
     /// Scale (`dust`), power (`effect`) or burst impulse (`geyser_base`, `geyser_poof`), otherwise 1.
     pub scale: f32,
     /// End RGB colour of `dust_color_transition` (`color` = start), otherwise 0.
@@ -286,7 +286,7 @@ pub struct Particle {
 impl Particle {
     /// Particle of type `kind` without options.
     pub fn plain(kind: i32) -> Particle {
-        Particle { kind, color: 0, state: 0, item: -1, scale: 1.0, color2: 0, vib: None, trail: None }
+        Particle { kind, color: 0, state: 0, item: None, scale: 1.0, color2: 0, vib: None, trail: None }
     }
 }
 
@@ -398,7 +398,7 @@ impl MetaCodec {
     pub fn particle(&self, r: &mut Reader<'_>) -> Result<Particle> {
         let kind = read_varint(r)?;
         let opts = usize::try_from(kind).ok().and_then(|k| self.particles.get(k)).copied();
-        let (mut color, mut state, mut item, mut scale, mut color2) = (0, 0, -1, 1.0, 0);
+        let (mut color, mut state, mut item, mut scale, mut color2) = (0, 0, None, 1.0, 0);
         let (mut vib, mut trail) = (None, None);
         match opts {
             None => return Err(bad("particle type", i64::from(kind))),
@@ -428,7 +428,7 @@ impl MetaCodec {
                 scale = f32::decode(r)?;
             }
             Some(ParticleOpts::Item) => {
-                item = self.items.read_template(r)?.item;
+                item = Some(Box::new(self.items.read_template(r)?));
             }
             Some(ParticleOpts::Vibration) => {
                 let dest = match read_varint(r)? {
@@ -663,6 +663,23 @@ mod tests {
         let p = c.particle(&mut r).unwrap();
         assert!(r.is_empty());
         assert_eq!((p.color, p.trail), (0x00fc_7812, Some(([1.5, -2.25, 3.0], 23))));
+    }
+
+    /// `item`: the stack keeps its components (the game draws the shards of the model they give).
+    #[test]
+    fn item_particle_keeps_its_components() {
+        let c = MetaCodec::new(
+            ItemCodec::new(&["minecraft:item_model".to_owned()], &[]),
+            &["minecraft:item".to_owned()],
+        );
+        // Type, item 5 × 1, one component added (type 0, "stick"), none removed.
+        let mut b = vec![0u8, 5, 1, 1, 0, 0, 5];
+        b.extend(b"stick");
+        let mut r = Reader::new(&b);
+        let stack = c.particle(&mut r).unwrap().item.expect("an item");
+        assert!(r.is_empty());
+        assert_eq!((stack.item, stack.count, stack.added.len()), (5, 1, 1));
+        assert_eq!(*stack.added[0].1, *b"\x05stick");
     }
 
     #[test]

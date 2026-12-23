@@ -119,8 +119,8 @@ impl Server {
         }
         let ty = c.get("type").or_else(|| c.get("condition")).and_then(Value::as_str).unwrap_or("");
         match ty.trim_start_matches("minecraft:") {
-            "all_of" => c["terms"].as_array().is_none_or(|t| t.iter().all(|x| self.ench_req(x, ctx, lvl, rng))),
-            "any_of" => c["terms"].as_array().is_some_and(|t| t.iter().any(|x| self.ench_req(x, ctx, lvl, rng))),
+            "all_of" => self.life.pack.every_holder("predicate", &c["terms"], &mut |x| self.ench_req(x, ctx, lvl, rng)),
+            "any_of" => !self.life.pack.every_holder("predicate", &c["terms"], &mut |x| !self.ench_req(x, ctx, lvl, rng)),
             "inverted" => !self.ench_req(&c["term"], ctx, lvl, rng),
             "random_chance" => rng.next_float() < chance_of(&c["chance"], lvl),
             _ => self.p_condition(c, ctx),
@@ -716,7 +716,7 @@ pub(crate) fn enchanted(items: &crate::items::Items, s: &Stack) -> bool {
 }
 
 /// The enchantment `def` applies to the slot `slot` (`slots` groups).
-fn slot_matches(def: &Value, slot: &str) -> bool {
+pub(crate) fn slot_matches(def: &Value, slot: &str) -> bool {
     def["slots"]
         .as_array()
         .is_some_and(|a| a.iter().any(|g| g.as_str().is_some_and(|g| crate::attrs::group_has(g.trim_start_matches("minecraft:"), slot))))

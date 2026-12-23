@@ -1,0 +1,104 @@
+{
+    Level: {
+        Sections: [
+            {
+                Palette: [
+                    {Properties: {facing: "north", honey_level: "0"}, Name: "minecraft:beehive"},
+                    {Name: "minecraft:beehive"},
+                    {Name: "stone"},
+                    {Name: 5},
+                    {},
+                    {Name: "minecraft:warped_fungus"},
+                    {Name: "minecraft:crimson_fungus"},
+                    {Name: "minecraft:soul_torch"},
+                    {Properties: {facing: "west"}, Name: "minecraft:soul_wall_torch"},
+                    {Properties: {hanging: "true"}, Name: "minecraft:soul_lantern"},
+                    {Name: "Soul_fire_torch"}
+                ],
+                Y: 0b
+            }
+        ],
+        TileEntities: [
+            {
+                final_state: "minecraft:beehive[facing=north]{}",
+                name: "minecraft:empty",
+                pool: "minecraft:empty",
+                id: "minecraft:jigsaw",
+                target: "minecraft:empty"
+            },
+            {
+                final_state: "minecraft:soul_lantern{a:\"[\"}",
+                name: "minecraft:empty",
+                pool: "minecraft:empty",
+                id: "minecraft:jigsaw",
+                target: "minecraft:empty"
+            },
+            {
+                final_state: "minecraft:warped_fungus",
+                name: "minecraft:empty",
+                pool: "minecraft:empty",
+                id: "minecraft:jigsaw",
+                target: "minecraft:empty"
+            },
+            {
+                final_state: "[bee_hive]",
+                name: "minecraft:empty",
+                pool: "minecraft:empty",
+                id: "minecraft:jigsaw",
+                target: "minecraft:empty"
+            },
+            {
+                final_state: "bee_hive [facing=north]",
+                name: "minecraft:empty",
+                pool: "minecraft:empty",
+                id: "minecraft:jigsaw",
+                target: "minecraft:empty"
+            },
+            {
+                final_state: 5,
+                name: "minecraft:empty",
+                pool: "minecraft:empty",
+                id: "minecraft:jigsaw",
+                target: "minecraft:empty"
+            },
+            {
+                id: "minecraft:beehive",
+                Bees: [
+                    {
+                        EntityData: {ArmorItems: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:bee"},
+                        TicksInHive: 1
+                    }
+                ]
+            },
+            {
+                Items: [
+                    {
+                        id: "minecraft:beehive",
+                        Count: 1b,
+                        tag: {
+                            CanPlaceOn: [
+                                "minecraft:beehive",
+                                "minecraft:bee_hive[facing=north]",
+                                "#minecraft:logs"
+                            ],
+                            CanDestroy: ["minecraft:soul_lantern", "minecraft:soul_wall_torch"]
+                        }
+                    },
+                    {id: "minecraft:crimson_fungus", Count: 3b},
+                    {id: "minecraft:warped_fungus", Count: 3b},
+                    {id: "minecraft:soul_torch", Count: 1b},
+                    {id: "minecraft:soul_lantern", Count: 1b},
+                    {id: "minecraft:soul_fire_wall_torch", Count: 1b}
+                ],
+                id: "minecraft:chest"
+            }
+        ],
+        TileTicks: [
+            {i: "minecraft:beehive"},
+            {i: "minecraft:soul_wall_torch"},
+            {i: "minecraft:stone"},
+            {i: "minecraft:warped_fungus"}
+        ]
+    },
+    DataVersion: 2208
+}

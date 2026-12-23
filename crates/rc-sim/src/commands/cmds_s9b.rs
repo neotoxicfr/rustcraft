@@ -178,7 +178,9 @@ impl Server {
     /// container read, a sealed loot container (block or vehicle) draws its loot first.
     pub(crate) fn command_slot_get(&mut self, s: Slot) -> Option<Stack> {
         match s {
-            Slot::Block(p, _) => self.unseal_for_access(p),
+            Slot::Block(p, _) => {
+                self.unseal_for_access(p);
+            }
             Slot::Cart(id, _) => self.unseal_cart(id),
             _ => {}
         }
@@ -522,7 +524,11 @@ impl Server {
         let mut out = {
             let bt = |tag: &str, name: &str| self.block_name_tagged(tag, name);
             let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-            let view = self.loot_world(PCtx { this: src.entity.map(Who::E), origin: Some(src.pos), ..PCtx::default() });
+            let view = self.loot_world_with_entities(PCtx {
+                this: src.entity.map(Who::E),
+                origin: Some(src.pos),
+                ..PCtx::default()
+            });
             let ctx = crate::loot::Ctx { world: Some(&view), ..Default::default() };
             loot.apply(f, s, &ctx, &mut rng)
         };
@@ -1017,16 +1023,7 @@ impl Server {
     ) -> Vec<Stack> {
         let bt = |tag: &str, name: &str| self.block_name_tagged(tag, name);
         let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-        let (on_fire, baby, sheep) = match killed {
-            Some(E::Mob(i)) => self.mobs.mob_ref_any(i).map_or((false, false, None), |m| {
-                (
-                    m.on_fire(),
-                    m.is_baby(),
-                    (m.kind == crate::mobs::species::Kind::Sheep).then(|| (dye(m.wool), m.sheared)),
-                )
-            }),
-            _ => (false, false, None),
-        };
+
         let source = src.entity.map(Who::E);
         let by_player = killed.is_some() && matches!(src.entity, Some(E::Player | E::OtherPlayer(_)));
         let pctx = match killed {
@@ -1041,14 +1038,10 @@ impl Server {
             },
             None => PCtx { this: source, origin: Some(origin), tool: tool.map(Some), ..PCtx::default() },
         };
-        let view = self.loot_world(pctx);
+        let view = self.loot_world_with_entities(pctx);
         let ctx = crate::loot::Ctx {
             tool: tool.map(Some),
             killed_by_player: by_player,
-            on_fire,
-            baby,
-            damage_type: killed.map(|_| "minecraft:magic".to_owned()),
-            sheep,
             world: Some(&view),
             ..Default::default()
         };
@@ -1082,7 +1075,7 @@ impl Server {
         let Some(id) = self.block_loot_table_key(st) else { return Vec::new() };
         let bt = |tag: &str, n: &str| self.block_name_tagged(tag, n);
         let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-        let view = self.loot_world(PCtx {
+        let view = self.loot_world_with_entities(PCtx {
             this: src.entity.map(Who::E),
             origin: Some(pos.map(|c| f64::from(c) + 0.5)),
             block: Some(st),
@@ -1555,28 +1548,6 @@ pub(crate) fn be_slot_range(be: &Nbt, range: &str) -> Vec<Option<Stack>> {
         .filter_map(|i| usize::try_from(i).ok().filter(|&i| i < size))
         .map(|i| items.get(i).cloned().flatten())
         .collect()
-}
-
-fn dye(w: u8) -> String {
-    const D: [&str; 16] = [
-        "white",
-        "orange",
-        "magenta",
-        "light_blue",
-        "yellow",
-        "lime",
-        "pink",
-        "gray",
-        "light_gray",
-        "cyan",
-        "purple",
-        "blue",
-        "brown",
-        "green",
-        "red",
-        "black",
-    ];
-    D[(w & 15) as usize].to_owned()
 }
 
 /// What `/attribute` does to one attribute of an entity.

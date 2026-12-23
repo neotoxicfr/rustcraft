@@ -1,0 +1,14 @@
+{
+    Status: "minecraft:full",
+    DataVersion: 4536,
+    sections: [
+        {
+            Y: 0b,
+            block_states: {palette: [{Name: "minecraft:stone"}]},
+            biomes: {palette: ["minecraft:plains"]},
+            more: 1b
+        },
+        {Y: 1b},
+        {Y: 2b}
+    ]
+}

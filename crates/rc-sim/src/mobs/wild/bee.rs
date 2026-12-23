@@ -50,13 +50,9 @@ pub fn too_far(m: &Mob, p: [i32; 3]) -> bool {
 }
 
 /// Environment attribute "bees stay in the hive": night of the day timeline
-/// (12,542 → 23,460) in the normal world, rain or thunderstorm.
+/// (12,542 → 23,460), rain or thunderstorm.
 pub fn stay_in_hive(s: &Server) -> bool {
-    let night = s.dim.name == "minecraft:overworld" && {
-        let t = s.day_time().rem_euclid(24000);
-        (12542..23460).contains(&t)
-    };
-    night || s.life.weather.rain_level > 0.0 || s.life.weather.thunder_eff() > 0.0
+    s.day_is_within(12_542..23_460) || s.life.weather.rain_level > 0.0 || s.life.weather.thunder_eff() > 0.0
 }
 
 /// World rain (rain level above 0.2).
@@ -385,7 +381,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         return None;
     }
     let (id, dur) = flower_effect_for_bees(item)?;
-    s.consume_held(slot);
+    s.feed_from(slot);
     s.give_mob_effect(m, id, dur, 0);
     Some(true)
 }

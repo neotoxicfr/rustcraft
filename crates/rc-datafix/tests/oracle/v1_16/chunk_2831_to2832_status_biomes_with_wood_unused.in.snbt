@@ -1,0 +1,5 @@
+{
+    DataVersion: 2831,
+    Level: {Status: "biomes", Sections: [{Y: 3b, Palette: [{Name: "minecraft:oak_planks"}]}]},
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

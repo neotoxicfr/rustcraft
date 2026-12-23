@@ -253,7 +253,7 @@ fn nautilus_breeding_counts() {
     let mut b = p.s.new_mob(Kind::Nautilus, [217.5, -59.0, 216.5], 0.0);
     for m in [&mut a, &mut b] {
         m.in_love = 600;
-        m.love_cause = true;
+        m.love_cause = Some(Box::new(p.s.uuid));
     }
     let pid = b.id;
     p.s.add_mob(b);

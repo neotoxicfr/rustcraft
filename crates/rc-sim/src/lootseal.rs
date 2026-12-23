@@ -2,6 +2,7 @@
 //! loot as soon as the contents are consulted (without
 //! player luck), before computing the signal or moving an item.
 
+use crate::blocks::rules::BlockReader;
 use crate::server::Server;
 
 impl Server {
@@ -21,7 +22,7 @@ impl Server {
         let ts = self.get(tp);
         let target = if self.view().has_analog(ts) {
             Some(tp)
-        } else if self.view().conductor(ts) {
+        } else if self.conducts(tp) {
             let t2 = crate::blocks::rel(tp, d);
             self.view().has_analog(self.get(t2)).then_some(t2)
         } else {

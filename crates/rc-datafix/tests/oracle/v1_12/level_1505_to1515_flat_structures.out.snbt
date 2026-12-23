@@ -1,0 +1,17 @@
+{
+    generatorOptions: {
+        biome: "minecraft:desert",
+        layers: [{block: "minecraft:stone", height: 3}],
+        structures: {
+            temple: {},
+            "x=2)": {},
+            village: {size: "3"},
+            decoration: {},
+            stronghold: {"": "e", b: "c=d", f: ""},
+            lake: {},
+            mineshaft: {}
+        }
+    },
+    generatorName: "Flat",
+    DataVersion: 1505
+}

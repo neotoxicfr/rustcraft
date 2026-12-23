@@ -196,9 +196,10 @@ fn entity_chunks_saved_from_lent_compounds() {
 /// may not grow unnoticed (a list of items is moved by every removal in it).
 #[test]
 fn ground_item_and_orb_sizes() {
-    // +8 each: the tracker keeps one more fingerprint, the oxygen bonus of a living entity.
+    // +8 each: the tracker keeps one more fingerprint, the oxygen bonus of a living entity. Then
+    // +8 for an item: the player who threw it, kept apart.
     let sizes = [
-        ("item", std::mem::size_of::<crate::drops::ItemEnt>(), 376),
+        ("item", std::mem::size_of::<crate::drops::ItemEnt>(), 384),
         ("orb", std::mem::size_of::<crate::drops::Orb>(), 296),
         ("tracker", std::mem::size_of::<crate::mobs::track::Tracker>(), 192),
     ];

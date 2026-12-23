@@ -1,0 +1,4 @@
+{
+    Level: {fluid_ticks: [], TileTicks: [{p: 0, x: 5, i: "minecraft:air", y: 0, z: 0, t: 0}]},
+    DataVersion: 2840
+}

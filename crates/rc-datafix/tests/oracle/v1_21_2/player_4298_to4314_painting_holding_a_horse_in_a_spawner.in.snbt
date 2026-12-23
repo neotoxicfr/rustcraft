@@ -1,0 +1,1 @@
+{DataVersion: 4298, Inventory: [{Slot: 0b, id: "minecraft:painting", count: 1, components: {"minecraft:block_entity_data": {id: "mob_spawner", SpawnData: {entity: {id: "minecraft:horse"}}}}}]}

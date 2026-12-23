@@ -1,6 +1,7 @@
 //! Persistent anger of the neutral mobs that keep it as a reference (iron golem, wolf, polar
-//! bear): the anger target is remembered by UUID, saved as is, found again among the loaded
-//! entities, and updated after each AI step while the mob keeps its target.
+//! bear, enderman): the anger target is remembered by UUID, saved as is, found again among the
+//! loaded entities, and updated after each AI step (before it for the enderman) while the mob
+//! keeps its target.
 
 use rc_proto::nbt::Nbt;
 
@@ -16,6 +17,18 @@ pub fn load(m: &mut Mob, e: &Nbt) {
     m.anger_uuid = nbtio::uuid(e.get("angry_at"));
     m.anger_target = None;
     m.anger_relink = m.anger_uuid.is_some();
+}
+
+/// Worlds saved before the anger end was dated hold the ticks left instead (`AngerTime`): the end
+/// of the neutral mob `m` just read from `e`, at game time `now`.
+pub fn load_ticks_left(m: &mut Mob, e: &Nbt, now: i64) {
+    let read = |k: &str| e.get(k).and_then(super::mob::f64_of);
+    if m.kind.keeps_anger()
+        && read("anger_end_time").is_none()
+        && let Some(left) = read("AngerTime")
+    {
+        m.anger_end = now + i64::from(left as i32);
+    }
 }
 
 /// The anger end is always written (-1 included); the reference only when there is one, even if

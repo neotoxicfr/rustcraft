@@ -15,6 +15,7 @@ pub mod border;
 pub mod collide;
 mod fall;
 mod flow;
+pub mod lid;
 pub mod mounts;
 pub mod piston;
 pub mod ray;
@@ -112,6 +113,11 @@ pub trait World {
     /// Cell on two edges of the searched zone: only a piston moving block counts there;
     /// its shape goes into `out` (returns true if there is one). None by default.
     fn moving_collision(&self, _x: i32, _y: i32, _z: i32, _out: &mut Vec<Aabb>) -> bool {
+        false
+    }
+    /// A shulker box that is not closed at (x, y, z): from its opening on, it no longer
+    /// suffocates. None by default.
+    fn open_lid(&self, _x: i32, _y: i32, _z: i32) -> bool {
         false
     }
     /// Bottom of the dimension's world (−64 by default).
@@ -234,6 +240,10 @@ impl World for CtxWorld<'_> {
 
     fn moving_collision(&self, x: i32, y: i32, z: i32, out: &mut Vec<Aabb>) -> bool {
         self.w.moving_collision(x, y, z, out)
+    }
+
+    fn open_lid(&self, x: i32, y: i32, z: i32) -> bool {
+        self.w.open_lid(x, y, z)
     }
 
     fn min_y(&self) -> i32 {
@@ -814,8 +824,19 @@ impl Tables {
             .is_some_and(|&b| self.special.glide_through.get(b as usize).copied().unwrap_or(false))
     }
 
-    fn suppresses_bounce(&self, s: u32) -> bool {
+    /// Landing with state `s` under the feet never bounces (carpets and the like on a bouncy block).
+    pub fn suppresses_bounce(&self, s: u32) -> bool {
         self.block.get(s as usize).is_some_and(|&b| self.no_bounce[b as usize])
+    }
+
+    /// Walking on state `s` holds back (slime block).
+    pub fn is_slime(&self, s: u32) -> bool {
+        self.inside(s) == inside::SLIME
+    }
+
+    /// State `s` is a bubble column, going up or down.
+    pub fn is_bubble_column(&self, s: u32) -> bool {
+        self.inside(s) & 0x7F == inside::BUBBLE_COLUMN
     }
 
     fn inside(&self, s: u32) -> u8 {
@@ -2120,7 +2141,7 @@ impl Player {
                 for cz in lo[2]..=hi[2] {
                     for cx in lo[0]..=hi[0] {
                         let Some(s) = w.state(cx, y, cz) else { continue };
-                        if !t.suffocating(s) {
+                        if !t.suffocating(s) || w.open_lid(cx, y, cz) {
                             continue;
                         }
                         cell.clear();
@@ -2356,7 +2377,6 @@ impl Player {
         zd *= strength / dist;
         self.push([f64::from(xd), f64::from(yd), f64::from(zd)]);
         self.spin_attack_ticks = 20;
-        self.spin_attack = true;
         if self.on_ground {
             let input = Input { shift, ..Default::default() };
             self.descending = shift;

@@ -1,0 +1,256 @@
+{
+    Level: {
+        zPos: 0,
+        TileTicks: [{p: 0, x: 0, i: 1, y: 0, z: 0, t: 1}, {p: 0, x: 1, i: "minecraft:stone", y: 0, z: 0, t: 1}],
+        xPos: 0,
+        TileEntities: [
+            {
+                x: 0,
+                y: 5,
+                z: 0,
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                id: "minecraft:furnace"
+            },
+            {
+                x: 1,
+                y: 5,
+                z: 0,
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                id: "minecraft:chest"
+            },
+            {
+                x: 2,
+                y: 5,
+                z: 0,
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                id: "minecraft:dispenser"
+            },
+            {
+                x: 3,
+                y: 5,
+                z: 0,
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                id: "minecraft:dropper"
+            },
+            {
+                x: 4,
+                y: 5,
+                z: 0,
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                id: "minecraft:brewing_stand"
+            },
+            {
+                x: 5,
+                y: 5,
+                z: 0,
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                id: "minecraft:hopper"
+            },
+            {
+                x: 6,
+                y: 5,
+                z: 0,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:record_13", Count: 1b}
+            },
+            {
+                x: 7,
+                Text4: "{\"text\":\"d\"}",
+                y: 5,
+                Text3: "{\"text\":\"c\"}",
+                z: 0,
+                Text2: "{\"text\":\"b\"}",
+                id: "minecraft:sign",
+                Text1: "{\"text\":\"a\"}",
+                FilteredText1: "a"
+            },
+            {
+                x: 8,
+                y: 5,
+                z: 0,
+                SpawnData: {Item: {id: "minecraft:cooked_fish", Count: 1b}, id: "minecraft:item"},
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [
+                    {
+                        Entity: {Item: {id: "minecraft:cooked_fish", Count: 1b}, id: "minecraft:item"},
+                        Weight: 1
+                    }
+                ]
+            },
+            {
+                CustomName: "x",
+                x: 9,
+                y: 5,
+                z: 0,
+                id: "minecraft:command_block",
+                LastOutput: "{\"text\":\"a\"}"
+            },
+            {x: 10, y: 5, z: 0, id: "minecraft:skull", SkullType: 3b},
+            {CustomName: "x", x: 11, y: 5, z: 0, id: "minecraft:banner", Base: 4},
+            {Item: 350, x: 12, y: 5, z: 0, id: "minecraft:flower_pot"},
+            {Item: "minecraft:cooked_fish", x: 13, y: 5, z: 0, id: "minecraft:flower_pot"},
+            {note: 3b, x: 14, y: 5, z: 0, id: "minecraft:noteblock"}
+        ],
+        Entities: [
+            {
+                Item: {
+                    id: "minecraft:stone",
+                    Count: 1b,
+                    tag: {
+                        ChargedProjectiles: [{id: "minecraft:cooked_fish", Count: 1b}],
+                        pages: ["a"],
+                        filtered_pages: {0: "a"},
+                        display: {Lore: ["a"], Name: "x"},
+                        EntityTag: {
+                            Passengers: [
+                                {
+                                    Riding: {Item: {id: 350s, Count: 1b}, id: "Item"},
+                                    id: "minecraft:zombie",
+                                    Equipment: [{id: 350s, Count: 1b}],
+                                    HandItems: [{id: "minecraft:cooked_fish", Count: 1b}, {}]
+                                }
+                            ],
+                            Item: {id: "minecraft:cooked_fish", Count: 1b},
+                            id: "minecraft:item"
+                        },
+                        Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                        CanPlaceOn: ["minecraft:dirt"],
+                        CanDestroy: ["minecraft:stone", 1]
+                    }
+                },
+                id: "minecraft:item"
+            },
+            {
+                Item: {
+                    id: "minecraft:chest",
+                    Count: 1b,
+                    tag: {
+                        BlockEntityTag: {
+                            Items: [
+                                {id: "minecraft:cooked_fish", Count: 1b},
+                                {
+                                    id: "minecraft:dispenser",
+                                    Count: 1b,
+                                    tag: {
+                                        BlockEntityTag: {
+                                            Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                                            id: "minecraft:dispenser"
+                                        }
+                                    }
+                                }
+                            ],
+                            id: "minecraft:chest"
+                        }
+                    }
+                },
+                Facing: 0b,
+                id: "minecraft:item_frame"
+            },
+            {inTile: 1, id: "minecraft:arrow"},
+            {inTile: 1, id: "minecraft:arrow"},
+            {inTile: 1, id: "minecraft:spectral_arrow"},
+            {inTile: 1, id: "minecraft:egg"},
+            {inTile: 1, id: "minecraft:snowball"},
+            {inTile: 1, id: "minecraft:fireball"},
+            {inTile: 1, id: "minecraft:small_fireball"},
+            {inTile: 1, id: "minecraft:ender_pearl"},
+            {inTile: 1, id: "minecraft:xp_bottle"},
+            {inTile: "minecraft:stone", id: "minecraft:wither_skull"},
+            {
+                Block: "minecraft:chest",
+                id: "minecraft:falling_block",
+                TileEntityData: {Items: [{id: "minecraft:cooked_fish", Count: 1b}], id: "minecraft:chest"}
+            },
+            {
+                FireworksItem: {id: "minecraft:cooked_fish", Count: 1b},
+                id: "minecraft:fireworks_rocket"
+            },
+            {
+                DisplayTile: 20,
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                id: "minecraft:chest_minecart"
+            },
+            {
+                DisplayTile: 20,
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                id: "minecraft:chest_minecart"
+            },
+            {
+                DisplayTile: "minecraft:glass",
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                id: "minecraft:hopper_minecart"
+            },
+            {DisplayTile: 20, id: "minecraft:minecart"},
+            {DisplayTile: 20, id: "minecraft:furnace_minecart"},
+            {DisplayTile: 20, id: "minecraft:tnt_minecart"},
+            {
+                DisplayTile: 52,
+                SpawnData: {Item: {id: "minecraft:cooked_fish", Count: 1b}, id: "minecraft:item"},
+                id: "minecraft:spawner_minecart",
+                SpawnPotentials: [
+                    {
+                        Entity: {Item: {id: "minecraft:cooked_fish", Count: 1b}, id: "minecraft:item"},
+                        Weight: 1
+                    }
+                ]
+            },
+            {
+                DisplayTile: 137,
+                id: "minecraft:commandblock_minecart",
+                LastOutput: "{\"text\":\"a\"}"
+            },
+            {carried: 2, id: "minecraft:enderman"},
+            {
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                SaddleItem: {id: "minecraft:cooked_fish", Count: 1b},
+                id: "minecraft:donkey"
+            },
+            {
+                ArmorItem: {id: "minecraft:cooked_fish", Count: 1b},
+                SaddleItem: {id: "minecraft:cooked_fish", Count: 1b},
+                id: "minecraft:horse"
+            },
+            {
+                CanPickUpLoot: 1b,
+                id: "minecraft:villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buyB: {id: "minecraft:cooked_fish", Count: 1b},
+                            buy: {id: "minecraft:cooked_fish", Count: 1b},
+                            sell: {id: "minecraft:cooked_fish", Count: 1b}
+                        }
+                    ]
+                },
+                Inventory: [{id: "minecraft:cooked_fish", Count: 1b}]
+            },
+            {Particle: "mobSpell", id: "minecraft:area_effect_cloud"},
+            {
+                Passengers: [
+                    {
+                        Riding: {Items: [{id: 350s, Count: 1b}], id: "MinecartHopper"},
+                        id: "minecraft:zombie",
+                        CustomName: "x",
+                        Equipment: [
+                            {id: 350s, Count: 1b},
+                            {id: 350s, Count: 1b},
+                            {},
+                            {},
+                            {id: 350s, Count: 1b}
+                        ],
+                        HandItems: [{id: "minecraft:cooked_fish", Count: 1b}, {}],
+                        ArmorItems: [
+                            {id: "minecraft:cooked_fish", Count: 1b},
+                            {},
+                            {},
+                            {id: "minecraft:cooked_fish", Count: 1b}
+                        ]
+                    }
+                ],
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                id: "minecraft:hopper_minecart"
+            }
+        ]
+    },
+    DataVersion: 99
+}

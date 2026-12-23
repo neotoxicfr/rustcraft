@@ -1,0 +1,9 @@
+{
+    DataVersion: 1139, version: 19133, LevelName: "Flat", generatorName: "flat", generatorVersion: 0,
+    generatorOptions: "3;minecraft:bedrock,2*minecraft:dirt,minecraft:grass;1;village", RandomSeed: 5L, MapFeatures: 1b,
+    SpawnX: 1, SpawnY: 4, SpawnZ: -3, Time: 100L, DayTime: 200L, GameType: 1, Difficulty: 2b, hardcore: 0b,
+    allowCommands: 1b, raining: 0b, thundering: 0b, rainTime: 5, thunderTime: 6, clearWeatherTime: 0,
+    BorderSize: 60000000.0d, BorderWarningTime: 15.0d,
+    GameRules: {doFireTick: "false", randomTickSpeed: "3"}, Version: {Name: "1.12", Id: 1139, Snapshot: 0b},
+    DimensionData: {"1": {DragonFight: {DragonKilled: 1b, PreviouslyKilled: 1b, Gateways: [1, 2]}}}
+}

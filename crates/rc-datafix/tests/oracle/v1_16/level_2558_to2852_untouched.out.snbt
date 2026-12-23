@@ -1,0 +1,27 @@
+{
+    CustomBossEvents: {"my:boss": {Name: "{\"text\":\"x\"}"}},
+    WorldGenSettings: {
+        seed: 5L,
+        dimensions: {
+            "minecraft:overworld": {
+                generator: {
+                    settings: {
+                        features: 0b,
+                        biome: "minecraft:snowy_tundra",
+                        layers: [
+                            {block: "minecraft:bedrock", height: 1},
+                            {block: "minecraft:dirt", height: 2},
+                            {block: "grass_path", height: 1}
+                        ],
+                        structures: {structures: {}},
+                        lakes: 0b
+                    },
+                    type: "minecraft:flat"
+                },
+                type: {natural: 1b}
+            }
+        }
+    },
+    Player: {Inventory: [{id: "minecraft:grass_path", Count: 1b}]},
+    DataVersion: 2558
+}

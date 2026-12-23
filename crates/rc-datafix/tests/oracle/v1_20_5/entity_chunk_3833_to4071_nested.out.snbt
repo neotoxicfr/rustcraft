@@ -1,0 +1,473 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3833,
+    Entities: [
+        {
+            Particle: {
+                type: "item",
+                block_state: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+                item: {
+                    count: 1,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"1\""}}},
+                    id: "minecraft:chain"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            BlockState: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            id: "minecraft:falling_block",
+            TileEntityData: {
+                lock: {components: {"minecraft:custom_name": "\"2\""}},
+                Items: [
+                    {
+                        count: 3,
+                        Slot: 0b,
+                        components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"3\""}}},
+                        id: "minecraft:chain"
+                    }
+                ],
+                id: "minecraft:chest"
+            }
+        },
+        {
+            SaddleItem: {
+                count: 4,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"4\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:horse"
+        },
+        {
+            SaddleItem: {
+                count: 5,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"5\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:zombie_horse"
+        },
+        {
+            SaddleItem: {
+                count: 6,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"6\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:skeleton_horse"
+        },
+        {
+            SaddleItem: {components: {"minecraft:lock": "7"}, count: 7, id: "chain"},
+            id: "minecraft:camel"
+        },
+        {
+            Items: [
+                {
+                    count: 8,
+                    Slot: 2b,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"8\""}}},
+                    id: "minecraft:chain"
+                }
+            ],
+            SaddleItem: {
+                count: 9,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"9\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:donkey"
+        },
+        {
+            Items: [
+                {
+                    count: 10,
+                    Slot: 2b,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"10\""}}},
+                    id: "minecraft:chain"
+                }
+            ],
+            SaddleItem: {
+                count: 11,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"11\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:mule"
+        },
+        {
+            Items: [
+                {
+                    count: 12,
+                    Slot: 2b,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"12\""}}},
+                    id: "minecraft:chain"
+                }
+            ],
+            SaddleItem: {
+                count: 13,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"13\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:llama"
+        },
+        {
+            Items: [
+                {
+                    count: 14,
+                    Slot: 2b,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"14\""}}},
+                    id: "minecraft:chain"
+                }
+            ],
+            SaddleItem: {
+                count: 15,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"15\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:trader_llama"
+        },
+        {
+            DisplayState: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            Items: [
+                {
+                    count: 16,
+                    Slot: 0b,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"16\""}}},
+                    id: "minecraft:chain"
+                }
+            ],
+            id: "minecraft:chest_minecart",
+            Lock: "k"
+        },
+        {
+            DisplayState: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            Items: [
+                {
+                    count: 17,
+                    Slot: 0b,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"17\""}}},
+                    id: "minecraft:chain"
+                }
+            ],
+            id: "minecraft:hopper_minecart",
+            Lock: "k"
+        },
+        {DisplayState: {Properties: {axis: "y"}, Name: "minecraft:chain"}, id: "minecraft:minecart"},
+        {
+            DisplayState: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            id: "minecraft:tnt_minecart"
+        },
+        {
+            DisplayState: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            id: "minecraft:furnace_minecart"
+        },
+        {
+            DisplayState: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            id: "minecraft:command_block_minecart",
+            LastOutput: "{\"text\":\"t18\"}"
+        },
+        {
+            DisplayState: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            SpawnData: {
+                entity: {
+                    Type: "birch",
+                    attributes: [{id: "minecraft:luck"}],
+                    id: "minecraft:birch_boat",
+                    n: 20
+                }
+            },
+            id: "minecraft:spawner_minecart",
+            SpawnPotentials: [
+                {
+                    data: {
+                        entity: {
+                            Type: "birch",
+                            attributes: [{id: "minecraft:luck"}],
+                            id: "minecraft:birch_boat",
+                            n: 19
+                        }
+                    },
+                    weight: 1
+                }
+            ]
+        },
+        {
+            Type: "cherry",
+            Items: [
+                {
+                    count: 21,
+                    Slot: 0b,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"21\""}}},
+                    id: "minecraft:chain"
+                }
+            ],
+            id: "minecraft:cherry_chest_boat"
+        },
+        {
+            id: "minecraft:pillager",
+            Inventory: [
+                {
+                    count: 22,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"22\""}}},
+                    id: "minecraft:chain"
+                }
+            ]
+        },
+        {
+            id: "minecraft:piglin",
+            Inventory: [
+                {
+                    count: 23,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"23\""}}},
+                    id: "minecraft:chain"
+                }
+            ]
+        },
+        {
+            id: "minecraft:villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {
+                            count: 26,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"26\""}}},
+                            id: "minecraft:chain"
+                        },
+                        buy: {
+                            count: 25,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"25\""}}},
+                            id: "minecraft:chain"
+                        },
+                        sell: {
+                            count: 27,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"27\""}}},
+                            id: "minecraft:chain"
+                        }
+                    }
+                ]
+            },
+            Inventory: [
+                {
+                    count: 24,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"24\""}}},
+                    id: "minecraft:chain"
+                }
+            ]
+        },
+        {
+            id: "minecraft:wandering_trader",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {
+                            count: 30,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"30\""}}},
+                            id: "minecraft:chain"
+                        },
+                        buy: {
+                            count: 29,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"29\""}}},
+                            id: "minecraft:chain"
+                        },
+                        sell: {
+                            count: 31,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"31\""}}},
+                            id: "minecraft:chain"
+                        }
+                    }
+                ]
+            },
+            Inventory: [
+                {
+                    count: 28,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"28\""}}},
+                    id: "minecraft:chain"
+                }
+            ]
+        },
+        {
+            id: "minecraft:zombie_villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {
+                            count: 33,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"33\""}}},
+                            id: "minecraft:chain"
+                        },
+                        buy: {
+                            count: 32,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"32\""}}},
+                            id: "minecraft:chain"
+                        },
+                        sell: {
+                            count: 34,
+                            components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"34\""}}},
+                            id: "minecraft:chain"
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            listener: {event: {game_event: "minecraft:shear"}},
+            id: "minecraft:allay",
+            Inventory: [
+                {
+                    count: 35,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"35\""}}},
+                    id: "minecraft:chain"
+                }
+            ]
+        },
+        {listener: {event: {game_event: "minecraft:shear"}}, id: "minecraft:warden"},
+        {
+            inBlockState: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            weapon: {
+                count: 37,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"37\""}}},
+                id: "minecraft:chain"
+            },
+            item: {
+                count: 36,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"36\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:arrow"
+        },
+        {
+            inBlockState: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            weapon: {
+                count: 39,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"39\""}}},
+                id: "minecraft:chain"
+            },
+            item: {
+                count: 38,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"38\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:spectral_arrow"
+        },
+        {
+            inBlockState: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            weapon: {components: {"minecraft:lock": "41"}, count: 41, id: "chain"},
+            item: {
+                count: 40,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"40\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:trident"
+        },
+        {
+            Item: {
+                count: 42,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"42\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:item_frame"
+        },
+        {
+            Item: {
+                count: 43,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"43\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:glow_item_frame"
+        },
+        {
+            Item: {
+                count: 44,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"44\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:item"
+        },
+        {
+            Item: {
+                count: 45,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"45\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:potion"
+        },
+        {
+            item: {
+                count: 46,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"46\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:ominous_item_spawner"
+        },
+        {
+            item: {
+                count: 47,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"47\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:item_display"
+        },
+        {
+            FireworksItem: {
+                count: 48,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"48\""}}},
+                id: "minecraft:chain"
+            },
+            id: "minecraft:firework_rocket"
+        },
+        {
+            id: "minecraft:enderman",
+            carriedBlockState: {Properties: {axis: "y"}, Name: "minecraft:chain"}
+        },
+        {
+            block_state: {Properties: {axis: "y"}, Name: "minecraft:chain"},
+            id: "minecraft:block_display"
+        },
+        {block_state: {Properties: {axis: "y"}, Name: "minecraft:chain"}, id: "minecraft:tnt"},
+        {id: "minecraft:text_display", text: "{\"text\":\"t49\"}"},
+        {
+            body_armor_item: {
+                count: 53,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"53\""}}},
+                id: "minecraft:chain"
+            },
+            CustomName: "{\"text\":\"t50\"}",
+            saddle: {
+                count: 54,
+                components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"54\""}}},
+                id: "minecraft:chain"
+            },
+            Passengers: [
+                {
+                    Type: "birch",
+                    attributes: [{id: "minecraft:luck"}],
+                    id: "minecraft:birch_boat",
+                    Passengers: [
+                        {
+                            Type: "birch",
+                            attributes: [{id: "minecraft:luck"}],
+                            id: "minecraft:birch_boat",
+                            n: 55
+                        }
+                    ],
+                    n: 56
+                }
+            ],
+            ArmorItems: [
+                {
+                    count: 51,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"51\""}}},
+                    id: "minecraft:chain"
+                },
+                {},
+                {},
+                {}
+            ],
+            id: "minecraft:zombie",
+            HandItems: [
+                {
+                    count: 52,
+                    components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"52\""}}},
+                    id: "minecraft:chain"
+                },
+                {}
+            ]
+        }
+    ]
+}

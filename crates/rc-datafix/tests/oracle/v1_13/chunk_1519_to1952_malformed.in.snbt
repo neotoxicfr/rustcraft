@@ -1,0 +1,36 @@
+{
+    DataVersion: 1519,
+    Level: {
+        Entities: [{id: "minecraft:villager", Profession: 3}, {id: "minecraft:fox"}],
+        TileTicks: [{i: "minecraft:sign"}, {x: 1}],
+        Structures: {Starts: "x", References: 5},
+        TileEntities: [
+            5,
+            {id: 7, Items: [{id: "minecraft:rose_red", Count: 1b}]},
+            {
+                id: "minecraft:chest",
+                Items: [{id: "minecraft:rose_red", Count: 1b}, 5],
+                CustomName: 5,
+                LootTable: "minecraft:chests/village_blacksmith",
+                LootTableSeed: 5L
+            },
+            {
+                id: "minecraft:chest",
+                Items: [
+                    {id: "minecraft:rose_red", Count: 1b},
+                    {},
+                    {id: "sign", tag: {Items: "x", CanPlaceOn: ["sign"]}}
+                ]
+            },
+            {
+                id: "minecraft:mob_spawner",
+                SpawnData: {
+                    id: "minecraft:item",
+                    Item: "minecraft:rose_red",
+                    Passengers: [{}],
+                    HandItems: [{id: "minecraft:rose_red", Count: 1b}]
+                }
+            }
+        ]
+    }
+}

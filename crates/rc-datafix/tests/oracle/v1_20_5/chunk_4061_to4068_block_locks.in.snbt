@@ -1,0 +1,15 @@
+{
+DataVersion: 4061, xPos: 0, yPos: -4, zPos: 0, Status: "minecraft:full",
+block_entities: [
+  {id: "minecraft:chest", x: 0, y: 0, z: 0, Lock: "key", Items: []},
+  {id: "minecraft:furnace", x: 1, y: 0, z: 0, Lock: ""},
+  {id: "minecraft:furnace", x: 2, y: 0, z: 0, Lock: "", lock: "old"},
+  {id: "minecraft:barrel", x: 3, y: 0, z: 0, Lock: "a\"b\\", lock: "old"},
+  {id: "minecraft:barrel", x: 4, y: 0, z: 0, Lock: 5, lock: {old: 1b}},
+  {id: "minecraft:bell", x: 5, y: 0, z: 0, Lock: "any known block entity"},
+  {id: "mymod:box", x: 6, y: 0, z: 0, Lock: "unknown identifier", components: {"minecraft:lock": "a"}},
+  {id: "minecraft:chest", x: 7, y: 0, z: 0, lock: "not read", components: {"minecraft:lock": "a", "minecraft:fire_resistant": {}}},
+  {x: 8, y: 0, z: 0, Lock: "no identifier"},
+  {id: "hopper", x: 9, y: 0, z: 0, Lock: "key", Items: [{Slot: 0b, id: "stick", count: 1, components: {"minecraft:block_entity_data": {id: "hopper", Lock: "inner"}}}]}
+]
+}

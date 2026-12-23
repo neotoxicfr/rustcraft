@@ -1132,8 +1132,8 @@ fn neighbours_push_the_player() {
     assert_eq!(p.vel, [0.0; 3]);
 }
 
-/// Impulse: momentum along the look axis, 20 ticks of spin attack, + 1.2 on the ground;
-/// posture 0.6 × 0.6.
+/// Impulse: momentum along the look axis, 20 ticks of spin attack, + 1.2 on the ground; posture
+/// 0.6 × 0.6 once the server has flagged the attack.
 #[test]
 fn riptide_launch() {
     let t = tables();
@@ -1145,7 +1145,8 @@ fn riptide_launch() {
     p.riptide(3.0, false, &w, &t);
     assert!((p.pos[1] - y0 - f64::from(1.199_999_9f32)).abs() < 1.0e-9, "rise {}", p.pos[1] - y0);
     assert!((p.vel[1] - 3.0).abs() < 1.0e-6, "momentum {:?}", p.vel);
-    assert_eq!(p.spin_attack_ticks, 20);
+    assert_eq!((p.spin_attack_ticks, p.spin_attack), (20, false));
+    p.spin_attack = true;
     p.tick(Input::default(), &w, &t);
     assert_eq!(p.pose, Pose::SpinAttack);
     assert_eq!(p.spin_attack_ticks, 19);

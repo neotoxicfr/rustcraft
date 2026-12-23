@@ -513,10 +513,10 @@ impl Server {
                 m.aggressive = false;
                 m.target = None;
                 st.see = 0;
+                // A crossbow already loaded stays so, like the game.
                 if m.use_ticks >= 0 {
-                    m.use_ticks = -1;
+                    self.mob_stop_using(m);
                     m.ill.charging = false;
-                    self.crossbow_unload(m);
                 }
             }
             IGoal::Casting => m.ill.spell = Spell::None,
@@ -933,7 +933,7 @@ impl Server {
         match st.state {
             0 => {
                 if !needs_move {
-                    m.use_ticks = 0;
+                    self.mob_start_using(m, Self::crossbow_hand(m));
                     st.state = 1;
                     m.ill.charging = true;
                 }
@@ -941,12 +941,10 @@ impl Server {
             1 => {
                 if m.use_ticks < 0 {
                     st.state = 0;
-                }
-                let pull = m.use_ticks.max(0);
-                if pull >= self.crossbow_charge_duration(m) {
+                } else if m.use_ticks >= self.crossbow_charge_duration(m) {
                     // Last tick of use (loading), then stop.
                     self.crossbow_use_tick(m);
-                    m.use_ticks = -1;
+                    self.mob_stop_using(m);
                     st.state = 2;
                     st.attack_delay = 20 + m.rng.next_int_bound(20);
                     m.ill.charging = false;

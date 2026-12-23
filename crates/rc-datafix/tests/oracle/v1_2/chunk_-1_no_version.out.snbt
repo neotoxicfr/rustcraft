@@ -1,0 +1,102 @@
+{
+    Status: "minecraft:spawn",
+    zPos: 2,
+    block_entities: [
+        {
+            x: -16,
+            y: 64,
+            z: 32,
+            Items: [
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:potion_contents": {potion: "minecraft:regeneration"}},
+                    id: "minecraft:potion"
+                },
+                {
+                    count: 1,
+                    Slot: 1b,
+                    components: {"minecraft:entity_data": {id: "minecraft:pig"}},
+                    id: "minecraft:pig_spawn_egg"
+                }
+            ],
+            id: "minecraft:chest"
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: [{text: ""}, {text: ""}, {text: ""}, {text: ""}],
+                has_glowing_text: 0b
+            },
+            allow_op_features: 1b,
+            is_waxed: 0b,
+            x: -15,
+            y: 64,
+            z: 32,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: [{text: "Hello"}, ["Shop"], {text: ""}, {text: ""}],
+                has_glowing_text: 0b
+            }
+        },
+        {
+            x: -14,
+            y: 20,
+            z: 32,
+            SpawnData: {entity: {id: "minecraft:skeleton"}},
+            id: "minecraft:mob_spawner",
+            Delay: 20s
+        }
+    ],
+    LastUpdate: 1000L,
+    entities: [
+        {
+            Pos: [-8.5d, 64.0d, 40.5d],
+            Health: 20.0f,
+            Xp: 0,
+            CanPickUpLoot: 1b,
+            VillagerData: {profession: "minecraft:cleric", level: 1, type: "minecraft:plains"},
+            id: "minecraft:villager",
+            Offers: {
+                Recipes: [
+                    {
+                        maxUses: 7,
+                        uses: 0,
+                        buy: {count: 3, id: "minecraft:emerald"},
+                        sell: {count: 1, id: "minecraft:bread"}
+                    }
+                ]
+            },
+            VillagerDataFinalized: 1b
+        },
+        {
+            Pos: [-8.5d, 64.0d, 40.5d],
+            Items: [{count: 1, Slot: 0b, id: "minecraft:cooked_salmon"}],
+            id: "minecraft:chest_minecart"
+        },
+        {
+            Variant: 0,
+            drop_chances: {saddle: 2.0f},
+            saddle: {count: 1, id: "minecraft:saddle"},
+            Pos: [-8.5d, 64.0d, 40.5d],
+            equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+            id: "minecraft:horse",
+            Saddle: 1b
+        },
+        {
+            Item: {count: 1, id: "minecraft:diamond"},
+            Facing: 4b,
+            Pos: [-8.5d, 64.0d, 40.5d],
+            block_pos: [I; -10, 64, 40],
+            ItemRotation: 4b,
+            id: "minecraft:item_frame"
+        }
+    ],
+    hasLegacyStructureData: 1b,
+    block_ticks: [],
+    xPos: -1,
+    CarvingMasks: {},
+    fluid_ticks: [],
+    TerrainPopulated: 1b
+}

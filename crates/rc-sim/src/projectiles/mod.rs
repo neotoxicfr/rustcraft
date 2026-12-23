@@ -41,7 +41,8 @@ use rc_proto_v777::entity::{AddEntity, Delta, Meta, Move, PositionPath, Position
 use crate::mobs::jrand::JRand;
 use crate::mobs::mob::Ent;
 use crate::mobs::mth::pack_degrees;
-use crate::mobs::track::lp_quantize;
+use crate::lan::Audience;
+use crate::mobs::track::{Observers, lp_quantize};
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -73,10 +74,12 @@ pub enum PKind {
     /// G5-F10: thrown Eye of Ender (not a game projectile: no owner or collision;
     /// `eye_of_ender.rs`).
     EyeOfEnder,
+    /// Spit of a llama.
+    LlamaSpit,
 }
 
 impl PKind {
-    pub const ALL: [PKind; 18] = [
+    pub const ALL: [PKind; 19] = [
         PKind::Arrow,
         PKind::SpectralArrow,
         PKind::Trident,
@@ -95,6 +98,7 @@ impl PKind {
         PKind::ShulkerBullet,
         PKind::WitherSkull,
         PKind::EyeOfEnder,
+        PKind::LlamaSpit,
     ];
 
     pub fn name(self) -> &'static str {
@@ -117,6 +121,7 @@ impl PKind {
             PKind::ShulkerBullet => "minecraft:shulker_bullet",
             PKind::WitherSkull => "minecraft:wither_skull",
             PKind::EyeOfEnder => "minecraft:eye_of_ender",
+            PKind::LlamaSpit => "minecraft:llama_spit",
         }
     }
 
@@ -180,6 +185,7 @@ impl PKind {
             PKind::Arrow | PKind::SpectralArrow | PKind::Trident => 0.05,
             PKind::SplashPotion | PKind::LingeringPotion => 0.05,
             PKind::XpBottle => 0.07,
+            PKind::LlamaSpit => 0.06,
             PKind::Firework
             | PKind::SmallFireball
             | PKind::LargeFireball
@@ -189,6 +195,11 @@ impl PKind {
             PKind::ShulkerBullet => 0.04,
             _ => 0.03,
         }
+    }
+
+    /// Sound category: hostile (5) for the shulker bullet, neutral (6) for the others.
+    pub fn sound_source(self) -> i32 {
+        if self == PKind::ShulkerBullet { 5 } else { 6 }
     }
 
     /// Fireball (small, large, dragon's, wither skull,
@@ -221,7 +232,13 @@ impl PKind {
 
     /// Projectile that carries an item (data 8, saved `Item`).
     pub fn carries_item(self) -> bool {
-        !matches!(self, PKind::DragonFireball | PKind::ShulkerBullet | PKind::WitherSkull)
+        !matches!(self, PKind::DragonFireball | PKind::ShulkerBullet | PKind::WitherSkull | PKind::LlamaSpit)
+    }
+
+    /// Whether its changes of velocity go out on their own; the llama spit only sends one that
+    /// something else gave it (`needs_sync`).
+    fn sends_velocity(self) -> bool {
+        self != PKind::LlamaSpit
     }
 
     /// Default item carried (the default item / the default pickup item).
@@ -241,7 +258,7 @@ impl PKind {
             PKind::SmallFireball | PKind::LargeFireball | PKind::WitherSkull => "minecraft:fire_charge",
             PKind::WindCharge | PKind::BreezeWindCharge => "minecraft:wind_charge",
             // F15: no item (no data, no save).
-            PKind::DragonFireball | PKind::ShulkerBullet => "minecraft:air",
+            PKind::DragonFireball | PKind::ShulkerBullet | PKind::LlamaSpit => "minecraft:air",
             PKind::EyeOfEnder => "minecraft:ender_eye",
         }
     }
@@ -258,7 +275,8 @@ pub enum Pickup {
 /// Network tracking of a projectile (reduced: position, rotation, velocity, data).
 #[derive(Debug, Clone, Default)]
 pub struct PTrack {
-    pub seen: bool,
+    /// Clients holding it.
+    pub(crate) observers: Observers,
     base: [f64; 3],
     last_yaw: i8,
     last_pitch: i8,
@@ -303,6 +321,8 @@ pub struct Proj {
     pub needs_sync: bool,
     /// Marked hurt (explosion): velocity sent as is after the next tracking.
     pub sync_velocity: bool,
+    /// Slowdown of its next movement with collisions, in a cobweb or powder snow (zero: free).
+    pub stuck: [f64; 3],
     // --- Arrows and trident. ---
     pub in_ground: bool,
     pub in_ground_time: i32,
@@ -424,16 +444,25 @@ impl Projs {
         }
     }
 
-    /// Purge of the chunk source (once per ticking tick, `now`: game time): one tick less,
-    /// expired ones removed.
-    pub(crate) fn pearl_tickets_purge(&mut self, now: i64) {
+    /// Purge of the chunk source (once per ticking tick, `now`: game time): one tick less, except
+    /// where generation still works around the ticket's chunk (`busy`), expired ones removed.
+    pub(crate) fn pearl_tickets_purge(&mut self, now: i64, busy: impl Fn((i32, i32)) -> bool) {
         if self.purged.replace(now) == Some(now) {
             return;
         }
         self.tickets.retain_mut(|t| {
+            if busy(t.chunk) {
+                return true;
+            }
             t.left -= 1;
             t.left >= 0
         });
+    }
+
+    /// A pearl's ticket keeps chunk `c` loaded (two chunks around it), one placed this very tick
+    /// (not applied yet) included.
+    pub(crate) fn pearl_keeps_loaded(&self, c: (i32, i32)) -> bool {
+        self.tickets.iter().any(|t| (c.0 - t.chunk.0).abs() <= 2 && (c.1 - t.chunk.1).abs() <= 2)
     }
 
     /// Lowest level of the applied pearl tickets at chunk `c` (`i32::MAX` without any).
@@ -557,6 +586,7 @@ impl Proj {
             silent: false,
             needs_sync: false,
             sync_velocity: false,
+            stuck: [0.0; 3],
             in_ground: false,
             in_ground_time: 0,
             life: 0,
@@ -646,7 +676,7 @@ impl Proj {
             // F14: the wind charge has no item data.
             PKind::WindCharge | PKind::BreezeWindCharge => {}
             // F15: no data of its own.
-            PKind::DragonFireball | PKind::ShulkerBullet => {}
+            PKind::DragonFireball | PKind::ShulkerBullet | PKind::LlamaSpit => {}
             PKind::WitherSkull => self.define(8, Meta::Bool(false)),
             _ => self.define(8, Meta::Item(None)),
         }
@@ -701,6 +731,12 @@ impl Proj {
         self.set_meta(8, Meta::Byte(f));
         self.set_meta(9, Meta::Byte(self.pierce as i8));
         self.set_meta(10, Meta::Bool(self.in_ground));
+    }
+
+    /// On fire for the game's rules: a wither skull and a shulker bullet never are, even while
+    /// their fire counter runs.
+    pub fn on_fire(&self) -> bool {
+        self.fire > 0 && !matches!(self.kind, PKind::WitherSkull | PKind::ShulkerBullet)
     }
 
     /// Shared "on fire" flag (0, bit 0).
@@ -776,13 +812,14 @@ impl Server {
             .or_else(|| self.mobs.ticking.iter().rev().find(|t| t.0 == u).map(|t| Ent::Mob(t.1)))
     }
 
-    /// Whether projectile `p` may act on a block for its owner, like the game: a player owner
-    /// always (host or guest, whatever world it stands in), and an owner that no longer resolves
-    /// (gone, dead) too; a mob owner only with `mob_griefing`.
-    pub(crate) fn proj_may_interact(&self, p: &Proj) -> bool {
+    /// Whether projectile `p` may act on the block at `at` for its owner, like the game: a player
+    /// owner (host or guest, whatever world it stands in) where that player may, inside the world
+    /// border; an owner that no longer resolves (gone, dead) everywhere; a mob owner only with
+    /// `mob_griefing`.
+    pub(crate) fn proj_may_interact(&self, p: &Proj, at: [i32; 3]) -> bool {
         let Some(uuid) = p.owner else { return true };
         if self.player_with_uuid(uuid).is_some() {
-            return true;
+            return self.may_interact(at);
         }
         self.proj_owner(p).is_none() || self.rule("minecraft:mob_griefing", true)
     }
@@ -795,28 +832,43 @@ impl Server {
         }
     }
 
-    /// Addition to the world: the player is paired at once.
+    /// Addition to the world: the players who see it are paired at once.
     pub(crate) fn proj_add(&mut self, mut p: Proj) {
         p.sync_arrow_flags();
         // Rank in the entity walk: a projectile launched during a walk (mob, ominous spawner,
         // command block minecart) is past its start and makes its first tick on the next one.
         p.rank = crate::walk::next_rank();
-        if self.proj_visible(&p) {
-            self.proj_pair(&mut p);
-        }
+        self.proj_update_observers(&mut p);
         self.proj.list.push(p);
     }
 
-    fn proj_visible(&self, p: &Proj) -> bool {
-        let range = (f64::from(p.kind.range()) * 16.0).min(f64::from(self.view) * 16.0);
-        let dx = self.pos[0] - p.pos[0];
-        let dz = self.pos[2] - p.pos[2];
-        let c = ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4);
-        dx * dx + dz * dz <= range * range && self.sent.contains(&c) && !p.removed
+    /// Pairs or unpairs it with each player by that player's own range and chunks.
+    fn proj_update_observers(&self, p: &mut Proj) {
+        let at = (!p.removed).then(|| self.shown_from(p.pos, p.kind.range()));
+        p.track.observers = self.update_observers(p.track.observers, at, |to, pair, shared| {
+            self.to_audience(to, || {
+                if pair {
+                    self.proj_pair(p, shared);
+                } else {
+                    let _ = self.send(Event::Entity(EntityEvent::Remove(vec![p.id])));
+                }
+            });
+        });
     }
 
-    /// Pairing data (`AddEntity` + non-default data).
-    fn proj_pair(&self, p: &mut Proj) {
+    /// Pairing data (`AddEntity` + non-default data). The first player given it starts its shared
+    /// tracking state; a later one (`shared`) is given that state as it stands, and what the others
+    /// are still to be sent stays to be sent.
+    fn proj_pair(&self, p: &mut Proj, shared: bool) {
+        if !shared {
+            let t = &mut p.track;
+            t.base = p.pos;
+            t.last_yaw = pack_degrees(p.yaw);
+            t.last_pitch = pack_degrees(p.pitch);
+            t.last_vel = p.vel;
+            t.was_on_ground = p.on_ground;
+        }
+        let t = &p.track;
         let owner = self.proj_owner(p);
         let data = match (p.kind, owner) {
             (_, Some(o)) => self.ent_net_id(o),
@@ -826,10 +878,10 @@ impl Server {
             id: p.id,
             uuid: p.uuid,
             kind: self.entity_kind_id(p.kind.name()),
-            pos: p.pos,
-            velocity: lp_quantize(p.vel),
-            pitch: unpack(pack_degrees(p.pitch)),
-            yaw: unpack(pack_degrees(p.yaw)),
+            pos: t.base,
+            velocity: lp_quantize(t.last_vel),
+            pitch: unpack(t.last_pitch),
+            yaw: unpack(t.last_yaw),
             head_yaw: 0.0,
             data,
         };
@@ -855,36 +907,30 @@ impl Server {
                 values.push((*i, v.clone()));
             }
         }
-        for s in &mut p.meta {
-            s.2 = false;
+        if !shared {
+            for s in &mut p.meta {
+                s.2 = false;
+            }
         }
         if !values.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Data { id: p.id, values }));
         }
-        let t = &mut p.track;
-        t.seen = true;
-        t.base = p.pos;
-        t.last_yaw = pack_degrees(p.yaw);
-        t.last_pitch = pack_degrees(p.pitch);
-        t.last_vel = p.vel;
-        t.was_on_ground = p.on_ground;
     }
 
     /// End of tick.
     pub(crate) fn proj_send_changes(&self, p: &mut Proj) {
-        let visible = self.proj_visible(p);
-        if visible && !p.track.seen {
-            self.proj_pair(p);
-        } else if !visible && p.track.seen {
-            let _ = self.send(Event::Entity(EntityEvent::Remove(vec![p.id])));
-            p.track.seen = false;
-        }
-        if !p.track.seen {
+        self.proj_update_observers(p);
+        if !p.track.observers.any() {
             p.discard_changes();
             p.track.tick += 1;
             p.sync_velocity = false;
             return;
         }
+        self.to_audience(Audience::of(p.track.observers), || self.proj_send_to_observers(p));
+    }
+
+    /// What changed since the last send, to the players being sent to (those holding it).
+    fn proj_send_to_observers(&self, p: &mut Proj) {
         let dirty = p.meta.iter().any(|s| s.2);
         let interval = p.kind.interval();
         if p.needs_sync || p.track.tick % interval == 0 || dirty {
@@ -910,7 +956,7 @@ impl Server {
             };
             // Velocity before the movement packet (game order).
             let v = p.vel;
-            if crate::mobs::track::velocity_changed(p.track.last_vel, v) {
+            if (p.needs_sync || p.kind.sends_velocity()) && crate::mobs::track::velocity_changed(p.track.last_vel, v) {
                 p.track.last_vel = v;
                 let _ = self.send(Event::Entity(EntityEvent::Motion { id: p.id, velocity: lp_quantize(v) }));
                 if p.kind.hurting() {
@@ -1065,6 +1111,7 @@ impl Server {
                 }
             }
         }
+        let ring = self.chunks_to_read(&ring);
         if ring.is_empty() {
             return;
         }
@@ -1092,6 +1139,9 @@ impl Server {
         let now = ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4);
         if (p.ticket_timer <= 0 || before != now) && self.player_pearl(p) {
             self.proj.pearl_ticket(now, false);
+            if before != now {
+                self.generation_follows_tickets();
+            }
             p.ticket_timer = i64::from(PEARL_TICKET_TIMEOUT) - 1;
         }
     }
@@ -1198,8 +1248,8 @@ impl Server {
         let mut list = std::mem::take(&mut self.proj.list);
         let mut gone = Vec::new();
         for p in list.iter_mut() {
-            if p.removed && p.track.seen {
-                gone.push(p.id);
+            if p.removed {
+                gone.push((p.id, p.track.observers));
             }
         }
         if self.cmd.scores.has_entries() {
@@ -1211,9 +1261,7 @@ impl Server {
         let added = std::mem::take(&mut self.proj.list);
         list.extend(added);
         self.proj.list = list;
-        if !gone.is_empty() {
-            let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
-        }
+        self.tell_gone(&gone);
     }
 
     /// Player state tied to projectiles: cooldowns, stuck arrows, gliding, use.
@@ -1284,11 +1332,8 @@ impl Server {
         self.proj_player.moved_this_tick = false;
     }
 
-    /// Dimension change: projectiles of both worlds forgotten by the client.
+    /// Dimension change of the installed player: clouds announced again, own bobber gone.
     pub(crate) fn proj_forget_tracking(&mut self) {
-        for p in &mut self.proj.list {
-            p.track.seen = false;
-        }
         for c in &mut self.proj.clouds {
             c.seen = false;
         }
@@ -1304,6 +1349,7 @@ impl Server {
             PKind::ShulkerBullet => self.shulker_bullet_tick(p), // F15
             PKind::EnderPearl => self.pearl_tick(p),
             PKind::EyeOfEnder => self.eye_tick(p), // G5-F10
+            PKind::LlamaSpit => self.llama_spit_tick(p),
             _ => self.throwable_tick(p),
         }
     }

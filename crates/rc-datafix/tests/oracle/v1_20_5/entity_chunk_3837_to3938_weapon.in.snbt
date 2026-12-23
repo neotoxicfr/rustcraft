@@ -1,0 +1,10 @@
+{
+DataVersion: 3837,
+Position: [I; 0, 0],
+Entities: [
+  {id: "arrow", weapon: {id: "bow", count: 1}, item: {id: "arrow", count: 1}, inBlockState: {Name: "minecraft:stone"}, Passengers: [{id: "spectral_arrow", weapon: "crossbow"}]},
+  {id: "spectral_arrow", weapon: 5, item: "spectral_arrow", inBlockState: 5},
+  {id: "arrow", weapon: {id: "bow", Count: 1b, tag: {Damage: 1}}, item: 5},
+  {id: "trident", weapon: {id: "bow", count: 1}, item: "trident"}
+]
+}
