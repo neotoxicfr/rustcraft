@@ -121,25 +121,37 @@ impl Server {
         found
     }
 
-    /// The game's order over the matches, then the limit: stable sorts on the distance computed
-    /// once (the same order as the former sorts, which computed it again at every comparison;
-    /// the game's list sort is stable too), or the shuffle on the world's random.
-    pub(super) fn order_and_limit<T>(&mut self, s: &Sel, mut found: Vec<(T, f64)>) -> Vec<T> {
-        match s.sort {
-            Sort::Arbitrary | Sort::Random => {}
-            Sort::Nearest => found.sort_by(|a, b| a.1.total_cmp(&b.1)),
-            Sort::Furthest => found.sort_by(|a, b| b.1.total_cmp(&a.1)),
+    /// Entities `s` finds in the world the server works in, for a reader that may change nothing
+    /// (the texts of a loot draw). `source`: the source's own mob when it is out of the list, which
+    /// `@s` alone reaches. An option read with a player installed fails for the players that are
+    /// not; a random order draws apart from the world.
+    pub(crate) fn select_lent(&self, s: &Sel, src: &Src, source: Option<&Mob>) -> Vec<E> {
+        if let Some(n) = &s.name {
+            return self.player_named(n).into_iter().collect();
         }
-        let mut found: Vec<T> = found.into_iter().map(|(e, _)| e).collect();
-        if s.sort == Sort::Random {
-            // Fisher-Yates shuffle on the world's random, as the former path.
-            for i in (1..found.len()).rev() {
-                let j = self.life.rng.next_int_bound((i + 1) as i32) as usize;
-                found.swap(i, j);
-            }
+        if let Some(u) = s.uuid {
+            return self.ent_by_uuid(u).into_iter().collect();
         }
-        found.truncate(s.limit);
-        found
+        let base = super::select::selector_base(s, src);
+        let mut found = if s.current {
+            let own = match source {
+                Some(m) => Some(Candidate { e: E::Mob(m.id), record: Record::Mob(m) }),
+                None => src.entity.and_then(|e| self.candidate_of(e)),
+            };
+            let mut prep = self.prepare_selector(s);
+            own.and_then(|c| Some((c.e, self.candidate_passes(s, &mut prep, &c, base)?))).into_iter().collect()
+        } else {
+            self.matching_candidates(s, base, usize::MAX, s.world_limited)
+        };
+        if super::select::has_installed_player_options(s) {
+            found.retain(|(e, _)| !matches!(e, E::OtherPlayer(_)));
+        }
+        ordered_and_limited(s, found, &mut crate::rng::Rng::from_time())
+    }
+
+    /// The game's order over the matches, then the limit; a random order draws on the world's.
+    pub(super) fn order_and_limit<T>(&mut self, s: &Sel, found: Vec<(T, f64)>) -> Vec<T> {
+        ordered_and_limited(s, found, &mut self.life.rng)
     }
 
     /// This world's matches for a search of every world, before the sort: at most `budget`, each
@@ -392,6 +404,7 @@ impl Server {
             let team = match c.record {
                 Record::Player => self.cmd.scores.team_of(&self.name),
                 Record::OtherPlayer(p) => self.cmd.scores.team_of(&p.name),
+                Record::Mob(m) => self.team_of_mob(m),
                 r => self.cmd.scores.team_of_uuid(self.record_uuid(r)),
             }
             .map(|t| t.name.as_str());
@@ -652,6 +665,27 @@ pub(super) fn match_budget(s: &Sel, first_only: bool) -> usize {
         return 1;
     }
     if s.sort == Sort::Arbitrary { s.limit } else { usize::MAX }
+}
+
+/// The game's order over the matches, then the limit: stable sorts on the distance computed once
+/// (the same order as the former sorts, which computed it again at every comparison; the game's
+/// list sort is stable too), or the shuffle on `rng`.
+fn ordered_and_limited<T>(s: &Sel, mut found: Vec<(T, f64)>, rng: &mut crate::rng::Rng) -> Vec<T> {
+    match s.sort {
+        Sort::Arbitrary | Sort::Random => {}
+        Sort::Nearest => found.sort_by(|a, b| a.1.total_cmp(&b.1)),
+        Sort::Furthest => found.sort_by(|a, b| b.1.total_cmp(&a.1)),
+    }
+    let mut found: Vec<T> = found.into_iter().map(|(e, _)| e).collect();
+    if s.sort == Sort::Random {
+        // Fisher-Yates shuffle, as the former path.
+        for i in (1..found.len()).rev() {
+            let j = rng.next_int_bound((i + 1) as i32) as usize;
+            found.swap(i, j);
+        }
+    }
+    found.truncate(s.limit);
+    found
 }
 
 /// Record of entity `e` in one world's lists, the player excepted: the active world's or a parked

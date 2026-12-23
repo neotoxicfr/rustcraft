@@ -1,0 +1,189 @@
+{
+    ShoulderEntityLeft: {
+        equipment: {mainhand: {count: 1, id: "minecraft:turtle_scute"}},
+        id: "minecraft:parrot",
+        CustomName: {text: "a"},
+        HandItems: [{id: "scute", Count: 1b}, {}]
+    },
+    RootVehicle: {
+        Entity: {
+            Type: "oak",
+            Items: [{count: 1, Slot: 0b, id: "minecraft:turtle_scute"}],
+            id: "minecraft:oak_chest_boat"
+        },
+        Attach: [I; 1, 2, 3, 4]
+    },
+    recipeBook: {recipes: ["minecraft:stick", "minecraft:stone"], toBeDisplayed: ["minecraft:stick"]},
+    ender_pearls: [{CustomName: {text: "a"}, Item: {id: "scute", Count: 1b}, id: "minecraft:ender_pearl"}],
+    EnderItems: [{count: 1, Slot: 0b, id: "minecraft:turtle_scute"}],
+    equipment: {
+        head: {
+            count: 1,
+            components: {
+                "minecraft:trim": {material: "minecraft:iron", pattern: "minecraft:sentry"},
+                "minecraft:dyed_color": 255,
+                "minecraft:damage": 3
+            },
+            id: "minecraft:leather_helmet"
+        },
+        offhand: {
+            count: 1,
+            components: {
+                "minecraft:banner_patterns": [{pattern: "minecraft:creeper", color: "orange"}],
+                "minecraft:base_color": "orange"
+            },
+            id: "minecraft:shield"
+        }
+    },
+    DataVersion: 3459,
+    Dimension: "minecraft:overworld",
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:entity_data": {
+                    Passengers: [{Item: {count: 1, id: "minecraft:turtle_scute"}, id: "minecraft:item"}],
+                    Item: {count: 1, id: "minecraft:turtle_scute"},
+                    id: "minecraft:item"
+                }
+            },
+            id: "minecraft:axolotl_spawn_egg"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:container": [
+                    {
+                        item: {
+                            count: 1,
+                            components: {
+                                "minecraft:container": [
+                                    {
+                                        item: {
+                                            count: 1,
+                                            components: {
+                                                "minecraft:written_book_content": {
+                                                    title: {raw: "t"},
+                                                    author: "a",
+                                                    pages: [{filtered: {text: "q"}, raw: {text: "p"}}]
+                                                },
+                                                "minecraft:custom_name": {text: "n"},
+                                                "minecraft:lore": [{text: "l"}]
+                                            },
+                                            id: "minecraft:written_book"
+                                        },
+                                        slot: 0
+                                    },
+                                    {
+                                        item: {
+                                            count: 1,
+                                            components: {
+                                                "minecraft:bundle_contents": [{count: 1, id: "minecraft:turtle_scute"}]
+                                            },
+                                            id: "minecraft:bundle"
+                                        },
+                                        slot: 1
+                                    },
+                                    {
+                                        item: {
+                                            count: 1,
+                                            components: {
+                                                "minecraft:charged_projectiles": [{count: 1, id: "minecraft:turtle_scute"}]
+                                            },
+                                            id: "minecraft:crossbow"
+                                        },
+                                        slot: 2
+                                    }
+                                ]
+                            },
+                            id: "minecraft:shulker_box"
+                        },
+                        slot: 0
+                    }
+                ]
+            },
+            id: "minecraft:shulker_box"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {
+                "minecraft:can_place_on": [{blocks: "minecraft:short_grass"}],
+                "minecraft:tooltip_display": {
+                    hide_tooltip: 0b,
+                    hidden_components: [
+                        "minecraft:enchantments",
+                        "minecraft:can_place_on",
+                        "minecraft:can_break",
+                        "minecraft:dyed_color"
+                    ]
+                },
+                "minecraft:can_break": [
+                    {blocks: "minecraft:short_grass"},
+                    {blocks: "minecraft:iron_chain", state: {axis: "y"}}
+                ],
+                "minecraft:enchantments": {},
+                "minecraft:dyed_color": 10511680
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {
+                "minecraft:pot_decorations": {
+                    back: {id: "minecraft:turtle_scute"},
+                    front: {id: "minecraft:brick"},
+                    right: {id: "minecraft:brick"},
+                    left: {id: "minecraft:brick"}
+                },
+                "minecraft:container": [{item: {count: 1, id: "minecraft:turtle_scute"}, slot: 0}]
+            },
+            id: "minecraft:decorated_pot"
+        },
+        {
+            count: 1,
+            Slot: 4b,
+            components: {
+                "minecraft:bees": [
+                    {
+                        entity_data: {
+                            equipment: {mainhand: {count: 1, id: "minecraft:turtle_scute"}},
+                            id: "minecraft:bee",
+                            HandItems: [{count: 1, id: "minecraft:turtle_scute"}, {}]
+                        }
+                    }
+                ]
+            },
+            id: "minecraft:beehive"
+        },
+        {
+            count: 1,
+            Slot: 5b,
+            components: {
+                "minecraft:block_entity_data": {
+                    SpawnData: {entity: {Item: {count: 1, id: "minecraft:turtle_scute"}, id: "minecraft:item"}},
+                    id: "minecraft:mob_spawner"
+                }
+            },
+            id: "minecraft:spawner"
+        },
+        {
+            count: 1,
+            Slot: 6b,
+            components: {
+                "minecraft:block_entity_data": {allow_op_features: 1b, id: "minecraft:sign", front_text: {messages: [{text: "a"}]}}
+            },
+            id: "minecraft:oak_sign"
+        },
+        {count: 1, Slot: 7b, components: {}, id: "minecraft:red_bed"}
+    ],
+    ShoulderEntityRight: {
+        equipment: {mainhand: {count: 1, id: "minecraft:turtle_scute"}},
+        id: "minecraft:parrot",
+        CustomName: {text: "a"},
+        HandItems: [{id: "scute", Count: 1b}, {}]
+    }
+}

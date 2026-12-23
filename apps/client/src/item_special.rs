@@ -26,6 +26,8 @@ pub struct SpecialAssets {
     pub names: Vec<String>,
     /// Sherd pattern of each item of the registry (decorated pot), by item id.
     pub sherds: Vec<Option<String>>,
+    /// Names of the chest images, by index (first data of a chest layer).
+    chests: Vec<String>,
 }
 
 /// `textures` property of the player heads seen, by head identity (`head_data`): read by the
@@ -40,7 +42,9 @@ pub fn head_textures(key: u128) -> Option<String> {
 /// `profile` component read: (id, username, `textures` property, complete profile, number of
 /// properties, texture of the skin patch).
 #[allow(clippy::type_complexity)]
-fn parse_profile(b: &[u8]) -> Option<(Option<u128>, Option<String>, Option<String>, bool, usize, Option<String>)> {
+pub(crate) fn parse_profile(
+    b: &[u8],
+) -> Option<(Option<u128>, Option<String>, Option<String>, bool, usize, Option<String>)> {
     let mut r = Reader::new(b);
     let mut uuid = None;
     let mut name = None;
@@ -188,11 +192,13 @@ const GOLEMS: [&str; 4] = [
     "entity/copper_golem/copper_golem_oxidized",
 ];
 
-const LAYERS: [&str; 13] = [
+const LAYERS: [&str; 15] = [
     "minecraft:standing_banner#main",
     "minecraft:standing_banner#flag",
     "minecraft:shield#main",
     "minecraft:chest#main",
+    "minecraft:double_chest_left#main",
+    "minecraft:double_chest_right#main",
     "minecraft:shulker_box#main",
     "minecraft:conduit#shell",
     "minecraft:trident#main",
@@ -204,10 +210,23 @@ const LAYERS: [&str; 13] = [
     "minecraft:copper_golem_star#main",
 ];
 
+/// Image drawn for a texture no resource gives (checkerboard).
+pub const MISSING: &str = "rustcraft:missing";
+
+/// Name of the image of a chest texture (`rc_assets::item::chest_textures`): its path, preceded by
+/// its namespace unless it is `minecraft`.
+pub fn chest_image(texture: &str) -> String {
+    match texture.split_once(':') {
+        Some((namespace, name)) => format!("{namespace}:entity/chest/{name}"),
+        None => format!("entity/chest/{texture}"),
+    }
+}
+
 impl SpecialAssets {
     pub fn load(assets: &rc_assets::Assets, data: &rc_data::VersionData) -> SpecialAssets {
         let mut names: Vec<String> = SKULLS.iter().map(|s| s.1.to_owned()).collect();
-        names.extend(rc_assets::item::CHEST_TEXTURES.iter().map(|s| format!("entity/chest/{s}")));
+        let chests: Vec<String> = rc_assets::item::chest_textures(assets).iter().map(|t| chest_image(t)).collect();
+        names.extend_from_slice(&chests);
         names.push("entity/shulker/shulker".to_owned());
         names.extend(DYES.iter().map(|d| format!("entity/shulker/shulker_{d}")));
         names.extend(["entity/trident/trident".to_owned(), "entity/conduit/base".to_owned()]);
@@ -231,12 +250,16 @@ impl SpecialAssets {
                     .collect()
             })
             .unwrap_or_default();
-        let mut s = SpecialAssets { sherds, ..Default::default() };
+        let mut s = SpecialAssets { sherds, chests, ..Default::default() };
+        s.index.insert(MISSING.to_owned(), 0);
+        s.names.push(MISSING.to_owned());
+        s.images.push(Image::missing(16));
         for n in names {
             if s.index.contains_key(&n) {
                 continue;
             }
-            if let Some(img) = rc_assets::texture::load(assets, &format!("minecraft:{n}")) {
+            let id = if n.contains(':') { n.clone() } else { format!("minecraft:{n}") };
+            if let Some(img) = rc_assets::texture::load(assets, &id) {
                 s.index.insert(n.clone(), s.images.len());
                 s.names.push(n);
                 s.images.push(img);
@@ -267,6 +290,7 @@ impl SpecialAssets {
             layers: self.layers.clone(),
             names: self.names.clone(),
             sherds: self.sherds.clone(),
+            chests: self.chests.clone(),
         }
     }
 }
@@ -416,11 +440,21 @@ impl SpecialAssets {
                     self.layer("minecraft:shield#main", &["entity/shield/", p], dye(c), &none, out);
                 }
             }
-            // Chest: texture fixed by the definition (index of CHEST_TEXTURES).
+            // Chest: texture, lid opening and half fixed by the definition.
             5 => {
-                let names = &rc_assets::item::CHEST_TEXTURES;
-                let k = data.first().map_or(0, |&k| (k as usize).min(names.len() - 1));
-                self.layer("minecraft:chest#main", &["entity/chest/", names[k]], white, &none, out);
+                let chosen = self.chests.get(data.first().map_or(0, |&k| k as usize));
+                let image = chosen.filter(|n| self.index.contains_key(*n)).map_or(MISSING, String::as_str);
+                let half = data.get(2).map_or(0, |&h| (h as usize).min(2));
+                let layer =
+                    ["minecraft:chest#main", "minecraft:double_chest_left#main", "minecraft:double_chest_right#main"];
+                // Straight angle (the chest placed in the world eases it).
+                let angle = -f32::from_bits(data.get(1).copied().unwrap_or(0)) * std::f32::consts::FRAC_PI_2;
+                let lid = move |n: &str, q: &mut [f32; 9]| {
+                    if matches!(n, "lid" | "lock") {
+                        q[3] = angle;
+                    }
+                };
+                self.layer(layer[half], &[image], white, &lid, out);
             }
             6 => {
                 let c = data.first().copied().unwrap_or(16);
@@ -489,7 +523,10 @@ fn dye(d: u32) -> u32 {
 }
 
 /// Patterns encoded `n, (id + 1, colour)…` → (texture name in `registry`, colour), 16 at most.
-fn patterns<'a>(d: &'a [u32], registry: &'a [(String, String, String)]) -> impl Iterator<Item = (&'a str, u32)> {
+pub(crate) fn patterns<'a>(
+    d: &'a [u32],
+    registry: &'a [(String, String, String)],
+) -> impl Iterator<Item = (&'a str, u32)> {
     let n = d.first().copied().unwrap_or(0) as usize;
     (0..n.min(16)).filter_map(move |i| {
         let (id, c) = (*d.get(1 + 2 * i)?, *d.get(2 + 2 * i)?);

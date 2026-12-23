@@ -1,0 +1,7 @@
+{
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+    DataVersion: 4786,
+    Status: "minecraft:full",
+    block_entities: {id: "minecraft:bed"},
+    entities: [{id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]}, 5]
+}

@@ -1,0 +1,7 @@
+{
+    DataVersion: 1910,
+    Level: {
+        Status: "fullchunk",
+        Structures: {Starts: {Village: {id: "Village"}}, References: {Village: [L; 1]}}
+    }
+}

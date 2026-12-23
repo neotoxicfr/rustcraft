@@ -3,7 +3,7 @@
 //! they share the camera's root vehicle. Free of `App` so that the proofs and the micro-bench
 //! build it from a bare entity table.
 
-use crate::entities::{Entities, Entity, Kind, PickRule, kind_flags_on};
+use crate::entities::{Entities, Entity, EntitySubsets, Kind, PickRule, dragon_parts, kind_flags_on};
 use crate::pick::{Candidate, SectionRange, section_of};
 use crate::players::PlayerList;
 use crate::stack::ComponentIds;
@@ -46,19 +46,21 @@ pub(crate) struct TargetSource<'a, P> {
 }
 
 /// Where this frame's targeting may find entities: the sections of its widest search box (each
-/// targeting then keeps those of its own, shorter, box) and the root vehicle of the camera entity.
+/// targeting then keeps those of its own, shorter, box), the root vehicle of the camera entity and
+/// that entity when it is not the local player (never its own target).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TargetArea {
     pub search: rc_data::Aabb,
     pub sections: SectionRange,
     pub camera_root: i32,
+    pub followed: Option<i32>,
 }
 
 impl TargetArea {
     /// Area of the search box `search`; `camera_root`: root vehicle of the camera entity (itself
     /// when it rides nothing).
     pub fn of(search: &rc_data::Aabb, camera_root: i32) -> TargetArea {
-        TargetArea { search: *search, sections: SectionRange::of(search), camera_root }
+        TargetArea { search: *search, sections: SectionRange::of(search), camera_root, followed: None }
     }
 
     /// The box overlaps the widest search box: otherwise no targeting of the frame can find it.
@@ -67,7 +69,8 @@ impl TargetArea {
     }
 }
 
-/// Targetable entities stored in the sections of `area`.
+/// Targetable entities stored in the sections of `area`, then the parts of the dragons (the game
+/// adds them after its search by sections, tested by their box alone).
 pub(crate) fn candidates<'a, P>(
     src: TargetSource<'a, P>,
     area: TargetArea,
@@ -76,10 +79,22 @@ pub(crate) fn candidates<'a, P>(
 where
     P: Fn(i32) -> Option<(u8, u8)> + 'a,
 {
-    src.ents.map.iter().filter_map(move |(&id, e)| {
+    let dragons = src.ents.of_rare_kind(&src.ents.subsets.dragons, EntitySubsets::is_dragon);
+    let parts = dragons.filter(move |e| area.followed != Some(e.id)).flat_map(move |e| {
+        let boxes = dragon_parts::boxes(e).into_iter().enumerate();
+        boxes.filter(move |(_, b)| area.overlaps(b)).map(move |(i, b)| Candidate {
+            id: dragon_parts::part_id(e.id, i),
+            bb: rc_data::Aabb { min: b.min, max: b.max },
+            radius: 0.0,
+            same_vehicle: false,
+            from_inside: true,
+            section: None,
+        })
+    });
+    let whole = src.ents.map.iter().filter_map(move |(&id, e)| {
         // Outside the sections searched: discarded before any kind test.
         let section = section_of(e.pos);
-        if !area.sections.holds(section) {
+        if !area.sections.holds(section) || area.followed == Some(id) {
             return None;
         }
         let radius = if paths.kind_flags { pick_radius(e, src.players) } else { pick_radius_by_name(e, src.players) }?;
@@ -96,8 +111,15 @@ where
             return None;
         }
         let same_vehicle = root_vehicle(src.ents, id) == area.camera_root;
-        Some(Candidate { id, bb: rc_data::Aabb { min: b.min, max: b.max }, radius, same_vehicle, section })
-    })
+        let bb = rc_data::Aabb { min: b.min, max: b.max };
+        Some(Candidate { id, bb, radius, same_vehicle, from_inside: !lets_the_gaze_out(e), section: Some(section) })
+    });
+    whole.chain(parts)
+}
+
+/// A sulfur cube carrying something in its body is not aimed at by eyes inside its box.
+fn lets_the_gaze_out(e: &Entity) -> bool {
+    e.equipment[6].is_some() && e.kind == "sulfur_cube"
 }
 
 /// Root vehicle of entity `id`: up the vehicles it rides (8 levels at most), itself if it rides
@@ -131,6 +153,8 @@ fn pick_radius_by_name(e: &Entity, players: &PlayerList) -> Option<f64> {
         "armor_stand" => !marker(e),
         // Outside the `redirectable_projectile` tag: never aimed at, in flight or stuck.
         "arrow" | "spectral_arrow" | "trident" => false,
+        // By its parts only.
+        "ender_dragon" => false,
         // Entities hanging on a block: always targetable.
         "painting" | "item_frame" | "glow_item_frame" | "leash_knot" => true,
         "end_crystal" | "interaction" | "falling_block" | "tnt" | "shulker_bullet" | "fireball" | "wind_charge"
@@ -143,7 +167,7 @@ fn pick_radius_by_name(e: &Entity, players: &PlayerList) -> Option<f64> {
 }
 
 /// A remote player shown in spectator mode by the player list is never aimed at.
-fn not_spectator(e: &Entity, players: &PlayerList) -> bool {
+pub(crate) fn not_spectator(e: &Entity, players: &PlayerList) -> bool {
     players.map.get(&e.uuid).is_none_or(|p| p.game_mode != 3)
 }
 

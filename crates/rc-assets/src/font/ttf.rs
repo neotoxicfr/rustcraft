@@ -46,21 +46,17 @@ impl std::fmt::Debug for TtfFace {
 }
 
 impl TtfFace {
-    /// Font read; `None` if it is not in TrueType format (`glyf` outlines).
+    /// Font read. `None`: the game refuses it, because it is unreadable, not in TrueType format
+    /// (`glyf` outlines; an OpenType font with CFF outlines is not) or without Unicode characters
+    /// ([`characters`]).
     pub fn new(data: Arc<[u8]>, params: TtfParams) -> Option<TtfFace> {
-        let font = skrifa::FontRef::new(&data).ok()?;
-        if font.glyf().is_err() {
-            eprintln!("font: non-TrueType file ignored");
-            return None;
-        }
+        let font = first_font(&data)?;
+        font.glyf().ok()?;
         let skip: Vec<u32> = params.skip.chars().map(u32::from).collect();
-        let mut cps: Vec<(u32, u32)> = font
-            .charmap()
-            .mappings()
-            .map(|(c, g)| (c, g.to_u32()))
-            .filter(|&(c, g)| g != 0 && !skip.contains(&c))
-            .collect();
-        cps.sort_unstable_by_key(|e| e.0);
+        let count = font.maxp().map_or(0, |m| u32::from(m.num_glyphs()));
+        let mut cps = characters(&font)?;
+        cps.retain(|&(c, g)| g != 0 && g < count && !skip.contains(&c));
+        cps.sort_by_key(|e| e.0);
         cps.dedup_by_key(|e| e.0);
         let ppem = rc_data::java_math::round_f32_to_i32(params.size * params.oversample).max(1) as u32;
         let delta = (
@@ -88,7 +84,7 @@ impl TtfFace {
 
     /// Glyph fitted, measured and rendered.
     fn make(&self, gid: u32) -> Option<Glyph> {
-        let font = skrifa::FontRef::new(&self.data).ok()?;
+        let font = first_font(&self.data)?;
         let outlines = font.outline_glyphs();
         let outline = outlines.get(skrifa::GlyphId::new(gid))?;
         let mut hint = self.hinting.lock().ok()?;
@@ -153,6 +149,41 @@ impl TtfFace {
             bitmap: Some(Bitmap::Gray { w, h, data: gray.into() }),
         })
     }
+}
+
+/// The font of the file, the first one of a collection.
+fn first_font(data: &[u8]) -> Option<skrifa::FontRef<'_>> {
+    skrifa::FontRef::from_index(data, 0).ok()
+}
+
+/// (character, glyph) pairs of the character table the game picks, from the last one of the file
+/// to the first: a table of the full Unicode range (Windows 10, Unicode 4), else any Unicode table
+/// (platforms Unicode and ISO, Windows 1), even one that lists only variation sequences and so
+/// gives no character. A font without any gets its characters from its glyph names, unless it has a
+/// symbol table (Windows 0). `None`: no characters at all, the game refuses the font.
+fn characters(font: &skrifa::FontRef<'_>) -> Option<Vec<(u32, u32)>> {
+    use skrifa::raw::tables::cmap::{CmapIterLimits, PlatformId as P};
+    let mut tables = Vec::new();
+    if let Ok(cmap) = font.cmap() {
+        for r in cmap.encoding_records().iter().rev() {
+            if let Ok(table) = r.subtable(cmap.offset_data()) {
+                tables.push(((r.platform_id(), r.encoding_id()), table));
+            }
+        }
+    }
+    let full = |id: (P, u16)| matches!(id, (P::Windows, 10) | (P::Unicode, 4));
+    let unicode = |id: (P, u16)| full(id) || matches!(id, (P::Unicode | P::ISO, _) | (P::Windows, 1));
+    if let Some((_, t)) = tables.iter().find(|t| full(t.0)).or_else(|| tables.iter().find(|t| unicode(t.0))) {
+        let limits = CmapIterLimits::default_for_font(font);
+        return Some(t.iter_with_limits(limits).map(|(c, g)| (c, g.to_u32())).collect());
+    }
+    if tables.iter().any(|t| t.0 == (P::Windows, 0)) {
+        return None;
+    }
+    let named = skrifa::raw::ps::UnicodeCharmap::from_glyph_names(font.post().ok()?.glyph_names());
+    // High bit: variant of a character ("A.alt"), which only serves without its plain glyph.
+    let pairs: Vec<(u32, u32)> = named.iter().map(|(c, g)| (c & 0x7fff_ffff, g.to_u32())).collect();
+    (!pairs.is_empty()).then_some(pairs)
 }
 
 /// Curve split like the game's grayscale rasteriser (coordinates in 1/256 of a

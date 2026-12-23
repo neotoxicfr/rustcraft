@@ -1,0 +1,41 @@
+{
+    Level: {
+        Heightmaps: 5,
+        TileTicks: [
+            {i: "minecraft:shulker_box"},
+            {i: "minecraft:water"},
+            {i: "minecraft:lava"},
+            {i: "minecraft:seagrass"},
+            {i: "minecraft:tall_seagrass"},
+            {i: "minecraft:prismarine_brick_slab"},
+            {i: "minecraft:prismarine_brick_stairs"},
+            {i: "minecraft:nether_portal"},
+            {i: "minecraft:tube_coral_wall_fan"}
+        ],
+        Entities: [
+            {
+                Passengers: [{id: "minecraft:snow_golem", HandItems: [{id: "minecraft:spawner", Count: 1b}]}],
+                DisplayState: {Name: "minecraft:nether_portal"},
+                id: "minecraft:command_block_minecart"
+            },
+            {id: "minecraft:end_crystal"},
+            {ArmorItems: [{id: "minecraft:oak_wood", Count: 1b}], id: "minecraft:evoker"},
+            {id: "minecraft:evoker_fangs"},
+            {id: "minecraft:illusioner"},
+            {id: "minecraft:vindicator"},
+            {id: "minecraft:iron_golem"},
+            {id: "minecraft:experience_orb"},
+            {id: "minecraft:experience_bottle"},
+            {id: "minecraft:eye_of_ender"},
+            {
+                FireworksItem: {id: "minecraft:tropical_fish", Count: 1b},
+                id: "minecraft:firework_rocket"
+            },
+            {id: "minecraft:cow"},
+            {Color: 16b, id: "minecraft:shulker"},
+            {Color: 266, id: "minecraft:shulker"},
+            {Color: "10", id: "minecraft:shulker"}
+        ]
+    },
+    DataVersion: 1470
+}

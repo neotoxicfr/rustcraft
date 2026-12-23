@@ -1,0 +1,18 @@
+{DataVersion: 3463, Inventory: [
+
+ {id: "suspicious_stew", tag: {Effects: [B; 1b], effects: "x"}},
+ {id: "suspicious_stew", tag: {effects: "x"}},
+ {id: "suspicious_stew", tag: {Effects: {EffectId: 1}, effects: "x"}},
+ {id: "tipped_arrow", tag: {CustomPotionEffects: [{Id: 33}], Effects: [{EffectId: 1}]}},
+ {id: "lingering_potion", tag: {CustomPotionEffects: [I; 3], custom_potion_effects: 1}},
+ {id: "stick", tag: {Enchantments: [I; 3], StoredEnchantments: [B;], AttributeModifiers: [L; 3L]}},
+ {id: "stick", tag: {Enchantments: {id: "sweeping"}, StoredEnchantments: [{id: ":sweeping"}, {id: "Sweeping"}, {id: "minecraft:sweeping_edge"}], AttributeModifiers: "x"}},
+ {id: "stick", tag: 5},
+ {id: 5, tag: {CustomPotionEffects: [{Id: 1}], Enchantments: [{id: "sweeping"}], LodestonePos: {X: 1, Y: 2, Z: 3}}},
+ {tag: {Enchantments: [{id: "sweeping"}]}},
+ {id: "compass", tag: {LodestonePos: "x"}},
+ {id: "compass", tag: {LodestonePos: [B; 1b]}},
+ {id: "compass", LodestonePos: {X: 1, Y: 2, Z: 3}},
+ {id: "crossbow", tag: {ChargedProjectiles: [{id: "tipped_arrow", tag: {CustomPotionEffects: [{Id: 1}]}}], Items: [{id: "scute"}]}},
+ {id: "minecraft:command_block", tag: {BlockEntityTag: {Command: "x"}}}
+]}

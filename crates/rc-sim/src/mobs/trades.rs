@@ -71,10 +71,11 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// Quantity requested for the first cost: base + demand × multiplier + difference, bounded.
+    /// Quantity requested for the first cost: base + demand × multiplier + difference, bounded. The
+    /// products and sums of integers wrap around (an offer written by a command can get there).
     pub fn cost_a_count(&self, items: &Items) -> i32 {
         let base = self.cost_a.count;
-        let demand = ((base * self.demand) as f32 * self.mult).floor() as i32;
+        let demand = (base.wrapping_mul(self.demand) as f32 * self.mult).floor() as i32;
         // The stack limit read from the cost itself (`RUSTCRAFT_OPT_TRADE_BORROW`); the old path
         // builds a stack (name and patch copied) to ask it.
         let max = if super::villager::switches::trade_borrow() {
@@ -82,7 +83,7 @@ impl Offer {
         } else {
             items.max_stack(&self.cost_a.stack(1))
         };
-        (base + demand.max(0) + self.special).clamp(1, max)
+        base.wrapping_add(demand.max(0)).wrapping_add(self.special).clamp(1, max)
     }
 
     pub fn out_of_stock(&self) -> bool {
@@ -94,7 +95,7 @@ impl Offer {
     }
 
     pub fn update_demand(&mut self) {
-        self.demand = self.demand + self.uses - (self.max_uses - self.uses);
+        self.demand = self.demand.wrapping_add(self.uses).wrapping_sub(self.max_uses.wrapping_sub(self.uses));
     }
 
     /// Payment A (adjusted quantity), then B (base quantity) or empty slot.

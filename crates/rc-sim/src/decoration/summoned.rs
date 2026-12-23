@@ -233,7 +233,7 @@ fn living_and_own_fields(k: DKind, g: &Given<'_>, f: &mut Vec<(String, Nbt)>) {
     if let Some(e) = g.keep("equipment", true).filter(|e| matches!(e, Nbt::Compound(_))) {
         f.push(("equipment".into(), e));
     }
-    if let Some(i) = g.keep("locator_bar_icon", true).filter(|i| matches!(i, Nbt::Compound(_))) {
+    if let Some(i) = crate::waypoints::Icon::of_entity(Some(g.0)).to_nbt() {
         f.push(("locator_bar_icon".into(), i));
     }
     match k {

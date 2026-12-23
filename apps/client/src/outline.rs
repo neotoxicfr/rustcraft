@@ -98,6 +98,9 @@ fn skip_unchanged_segments_on() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_OUTLINE_SKIP_UNCHANGED_SEGMENTS")
 }
 
+/// Shape index of a box that changes from tick to tick (a rising lid): its edges are not kept.
+pub const MOVING_SHAPE: u16 = u16::MAX;
+
 pub struct Outline {
     pipeline: wgpu::RenderPipeline,
     /// High-contrast outline: pipelines of the black backdrop and the colored outline, backdrop binding.
@@ -282,7 +285,13 @@ impl Outline {
         self.segments.clear();
         let Some((shape, boxes, corner, translucent)) = target else { return };
         self.after_translucent = translucent;
-        let edges = self.cache.entry(shape).or_insert_with(|| shape_edges(boxes));
+        let moving;
+        let edges = if shape == MOVING_SHAPE {
+            moving = shape_edges(boxes);
+            &moving
+        } else {
+            self.cache.entry(shape).or_insert_with(|| shape_edges(boxes))
+        };
         let add = |p: [f32; 3]| [p[0] + corner[0], p[1] + corner[1], p[2] + corner[2]];
         self.segments.extend(edges.iter().map(|e| Segment { a: add(e[0]), b: add(e[1]) }));
     }

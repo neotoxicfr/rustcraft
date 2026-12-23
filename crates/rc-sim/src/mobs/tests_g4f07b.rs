@@ -6,10 +6,8 @@ use rc_client::Event;
 use rc_proto_v777::entity::Meta;
 use rc_proto_v777::play::SoundRef;
 
-use super::jrand::JRand;
 use super::mob::{Ent, Mob};
 use super::mounts::SADDLE;
-use super::mounts::llama::Spit;
 use super::species::Kind;
 use crate::blocks::probe::{Probe, state_string};
 use crate::player::Stack;
@@ -165,21 +163,9 @@ fn pig_dismounts_onto_neighbouring_cell() {
     cleanup(p, dir);
 }
 
-fn spit(owner: i32, pos: [f64; 3], vel: [f64; 3], tick: i32) -> Spit {
-    Spit {
-        id: 990_000 + tick,
-        owner,
-        pos,
-        vel,
-        yaw: 0.0,
-        pitch: 0.0,
-        rng: JRand::new(7),
-        removed: false,
-        left_owner: true,
-        tick,
-        rank: 0,
-        kept: Default::default(),
-    }
+/// The spits in flight.
+fn spits(s: &Server) -> impl Iterator<Item = &crate::projectiles::Proj> {
+    s.proj.list.iter().filter(|q| q.kind == crate::projectiles::PKind::LlamaSpit && !q.removed)
 }
 
 /// Shared margin: on the first tick (margin 0), a spit grazing a cow at 0.2 does not hit it;
@@ -192,12 +178,12 @@ fn spit_shared_margin() {
     let max = mob(&p, cow).health;
     let half = f64::from(mob(&p, cow).width()) / 2.0;
     let x = 216.5 + half + 0.2;
-    p.s.mobs.mounts.spits.push(spit(llama, [x, -58.5, 208.0], [0.0, 0.0, 3.0], 0));
-    p.s.spits_tick();
+    p.s.put_spit(llama, [x, -58.5, 208.0], [0.0, 0.0, 3.0], 0, true);
+    p.s.projectiles_tick();
     assert_eq!(mob(&p, cow).health, max, "hit without margin");
-    p.s.mobs.mounts.spits.clear();
-    p.s.mobs.mounts.spits.push(spit(llama, [x, -58.5, 208.0], [0.0, 0.0, 3.0], 9));
-    p.s.spits_tick();
+    p.s.proj.list.clear();
+    p.s.put_spit(llama, [x, -58.5, 208.0], [0.0, 0.0, 3.0], 9, true);
+    p.s.projectiles_tick();
     assert!(mob(&p, cow).health < max, "not hit with the 0.3 margin");
     cleanup(p, dir);
 }
@@ -209,11 +195,9 @@ fn spit_exit_and_rotation() {
     let Some((mut p, dir)) = probe("g4f07b-exit") else { return };
     let llama = bare(&mut p, Kind::Llama, [210.5, -59.0, 210.5]);
     let half = f64::from(mob(&p, llama).width()) / 2.0;
-    let mut s = spit(llama, [210.5 + half + 0.5 + 0.125, -58.0, 210.5], [0.5, 0.0, 0.0], 0);
-    s.left_owner = false;
-    p.s.mobs.mounts.spits.push(s);
-    p.s.spits_tick();
-    let s = p.s.mobs.mounts.spits.first().expect("spit removed");
+    p.s.put_spit(llama, [210.5 + half + 0.5 + 0.125, -58.0, 210.5], [0.5, 0.0, 0.0], 0, false);
+    p.s.projectiles_tick();
+    let s = spits(&p.s).next().expect("spit removed");
     assert!(!s.left_owner, "left the llama too early");
     assert!((s.yaw - 18.0).abs() < 1.0e-3, "rotation not smoothed: {}", s.yaw);
     assert_eq!(s.pitch, 0.0);
@@ -236,11 +220,9 @@ fn spit_spares_the_llama_passenger() {
     let seat = mob(&p, hen).pos();
     let (lmax, hmax) = (mob(&p, llama).health, mob(&p, hen).health);
     let y = seat[1] + f64::from(mob(&p, hen).height()) / 2.0;
-    let mut s = spit(llama, [seat[0] - 1.0, y, seat[2]], [0.8, 0.0, 0.0], 5);
-    s.left_owner = false;
-    p.s.mobs.mounts.spits.push(s);
-    p.s.spits_tick();
-    assert!(!p.s.mobs.mounts.spits.first().expect("spit").left_owner, "left too early");
+    p.s.put_spit(llama, [seat[0] - 1.0, y, seat[2]], [0.8, 0.0, 0.0], 5, false);
+    p.s.projectiles_tick();
+    assert!(!spits(&p.s).next().expect("spit").left_owner, "left too early");
     assert_eq!(mob(&p, hen).health, hmax, "llama passenger hit before the spit left");
     assert_eq!(mob(&p, llama).health, lmax, "llama hit before the spit left");
     cleanup(p, dir);
@@ -255,8 +237,8 @@ fn spit_targets_nearest_at_entry() {
     let hen = bare(&mut p, Kind::Chicken, [212.0, -59.0, 210.5]);
     let golem = bare(&mut p, Kind::IronGolem, [212.2, -59.0, 211.0]);
     let (hmax, gmax) = (mob(&p, hen).health, mob(&p, golem).health);
-    p.s.mobs.mounts.spits.push(spit(llama, [210.0, -58.7, 210.5], [3.0, 0.0, 0.0], 0));
-    p.s.spits_tick();
+    p.s.put_spit(llama, [210.0, -58.7, 210.5], [3.0, 0.0, 0.0], 0, true);
+    p.s.projectiles_tick();
     assert!(mob(&p, golem).health < gmax, "golem (nearest entry) spared");
     assert_eq!(mob(&p, hen).health, hmax, "chicken (nearest centre) hit");
     cleanup(p, dir);
@@ -318,8 +300,9 @@ fn spit_first_tick_on_next_server_tick() {
     seat_in_cart(&mut p, carried, [222.5, -59.0, 210.5]);
     for (who, id) in [("free llama", free), ("llama in a minecart", carried)] {
         set_target(&mut p, id, Some(Ent::Mob(cow)));
-        let sid = until(&mut p, 200, who, |s| s.mobs.mounts.spits.iter().find(|x| x.owner == id).map(|x| x.id));
-        let tick = |p: &Probe| p.s.mobs.mounts.spits.iter().find(|x| x.id == sid).map(|x| x.tick);
+        let uuid = mob(&p, id).uuid;
+        let sid = until(&mut p, 200, who, |s| spits(s).find(|x| x.owner == Some(uuid)).map(|x| x.id));
+        let tick = |p: &Probe| proj_ticks(p, sid);
         assert_eq!(tick(&p), Some(0), "{who}: spit advanced on the tick of its birth");
         full_tick(&mut p);
         assert_eq!(tick(&p), Some(1), "{who}: spit still on the next tick");
@@ -516,8 +499,8 @@ fn freeze_then_thaw_first_tick_on_thaw() {
     let i = p.s.mob_index(llama).unwrap();
     p.s.mobs.list.get_mut(i).unwrap().mount.set_flag(super::mounts::FLAG_TAME, true);
     set_target(&mut p, llama, Some(Ent::Mob(cow)));
-    let spit = |s: &Server, e: i32| s.mobs.mounts.spits.iter().find(|x| x.id == e).map(|x| x.tick);
-    frozen_birth(&mut p, "spit", llama, |s| s.mobs.mounts.spits.first().map(|x| x.id), spit);
+    let spit = |s: &Server, e: i32| spits(s).find(|x| x.id == e).map(|x| x.tick_count);
+    frozen_birth(&mut p, "spit", llama, |s| spits(s).next().map(|x| x.id), spit);
     set_target(&mut p, llama, None);
     set_target(&mut p, golem, Some(Ent::Mob(cow)));
     let snow = crate::projectiles::PKind::Snowball;

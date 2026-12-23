@@ -1,0 +1,42 @@
+{
+    DataVersion: 2840,
+    Level: {
+        xPos: 2,
+        zPos: -3,
+        yPos: 9,
+        Sections: [
+            {
+                Y: 0b,
+                biomes: {palette: ["minecraft:plains"]},
+                block_states: {
+                    palette: [
+                        {Name: "minecraft:water", Properties: {level: "0"}},
+                        {Name: "minecraft:water", Properties: {level: "3"}},
+                        {Name: "minecraft:water", Properties: {level: 3}},
+                        {Name: "minecraft:lava", Properties: {level: "0"}},
+                        {Name: "minecraft:lava", Properties: {level: 2}},
+                        {Name: "minecraft:bubble_column"},
+                        {Name: "minecraft:kelp"},
+                        {Name: "minecraft:kelp_plant"},
+                        {Name: "minecraft:seagrass"},
+                        {Name: "minecraft:tall_seagrass"},
+                        {Name: "minecraft:stone"},
+                        {Name: "minecraft:oak_slab", Properties: {waterlogged: "true"}},
+                        {Name: "minecraft:oak_slab", Properties: {waterlogged: 1b}},
+                        {Name: "water"},
+                        {}
+                    ],
+                    data: [L; -81985529216486896]
+                }
+            }
+        ],
+        ToBeTicked: [
+            [0s, 1s, 2s, 3s, 4s, 5s, 6s, 7s, 8s, 9s, 10s, 11s, 12s, 13s, 14s, 15s],
+            [801s, 0s, -1s, 32767, 65537, "5", 1620s],
+            "x",
+            [B; 1]
+        ],
+        LiquidsToBeTicked: [[0s, 1s, 2s, 3s, 4s, 5s, 6s, 7s, 8s, 9s, 10s, 11s, 12s, 13s, 14s, 15s], [801s]]
+    },
+    __context: {dimension: "minecraft:the_nether", generator: "minecraft:noise"}
+}

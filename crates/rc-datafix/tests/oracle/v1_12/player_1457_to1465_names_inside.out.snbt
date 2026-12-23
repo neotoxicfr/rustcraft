@@ -1,0 +1,89 @@
+{
+    ender_pearls: [
+        {
+            CustomName: "{\"text\":\"Z\"}",
+            id: "minecraft:zombie",
+            HandItems: [{id: "minecraft:stone", Count: 1b, tag: {BlockEntityTag: {id: "minecraft:chest"}}}]
+        },
+        {
+            id: "minecraft:zombie",
+            HandItems: [{id: "minecraft:stone", Count: 1b, tag: {BlockEntityTag: {id: "minecraft:banner"}}}]
+        },
+        {
+            id: "minecraft:zombie",
+            HandItems: [{id: "minecraft:stone", Count: 1b, tag: {BlockEntityTag: {id: "minecraft:sign"}}}]
+        },
+        {
+            Passengers: [
+                {
+                    CustomDummy: 1b,
+                    id: "minecraft:zombie",
+                    HandItems: [
+                        {
+                            id: "minecraft:stone",
+                            Count: 1b,
+                            tag: {BlockEntityTag: {id: "minecraft:chest"}}
+                        }
+                    ]
+                }
+            ],
+            id: "minecraft:zombie",
+            HandItems: [{id: "minecraft:stone", Count: 1b, tag: {CustomDummy: 1b}}]
+        },
+        {
+            id: "minecraft:zombie",
+            HandItems: [
+                {
+                    id: "minecraft:stone",
+                    Count: 1b,
+                    tag: {EntityTag: {id: "minecraft:commandblock_minecart"}}
+                }
+            ]
+        },
+        {
+            CustomDummy: 1b,
+            id: "minecraft:zombie",
+            HandItems: [
+                {
+                    id: "minecraft:stone",
+                    Count: 1b,
+                    tag: {
+                        BlockEntityTag: {
+                            id: "minecraft:jukebox",
+                            RecordItem: {
+                                id: "minecraft:stone",
+                                Count: 1b,
+                                tag: {
+                                    EntityTag: {CustomName: "@", id: "minecraft:commandblock_minecart"}
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            CustomDummy: 1b,
+            id: "minecraft:zombie",
+            HandItems: [
+                {
+                    id: "minecraft:stone",
+                    Count: 1b,
+                    tag: {
+                        BlockEntityTag: {
+                            Items: [
+                                {
+                                    id: "minecraft:stone",
+                                    Count: 1b,
+                                    tag: {BlockEntityTag: {id: "minecraft:chest"}}
+                                }
+                            ],
+                            id: "minecraft:chest"
+                        }
+                    }
+                }
+            ]
+        }
+    ],
+    DataVersion: 1457
+}

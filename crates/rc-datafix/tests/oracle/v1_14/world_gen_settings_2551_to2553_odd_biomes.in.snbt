@@ -1,0 +1,1 @@
+{dimensions: {a: {generator: {type: "minecraft:noise", biome_source: {type: "minecraft:checkerboard", biomes: ["Hell", ":hell", "othermod:hell", "minecraft:hell", "", "hell[a=b]", "nether"]}}}, b: {generator: {type: "minecraft:flat", settings: {biome: ":nether"}}}}}

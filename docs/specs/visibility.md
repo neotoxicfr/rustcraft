@@ -34,8 +34,8 @@ the order down, up, north, south, west, east.
   directions through which neighbors reached it) and the cumulative set of the directions
   followed from the camera.
 - For a node, each direction d in order:
-  1. the neighbor in direction d must exist (column received, height inside the world, section
-     within the view distance);
+  1. the neighbor in direction d must exist (height inside the world, section within the view
+     distance), its column received or not;
   2. we never go back towards the camera: d is refused if the opposite of d is in the node's
      cumulative set;
   3. if the node has arrival directions, one of them (taken from the node's side, so its
@@ -50,7 +50,9 @@ the order down, up, north, south, west, east.
      by the walk, otherwise d is refused;
   5. if the neighbor already has a node, we only add d to it as an arrival direction; otherwise
      we create its node (arrival direction d, cumulative set = that of the node plus d) and
-     queue it.
+     queue it. A section whose column is not received counts as reached for the lines of rule 4,
+     and that is all: it is neither drawn nor walked through. A hole in the received columns thus
+     does not hide the terrain far behind it.
 - The sections reached and not empty are drawn if their box is in the field of view.
 - Rule 4 is an approximation of the game: it can discard a few distant sections that are
   actually visible (bench: 252 pixels out of 1.44 M, at the bottom of the ocean seen through water).

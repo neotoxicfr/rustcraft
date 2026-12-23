@@ -9,6 +9,9 @@ use crate::server::Server;
 
 const KEY: &str = "minecraft:gameplay/nether_portal_spawns_piglin";
 
+/// Chunks (Chebyshev) around a player holding tickets that count as close whoever it is.
+const CLOSE_CHUNKS: i32 = 5;
+
 impl Server {
     /// Random tick of a Nether portal block; false if the state is not one.
     pub(crate) fn pig_portal_random_tick(&mut self, state: u32, p: [i32; 3]) -> bool {
@@ -34,10 +37,16 @@ impl Server {
         true
     }
 
-    /// A non-spectator player of this world (the host when it stands here, the guests who
-    /// entered it; not one removed after its death) within 128 blocks (horizontal) of the chunk
-    /// center.
+    /// A player of this world (the host when it stands here, the guests who entered it; not one
+    /// removed after its death) is close enough to the chunk of `p`: within 5 chunks of it for any
+    /// player holding tickets, a spectator too under the rule `spectators_generate_chunks`;
+    /// farther, a non-spectator within 128 blocks (horizontal) of the chunk center.
     pub(crate) fn player_close_for_spawning(&self, p: [i32; 3]) -> bool {
+        let chunk = (p[0] >> 4, p[2] >> 4);
+        let holder_close = |c: &(i32, i32)| (c.0 - chunk.0).abs().max((c.1 - chunk.1).abs()) <= CLOSE_CHUNKS;
+        if self.sim_centers().iter().any(holder_close) {
+            return true;
+        }
         let center = [f64::from(p[0].div_euclid(16) * 16 + 8), f64::from(p[2].div_euclid(16) * 16 + 8)];
         let close = |game_mode: i32, vit: &crate::vitals::Vitals, pos: [f64; 3]| {
             let (dx, dz) = (center[0] - pos[0], center[1] - pos[2]);

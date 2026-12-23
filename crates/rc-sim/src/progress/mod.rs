@@ -6,7 +6,7 @@
 pub mod criteria_index;
 pub mod hooks;
 pub mod layout;
-mod ordered_json;
+mod loot_text;
 pub mod paths;
 pub mod pred;
 pub mod trig;
@@ -449,7 +449,7 @@ impl Progress {
     /// One pass over the file that keeps its keys in their written order, instead of a sorted map
     /// and one text search per key (about 1,900 searches over the whole text for a complete file).
     fn read_in_one_pass(&mut self, text: &[u8]) -> Option<Vec<usize>> {
-        let entries = serde_json::from_slice::<ordered_json::Entries>(text).ok()?.into_unique();
+        let entries = serde_json::from_slice::<rc_data::ordered_json::Entries>(text).ok()?.into_unique();
         let mut started = Vec::with_capacity(entries.len());
         for (id, v) in &entries {
             if id == "DataVersion" {
@@ -479,6 +479,19 @@ impl Progress {
 
     pub fn crit_done(&self, a: usize, c: usize) -> bool {
         self.got[a][c].is_some()
+    }
+
+    /// "Advancement" predicate: boolean (done) or criteria → boolean.
+    pub(crate) fn meets(&self, id: &str, want: &Value) -> bool {
+        let Some(a) = self.tree.get(id) else { return false };
+        match want {
+            Value::Bool(b) => self.done(a) == *b,
+            Value::Object(m) => m.iter().all(|(name, b)| {
+                let c = self.tree.list[a].criteria.iter().position(|c| &c.name == name);
+                c.is_some_and(|c| self.crit_done(a, c) == b.as_bool().unwrap_or(true))
+            }),
+            _ => false,
+        }
     }
 
     /// Requirements satisfied; no requirement: never.
@@ -949,7 +962,7 @@ impl Server {
     /// dropped item (not thrown by hand), pickable at once, by this player only.
     fn drop_reward(&mut self, stack: Stack) {
         let n = self.life.drops.len();
-        self.drop_from_player_with(stack, false);
+        self.drop_from_player(stack, false);
         if self.life.drops.len() > n
             && let Some(d) = self.life.drops.last_mut()
         {
@@ -975,17 +988,13 @@ impl Server {
                 let b = data.blocks.iter().position(|x| x.name == name).map_or(u32::MAX, |i| i as u32);
                 tags.get(tag.trim_start_matches('#')).is_some_and(|v| v.binary_search(&b).is_ok())
             };
-            let world = self.loot_world(pred::Ctx {
+            let world = self.loot_world_with_entities(pred::Ctx {
                 this: Some(pred::Who::E(crate::commands::ents::E::Player)),
                 origin: Some(self.pos),
                 ..Default::default()
             });
             let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-            let ctx = crate::loot::Ctx {
-                this_type: Some("minecraft:player".to_owned()),
-                world: Some(&world),
-                ..Default::default()
-            };
+            let ctx = crate::loot::Ctx { world: Some(&world), ..Default::default() };
             loot.drops(table, &ctx, &mut rng)
         };
         match &seq {
@@ -995,17 +1004,9 @@ impl Server {
         out
     }
 
-    /// "Advancement" predicate of a player: boolean (done) or criteria → boolean.
+    /// "Advancement" predicate of the installed player.
     pub(crate) fn adv_predicate(&self, id: &str, want: &Value) -> bool {
-        let Some(a) = self.prog.tree.get(id) else { return false };
-        match want {
-            Value::Bool(b) => self.prog.done(a) == *b,
-            Value::Object(m) => m.iter().all(|(name, b)| {
-                let c = self.prog.tree.list[a].criteria.iter().position(|c| &c.name == name);
-                c.is_some_and(|c| self.prog.crit_done(a, c) == b.as_bool().unwrap_or(true))
-            }),
-            _ => false,
-        }
+        self.prog.meets(id, want)
     }
 
     /// Advancements file to write with the save.

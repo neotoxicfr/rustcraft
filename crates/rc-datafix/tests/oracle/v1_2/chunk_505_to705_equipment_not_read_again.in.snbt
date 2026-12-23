@@ -1,0 +1,27 @@
+{
+    DataVersion: 505,
+    Level: {
+        Entities: [
+            {
+                id: "EntityHorse", Type: 1, CustomName: 5,
+                HandItems: [{id: "spawn_egg", tag: {EntityTag: {id: "ElderGuardian"}}}, {}],
+                ArmorItems: 5,
+                SaddleItem: {id: "spawn_egg", tag: {EntityTag: {id: "ElderGuardian"}}},
+                Items: [{id: "spawn_egg", tag: {EntityTag: {id: "Husk", Passengers: [{id: "Stray"}]}}}],
+                Passengers: [{id: "EntityHorse", Type: 2, SaddleItem: 5}, {id: "Guardian", Elder: 256}]
+            },
+            {
+                id: "Zombie", ZombieType: 5b,
+                ArmorItems: [{id: "spawn_egg", tag: {EntityTag: {id: "Stray"}}}],
+                Offers: {Recipes: [{buy: {id: "spawn_egg", tag: {EntityTag: {id: "WitherSkeleton"}}}}]}
+            },
+            {id: "Zombie", ZombieType: 6, Passengers: [{id: "ElderGuardian"}]},
+            {id: "Skeleton", SkeletonType: 1.9d},
+            {id: "Skeleton", SkeletonType: 4294967298L},
+            {id: "Skeleton", SkeletonType: "1"},
+            {id: "Guardian", Elder: 0.5f},
+            {id: "Guardian", Elder: "1"},
+            {id: "Creeper", Elder: 1b, SkeletonType: 1, Type: 1}
+        ]
+    }
+}

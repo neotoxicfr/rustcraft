@@ -1,0 +1,6 @@
+{
+    EnderItems: [{count: 1, id: "minecraft:stone"}, {Slot: 100b}],
+    equipment: {},
+    DataVersion: 4071,
+    Inventory: []
+}

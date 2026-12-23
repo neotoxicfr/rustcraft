@@ -1,0 +1,27 @@
+{
+    data: {
+        raids: [
+            {
+                group_count: 5,
+                groups_spawned: 2,
+                center: [I; 10, 64, -5],
+                active: 1b,
+                started: 1b,
+                total_health: 20.0f,
+                heroes_of_the_village: [[I; 1, 2, 3, 4]],
+                id: 3,
+                ticks_active: 7L,
+                raid_omen_level: 1,
+                cooldown_ticks: 3,
+                post_raid_ticks: 4,
+                status: "ongoing"
+            },
+            {CX: 10, id: 4, CZ: -5},
+            {},
+            5
+        ],
+        tick: 100,
+        next_id: 4
+    },
+    DataVersion: 4308
+}

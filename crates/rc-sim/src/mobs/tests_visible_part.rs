@@ -360,8 +360,9 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
 }
 
 /// Digest of the twenty TNT's state, recorded on the code before the visible-part paths
-/// (1e0a7de4, Windows); its events are compared with the former paths run here.
-const FROZEN_TWENTY_TNT: &str = "ba951c19508429c9";
+/// (1e0a7de4, Windows); its events are compared with the former paths run here. Then player boxes
+/// in single precision; with the former double sizes ba951c19508429c9 again (measured).
+const FROZEN_TWENTY_TNT: &str = "305921969fff2620";
 
 #[test]
 fn twenty_tnt_push_and_hurt_like_the_former_paths() {

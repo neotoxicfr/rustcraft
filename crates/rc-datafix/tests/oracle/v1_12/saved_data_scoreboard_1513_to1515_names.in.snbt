@@ -1,0 +1,10 @@
+{
+    DataVersion: 1513,
+    data: {
+        Objectives: [
+            {Name: "hp", DisplayName: "Life §c\"x\"\n", CriteriaName: "health"}, {Name: "a", DisplayName: "{\"text\":\"b\"}", CriteriaName: "dummy", RenderType: "hearts"},
+            {Name: "n", DisplayName: 5, CriteriaName: "minecraft.used:minecraft.stone", RenderType: 1}, {Name: "m", DisplayName: "", CriteriaName: "minecraft:health", RenderType: "odd"}, {}
+        ],
+        Teams: [{Name: "t", DisplayName: "", MemberNamePrefix: "p"}, {Name: "u", DisplayName: 5}, {Name: "v"}]
+    }
+}

@@ -1,0 +1,3 @@
+{
+    "minecraft:adventure/adventuring_time": {criteria: {"minecraft:badlands_plateau": "b", "minecraft:mountains": 5}, done: false}
+}

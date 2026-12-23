@@ -1,0 +1,89 @@
+{
+    block_entities: [
+        {
+            LootTable: "minecraft:archaeology/desert_well",
+            item: {id: "minecraft:archer_pottery_sherd", Count: 1b},
+            id: "minecraft:brushable_block",
+            LootTableSeed: 5L
+        },
+        {LootTable: "a", id: "minecraft:brushable_block", LootTableSeed: 1L},
+        {LootTable: "b", item: 5, id: "minecraft:brushable_block"},
+        {
+            item: {id: "minecraft:pottery_shard_archer", Count: 1b},
+            id: "minecraft:brushable_block",
+            loot_table: "b"
+        },
+        {id: "minecraft:calibrated_sculk_sensor", loot_table: "b"},
+        {
+            shards: [
+                "minecraft:pottery_shard_archer",
+                "pottery_shard_prize",
+                "minecraft:pottery_shard_arms_up",
+                "minecraft:pottery_shard_skull"
+            ],
+            item: {id: "minecraft:archer_pottery_sherd", Count: 1b},
+            sherds: [
+                "minecraft:archer_pottery_sherd",
+                "minecraft:prize_pottery_sherd",
+                "minecraft:arms_up_pottery_sherd",
+                "minecraft:skull_pottery_sherd"
+            ],
+            id: "minecraft:decorated_pot"
+        },
+        {
+            shards: [
+                "minecraft:brick",
+                "brick",
+                "minecraft:howl_pottery_shard",
+                "minecraft:pottery_shard_howl"
+            ],
+            sherds: [
+                "minecraft:brick",
+                "minecraft:brick",
+                "minecraft:howl_pottery_sherd",
+                "minecraft:pottery_shard_howl"
+            ],
+            id: "minecraft:decorated_pot"
+        },
+        {id: "minecraft:decorated_pot"},
+        {shards: ["minecraft:pottery_shard_archer", 5], id: "minecraft:decorated_pot"},
+        {shards: 5, id: "minecraft:decorated_pot"},
+        {shards: [], sherds: [], id: "minecraft:decorated_pot"},
+        {
+            Items: [
+                {
+                    Slot: 0b,
+                    id: "minecraft:decorated_pot",
+                    Count: 1b,
+                    tag: {
+                        BlockEntityTag: {
+                            shards: ["minecraft:pottery_shard_prize", "brick", "brick", "brick"],
+                            sherds: [
+                                "minecraft:prize_pottery_sherd",
+                                "minecraft:brick",
+                                "minecraft:brick",
+                                "minecraft:brick"
+                            ],
+                            id: "minecraft:decorated_pot"
+                        }
+                    }
+                },
+                {
+                    Slot: 1b,
+                    id: "minecraft:suspicious_sand",
+                    Count: 1b,
+                    tag: {BlockEntityTag: {loot_table: "a"}}
+                },
+                {
+                    Slot: 2b,
+                    id: "minecraft:suspicious_sand",
+                    Count: 1b,
+                    tag: {BlockEntityTag: {LootTable: "a", id: "minecraft:brushable_block"}}
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    sections: [{Y: 0b, block_states: {palette: [{Name: "minecraft:suspicious_sand"}]}}],
+    DataVersion: 3337
+}

@@ -208,15 +208,48 @@ pub enum ComponentPred {
     Damage { durability: [Option<i32>; 2], damage: [Option<i32>; 2] },
     /// Component type without its own predicate: presence of the component.
     Present(String),
-    /// Own predicate not evaluated (enchantments, contents, books…): false.
+    /// Predicate of its own (enchantments, contents, books…), judged by the stack
+    /// ([`StackView::component_test`]).
+    Other { kind: String, value: Value, answers: Answers },
+    /// Without a type: false.
     Unsupported,
 }
 
-/// Time zone of a `local_time` property: the system's, or a fixed offset (seconds).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Last answers to a test on the components of a stack, by [`StackView::content_key`]: such a test
+/// reads the whole stack back, and it is asked again on every frame. Run-time state, outside comparison.
+#[derive(Debug, Clone, Default)]
+pub struct Answers(std::cell::RefCell<HashMap<u64, Option<u32>>>);
+
+impl PartialEq for Answers {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Answers {
+    fn get(&self, stack: &dyn StackView, test: impl FnOnce() -> Option<u32>) -> Option<u32> {
+        let Some(key) = stack.content_key() else { return test() };
+        if let Some(&answer) = self.0.borrow().get(&key) {
+            return answer;
+        }
+        let answer = test();
+        let mut kept = self.0.borrow_mut();
+        // Far more stacks than a screen shows: those of before.
+        if kept.len() >= 1024 {
+            kept.clear();
+        }
+        kept.insert(key, answer);
+        answer
+    }
+}
+
+/// Time zone of a `local_time` property: the system's, a fixed offset (seconds), or a zone of the
+/// world's base (`Europe/Paris`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimeZone {
     System,
     Fixed(i32),
+    Named(String),
 }
 
 /// Last result of a `local_time` property and the instant of its next computation (ms of
@@ -250,7 +283,8 @@ pub enum SelectProp {
     LocalTime { pattern: String, locale: String, zone: TimeZone, cache: TimeCache },
     ContextEntityType,
     ContextDimension,
-    Component(String),
+    /// Value of a component: `values`, those of all the cases in their order.
+    Component { name: String, values: Vec<Value>, answers: Answers },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -437,6 +471,31 @@ pub trait StackView {
     fn carried(&self) -> bool {
         false
     }
+    /// Fraction left (1 → 0) of the cooldown of this stack at the local player.
+    fn cooldown(&self) -> f32 {
+        0.0
+    }
+    /// Ticks of use a stack at rest counts for a crossbow pull: its whole use duration.
+    fn idle_use(&self) -> i32 {
+        0
+    }
+    /// Weight of a bundle's contents (1: full).
+    fn bundle_fullness(&self) -> f32 {
+        0.0
+    }
+    /// Component predicate of type `kind`, with its own form of value.
+    fn component_test(&self, _kind: &str, _value: &Value) -> bool {
+        false
+    }
+    /// Component of the stack, its item's default included, equal to `value`.
+    fn component_is(&self, _component: &str, _value: &Value) -> bool {
+        false
+    }
+    /// Number of what the two tests above read: the same number, the same answers. `None`: their
+    /// answers are not kept.
+    fn content_key(&self) -> Option<u64> {
+        None
+    }
     /// Item chosen from a bundle: `f(item, item model, stack)` called if there is one (true then).
     fn bundle_selected(&self, _f: &mut dyn FnMut(&str, &str, &dyn StackView)) -> bool {
         false
@@ -454,6 +513,10 @@ pub trait EvalEnv {
     /// one.
     fn living_holder(&self) -> bool {
         self.has_holder()
+    }
+    /// The holder is the local player: the only one whose cooldowns are known.
+    fn local_player(&self) -> bool {
+        self.living_holder()
     }
     /// Identifier of the type of the living holder (`minecraft:zombie`…).
     fn holder_type(&self) -> Option<String> {
@@ -607,10 +670,30 @@ pub const SPECIAL_KINDS: [&str; 10] = [
     "minecraft:copper_golem_statue",
 ];
 
-/// Known chest textures (`texture` field of the `chest` special model, without namespace:
-/// `entity/chest/<name>`); the index is the layer's data.
+/// Chest textures of the game (`texture` field of the `chest` special model, without namespace:
+/// `entity/chest/<name>`), the first of [`chest_textures`].
 pub const CHEST_TEXTURES: [&str; 8] =
     ["normal", "trapped", "ender", "copper", "copper_exposed", "copper_weathered", "copper_oxidized", "christmas"];
+
+/// Chest textures a definition may name: those of the game, then the others found in the resources,
+/// in alphabetical order, with their namespace unless it is `minecraft`. The first data of a chest
+/// layer is an index in this list, past its end for a texture that does not exist; the lid opening
+/// (bits of the fraction, 1 = 90°) and the half (0 single, 1 left, 2 right) follow, unless closed and single.
+pub fn chest_textures(assets: &Assets) -> Vec<String> {
+    let mut found: Vec<String> = assets
+        .list("assets/*/textures/entity/chest/", ".png")
+        .iter()
+        .filter_map(|f| {
+            let (namespace, rest) = f.strip_prefix("assets/")?.split_once('/')?;
+            let name = rest.strip_prefix("textures/entity/chest/")?.strip_suffix(".png")?;
+            Some(if namespace == "minecraft" { name.to_owned() } else { format!("{namespace}:{name}") })
+        })
+        .filter(|name| !CHEST_TEXTURES.contains(&name.as_str()))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    CHEST_TEXTURES.iter().map(|&t| t.to_owned()).chain(found).collect()
+}
 
 /// Quad of a baked item model (model frame, 0..1).
 #[derive(Debug, Clone, PartialEq)]
@@ -705,6 +788,8 @@ pub struct ItemModels {
     /// `textures/misc/enchanted_glint_item.png` (enchantment glint).
     pub glint: Option<Image>,
     generation: u64,
+    /// A definition has a `team` tint (kept after the first question).
+    team_tint: OnceLock<bool>,
 }
 
 const MISSING_SPRITE: &str = "rustcraft:missing";
@@ -720,8 +805,12 @@ struct Loader<'a> {
     animations: Vec<Option<texture::Animation>>,
     frames: Vec<Vec<Image>>,
     grass: Option<Image>,
-    /// `paletted_permutations` sources of the item atlas.
-    perms: Vec<crate::palette::Permutations>,
+    /// [`chest_textures`].
+    chests: Vec<String>,
+    /// The definition being read holds a value that the game refuses: it drops the whole definition.
+    failed: bool,
+    /// The item atlas.
+    atlas: crate::atlas::Atlas,
 }
 
 fn norm(id: &str) -> String {
@@ -745,7 +834,11 @@ impl Loader<'_> {
         }
         // Palette permutations of the item atlas (trims): declared after the `item/`
         // directory, they win over a texture of the same name.
-        let permuted = self.perms.iter().find_map(|p| p.resolve(self.assets, &key));
+        let origin = if self.atlas.recolours(&key) { self.atlas.origin(self.assets, &key) } else { None };
+        let permuted = match origin {
+            Some(crate::atlas::Origin::Recoloured(p, texture, palette)) => p.image(self.assets, texture, palette),
+            _ => None,
+        };
         let loaded = match permuted {
             Some(img) => Some(texture::Loaded { frames: vec![img], animation: None, levels: Vec::new() }),
             None => texture::load_animated(self.assets, &key),
@@ -975,6 +1068,14 @@ impl Loader<'_> {
             }
             "minecraft:select" => {
                 let prop = select_prop(v);
+                if let SelectProp::LocalTime { pattern, .. } = &prop {
+                    let zone = v.get("time_zone").and_then(Value::as_str);
+                    self.failed |= !local_time::valid(pattern) || time_zone(zone).is_none();
+                }
+                let of_component = matches!(prop, SelectProp::Component { .. });
+                if let SelectProp::Component { name, .. } = &prop {
+                    self.failed |= name.is_empty();
+                }
                 let cases = v
                     .get("cases")
                     .and_then(Value::as_array)
@@ -982,6 +1083,8 @@ impl Loader<'_> {
                         a.iter()
                             .map(|c| {
                                 let when = match c.get("when") {
+                                    // A component may itself be a list.
+                                    Some(l) if of_component => component_values(l).map(when_value).collect(),
                                     Some(Value::Array(l)) => l.iter().map(when_value).collect(),
                                     Some(w) => vec![when_value(w)],
                                     None => Vec::new(),
@@ -1030,12 +1133,19 @@ impl Loader<'_> {
                 let base_id = v.get("base").and_then(Value::as_str).unwrap_or(MISSING_SPRITE).to_owned();
                 let base = self.model(&base_id);
                 let kind = v.pointer("/model/type").and_then(Value::as_str).map(norm).unwrap_or_default();
-                // Chest: texture forced by the definition (unknown texture: the normal one).
+                // Chest: texture, lid and half fixed by the definition.
                 let data = match (kind.as_str(), v.pointer("/model/texture").and_then(Value::as_str)) {
                     ("minecraft:chest", Some(t)) => {
                         let t = norm(t);
                         let name = t.strip_prefix("minecraft:").unwrap_or(&t);
-                        vec![CHEST_TEXTURES.iter().position(|c| *c == name).unwrap_or(0) as u32]
+                        let texture = self.chests.iter().position(|c| *c == name).map_or(u32::MAX, |i| i as u32);
+                        let open = v.pointer("/model/openness").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        let half = match v.pointer("/model/chest_type").and_then(Value::as_str) {
+                            Some("left") => 1,
+                            Some("right") => 2,
+                            _ => 0,
+                        };
+                        if open == 0.0 && half == 0 { vec![texture] } else { vec![texture, open.to_bits(), half] }
                     }
                     _ => Vec::new(),
                 };
@@ -1141,8 +1251,13 @@ fn int_bounds(v: Option<&Value>) -> [Option<i32>; 2] {
     }
 }
 
-/// Predicates with their own value shape (not evaluated except damage); any other
-/// component type tests presence.
+/// Values that a case of a choice by component accepts: each element of a list, or the list itself.
+fn component_values(when: &Value) -> impl Iterator<Item = &Value> {
+    when.as_array().into_iter().flatten().chain(std::iter::once(when))
+}
+
+/// Predicates with their own value shape, besides damage; any other component type tests
+/// presence.
 const OWN_PREDICATES: [&str; 14] = [
     "enchantments",
     "stored_enchantments",
@@ -1168,43 +1283,48 @@ fn component_pred(v: &Value) -> ComponentPred {
             durability: int_bounds(value.and_then(|o| o.get("durability"))),
             damage: int_bounds(value.and_then(|o| o.get("damage"))),
         },
-        name if OWN_PREDICATES.contains(&name) => ComponentPred::Unsupported,
+        name if OWN_PREDICATES.contains(&name) => {
+            let value = value.cloned().unwrap_or(Value::Null);
+            ComponentPred::Other { kind: p, value, answers: Answers::default() }
+        }
         _ => ComponentPred::Present(p),
     }
 }
 
-/// Time zone of a `local_time` property: fixed-offset identifiers (`UTC`, `GMT`,
-/// `GMT+1`, `GMT-05:30`, `Etc/GMT+3`…); any other zone name takes the system's.
-fn time_zone(id: Option<&str>) -> TimeZone {
-    let Some(id) = id else { return TimeZone::System };
-    if matches!(id, "UTC" | "GMT" | "UCT" | "Etc/UTC" | "Etc/GMT" | "Etc/UCT" | "Zulu" | "Universal" | "Greenwich") {
-        return TimeZone::Fixed(0);
+/// Time zone of a `local_time` property: `GMT±h[[:]mm[[:]ss]]`, or a zone of the world's base;
+/// `None`: neither.
+fn time_zone(id: Option<&str>) -> Option<TimeZone> {
+    let Some(id) = id else { return Some(TimeZone::System) };
+    if zones::family(id) == zones::Family::Place && let Some(off) = fixed_zone(id) {
+        return Some(if off == 0 { TimeZone::Named("GMT".into()) } else { TimeZone::Fixed(off) });
     }
-    // `Etc/GMT±n` zones: inverted sign (POSIX convention).
-    if let Some(n) = id.strip_prefix("Etc/GMT").and_then(|n| n.parse::<i32>().ok()) {
-        return TimeZone::Fixed(-n * 3600);
-    }
-    // Free form `GMT` sign hours [`:`] [minutes].
-    let Some(rest) = id.strip_prefix("GMT") else { return TimeZone::System };
-    let (sign, digits) = match rest.as_bytes().first() {
-        Some(b'+') => (1, &rest[1..]),
-        Some(b'-') => (-1, &rest[1..]),
-        _ => return TimeZone::System,
+    zones::known(id).then(|| TimeZone::Named(id.into()))
+}
+
+/// Offset (seconds) of a zone `GMT±…` (capitals or not), `None` for any other name.
+fn fixed_zone(id: &str) -> Option<i32> {
+    let rest = &id[id.get(..3).filter(|g| g.eq_ignore_ascii_case("GMT"))?.len()..];
+    let (sign, digits) = match rest.strip_prefix('+') {
+        Some(digits) => (1, digits),
+        None => (-1, rest.strip_prefix('-')?),
     };
-    // Digits and a colon only (the forms below cut the text by bytes).
-    if !digits.bytes().all(|b| b.is_ascii_digit() || b == b':') {
-        return TimeZone::System;
-    }
-    let (h, m) = match digits.split_once(':') {
-        Some((h, m)) if (1..=2).contains(&h.len()) && m.len() == 2 => (h, m),
-        None if (1..=2).contains(&digits.len()) => (digits, "0"),
-        None if digits.len() == 4 => (&digits[..2], &digits[2..]),
-        _ => return TimeZone::System,
+    let two = |s: &str| (s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<i32>().ok())?;
+    // One digit less: the hour has only one.
+    let hour = |s: &str| if s.len() == 1 { two(&format!("0{s}")) } else { two(s) };
+    let (h, m, s) = if digits.contains(':') {
+        let mut parts = digits.splitn(3, ':');
+        let h = hour(parts.next()?)?;
+        (h, two(parts.next()?)?, parts.next().map_or(Some(0), two)?)
+    } else {
+        let at = digits.len() - digits.len().saturating_sub(1) / 2 * 2;
+        let rest = digits.get(at..)?;
+        let part = |i: usize| rest.get(i..i + 2).map_or(Some(0), two);
+        if digits.len() > 6 {
+            return None;
+        }
+        (hour(digits.get(..at)?)?, part(0)?, part(2)?)
     };
-    match (h.parse::<i32>(), m.parse::<i32>()) {
-        (Ok(h), Ok(m)) if h <= 23 && m <= 59 => TimeZone::Fixed(sign * (h * 3600 + m * 60)),
-        _ => TimeZone::System,
-    }
+    (h <= 23 && m <= 59 && s <= 59).then_some(sign * (h * 3600 + m * 60 + s))
 }
 
 fn select_prop(v: &Value) -> SelectProp {
@@ -1222,13 +1342,22 @@ fn select_prop(v: &Value) -> SelectProp {
             SelectProp::LocalTime {
                 pattern: s("pattern"),
                 locale: s("locale"),
-                zone: time_zone(v.get("time_zone").and_then(Value::as_str)),
+                zone: time_zone(v.get("time_zone").and_then(Value::as_str)).unwrap_or(TimeZone::System),
                 cache: TimeCache::default(),
             }
         }
         "minecraft:context_entity_type" => SelectProp::ContextEntityType,
         "minecraft:context_dimension" => SelectProp::ContextDimension,
-        other => SelectProp::Component(other.to_owned()),
+        // Without a name: a property that the game does not know.
+        property => {
+            let name = v.get("component").and_then(Value::as_str).filter(|_| property == "minecraft:component");
+            let cases = v.get("cases").and_then(Value::as_array).into_iter().flatten();
+            SelectProp::Component {
+                name: name.map(norm).unwrap_or_default(),
+                values: cases.filter_map(|c| c.get("when")).flat_map(component_values).cloned().collect(),
+                answers: Answers::default(),
+            }
+        }
     }
 }
 
@@ -1434,7 +1563,9 @@ impl ItemModels {
             animations: Vec::new(),
             frames: Vec::new(),
             grass: texture::load(assets, "minecraft:colormap/grass"),
-            perms: crate::palette::Permutations::of_atlas(assets, "items"),
+            chests: chest_textures(assets),
+            failed: false,
+            atlas: crate::atlas::Atlas::load(assets, "minecraft:items"),
         };
         let mut defs = HashMap::new();
         let mut swap = HashMap::new();
@@ -1455,6 +1586,9 @@ impl ItemModels {
             };
             let Some(model) = json.get("model") else { continue };
             let node = l.node(model, &IDENTITY);
+            if std::mem::take(&mut l.failed) {
+                continue;
+            }
             let oversized = json.get("oversized_in_gui").and_then(Value::as_bool).unwrap_or(false);
             let on_swap = json.get("hand_animation_on_swap").and_then(Value::as_bool).unwrap_or(true);
             let scale = json.get("swap_animation_scale").and_then(Value::as_f64).unwrap_or(1.0) as f32;
@@ -1477,7 +1611,23 @@ impl ItemModels {
             missing,
             glint: texture::load(assets, "minecraft:misc/enchanted_glint_item"),
             generation: next_generation(),
+            team_tint: OnceLock::new(),
         }
+    }
+
+    /// A definition has a `team` tint: the teams of the holders are needed.
+    pub fn uses_team_tint(&self) -> bool {
+        fn tinted(n: &Node) -> bool {
+            match n {
+                Node::Model { tints, .. } => tints.iter().any(|t| matches!(t, Tint::Team(_))),
+                Node::Composite(list) => list.iter().any(tinted),
+                Node::Condition { on_true, on_false, .. } => tinted(on_true) || tinted(on_false),
+                Node::Select { cases, fallback, .. } => tinted(fallback) || cases.iter().any(|(_, n)| tinted(n)),
+                Node::Range { entries, fallback, .. } => tinted(fallback) || entries.iter().any(|(_, n)| tinted(n)),
+                Node::Empty | Node::Special { .. } | Node::BundleSelected | Node::Missing { .. } => false,
+            }
+        }
+        *self.team_tint.get_or_init(|| self.defs.values().any(|(n, _)| tinted(n)))
     }
 
     /// Generation of these models: different for each load or cache re-read.
@@ -1786,8 +1936,15 @@ fn select_cow<'e>(p: &SelectProp, s: &dyn StackView, env: &'e dyn EvalEnv) -> Op
         SelectProp::BlockState(prop) => s.block_state(prop).map(Cow::Owned),
         SelectProp::LocalTime { .. } => local_time::with_value(p, env, |v| v.map(|v| Cow::Owned(v.to_owned()))),
         SelectProp::ContextDimension => env.dimension().map(Cow::Owned),
-        SelectProp::Component(_) => None,
+        SelectProp::Component { .. } => component_value(p, s).map(Cow::Owned),
     }
+}
+
+/// Text, as in the cases, of the first value that the component of the stack equals.
+fn component_value(p: &SelectProp, s: &dyn StackView) -> Option<String> {
+    let SelectProp::Component { name, values, answers } = p else { return None };
+    let first = || values.iter().position(|v| s.component_is(name, v)).map(|i| i as u32);
+    answers.get(s, first).map(|i| when_value(&values[i as usize]))
 }
 
 /// Watched environment (`RUSTCRAFT_OPT_ITEMENVFLAG`): each read raises `read`.
@@ -1804,6 +1961,10 @@ impl EvalEnv for WatchEnv<'_> {
     fn living_holder(&self) -> bool {
         self.read.set(true);
         self.e.living_holder()
+    }
+    fn local_player(&self) -> bool {
+        self.read.set(true);
+        self.e.local_player()
     }
     fn holder_type(&self) -> Option<String> {
         self.read.set(true);
@@ -1971,6 +2132,29 @@ impl StackView for WatchStack<'_> {
         self.read.set(true);
         self.s.carried()
     }
+    fn cooldown(&self) -> f32 {
+        self.read.set(true);
+        self.s.cooldown()
+    }
+    fn idle_use(&self) -> i32 {
+        self.s.idle_use()
+    }
+    fn bundle_fullness(&self) -> f32 {
+        self.s.bundle_fullness()
+    }
+    // The tags, which these tests read, may change without the stack.
+    fn component_test(&self, kind: &str, value: &Value) -> bool {
+        self.read.set(true);
+        self.s.component_test(kind, value)
+    }
+    fn component_is(&self, component: &str, value: &Value) -> bool {
+        self.read.set(true);
+        self.s.component_is(component, value)
+    }
+    fn content_key(&self) -> Option<u64> {
+        self.read.set(true);
+        self.s.content_key()
+    }
     // The selected item is client state (scroll wheel): it raises the flag, and the selected stack is
     // watched in turn.
     fn bundle_selected(&self, f: &mut dyn FnMut(&str, &str, &dyn StackView)) -> bool {
@@ -2035,6 +2219,9 @@ fn component_matches(p: &ComponentPred, s: &dyn StackView) -> bool {
             }
         }
         ComponentPred::Present(c) => s.has(c),
+        ComponentPred::Other { kind, value, answers } => {
+            answers.get(s, || s.component_test(kind, value).then_some(0)).is_some()
+        }
         ComponentPred::Unsupported => false,
     }
 }
@@ -2051,7 +2238,7 @@ fn cond(p: &CondProp, s: &dyn StackView, env: &dyn EvalEnv) -> bool {
             }
         }
         CondProp::Selected => env.living_holder() && s.selected(),
-        CondProp::ExtendedView => env.shift_down(),
+        CondProp::ExtendedView => env.display_context() == "gui" && env.shift_down(),
         CondProp::ViewEntity => env.living_holder() && env.view_entity(),
         CondProp::CustomModelData(i) => s.custom_model_data_flag(*i).unwrap_or(false),
         CondProp::UsingItem => s.using().is_some(),
@@ -2074,7 +2261,7 @@ fn select(p: &SelectProp, s: &dyn StackView, env: &dyn EvalEnv) -> Option<String
         SelectProp::LocalTime { .. } => local_time::with_value(p, env, |v| v.map(str::to_owned)),
         SelectProp::ContextEntityType => env.holder_type(),
         SelectProp::ContextDimension => env.dimension(),
-        SelectProp::Component(_) => None,
+        SelectProp::Component { .. } => component_value(p, s),
     }
 }
 
@@ -2143,18 +2330,27 @@ fn number(p: &NumProp, s: &dyn StackView, env: &dyn EvalEnv, seed: i32, wobble: 
         }
         NumProp::UseCycle(period) => s.using().map_or(0.0, |(_, left)| (left as f32) % period),
         // Crossbow charging: ticks of use over the charge time (Quick Charge included), 0
-        // if loaded.
+        // if loaded or in nobody's hands. The game subtracts the ticks left of the holder's use, zero
+        // at rest: a crossbow no one draws reads fully pulled, past the last threshold.
         NumProp::CrossbowPull => {
-            if s.charge_type() != "none" {
+            if !env.living_holder() || s.charge_type() != "none" {
                 return 0.0;
             }
-            s.using().map_or(0.0, |(used, _)| used as f32 / s.crossbow_charge() as f32)
+            s.using().map_or_else(|| s.idle_use(), |(used, _)| used) as f32 / s.crossbow_charge() as f32
         }
-        NumProp::BundleFullness | NumProp::Cooldown => 0.0,
+        NumProp::BundleFullness => s.bundle_fullness(),
+        NumProp::Cooldown => {
+            if env.local_player() {
+                s.cooldown()
+            } else {
+                0.0
+            }
+        }
     }
 }
 
 mod local_time;
+mod zones;
 
 // Resource cache (`cache.rs`): baked definitions and models.
 mod codec {
@@ -2163,6 +2359,11 @@ mod codec {
 
     fn tag(w: &mut W, t: u8) {
         t.enc(w);
+    }
+
+    /// A value written as its text.
+    fn json(r: &mut R<'_>) -> Option<Value> {
+        serde_json::from_str(&String::dec(r)?).ok()
     }
 
     impl Codec for Tint {
@@ -2249,6 +2450,11 @@ mod codec {
                 }
                 ComponentPred::Present(c) => (tag(w, 1), c.enc(w)).1,
                 ComponentPred::Unsupported => tag(w, 2),
+                ComponentPred::Other { kind, value, .. } => {
+                    tag(w, 3);
+                    kind.enc(w);
+                    value.to_string().enc(w);
+                }
             }
         }
         fn dec(r: &mut R<'_>) -> Option<Self> {
@@ -2264,6 +2470,7 @@ mod codec {
                 }
                 1 => ComponentPred::Present(Codec::dec(r)?),
                 2 => ComponentPred::Unsupported,
+                3 => ComponentPred::Other { kind: Codec::dec(r)?, value: json(r)?, answers: Answers::default() },
                 _ => return None,
             })
         }
@@ -2274,12 +2481,14 @@ mod codec {
             match self {
                 TimeZone::System => tag(w, 0),
                 TimeZone::Fixed(s) => (tag(w, 1), s.enc(w)).1,
+                TimeZone::Named(id) => (tag(w, 2), id.enc(w)).1,
             }
         }
         fn dec(r: &mut R<'_>) -> Option<Self> {
             Some(match u8::dec(r)? {
                 0 => TimeZone::System,
                 1 => TimeZone::Fixed(Codec::dec(r)?),
+                2 => TimeZone::Named(Codec::dec(r)?),
                 _ => return None,
             })
         }
@@ -2302,7 +2511,11 @@ mod codec {
                 }
                 SelectProp::ContextEntityType => tag(w, 7),
                 SelectProp::ContextDimension => tag(w, 8),
-                SelectProp::Component(s) => (tag(w, 9), s.enc(w)).1,
+                SelectProp::Component { name, values, .. } => {
+                    tag(w, 9);
+                    name.enc(w);
+                    values.iter().map(Value::to_string).collect::<Vec<_>>().enc(w);
+                }
             }
         }
         fn dec(r: &mut R<'_>) -> Option<Self> {
@@ -2321,7 +2534,11 @@ mod codec {
                 },
                 7 => SelectProp::ContextEntityType,
                 8 => SelectProp::ContextDimension,
-                9 => SelectProp::Component(Codec::dec(r)?),
+                9 => {
+                    let (name, values): (String, Vec<String>) = (Codec::dec(r)?, Codec::dec(r)?);
+                    let values = values.iter().map(|v| serde_json::from_str(v).ok()).collect::<Option<_>>()?;
+                    SelectProp::Component { name, values, answers: Answers::default() }
+                }
                 _ => return None,
             })
         }
@@ -2577,6 +2794,7 @@ mod codec {
                 missing: Codec::dec(r)?,
                 glint: Codec::dec(r)?,
                 generation: next_generation(),
+                team_tint: OnceLock::new(),
             })
         }
     }
@@ -2585,6 +2803,8 @@ mod codec {
 #[cfg(test)]
 mod tests_opt;
 
+#[cfg(test)]
+mod tests_ecarts_m33;
 #[cfg(test)]
 mod tests_g2f04;
 
@@ -2595,14 +2815,14 @@ mod tests_g1f11;
 mod tests {
     use super::*;
 
-    /// A zone of a pack with non-ASCII text after `GMT+` takes the system's zone (it used to cut
-    /// a character in two and panic while the pack loaded).
+    /// A zone of a pack with non-ASCII text after `GMT+` is unknown (it used to cut a character in
+    /// two and panic while the pack loaded).
     #[test]
-    fn time_zone_with_non_digits_takes_the_system_zone() {
+    fn time_zone_with_non_digits_is_unknown() {
         for id in ["GMT+€a", "GMT-é1", "GMT+1€", "GMT+€:30", "GMT++5", "GMT+-130"] {
-            assert_eq!(time_zone(Some(id)), TimeZone::System, "{id}");
+            assert_eq!(time_zone(Some(id)), None, "{id}");
         }
-        assert_eq!(time_zone(Some("GMT+0130")), TimeZone::Fixed(5400));
+        assert_eq!(time_zone(Some("GMT+0130")), Some(TimeZone::Fixed(5400)));
     }
 
     /// The chest texture fixed by a definition is evaluated without a `Vec` of its own: same layer

@@ -1,0 +1,18 @@
+{
+    Level: {
+        Status: "heightmaps",
+        Structures: {
+            References: {Mineshaft: [L; 3]},
+            Starts: {
+                Monument: 5,
+                Temple: {id: 5},
+                Village: {ChunkX: 3, id: "minecraft:village", Children: [{id: "New_Village"}]},
+                Fortress: {id: "New_Village"},
+                Mineshaft: {id: "Mineshaft"},
+                Stronghold: {id: "minecraft:village"}
+            },
+            Other: 1
+        }
+    },
+    DataVersion: 1910
+}

@@ -154,6 +154,12 @@ fn box_face(b: &Aabb, from: [f64; 3], s: &mut f64, mut face: Option<u8>, d: [f64
     face
 }
 
+/// The box (its two corners) is nearer to `eye` than `range`, without margin.
+pub fn box_within(eye: [f64; 3], (min, max): ([f64; 3], [f64; 3]), range: f64) -> bool {
+    let nearest = std::array::from_fn(|a| eye[a].clamp(min[a], max[a]));
+    dist2(eye, nearest) < range * range
+}
+
 fn contains(b: &Aabb, p: [f64; 3]) -> bool {
     (0..3).all(|i| p[i] >= b.min[i] && p[i] < b.max[i])
 }
@@ -316,9 +322,11 @@ pub struct Candidate {
     pub bb: Aabb,
     pub radius: f64,
     pub same_vehicle: bool,
+    /// Normal targeting aims at it from inside its box too.
+    pub from_inside: bool,
     /// Section of the block the entity stands in: the game finds entities through the sections
-    /// they are stored in (`SectionRange`).
-    pub section: [i32; 3],
+    /// they are stored in (`SectionRange`). `None`: found by its box alone (dragon parts).
+    pub section: Option<[i32; 3]>,
 }
 
 impl Candidate {
@@ -391,7 +399,7 @@ impl Search {
     }
 
     fn finds(&self, c: &Candidate) -> bool {
-        self.sections.holds(c.section) && overlaps(&self.area, &c.bb)
+        c.section.is_none_or(|s| self.sections.holds(s)) && overlaps(&self.area, &c.bb)
     }
 }
 
@@ -461,7 +469,7 @@ pub fn pick<'a>(
         let bb = c.picked_box();
         let clip = clip_box(&bb, eye, to);
         if contains(&bb, eye) {
-            if nearest >= 0.0 {
+            if nearest >= 0.0 && c.from_inside {
                 hovered = Some((c.id, clip.unwrap_or(eye)));
                 nearest = 0.0;
             }
@@ -504,10 +512,12 @@ pub struct AttackReach {
 /// Entities hit on the segment (exact box, or box inflated by the margin then brought back onto
 /// its surface if no block separates it from it, or the start of the segment inside the box): the closest
 /// to the eyes. Otherwise the possible block, at most `block_range` from the eyes; `Miss` leaves room for
-/// normal targeting.
+/// normal targeting. The segment leaves the eyes at the end of the tick, `eye`; those last two
+/// distances are measured from the eyes of the frame, `frame_eye`.
 #[allow(clippy::too_many_arguments)]
 pub fn pick_attack<'a>(
     eye: [f64; 3],
+    frame_eye: [f64; 3],
     dir: [f64; 3],
     reach: AttackReach,
     along: f64,
@@ -524,7 +534,7 @@ pub fn pick_attack<'a>(
     if let Some(Hit::Block { at: hit, .. }) = block {
         to = hit;
         if dist2(eye, to) < dist2(eye, from) {
-            return filter_block(block, eye, block_range);
+            return filter_block(block, frame_eye, block_range);
         }
     }
     let m = reach.margin;
@@ -550,7 +560,7 @@ pub fn pick_attack<'a>(
             None
         };
         if let Some(p) = p {
-            let d = dist2(eye, p);
+            let d = dist2(frame_eye, p);
             if best.is_none_or(|b| d < b.0) {
                 best = Some((d, c.id, p));
             }
@@ -558,7 +568,7 @@ pub fn pick_attack<'a>(
     }
     match best {
         Some((_, id, at)) => Hit::Entity { id, at },
-        None => filter_block(block, eye, block_range),
+        None => filter_block(block, frame_eye, block_range),
     }
 }
 
@@ -656,12 +666,12 @@ mod tests {
             bb: Aabb { min: [-0.45, 64.0, 3.8], max: [0.45, 65.4, 4.7] },
             radius: 0.0,
             same_vehicle: false,
-            section: [0, 4, 0],
+            from_inside: true, section: Some([0, 4, 0]),
         };
         let empty = |_: i32, _: i32, _: i32| plain(&[]);
         let eye = [0.0, 64.62, 0.0];
         let border = [-10.0, 10.0, -10.0, 1.0];
-        let h = pick_attack(eye, [0.0, 0.0, 1.0], reach, 0.0, 4.5, border, &empty, &no_interaction, std::iter::once(cow()));
+        let h = pick_attack(eye, eye, [0.0, 0.0, 1.0], reach, 0.0, 4.5, border, &empty, &no_interaction, std::iter::once(cow()));
         match h {
             Hit::Block { pos: [0, 64, 0], face: SOUTH, at, inside: false } => {
                 assert_eq!(at[2], 1.0 - f64::from(1.0e-5_f32), "{at:?}");
@@ -669,7 +679,7 @@ mod tests {
             _ => panic!("{h:?}"),
         }
         // Start already outside the bounds: border ignored, the cow is targeted.
-        let h = pick_attack([0.0, 64.62, 2.0], [0.0, 0.0, 1.0], reach, 0.0, 4.5, border, &empty, &no_interaction, std::iter::once(cow()));
+        let h = pick_attack([0.0, 64.62, 2.0], [0.0, 64.62, 2.0], [0.0, 0.0, 1.0], reach, 0.0, 4.5, border, &empty, &no_interaction, std::iter::once(cow()));
         assert!(matches!(h, Hit::Entity { id: 7, .. }), "{h:?}");
     }
     const SLAB: [Aabb; 1] = [Aabb { min: [0.0; 3], max: [1.0, 0.5, 1.0] }];
@@ -737,7 +747,7 @@ mod tests {
             bb: Aabb { min: [-1.0, 63.5, 2.0], max: [2.0, 78.5, 3.0] },
             radius: 0.0,
             same_vehicle: false,
-            section: [0, section_y, 0],
+            from_inside: true, section: Some([0, section_y, 0]),
         };
         let empty = |_: i32, _: i32, _: i32| plain(&[]);
         let aim = |c: Candidate| pick(eye, [0.0, 0.0, 1.0], &camera(eye), 4.5, 3.0, &empty, &no_interaction, std::iter::once(c));
@@ -755,7 +765,7 @@ mod tests {
             bb: Aabb { min: [x, 65.0, 2.0], max: [x + 1.0, 66.0, 3.0] },
             radius: 1.0,
             same_vehicle: false,
-            section: [0, 4, 0],
+            from_inside: true, section: Some([0, 4, 0]),
         };
         let empty = |_: i32, _: i32, _: i32| plain(&[]);
         let aim = |c: Candidate| pick(eye, [0.0, 0.0, 1.0], &camera(eye), 4.5, 3.0, &empty, &no_interaction, std::iter::once(c));
@@ -768,7 +778,7 @@ mod tests {
     #[test]
     fn entity_in_front_of_block() {
         let cow =
-            Candidate { id: 7, bb: Aabb { min: [-0.45, 64.0, 1.5], max: [0.45, 65.4, 2.4] }, radius: 0.0, same_vehicle: false, section: [0, 4, 0] };
+            Candidate { id: 7, bb: Aabb { min: [-0.45, 64.0, 1.5], max: [0.45, 65.4, 2.4] }, radius: 0.0, same_vehicle: false, from_inside: true, section: Some([0, 4, 0]) };
         let shape = |_: i32, _: i32, z: i32| plain(if z == 3 { &FULL[..] } else { &[][..] });
         let h = pick([0.0, 64.62, 0.0], [0.0, 0.0, 1.0], &camera([0.0, 64.62, 0.0]), 4.5, 3.0, &shape, &no_interaction, std::iter::once(cow));
         assert!(matches!(h, Hit::Entity { id: 7, .. }), "{h:?}");
@@ -778,7 +788,7 @@ mod tests {
     fn entity_beyond_entity_range_is_miss_not_block() {
         // Entity at 3.5 (beyond 3) in front of a block at 4: the block is behind, nothing is targeted.
         let cow =
-            Candidate { id: 7, bb: Aabb { min: [-0.45, 64.0, 3.5], max: [0.45, 65.4, 3.9] }, radius: 0.0, same_vehicle: false, section: [0, 4, 0] };
+            Candidate { id: 7, bb: Aabb { min: [-0.45, 64.0, 3.5], max: [0.45, 65.4, 3.9] }, radius: 0.0, same_vehicle: false, from_inside: true, section: Some([0, 4, 0]) };
         let shape = |_: i32, _: i32, z: i32| plain(if z == 4 { &FULL[..] } else { &[][..] });
         let h = pick([0.0, 64.62, 0.0], [0.0, 0.0, 1.0], &camera([0.0, 64.62, 0.0]), 4.5, 3.0, &shape, &no_interaction, std::iter::once(cow));
         assert_eq!(h, Hit::Miss);
@@ -794,12 +804,12 @@ mod tests {
             bb: Aabb { min: [-0.45, 64.0, 3.8], max: [0.45, 65.4, 4.7] },
             radius: 0.0,
             same_vehicle: false,
-            section: [0, 4, 0],
+            from_inside: true, section: Some([0, 4, 0]),
         };
         let eye = [0.0, 64.62, 0.0];
         let empty = |_: i32, _: i32, _: i32| plain(&[]);
         assert_eq!(pick(eye, [0.0, 0.0, 1.0], &camera(eye), 4.5, 3.0, &empty, &no_interaction, std::iter::once(far())), Hit::Miss);
-        let h = pick_attack(eye, [0.0, 0.0, 1.0], reach, 0.0, 4.5, OPEN, &empty, &no_interaction, std::iter::once(far()));
+        let h = pick_attack(eye, eye, [0.0, 0.0, 1.0], reach, 0.0, 4.5, OPEN, &empty, &no_interaction, std::iter::once(far()));
         match h {
             Hit::Entity { id: 7, at } => assert!((at[2] - 3.8).abs() < 1e-9, "{at:?}"),
             _ => panic!("{h:?}"),
@@ -809,9 +819,9 @@ mod tests {
             bb: Aabb { min: [-0.45, 64.0, 0.5], max: [0.45, 65.4, 1.4] },
             radius: 0.0,
             same_vehicle: false,
-            section: [0, 4, 0],
+            from_inside: true, section: Some([0, 4, 0]),
         };
-        let h = pick_attack(eye, [0.0, 0.0, 1.0], reach, 0.0, 4.5, OPEN, &empty, &no_interaction, std::iter::once(near));
+        let h = pick_attack(eye, eye, [0.0, 0.0, 1.0], reach, 0.0, 4.5, OPEN, &empty, &no_interaction, std::iter::once(near));
         assert_eq!(h, Hit::Miss);
     }
 
@@ -825,10 +835,10 @@ mod tests {
             bb: Aabb { min: [0.1, 64.0, 2.0], max: [1.0, 65.0, 3.0] },
             radius: 0.0,
             same_vehicle: false,
-            section: [0, 4, 0],
+            from_inside: true, section: Some([0, 4, 0]),
         };
         let empty = |_: i32, _: i32, _: i32| plain(&[]);
-        let h = pick_attack([0.0, 64.5, 0.0], [0.0, 0.0, 1.0], reach, 0.0, 4.5, OPEN, &empty, &no_interaction, std::iter::once(c));
+        let h = pick_attack([0.0, 64.5, 0.0], [0.0, 64.5, 0.0], [0.0, 0.0, 1.0], reach, 0.0, 4.5, OPEN, &empty, &no_interaction, std::iter::once(c));
         match h {
             Hit::Entity { id: 3, at } => {
                 // Entry into the inflated box at z = 1.875, then toward the center (0.55; 64.5; 2.5):
@@ -872,7 +882,7 @@ mod tests {
             bb: Aabb { min: [-0.45, 64.0, z0], max: [0.45, 65.4, z1] },
             radius: 0.0,
             same_vehicle: false,
-            section: [0, 4, 0],
+            from_inside: true, section: Some([0, 4, 0]),
         };
         let (eye, to) = ([0.0, 64.62, 0.0], [0.0, 64.62, 4.5]);
         let h = pick_along(eye, to, &camera(eye), &shape, &no_interaction, OPEN, std::iter::once(cow(7, 1.5, 2.4)));

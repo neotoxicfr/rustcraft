@@ -1,0 +1,27 @@
+{
+    DataVersion: 2852,
+    size: [I; 1, 1, 1],
+    entities: [
+        {
+            pos: [0.5d, 0.0d, 0.5d],
+            blockPos: [I; 0, 0, 0],
+            nbt: {
+                id: "minecraft:item_frame",
+                Item: {id: "minecraft:pottery_shard_archer", Count: 1b},
+                Passengers: [{id: "minecraft:goat"}]
+            }
+        },
+        {nbt: {id: "minecraft:frog"}}
+    ],
+    blocks: [
+        {
+            pos: [I; 0, 0, 0],
+            state: 0,
+            nbt: {id: "minecraft:chest", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}
+        },
+        {pos: [I; 0, 0, 1], state: 0, nbt: {id: "minecraft:sign", Text1: "{\"text\":\"x\"}"}},
+        {pos: [I; 0, 0, 2], state: 1}
+    ],
+    palette: [{Name: "minecraft:grass"}, {Name: "minecraft:stone"}],
+    palettes: [[{Name: "minecraft:grass"}], [{Name: "minecraft:stone"}, {Name: "minecraft:grass"}]]
+}

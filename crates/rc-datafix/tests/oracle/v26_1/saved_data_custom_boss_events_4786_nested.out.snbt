@@ -1,0 +1,10 @@
+{
+    data: {
+        "a:b": {
+            Max: 10,
+            Name: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        "a:c": {Max: 1}
+    },
+    DataVersion: 4786
+}

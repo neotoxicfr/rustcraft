@@ -1,13 +1,12 @@
-//! Blockstate files and construction ("baking") of each state's faces.
+//! Construction ("baking") of each state's faces.
 //! Rules: `docs/specs/models.md`.
 
 use hashbrown::HashMap;
 
 use rayon::prelude::*;
-use serde_json::Value;
-
 use rc_data::VersionData;
 
+use crate::blockstate::{self, Block, Definition, Drawn, Variant, Variants};
 use crate::geom::{self, Dir, M3, V3};
 use crate::model::{self, Model, Models};
 use crate::source::{Assets, split_id};
@@ -282,115 +281,10 @@ impl StateModel {
     }
 }
 
-// ---------- Blockstate files ----------
-
-fn parse_variant_list(
-    v: &Value,
-    model_ids: &mut HashMap<String, u32>,
-    names: &mut Vec<String>,
-) -> Vec<(u32, VariantKey)> {
-    let one = |o: &Value, model_ids: &mut HashMap<String, u32>, names: &mut Vec<String>| -> Option<(u32, VariantKey)> {
-        let model = o.get("model")?.as_str()?;
-        let (ns, path) = split_id(model);
-        let key = format!("{ns}:{path}");
-        let next = names.len() as u32;
-        let id = *model_ids.entry(key.clone()).or_insert_with(|| {
-            names.push(key);
-            next
-        });
-        let r = |k: &str| o.get(k).and_then(Value::as_i64).unwrap_or(0).rem_euclid(360) as i32;
-        Some((
-            o.get("weight").and_then(Value::as_u64).unwrap_or(1).max(1) as u32,
-            VariantKey {
-                model: id,
-                x: r("x"),
-                y: r("y"),
-                z: r("z"),
-                uvlock: o.get("uvlock").and_then(Value::as_bool).unwrap_or(false),
-            },
-        ))
-    };
-    match v {
-        Value::Array(a) => a.iter().filter_map(|o| one(o, model_ids, names)).collect(),
-        o => one(o, model_ids, names).into_iter().collect(),
-    }
-}
+// ---------- Baking ----------
 
 /// Parts of a state: for each, its weighted variants (weight, variant).
 type StateParts = Vec<Vec<(u32, VariantKey)>>;
-
-/// Parts of a state and whether it is defined by cases, from the stacked blockstate files (top
-/// pack first): the first one that covers the state wins (matching variant; `multipart`
-/// cases cover every state). `None`: none covers it. The last element is the
-/// model that gives the particle, like the game: first entry of the variant, or of the first
-/// case (matched or not); `MISSING_MODEL` if the list is empty.
-fn state_variants(
-    defs: &[Value],
-    props: &[(&str, &str)],
-    model_ids: &mut HashMap<String, u32>,
-    names: &mut Vec<String>,
-) -> Option<(StateParts, bool, u32)> {
-    let first = |l: &[(u32, VariantKey)]| l.first().map_or(MISSING_MODEL, |e| e.1.model);
-    defs.iter().find_map(|def| {
-        let variant = def
-            .get("variants")
-            .and_then(Value::as_object)
-            .and_then(|vars| vars.iter().find(|(k, _)| matches_key(k, props)));
-        if let Some((_, v)) = variant {
-            let list = parse_variant_list(v, model_ids, names);
-            let particle = first(&list);
-            return Some((vec![list], false, particle));
-        }
-        let mp = def.get("multipart").and_then(Value::as_array)?;
-        let particle = mp
-            .first()
-            .and_then(|case| case.get("apply"))
-            .map_or(MISSING_MODEL, |apply| first(&parse_variant_list(apply, model_ids, names)));
-        let parts = mp
-            .iter()
-            .filter(|case| case.get("when").is_none_or(|w| matches_when(w, props)))
-            .filter_map(|case| case.get("apply"))
-            .map(|apply| parse_variant_list(apply, model_ids, names))
-            .collect();
-        Some((parts, true, particle))
-    })
-}
-
-/// True if `cond` (`when` object) is satisfied by the state's properties.
-fn matches_when(cond: &Value, props: &[(&str, &str)]) -> bool {
-    let Some(obj) = cond.as_object() else { return true };
-    if let Some(any) = obj.get("OR").and_then(Value::as_array) {
-        return any.iter().any(|c| matches_when(c, props));
-    }
-    if let Some(all) = obj.get("AND").and_then(Value::as_array) {
-        return all.iter().all(|c| matches_when(c, props));
-    }
-    obj.iter().all(|(k, v)| {
-        let want = match v {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        };
-        // Terms separated by `|`, each negated by its own `!`: "!a|b" = (≠ a) or (= b).
-        let have = props.iter().find(|(n, _)| n == k).map(|(_, v)| *v);
-        have.is_some_and(|h| {
-            want.split('|').any(|t| match t.strip_prefix('!') {
-                Some(v) => v != h,
-                None => t == h,
-            })
-        })
-    })
-}
-
-/// Satisfied variant key: each `prop=value` of the key matches the state.
-fn matches_key(key: &str, props: &[(&str, &str)]) -> bool {
-    key.is_empty()
-        || key.split(',').all(|kv| {
-            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-            props.iter().any(|(n, val)| *n == k && *val == v)
-        })
-}
-
-// ---------- Baking ----------
 
 /// Corners of a face (official order), as indices 0 = min, 1 = max for x, y, z.
 pub(crate) const CORNERS: [[[u8; 3]; 4]; 6] = [
@@ -591,42 +485,61 @@ pub fn build(assets: &Assets, data: &VersionData) -> BlockModels {
     let mut model_ids: HashMap<String, u32> = HashMap::new();
     let mut model_names: Vec<String> = Vec::new();
 
-    // 1. Blockstate files of each block in each pack (top pack first), read in parallel;
-    // an unreadable file only removes the share of its pack.
-    let defs: Vec<Vec<Value>> = data
+    // 1. Blockstate files of each block in each pack (top pack first), read in parallel; a
+    // refused file only removes the share of its pack.
+    let defs: Vec<Vec<Definition>> = data
         .blocks
         .par_iter()
         .map(|b| {
             let (ns, path) = split_id(&b.name);
-            assets
-                .read_all(&format!("assets/{ns}/blockstates/{path}.json"))
-                .iter()
-                .filter_map(|bytes| serde_json::from_slice(bytes).ok())
-                .collect()
+            let files = assets.read_all(&format!("assets/{ns}/blockstates/{path}.json"));
+            let read = |bytes: &Vec<u8>| {
+                let def = Definition::read(bytes);
+                if def.is_none() {
+                    eprintln!("blockstate {}: non-conforming definition in a pack, ignored", b.name);
+                }
+                def
+            };
+            files.iter().filter_map(read).collect()
         })
         .collect();
 
     // 2. Variants of each state: packs merged, the highest one that covers the state wins (a
     // variant that matches it, or `multipart` cases, which cover every state). State
     // covered by none: missing cube.
-    let mut state_parts: Vec<StateParts> =vec![Vec::new(); data.states.len()];
+    let mut state_parts: Vec<StateParts> = vec![Vec::new(); data.states.len()];
     let mut state_multipart = vec![false; data.states.len()];
     let mut particle_model = vec![MISSING_MODEL; data.states.len()];
-    for (b, defs) in data.blocks.iter().zip(&defs) {
-        for sid in b.first_state..b.first_state + b.state_count {
-            let props: Vec<(&str, &str)> = data.state_properties(sid).collect();
-            match state_variants(defs, &props, &mut model_ids, &mut model_names) {
-                Some((parts, multipart, particle)) => {
-                    state_parts[sid as usize] = parts;
-                    state_multipart[sid as usize] = multipart;
-                    particle_model[sid as usize] = particle;
+    let mut keys = |list: &Variants| -> Vec<(u32, VariantKey)> {
+        let key = |(weight, v): &(u32, Variant)| {
+            let next = model_names.len() as u32;
+            let model = *model_ids.entry_ref(v.model.as_str()).or_insert_with(|| {
+                model_names.push(v.model.clone());
+                next
+            });
+            (*weight, VariantKey { model, x: v.x, y: v.y, z: v.z, uvlock: v.uvlock })
+        };
+        list.iter().map(key).collect()
+    };
+    for (b, files) in data.blocks.iter().zip(&defs) {
+        for (sid, drawn) in (b.first_state as usize..).zip(blockstate::drawn(files, &Block::of(data, b))) {
+            // The particle comes from the first model of the variant, or of the first case.
+            (state_parts[sid], state_multipart[sid], particle_model[sid]) = match drawn {
+                Some(Drawn::Variant(list)) => {
+                    let list = keys(list);
+                    let particle = list[0].1.model;
+                    (vec![list], false, particle)
+                }
+                Some(Drawn::Cases { held, first }) => {
+                    let particle = keys(first)[0].1.model;
+                    (held.into_iter().map(&mut keys).collect(), true, particle)
                 }
                 None => {
                     missing.blockstates += 1;
-                    state_parts[sid as usize] =
-                        vec![vec![(1, VariantKey { model: MISSING_MODEL, x: 0, y: 0, z: 0, uvlock: false })]];
+                    let cube = VariantKey { model: MISSING_MODEL, x: 0, y: 0, z: 0, uvlock: false };
+                    (vec![vec![(1, cube)]], false, MISSING_MODEL)
                 }
-            }
+            };
         }
     }
 
@@ -716,9 +629,7 @@ pub fn build(assets: &Assets, data: &VersionData) -> BlockModels {
                 part.total_weight += weight;
                 part.options.push((weight, range.0, range.1));
             }
-            if !part.options.is_empty() {
-                sm.parts.push(part);
-            }
+            sm.parts.push(part);
         }
         states.push(sm);
     }
@@ -902,33 +813,6 @@ mod tests {
         assert_eq!(out2, vec![expect]);
     }
 
-    #[test]
-    fn when_conditions() {
-        let props = [("north", "true"), ("east", "false"), ("up", "low")];
-        assert!(matches_when(&serde_json::json!({"north": "true"}), &props));
-        assert!(!matches_when(&serde_json::json!({"east": "true"}), &props));
-        assert!(matches_when(&serde_json::json!({"up": "low|tall"}), &props));
-        assert!(matches_when(&serde_json::json!({"OR": [{"east": "true"}, {"north": "true"}]}), &props));
-        assert!(matches_when(&serde_json::json!({"north": true}), &props));
-        assert!(matches_key("east=false,north=true", &props));
-        assert!(!matches_key("east=true", &props));
-        assert!(matches_key("", &props));
-    }
-
-    /// "!a|b": each term carries its own negation, (≠ a) or (= b).
-    #[test]
-    fn when_negates_each_term() {
-        let cond = serde_json::json!({"up": "!low|tall"});
-        assert!(!matches_when(&cond, &[("up", "low")]));
-        assert!(matches_when(&cond, &[("up", "tall")]));
-        assert!(matches_when(&cond, &[("up", "none")]));
-        // Term negated after the bar: "low|!tall" = everything but tall, low included.
-        let cond = serde_json::json!({"up": "low|!tall"});
-        assert!(matches_when(&cond, &[("up", "low")]));
-        assert!(!matches_when(&cond, &[("up", "tall")]));
-        assert!(matches_when(&cond, &[("up", "none")]));
-    }
-
     /// Top face of a variant rotated by 90° in y: vertices put back in the order of the face
     /// (x-, z- corner first), UVs following their vertex; without rotation, order unchanged.
     #[test]
@@ -970,40 +854,6 @@ mod tests {
                 assert_eq!(q.pos, want, "x={x} y={y} face {:?}", q.dir);
             }
         }
-    }
-
-    #[test]
-    fn blockstates_merge_per_state_top_pack_first() {
-        let (mut ids, mut names) = (HashMap::new(), Vec::new());
-        // Top pack: only facing=north; jar: all states; middle pack: cases.
-        let top = serde_json::json!({"variants": {"facing=north": {"model": "p:top"}}});
-        let jar = serde_json::json!({"variants": {"": {"model": "minecraft:block/bottom"}}});
-        let mp = serde_json::json!({"multipart": [{"when": {"facing": "east"}, "apply": {"model": "m:east"}}]});
-        let defs = [top.clone(), jar.clone()];
-        let mut model_of = |defs: &[Value], facing: &str| {
-            let (parts, multipart, _) = state_variants(defs, &[("facing", facing)], &mut ids, &mut names)?;
-            Some((parts.iter().map(|p| names[p[0].1.model as usize].clone()).collect::<Vec<_>>(), multipart))
-        };
-        assert_eq!(model_of(&defs, "north"), Some((vec!["p:top".to_owned()], false)));
-        assert_eq!(model_of(&defs, "south"), Some((vec!["minecraft:block/bottom".to_owned()], false)));
-        // Cases cover every state, even without a matched case (nothing to draw).
-        let defs = [top.clone(), mp, jar.clone()];
-        assert_eq!(model_of(&defs, "south"), Some((vec![], true)));
-        // No file covers the state: missing cube.
-        assert_eq!(model_of(std::slice::from_ref(&top), "south"), None);
-        // Particle: first entry of the chosen variant, or of the first case even if unmatched.
-        let mut particle_of = |defs: &[Value], facing: &str| {
-            let (_, _, m) = state_variants(defs, &[("facing", facing)], &mut ids, &mut names)?;
-            Some(names[m as usize].clone())
-        };
-        let weighted = serde_json::json!({"variants": {"": [{"model": "a:one"}, {"model": "a:two"}]}});
-        assert_eq!(particle_of(&[weighted], "north").as_deref(), Some("a:one"));
-        let mp = serde_json::json!({"multipart": [
-            {"when": {"facing": "east"}, "apply": [{"model": "m:first"}, {"model": "m:other"}]},
-            {"apply": {"model": "m:second"}}
-        ]});
-        assert_eq!(particle_of(&[mp], "south").as_deref(), Some("m:first"));
-        assert_eq!(particle_of(&[top, jar], "south").as_deref(), Some("minecraft:block/bottom"));
     }
 
     #[test]

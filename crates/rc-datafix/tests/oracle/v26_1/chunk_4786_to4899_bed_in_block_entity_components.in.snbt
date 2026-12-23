@@ -1,0 +1,13 @@
+{
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+    DataVersion: 4786,
+    Status: "minecraft:full",
+    block_entities: [
+        {
+            id: "minecraft:chest",
+            x: 0,
+            components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}
+        },
+        {id: "minecraft:bed"}
+    ]
+}

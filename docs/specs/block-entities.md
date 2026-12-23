@@ -96,7 +96,7 @@ Packet: position, type 1 (`b0`), parameter (`b1`), block id. Forwarded to the bl
 | block | `b0` | effect |
 |---|---|---|
 | chest, trapped chest, copper chests, ender chest | 1 | `b1 > 0` → lid must open, `0` → close (§ 4.1) |
-| Shulker box | 1 | `b1 = 1` → open, `b1 = 0` → close (§ 4.2) |
+| Shulker box | 1 | `b1 = 1` → open, `b1 = 0` → close (§ 4.2), any other count: nothing; told to open while open, one more opening step, which sweeps a zone without thickness (0.01) |
 | bell | 1 | `b1` = 3D direction of the hit (0 down, 1 up, 2 north, 3 south, 4 west, 5 east); restarts the swing (§ 4.3) |
 | decorated pot | 1 | `b1` = wobble style 0 (positive, 7 ticks) or 1 (negative, 10 ticks) (§ 4.7) |
 | End gateway | 1 | cooldown = 40 ticks (purple beam, § 4.11) |
@@ -222,7 +222,14 @@ Angle `a` = `seg × 22.5` (on the ground / on the ceiling) or `rot_y(facing)` (o
 - Animation: `p` = progress, **linear**, +0.1/tick when opening, −0.1/tick when closing
   (10 ticks), interpolated by `pt`. Lid: position `(0, 24 − 8p, 0)` px,
   `rot_y = 270° × p` (it rises by half a block while turning three quarters of a turn).
-- Note: the open box also has a collision that pushes entities (physics, out of scope).
+- Physics (`rc_physics::lid`; server `BlockReader::lid_progress`, client `block_entities/lids.rs`):
+  the collision and outline shape is the unit cube, `0.5 × p` longer on the lid's side; each opening
+  tick then pushes the entities found in the part between the old and the new `p` (a full block over
+  the whole opening) by its thickness + 0.01, closing pushes nothing. From the opening event until
+  `p` is back to 0, the box is "not closed": it suffocates nobody and hides no view, and it only
+  supports (centre, rigid or full support face) on the side opposite its lid. While the lid is
+  raised, its shape is no full cube: it conducts no redstone, and only its two faces on the lid's
+  axis are full. The neighbours are told at the first and at the last step of the lid.
 
 ### 4.3 Bell (`bell`)
 
@@ -382,6 +389,8 @@ Items drawn like item stacks (`items.md`), block light:
     `T(0.5, 0.5, 0.5) · S(0.875) · Rxyz(π, 0, π)`; cutout;
   - eye: `T(0.5, 0.3 + 0.2 hh, 0.5) · S(0.5) · camera_orientation · Rz(π) · Ry(π) · S(4/3)`
     (always facing the camera), sprite `open_eye` if hunting, otherwise `closed_eye`, cutout.
+- Particles (`nautilus`), every client tick: each frame block of the last check, active or not,
+  sends one towards the top of the conduit one tick in 50; the known target draws one at its eyes.
 
 ### 4.13 Enchanting table (`enchanting_table`) and lectern (`lectern`): book
 

@@ -1,0 +1,15 @@
+{
+    DataVersion: 2852,
+    stats: {
+        "minecraft:mined": {"minecraft:short_grass": 1},
+        "minecraft:used": {"minecraft:archer_pottery_sherd": 1},
+        "minecraft:crafted": {"minecraft:turtle_scute": 1},
+        "minecraft:broken": {"minecraft:turtle_scute": 1},
+        "minecraft:picked_up": {"minecraft:short_grass": 1},
+        "minecraft:dropped": {"minecraft:short_grass": 1},
+        "minecraft:killed": {"minecraft:goat": 1},
+        "minecraft:killed_by": {"minecraft:goat": 1},
+        "minecraft:custom": {"minecraft:jump": 1},
+        "mymod:x": {grass: 1}
+    }
+}

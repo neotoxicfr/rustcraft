@@ -1,0 +1,2 @@
+{DataVersion: 2709, data: {Objectives: [{Name: "a", CriteriaType: {type: "minecraft:custom", id: "play_one_minute"}}, {Name: "b", CriteriaName: 5, CriteriaType: {type: "minecraft:custom", id: "minecraft:play_one_minute"}},
+   {Name: "c", CriteriaName: "minecraft.custom:play_one_minute", CriteriaType: 7}, {Name: "d", CriteriaName: "minecraft.used:play_one_minute"}, {Name: "e", CriteriaType: {type: "minecraft:custom", id: 5}}]}}

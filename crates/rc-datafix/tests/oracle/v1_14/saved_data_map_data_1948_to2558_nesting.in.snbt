@@ -1,0 +1,4 @@
+{
+    DataVersion: 1948,
+    data: {dimension: 0, banners: [{Name: "{\"text\":\"a\"}", Color: "red"}], colors: [B; 0]}
+}

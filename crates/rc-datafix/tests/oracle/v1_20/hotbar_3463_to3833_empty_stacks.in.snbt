@@ -1,0 +1,2 @@
+{"0": [{id: "minecraft:stone", Count: 1b}, {id: "minecraft:air", Count: 1b, Slot: 1b}, {id: "air", Count: 0b}, {id: "minecraft:dirt", Count: 0b, tag: {Damage: 1}}, {id: "minecraft:dirt"}, {}, {id: 5, Count: 1b}, {id: "scute", Count: -1b}, {id: "scute", Count: 1.9f}], "1": [],
+    "2": [{id: "minecraft:shulker_box", Count: 1b, tag: {BlockEntityTag: {Items: [{Slot: 0b, id: "minecraft:air", Count: 1b}, {Slot: 1b, id: "minecraft:shulker_box", Count: 1b, tag: {BlockEntityTag: {Items: [{id: "minecraft:stone", Count: 0b, Slot: 1b}]}}}]}}}], DataVersion: 3463}

@@ -1,0 +1,53 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {
+            id: "minecraft:villager",
+            attributes: [{id: "minecraft:follow_range", base: 48.0d}, {id: "minecraft:max_health", base: 48.0d}]
+        },
+        {
+            id: "minecraft:bee",
+            attributes: [{id: "minecraft:follow_range", base: 48.0d}, {id: "minecraft:max_health", base: 48.0d}]
+        },
+        {
+            id: "minecraft:allay",
+            attributes: [{id: "minecraft:follow_range", base: 48.0d}, {id: "minecraft:max_health", base: 48.0d}]
+        },
+        {
+            id: "minecraft:llama",
+            attributes: [{id: "minecraft:follow_range", base: 40.0d}, {id: "minecraft:max_health", base: 40.0d}]
+        },
+        {
+            id: "minecraft:piglin_brute",
+            attributes: [{id: "minecraft:follow_range", base: 16.0d}, {id: "minecraft:max_health", base: 16.0d}]
+        },
+        {
+            id: "minecraft:warden",
+            attributes: [{id: "minecraft:follow_range", base: 16.0d}, {id: "minecraft:max_health", base: 16.0d}]
+        },
+        {
+            id: "minecraft:trader_llama",
+            attributes: [{id: "minecraft:follow_range", base: 40.0d}, {id: "minecraft:max_health", base: 40.0d}]
+        },
+        {
+            id: "villager",
+            attributes: [
+                {
+                    id: "follow_range",
+                    base: 48,
+                    modifiers: [{id: "a:b", amount: 1.0d, operation: "add_value"}]
+                },
+                {id: "minecraft:follow_range"},
+                {id: "minecraft:follow_range", base: "48"},
+                {id: "minecraft:follow_range", base: 12.5f},
+                {base: 48.0d},
+                {id: "Bad Id", base: 48},
+                5
+            ]
+        },
+        {id: "minecraft:warden", attributes: "x"},
+        {id: "minecraft:bee", attributes: {id: "minecraft:follow_range", base: 48.0d}},
+        {id: "minecraft:allay", attributes: [I; 1, 2]},
+        {id: "minecraft:llama"}
+    ]
+}

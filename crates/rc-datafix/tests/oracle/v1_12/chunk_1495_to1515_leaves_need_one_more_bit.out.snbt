@@ -1,0 +1,30 @@
+{
+    Level: {
+        Sections: [
+            {
+                BlockStates: [L; 0, 0, 0, -9223372036854775808, 256, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3013672028691362816, 988, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Properties: {axis: "y"}, Name: "minecraft:oak_log"},
+                    {Properties: {persistent: "false", distance: "7"}, Name: "minecraft:oak_leaves"},
+                    {Name: "minecraft:white_wool"},
+                    {Name: "minecraft:orange_wool"},
+                    {Name: "minecraft:magenta_wool"},
+                    {Name: "minecraft:light_blue_wool"},
+                    {Name: "minecraft:yellow_wool"},
+                    {Name: "minecraft:lime_wool"},
+                    {Name: "minecraft:pink_wool"},
+                    {Name: "minecraft:gray_wool"},
+                    {Name: "minecraft:light_gray_wool"},
+                    {Name: "minecraft:cyan_wool"},
+                    {Name: "minecraft:purple_wool"},
+                    {Name: "minecraft:blue_wool"},
+                    {Name: "minecraft:brown_wool"},
+                    {Properties: {persistent: "false", distance: "1"}, Name: "minecraft:oak_leaves"}
+                ],
+                Y: 0b
+            }
+        ]
+    },
+    DataVersion: 1495
+}

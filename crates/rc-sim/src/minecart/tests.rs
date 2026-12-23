@@ -140,7 +140,7 @@ fn powered_rail_start_and_push() {
 }
 
 /// Mounting by right click (seat at + 0.1875 − 0.6), dismounting while sneaking onto a free cell beside,
-/// 60-tick delay before mounting again.
+/// no delay before mounting again (the player's own dismount clears it).
 #[test]
 fn player_mount_and_dismount() {
     let Some(mut s) = open("cart-ride") else { return };
@@ -161,10 +161,7 @@ fn player_mount_and_dismount() {
     step(&mut s, 1);
     assert_eq!(s.pcart.vehicle, None, "dismounted while sneaking");
     assert!(s.cart_ref(id).unwrap().passengers.is_empty());
-    // 60 at the dismount (minecart's tick, in the entity walk), then one tick off in the
-    // player's own tick after the world, like the game (L10-ORDER: before, the player's
-    // countdown ran before the minecarts and this read 60).
-    assert_eq!(s.mobs.mounts.riding.boarding_cooldown, 59);
+    assert_eq!(s.mobs.mounts.riding.boarding_cooldown, 0);
     // Dismount cell: beside the minecart (not on it), stone floor.
     let c = s.cart_ref(id).unwrap();
     let d = ((s.pos[0] - c.pos[0]).powi(2) + (s.pos[2] - c.pos[2]).powi(2)).sqrt();
@@ -512,7 +509,9 @@ fn boards_a_mob_and_saves() {
     let o = origin(&s);
     track(&mut s, o, 14);
     let [x0, y0, z0] = o;
-    cmd(&mut s, &format!("summon minecraft:pig {} {} {} {{NoAI:1b}}", f64::from(x0 + 4) + 0.5, y0, f64::from(z0) + 0.5));
+    // A cart stops against a creature and takes only what lies within 0.2 of it at the end of a tick:
+    // after three ticks it stands 0.11 from this pig.
+    cmd(&mut s, &format!("summon minecraft:pig {} {} {} {{NoAI:1b}}", f64::from(x0) + 2.7, y0, f64::from(z0) + 0.5));
     let cp = [f64::from(x0) + 0.5, f64::from(y0), f64::from(z0) + 0.5];
     cmd(&mut s, &format!("summon minecraft:minecart {} {} {} {{Motion:[0.4d,0.0d,0.0d]}}", cp[0], cp[1], cp[2]));
     let E::Other(id) = last_of(&s, "minecraft:minecart") else { panic!() };
@@ -656,9 +655,9 @@ fn projectile_hit() {
     cmd(&mut s, &format!("summon minecraft:minecart {} {} {}", cp[0], cp[1], cp[2]));
     let E::Other(id) = last_of(&s, "minecraft:minecart") else { panic!() };
     let t = crate::projectiles::physics::Target::Cart(id);
-    assert!(s.hurt_other(t, "minecraft:arrow", None, 3.0));
+    assert!(s.hurt_other(t, "minecraft:arrow", None, 3.0, ((0.0, 0.0), false)));
     assert_eq!(s.cart_ref(id).map(|c| c.damage), Some(30.0));
-    assert!(s.hurt_other(t, "minecraft:arrow", None, 2.0));
+    assert!(s.hurt_other(t, "minecraft:arrow", None, 2.0, ((0.0, 0.0), false)));
     assert!(s.cart_ref(id).is_none(), "broken beyond 40");
 }
 
@@ -817,12 +816,12 @@ fn tnt_and_direct_source() {
     cmd(&mut s, &format!("summon minecraft:tnt_minecart {} {} {}", cp[0], cp[1], cp[2]));
     let E::Other(a) = last_of(&s, "minecraft:tnt_minecart") else { panic!() };
     let t = crate::projectiles::physics::Target::Cart(a);
-    assert!(s.with_direct(Some(false), |s| s.hurt_other(t, "minecraft:explosion", None, 10.0)));
+    assert!(s.with_direct(Some(false), |s| s.hurt_other(t, "minecraft:explosion", None, 10.0, ((0.0, 0.0), false))));
     assert!(s.cart_ref(a).is_none(), "broken and dropped, not primed");
     cmd(&mut s, &format!("summon minecraft:tnt_minecart {} {} {}", cp[0] + 1.0, cp[1], cp[2]));
     let E::Other(b) = last_of(&s, "minecraft:tnt_minecart") else { panic!() };
     let t = crate::projectiles::physics::Target::Cart(b);
-    assert!(s.with_direct(Some(true), |s| s.hurt_other(t, "minecraft:arrow", None, 1.0)));
+    assert!(s.with_direct(Some(true), |s| s.hurt_other(t, "minecraft:arrow", None, 1.0, ((0.0, 0.0), false))));
     assert!(s.cart_ref(b).is_some_and(|c| c.fuse >= 0), "burning projectile: primed");
 }
 
@@ -1152,7 +1151,7 @@ fn tracking_a_seated_player_builds_no_list() {
     let least = (0..6)
         .map(|_| {
             let start = crate::test_alloc::allocations();
-            assert!(s.cart_visible(&c));
+            assert!(s.cart_shown_from(&c).is_some());
             let range_test = crate::test_alloc::allocations();
             s.cart_send_changes(&mut c);
             (crate::test_alloc::allocations() - range_test).saturating_sub(range_test - start)

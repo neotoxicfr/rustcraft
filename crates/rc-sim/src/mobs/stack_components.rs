@@ -41,6 +41,11 @@ fn index_in(names: &[&str], name: &str) -> Option<i32> {
     names.iter().position(|n| *n == name).map(|i| i as i32)
 }
 
+/// Name number `i` of a table.
+fn name_in<'n>(names: &[&'n str], i: i32) -> Option<&'n str> {
+    names.get(usize::try_from(i).ok()?).copied()
+}
+
 fn dye_index(name: &str) -> Option<i32> {
     index_in(&DYES, name)
 }
@@ -144,6 +149,49 @@ impl Server {
             _ => return None,
         }
         Some(())
+    }
+
+    /// The value `m`'s species has for one of its components (named without `minecraft:`), as the
+    /// component is written; `None` when the species has none. The other way round of
+    /// `apply_species_component`.
+    pub(crate) fn species_component(&self, m: &Mob, component: &str) -> Option<Nbt> {
+        let variant = m.variant;
+        let name = match (m.kind, component) {
+            (Kind::Pig, "pig/variant" | "pig/sound_variant")
+            | (Kind::Cow, "cow/variant" | "cow/sound_variant")
+            | (Kind::Chicken, "chicken/variant" | "chicken/sound_variant")
+            | (Kind::Wolf, "wolf/variant" | "wolf/sound_variant")
+            | (Kind::Cat, "cat/variant" | "cat/sound_variant") => {
+                self.registered_variant_name(m, component.ends_with("/sound_variant"))?
+            }
+            (Kind::Wolf, "wolf/collar") | (Kind::Cat, "cat/collar") => name_in(&DYES, m.collar)?,
+            (Kind::Sheep, "sheep/color") => name_in(&DYES, i32::from(m.wool))?,
+            // Not dyed (16): no colour at all.
+            (Kind::Shulker, "shulker/color") => name_in(&DYES, i32::from(m.end.color))?,
+            (Kind::Frog, "frog/variant") => m.bm.frog_variant.as_deref()?,
+            (Kind::ZombieNautilus, "zombie_nautilus/variant") => m.sea.variant_name.as_deref()?,
+            (Kind::Mooshroom, "mooshroom/variant") => name_in(&MOOSHROOM_VARIANTS, variant)?,
+            (Kind::Fox, "fox/variant") => name_in(&FOX_VARIANTS, variant)?,
+            (Kind::Parrot, "parrot/variant") => name_in(&PARROT_VARIANTS, variant)?,
+            (Kind::Axolotl, "axolotl/variant") => name_in(&AXOLOTL_VARIANTS, variant)?,
+            (Kind::Llama | Kind::TraderLlama, "llama/variant") => name_in(&LLAMA_VARIANTS, variant)?,
+            (Kind::Salmon, "salmon/size") => name_in(&SALMON_SIZES, variant)?,
+            (Kind::Rabbit, "rabbit/variant") => RABBIT_VARIANTS.iter().find(|(_, id)| *id == variant)?.0,
+            // Without its markings.
+            (Kind::Horse, "horse/variant") => name_in(&HORSE_COLORS, (variant & 0xFF) % HORSE_COLORS.len() as i32)?,
+            (Kind::TropicalFish, "tropical_fish/pattern") => {
+                let [pattern, ..] = tropical_fish_parts(variant);
+                PATTERN_NAMES[PATTERNS.iter().position(|p| *p == pattern)?]
+            }
+            (Kind::TropicalFish, "tropical_fish/base_color") => name_in(&DYES, tropical_fish_parts(variant)[1])?,
+            (Kind::TropicalFish, "tropical_fish/pattern_color") => name_in(&DYES, tropical_fish_parts(variant)[2])?,
+            (Kind::Villager | Kind::ZombieVillager, "villager/variant") => {
+                return Some(Nbt::String(full_id(name_in(&VILLAGER_TYPES, m.villager[0])?)));
+            }
+            (Kind::SulfurCube, "sulfur_cube_content") => return Some(m.equipment[BODY].as_ref()?.to_nbt(None)),
+            _ => return None,
+        };
+        Some(Nbt::String(name.to_owned()))
     }
 
     fn registry_index(&self, registry: &str, id: &str) -> Option<i32> {

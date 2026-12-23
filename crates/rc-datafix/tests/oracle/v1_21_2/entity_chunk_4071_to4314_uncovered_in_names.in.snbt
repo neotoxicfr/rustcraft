@@ -1,0 +1,7 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {id: "minecraft:pig", CustomName: {text: "x", hover_event: {action: "show_item", id: "stone", components: {"minecraft:entity_data": {id: "strider", Saddle: 1b, HandItems: ["stick"], FallDistance: 1.0f}}}}},
+        {id: "minecraft:pig", HandItems: [{id: "stick", count: 1, components: {"minecraft:entity_data": {id: "strider", Saddle: 1b, HandItems: ["stick"], FallDistance: 1.0f}}}], Saddle: 1b}
+    ]
+}

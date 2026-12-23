@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
@@ -16,6 +17,7 @@ use winit::keyboard::KeyCode;
 
 use crate::gui::Gui;
 use crate::options::Options;
+use crate::pack_stack::FolderWatch;
 use crate::server_list::Column;
 use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
 use crate::world_list::{In, Job, Msg, background, colored, feed, italic, saves_dir, t};
@@ -415,7 +417,7 @@ impl ItemIcons {
             env: &self.env,
             pt: 0.0,
         };
-        crate::special::item(gui, &it, &stack, x as f32, y as f32);
+        crate::special::fake_item(gui, &it, &stack, x as f32, y as f32);
     }
 }
 
@@ -755,9 +757,7 @@ impl CreateWorld {
                 let (x0, y0) = ((w - 210) / 2, TAB_H + (area - 117).max(0) / 6);
                 self.origin = (x0, y0);
                 let mut f = TextField::new(Vec::new());
-                f.text = self.name.chars().collect();
-                f.cursor = f.text.len();
-                f.anchor = f.cursor;
+                f.replace(self.name.chars().collect(), usize::MAX);
                 let mut name = Widget::new(NAME, Kind::Field(Box::new(f)), x0 + 1, y0 + 13, 208, 20, Vec::new());
                 self.name_tooltip(gui, &mut name);
                 v.push(name);
@@ -823,9 +823,7 @@ impl CreateWorld {
                 cu.active = self.customizable();
                 v.push(cu);
                 let mut f = TextField::new(chars(&t(gui, "selectWorld.seedInfo")));
-                f.text = self.seed.chars().collect();
-                f.cursor = f.text.len();
-                f.anchor = f.cursor;
+                f.replace(self.seed.chars().collect(), usize::MAX);
                 v.push(Widget::new(SEED, Kind::Field(Box::new(f)), x0, y0 + 41, 308, 20, Vec::new()));
                 let mut st = Widget::new(
                     STRUCTURES,
@@ -1683,12 +1681,14 @@ struct PackSelect {
     size: (i32, i32),
     /// Scrolling of the available and selected lists (wheel: half an entry per notch).
     scroll: [f32; 2],
+    /// Scroll bar held by the mouse: selected list or not, last ordinate of the mouse.
+    held_bar: Option<(bool, f32)>,
     selected: Vec<String>,
-    /// The creation's pack folder and the packs it holds, read again every second (the player may
-    /// change it from the opened folder) and after a drop.
+    /// The creation's pack folder and the packs it holds, read again once `watch` saw it change
+    /// (the player may change it from the opened folder) and after a drop.
     folder: Option<PathBuf>,
     folder_packs: Vec<rc_sim::packs::Pack>,
-    scanned: Option<std::time::Instant>,
+    watch: Option<FolderWatch>,
     /// Files dropped on the screen, waiting for the confirmation that copies them.
     drop_confirm: Option<(Vec<PathBuf>, Box<Column>)>,
 }
@@ -1698,23 +1698,43 @@ const DROP_NO: u32 = 2;
 
 impl PackSelect {
     fn new(packs: &[String], folder: Option<PathBuf>) -> PackSelect {
+        let watch = folder.clone().map(|dir| {
+            let mut w = FolderWatch::new(dir, Instant::now());
+            w.blind = !rc_data::opt_switch!("RUSTCRAFT_OPT_PACK_FOLDER_WATCH");
+            w
+        });
         let mut s = PackSelect {
             panel: Panel::default(),
             size: (-1, -1),
             scroll: [0.0; 2],
+            held_bar: None,
             selected: packs.to_vec(),
             folder,
             folder_packs: Vec::new(),
-            scanned: None,
+            watch,
             drop_confirm: None,
         };
         s.rescan();
         s
     }
 
+    /// Packs of the folder read again. Like in the game, a selected one still there stays as it was
+    /// shown: only the available ones take their new description.
     fn rescan(&mut self) {
+        let shown = std::mem::take(&mut self.folder_packs);
         self.folder_packs = self.folder.as_deref().map(rc_sim::packs::folder_packs).unwrap_or_default();
-        self.scanned = Some(std::time::Instant::now());
+        for old in shown.into_iter().filter(|p| self.selected.contains(&p.id)) {
+            if let Some(new) = self.folder_packs.iter_mut().find(|p| p.id == old.id) {
+                *new = old;
+            }
+        }
+    }
+
+    /// Every frame: packs read again if their folder changed.
+    fn refresh(&mut self, now: Instant) {
+        if self.watch.as_mut().is_some_and(|w| w.due(now)) {
+            self.rescan();
+        }
     }
 
     /// Packs not chosen, sorted by id like the game's list: the game's own and the folder's.
@@ -1759,7 +1779,9 @@ impl PackSelect {
                 eprintln!("data pack {}: not copied ({e})", f.display());
             }
         }
-        self.rescan();
+        if let Some(w) = &mut self.watch {
+            w.changed_here(Instant::now());
+        }
     }
 
     fn list_x(&self, right: bool) -> i32 {
@@ -1778,6 +1800,36 @@ impl PackSelect {
 
     fn max_scroll(&self, n: usize) -> f32 {
         (4 + P_TITLE + n as i32 * P_ENTRY + 4 - (self.list_bottom() - P_HEADER)).max(0) as f32
+    }
+
+    /// Scroll bar of a list.
+    fn bar(&self, right: bool) -> widgets::Bar {
+        let content = 4 + P_TITLE + self.len(right) as i32 * P_ENTRY + 4;
+        widgets::Bar { x: self.list_x(right) + P_W - 6, y: P_HEADER, h: self.list_bottom() - P_HEADER, content }
+    }
+
+    /// The scroll bars follow the mouse that holds them; true when `i` is the press on one of them.
+    fn bar_input(&mut self, i: &In<'_>) -> bool {
+        match *i {
+            In::Press(m, 0, _) => {
+                let hit = |&right: &bool| m.0 < (self.list_x(right) + P_W) as f32 && self.bar(right).over(m);
+                self.held_bar = [false, true].into_iter().find(hit).map(|right| (right, m.1));
+                self.held_bar.is_some()
+            }
+            In::Motion((_, my)) => {
+                if let Some((right, last)) = self.held_bar {
+                    self.held_bar = Some((right, my));
+                    let k = usize::from(right);
+                    self.scroll[k] = self.bar(right).dragged(f64::from(self.scroll[k]), last, my) as f32;
+                }
+                false
+            }
+            In::Release => {
+                self.held_bar = None;
+                false
+            }
+            _ => false,
+        }
     }
 
     fn len(&self, right: bool) -> usize {
@@ -1828,6 +1880,9 @@ impl PackSelect {
             if m.0 < x || m.0 >= x + P_W as f32 {
                 continue;
             }
+            if self.bar(right).over(m) {
+                return None;
+            }
             for i in 0..self.len(right) {
                 let y = self.entry_y(right, i) as f32;
                 if m.1 >= y - 2.0 && m.1 < y + 34.0 {
@@ -1855,6 +1910,10 @@ impl PackSelect {
         if let In::Wheel(m, dy) = i
             && self.wheel(*m, *dy)
         {
+            return SubOut::None;
+        }
+        if self.bar_input(i) {
+            self.panel.keyboard = false;
             return SubOut::None;
         }
         if let In::Press(m, 0, _) = i
@@ -1893,10 +1952,7 @@ impl PackSelect {
         if let Some((_, c)) = &mut self.drop_confirm {
             return c.draw(gui, q, o, mouse, time);
         }
-        // The folder may change from outside (opened by the player): read again once a second.
-        if self.scanned.is_none_or(|s| s.elapsed().as_secs_f32() >= 1.0) {
-            self.rescan();
-        }
+        self.refresh(Instant::now());
         self.layout(gui);
         background(gui, o);
         let (w, h) = self.size;
@@ -1944,6 +2000,7 @@ impl PackSelect {
                         format!("transferable_list/{base}")
                     };
                     gui.sprite(&name, f(cx), f(cy), 32.0, 32.0, 0xffff_ffff);
+                    widgets::button_cursor(over, true);
                 }
                 let (name, mut desc) = match self.folder_pack(id) {
                     // A pack of the folder: its name and the description of its `pack.mcmeta`.
@@ -1975,6 +2032,7 @@ impl PackSelect {
                 let by = P_HEADER + (self.scroll[k] * (lh - bar_h) as f32 / max) as i32;
                 gui.sprite("widget/scroller", bx, f(by), 6.0, f(bar_h), 0xffff_ffff);
             }
+            self.bar(right).cursor(mouse, self.held_bar.is_some_and(|(r, _)| r == right));
         }
         gui.sprite_tiled("bg/header_separator", 0.0, f(P_HEADER - 2), f(w), f(P_HEADER), 32.0, 2.0, 0.0, 0.0);
         gui.sprite_tiled("bg/footer_separator", 0.0, f(h - P_FOOTER), f(w), f(h - P_FOOTER + 2), 32.0, 2.0, 0.0, 0.0);
@@ -2151,6 +2209,9 @@ const PR_EXPORT: u32 = 1;
 const PR_SELECT: u32 = 2;
 const PR_CANCEL: u32 = 3;
 
+/// `FlatPresets::size` once a preset of the list is picked, until the next layout.
+const PRESET_PICKED: (i32, i32) = (-2, -2);
+
 struct FlatPresets {
     panel: Panel,
     size: (i32, i32),
@@ -2165,17 +2226,26 @@ impl FlatPresets {
         FlatPresets { panel: Panel::default(), size: (-1, -1), base: current.clone(), text, icons: None }
     }
 
+    /// Sharing field: shows the end of the text, or its start for a preset picked in the list.
+    fn export_field(&self, picked: bool) -> TextField {
+        let mut f = TextField::new(Vec::new());
+        f.max_len = 1230;
+        f.set_value(&self.text);
+        if picked {
+            f.move_to(0, false);
+        }
+        f
+    }
+
     fn layout(&mut self, gui: &Gui, n: usize) {
         let size = (gui.width as i32, gui.height as i32);
         if self.size == size && self.panel.list.as_ref().is_some_and(|l| l.entries.len() == n) {
             return;
         }
+        let picked = self.size == PRESET_PICKED;
         self.size = size;
         let (w, h) = size;
-        let mut f = TextField::new(Vec::new());
-        f.text = self.text.chars().collect();
-        f.max_len = 1230;
-        let export = Widget::new(PR_EXPORT, Kind::Field(Box::new(f)), 50, 40, w - 100, 20, Vec::new());
+        let export = Widget::new(PR_EXPORT, Kind::Field(Box::new(self.export_field(picked))), 50, 40, w - 100, 20, Vec::new());
         let mut sel =
             Widget::button(PR_SELECT, w / 2 - 155, h - 28, 150, &t(gui, "createWorld.customize.presets.select"));
         let old = self.panel.list.take();
@@ -2206,7 +2276,7 @@ impl FlatPresets {
         }
         for e in ev {
             let out = self.on_event(e, biomes, presets);
-            if self.size == (-2, -2) {
+            if self.size == PRESET_PICKED {
                 self.layout(gui, presets.len());
             }
             if !matches!(out, SubOut::None) {
@@ -2225,7 +2295,7 @@ impl FlatPresets {
                 if let Some(p) = presets.get(k) {
                     self.base = p.settings.clone();
                     self.text = flat_text(&p.settings);
-                    self.size = (-2, -2);
+                    self.size = PRESET_PICKED;
                 }
             }
             Event::Edit(PR_EXPORT) => {
@@ -2390,9 +2460,7 @@ impl Buffet {
         self.refill(gui, biomes);
         let (w, h) = size;
         let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "createWorld.customize.buffet.search"))));
-        field.text = self.filter.chars().collect();
-        field.cursor = field.text.len();
-        field.anchor = field.cursor;
+        field.replace(self.filter.chars().collect(), usize::MAX);
         // Header of 40: title (9) + 3 + search (15) centred, rounded to nearest (y 7, 19).
         let search =
             Widget::new(B_SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, BUFFET_TITLE_Y + 12, 200, 15, Vec::new());
@@ -2489,6 +2557,9 @@ impl Buffet {
         });
     }
 }
+
+#[cfg(test)]
+mod pack_folder_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2719,6 +2790,29 @@ mod tests {
         assert!(!s.wheel((10.0, y), -1.0), "outside the lists");
     }
 
+    /// The scroll bar of a list is taken by the mouse, without removing the pack drawn beside it, and
+    /// scrolls that list alone until the release.
+    #[test]
+    fn pack_list_scroll_bar_is_dragged() {
+        let ids: Vec<String> = (0..20).map(|i| format!("file/p{i:02}")).collect();
+        let mut s = PackSelect::new(&ids, None);
+        s.size = (854, 480);
+        let x = s.list_x(true) as f32 + P_W as f32 - 3.0;
+        assert!(!s.bar_input(&In::Press((x - 10.0, 100.0), 0, false)), "beside the bar");
+        assert!(!s.bar_input(&In::Press((x, 100.0), 1, false)), "right button");
+        assert_eq!(s.hit((x, 100.0)), None, "no pack under the bar");
+        assert!(s.bar_input(&In::Press((x, 100.0), 0, false)));
+        s.bar_input(&In::Motion((x, 150.0)));
+        // 741 of content in 398: a handle of 213, 343 of scroll for 185 of free height.
+        assert!((s.scroll[1] - 50.0 * 343.0 / 185.0).abs() < 1e-3, "{}", s.scroll[1]);
+        s.bar_input(&In::Motion((x, 470.0)));
+        assert_eq!(s.scroll, [0.0, 343.0]);
+        s.bar_input(&In::Release);
+        s.bar_input(&In::Motion((x, 100.0)));
+        assert_eq!(s.scroll[1], 343.0);
+        assert!(!s.bar_input(&In::Press((s.list_x(false) as f32 + 197.0, 100.0), 0, false)), "nothing to scroll");
+    }
+
     /// Re-creation: the original world's packs fill the screen's folder; none: no folder made.
     #[test]
     fn recreation_copies_the_world_packs_into_the_folder() {
@@ -2881,6 +2975,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The sharing field shows the end of a long preset, the cursor there; picked in the list, its start.
+    /// Before, the cursor stayed at the start and the typed text went in front.
+    #[test]
+    fn flat_sharing_field_has_its_cursor_at_the_end() {
+        let mut p = FlatPresets::new(&default_flat());
+        p.text = "minecraft:bedrock,".repeat(80);
+        let f = p.export_field(false);
+        assert_eq!((f.text.len(), f.cursor, f.anchor), (1230, 1230, 1230));
+        assert_eq!(f.first_shown(100), 1230 - 100 / 6);
+        let f = p.export_field(true);
+        assert_eq!((f.cursor, f.anchor, f.first_shown(100)), (0, 0, 0));
     }
 
     #[test]

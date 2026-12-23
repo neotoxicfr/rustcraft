@@ -496,6 +496,12 @@ impl Assets {
         None
     }
 
+    /// True if a pack provides `path`, which is not read.
+    pub(crate) fn has(&self, path: &str) -> bool {
+        let known = self.store.as_ref().and_then(|s| s.knows(path));
+        known.unwrap_or_else(|| self.rank_of(path).is_some())
+    }
+
     /// First pack that has `path` among `sources` (top to bottom), stopping at the filter.
     fn first_of(sources: &[Source], path: &str) -> Option<Vec<u8>> {
         for s in sources {
@@ -624,6 +630,18 @@ impl Assets {
 /// `minecraft:block/stone` → (`minecraft`, `block/stone`); without namespace → `minecraft`.
 pub fn split_id(id: &str) -> (&str, &str) {
     id.split_once(':').unwrap_or(("minecraft", id))
+}
+
+/// Identifier read like the game, as `<namespace>:<path>`; `None` if it is not one.
+pub fn read_id(v: Option<&serde_json::Value>) -> Option<String> {
+    let id = v?.as_str().filter(|id| crate::font::valid_id(id))?;
+    let (ns, path) = split_id(id);
+    Some(format!("{}:{path}", if ns.is_empty() { "minecraft" } else { ns }))
+}
+
+/// Integer read like the game: truncated number, never a boolean.
+pub fn read_int(v: &serde_json::Value) -> Option<i32> {
+    v.as_f64().map(|x| x as i32)
 }
 
 /// Test packs written in the temporary folder (the worktree's under the build queue).

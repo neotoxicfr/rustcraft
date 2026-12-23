@@ -39,8 +39,9 @@ pub struct SignDraw {
     /// Block light (block × 16 | sky × 16 << 8).
     pub light: u32,
     pub hanging: bool,
-    /// Distance² between the camera and the block center.
-    pub d2: f64,
+    /// Glowing text outlined in every colour: whoever the camera is on stands within 16 blocks of
+    /// the block center, or looks through a spyglass.
+    pub near: bool,
 }
 
 /// Old path: one instance per glyph.
@@ -517,8 +518,8 @@ impl BlockText {
                     rev: generation(e),
                     matrix: d.faces[side],
                     light: if face.glowing { FULL_BRIGHT } else { d.light },
-                    // Outline: black, or camera within 16 blocks.
-                    outline: face.glowing && (face.color == 15 || d.d2 < 256.0),
+                    // Outline: black, or seen from near.
+                    outline: face.glowing && (face.color == 15 || d.near),
                 };
                 self.lists.push(&draw, view, || build(gui, queue, face, d.hanging));
             }

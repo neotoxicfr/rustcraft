@@ -1,0 +1,170 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:shield",
+            Count: 1b,
+            tag: {
+                Damage: 0,
+                BlockEntityTag: {
+                    id: "minecraft:banner",
+                    Patterns: [{Pattern: "cs", Color: 15}, {Pattern: "bo"}],
+                    Base: 11
+                }
+            }
+        },
+        {
+            id: "minecraft:blue_banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {CustomName: "{\"text\":\"Flag\"}", id: "minecraft:banner", Base: 4}}
+        },
+        {id: "minecraft:enchanting_table", Count: 1b, tag: {BlockEntityTag: {CustomName: "x"}}},
+        {
+            id: "minecraft:enchanting_table",
+            Count: 1b,
+            tag: {BlockEntityTag: {CustomName: "{\"text\":\"x\"}", id: "minecraft:enchanting_table"}}
+        },
+        {
+            id: "minecraft:oak_boat",
+            Count: 1b,
+            tag: {EntityTag: {CustomName: "y", id: "minecraft:oak_boat"}}
+        },
+        {
+            id: "minecraft:item_frame",
+            Count: 1b,
+            tag: {
+                EntityTag: {Item: {id: "minecraft:cobweb", Count: 1b}, Facing: 3b, id: "minecraft:item_frame"}
+            }
+        },
+        {id: "minecraft:note_block", Count: 1b, tag: {}},
+        {id: "minecraft:flower_pot", Count: 1b, tag: {display: {Name: "{\"text\":\"Pot\"}"}}},
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {
+                EntityTag: {id: "minecraft:nope"},
+                Enchantments: [{lvl: 1s, id: "minecraft:sharpness"}]
+            }
+        },
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {BlockEntityTag: {Items: [{id: "minecraft:web", Count: 1b}]}}
+        },
+        {
+            id: "minecraft:dispenser",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}], id: "minecraft:dispenser"}
+            }
+        },
+        {
+            id: "minecraft:trapped_chest",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {
+                    CustomName: "{\"text\":\"T\"}",
+                    Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                    id: "minecraft:chest"
+                }
+            }
+        },
+        {
+            id: "minecraft:jukebox",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {
+                    Record: 2256,
+                    id: "minecraft:jukebox",
+                    RecordItem: {id: "minecraft:music_disc_13", Count: 1b}
+                }
+            }
+        },
+        {
+            id: "minecraft:command_block",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {CustomName: "{\"text\":\"@\"}", Command: "say a", id: "minecraft:command_block"}
+            }
+        },
+        {
+            id: "minecraft:wither_skeleton_skull",
+            Count: 1b,
+            tag: {BlockEntityTag: {SkullType: 1b, id: "minecraft:skull"}}
+        },
+        {
+            id: "minecraft:white_bed",
+            Count: 1b,
+            tag: {BlockEntityTag: {color: 0, id: "minecraft:bed"}}
+        },
+        {
+            id: "minecraft:shulker_box",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {
+                    CustomName: "{\"text\":\"Outer\"}",
+                    Items: [
+                        {
+                            Slot: 0b,
+                            id: "minecraft:light_gray_shulker_box",
+                            Count: 1b,
+                            tag: {
+                                BlockEntityTag: {
+                                    Items: [
+                                        {
+                                            Slot: 3b,
+                                            id: "minecraft:diamond_sword",
+                                            Count: 1b,
+                                            tag: {
+                                                Damage: 9,
+                                                display: {Name: "{\"text\":\"Cut\"}"},
+                                                Enchantments: [{lvl: 5s, id: "minecraft:sharpness"}]
+                                            }
+                                        }
+                                    ],
+                                    id: "minecraft:shulker_box"
+                                }
+                            }
+                        },
+                        {
+                            Slot: 1b,
+                            id: "minecraft:written_book",
+                            Count: 1b,
+                            tag: {title: "t", author: "a", pages: ["{\"text\":\"a\"}"]}
+                        }
+                    ],
+                    id: "minecraft:shulker_box"
+                }
+            }
+        },
+        {
+            id: "minecraft:diamond_pickaxe",
+            Count: 1b,
+            tag: {
+                Damage: 0,
+                CanPlaceOn: ["minecraft:air", "minecraft:stone", "minecraft:white_wool"],
+                CanDestroy: [
+                    "minecraft:oak_log",
+                    "minecraft:stone",
+                    "%%FILTER_ME%%",
+                    "mymod:ore",
+                    "minecraft:Bad",
+                    "minecraft:oak_leaves",
+                    "minecraft:furnace",
+                    "minecraft:shulker_box",
+                    "minecraft:air",
+                    "minecraft:stone",
+                    "minecraft:air",
+                    "minecraft:air",
+                    "minecraft:potatoes"
+                ]
+            }
+        },
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {CanPlaceOn: "minecraft:grass", CanDestroy: ["minecraft:grass", {}]}
+        },
+        {id: "minecraft:stone", Count: 1b, tag: {CanPlaceOn: [], CanDestroy: []}}
+    ],
+    DataVersion: 1343
+}

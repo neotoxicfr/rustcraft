@@ -1,0 +1,20 @@
+{
+    DataVersion: 2208,
+    Sections: {
+        4: {
+            Valid: 1b,
+            Records: [
+                {type: "minecraft:bee_hive", pos: [I; 0, 64, 0], free_tickets: 0},
+                {type: "bee_hive"},
+                {type: "home"},
+                {type: 5},
+                {},
+                7
+            ]
+        },
+        5: {Records: []},
+        6: {Valid: 0b, Records: 5},
+        7: 5
+    },
+    Valid: 1b
+}

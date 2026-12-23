@@ -468,20 +468,9 @@ fn make(p: &mut Probe, ty: &str) {
             p.s.slots[slot] = Some(Stack { id: "minecraft:fishing_rod".into(), count: 1, components: None });
             assert!(p.s.fishing_rod_use(0), "bobber not cast");
         }
-        "llama_spit" => p.s.mobs.mounts.spits.push(crate::mobs::mounts::llama::Spit {
-            id,
-            owner: -1,
-            pos,
-            vel: [0.0; 3],
-            yaw: 0.0,
-            pitch: 0.0,
-            rng: crate::mobs::jrand::JRand::new(1),
-            removed: false,
-            left_owner: true,
-            tick: 0,
-            rank: crate::walk::next_rank(),
-            kept: Default::default(),
-        }),
+        "llama_spit" => {
+            p.s.put_spit(-1, pos, [0.0; 3], 0, true);
+        }
         "evoker_fangs" => p.s.mobs.ill.fangs.push(crate::mobs::illagers::spells::Fangs {
             id,
             pos,
@@ -781,7 +770,7 @@ fn a_killed_item_is_the_source_of_its_event() {
         p.s.mobs.rec.vib.log.clear();
         run(&mut p, "kill @e[type=item]");
         let heard: Vec<_> = p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:entity_die").map(|e| e.2).collect();
-        assert_eq!(heard, [Some(Src::Item { owner: None, dampens })], "{item}");
+        assert_eq!(heard, [Some(Src::Item { player: None, dampens })], "{item}");
         ticks(&mut p, 1);
     }
     finish(p, dir);

@@ -1,0 +1,12 @@
+{
+  DataVersion: 4314, Inventory: [
+    {id: "minecraft:stone", count: 1, components: {"minecraft:custom_name": {
+      text: "a", separator: {text: "", hover_event: {action: "show_item", id: "chain", components: {"minecraft:use_remainder": {id: "minecraft:chain"}}}},
+      extra: ["b", [{text: "", hover_event: {action: "show_text", value: {text: "", hover_event: {action: "show_item", id: "chain"}}}}]],
+      with: [{text: "", hover_event: {action: "show_item", id: "chain"}}],
+      hover_event: {action: "show_entity", id: "pig", uuid: "x", name: {text: "", hover_event: {action: "show_item", id: "chain"}}}
+    }}},
+    {id: "minecraft:stone", count: 1, components: {"minecraft:custom_name": {text: "", hover_event: {action: "minecraft:show_item", id: "chain"}, extra: [{text: "", hover_event: {action: "show_item", id: "chain"}}]}}},
+    {id: "minecraft:stone", count: 1, components: {"minecraft:custom_name": {text: "", extra: [{text: "", hover_event: {action: "show_item", id: "chain"}}, 5]}}}
+  ]
+}

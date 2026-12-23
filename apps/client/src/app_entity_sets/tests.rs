@@ -139,7 +139,7 @@ struct Scene {
     custom_name: Option<u16>,
     rng: Rng,
     next_id: i32,
-    frame: TagFrame,
+    frame: TagFrame<'static>,
     local_name: String,
     /// Holder names of the scene (team members, scores).
     holders: Vec<String>,
@@ -159,7 +159,16 @@ impl Scene {
             dims: (0..KINDS.len()).map(|i| [0.6, 1.0 + i as f32 * 0.1, 0.8 + i as f32 * 0.05, 1.1 + i as f32 * 0.1]).collect(),
             ..Default::default()
         };
-        let frame = TagFrame { eye: [0.3, 64.7, 0.1], pt: 0.25, target: None, hud_hidden: false, spectator: false };
+        let frame = TagFrame {
+            eye: [0.3, 64.7, 0.1],
+            pt: 0.25,
+            target: None,
+            hud_hidden: false,
+            spectator: false,
+            camera: None,
+            detached: false,
+            drawn: &|_| true,
+        };
         let mut s = Scene {
             ents,
             players: Default::default(),
@@ -410,12 +419,12 @@ impl Scene {
         let picked =
             every_entity::pick_tags(&self.ents, &self.players, (&self.scores, &self.local_name), &self.ids, &self.frame);
         let mut rec = Recorder::default();
-        every_entity::push_tags(&mut rec, &picked, &self.players, &self.ents.dims, &light, &self.frame, &self.scores, &self.ids);
+        every_entity::push_tags(&mut rec, &picked, (&self.ents, &self.players), &self.ents.dims, &light, &self.frame, &self.scores, &self.ids);
         rec.tags
     }
 
     fn new_tags(&self, from_subsets: bool, keys: Option<&mut BelowLineKeys>) -> Vec<Recorded> {
-        let rules = TagRules::new(&self.players, &self.scores, &self.ids, &self.local_name);
+        let rules = TagRules::new(&self.ents, &self.players, &self.scores, &self.ids, &self.local_name);
         let picked = pick_tags(&self.ents, &rules, &self.frame, from_subsets);
         let mut rec = Recorder::default();
         push_tags(&mut rec, &picked, &rules, &self.ents.dims, &light, &self.frame, keys);
@@ -424,7 +433,7 @@ impl Scene {
 
     /// Two tags at the same distance: the candidates hand over to the full walk.
     fn tags_tie(&self) -> bool {
-        let rules = TagRules::new(&self.players, &self.scores, &self.ids, &self.local_name);
+        let rules = TagRules::new(&self.ents, &self.players, &self.scores, &self.ids, &self.local_name);
         pick_tags_among_candidates(&self.ents, &rules, &self.frame).is_none()
     }
 }
@@ -490,7 +499,7 @@ fn below_line_keys_are_kept_while_their_stamp_holds() {
     s.frame.eye = [0.0, 64.0, 0.0];
     let mut keys = BelowLineKeys::default();
     let frame = |s: &Scene, keys: &mut BelowLineKeys, lang: &std::sync::Arc<rc_text::Lang>| {
-        let rules = TagRules::new(&s.players, &s.scores, &s.ids, &s.local_name);
+        let rules = TagRules::new(&s.ents, &s.players, &s.scores, &s.ids, &s.local_name);
         let picked = pick_tags(&s.ents, &rules, &s.frame, true);
         let mut rec = Recorder { lang: lang.clone(), tags: Vec::new() };
         push_tags(&mut rec, &picked, &rules, &s.ents.dims, &light, &s.frame, Some(keys));
@@ -651,7 +660,7 @@ fn mannequin_shows_its_description_below_the_name() {
     assert_eq!(mannequin_description(&e), None);
 }
 
-const CTX: TagCtx = TagCtx { picked: false, hud_hidden: false, spectator: false };
+const CTX: TagCtx = TagCtx { picked: false, hud_hidden: false, spectator: false, is_camera: false };
 
 fn shown(e: &entities::Entity, d2: f64, c: TagCtx) -> bool {
     tag_shown(e, d2, c, || false, |_| None)
@@ -781,7 +790,7 @@ fn bench_entity_sets() {
     for teams in [false, true] {
         let s = crowd(&data, 1_000, teams);
         let mut keys = BelowLineKeys::default();
-        let rules = TagRules::new(&s.players, &s.scores, &s.ids, &s.local_name);
+        let rules = TagRules::new(&s.ents, &s.players, &s.scores, &s.ids, &s.local_name);
         let pick_old = || every_entity::pick_tags(&s.ents, &s.players, (&s.scores, &s.local_name), &s.ids, &s.frame);
         let black_box = |v: Vec<_>| {
             std::hint::black_box(v);
@@ -795,7 +804,7 @@ fn bench_entity_sets() {
         let mut sink = KeptLayouts::default();
         let old_frame = |sink: &mut KeptLayouts| {
             let picked = pick_old();
-            every_entity::push_tags(sink, &picked, &s.players, &s.ents.dims, &light, &s.frame, &s.scores, &s.ids);
+            every_entity::push_tags(sink, &picked, (&s.ents, &s.players), &s.ents.dims, &light, &s.frame, &s.scores, &s.ids);
         };
         let tag_rows = [
             ("frame of tags, old code", measure(200, || old_frame(&mut sink))),

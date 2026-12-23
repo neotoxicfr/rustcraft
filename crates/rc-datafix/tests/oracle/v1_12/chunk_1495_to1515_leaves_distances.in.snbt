@@ -1,0 +1,20 @@
+{DataVersion: 1495, Level: {Sections: [
+{Y: 1b, SkyLight: [B; 1], Palette: [{Name: "minecraft:air"}, {Name: "minecraft:oak_leaves", Properties: {check_decay: "true", decayable: "true"}}, {Name: "minecraft:oak_leaves", Properties: {check_decay: "false", decayable: "false"}}],
+BlockStates: [L;0,0,0,0,0,0,0,0,0,0,0,1183744,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1118208,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4096,0,0,0,0,0,0,0,0,0,0,0,0]},
+{Y: 0b, Palette: [{Name: "minecraft:air"}, {Name: "minecraft:oak_log", Properties: {axis: "y"}}, {Name: "minecraft:oak_leaves", Properties: {check_decay: "true", decayable: "true"}}, {Name: "minecraft:oak_leaves", Properties: {check_decay: "false", decayable: "false"}}, {Name: "minecraft:birch_leaves", Properties: {decayable: "true"}}, {Name: "minecraft:dark_oak_bark"}, {Name: "minecraft:stone"}, {Name: "minecraft:stripped_spruce_log", Properties: {axis: "x"}}, {Name: "minecraft:stripped_oak_bark"}, {Name: "minecraft:spruce_leaves", mymod: 1b, Properties: {decayable: 0b, a: "b"}}, {Name: "minecraft:jungle_leaves", Properties: "x"}, {Name: "acacia_leaves"}, {Name: "minecraft:acacia_leaves"}, {Name: "minecraft:dark_oak_leaves"}],
+BlockStates: [L;0,0,0,0,0,0,0,4096,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4096,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4096,0,0,0,0,0,0,0,0,0,0,900719925489664,0,0,0,0,600479950311424,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,44598940401664,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,12094627905536,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,13194139533312,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10539008,53248,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1178882048,0,0,0,0]},
+{Y: 2b, Palette: [{Name: "minecraft:stone"}]},
+{Y: 3b, Palette: [{Name: "minecraft:air"}, {Name: "minecraft:oak_log", Properties: {axis: "y"}}, {Name: "minecraft:oak_leaves", Properties: {check_decay: "true", decayable: "true"}}],
+BlockStates: [L;0,0,0,8192,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8192,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4096,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},
+{Y: 5b, Palette: "x", BlockStates: "y"},
+{Y: 6b}
+]}}

@@ -1,0 +1,41 @@
+{
+    palette: [
+        {properties: {type: "top"}, id: "minecraft:smooth_stone_slab"},
+        {id: "minecraft:trapped_chest"}
+    ],
+    DataVersion: 1519,
+    size: [2, 1, 1],
+    entities: [
+        {
+            blockPos: [0, 0, 0],
+            nbt: {
+                Xp: 0,
+                VillagerData: {profession: "minecraft:butcher", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager",
+                VillagerDataFinalized: 1b,
+                Passengers: [
+                    {
+                        CatType: 1,
+                        Owner: [I; 257818624, 0, 0, 1],
+                        variant: "minecraft:black",
+                        id: "minecraft:cat"
+                    }
+                ]
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        }
+    ],
+    blocks: [
+        {
+            nbt: {
+                LootTable: "minecraft:chests/village/village_weaponsmith",
+                Items: [{count: 1, Slot: 0b, id: "minecraft:red_dye"}],
+                id: "minecraft:chest",
+                LootTableSeed: 5L
+            },
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {nbt: {id: "minecraft:chest"}, pos: [1, 0, 0], state: 1}
+    ]
+}

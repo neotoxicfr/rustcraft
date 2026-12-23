@@ -21,7 +21,7 @@ fn model_dir() -> Option<std::path::PathBuf> {
 fn open(tag: &str, c: P) -> Option<Server> {
     let model = rc_testdata::need(model_dir(), "bench model world")?;
     let data = std::sync::Arc::new(rc_testdata::need(rc_testdata::version_data(), "26.3 data cache")?);
-    let dir = crate::tests::fresh_copy(&model, tag);
+    let dir = crate::tests::plain_copy(&model, tag);
     let mut s = crate::portal_tests::open_world(&dir, data);
     let (cx, cz) = (c[0] >> 4, c[2] >> 4);
     let list: Vec<(i32, i32)> = (cx - 1..=cx + 1).flat_map(|x| (cz - 1..=cz + 1).map(move |z| (x, z))).collect();

@@ -1,0 +1,12 @@
+{
+  DataVersion: 4657, game_rules: {more: 1b}, GameRules: {
+    keepInventory: "TRUE", pvp: 1b, doMobLoot: "", doInsomnia: " true", disableRaids: "yes",
+    disableElytraMovementCheck: "True", disablePlayerMovementCheck: 1b,
+    enableCommandBlocks: "true", commandBlocksEnabled: "false", mymod_rule: "7", "minecraft:pvp": 1b,
+    doFireTick: "TRUE", allowFireTicksAwayFromPlayer: "True", "minecraft:fire_spread_radius_around_player": 5,
+    spawnRadius: "10.5", maxEntityCramming: 24, maxCommandChainLength: "+007", maxCommandForkCount: "2147483648",
+    commandModificationBlockLimit: "-0", minecartMaxSpeed: "-2147483648", snowAccumulationHeight: "-1",
+    randomTickSpeed: "", playersSleepingPercentage: " 5", playersNetherPortalDefaultDelay: "-",
+    playersNetherPortalCreativeDelay: "٣٤"
+  }
+}

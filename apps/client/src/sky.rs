@@ -333,6 +333,8 @@ pub struct Sky {
     /// Camera position in the cloud plane at the last frame (before the wrap), for its motion.
     cloud_eye: Option<(f64, f64)>,
     has_bodies: bool,
+    /// Sun, phases of the moon and end flash, one per layer.
+    bodies: wgpu::Texture,
     /// What is to be drawn in the current frame (set by `prepare`).
     draw: [bool; 7],
     star_vb_len: u32,
@@ -345,6 +347,11 @@ pub struct Sky {
 impl Sky {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, assets: &SkyAssets) -> Sky {
         Self::with_opts(device, queue, format, assets, SkyOpts::from_env())
+    }
+
+    /// Sheet of the celestial bodies.
+    pub(crate) fn sheet(&self) -> &wgpu::Texture {
+        &self.bodies
     }
 
     /// Sky drawn at `order`, the other switches in force (tests of the order).
@@ -695,6 +702,7 @@ impl Sky {
             cloud_key: None,
             cloud_eye: None,
             has_bodies: assets.celestial.len() >= 9,
+            bodies: celestial,
             draw: [false; 7],
             star_vb_len: stars.len() as u32,
             layout,

@@ -1,0 +1,74 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            x: 0,
+            y: 0,
+            lock: {components: {"minecraft:custom_name": "\"key\""}},
+            z: 0,
+            Items: [],
+            id: "minecraft:chest"
+        },
+        {x: 1, y: 0, z: 0, id: "minecraft:furnace"},
+        {x: 2, y: 0, lock: "old", z: 0, id: "minecraft:furnace"},
+        {
+            x: 3,
+            y: 0,
+            lock: {components: {"minecraft:custom_name": "\"a\\\"b\\\\\""}},
+            z: 0,
+            id: "minecraft:barrel"
+        },
+        {x: 4, y: 0, lock: {old: 1b}, z: 0, id: "minecraft:barrel"},
+        {
+            x: 5,
+            y: 0,
+            lock: {components: {"minecraft:custom_name": "\"any known block entity\""}},
+            z: 0,
+            id: "minecraft:bell"
+        },
+        {
+            components: {"minecraft:lock": "a"},
+            x: 6,
+            y: 0,
+            z: 0,
+            id: "mymod:box",
+            Lock: "unknown identifier"
+        },
+        {
+            x: 7,
+            y: 0,
+            lock: "not read",
+            components: {
+                "minecraft:lock": {components: {"minecraft:custom_name": "\"a\""}},
+                "minecraft:damage_resistant": {types: "#minecraft:is_fire"}
+            },
+            z: 0,
+            id: "minecraft:chest"
+        },
+        {x: 8, y: 0, z: 0, Lock: "no identifier"},
+        {
+            x: 9,
+            y: 0,
+            lock: {components: {"minecraft:custom_name": "\"key\""}},
+            z: 0,
+            Items: [
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:block_entity_data": {
+                            lock: {components: {"minecraft:custom_name": "\"inner\""}},
+                            id: "minecraft:hopper"
+                        }
+                    },
+                    id: "minecraft:stick"
+                }
+            ],
+            id: "minecraft:hopper"
+        }
+    ],
+    yPos: -4,
+    DataVersion: 4061,
+    xPos: 0
+}

@@ -111,6 +111,9 @@ fn prices_and_selection_hint() {
     assert_eq!(o.cost_a_count(&items), 1, "clamped to 1");
     o.special = 60;
     assert_eq!(o.cost_a_count(&items), 64, "clamped to the stack");
+    // The product of an offer written by a command wraps around: 64 x 50,000,000 is negative.
+    let written = Offer { demand: 50_000_000, special: -20, ..offer("minecraft:wheat", 64, "minecraft:emerald") };
+    assert_eq!(written.cost_a_count(&items), 44);
     let offers =
         vec![offer("minecraft:wheat", 20, "minecraft:emerald"), offer("minecraft:wheat", 10, "minecraft:bread")];
     let w = Stack { id: "minecraft:wheat".into(), count: 20, components: None };
@@ -407,7 +410,7 @@ fn set_day_time(p: &mut Probe, t: i64) {
 
 /// What the trader holds, and the ticks of drink left.
 fn drink(m: &Mob) -> (Option<&str>, i32) {
-    (m.equipment[0].as_ref().map(|s| s.id.as_str()), m.npc.as_ref().map_or(0, |n| n.drinking))
+    (m.equipment[0].as_ref().map(|s| s.id.as_str()), if m.use_ticks < 0 { 0 } else { 32 - m.use_ticks })
 }
 
 /// Sounds "disappeared" (potion goal ended) and "reappeared" (milk goal ended) since the last read.
@@ -432,14 +435,14 @@ fn milk_swapped_in_ends_the_trader_potion() {
     p.s.selector_tick(&mut m, false);
     assert_eq!(drink(&m), (Some("minecraft:potion"), 32));
     for _ in 0..4 {
-        p.s.trader_post_tick(&mut m);
+        p.s.mob_use_tick(&mut m);
     }
     assert!(p.s.give_mob_effect(&mut m, "minecraft:invisibility", 1200, 0));
     set_day_time(&mut p, 6_000);
     let _ = p.take_events();
     p.s.selector_tick(&mut m, false);
     assert_eq!(drink(&m), (Some("minecraft:milk_bucket"), 28), "swapped in, the potion's count untouched");
-    p.s.trader_post_tick(&mut m);
+    p.s.mob_use_tick(&mut m);
     assert_eq!(drink(&m).1, 0, "the potion is no longer in hand: nothing left to drink");
     assert_eq!(end_sounds(&p), (0, 0));
     p.s.selector_tick(&mut m, false);
@@ -447,7 +450,7 @@ fn milk_swapped_in_ends_the_trader_potion() {
     assert_eq!(drink(&m), (Some("minecraft:milk_bucket"), 32), "the milk alone, from its start");
     for _ in 0..32 {
         assert!(m.invisible());
-        p.s.trader_post_tick(&mut m);
+        p.s.mob_use_tick(&mut m);
     }
     assert!(!m.invisible(), "milk drunk");
     let _ = p.take_events();
@@ -474,7 +477,7 @@ fn milk_stops_the_trader_effect_particles() {
     p.s.selector_tick(&mut m, false);
     assert_eq!(drink(&m), (Some("minecraft:milk_bucket"), 32));
     for _ in 0..32 {
-        p.s.trader_post_tick(&mut m);
+        p.s.mob_use_tick(&mut m);
     }
     assert!(m.x.effects.is_empty(), "milk drunk");
     assert_eq!(shown(&m), 0, "particles of effects long gone");

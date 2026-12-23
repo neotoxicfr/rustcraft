@@ -10,6 +10,7 @@ use super::src::{Fail, Src};
 use super::text::{self, f2, lit};
 use super::{Parsed, R, Seg, args};
 use crate::blocks::flag;
+use crate::dims::{PORTAL_TICKET_LEVEL, PortalTickets};
 use crate::server::Server;
 use crate::tr;
 
@@ -17,45 +18,69 @@ fn tickets_path(dim_dir: &Path) -> std::path::PathBuf {
     dim_dir.join("data").join("minecraft").join("chunk_tickets.dat")
 }
 
-/// Force-loaded chunks: `minecraft:forced` tickets of `chunk_tickets.dat` (dimension).
-pub fn read_forced(dim_dir: &Path) -> BTreeSet<(i32, i32)> {
-    let mut out = BTreeSet::new();
-    let Ok(root) = crate::nbtio::read_dat(&tickets_path(dim_dir)) else { return out };
-    for t in crate::nbtio::list(root.get("data").and_then(|d| d.get("tickets"))) {
-        if t.get("type").and_then(Nbt::as_str) != Some("minecraft:forced") {
-            continue;
-        }
-        if let Some(Nbt::IntArray(a)) = t.get("chunk_pos")
-            && a.len() == 2
-        {
-            out.insert((a[0], a[1]));
-        }
-    }
-    out
+/// Tickets of kind `kind` in the `chunk_tickets.dat` of a dimension: chunk, purges left.
+fn read_tickets(dim_dir: &Path, kind: &str) -> Vec<((i32, i32), i32)> {
+    let Ok(root) = crate::nbtio::read_dat(&tickets_path(dim_dir)) else { return Vec::new() };
+    crate::nbtio::list(root.get("data").and_then(|d| d.get("tickets")))
+        .iter()
+        .filter(|t| t.get("type").and_then(Nbt::as_str) == Some(kind))
+        .filter_map(|t| match t.get("chunk_pos") {
+            Some(Nbt::IntArray(a)) if a.len() == 2 => {
+                Some(((a[0], a[1]), crate::nbtio::int(t, "ticks_left").unwrap_or(0) as i32))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
-/// `chunk_tickets.dat` rewritten: other tickets kept, forced tickets replaced.
-pub(crate) fn forced_job(dim_dir: &Path, set: &BTreeSet<(i32, i32)>) -> crate::save::Job {
+/// Force-loaded chunks: `minecraft:forced` tickets of `chunk_tickets.dat` (dimension).
+pub fn read_forced(dim_dir: &Path) -> BTreeSet<(i32, i32)> {
+    read_tickets(dim_dir, "minecraft:forced").into_iter().map(|(chunk, _)| chunk).collect()
+}
+
+/// Portal tickets saved in `chunk_tickets.dat` (dimension): they go on with the time they had left.
+pub(crate) fn read_portal_tickets(dim_dir: &Path) -> PortalTickets {
+    PortalTickets::from_saved(read_tickets(dim_dir, "minecraft:portal"))
+}
+
+/// `chunk_tickets.dat` rewritten from the tickets held in memory, like the game: the two kinds that
+/// outlive a session, forced chunks and portal tickets.
+pub(crate) fn tickets_job(dim_dir: &Path, forced: &BTreeSet<(i32, i32)>, portal: &PortalTickets) -> crate::save::Job {
     let path = tickets_path(dim_dir);
-    let old = crate::nbtio::read_dat(&path).ok();
-    let mut tickets: Vec<Nbt> =
-        crate::nbtio::list(old.as_ref().and_then(|r| r.get("data")).and_then(|d| d.get("tickets")))
-            .iter()
-            .filter(|t| t.get("type").and_then(Nbt::as_str) != Some("minecraft:forced"))
-            .cloned()
-            .collect();
-    for &(x, z) in set {
-        tickets.push(Nbt::Compound(vec![
+    let ticket = |(x, z): (i32, i32), kind: &str, level: i32| {
+        vec![
             ("chunk_pos".into(), Nbt::IntArray(vec![x, z])),
-            ("type".into(), Nbt::String("minecraft:forced".into())),
-            ("level".into(), Nbt::Int(31)),
-        ]));
+            ("type".into(), Nbt::String(kind.into())),
+            ("level".into(), Nbt::Int(level)),
+        ]
+    };
+    let mut tickets: Vec<Nbt> =
+        forced.iter().map(|&chunk| Nbt::Compound(ticket(chunk, "minecraft:forced", 31))).collect();
+    for (chunk, left) in portal.to_save() {
+        let mut t = ticket(chunk, "minecraft:portal", PORTAL_TICKET_LEVEL);
+        // Left out at 0, its default.
+        if left != 0 {
+            t.push(("ticks_left".into(), Nbt::Long(i64::from(left))));
+        }
+        tickets.push(Nbt::Compound(t));
     }
     let root = Nbt::Compound(vec![
         ("data".into(), Nbt::Compound(vec![("tickets".into(), Nbt::List(tickets))])),
         ("DataVersion".into(), Nbt::Int(crate::chunk::DATA_VERSION)),
     ]);
     crate::save::Job::Dat { path, nbt: crate::nbtio::encode_root(&root), backup: false }
+}
+
+/// The chunks the game's forced ticket keeps loaded, once each: every forced chunk and those within
+/// two of it, so that it and its neighbours tick.
+fn kept_by_forced(forced: &[(i32, i32)]) -> Vec<(i32, i32)> {
+    let mut wanted: Vec<(i32, i32)> = forced
+        .iter()
+        .flat_map(|&(x, z)| (-2..=2).flat_map(move |dx| (-2..=2).map(move |dz| (x + dx, z + dz))))
+        .collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    wanted
 }
 
 fn bbox(a: [i32; 3], b: [i32; 3]) -> ([i32; 3], [i32; 3]) {
@@ -457,35 +482,31 @@ impl Server {
         count
     }
 
-    /// Loads what forced chunks keep loaded, like the game's forced ticket: each forced chunk and
-    /// every chunk within two of it, read or generated, so that it and its neighbours tick.
+    /// Loads what forced chunks keep loaded (`kept_by_forced`), read at once or asked of the
+    /// generation.
     pub(crate) fn load_forced_chunks(&mut self, forced: &[(i32, i32)]) {
-        let mut wanted: Vec<(i32, i32)> = forced
-            .iter()
-            .flat_map(|&(x, z)| (-2..=2).flat_map(move |dx| (-2..=2).map(move |dz| (x + dx, z + dz))))
-            .collect();
-        wanted.sort_unstable();
-        wanted.dedup();
-        self.ensure_loaded(&wanted);
+        self.ensure_loaded(&kept_by_forced(forced));
     }
 
-    /// Opening: every other world whose saved forced chunks are not empty is opened and those
-    /// chunks loaded, like the game which loads each world's forced chunks before the player
-    /// enters; they tick from the first tick (`dims_tick`). The host's own world is left as before
-    /// (see docs/specs/integrated-server.md, section 10).
-    pub(crate) fn open_other_worlds_with_forced_chunks(&mut self) {
+    /// Opening: the saved forced chunks of every world, the player's own included, are loaded with
+    /// what they keep loaded, and so are the chunks of its saved portal tickets, a world of its own
+    /// being opened for it, like the game which waits for what the saved tickets hold before the
+    /// player enters; they tick from the first tick (`dims_tick`).
+    pub(crate) fn load_saved_forced_chunks(&mut self) {
         for name in self.world_dimensions() {
-            if name == self.dim.name {
-                continue;
-            }
-            let has_forced = match self.dims.parked.iter().find(|w| w.dim.name == name) {
-                Some(w) => !w.forced.is_empty(),
-                None => !read_forced(&crate::world::dimension_dir(&self.world, &name)).is_empty(),
+            let has_tickets = match self.dims.parked.iter().find(|w| w.dim.name == name) {
+                _ if name == self.dim.name => !self.cmd.forced.is_empty() || !self.portal_tickets.is_empty(),
+                Some(w) => !w.forced.is_empty() || !w.portal_tickets.is_empty(),
+                None => {
+                    let dir = crate::world::dimension_dir(&self.world, &name);
+                    !read_forced(&dir).is_empty() || !read_portal_tickets(&dir).is_empty()
+                }
             };
-            if has_forced {
+            if has_tickets {
                 self.in_world(&name, |s| {
                     let forced: Vec<(i32, i32)> = s.cmd.forced.iter().copied().collect();
-                    s.load_forced_chunks(&forced);
+                    s.load_now(&kept_by_forced(&forced));
+                    s.load_portal_ticket_chunks();
                 });
             }
         }

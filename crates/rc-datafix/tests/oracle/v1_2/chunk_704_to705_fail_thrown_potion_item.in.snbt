@@ -1,0 +1,11 @@
+{
+    DataVersion: 704,
+    Level: {
+        Entities: [
+            {
+                id: "Item",
+                Item: {id: "minecraft:spawn_egg", tag: {EntityTag: {id: "ThrownPotion", Potion: {}}}}
+            }
+        ]
+    }
+}

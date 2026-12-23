@@ -110,7 +110,7 @@ impl NetCodec {
     }
 
     /// Network value of a component (disk form), `None` if not translated.
-    fn encode(&self, items: &Items, name: &str, v: &Nbt, depth: u32) -> Option<Vec<u8>> {
+    pub(crate) fn encode(&self, items: &Items, name: &str, v: &Nbt, depth: u32) -> Option<Vec<u8>> {
         let short = name.strip_prefix("minecraft:").unwrap_or(name);
         let mut w = Vec::new();
         match short {
@@ -207,7 +207,7 @@ impl NetCodec {
             "block_entity_data" | "entity_data" => {
                 let id = v.get("id").and_then(Nbt::as_str)?;
                 let reg = if short == "block_entity_data" { &self.block_entities } else { &self.entities };
-                vi(&mut w, index(reg, id)?);
+                vi(&mut w, index(reg, &crate::resource_id::full_id(id))?);
                 let mut rest = v.clone();
                 crate::nbtio::remove(&mut rest, "id");
                 rc_proto::nbt::write(&mut w, Some(&rest));

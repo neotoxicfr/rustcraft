@@ -120,16 +120,36 @@ fn digit(code: KeyCode) -> Option<u32> {
     })
 }
 
+/// Message of F3+S: the folder `shown`, underlined, opens `dir`.
+pub(crate) fn dumped_textures(shown: &std::path::Path, dir: &std::path::Path) -> Component {
+    let link = crate::screenshot::open_file_link(shown.to_string_lossy().into_owned(), dir);
+    Component::translate("debug.dump_dynamic_textures", vec![rc_text::Arg::Component(link)])
+}
+
 impl crate::App {
-    /// Keyboard event: F3 keys, then the debug options screen if it is open.
+    /// Keyboard event, seen before the screens: the F3 keys act over all of them. True if the key
+    /// stops here; a screen that takes the whole keyboard still gets it (its field writes the letter
+    /// of F3 + …).
     pub(crate) fn debug_key_event(&mut self, e: &winit::event::KeyEvent) -> bool {
-        let consumed = match e.physical_key {
-            winit::keyboard::PhysicalKey::Code(k) => {
-                self.debug_key(k, e.state == winit::event::ElementState::Pressed, e.repeat)
-            }
-            _ => false,
-        };
-        consumed || self.debug_options_key(e)
+        let winit::keyboard::PhysicalKey::Code(code) = e.physical_key else { return false };
+        let pressed = e.state == winit::event::ElementState::Pressed;
+        // A key binding waiting for its key takes it, F3 included.
+        if pressed && self.menus.waiting_key() {
+            return false;
+        }
+        let shared = self.screen_takes_keyboard();
+        self.debug_key(code, pressed, e.repeat) && !shared
+    }
+
+    /// Open screen that takes every key: outside a world, dialog, question, books and signs, packs,
+    /// advancements and statistics.
+    fn screen_takes_keyboard(&self) -> bool {
+        self.chat.confirm.is_some()
+            || self.packs.server.prompt_open()
+            || self.packs.screen.is_some()
+            || self.progress.screen.is_some()
+            || !self.menus.is_open()
+                && (self.front.is_open() || self.exact.dialog.is_some() || self.special.overlay.is_some())
     }
 
     /// Key seen before the other handling; true if the debug screen consumes it. With the chat
@@ -250,6 +270,19 @@ impl crate::App {
         self.chat.add_client(c);
     }
 
+    /// F3+S: the sheets of textures in use are written in `screenshots/debug`, and the message gives
+    /// the folder to open, whether or not they could be.
+    fn debug_dump_textures(&mut self) {
+        let folder = std::path::Path::new("screenshots").join("debug");
+        let dir = crate::servers::game_dir().join(&folder);
+        match (std::fs::create_dir_all(&dir), &self.renderer) {
+            (Err(e), _) => eprintln!("texture dump {}: {e}", dir.display()),
+            (Ok(()), Some(r)) => r.dump_textures(&dir),
+            (Ok(()), None) => {}
+        }
+        self.debug_feedback(false, dumped_textures(&folder, &dir));
+    }
+
     /// Translated label of a debug action's key (`F3`, `L`…).
     fn debug_key_label(&self, action: &str) -> String {
         let name = self.options.s(&format!("key_key.debug.{action}"));
@@ -277,7 +310,7 @@ impl crate::App {
         let is = |o: &crate::options::Options, a: &str| o.s(&format!("key_key.debug.{a}")) == name;
         let o = self.options.clone();
         let mut done = false;
-        let has_player = self.positioned;
+        let has_player = self.positioned && self.debug_in_world();
         let reduced = self.debug.reduced();
         if is(&o, "reloadChunk") {
             self.debug_reload_chunks();
@@ -321,8 +354,8 @@ impl crate::App {
             done = true;
         }
         let switching = self.debug.switcher.is_some();
-        let no_screen = self.pause_top() == crate::pause::Top::None && !switching;
-        if is(&o, "switchGameMode") && self.positioned && no_screen {
+        let no_screen = self.pause_top() == crate::pause::Top::None && !switching && !self.front.is_open();
+        if is(&o, "switchGameMode") && has_player && no_screen {
             if self.debug.op_level >= 2 {
                 self.debug_switcher_open();
             } else {
@@ -331,21 +364,16 @@ impl crate::App {
             done = true;
         }
         if is(&o, "debugOptions") {
-            // Not over the chat in bed, reopened at every tick until the server wakes us up.
-            if !self.bed.in_bed_chat {
-                // The chat and the creative inventory close first, like the other screens.
-                if self.chat.input.is_some() {
-                    self.cmd.close(&mut self.chat);
-                    self.chat.close_with(crate::chat::Exit::Intentional);
-                }
-                self.close_creative();
-                self.debug_options_toggle();
-            }
+            self.debug_options_toggle();
             done = true;
         }
         if is(&o, "focusPause") {
             let on = self.flip_option("pauseOnLostFocus");
             self.feedback(if on { "debug.pause_focus.on" } else { "debug.pause_focus.off" });
+            done = true;
+        }
+        if is(&o, "dumpDynamicTextures") {
+            self.debug_dump_textures();
             done = true;
         }
         if is(&o, "reloadResourcePacks") {
@@ -474,6 +502,14 @@ impl crate::App {
             }
             self.debug.current_mode = self.env.game_mode;
         }
+        self.debug_crash_tick();
+        self.debug_charts_tick();
+        self.debugtest_tick();
+    }
+
+    /// F3+C held: countdown of the deliberate crash, on every client tick (paused and outside a
+    /// world included).
+    pub(crate) fn debug_crash_tick(&mut self) {
         if let Some((start, reported, count)) = self.debug.crash {
             let now = Instant::now();
             let remaining = 10_000 - now.duration_since(start).as_millis() as i64;
@@ -497,8 +533,6 @@ impl crate::App {
                 self.debug.crash = Some((start, now, count + 1));
             }
         }
-        self.debug_charts_tick();
-        self.debugtest_tick();
     }
 
     /// Deliberate crash (F3+C 10 s): report written, exit with an error code.

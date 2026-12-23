@@ -1,0 +1,58 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:writable_book",
+            Count: 1b,
+            tag: {
+                EntityTag: {
+                    Passengers: [
+                        {CatType: 4, variant: "minecraft:british_shorthair", id: "minecraft:cat"},
+                        {id: "minecraft:goat"}
+                    ],
+                    id: "minecraft:allay",
+                    HandItems: [
+                        {
+                            id: "minecraft:oak_sign",
+                            Count: 1b,
+                            tag: {
+                                BlockEntityTag: {
+                                    back_text: {
+                                        color: "black",
+                                        messages: [
+                                            "{\"text\":\"\"}",
+                                            "{\"text\":\"\"}",
+                                            "{\"text\":\"\"}",
+                                            "{\"text\":\"\"}"
+                                        ],
+                                        has_glowing_text: 0b
+                                    },
+                                    _filtered_correct: 1b,
+                                    is_waxed: 0b,
+                                    id: "minecraft:sign",
+                                    front_text: {
+                                        filtered_messages: [
+                                            "{\"text\":\"f\"}",
+                                            "{\"text\":\"\"}",
+                                            "{\"text\":\"\"}",
+                                            "{\"text\":\"\"}"
+                                        ],
+                                        messages: [
+                                            "{\"text\":\"a\"}",
+                                            "{\"text\":\"\"}",
+                                            "{\"text\":\"\"}",
+                                            "{\"text\":\"\"}"
+                                        ],
+                                        has_glowing_text: 0b,
+                                        color: "black"
+                                    }
+                                }
+                            }
+                        },
+                        {id: "minecraft:goat_horn", Count: 1b, tag: {SoundVariant: 3}}
+                    ]
+                }
+            }
+        }
+    ],
+    DataVersion: 3000
+}

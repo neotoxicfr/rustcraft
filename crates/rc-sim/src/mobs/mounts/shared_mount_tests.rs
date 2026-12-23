@@ -10,13 +10,13 @@ use super::super::jrand::JRand;
 use super::super::leash::{Anchor, Holder, Leash};
 use super::super::mob::{Ent, Mob, Passenger};
 use super::super::species::Kind;
-use super::llama::Spit;
 use super::{BODY, FLAG_TAME, SADDLE};
 use crate::blocks::probe::Probe;
 use crate::dims::{NETHER, OVERWORLD};
 use crate::lan::ctx::PlayerCtx;
 use crate::other_dimension_send_tests::new_world;
 use crate::player::Stack;
+use crate::projectiles::Proj;
 use crate::server::Server;
 
 /// Feet height of a mob standing on the flat ground.
@@ -173,22 +173,12 @@ fn mount_inventory_stays_open_within_the_players_reach() {
 
 // ---------- Llama spit and the other players ----------
 
-/// A spit of llama `owner` flying east, through a player standing at x = 2.5, z = 0.5.
-fn spit_at_the_guest(owner: i32, left_owner: bool) -> Spit {
-    Spit {
-        id: 990_000,
-        owner,
-        pos: [1.0, GROUND + 1.0, 0.5],
-        vel: [3.0, 0.0, 0.0],
-        yaw: 0.0,
-        pitch: 0.0,
-        rng: JRand::new(7),
-        removed: false,
-        left_owner,
-        tick: 5,
-        rank: 0,
-        kept: Default::default(),
-    }
+/// One tick of a spit of llama `owner` flying east, through a player standing at x = 2.5, z = 0.5;
+/// the spit after it, if it is still there.
+fn spit_at_the_guest(s: &mut Server, owner: i32, left_owner: bool) -> Option<Proj> {
+    let id = s.put_spit(owner, [1.0, GROUND + 1.0, 0.5], [3.0, 0.0, 0.0], 5, left_owner);
+    s.projectiles_tick();
+    s.proj.list.iter().find(|q| q.id == id && !q.removed).cloned()
 }
 
 /// World with a guest at x = 2.5 and a llama; the host 10 blocks aside.
@@ -207,8 +197,7 @@ fn guest_and_llama(tag: &str) -> (Probe, i32) {
 fn a_spit_hits_another_player() {
     let (mut p, llama) = guest_and_llama("spit-guest");
     let before = guest(&p.s).vit.health;
-    p.s.mobs.mounts.spits.push(spit_at_the_guest(llama, true));
-    p.s.spits_tick();
+    spit_at_the_guest(&mut p.s, llama, true);
     assert_eq!(guest(&p.s).vit.health, before - 1.0, "guest crossed by the spit");
     assert_eq!(p.s.life.vit.health, 20.0, "host aside");
     p.s.lan_close();
@@ -226,11 +215,9 @@ fn a_spit_flies_through_guests_it_cannot_meet() {
         c.game_mode = game_mode;
         c.vit.dead = dead;
         let before = guest(&p.s).vit.health;
-        p.s.mobs.mounts.spits.clear();
-        p.s.mobs.mounts.spits.push(spit_at_the_guest(llama, true));
-        p.s.spits_tick();
+        let spit = spit_at_the_guest(&mut p.s, llama, true);
         assert_eq!(guest(&p.s).vit.health, before, "guest hit: {what}");
-        assert!(!p.s.mobs.mounts.spits.first().expect("spit").removed, "spit stopped: {what}");
+        assert!(spit.is_some(), "spit stopped: {what}");
     }
     p.s.lan_close();
 }
@@ -241,11 +228,11 @@ fn a_spit_spares_the_guest_riding_the_llama() {
     let (mut p, llama) = guest_and_llama("spit-guest-rider");
     let rider = Passenger::Player(guest(&p.s).player_id);
     with_mob(&mut p.s, llama, |_, m| m.mount.passengers.push(rider));
+    guest_mut(&mut p.s).ride.vehicle = Some(llama);
     let before = guest(&p.s).vit.health;
-    p.s.mobs.mounts.spits.push(spit_at_the_guest(llama, false));
-    p.s.spits_tick();
+    let spit = spit_at_the_guest(&mut p.s, llama, false);
     assert_eq!(guest(&p.s).vit.health, before, "rider hit by its own llama");
-    assert!(!p.s.mobs.mounts.spits.first().expect("spit").left_owner, "left the llama while on its rider");
+    assert!(!spit.expect("spit").left_owner, "left the llama while on its rider");
     p.s.lan_close();
 }
 

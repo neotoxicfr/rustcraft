@@ -1,0 +1,28 @@
+{
+    DataVersion: 1491,
+    data: {Features: {"[0,0]": {id: "Ocean_Ruin", Children: [
+        {id: "ORP", Template: "minecraft:ruin/big_ruin1_brick"}, {id: "ORP", Template: "minecraft:ruin/big_ruin1_cracked"}, {id: "ORP", Template: "minecraft:ruin/big_ruin1_mossy"},
+        {id: "ORP", Template: "minecraft:ruin/big_ruin2_brick"}, {id: "ORP", Template: "minecraft:ruin/big_ruin2_cracked"}, {id: "ORP", Template: "minecraft:ruin/big_ruin2_mossy"},
+        {id: "ORP", Template: "minecraft:ruin/big_ruin3_brick"}, {id: "ORP", Template: "minecraft:ruin/big_ruin3_cracked"}, {id: "ORP", Template: "minecraft:ruin/big_ruin3_mossy"},
+        {id: "ORP", Template: "minecraft:ruin/big_ruin8_brick"}, {id: "ORP", Template: "minecraft:ruin/big_ruin8_cracked"}, {id: "ORP", Template: "minecraft:ruin/big_ruin8_mossy"},
+        {id: "ORP", Template: "minecraft:ruin/big_ruin_warm4"}, {id: "ORP", Template: "minecraft:ruin/big_ruin_warm5"}, {id: "ORP", Template: "minecraft:ruin/big_ruin_warm6"},
+        {id: "ORP", Template: "minecraft:ruin/big_ruin_warm7"}, {id: "ORP", Template: "minecraft:ruin/ruin1_brick"}, {id: "ORP", Template: "minecraft:ruin/ruin1_cracked"},
+        {id: "ORP", Template: "minecraft:ruin/ruin1_mossy"}, {id: "ORP", Template: "minecraft:ruin/ruin2_brick"}, {id: "ORP", Template: "minecraft:ruin/ruin2_cracked"},
+        {id: "ORP", Template: "minecraft:ruin/ruin2_mossy"}, {id: "ORP", Template: "minecraft:ruin/ruin3_brick"}, {id: "ORP", Template: "minecraft:ruin/ruin3_cracked"},
+        {id: "ORP", Template: "minecraft:ruin/ruin3_mossy"}, {id: "ORP", Template: "minecraft:ruin/ruin4_brick"}, {id: "ORP", Template: "minecraft:ruin/ruin4_cracked"},
+        {id: "ORP", Template: "minecraft:ruin/ruin4_mossy"}, {id: "ORP", Template: "minecraft:ruin/ruin5_brick"}, {id: "ORP", Template: "minecraft:ruin/ruin5_cracked"},
+        {id: "ORP", Template: "minecraft:ruin/ruin5_mossy"}, {id: "ORP", Template: "minecraft:ruin/ruin6_brick"}, {id: "ORP", Template: "minecraft:ruin/ruin6_cracked"},
+        {id: "ORP", Template: "minecraft:ruin/ruin6_mossy"}, {id: "ORP", Template: "minecraft:ruin/ruin7_brick"}, {id: "ORP", Template: "minecraft:ruin/ruin7_cracked"},
+        {id: "ORP", Template: "minecraft:ruin/ruin7_mossy"}, {id: "ORP", Template: "minecraft:ruin/ruin8_brick"}, {id: "ORP", Template: "minecraft:ruin/ruin8_cracked"},
+        {id: "ORP", Template: "minecraft:ruin/ruin8_mossy"}, {id: "ORP", Template: "minecraft:ruin/ruin_warm1"}, {id: "ORP", Template: "minecraft:ruin/ruin_warm2"},
+        {id: "ORP", Template: "minecraft:ruin/ruin_warm3"}, {id: "ORP", Template: "minecraft:ruin/ruin_warm4"}, {id: "ORP", Template: "minecraft:ruin/ruin_warm5"},
+        {id: "ORP", Template: "minecraft:ruin/ruin_warm6"}, {id: "ORP", Template: "minecraft:ruin/ruin_warm7"}, {id: "ORP", Template: "minecraft:ruin/ruin_warm8"},
+        {id: "ORP", Template: "minecraft:ruin/big_brick_1"}, {id: "ORP", Template: "minecraft:ruin/big_cracked_1"}, {id: "ORP", Template: "minecraft:ruin/big_mossy_1"},
+        {id: "ORP", Template: "minecraft:ruin/big_brick_2"}, {id: "ORP", Template: "minecraft:ruin/big_cracked_2"}, {id: "ORP", Template: "minecraft:ruin/big_mossy_2"},
+        {id: "ORP", Template: "minecraft:ruin/big_brick_3"}, {id: "ORP", Template: "minecraft:ruin/big_cracked_3"}, {id: "ORP", Template: "minecraft:ruin/big_mossy_3"},
+        {id: "ORP", Template: "minecraft:ruin/big_brick_8"}, {id: "ORP", Template: "minecraft:ruin/big_cracked_8"}, {id: "ORP", Template: "minecraft:ruin/big_mossy_8"},
+        {id: "ORP", Template: "minecraft:ruin/big_warm_4"}, {id: "ORP", Template: "minecraft:ruin/big_warm_5"}, {id: "ORP", Template: "minecraft:ruin/big_warm_6"},
+        {id: "ORP", Template: "minecraft:ruin/big_warm_7"}, {id: "ORP", Template: "minecraft:ruin/warm_1"}, {id: "ORP"},
+        {id: "ECP", Template: "second_floor"}
+    ]}}}
+}

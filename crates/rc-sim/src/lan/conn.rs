@@ -212,6 +212,11 @@ impl KeepAlive {
     }
 }
 
+/// What a client of another version reads: only one older than 1.16.5 is called outdated.
+pub(super) fn wrong_version(protocol: i32) -> &'static str {
+    if protocol < 754 { "multiplayer.disconnect.outdated_client" } else { "multiplayer.disconnect.incompatible" }
+}
+
 fn timed_out(why: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::TimedOut, why)
 }
@@ -373,12 +378,7 @@ fn handle(
     let _ = read_varint(&mut r);
     let name = read_str(&mut r, 16).map_err(std::io::Error::other)?.to_owned();
     if protocol != rc_proto_v777::PROTOCOL {
-        let key = if protocol < rc_proto_v777::PROTOCOL {
-            "multiplayer.disconnect.outdated_client"
-        } else {
-            "multiplayer.disconnect.incompatible"
-        };
-        let msg = serde_json::json!({ "translate": key, "with": ["26.3"] }).to_string();
+        let msg = serde_json::json!({ "translate": wrong_version(protocol), "with": ["26.3"] }).to_string();
         io.send_with(ids.login_disconnect, |w| write_str(w, &msg))?;
         return Ok(());
     }
@@ -489,13 +489,7 @@ fn handle(
     let mut ws = io.s.try_clone()?;
     let mut enc = std::mem::take(&mut io.enc);
     std::thread::Builder::new().name("lan-write".into()).spawn(move || {
-        let mut out = Vec::new();
-        for p in orx {
-            out.clear();
-            if enc.encode(&p, &mut out).is_err() || ws.write_all(&out).is_err() {
-                break;
-            }
-        }
+        let _ = write_packets(&mut ws, &mut enc, &orx);
         let _ = ws.shutdown(std::net::Shutdown::Both);
     })?;
     joined
@@ -507,6 +501,35 @@ fn handle(
         }
     }
     Ok(())
+}
+
+/// Among a guest's packets, no packet but the start of a server tick, then its end: what stands
+/// between the two is written in one piece.
+pub(super) const MARK: Vec<u8> = Vec::new();
+
+/// Writes a guest's packets until the server lets go of them: at once, those already waiting
+/// together, and the ones of a tick at its end (or when the guest is let go during the tick).
+pub(super) fn write_packets(
+    w: &mut impl Write,
+    enc: &mut FrameEncoder,
+    packets: &Receiver<Vec<u8>>,
+) -> std::io::Result<()> {
+    let mut out = Vec::new();
+    let mut in_tick = false;
+    loop {
+        let next = if in_tick { packets.recv().ok() } else { packets.try_recv().ok() };
+        if next.is_none() || (!in_tick && next.as_ref().is_some_and(Vec::is_empty)) {
+            w.write_all(&out)?;
+            out.clear();
+            out.shrink_to(1 << 20);
+        }
+        let Some(p) = next.or_else(|| packets.recv().ok()) else { return Ok(()) };
+        if p.is_empty() {
+            in_tick = !in_tick;
+        } else {
+            enc.encode(&p, &mut out).map_err(std::io::Error::other)?;
+        }
+    }
 }
 
 /// Body of `select_known_packs`: the known packs asked, each of the game's namespace and version.

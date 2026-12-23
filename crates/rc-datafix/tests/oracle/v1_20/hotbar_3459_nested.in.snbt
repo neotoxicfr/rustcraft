@@ -1,0 +1,1 @@
+{"0": [{id: "scute", Count: 1b}, {id: "shulker_box", Count: 1b, tag: {BlockEntityTag: {Items: [{Slot: 0b, id: "written_book", Count: 1b, tag: {title: "t", author: "a", pages: ['{"text":"p"}']}}]}}}, {id: "minecraft:air", Count: 1b}], "1": [], "8": [{id: "stick", Count: 1b, tag: {display: {Name: '{"text":"n"}'}}}], DataVersion: 3459}

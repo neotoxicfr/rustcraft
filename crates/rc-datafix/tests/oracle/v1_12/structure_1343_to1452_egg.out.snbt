@@ -1,0 +1,44 @@
+{
+    palette: [{Name: "minecraft:chest"}],
+    DataVersion: 1343,
+    size: [1, 1, 1],
+    entities: [],
+    blocks: [
+        {
+            nbt: {
+                x: 1,
+                y: 1,
+                z: 1,
+                Items: [
+                    {
+                        id: "minecraft:stone",
+                        Count: 1b,
+                        tag: {
+                            Items: [
+                                {
+                                    id: "minecraft:stone",
+                                    Count: 1b,
+                                    tag: {
+                                        BlockEntityTag: {
+                                            Items: [
+                                                {
+                                                    id: "minecraft:creeper_spawn_egg",
+                                                    Count: 1b,
+                                                    tag: {EntityTag: {id: "minecraft:creeper"}}
+                                                }
+                                            ],
+                                            id: "minecraft:trapped_chest"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            pos: [0, 0, 0],
+            state: 0
+        }
+    ]
+}

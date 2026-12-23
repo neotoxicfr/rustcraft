@@ -31,6 +31,7 @@ impl Renderer {
             t.collect();
         }
         self.collect_world_icon();
+        self.screenshots.collect(&self.device);
         let frame = match self.surface.image_for_this_frame() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
                 if std::mem::take(&mut self.warned_surface) {
@@ -288,6 +289,7 @@ impl Renderer {
                 self.graph_args = Some(inputs);
                 self.walk_launches += 1;
                 let launch = self.walk_launches;
+                self.visible_set_age.launched(key);
                 let job = move || walk_task(graph, &snapshot, &inputs, launch);
                 if self.reached.is_empty() || widen_now {
                     self.apply_walk(job());
@@ -299,6 +301,9 @@ impl Renderer {
                 }
             }
             crate::perf_log::list_stage(ListStage::WalkLaunch, t_walk.elapsed());
+            if crate::perf_log::on() {
+                crate::display_delay::report_visible_set(self.visible_set_age.drawn(&key, frame_now));
+            }
             // Sections reached as a set, for the entity visibility test.
             let t_set = Instant::now();
             if self.reached_set.0 != self.reached_gen {
@@ -462,7 +467,12 @@ impl Renderer {
                 self.timer.as_ref(),
             );
         }
-        // Consumed: the emptied list goes back for the next frame.
+        // Consumed: kept for F3 (nothing was applied without `post`), the list of the frame before
+        // goes back emptied for the next one.
+        if !post {
+            effects.clear();
+        }
+        std::mem::swap(&mut effects, &mut self.applied_effects);
         effects.clear();
         self.post_effects = effects;
         let world_icon_copied = world_icon.is_some();
@@ -513,8 +523,8 @@ impl Renderer {
             // Watched as a GPU wait: the poll also frees the finished work's resources, a spike suspect.
             let _ = crate::present_watch::during(Stage::GpuWait, || self.device.poll(wgpu::PollType::Poll));
         }
-        if let Some(pending) = readback {
-            self.capture_readback(pending);
+        for (to, copy) in readback {
+            self.deliver_capture(to, copy);
         }
         self.window.pre_present_notify();
         let acquire_next = rc_data::opt_switch!("RUSTCRAFT_OPT_ACQUIRE_BEFORE_INPUT");
@@ -849,6 +859,7 @@ impl Renderer {
             return;
         }
         self.applied_walk_launch = walk.launch;
+        self.visible_set_age.applied();
         self.graph = Some(walk.graph);
         self.reached = walk.reached;
         self.mark_reached_sections_compiled(walk.sections);

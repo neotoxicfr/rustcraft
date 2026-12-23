@@ -2076,7 +2076,10 @@ mod tests {
         assert!(p.s.chunk_entity_ticking(at(5), &centers) && !p.s.chunk_entity_ticking(at(6), &centers));
         assert!(p.s.chunk_simulated(at(6), &centers) && !p.s.chunk_simulated(at(7), &centers));
         p.s.sim_dist = 12;
+        // The view is the shorter one: it holds back the blocks and the random ticks too.
         assert!(p.s.mob_chunk_ticking(at(8)) && !p.s.mob_chunk_ticking(at(9)));
+        assert!(p.s.chunk_entity_ticking(at(9), &centers) && !p.s.chunk_entity_ticking(at(10), &centers));
+        assert!(p.s.chunk_simulated(at(9), &centers) && !p.s.chunk_simulated(at(10), &centers));
         finish(p, dir);
     }
 
@@ -2151,19 +2154,19 @@ mod tests {
         let height = |asleep, swimming, shift_held, flying| {
             PlayerPose::wanted(PoseWish { asleep, swimming, shift_held, flying, ..PoseWish::default() }).dims().1
         };
-        assert_eq!(height(false, false, false, false), 1.8);
+        assert_eq!(height(false, false, false, false), 1.8f32);
         assert_eq!(height(false, false, true, false), 1.5);
         assert_eq!(height(false, false, true, true), 1.8, "shift held while flying: standing");
         assert_eq!(height(false, true, true, false), 0.6);
-        assert_eq!(height(true, true, true, false), f64::from(0.2f32));
+        assert_eq!(height(true, true, true, false), 0.2);
         let Some((mut p, dir)) = probe("trial-player-height") else { return };
-        assert_eq!(p.s.seen_players()[0].height, 1.8, "standing");
+        assert_eq!(p.s.seen_players()[0].height, f64::from(1.8f32), "standing");
         p.s.sneaking = true;
         p.s.update_player_pose();
         assert_eq!(p.s.seen_players()[0].height, 1.5, "sneaking");
         p.s.mobs.sea.player_swimming = true;
         p.s.update_player_pose();
-        assert_eq!(p.s.seen_players()[0].height, 0.6, "swimming");
+        assert_eq!(p.s.seen_players()[0].height, f64::from(0.6f32), "swimming");
         // A guest is seen in its own pose too: box height and eye.
         let feet = [218.5, -59.0, 206.5];
         let _link = super::super::tests_spawn_paths::add_guest(&mut p.s, "Guest", feet);
@@ -2175,9 +2178,10 @@ mod tests {
             let seen = p.s.seen_players();
             (seen[1].height, seen[1].eye[1])
         };
-        assert_eq!(guest_pose(&mut p, false, false), (1.8, feet[1] + 1.62), "guest standing");
-        assert_eq!(guest_pose(&mut p, true, false), (1.5, feet[1] + 1.27), "guest sneaking");
-        assert_eq!(guest_pose(&mut p, true, true), (0.6, feet[1] + f64::from(0.4f32)), "guest swimming");
+        let seen = |height: f32, eye: f32| (f64::from(height), feet[1] + f64::from(eye));
+        assert_eq!(guest_pose(&mut p, false, false), seen(1.8, 1.62), "guest standing");
+        assert_eq!(guest_pose(&mut p, true, false), seen(1.5, 1.27), "guest sneaking");
+        assert_eq!(guest_pose(&mut p, true, true), seen(0.6, 0.4), "guest swimming");
         finish(p, dir);
     }
 

@@ -82,6 +82,7 @@ impl Server {
                     b.save(&mut f);
                 }
             }
+            PKind::LlamaSpit => {}
             // F16: wither skull (no item, `dangerous` flag).
             PKind::WitherSkull => {
                 f.push(("acceleration_power".into(), Nbt::Double(p.accel)));
@@ -217,7 +218,6 @@ impl Server {
         p.owner = uuid_of(e.get("Owner"));
         p.left_owner = flag(e, "LeftOwner");
         p.has_been_shot = flag(e, "HasBeenShot");
-        p.first_tick = false;
         if kind.arrow_like() {
             p.life = int(e, "life").unwrap_or(0) as i32;
             p.last_state = e.get("inBlockState").and_then(|s| self.states.state_of(&self.data, s));

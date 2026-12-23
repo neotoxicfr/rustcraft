@@ -77,7 +77,7 @@ pub(crate) fn fill_held(s: &mut Server, slot: usize, result: Stack, limit_creati
         return;
     }
     if let Some(rest) = s.pickup_into_inventory(result, creative, held) {
-        s.drop_from_player(rest, false);
+        s.drop_from_player(rest, true);
     }
 }
 
@@ -100,7 +100,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
     }
     if item == "minecraft:shears" && !m.is_baby() {
         let shears = s.slots[slot].clone();
-        shear(s, m, shears.as_ref());
+        s.mob_shear(m, 7, shears.as_ref());
         s.sheared_by_player(m);
         s.hurt_item(slot, 1);
         return Some(true);
@@ -143,8 +143,8 @@ fn bucket(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> 
 
 /// Shearing with `shears`, as they were before this wear: sound, conversion into a cow (same
 /// place, same flags), explosion, mushrooms.
-fn shear(s: &mut Server, m: &mut Mob, shears: Option<&Stack>) {
-    s.entity_sound(m.id, "minecraft:entity.mooshroom.shear", 7, 1.0, 1.0);
+pub(in crate::mobs) fn shear(s: &mut Server, m: &mut Mob, category: i32, shears: Option<&Stack>) {
+    s.entity_sound(m.id, "minecraft:entity.mooshroom.shear", category, 1.0, 1.0);
     // The game's single conversion, without equipment or pickup; no spawn preparation: default
     // variant ("temperate", set at construction).
     let cow = s.converted(m, Kind::Cow, false, false);

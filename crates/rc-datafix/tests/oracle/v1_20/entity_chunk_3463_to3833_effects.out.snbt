@@ -1,0 +1,103 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [
+        {
+            active_effects: [
+                {
+                    duration: 200,
+                    show_icon: 1b,
+                    hidden_effect: {
+                        duration: 900,
+                        amplifier: 0b,
+                        id: "minecraft:speed",
+                        hidden_effect: {id: "minecraft:slowness"}
+                    },
+                    FactorCalculationData: {},
+                    ambient: 0b,
+                    amplifier: 1b,
+                    id: "minecraft:speed",
+                    show_particles: 1b
+                },
+                {duration: 5},
+                {id: "kept"},
+                {duration: 1s, hidden_effect: 5},
+                5
+            ],
+            id: "minecraft:zombie"
+        },
+        {active_effects: ["x"], id: "minecraft:zombie"},
+        {
+            stew_effects: [{duration: 100, id: "minecraft:night_vision"}],
+            Type: "brown",
+            id: "minecraft:mooshroom"
+        },
+        {stew_effects: [{duration: 100}], id: "minecraft:mooshroom"},
+        {stew_effects: [{id: "minecraft:strength"}], id: "minecraft:mooshroom"},
+        {stew_effects: "x", id: "minecraft:mooshroom"},
+        {EffectDuration: 100, EffectId: 16b, id: "minecraft:cow"},
+        {
+            active_effects: [],
+            item: {
+                count: 1,
+                components: {
+                    "minecraft:custom_data": {custom_potion_effects: [{duration: 3, id: "minecraft:strength"}]}
+                },
+                id: "minecraft:arrow"
+            },
+            id: "minecraft:arrow"
+        },
+        {item: {count: 1, id: "minecraft:arrow"}, id: "minecraft:arrow"},
+        {
+            CustomPotionEffects: [{Id: 5}],
+            item: {count: 1, id: "minecraft:spectral_arrow"},
+            id: "minecraft:spectral_arrow"
+        },
+        {
+            active_effects: [{id: "minecraft:darkness"}],
+            potion_contents: {custom_effects: [{amplifier: 1b, id: "minecraft:instant_damage"}]},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            active_effects: [
+                {id: "minecraft:speed"},
+                {id: "minecraft:slowness"},
+                {id: "minecraft:haste"},
+                {id: "minecraft:mining_fatigue"},
+                {id: "minecraft:strength"},
+                {id: "minecraft:instant_health"},
+                {id: "minecraft:instant_damage"},
+                {id: "minecraft:jump_boost"},
+                {id: "minecraft:nausea"},
+                {id: "minecraft:regeneration"},
+                {id: "minecraft:resistance"},
+                {id: "minecraft:fire_resistance"},
+                {id: "minecraft:water_breathing"},
+                {id: "minecraft:invisibility"},
+                {id: "minecraft:blindness"},
+                {id: "minecraft:night_vision"},
+                {id: "minecraft:hunger"},
+                {id: "minecraft:weakness"},
+                {id: "minecraft:poison"},
+                {id: "minecraft:wither"},
+                {id: "minecraft:health_boost"},
+                {id: "minecraft:absorption"},
+                {id: "minecraft:saturation"},
+                {id: "minecraft:glowing"},
+                {id: "minecraft:levitation"},
+                {id: "minecraft:luck"},
+                {id: "minecraft:unluck"},
+                {id: "minecraft:slow_falling"},
+                {id: "minecraft:conduit_power"},
+                {id: "minecraft:dolphins_grace"},
+                {id: "minecraft:bad_omen"},
+                {id: "minecraft:hero_of_the_village"},
+                {id: "minecraft:darkness"},
+                {},
+                {},
+                {}
+            ],
+            id: "minecraft:zombie"
+        }
+    ]
+}

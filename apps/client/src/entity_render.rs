@@ -45,6 +45,9 @@ mod tests_c3m11;
 mod tests_g2f05;
 #[cfg(test)]
 mod tests_moving_block_tints;
+// Moving blocks drawn like the terrain, vault items (mission M34).
+#[cfg(test)]
+mod tests_ecarts_m34;
 // Primed TNT and ground items in bulk: fast paths and their benches.
 #[cfg(test)]
 mod tests_mass_entities;
@@ -68,6 +71,7 @@ mod objects;
 mod transparency;
 // Orders of the frame (entities far to near, instances by geometry) and stacks on the ground.
 mod draw_order;
+mod looks;
 mod ground_items;
 // The one chain of part matrices shared by every layer drawn from a baked model.
 mod part_chain;
@@ -85,8 +89,10 @@ mod tests_mannequin_skin;
 mod tests_state_textures;
 #[cfg(test)]
 mod tests_block_entity_cracks;
-pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick};
-pub(crate) use objects::{DisplaySub, ObjectsFrame, TextDraw};
+#[cfg(test)]
+mod tests_ecarts_m33;
+pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick, widened_cull_box};
+pub(crate) use objects::{DisplaySub, ObjectsFrame, TerrainLook, TextDraw};
 use transparency::EntityOit;
 
 /// Client tick specific to the families (free state `Entity::extra`).
@@ -290,6 +296,12 @@ impl PoseAnim {
     }
 }
 
+/// Hand of the item a living entity is using and ticks since it started, `None` without use.
+pub(crate) fn item_in_use(e: &Entity) -> Option<(usize, i32)> {
+    let flags = e.meta_byte(8);
+    (flags & 1 != 0).then_some((usize::from(flags & 2 != 0), e.pose_anim.use_ticks))
+}
+
 /// World context read at render for the poses: bed (step x, step z, yaw in degrees of the
 /// bed direction) and water contact.
 #[derive(Clone, Copy, Debug, Default)]
@@ -460,6 +472,11 @@ fn tick_pose(e: &mut Entity) {
     } else {
         1
     };
+    // Use lost (other item in the hand): its ticks do not count. A mob keeps the pose of the use, the
+    // arm of a player leaves it (`player_arm_poses`).
+    if e.counted_use.is_some_and(|u| u.lost()) {
+        a.use_ticks = 0;
+    }
     a.using = using;
     a.vel_o = a.vel;
     a.vel = vel;
@@ -663,6 +680,8 @@ pub fn animated_paths() -> impl Iterator<Item = (String, String)> {
 /// (paths `entity/...`), model (`normal`, `cold`, `warm`).
 #[derive(Debug, Clone, Default)]
 pub struct VariantDef {
+    /// Entry of the received registry (empty for a definition of the jar).
+    pub name: String,
     pub asset: String,
     pub baby_asset: String,
     pub model: String,
@@ -698,6 +717,7 @@ impl VariantDef {
             (a, b)
         };
         VariantDef {
+            name: String::new(),
             asset: asset_path(asset),
             baby_asset: asset_path(baby),
             model: v["model"].as_str().unwrap_or("normal").to_owned(),
@@ -719,6 +739,7 @@ impl VariantDef {
             (a, b)
         };
         VariantDef {
+            name: String::new(),
             tame: pair("tame"),
             angry: pair("angry"),
             baby_asset: s("baby_asset_id")
@@ -876,6 +897,14 @@ impl EntityTextures {
                 metas.extend(texture_metas(assets, dir));
             }
         }
+        // Chests of the packs' item models, in any namespace (`item_special.rs`).
+        for texture in rc_assets::item::chest_textures(assets).iter().filter(|t| t.contains(':')) {
+            let name = crate::item_special::chest_image(texture);
+            let (namespace, path) = rc_assets::source::split_id(&name);
+            let file = format!("assets/{namespace}/textures/{path}.png");
+            sources.insert(name, Source::Asset(file));
+        }
+        sources.insert(crate::item_special::MISSING.to_owned(), Source::Image(Image::missing(16)));
         // A texture is placed whole, however tall, unless its `.mcmeta` declares an animation:
         // then its first frame (read here at startup, so the sheet never reads one later).
         for (name, meta) in &metas {
@@ -2651,7 +2680,7 @@ pub struct EntityRenderer {
     /// Layers resolved per (kind, baby, skin): avoids strings every frame.
     resolved: HashMap<(i32, bool, u32), usize>,
     /// Resolved armor layers: (base model, slot, item, baby) → index.
-    armor_index: HashMap<(u32, u8, i32, bool), usize>,
+    armor_index: HashMap<(u32, u8, u32, bool), usize>,
     /// Downloaded skins: player UUID → layers in the arena.
     custom_skins: HashMap<u128, usize>,
     /// Retouched mannequin layers, per (texture rectangle, slim model).
@@ -2679,6 +2708,8 @@ pub struct EntityRenderer {
     pub shadows: bool,
     /// Scale of display distances (`clamp(distance / 8, 1, 2.5) × entityDistanceScaling`).
     pub view_scale: f64,
+    /// Shading and options moving blocks take from the terrain; set before `prepare`.
+    pub(crate) terrain_look: TerrainLook,
     /// Dimensions per entity type (width, height, eyes, label).
     pub dims: Vec<[f32; 4]>,
     /// Work buffers reused from one entity to the next.
@@ -2702,6 +2733,9 @@ pub struct EntityRenderer {
     /// Glowing entities of the frame: identity (UUID) → RGB colour of the outline; set by
     /// the caller before `prepare`.
     pub glow: HashMap<u128, u32>,
+    /// Entities carrying an item, in a coloured team: identity → RGB colour of the team (`team`
+    /// tint of the item models); empty while no loaded model has this tint, set with `glow`.
+    pub team_rgb: HashMap<u128, u32>,
     /// Copied instances of the glowing entities (source, first vertex, count, instance) and their
     /// batches (source, vertices, first instance, count) in the instance buffer.
     glow_list: Vec<(u8, u32, u32, Instance)>,
@@ -2838,6 +2872,7 @@ pub struct EntityRenderer {
     ids: crate::stack::ComponentIds,
     source: Arc<VersionData>,
     equipment: Equipment,
+    looks: looks::Looks,
     wings: WornWings,
     villager_hats: HashMap<String, u8>,
     /// Default states of the poppy (iron golem) and the carved pumpkin (snow golem).
@@ -3101,6 +3136,8 @@ const LIGHT_GLINT_SPECIAL: u32 = 8 << 18;
 const LIGHT_FIRST_PERSON: u32 = 16 << 18;
 /// Interface context (`gui`): special glint scale 0.5.
 const LIGHT_GUI: u32 = 32 << 18;
+/// Face of a moving block: the instance's rectangle holds the light of its four corners.
+const LIGHT_CORNERS: u32 = 1 << 24;
 
 /// Scale flag of the special glint for a display context (index of
 /// `DISPLAY_CONTEXTS`): interface 0.5, first person 0.75, elsewhere 1 (no flag).
@@ -3135,12 +3172,18 @@ fn uniform_entry(
 }
 
 impl EntityRenderer {
+    /// Sheet of the entity textures placed so far.
+    pub(crate) fn sheet(&self) -> Option<&wgpu::Texture> {
+        self.atlas.sheet()
+    }
+
     pub fn new(
         device: &wgpu::Device,
         camera_layout: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
         data: Arc<VersionData>,
         tex: EntityTextures,
+        received: crate::stack::Received,
     ) -> Self {
         use wgpu::util::DeviceExt;
         keyframes::install(&data);
@@ -3439,6 +3482,7 @@ impl EntityRenderer {
         });
         EntityRenderer {
             glow: HashMap::new(),
+            team_rgb: HashMap::new(),
             glow_list: Vec::new(),
             glow_batches: Vec::new(),
             outline,
@@ -3451,6 +3495,7 @@ impl EntityRenderer {
             layers,
             layer_index,
             atlas,
+            looks: looks::Looks::new(&tex.equipment, &data.items),
             equipment: tex.equipment,
             wings: tex.wings,
             villager_hats: tex.villager_hats,
@@ -3476,6 +3521,7 @@ impl EntityRenderer {
             has_shadow,
             shadows: true,
             view_scale: 1.0,
+            terrain_look: TerrainLook::default(),
             dims: data.entity_dims.clone(),
             variant_defs: tex.variants,
             variants: HashMap::new(),
@@ -3601,7 +3647,7 @@ impl EntityRenderer {
             item_dirty: true,
             cam_rot: Mat4::IDENTITY,
             cam_yaw: 0.0,
-            ids: crate::stack::ComponentIds::new(&data),
+            ids: crate::stack::ComponentIds::sharing(&data, received),
             source: data.clone(),
             drawn: 0,
             oit: false,
@@ -3615,9 +3661,12 @@ impl EntityRenderer {
     pub fn set_variants(&mut self, registry: &str, entries: &[(String, Option<rc_proto::nbt::Nbt>)]) {
         let defs = entries
             .iter()
-            .map(|(name, nbt)| match nbt {
-                Some(n) => VariantDef::from_nbt(n),
-                None => self.variant_defs.get(&(registry.to_owned(), name.clone())).cloned().unwrap_or_default(),
+            .map(|(name, nbt)| {
+                let def = match nbt {
+                    Some(n) => VariantDef::from_nbt(n),
+                    None => self.variant_defs.get(&(registry.to_owned(), name.clone())).cloned().unwrap_or_default(),
+                };
+                VariantDef { name: name.clone(), ..def }
             })
             .collect();
         self.variants.insert(registry.to_owned(), defs);
@@ -3631,6 +3680,12 @@ impl EntityRenderer {
     pub(crate) fn variant_def(&self, registry: &str, index: usize) -> Option<&VariantDef> {
         let i = if index == 255 { self.variant_default.get(registry).copied().unwrap_or(0) } else { index };
         self.variants.get(registry)?.get(i)
+    }
+
+    /// Name of the received variant `id` of the registry; without an id, the starting one.
+    pub(crate) fn variant_name(&self, registry: &str, id: Option<i32>) -> Option<&str> {
+        let index = id.map_or(Some(255), |id| usize::try_from(id).ok())?;
+        self.variant_def(registry, index).map(|def| def.name.as_str())
     }
 
     /// Size (width, height in blocks) of the received painting variant `variant`.
@@ -3990,11 +4045,10 @@ impl EntityRenderer {
                     // tint, cracks; then dyed collar, absent when invisible.
                     "wolf" => {
                         let armor = state >> 7 & 0xfff;
-                        if armor != 0 && !baby {
-                            if let Some(info) = self.source.items.get(armor as usize - 1)
-                                && let Some(defs) =
-                                    self.equipment.get(&info.equip_asset).and_then(|t| t.get("wolf_body"))
-                            {
+                        if let Some(look) = self.looks.name(armor)
+                            && !baby
+                        {
+                            if let Some(defs) = self.equipment.get(look).and_then(|t| t.get("wolf_body")) {
                                 for (t, dye) in defs {
                                     let wool = dye.map_or(Wool::None, Wool::BodyDye);
                                     v.push((
@@ -4186,12 +4240,12 @@ impl EntityRenderer {
             .find(|t| self.atlas.contains(t))
     }
 
-    /// Equipment textures (`entity/equipment/<type>/<texture>`) of item `key` (id
-    /// + 1, 0 = nothing) for a layer type.
+    /// Equipment textures (`entity/equipment/<type>/<texture>`) of the look `key`
+    /// ([`looks::Looks`]) for a layer type.
     fn equip_textures(&self, key: u32, ty: &str) -> Vec<String> {
-        let Some(info) = key.checked_sub(1).and_then(|i| self.source.items.get(i as usize)) else { return Vec::new() };
-        self.equipment
-            .get(&info.equip_asset)
+        self.looks
+            .name(key)
+            .and_then(|look| self.equipment.get(look))
             .and_then(|t| t.get(ty))
             .map(|l| l.iter().map(|(t, _)| format!("entity/equipment/{ty}/{t}")).collect())
             .unwrap_or_default()
@@ -4574,19 +4628,19 @@ impl EntityRenderer {
     }
 
     /// State that changes the layers: wolf (tamed, angry, collar colour + 1), cat
-    /// (collar + 1 if tamed), pig and strider (saddle: item + 1; frozen strider), charged
+    /// (collar + 1 if tamed), pig and strider (saddle: its look; frozen strider), charged
     /// creeper, iron golem cracks, snow golem pumpkin, villager (type,
     /// profession, level).
     fn state_bits(&self, e: &Entity) -> u32 {
         let collar = |i: u8| (e.meta_int(i).unwrap_or(14).clamp(0, 15) + 1) as u32;
-        let saddle = || e.equipment[7].as_ref().and_then(|s| u32::try_from(s.item + 1).ok()).filter(|&i| i < 4096);
+        let saddle = || self.look_key(e, 7);
         match e.kind.as_str() {
             "wolf" => {
                 let tame = e.meta_byte(18) & 4 != 0;
                 let base = if tame { 1 | collar(21) << 2 } else { u32::from(animals::angry(e, 22)) << 1 };
-                // Wolf armor (body): item + 1 and cracks depending on wear (0.95 / 0.69 / 0.32).
+                // Wolf armor (body): its look and cracks depending on wear (0.95 / 0.69 / 0.32).
                 let armor = e.equipment[6].as_ref().map_or(0, |s| {
-                    let key = u32::try_from(s.item + 1).ok().filter(|&i| i < 4096).unwrap_or(0);
+                    let key = self.look_key(e, 6);
                     let info = usize::try_from(s.item).ok().and_then(|i| self.source.items.get(i));
                     let view = crate::stack::StackRef {
                         stack: s,
@@ -4613,8 +4667,8 @@ impl EntityRenderer {
                 base | armor << 7
             }
             "cat" if e.meta_byte(18) & 4 != 0 => collar(23),
-            "pig" => saddle().unwrap_or(0),
-            "strider" => saddle().unwrap_or(0) | u32::from(e.meta_bool(19)) << 12,
+            "pig" => saddle(),
+            "strider" => saddle() | u32::from(e.meta_bool(19)) << 12,
             "creeper" => u32::from(e.meta_bool(17)),
             "iron_golem" => {
                 let health = match e.meta.get(&9) {
@@ -4788,7 +4842,8 @@ impl EntityRenderer {
     }
 
     /// Arm poses of a player (right, left) from the held items and the current use
-    /// (living flags, index 8); the arm posed first follows the official game.
+    /// (living flags, index 8); the arm posed first follows the official game. The use of another
+    /// player poses its arm only while it is known and has ticks left.
     fn player_arm_poses(&self, e: &Entity, swinging: bool) -> ([u8; 2], bool) {
         use rc_assets::item::StackView as _;
         let right_handed = e.meta_int(15).is_none_or(|v| v != 0);
@@ -4811,7 +4866,10 @@ impl EntityRenderer {
             if !swinging && name == "crossbow" && view.charge_type() != "none" {
                 return arm::HOLD;
             }
-            if using && using_hand == hand {
+            let ticks_left = || {
+                e.id == self.objects.local || crate::entity_fx::use_of_hand(e, hand).is_some_and(|(_, left)| left > 0)
+            };
+            if using && using_hand == hand && ticks_left() {
                 match name {
                     "shield" => return arm::BLOCK,
                     "bow" => return arm::BOW,
@@ -5333,10 +5391,10 @@ impl EntityRenderer {
     /// placed in the atlas on first use.
     fn trim_rect(&mut self, stack: &rc_proto_v777::item::ItemStack, slot: usize) -> Option<[f32; 4]> {
         let b = stack.component(self.ids.id(crate::stack::DataComponent::Trim)?)?;
-        let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i))?;
+        let look = self.looks.name(self.worn(stack)?.1)?;
         let ty = if slot == 3 { "humanoid_leggings" } else { "humanoid" };
         let atlas = &self.atlas;
-        let (name, img) = crate::item_regs::worn_texture(b, &info.equip_asset, ty, |n| atlas.contains(n))?;
+        let (name, img) = crate::item_regs::worn_texture(b, look, ty, |n| atlas.contains(n))?;
         if let Some(img) = img {
             self.atlas.insert(&name, img);
         }
@@ -5380,11 +5438,7 @@ impl EntityRenderer {
         }
         let Some(rect) = self.avatar_extras(e).0 else { return };
         let Some(&layer) = self.layer_index.get("minecraft:player#cape") else { return };
-        let chest = e.equipment[4]
-            .as_ref()
-            .and_then(|s| usize::try_from(s.item).ok())
-            .and_then(|i| self.source.items.get(i))
-            .and_then(|info| self.equipment.get(&info.equip_asset));
+        let chest = self.chest_look(e).and_then(|look| self.equipment.get(look));
         if chest.is_some_and(|t| t.contains_key("wings")) {
             return;
         }
@@ -5478,30 +5532,44 @@ impl EntityRenderer {
         }
     }
 
-    /// Layers of an armor piece (base model, network slot, item, baby), resolved
+    /// Slot (code of `ItemInfo::equip_slot`) and look ([`looks::Looks`]) of a worn stack; `None` if it
+    /// has no look. The component of the stack itself decides, then the one of its item.
+    fn worn(&self, stack: &rc_proto_v777::item::ItemStack) -> Option<(u8, u32)> {
+        self.looks.of(stack, self.ids.equippable)
+    }
+
+    /// Look of the item in network slot `slot` of `e` (0: none).
+    fn look_key(&self, e: &Entity, slot: usize) -> u32 {
+        e.equipment[slot].as_ref().and_then(|s| self.worn(s)).map_or(0, |w| w.1)
+    }
+
+    /// Look of what `e` wears on its chest, for its wings and its cape: none, like for the armor, when
+    /// the component of the stack names another slot.
+    fn chest_look(&self, e: &Entity) -> Option<&str> {
+        let (slot, look) = self.worn(e.equipment[4].as_ref()?)?;
+        self.looks.name(look).filter(|_| slot == 4)
+    }
+
+    /// Layers of an armor piece (base model, network slot, look, baby), resolved
     /// once: index in `armor_arena`.
-    fn armor_layers(&mut self, base: usize, slot: usize, item: i32, baby: bool) -> usize {
-        let key = (base as u32, slot as u8, item, baby);
+    fn armor_layers(&mut self, base: usize, slot: usize, look: u32, baby: bool) -> usize {
+        let key = (base as u32, slot as u8, look, baby);
         if let Some(&i) = self.armor_index.get(&key) {
             return i;
         }
-        // (network slot, equipment slot + 1, layer, layer type).
-        const SLOTS: [(usize, u8, &str, &str); 4] = [
-            (4, 4, "chestplate", "humanoid"),
-            (3, 3, "leggings", "humanoid_leggings"),
-            (2, 2, "boots", "humanoid"),
-            (5, 5, "helmet", "humanoid"),
+        // (network slot, layer, layer type).
+        const SLOTS: [(usize, &str, &str); 4] = [
+            (4, "chestplate", "humanoid"),
+            (3, "leggings", "humanoid_leggings"),
+            (2, "boots", "humanoid"),
+            (5, "helmet", "humanoid"),
         ];
         let mut out = Vec::new();
-        let found = SLOTS.iter().find(|s| s.0 == slot).and_then(|&(_, equip, suffix, ty)| {
-            let info = usize::try_from(item).ok().and_then(|i| self.source.items.get(i))?;
-            if info.equip_slot != equip || info.equip_asset.is_empty() {
-                return None;
-            }
+        let found = SLOTS.iter().find(|s| s.0 == slot).and_then(|&(_, suffix, ty)| {
             let prefix = self.layers[base].name.strip_suffix("#main")?;
             let ty = worn_layer_type(ty, baby);
             let layer = *self.layer_index.get(&format!("{prefix}#{suffix}"))?;
-            let defs = self.equipment.get(&info.equip_asset)?.get(ty)?.clone();
+            let defs = self.equipment.get(self.looks.name(look)?)?.get(ty)?.clone();
             Some((layer, ty, defs))
         });
         if let Some((layer, ty, defs)) = found {
@@ -5532,7 +5600,9 @@ impl EntityRenderer {
     fn push_armor(&mut self, e: &Entity, base: usize, m: Mat4, baby: bool, light: u32) {
         for slot in [4, 3, 2, 5] {
             let Some(stack) = &e.equipment[slot] else { continue };
-            let idx = self.armor_layers(base, slot, stack.item, baby);
+            // The codes of the armor slots are their network slots: worn elsewhere, nothing is drawn.
+            let Some((_, look)) = self.worn(stack).filter(|w| usize::from(w.0) == slot) else { continue };
+            let idx = self.armor_layers(base, slot, look, baby);
             let n = self.armor_arena[idx].len();
             if n == 0 {
                 continue;
@@ -5635,10 +5705,8 @@ impl EntityRenderer {
             self.push_worn_skull(kind, key, mtx, light, walk, false);
             return;
         }
-        // Head armor (drawn by the armor layer): nothing here.
-        let armor = info.is_some_and(|i| {
-            i.equip_slot == 5 && self.equipment.get(&i.equip_asset).is_some_and(|t| t.contains_key("humanoid"))
-        });
+        // Head armor (drawn by the armor layer, whatever its look has for the head): nothing here.
+        let armor = self.worn(stack).is_some_and(|w| w.0 == 5);
         let Some(models) = models else { return };
         let Some(model) = view.model() else { return };
         if armor {
@@ -5757,8 +5825,9 @@ impl EntityRenderer {
     ) {
         let source = self.source.clone();
         let info = usize::try_from(stack.item).ok().and_then(|i| source.items.get(i));
-        let view =
-            crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold: crate::stack::Hold::NONE };
+        // Main hand of a mob (crossed arms, mouth, paws).
+        let hold = crate::stack::Hold::worn(0, false, false, crate::entity_fx::use_of_hand(e, 0));
+        let view = crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold };
         let Some(model) = view.model() else { return };
         let name = usize::try_from(stack.item)
             .ok()
@@ -6151,8 +6220,8 @@ impl EntityRenderer {
             return;
         }
         let Some(stack) = &e.equipment[4] else { return };
-        let Some(info) = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i)) else { return };
-        let Some(worn) = self.wings.get(&info.equip_asset).cloned() else { return };
+        let look = self.chest_look(e);
+        let Some(worn) = look.and_then(|look| self.wings.get(look)).cloned() else { return };
         let model = if baby { "minecraft:elytra_baby#main" } else { "minecraft:elytra#main" };
         let Some(&layer) = self.layer_index.get(model) else { return };
         let own = if worn.iter().any(|l| l.player) {
@@ -6215,9 +6284,11 @@ impl EntityRenderer {
             ctx,
             id: e.id,
             pos: e.pos,
-            yaw: e.body,
+            // The local player shows its needles by where it looks, any other one by its body.
+            yaw: if local { self.world.body_yaw } else { e.body },
             living: Some(e.kind.as_str()),
             right_handed: right_handed(e),
+            team: self.team_rgb.get(&e.uuid).copied(),
             local,
             camera: self.camera.map_or(local, |c| c == e.id),
         }
@@ -6258,7 +6329,8 @@ impl EntityRenderer {
                 let main_rod = e.equipment[0].as_ref().is_some_and(|s| Some(s.item) == rod);
                 (slot == 0) == main_rod
             };
-            let hold = crate::stack::Hold::worn(slot, e.id == self.objects.local, cast);
+            let hold =
+                crate::stack::Hold::worn(slot, e.id == self.objects.local, cast, crate::entity_fx::use_of_hand(e, slot));
             let view = crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold };
             let Some(model) = view.model() else { continue };
             let name = usize::try_from(stack.item)
@@ -6676,7 +6748,7 @@ impl EntityRenderer {
         let owner = (e.id, e.pos, ground_item_yaw(e.age, bob_offs));
         let pre = Mat4::from_translation(Vec3::from(rel));
         let post = Mat4::from_rotation_y(age / 20.0 + bob_offs);
-        self.push_item_cluster(models, stack, owner, pre, Some(bob), post, packed)
+        self.push_item_cluster(models, stack, Some(owner), pre, Some(bob), post, packed)
     }
 
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, _up: &mut crate::render::upload::Uploader) {
@@ -7095,15 +7167,77 @@ fn pulse_alpha(e: &Entity, id: u8, pt: f32) -> f32 {
     }
 }
 
-/// Block light a mob is drawn with, `world` being the one at the block of its eyes: 15 while it burns
-/// and for the kinds that light themselves. Its leash rope uses the same value at that end.
+/// Block light an entity is drawn with, `world` being the one at the block of its eyes: 15 while it
+/// burns and for the kinds that light themselves. Its leash rope and its name use the same value.
 pub(crate) fn block_light(e: &Entity, world: u8) -> u8 {
     match e.kind.as_str() {
         _ if e.flags() & 1 != 0 => 15,
         "vex" | "magma_cube" | "wither" | "blaze" | "allay" => 15,
+        "fireball" | "small_fireball" | "dragon_fireball" | "eye_of_ender" | "wither_skull" | "shulker_bullet" => 15,
         "glow_squid" => glow_squid_light(e, world),
+        "glow_item_frame" => world.max(5),
+        "experience_orb" => (world + 7).min(15),
         _ => world,
     }
+}
+
+/// Raw light (block, sky) entity `e`, whose eyes are at `eye`, is drawn with when its feet are at
+/// `at`: the one at the block of its eyes. A marker armor stand has no box and is often sunk in the
+/// ground: it takes the brightest block of the box it would have otherwise, at its tick position
+/// (scale attribute left out).
+pub(crate) fn light_probe(
+    e: &Entity,
+    eye: f32,
+    at: [f64; 3],
+    light: &dyn Fn(i32, i32, i32) -> (u8, u8),
+) -> (u8, u8) {
+    let is_stand = e.facts.size_rules.distance == DistanceRule::ArmorStand;
+    if is_stand && e.meta_byte(15) & 0x10 != 0 {
+        return brightest_in_box(e.pos, if e.meta_byte(15) & 1 != 0 { [0.25, 0.9875] } else { [0.5, 1.975] }, light);
+    }
+    light(at[0].floor() as i32, (at[1] + f64::from(eye)).floor() as i32, at[2].floor() as i32)
+}
+
+/// Light of the first of the brightest blocks (the greater of its two levels) touched by the box of
+/// size `[width, height]` standing at `feet`; x first, then y, then z, up to the first full level.
+fn brightest_in_box(
+    feet: [f64; 3],
+    [width, height]: [f32; 2],
+    light: &dyn Fn(i32, i32, i32) -> (u8, u8),
+) -> (u8, u8) {
+    let r = f64::from(width / 2.0);
+    let side = |c: f64| (c - r).floor() as i32..=(c + r).floor() as i32;
+    let up = feet[1].floor() as i32..=(feet[1] + f64::from(height)).floor() as i32;
+    let mut best: Option<(u8, u8)> = None;
+    for z in side(feet[2]) {
+        for y in up.clone() {
+            for x in side(feet[0]) {
+                let l = light(x, y, z);
+                if l.0.max(l.1) == 15 {
+                    return l;
+                }
+                if best.is_none_or(|b| l.0.max(l.1) > b.0.max(b.1)) {
+                    best = Some(l);
+                }
+            }
+        }
+    }
+    best.unwrap_or_default()
+}
+
+/// Light (block, sky) of everything drawn with entity `e`, its name included: [`light_probe`], then
+/// what the entity lights by itself, or the level its display forces.
+pub(crate) fn entity_light(
+    e: &Entity,
+    eye: f32,
+    at: [f64; 3],
+    light: &dyn Fn(i32, i32, i32) -> (u8, u8),
+) -> (u8, u8) {
+    if let Some(forced) = e.display.as_deref().and_then(DisplayState::forced_light) {
+        return forced;
+    }
+    let (b, s) = light_probe(e, eye, at, light);
+    (block_light(e, b), s)
 }
 
 /// Glow squid: 15 falling back to 0 over the last 10 ticks of darkness (index 17), never under the
@@ -7522,14 +7656,6 @@ impl EntityRenderer {
         self.cur_kind = None;
     }
 
-    /// Height, eyes and label without scale (`Entity::dims`), kept for the current entity.
-    pub(super) fn dims_of(&self, e: &Entity) -> [f32; 3] {
-        match self.cur_size {
-            Some((b, _)) if self.is_current(e) => [b.h, b.eye, b.tag],
-            _ => e.dims(&self.dims),
-        }
-    }
-
     /// Full size (`Entity::size`), kept for the current entity.
     pub(super) fn size_of(&self, e: &Entity) -> Size {
         match self.cur_size {
@@ -7538,8 +7664,8 @@ impl EntityRenderer {
         }
     }
 
-    /// Raw light probe (block, sky) at the eyes' block of `e` placed at `world` (eye height
-    /// without scale), done once for the entity currently in `prepare` and this point.
+    /// Raw light (block, sky) of `e` placed at `world` ([`light_probe`]), read once for the entity
+    /// currently in `prepare` and this point.
     pub(super) fn eye_light(&self, e: &Entity, world: [f64; 3], light: &dyn Fn(i32, i32, i32) -> (u8, u8)) -> (u8, u8) {
         let keep = self.opt.light_once && self.is_current(e);
         let key = world.map(f64::to_bits);
@@ -7549,8 +7675,7 @@ impl EntityRenderer {
         {
             return v;
         }
-        let eye_y = world[1] + f64::from(self.dims_of(e)[1]);
-        let v = light(world[0].floor() as i32, eye_y.floor() as i32, world[2].floor() as i32);
+        let v = light_probe(e, self.size_of(e).eye, world, light);
         if keep {
             self.cur_light.set(Some((key, v)));
         }
@@ -8152,6 +8277,12 @@ fn ground_item_yaw(age: u32, bob_offs: f32) -> f32 {
 
 /// Evaluation without a world (frames, while waiting for their carrier): given context, carrier present.
 struct HeldEnv(&'static str);
+
+/// Matrix of an item layer in display context `ctx` (index into `DISPLAY_CONTEXTS`).
+fn layer_placement(models: &rc_assets::item::ItemModels, l: &rc_assets::item::Layer, ctx: usize) -> Mat4 {
+    let b = models.baked(l.model).unwrap_or(&models.missing);
+    Mat4::from_cols_array_2d(&b.displays[ctx]).transpose() * Mat4::from_cols_array_2d(&l.local).transpose()
+}
 
 impl rc_assets::item::EvalEnv for HeldEnv {
     fn display_context(&self) -> &str {

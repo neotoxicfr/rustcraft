@@ -1,0 +1,42 @@
+{
+    Level: {
+        TileEntities: [
+            {
+                Text4: "{\"text\":\"\"}",
+                Text3: "{\"bold\":true,\"color\":\"red\",\"text\":\"b\"}",
+                Text2: "{\"text\":\"quoted\"}",
+                id: "Sign",
+                Text1: "{\"text\":\"Hello\"}"
+            },
+            {
+                Text4: "{\"text\":\"{\\\"text\\\":\\\"a\\\"} \"}",
+                Text3: "{\"text\":\"[broken]]\"}",
+                Text2: "{\"text\":\"\\\"\"}",
+                id: "Sign",
+                Text1: "{\"text\":\"\"}"
+            },
+            {
+                Text3: 5,
+                Text2: "{\"text\":\"[Buy 5]\"}",
+                id: "Sign",
+                Text1: "[\"Shop\"]",
+                FilteredText1: "[Shop]"
+            },
+            {
+                Items: [{id: "minecraft:sign", tag: {BlockEntityTag: {Text1: "[\"Shop\"]", id: "Sign"}}}],
+                id: "Chest",
+                Text1: "[Shop]"
+            }
+        ],
+        Entities: [
+            {inTile: "minecraft:stone", Potion: "minecraft:poison", id: "Arrow"},
+            {Passengers: [{id: "Arrow"}], id: "Chicken"},
+            {id: "ArmorStand"},
+            {Silent: 1b, id: "ArmorStand", Marker: 1b},
+            {id: "ArmorStand", Marker: "x"},
+            {Silent: 0b, id: "ArmorStand"},
+            {Silent: 1b, id: "Zombie"}
+        ]
+    },
+    DataVersion: 135
+}

@@ -232,8 +232,6 @@ pub struct Npc {
     pub despawn_delay: i32,
     pub wander: Option<[i32; 3]>,
     pub home: Option<([i32; 3], i32)>,
-    /// "Drink" goal in progress (item in hand, ticks left).
-    pub drinking: i32,
 }
 
 /// World state: wandering trader spawner.
@@ -312,7 +310,7 @@ impl Server {
     }
 
     pub(crate) fn npc_sleeping(&self, m: &Mob) -> Option<[i32; 3]> {
-        m.npc.as_ref().and_then(|n| n.sleeping)
+        m.sleeping_in()
     }
 
     pub(crate) fn npc_count(&self, m: &Mob, item: &str) -> i32 {
@@ -953,20 +951,10 @@ impl Server {
             self.mob_event(m, 13);
             return;
         };
-        // Baby: type 50% biome, 25% each parent.
-        let roll = m.rng.next_double();
-        let ty = if roll < 0.5 {
-            self.villager_type(m.block_pos())
-        } else if roll < 0.75 {
-            m.villager[0]
-        } else {
-            self.mob_ref(other).map_or(m.villager[0], |o| o.villager[0])
-        };
+        let other_type = self.mob_ref(other).map_or(m.villager[0], |o| o.villager[0]);
+        let mut baby = self.villager_offspring(m, other_type);
         m.age = 6000;
         self.with_villager(other, |_, o, _| o.age = 6000);
-        let mut baby = self.new_mob(Kind::Villager, m.pos(), 0.0);
-        baby.villager = [ty, PROF_NONE, 1];
-        baby.x.vdata_final = true;
         baby.age = -24000;
         baby.yaw = 0.0;
         baby.pitch = 0.0;
@@ -978,6 +966,23 @@ impl Server {
         }
         self.mob_event(&baby, 12);
         self.add_mob(baby);
+    }
+
+    /// The young of a villager and of one of type `other_type`: the type is the biome's half of the
+    /// time, otherwise one parent's; no profession (not yet a baby).
+    pub(crate) fn villager_offspring(&mut self, m: &mut Mob, other_type: i32) -> Mob {
+        let roll = m.rng.next_double();
+        let ty = if roll < 0.5 {
+            self.villager_type(m.block_pos())
+        } else if roll < 0.75 {
+            m.villager[0]
+        } else {
+            other_type
+        };
+        let mut baby = self.new_mob(Kind::Villager, m.pos(), 0.0);
+        baby.villager = [ty, PROF_NONE, 1];
+        baby.x.vdata_final = true;
+        baby
     }
 
     // ---------- Work ----------
@@ -1224,8 +1229,7 @@ impl Server {
 
     pub(crate) fn villager_destroy_block(&mut self, m: &Mob, p: [i32; 3]) {
         // Loot with an empty tool, nothing from the player.
-        let by = crate::mobs::recent::vibration::Src::Living(crate::mobs::mob::Ent::Mob(m.id));
-        self.destroy_block_by(p, true, 512, Some(by));
+        self.mob_destroy_block(p, true, m);
     }
 
     pub(crate) fn plant_seed(&mut self, m: &mut Mob, p: [i32; 3]) {
@@ -1333,16 +1337,34 @@ impl Server {
     /// Position on the bed, occupied bed, lying pose.
     pub(crate) fn start_sleeping(&mut self, m: &mut Mob, bed: [i32; 3]) -> bool {
         let s = self.st(bed);
-        let Some(h) = self.bed_sleep_height(bed) else { return false };
+        if !self.put_on_bed(m, bed) {
+            return false;
+        }
         let ns = self.view().set_bool(s, PropKey::Occupied, true);
         self.set_block(bed, ns, 3);
-        m.set_pos([f64::from(bed[0]) + 0.5, f64::from(bed[1]) + h + 0.125, f64::from(bed[2]) + 0.5]);
         m.vel = [0.0; 3];
         m.needs_sync = true;
         if let Some(n) = m.npc.as_mut() {
             n.sleeping = Some(bed);
         }
         true
+    }
+
+    /// Puts `m` on top of `bed`; false if there is no bed there.
+    pub(crate) fn put_on_bed(&self, m: &mut Mob, bed: [i32; 3]) -> bool {
+        let Some(h) = self.bed_sleep_height(bed) else { return false };
+        m.set_pos([f64::from(bed[0]) + 0.5, f64::from(bed[1]) + h + 0.125, f64::from(bed[2]) + 0.5]);
+        true
+    }
+
+    /// Every tick, a sleeper whose bed is gone wakes up.
+    pub(crate) fn wake_without_bed(&mut self, m: &mut Mob) {
+        if let Some(bed) = m.sleeping_in()
+            && self.is_loaded(bed)
+            && self.bed_sleep_height(bed).is_none()
+        {
+            self.npc_wake(m);
+        }
     }
 
     /// Waking: bed freed, stands up next to it like the player (the game's search for a
@@ -1355,12 +1377,32 @@ impl Server {
             m.yaw = yaw;
             m.pitch = 0.0;
         }
+        // Back to its full size where it stands: getting up looks for no other place.
+        m.body_fx.dims = Some(m.dims_wh());
         m.needs_sync = true;
         b.mem.last_woken = Some(self.time);
     }
 
-    /// `stop_sleeping` for a villager whose brain is still in place (bed kicked, death).
+    /// `stop_sleeping` for a villager whose brain is still in place (bed kicked or gone, hit, death),
+    /// and for any other mob asleep in a bed (one a villager became in its sleep, a wandering
+    /// trader read back with a place).
     pub(crate) fn npc_wake(&mut self, m: &mut Mob) {
+        if m.kind != Kind::Villager
+            && let Some(bed) = m.sleeping_in()
+        {
+            if let Some(n) = m.npc.as_mut() {
+                n.sleeping = None;
+            }
+            m.set(14, Meta::BlockPos(None));
+            m.x.lying = false;
+            if let Some((stand, yaw)) = self.leave_bed(bed, m.yaw, (m.width(), m.height()), false) {
+                m.set_pos(stand);
+                m.yaw = yaw;
+                m.pitch = 0.0;
+            }
+            m.body_fx.dims = Some(m.dims_wh());
+            m.needs_sync = true;
+        }
         if let Some(mut b) = m.npc.as_mut().and_then(|n| n.brain.take()) {
             self.stop_sleeping(m, &mut b);
             if let Some(n) = m.npc.as_mut() {
@@ -1637,16 +1679,12 @@ pub fn copy_trade(from: &Mob, to: &mut Mob) {
     }
 }
 
-/// Trader metadata: unhappiness (18), drinking (8), bed (14); the villager data (19, 20) and
+/// Trader metadata: unhappiness (18), bed (14); the villager data (19, 20) and
 /// the sleeping pose are common values.
 pub fn sync_data(m: &mut Mob) {
     let Some(n) = &m.npc else { return };
     let (unhappy, sleeping) = (n.unhappy, n.sleeping);
     m.set(18, Meta::Int(unhappy));
-    if m.kind == Kind::WanderingTrader {
-        let drinking = m.npc.as_ref().is_some_and(|n| n.drinking > 0);
-        m.set(8, Meta::Byte(i8::from(drinking)));
-    }
     m.set(14, Meta::BlockPos(sleeping));
 }
 
@@ -1684,11 +1722,11 @@ pub fn load(m: &mut Mob, e: &Nbt) {
             nodes: Vec::new(),
             sensing_buffer: Vec::new(),
         }));
-        if let Some(Nbt::IntArray(p)) = e.get("sleeping_pos")
-            && p.len() == 3
-        {
-            n.sleeping = Some([p[0], p[1], p[2]]);
-        }
+    }
+    if let Some(Nbt::IntArray(p)) = e.get("sleeping_pos")
+        && p.len() == 3
+    {
+        n.sleeping = Some([p[0], p[1], p[2]]);
     }
     if m.kind == Kind::WanderingTrader {
         n.despawn_delay = nbtio::int(e, "DespawnDelay").unwrap_or(0) as i32;
@@ -1733,10 +1771,10 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         if let Some(b) = &n.brain {
             set(e, "Brain", brain::mem_to_nbt(&b.mem));
         }
-        match n.sleeping {
-            Some(p) => set(e, "sleeping_pos", Nbt::IntArray(p.to_vec())),
-            None => nbtio::remove(e, "sleeping_pos"),
-        }
+    }
+    match n.sleeping {
+        Some(p) => set(e, "sleeping_pos", Nbt::IntArray(p.to_vec())),
+        None => nbtio::remove(e, "sleeping_pos"),
     }
     if m.kind == Kind::WanderingTrader {
         set(e, "DespawnDelay", Nbt::Int(n.despawn_delay));

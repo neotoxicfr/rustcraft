@@ -173,7 +173,7 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
 | `Heightmaps` | compound | § 4.5 |
 | `block_entities` | list | § 4.6 |
 | `block_ticks`, `fluid_ticks` | lists | § 4.7 |
-| `PostProcessing` | list of lists of `short` | one list per section (index 0 = lowest section); each `short` = packed local position `x | z << 4 | y << 8` of a block whose shape is to be recomputed on full load. Empty in practice in a `full` chunk |
+| `PostProcessing` | list of lists of `short` | one list per section (index 0 = lowest section); each `short` = packed local position `x | y << 4 | z << 8` of a block taken up once the chunk and its 8 neighbours are `full` (a fluid flows, another block recomputes its shape), in the list's order, duplicates included. Filled in a `full` chunk whose neighbours were never all there (edge of the explored area), empty lists afterwards |
 | `structures` | compound | `starts` (structure starts, by id) and `References` (by id, long array = packed chunks, `x` low bits / `z` high bits, containing the start) |
 | `entities` | list | **only** in non-`full` chunks (entities waiting for generation) |
 | a chunk's upgrade data, `blending_data`, `below_zero_retrogen` | compounds | optional, old worlds or generation blending |
@@ -365,7 +365,9 @@ file) by the game; Rust singleplayer still uses the safe replacement (§ 8.2) wi
 ### 6.2 Per dimension (`dimensions/…/data/minecraft/`)
 - `world_border.dat`: `center_x`, `center_z`, `size`, `lerp_target`, `lerp_time`, `safe_zone`,
   `damage_per_block`, `warning_blocks`, `warning_time`.
-- `chunk_tickets.dat`: persistent tickets (`/forceload`) `{ chunk_pos: int[2], level, type }`.
+- `chunk_tickets.dat`: persistent tickets `{ chunk_pos: int[2], level, type, ticks_left }`:
+  `minecraft:forced` (`/forceload`, level 31) and `minecraft:portal` (level 30, up to 300 ticks);
+  `ticks_left` (long) is left out at 0. Rewritten whole from memory.
 - `raids.dat`: `tick`, `next_id`, raids in progress.
 - `ender_dragon_fight.dat` (End).
 All kept as is at milestone 1, except `world_border` (read to send it to the client).

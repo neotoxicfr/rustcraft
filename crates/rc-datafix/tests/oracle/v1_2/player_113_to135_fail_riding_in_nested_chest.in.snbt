@@ -1,0 +1,4 @@
+{
+    DataVersion: 113,
+    EnderItems: [{id: "chest", tag: {BlockEntityTag: {Items: [{id: "mob_spawner", tag: {BlockEntityTag: {SpawnPotentials: [{Entity: {id: "Item", Item: {id: "spawn_egg", tag: {EntityTag: {id: "Pig", Riding: {id: "Cow"}}}}}}]}}}]}}}]
+}

@@ -1,0 +1,5 @@
+{seed: 1L, dimensions: {
+    "minecraft:overworld": {generator: {type: "minecraft:flat", settings: {layers: [{block: "grass", height: 1}]}}},
+    "mymod:void": {generator: {type: "mymod:void"}},
+    "minecraft:the_nether": {generator: {type: "minecraft:flat", settings: {layers: [{block: "grass", height: 1}]}}},
+    "minecraft:the_end": {generator: {type: "minecraft:flat", settings: {layers: [{block: "grass", height: 1}]}}}}}
