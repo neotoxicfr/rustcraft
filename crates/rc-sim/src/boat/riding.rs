@@ -50,11 +50,13 @@ impl Server {
     pub(crate) fn boat_use(&mut self, c: &mut Cart) {
         let out_of_control = c.boat.float.out_of_control >= super::TIME_TO_EJECT;
         if !self.sneaking && !out_of_control && self.player_start_riding_cart(c) {
+            self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::Predicted;
             return;
         }
         if !c.kind.has_chest() || (self.boat_can_add_passenger(c) && !self.sneaking) {
             return;
         }
+        self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::Predicted;
         if self.cart_open_menu(c) {
             self.game_event_src(
                 "minecraft:container_open",
@@ -137,19 +139,25 @@ impl Server {
         let Some((i, mut c)) = self.cart_take(id) else { return };
         if self.installed_player_pilots(&c) {
             self.boat_follow_pilot(&mut c, to, [yaw, pitch], on_ground);
+        } else {
+            self.answer_false_pilot(to, c.pos, [c.yaw, c.pitch]);
         }
         self.cart_put(i, c);
     }
 
     fn boat_follow_pilot(&mut self, c: &mut Cart, to: [f64; 3], rot: [f32; 2], on_ground: bool) {
         let to = [to[0].clamp(-3.0e7, 3.0e7), to[1].clamp(-2.0e7, 2.0e7), to[2].clamp(-3.0e7, 3.0e7)];
+        if self.piloted_vehicle_too_fast(to, c.vel) {
+            let _ = self.send(rc_client::Event::MoveVehicle { pos: c.pos, yaw: c.yaw, pitch: c.pitch });
+            return;
+        }
         let (old, old_box) = (c.pos, c.bbox());
         let good = self.mobs.mounts.riding.last_good;
         self.cart_move_without_effects(c, [to[0] - good[0], to[1] - good[1], to[2] - good[2]]);
         // The game tests "> −0.5 or < 0.5": always true, the vertical difference is ignored.
         let (ex, ez) = (to[0] - c.pos[0], to[2] - c.pos[2]);
         let fail = ex * ex + ez * ez > 0.0625;
-        let room = self.world_for_room(Self::room_for_object(c.id, c.pos));
+        let room = self.world_for_room(Self::room_for_vehicle(c));
         let at_target = c.bbox().offset(to[0] - c.pos[0], to[1] - c.pos[1], to[2] - c.pos[2]);
         let refused = (fail && rc_physics::is_free(&room, &old_box))
             || crate::play::move_meets_new_obstacle(&room, &old_box, &at_target, &mut Vec::new());
@@ -162,5 +170,6 @@ impl Server {
         c.pos = to;
         c.on_ground = on_ground;
         self.mobs.mounts.riding.last_good = c.pos;
+        self.note_known_movement([to[0] - old[0], to[1] - old[1], to[2] - old[2]]);
     }
 }

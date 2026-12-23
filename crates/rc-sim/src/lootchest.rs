@@ -145,7 +145,7 @@ impl Server {
                 let tag_fn = |tag: &str, name: &str| self.block_name_tagged(tag, name);
                 let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &tag_fn };
                 // Chest context: the opening player is `this`, origin at the centre of the block.
-                let view = self.loot_world(crate::progress::pred::Ctx {
+                let view = self.loot_world_with_entities(crate::progress::pred::Ctx {
                     this: by_player.then_some(crate::progress::pred::Who::E(crate::commands::ents::E::Player)),
                     origin: Some(p.map(|c| f64::from(c) + 0.5)),
                     ..Default::default()
@@ -185,15 +185,20 @@ impl Server {
         *items = generated;
     }
 
+    /// A still sealed container (block or vehicle) refused to a spectator: red message above the
+    /// hotbar.
+    pub(crate) fn tell_spectator_cannot_open(&self) {
+        let mut msg = rc_text::Component::translate("container.spectatorCantOpen", Vec::new());
+        msg.style.color = Some(0xFF5555);
+        let _ = self.send(rc_client::Event::ActionBar(Box::new(msg)));
+    }
+
     /// Before opening: loot drawn; a spectator cannot open a still
     /// sealed container (true: opening refused).
     pub(crate) fn loot_before_open(&mut self, positions: &[[i32; 3]]) -> bool {
         let sealed = positions.iter().any(|p| self.block_entity(*p).is_some_and(|b| b.get("LootTable").is_some()));
         if sealed && self.game_mode == 3 {
-            // Red message above the hotbar.
-            let mut msg = rc_text::Component::translate("container.spectatorCantOpen", Vec::new());
-            msg.style.color = Some(0xFF5555);
-            let _ = self.send(rc_client::Event::ActionBar(Box::new(msg)));
+            self.tell_spectator_cannot_open();
             return true;
         }
         for p in positions {

@@ -108,6 +108,18 @@ fn block_tables_fingerprint(form: PropsForm) -> u64 {
     total
 }
 
+/// A world that knows nothing but an attacker wearing every enchantment at level II.
+pub(super) struct LootingTwo;
+
+impl super::LootWorld for LootingTwo {
+    fn condition(&self, _: &serde_json::Value) -> bool {
+        false
+    }
+    fn attacker_level(&self, _: &str) -> i32 {
+        2
+    }
+}
+
 /// The table bonus chance read in place equals the one read through a copied list, for lists
 /// with skipped values, empty lists and levels past the end (negative levels included).
 #[test]
@@ -147,7 +159,8 @@ fn split_while_running_matches_split_after() {
     let no_tag = |_: &str, _: &str| false;
     let loot = Loot { pack: &s.life.pack, items: &s.life.items, block_tag: &no_tag };
     let pick = enchanted("minecraft:diamond_pickaxe", "minecraft:fortune", 3);
-    let ctx = Ctx { tool: Some(Some(&pick)), luck: 1.0, killed_by_player: true, looting: 2, ..Default::default() };
+    let world = LootingTwo;
+    let ctx = Ctx { tool: Some(Some(&pick)), luck: 1.0, killed_by_player: true, world: Some(&world), ..Default::default() };
     let tables = s.life.pack.all("loot_table");
     assert!(tables.len() > 1000, "base pack tables missing: {}", tables.len());
     let mut stacks = 0;

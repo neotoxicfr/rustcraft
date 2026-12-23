@@ -169,12 +169,8 @@ impl Server {
                 && sv.ent_bbox(Ent::Player).is_some_and(|b| b.intersects(&area))
                 && sv.gas_reaches(src, [sv.pos[0], sv.player_eye_y(), sv.pos[2]])
         };
-        if player_hit(self) {
-            self.add_effect(nausea());
-        }
-        let guests = self.lan.as_ref().map_or(0, |l| l.guests.len());
-        for i in 0..guests {
-            self.as_guest(i, |sv| {
+        for seat in self.seats_of_players_here() {
+            self.as_player(seat, |sv| {
                 if player_hit(sv) {
                     sv.add_effect(nausea());
                 }
@@ -286,16 +282,19 @@ impl Server {
                 lift(&mut pr.vel);
             }
         }
-        for sp in self.mobs.mounts.spits.iter_mut() {
-            if !sp.removed && around(sp.pos, 0.25, 0.25).intersects(&area) {
-                lift(&mut sp.vel);
-            }
-        }
         for c in self.carts.list.iter_mut().flatten() {
             if !c.removed && c.bbox().intersects(&area) {
                 cap_fall(c.vel[1], &mut c.fall_distance);
-                lift(&mut c.vel);
+                // A boat a player steers is lifted by that player's client.
+                if !crate::boat::riding::player_pilots(c) {
+                    lift(&mut c.vel);
+                }
             }
+        }
+        // Players: each client lifts its own; here only the fall they accumulate is capped, told
+        // from the last movement received whether they already fall slowly enough.
+        for seat in self.seats_of_players_touching(&area) {
+            self.as_player(seat, |s| cap_fall(s.proj_player.known_move[1], &mut s.life.vit.fall));
         }
     }
 }

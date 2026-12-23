@@ -168,6 +168,12 @@ impl FrameVisibility {
         }
     }
 
+    /// The box `min..max` (same frame) lies wholly in the view frustum.
+    pub fn frustum_holds_box(&self, min: [f32; 3], max: [f32; 3]) -> bool {
+        let planes = self.view.as_ref().map(|view| &view.planes);
+        planes.is_none_or(|planes| super::frustum::aabb_inside(planes, Vec3::from(min), Vec3::from(max)))
+    }
+
     /// The section of block `block` (world coordinates) is compiled and has appeared to 0.3 of its
     /// fade, or `block` is above or below the world: the second half of the game's entity test,
     /// and what it asks of a block entity's section (`compiled_sections.rs`).

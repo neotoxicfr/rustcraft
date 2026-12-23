@@ -2182,6 +2182,15 @@ impl Gui {
         (main, all)
     }
 
+    /// Sheet of the interface sprites, and sheet of the glyphs (page array).
+    pub(crate) fn sprite_sheet(&self) -> &wgpu::Texture {
+        &self.sprites_tex
+    }
+
+    pub(crate) fn glyph_sheet(&self) -> &wgpu::Texture {
+        &self.glyph_tex
+    }
+
     /// View of the glyph atlas (page array).
     pub fn glyph_view(&self) -> wgpu::TextureView {
         self.glyph_tex.create_view(&wgpu::TextureViewDescriptor {

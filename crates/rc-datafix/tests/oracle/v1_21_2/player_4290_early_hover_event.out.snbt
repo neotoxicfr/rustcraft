@@ -1,0 +1,14 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:custom_name": {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: "a"}
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    DataVersion: 4290
+}

@@ -748,10 +748,11 @@ impl Server {
         (t.volume, t.pitch, wood)
     }
 
-    /// Equine fall; true if handled.
-    pub(crate) fn mount_fall(&mut self, m: &mut Mob, dist: f64, mult: f64) -> bool {
+    /// Fall of an equid (`None`: another species), with a factor `mult` and a damage type `ty`: its
+    /// riders take it after it, and only when it is hurt (a llama: from 6 blocks). True when it was.
+    pub(crate) fn mount_fall(&mut self, m: &mut Mob, dist: f64, mult: f64, ty: &str) -> Option<bool> {
         if !handles(m.kind) {
-            return false;
+            return None;
         }
         let llama = is_llama(m.kind);
         if !llama && dist > 1.0 {
@@ -761,54 +762,39 @@ impl Server {
         let safe = m.attrs.safe_fall.value();
         let dmg = ((dist + 1.0e-6 - safe) * mult * m.attrs.fall_mult.value()).floor() as i32;
         if dmg <= 0 {
-            return true;
+            return Some(false);
         }
         if !llama || dist >= 6.0 {
-            self.mob_hurt(m, "minecraft:fall", dmg as f32, None, None);
-            self.propagate_fall(m, dist, mult);
+            self.mob_hurt(m, ty, dmg as f32, None, None);
+            self.propagate_fall(m, dist, mult, ty);
         }
         self.mob_block_fall_sound(m);
-        true
+        Some(true)
     }
 
-    /// Fall passed on to the passengers.
-    fn propagate_fall(&mut self, m: &Mob, dist: f64, mult: f64) {
-        self.propagate_fall_to(&m.mount.passengers.clone(), dist, mult, "minecraft:fall");
+    /// Fall of the mob `m` passed on to its passengers.
+    pub(crate) fn propagate_fall(&mut self, m: &Mob, dist: f64, mult: f64, ty: &str) {
+        if !m.mount.passengers.is_empty() {
+            self.propagate_fall_to(&m.mount.passengers.clone(), dist, mult, ty);
+        }
     }
 
-    /// Fall of `dist` (factor `mult`, damage type `ty`) taken by each passenger.
+    /// Fall of `dist` (factor `mult`, damage type `ty`) taken by each passenger, under its own
+    /// rules (and passed on to its own passengers).
     pub(crate) fn propagate_fall_to(&mut self, passengers: &[Passenger], dist: f64, mult: f64, ty: &str) {
         for &p in passengers {
             match p {
                 // Each mounted player takes it in its own state.
                 Passenger::Player(id) => {
-                    let _ = self.on_player_by_id(id, |sv| sv.player_takes_vehicle_fall(dist, mult, ty));
+                    let _ = self.on_player_by_id(id, |sv| sv.player_takes_fall(dist, mult, ty));
                 }
                 Passenger::Mob(id) => {
                     let Some(i) = self.mob_index(id) else { continue };
                     let Some(mut o) = self.mobs.list.take(i) else { continue };
-                    let safe = o.attrs.safe_fall.value();
-                    let dmg = ((dist + 1.0e-6 - safe) * mult * o.attrs.fall_mult.value()).floor() as i32;
-                    if dmg > 0 && !o.kind.info().fall_immune {
-                        self.mob_hurt(&mut o, ty, dmg as f32, None, None);
-                    }
+                    self.mob_takes_fall(&mut o, dist, mult, ty);
                     self.mobs.list.put(i, o);
                 }
             }
-        }
-    }
-
-    /// The installed player takes the fall of its vehicle (unless it can fly: creative, spectator).
-    fn player_takes_vehicle_fall(&mut self, dist: f64, mult: f64, ty: &str) {
-        if self.abilities().may_fly {
-            return;
-        }
-        let dmg = ((dist + 1.0e-6 - self.safe_fall_distance()) * mult).floor();
-        if dmg > 0.0 {
-            let sound =
-                if dmg > 4.0 { "minecraft:entity.player.big_fall" } else { "minecraft:entity.player.small_fall" };
-            self.play_sound(sound, 7, self.pos, 1.0, 1.0);
-            self.hurt(ty, dmg as f32);
         }
     }
 }

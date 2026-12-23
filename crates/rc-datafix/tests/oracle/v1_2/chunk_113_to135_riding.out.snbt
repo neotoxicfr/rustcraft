@@ -1,0 +1,83 @@
+{
+    Level: {
+        TileEntities: [
+            {
+                SpawnData: {Passengers: [{Riding: {id: "Chicken"}, id: "Zombie"}], id: "Chicken"},
+                id: "MobSpawner",
+                SpawnPotentials: [
+                    {
+                        Entity: {Passengers: [{Riding: {id: "Chicken"}, id: "Zombie"}], id: "Chicken"},
+                        Weight: 1
+                    }
+                ]
+            }
+        ],
+        Entities: [
+            {
+                DisplayTile: 1,
+                Passengers: [
+                    {
+                        Passengers: [
+                            {
+                                Riding: {Riding: {DisplayTile: 1b, id: "MinecartRideable"}, id: "Spider"},
+                                id: "Skeleton"
+                            }
+                        ],
+                        Riding: {DisplayTile: 1b, id: "MinecartRideable"},
+                        id: "Spider"
+                    }
+                ],
+                id: "MinecartRideable"
+            },
+            {Riding: {id: "NoSuchEntity"}, id: "Zombie"},
+            {Riding: 5, id: "Zombie"},
+            {
+                Passengers: [{Riding: {Riding: {id: "NoSuchEntity"}, id: "Pig"}, id: "Zombie"}],
+                Riding: {id: "NoSuchEntity"},
+                id: "Pig"
+            },
+            {Passengers: [{id: "Pig"}], id: "Zombie"},
+            {
+                Passengers: [{Riding: {Passengers: [{id: "Cow"}], id: "Pig"}, id: "Zombie", n: 1}],
+                id: "Pig"
+            },
+            {
+                Passengers: [{Riding: {id: "Pig"}, Passengers: [{id: "Cow"}], id: "Zombie", n: 2}],
+                id: "Pig"
+            },
+            {Passengers: [{Riding: {id: "Boat", n: 3}, id: "Zombie"}], n: 3, id: "Boat"},
+            {Passengers: [{Riding: {id: "Boat", n: 3}, id: "Creeper"}], n: 3, id: "Boat"},
+            {
+                Item: {
+                    id: "minecraft:spawn_egg",
+                    tag: {
+                        EntityTag: {Passengers: [{Riding: {id: "Chicken"}, id: "Zombie"}], id: "Chicken"}
+                    }
+                },
+                id: "Item"
+            },
+            {
+                Passengers: [
+                    {
+                        Passengers: [
+                            {
+                                Passengers: [
+                                    {
+                                        Riding: {Riding: {Riding: {id: "Boat"}, id: "Cow"}, id: "Pig"},
+                                        id: "Zombie"
+                                    }
+                                ],
+                                Riding: {Riding: {id: "Boat"}, id: "Cow"},
+                                id: "Pig"
+                            }
+                        ],
+                        Riding: {id: "Boat"},
+                        id: "Cow"
+                    }
+                ],
+                id: "Boat"
+            }
+        ]
+    },
+    DataVersion: 113
+}

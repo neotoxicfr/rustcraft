@@ -1,0 +1,27 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3700,
+    Entities: [
+        {
+            item: {count: 1, id: "minecraft:arrow"},
+            CustomName: 5,
+            id: "minecraft:arrow",
+            HandItems: ["stick"]
+        },
+        {
+            weapon: {count: 1, id: "minecraft:bow"},
+            body_armor_item: "stone",
+            CustomName: "Bolt",
+            ArmorItems: "none",
+            equipment: {mainhand: {count: 1, id: "minecraft:stick"}},
+            id: "minecraft:spectral_arrow",
+            HandItems: [{id: "stick", Count: 1b}, {}]
+        },
+        {
+            saddle: "saddle",
+            Passengers: [5],
+            ArmorItems: [{id: "stone", Count: 1b}, 5],
+            id: "minecraft:arrow"
+        }
+    ]
+}

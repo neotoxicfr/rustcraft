@@ -199,6 +199,9 @@ impl Server {
         }
         if !self.deco.live[i].removed {
             self.living_freezing(i, stand);
+            if !stand {
+                self.mannequin_pushes_vehicles(i);
+            }
             self.living_track(i, stand);
         }
     }
@@ -258,10 +261,11 @@ impl Server {
     /// No movement of its own: only its small speeds cancelled (the currents' push stays and
     /// adds up, as in the game). Its movement for the block pass: none.
     fn living_still(&mut self, i: usize, stand: bool, pos: [f64; 3]) -> DecoMove {
-        let mut still = DecoMove { index: i, from: pos, to: pos, wanted: None, size: [0.0; 2], falling: false };
+        let mut still =
+            DecoMove { index: i, from: pos, to: pos, wanted: None, size: [0.0; 2], falling: false, on_ground: false };
         if let Some(e) = self.live_nbt(i) {
             let (w, h, _) = self.living_size(e, stand);
-            (still.size, still.falling) = ([w, h], fall_distance(e) > 2.5);
+            (still.size, still.falling, still.on_ground) = ([w, h], fall_distance(e) > 2.5, flag(e, "OnGround"));
             let saved = nbtio::motion(e.get("Motion")).unwrap_or_default();
             let v = without_small_speeds(saved);
             // Compared bit for bit: a saved -0.0 becomes 0.0 like the game's.
@@ -279,7 +283,8 @@ impl Server {
     fn living_travel(&mut self, i: usize, stand: bool, wet: Wet) -> DecoMove {
         let id = self.deco.live[i].id;
         let Some(e) = self.live_nbt(i) else {
-            return DecoMove { index: i, from: [0.0; 3], to: [0.0; 3], wanted: None, size: [0.0; 2], falling: false };
+            let (from, to, size) = ([0.0; 3], [0.0; 3], [0.0; 2]);
+            return DecoMove { index: i, from, to, wanted: None, size, falling: false, on_ground: false };
         };
         let body = Body::read(self, e, stand);
         let in_fluid = wet.water > 0.0 || wet.lava > 0.0;
@@ -337,7 +342,8 @@ impl Server {
             self.living_bounced(&moved, &mut support);
         }
         let size = [body.width, body.height];
-        DecoMove { index: i, from: body.pos, to: moved.pos, wanted: Some(step.wanted), size, falling: moved.fall > 2.5 }
+        let (falling, on_ground) = (moved.fall > 2.5, moved.on_ground);
+        DecoMove { index: i, from: body.pos, to: moved.pos, wanted: Some(step.wanted), size, falling, on_ground }
     }
 
     /// In a climbable block (ladder, vines, scaffolding: the `climbable` tag).
@@ -598,7 +604,7 @@ impl Server {
         }
         // Turtle eggs crack before the damage (a living entity that is no player: the rule).
         self.turtle_egg_crush_by_living(on, 3);
-        if let Some((dist, mult, dmg_ty)) = self.fall_rule(on_state, landing.fall, false) {
+        if let rc_physics::FallRule::Damage(dist, mult, dmg_ty) = self.phys.fall_rule(on_state, landing.fall, false) {
             let factor = self.living_attribute(&e, ty, "minecraft:fall_damage_multiplier", 1.0);
             let dmg = ((dist + 1.0e-6 - safe) * mult * factor).floor() as i32;
             if dmg > 0 {
@@ -649,6 +655,18 @@ impl Server {
         if let Some(l) = self.deco.live.get_mut(i) {
             l.in_powder_snow = out.in_powder_snow;
         }
+    }
+
+    /// The same pass for a piston's push, from `from` to where it stands now: its own movement of
+    /// the tick keeps its pass.
+    pub(super) fn living_pushed_effects(&mut self, i: usize, from: [f64; 3]) {
+        let Some(e) = self.live_nbt(i) else { return };
+        let stand = self.deco.live[i].kind == super::DKind::Stand;
+        let body = Body::read(self, e, stand);
+        let size = [body.width, body.height];
+        let (falling, on_ground) = (body.fall > 2.5, body.on_ground);
+        let moved = DecoMove { index: i, from, to: body.pos, wanted: None, size, falling, on_ground };
+        self.living_block_effects(i, moved);
     }
 
     /// No cell its box covers, where it was and where it is, holds a block or a fluid the pass acts

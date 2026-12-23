@@ -1,0 +1,6 @@
+{
+    DataVersion: 3439,
+    enabled_features: ["minecraft:update_1_20", 5],
+    removed_features: 5,
+    DimensionData: {1: {DragonFight: "x"}}
+}

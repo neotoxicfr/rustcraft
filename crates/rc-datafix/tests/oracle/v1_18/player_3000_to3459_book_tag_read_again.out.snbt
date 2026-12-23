@@ -1,0 +1,35 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:writable_book",
+            Count: 1b,
+            tag: {
+                EntityTag: {
+                    id: "minecraft:allay",
+                    HandItems: [{id: "minecraft:archer_pottery_sherd", Count: 1b}]
+                }
+            }
+        },
+        {
+            id: "minecraft:written_book",
+            Count: 1b,
+            tag: {
+                EntityTag: {
+                    id: "minecraft:allay",
+                    HandItems: [{id: "minecraft:archer_pottery_sherd", Count: 1b}]
+                }
+            }
+        },
+        {
+            id: "minecraft:book",
+            Count: 1b,
+            tag: {
+                EntityTag: {
+                    id: "minecraft:allay",
+                    HandItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}]
+                }
+            }
+        }
+    ],
+    DataVersion: 3000
+}

@@ -199,6 +199,11 @@ impl EntityAtlas {
         changed
     }
 
+    /// Sheet of the entity textures placed so far.
+    pub(crate) fn sheet(&self) -> Option<&wgpu::Texture> {
+        self.tex.as_ref()
+    }
+
     pub fn view(&self) -> Option<&wgpu::TextureView> {
         self.view.as_ref()
     }

@@ -5,7 +5,8 @@
 #![allow(unsafe_code)]
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use rc_text::{Arg, ClickEvent, Component};
 
@@ -13,6 +14,36 @@ use crate::App;
 
 /// Write results waiting to be announced (write thread → tick).
 static DONE: Mutex<Vec<Result<PathBuf, String>>> = Mutex::new(Vec::new());
+
+/// Captures being written, and the signal of each end.
+static WRITING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Longest wait for the captures being written when the game closes (the game's own limit).
+const CLOSING_WAIT: Duration = Duration::from_secs(3);
+
+/// One capture being written, until dropped (a writer that panics counts as done too).
+pub(crate) struct Writing;
+
+impl Writing {
+    pub(crate) fn start() -> Writing {
+        *WRITING.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        Writing
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        *WRITING.0.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        WRITING.1.notify_all();
+    }
+}
+
+/// Waits until every capture handed to [`save`] is written, `limit` at most; true if all are.
+pub(crate) fn wait_for_writers(limit: Duration) -> bool {
+    let writing = WRITING.0.lock().unwrap_or_else(|e| e.into_inner());
+    let (left, _) = WRITING.1.wait_timeout_while(writing, limit, |n| *n > 0).unwrap_or_else(|e| e.into_inner());
+    *left == 0
+}
 
 /// Local time (year, month, day, hour, minute, second).
 pub(crate) fn local_now() -> (u16, u16, u16, u16, u16, u16) {
@@ -59,16 +90,39 @@ pub fn free_name(dir: &Path, stamp: (u16, u16, u16, u16, u16, u16)) -> PathBuf {
         .unwrap_or_else(|| dir.join(format!("{base}.png")))
 }
 
-/// Pixels read from the surface (rows of `row` bytes, BGRA or RGBA) → opaque PNG, encoded on
-/// another thread. The file is created before returning, which takes its name: a second capture
-/// asked for in the same second gets the next one even while the first is still being encoded.
-pub fn save(path: PathBuf, data: Vec<u8>, row: usize, w: u32, h: u32, bgra: bool) -> std::thread::JoinHandle<()> {
+/// [`save`] under the first free name of the folder at this instant: like the game, a screenshot is
+/// named once its pixels are there, not when the key is pressed.
+pub fn save_in(
+    folder: &Path,
+    pixels: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    row: usize,
+    w: u32,
+    h: u32,
+    bgra: bool,
+) {
+    save(free_name(folder, local_now()), pixels, row, w, h, bgra);
+}
+
+/// Pixels read from the surface (rows of `row` bytes, BGRA or RGBA) → opaque PNG, read and encoded
+/// on another thread. The file is created before returning, which takes its name: a second capture
+/// of the same second gets the next one even while the first is still being encoded.
+pub fn save(
+    path: PathBuf,
+    pixels: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    row: usize,
+    w: u32,
+    h: u32,
+    bgra: bool,
+) -> std::thread::JoinHandle<()> {
     let file = std::fs::File::create(&path);
+    let writing = Writing::start();
     std::thread::spawn(move || {
-        let res = file.and_then(|f| encode(f, &data, row, w, h, bgra)).map(|()| path).map_err(|e| e.to_string());
+        let encoded = |f| pixels().and_then(|data| encode(f, &data, row, w, h, bgra).map_err(|e| e.to_string()));
+        let res = file.map_err(|e| e.to_string()).and_then(encoded).map(|()| path);
         if let Ok(mut d) = DONE.lock() {
             d.push(res);
         }
+        drop(writing);
     })
 }
 
@@ -91,7 +145,12 @@ fn encode(file: std::fs::File, data: &[u8], row: usize, w: u32, h: u32, bgra: bo
 /// Game message for a successful capture: underlined name, click = open the file.
 fn success(path: &Path) -> Component {
     let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let mut link = Component::text(name);
+    Component::translate("screenshot.success", vec![Arg::Component(open_file_link(name, path))])
+}
+
+/// Underlined `shown`, whose click opens the file or the folder `path`.
+pub(crate) fn open_file_link(shown: String, path: &Path) -> Component {
+    let mut link = Component::text(shown);
     link.style.underlined = Some(true);
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     link.style.click = Some(std::sync::Arc::new(ClickEvent {
@@ -99,20 +158,30 @@ fn success(path: &Path) -> Component {
         value: abs.to_string_lossy().into_owned(),
         nbt: None,
     }));
-    Component::translate("screenshot.success", vec![Arg::Component(link)])
+    link
 }
 
 impl App {
-    /// Capture key: the current frame is read at the end of its render (`render.rs`).
+    /// Capture key: the current frame is copied at the end of its render and read by a later one
+    /// (`render/capture.rs`).
     pub(crate) fn take_screenshot(&mut self) {
         let dir = crate::servers::game_dir().join("screenshots");
         if let Err(e) = std::fs::create_dir_all(&dir) {
             self.screenshot_message(Err(e.to_string()));
             return;
         }
-        let path = free_name(&dir, local_now());
         if let Some(r) = &mut self.renderer {
-            r.request_capture(path);
+            r.request_screenshot(dir);
+        }
+    }
+
+    /// The game closes: the last screenshots are written first, as the game does.
+    pub(crate) fn finish_screenshots(&mut self) {
+        if let Some(r) = &mut self.renderer {
+            r.finish_screenshots();
+        }
+        if !wait_for_writers(CLOSING_WAIT) {
+            eprintln!("screenshot: still being written, given up");
         }
     }
 
@@ -183,11 +252,32 @@ mod tests {
             let expected =
                 if n == 1 { "2026-10-12_09.05.03.png".into() } else { format!("2026-10-12_09.05.03_{n}.png") };
             assert_eq!(name.file_name().unwrap().to_str(), Some(expected.as_str()));
-            encoders.push(save(name, vec![n; row * h as usize], row, w, h, false));
+            encoders.push(save(name, move || Ok(vec![n; row * h as usize]), row, w, h, false));
         }
         for e in encoders {
             e.join().unwrap();
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+    }
+
+    /// Closing right after F2: the file being written is waited for (it used to be cut short). The
+    /// writer is held back by a channel, so the first answer does not depend on its speed.
+    #[test]
+    fn closing_waits_for_the_file_being_written() {
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-shot-close-{}", std::process::id())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("last.png");
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        let pixels = move || {
+            held.recv().map_err(|e| e.to_string())?;
+            Ok(vec![7; 256 * 2])
+        };
+        save(path.clone(), pixels, 256, 64, 2, false);
+        assert!(!wait_for_writers(Duration::ZERO), "a file still being written is not waited for");
+        go.send(()).unwrap();
+        // The limit only matters if the writer never ends.
+        assert!(wait_for_writers(Duration::from_secs(600)));
+        let dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));
+        assert_eq!(dec.read_info().unwrap().info().size(), (64, 2));
     }
 }

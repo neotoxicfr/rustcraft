@@ -508,3 +508,19 @@ fn shove_collides_and_takes_the_slowdown() {
     p.shove([0.3, 0.0, 0.0], &w, &t);
     close(p.pos[0], 0.5);
 }
+
+/// A rising bubble column under open air pushes any body by 0.1, up to 1.8; a projectile (all but
+/// the Ender pearl) without a limit. Before: every body was limited.
+#[test]
+fn bubble_columns_limit_all_but_projectiles() {
+    let mut t = tables();
+    t.inside[WEB as usize] = inside::BUBBLE_COLUMN;
+    let w = Flat { t: &t, floor: STONE, extra: vec![([0, 3, 0], WEB)] };
+    let pushed = |uncapped: bool| {
+        let mut b = Body::new([0.5, 3.2, 0.5], [0.0, 3.0, 0.0], 0.25, 0.25, 0.2125);
+        b.uncapped_columns = uncapped;
+        b.bubble_columns_inside(&w, &t);
+        b.vel[1]
+    };
+    assert_eq!((pushed(false), pushed(true)), (1.8, 3.1));
+}

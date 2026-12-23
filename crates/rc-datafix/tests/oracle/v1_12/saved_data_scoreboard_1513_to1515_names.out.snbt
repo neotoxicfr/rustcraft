@@ -1,0 +1,37 @@
+{
+    data: {
+        Objectives: [
+            {
+                DisplayName: "{\"text\":\"Life §c\\\"x\\\"\\n\"}",
+                RenderType: "hearts",
+                CriteriaName: "health",
+                Name: "hp"
+            },
+            {
+                DisplayName: "{\"text\":\"{\\\"text\\\":\\\"b\\\"}\"}",
+                RenderType: "hearts",
+                CriteriaName: "dummy",
+                Name: "a"
+            },
+            {
+                DisplayName: 5,
+                RenderType: "integer",
+                CriteriaName: "minecraft.used:minecraft.stone",
+                Name: "n"
+            },
+            {
+                DisplayName: "{\"text\":\"\"}",
+                RenderType: "odd",
+                CriteriaName: "minecraft.minecraft:minecraft.health",
+                Name: "m"
+            },
+            {RenderType: "integer"}
+        ],
+        Teams: [
+            {MemberNamePrefix: "p", DisplayName: "{\"text\":\"\"}", Name: "t"},
+            {DisplayName: 5, Name: "u"},
+            {Name: "v"}
+        ]
+    },
+    DataVersion: 1513
+}

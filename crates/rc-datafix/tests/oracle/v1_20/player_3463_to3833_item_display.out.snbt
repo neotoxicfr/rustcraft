@@ -1,0 +1,68 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            components: {"minecraft:custom_name": "{\"text\":\"a\",\"italic\":false}"},
+            id: "minecraft:stick"
+        },
+        {count: 1, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:custom_name": ""}, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:custom_name": "  "}, id: "minecraft:stick"},
+        {count: 1, id: "minecraft:stick"},
+        {
+            count: 1,
+            components: {
+                "minecraft:lore": [
+                    "5",
+                    "-1.5e3",
+                    "true",
+                    "null",
+                    "null x",
+                    "[1,2]",
+                    "[]",
+                    "{}",
+                    "{\"a\":1} ",
+                    " {\"a\":1}",
+                    "\"\\u0041\\n\"",
+                    "-0",
+                    "{\"a\":1,\"a\":2}"
+                ]
+            },
+            id: "minecraft:stick"
+        },
+        {count: 1, components: {"minecraft:lore": []}, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:lore": []}, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:lore": ["\"a\""]}, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:dyed_color": {rgb: 255}}, id: "minecraft:stick"},
+        {
+            count: 1,
+            components: {"minecraft:dyed_color": {rgb: 1, show_in_tooltip: 0b}},
+            id: "minecraft:stick"
+        },
+        {count: 1, id: "minecraft:stick"},
+        {
+            count: 1,
+            components: {"minecraft:dyed_color": {rgb: 10511680, show_in_tooltip: 0b}},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"item.stick\"}"},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {"minecraft:item_name": "{\"translate\":\"a\\\"b\\\\c<é>&='\\u2028\"}"},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {"minecraft:custom_data": {display: {MapColor: 7}}},
+            id: "minecraft:stick"
+        },
+        {count: 1, components: {"minecraft:map_color": 7}, id: "minecraft:filled_map"},
+        {count: 1, id: "minecraft:stick"},
+        {count: 1, components: {"minecraft:custom_data": {display: 5}}, id: "minecraft:stick"}
+    ],
+    DataVersion: 3463
+}

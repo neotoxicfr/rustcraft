@@ -702,6 +702,7 @@ impl StatsScreen {
                             gui.sprite(bg, f(bx), f(by), 18.0, 18.0, 0xffff_ffff);
                             gui.sprite(icon, f(bx), f(by), 18.0, 18.0, 0xffff_ffff);
                             if over {
+                                widgets::request_cursor(widgets::Cursor::Hand);
                                 header_tip = Some((c, (bx, by)));
                             }
                             if let Some(so) = sort.filter(|so| so.col == c) {
@@ -805,6 +806,7 @@ impl StatsScreen {
                 (false, false) => "widget/tab",
             };
             gui.sprite(s, f(x), 0.0, f(tw), f(HEADER), 0xffff_ffff);
+            widgets::button_cursor(hovered == Some(i), active);
             let color = if active { 0xffff_ffff } else { 0xffa0_a0a0 };
             if selected {
                 // Background of the chosen tab: always that of the out-of-world menus, like the game.

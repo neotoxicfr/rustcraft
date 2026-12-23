@@ -277,6 +277,7 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
     // Offer buttons.
     for i in 0..7.min(n) {
         let (bx, by, w, h) = offer_button(i, gx, gy);
+        crate::widgets::button_cursor(inside(cx.mouse, bx, by, w, h), true);
         let hl = offer_highlighted(t, i, gx, gy, cx.mouse);
         let s = if hl { "widget/button_highlighted" } else { "widget/button" };
         g.sprite(s, f(bx), f(by), f(w), f(h), 0xffff_ffff);
@@ -291,6 +292,8 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
             dy = 113;
         }
         g.sprite("container/villager/scroller", f(gx + 94), f(gy + 18 + dy), 6.0, 27.0, 0xffff_ffff);
+        // Only the handle, its lower edge included; nothing over a list that does not scroll.
+        crate::widgets::bar_cursor(inside(cx.mouse, gx + 94, gy + 18 + dy, 6, 28), true, t.dragging);
     } else {
         g.sprite("container/villager/scroller_disabled", f(gx + 94), f(gy + 18), 6.0, 27.0, 0xffff_ffff);
     }
@@ -300,7 +303,7 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
     for (k, o) in t.offers.iter().enumerate().skip(first).take(7) {
         let y = gy + 19 + 20 * (k - first) as i32;
         let adj = adjusted_a(o, &rules);
-        crate::special::item(cx.gui, cx.it, &adj, f(gx + 10), f(y));
+        crate::special::fake_item(cx.gui, cx.it, &adj, f(gx + 10), f(y));
         if adj.count == o.cost_a.count {
             crate::special::decorations(cx.gui, cx.queue, cx.it, &adj, f(gx + 10), f(y), false);
         } else {
@@ -311,7 +314,7 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
             cx.gui.sprite(s, f(gx + 17), f(y + 12), 9.0, 2.0, 0xffff_ffff);
         }
         if let Some(b) = &o.cost_b {
-            crate::special::stack(cx.gui, cx.queue, cx.it, b, gx + 40, y);
+            crate::special::fake_stack(cx.gui, cx.queue, cx.it, b, gx + 40, y);
         }
         let arrow = if out_of_stock(o) {
             "container/villager/trade_arrow_out_of_stock"
@@ -320,7 +323,7 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
         };
         cx.gui.sprite(arrow, f(gx + 60), f(y + 3), 10.0, 9.0, 0xffff_ffff);
         if let Some(r) = &o.result {
-            crate::special::stack(cx.gui, cx.queue, cx.it, r, gx + 73, y);
+            crate::special::fake_stack(cx.gui, cx.queue, cx.it, r, gx + 73, y);
         }
     }
     cx.gui.next_layer();

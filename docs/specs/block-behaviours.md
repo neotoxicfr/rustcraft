@@ -672,7 +672,7 @@ Each block state exposes four functions (values 0..15):
   **To be extracted by `rc-data` for each state** (the extractor queries the jar), the list
   below is only indicative. Non-conductors although full: glass (normal, stained, 16
   colors), all leaves, ice, frosted ice, glowstone, sea lantern, TNT, redstone
-  block, observer, pistons, Shulker boxes, beacon, chorus flower, scaffolding, powder
+  block, observer, pistons, Shulker boxes while open, beacon, chorus flower, scaffolding, powder
   snow, moving piston, copper grates (to be confirmed), firefly bush. Always
   conductors despite their shape: soul sand, mud.
 

@@ -89,9 +89,13 @@ impl Cfb8 {
         vector::store(register, &mut self.register);
     }
 
-    /// Decrypts in place; beyond [`PARALLEL_MIN`] bytes, spread over the pool.
+    /// Decrypts in place, on the calling thread: the network thread would otherwise sleep behind
+    /// whatever the shared pool already has queued (meshing, terrain) to save at most a
+    /// millisecond per MiB. `RUSTCRAFT_OPT_CFB8_DECRYPT_ON_CALLER=0`: from [`PARALLEL_MIN`] bytes
+    /// on, spread over the pool as before.
     pub fn decrypt(&mut self, data: &mut [u8]) {
-        if data.len() >= PARALLEL_MIN && rayon::current_num_threads() > 1 {
+        let on_caller = rc_data::opt_switch!("RUSTCRAFT_OPT_CFB8_DECRYPT_ON_CALLER");
+        if !on_caller && data.len() >= PARALLEL_MIN && rayon::current_num_threads() > 1 {
             self.decrypt_parallel(data);
         } else {
             self.decrypt_batched(data);
@@ -276,6 +280,19 @@ mod tests {
             assert_eq!([pa, pb].concat(), s, "length {len}");
             assert_eq!(s, msg);
         }
+    }
+
+    /// A full read buffer (1 MiB) is decrypted without the pool: the pieces of a parallel
+    /// decryption leave their starting registers behind, none may be there.
+    #[test]
+    fn decrypt_never_goes_through_the_pool() {
+        let msg = pseudo_random(1 << 20, 23);
+        let mut wire = msg.clone();
+        Cfb8::new(&[8; 16]).encrypt(&mut wire);
+        let mut cipher = Cfb8::new(&[8; 16]);
+        cipher.decrypt(&mut wire);
+        assert!(wire == msg, "decrypted stream");
+        assert!(cipher.piece_registers.is_empty(), "split into pieces for the pool");
     }
 
     /// The starting registers of the pieces are written in the same allocation from one parallel

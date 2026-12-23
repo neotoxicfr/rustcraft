@@ -1,0 +1,81 @@
+{
+    seed: 7L,
+    generate_features: 1b,
+    dimensions: {
+        "mymod:inner_number": {
+            type: "minecraft:overworld",
+            generator: {settings: {structures: 5}, type: "minecraft:flat"}
+        },
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {
+                    layers: [{block: "minecraft:bedrock", height: 1}],
+                    structures: {
+                        "minecraft:village": {
+                            spacing: 34,
+                            salt: 10387312,
+                            type: "minecraft:random_spread",
+                            separation: 8
+                        },
+                        "minecraft:stronghold": {count: 128, distance: 32, type: "minecraft:concentric_rings", spread: 3}
+                    },
+                    features: 0b,
+                    biome: "minecraft:plains"
+                },
+                type: "minecraft:flat"
+            }
+        },
+        "mymod:none": {type: "minecraft:overworld", generator: {settings: {layers: []}, type: "minecraft:flat"}},
+        "mymod:number": {
+            type: "minecraft:overworld",
+            generator: {settings: {structures: {}}, type: "minecraft:flat"}
+        },
+        "mymod:both_strongholds": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {
+                    structures: {
+                        stronghold: {type: "minecraft:random_spread", spacing: 2},
+                        "minecraft:stronghold": {count: 1, type: "minecraft:concentric_rings"}
+                    }
+                },
+                type: "minecraft:flat"
+            }
+        },
+        "mymod:debug": {type: "minecraft:overworld", generator: {type: "minecraft:debug"}},
+        "mymod:text": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: "minecraft:overworld",
+                biome_source: {biome: "minecraft:plains", type: "minecraft:fixed"},
+                type: "minecraft:noise"
+            }
+        },
+        "minecraft:the_nether": {
+            type: "minecraft:the_nether",
+            generator: {
+                settings: {
+                    structures: {
+                        "minecraft:fortress": {type: "minecraft:random_spread", spacing: 27},
+                        "minecraft:odd": 5,
+                        bastion_remnant: {type: "minecraft:random_spread", separation: 4, spacing: 27}
+                    },
+                    sea_level: 32,
+                    default_block: {Name: "minecraft:netherrack"}
+                },
+                seed: 7L,
+                biome_source: {preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            }
+        },
+        "minecraft:the_end": {
+            type: "minecraft:the_end",
+            generator: {
+                settings: {structures: {}},
+                biome_source: {seed: 7L, type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            }
+        }
+    }
+}

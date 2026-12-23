@@ -185,7 +185,7 @@ impl Server {
             }
             AquaGoal::Trident { .. } => {
                 m.aggressive = true;
-                m.use_ticks = 0;
+                self.mob_start_using(m, 0);
             }
             AquaGoal::GoToBeach { try_ticks, max_stay, pos, .. } => {
                 m.aqua.searching_for_land = false;
@@ -209,7 +209,7 @@ impl Server {
                 *target = None;
                 *see_time = 0;
                 *attack_time = -1;
-                m.use_ticks = -1;
+                self.mob_stop_using(m);
                 m.aggressive = false;
             }
             AquaGoal::SwimUp { .. } => m.aqua.searching_for_land = false,

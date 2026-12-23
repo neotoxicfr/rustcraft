@@ -1,0 +1,28 @@
+{
+    ShoulderEntityLeft: {Owner: [I; 0, 0, 0, 1], id: "minecraft:parrot"},
+    RootVehicle: {
+        Entity: {
+            Passengers: [{id: "minecraft:zombified_piglin"}],
+            SaddleItem: {id: "minecraft:beehive", Count: 1b},
+            id: "minecraft:horse"
+        }
+    },
+    recipeBook: {
+        recipes: ["minecraft:sugar_from_sugar_cane"],
+        toBeDisplayed: ["minecraft:sugar_from_sugar_cane"]
+    },
+    ender_pearls: [{Owner: [I; 0, 1, 0, 2], id: "minecraft:ender_pearl"}],
+    EnderItems: [{id: "minecraft:beehive", Count: 1b}],
+    DataVersion: 1948,
+    Dimension: "minecraft:the_nether",
+    SelectedItem: {id: "bee_hive", Count: 1b},
+    Inventory: [
+        {id: "minecraft:beehive", Count: 1b},
+        {
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {BlockEntityTag: {Items: [{id: "minecraft:beehive", Count: 1b}], id: "minecraft:chest"}}
+        }
+    ],
+    ShoulderEntityRight: {id: "minecraft:zombified_piglin"}
+}

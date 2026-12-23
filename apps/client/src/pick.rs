@@ -154,6 +154,12 @@ fn box_face(b: &Aabb, from: [f64; 3], s: &mut f64, mut face: Option<u8>, d: [f64
     face
 }
 
+/// The box (its two corners) is nearer to `eye` than `range`, without margin.
+pub fn box_within(eye: [f64; 3], (min, max): ([f64; 3], [f64; 3]), range: f64) -> bool {
+    let nearest = std::array::from_fn(|a| eye[a].clamp(min[a], max[a]));
+    dist2(eye, nearest) < range * range
+}
+
 fn contains(b: &Aabb, p: [f64; 3]) -> bool {
     (0..3).all(|i| p[i] >= b.min[i] && p[i] < b.max[i])
 }

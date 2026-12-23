@@ -88,8 +88,8 @@ pub(super) fn drain(t: &T) -> Vec<Event> {
 }
 
 pub(super) fn publish(t: &mut T, guest_commands: bool) {
-    let req = super::Publish { open: true, port: 0, guest_commands, force_mode: None };
-    t.s.lan_publish(&req).expect("opening");
+    t.s.set_guest_commands(guest_commands);
+    t.s.lan_publish(0).expect("opening");
 }
 
 /// Plugged-in guest: packets received, sending packets to the server.
@@ -202,7 +202,8 @@ fn guest_rights() {
     let ps = guest_packets(&g);
     assert!(entity_events(&t, &ps).contains(&(g.id, 26)), "level 2 announced: {:?}", entity_events(&t, &ps));
     // Access removed by the world options: sent back to the guest.
-    *t.s.publish_req.lock().unwrap() = Some(super::Publish { open: true, port: 0, guest_commands: false, force_mode: None });
+    let removed = super::rights::WorldOptions { guest_commands: Some(false), ..Default::default() };
+    t.s.world_options_req.lock().unwrap().push(removed);
     t.s.lan_requests();
     let ps = guest_packets(&g);
     assert!(entity_events(&t, &ps).contains(&(g.id, 24)), "level 0 sent back");
@@ -892,7 +893,7 @@ fn stab_reaches_another_player_who_sees_the_swing() {
 }
 
 /// The host's stab (`player_action` 8) with a full attack charge.
-fn host_stab(t: &mut T) {
+pub(super) fn host_stab(t: &mut T) {
     t.s.mobs.attack_ticker = 100;
     let mut pkt = Vec::new();
     write_varint(&mut pkt, ids(t).player_action);
@@ -1198,6 +1199,7 @@ fn generator_biome_builder_line() {
     let mut t = open("gendbg");
     let gd = t.s.gen_debug.clone();
     assert!(gd.request([0, 64, 0]).is_empty());
+    t.s.locate_gen(); // generator built: F3 does not wait for it
     t.s.gen_debug_tick();
     assert_eq!(gd.request([0, 64, 0]), ["Biome builder PV: Mid C: Ocean E: 3 T: 2 H: 0".to_owned()]);
 }
@@ -1210,6 +1212,7 @@ fn generator_lines_tell_an_old_generation_chunk() {
     let mut t = open("gendbg-old");
     let gd = t.s.gen_debug.clone();
     gd.request([0, 64, 0]);
+    t.s.locate_gen(); // generator built: F3 does not wait for it
     t.s.gen_debug_tick();
     let current = gd.request([0, 64, 0]);
     assert!(!current.is_empty() && !current.iter().any(|l| l.starts_with("Blending")), "{current:?}");

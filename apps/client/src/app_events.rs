@@ -64,6 +64,7 @@ impl App {
                 self.env.join(&self.data, &dimension, &biomes, flat);
                 crate::environ::set_biome_zoom_seed(login.spawn.hashed_seed);
                 self.world_sounds.join(self.audio.get());
+                self.fx.leave_world();
                 self.dimension = dimension.clone();
                 self.env.server_view = login.view_distance;
                 self.env.game_mode = login.spawn.game_mode;
@@ -128,15 +129,13 @@ impl App {
                 self.ev.totem.reset();
                 self.ev.reset_world();
                 self.act.reset_world();
-                if self.death.take().is_some() && !self.front.is_open() {
-                    self.grab(true);
+                if self.death.take().is_some() {
+                    self.mouse_to_game();
                 }
                 let names = std::mem::take(&mut self.biome_names);
                 self.env.join(&self.data, &dimension, &names, flat);
                 self.biome_names = names;
-                self.world_sounds.respawn(self.audio.get(), dimension != self.dimension);
-                // Current dimension (music, compass, thunderstorm): remained that of the connection.
-                self.dimension = dimension;
+                self.fx.respawn(&mut self.dimension, dimension, &mut self.world_sounds, self.audio.get());
                 // New client world at the server's view radius (that of the connection or of the
                 // last `set_chunk_cache_radius`), like the game: a fixed radius of 16 made the columns
                 // of a wider server view overlap.
@@ -201,11 +200,16 @@ impl App {
                 if name == "minecraft:damage_type" {
                     self.ev_damage_registry(&entries);
                 }
+                if name == "minecraft:block_transformer" {
+                    self.act.transformers = interact::click_blocks::transformers(&entries, |p| self.assets.read(p));
+                }
                 if name == "minecraft:instrument" {
                     self.act.instruments = interact::instrument::table(&entries, |p| self.assets.read(p));
                 }
                 self.cmd.registry(&name, &entries);
                 self.creative_rec.registry(&name, &entries);
+                self.component_ids.received.registry(&name, &entries);
+                self.block_entities.received.registry(&name, &entries);
                 tooltips_items::set_registry(&name, &entries);
                 item_regs::set_registry(&name, &entries);
                 if name == "minecraft:enchantment" {
@@ -227,13 +231,8 @@ impl App {
                 self.keys.clear();
                 self.grab(false);
             }
-            Event::ContainerClosed => {
-                self.inventory.container = None;
-                if self.screens.open {
-                    self.screens.hide();
-                    self.grab(true);
-                }
-            }
+            // The screen shown closed in `deliver`, whichever it was.
+            Event::ContainerClosed => {}
             ev @ (Event::MerchantOffers(_)
             | Event::UpdateRecipes(_)
             | Event::MountScreen { .. }
@@ -317,6 +316,12 @@ impl App {
                     rc_client::EntityEvent::Motion { id, velocity } if id == self.player_id => {
                         self.player.set_motion(velocity);
                     }
+                    // The local player's own arm: its effects change how long it swings.
+                    rc_client::EntityEvent::Swing { id, hand, kind, duration } if id == self.player_id => {
+                        let duration = self.own_swing_ticks(duration);
+                        self.entities.apply(rc_client::EntityEvent::Swing { id, hand, kind, duration });
+                        return;
+                    }
                     // Glide and spin attack as the server sends them back.
                     rc_client::EntityEvent::Data { id, ref values } if id == self.player_id => {
                         player_env::local_flags(values, &mut self.player);
@@ -352,7 +357,14 @@ impl App {
                     return;
                 }
                 let added = if let rc_client::EntityEvent::Add(a) = &e { Some(a.id) } else { None };
+                let living_flags = match &e {
+                    rc_client::EntityEvent::Data { id, values } if values.iter().any(|v| v.0 == 8) => Some(*id),
+                    _ => None,
+                };
                 self.entities.apply(e);
+                if let Some(id) = living_flags {
+                    self.living_flags_received(id);
+                }
                 if !self.entities.pending_sounds.is_empty() {
                     let sounds = std::mem::take(&mut self.entities.pending_sounds);
                     self.play_fx_sounds(&sounds);
@@ -451,9 +463,8 @@ impl App {
                     block_light: c.light.block.into_boxed_slice(),
                     heightmaps: c.heightmaps,
                 };
-                if let Some(old) = self.world.grid.get(x, z) {
-                    col.inherit_heightmaps(old);
-                }
+                let old = self.world.grid.get(x, z);
+                self.fx.column_received(&mut col, old, &mut self.audio, &mut self.entities, &self.data.entity_dims);
                 col.complete_heightmaps(&self.world.hm_rules, self.world.height as usize);
                 if let Some(s) = &mut self.light_shadow {
                     s.chunk(x, z, &col.sky_light, &col.block_light);
@@ -463,7 +474,7 @@ impl App {
                 let view =
                     environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
                 self.block_entities.load_chunk(x, z, &c.block_entities, |x, y, z| view.state(x, y, z));
-                self.tech.load_chunk(x, z, &c.block_entities);
+                self.tech.load_chunk(x, z, c.block_entities);
                 self.world.touch_with_neighbors(x, z);
                 if let Some(col) = self.world.grid.get(x, z) {
                     let b = weather::Blocking { data: &self.data, phys: &self.phys };
@@ -490,6 +501,7 @@ impl App {
             Event::ForgetChunk { x, z } => {
                 self.block_entities.forget_chunk(x, z);
                 self.tech.forget_chunk(x, z);
+                self.fx.forget_jukeboxes([x, z], &mut self.audio, &mut self.entities, &self.data.entity_dims);
                 self.world.grid.remove(x, z);
                 if let Some(s) = &mut self.light_shadow {
                     s.forget(x, z);
@@ -578,6 +590,7 @@ impl App {
                 }
                 self.cmd.tags(&tags);
                 self.creative_rec.tags(&tags);
+                self.component_ids.received.tags(&self.data, &tags);
                 menu_special::set_tags(&tags);
                 tooltips::set_tags(&tags);
                 tooltips_items::set_block_tags(&tags);

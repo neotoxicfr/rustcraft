@@ -1,0 +1,131 @@
+{
+    block_entities: [
+        {
+            CustomName: {
+                text: "alone",
+                hover_event: {
+                    components: {"minecraft:dyed_color": {show_in_tooltip: 0b, rgb: 1}},
+                    action: "show_item",
+                    id: "minecraft:leather_boots"
+                }
+            },
+            id: "minecraft:chest"
+        },
+        {
+            CustomName: {
+                extra: [
+                    {
+                        text: "b",
+                        hover_event: {
+                            components: {"minecraft:dyed_color": {show_in_tooltip: 0b, rgb: 1}},
+                            action: "show_item",
+                            id: "minecraft:leather_boots"
+                        }
+                    }
+                ],
+                text: "in extra"
+            },
+            id: "minecraft:chest"
+        },
+        {
+            CustomName: {
+                hoverEvent: {action: "x"},
+                text: "beside one that does not read",
+                hover_event: {
+                    components: {"minecraft:dyed_color": {show_in_tooltip: 0b, rgb: 1}},
+                    action: "show_item",
+                    id: "minecraft:leather_boots"
+                }
+            },
+            id: "minecraft:chest"
+        },
+        {
+            CustomName: {
+                hoverEvent: "x",
+                text: "beside one that is no compound",
+                hover_event: {
+                    components: {"minecraft:dyed_color": {show_in_tooltip: 0b, rgb: 1}},
+                    action: "show_item",
+                    id: "minecraft:leather_boots"
+                }
+            },
+            id: "minecraft:chest"
+        },
+        {
+            CustomName: {
+                hover_event: {
+                    components: {
+                        "minecraft:tooltip_display": {hide_tooltip: 0b, hidden_components: ["minecraft:dyed_color"]},
+                        "minecraft:dyed_color": 1
+                    },
+                    action: "show_item",
+                    id: "minecraft:leather_boots"
+                },
+                text: "beside a click",
+                click_event: {action: "open_file", path: "f"}
+            },
+            id: "minecraft:chest"
+        },
+        {
+            CustomName: {
+                extra: [
+                    {
+                        hover_event: {
+                            components: {
+                                "minecraft:tooltip_display": {hide_tooltip: 0b, hidden_components: ["minecraft:dyed_color"]},
+                                "minecraft:dyed_color": 1
+                            },
+                            action: "show_item",
+                            id: "minecraft:leather_boots"
+                        },
+                        text: "b"
+                    }
+                ],
+                text: "in a text with a click",
+                click_event: {action: "open_file", path: "f"}
+            },
+            id: "minecraft:chest"
+        },
+        {
+            CustomName: {
+                hover_event: {
+                    action: "show_text",
+                    value: {
+                        hover_event: {
+                            components: {
+                                "minecraft:tooltip_display": {hide_tooltip: 0b, hidden_components: ["minecraft:dyed_color"]},
+                                "minecraft:dyed_color": 1
+                            },
+                            action: "show_item",
+                            id: "minecraft:leather_boots"
+                        },
+                        text: "b"
+                    }
+                },
+                text: "shown"
+            },
+            id: "minecraft:chest"
+        },
+        {
+            CustomName: {
+                hover_event: {
+                    action: "show_text",
+                    value: {
+                        hover_event: {
+                            components: {
+                                "minecraft:tooltip_display": {hide_tooltip: 0b, hidden_components: ["minecraft:dyed_color"]},
+                                "minecraft:dyed_color": 1
+                            },
+                            action: "show_item",
+                            id: "minecraft:leather_boots"
+                        },
+                        text: "b"
+                    }
+                },
+                text: "shown before 1.16"
+            },
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 4290
+}

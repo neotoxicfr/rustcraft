@@ -395,9 +395,7 @@ impl crate::App {
         }
         if accepted {
             let _ = self.session.link.send_accept_code_of_conduct();
-            if self.front.in_world && !self.front.is_open() && !self.menus.is_open() {
-                self.grab(true);
-            }
+            self.mouse_to_game();
         } else {
             self.front.kicked = Some(rc_text::Component::translate("multiplayer.disconnect.code_of_conduct", vec![]));
             self.session_end("code of conduct refused");

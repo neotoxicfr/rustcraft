@@ -1,0 +1,10 @@
+{
+    custom: {
+        "minecraft:entity_tags": "INF3",
+        "minecraft:tps": "alwaysOn",
+        "minecraft:looking_at_fluid_state": "never",
+        "minecraft:biome": 3,
+        "minecraft:fps": "inOverlay",
+        "minecraft:looking_at_block_state": "inOverlay"
+    }
+}

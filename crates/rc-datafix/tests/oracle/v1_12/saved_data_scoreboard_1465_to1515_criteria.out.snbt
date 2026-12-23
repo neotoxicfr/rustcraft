@@ -1,0 +1,46 @@
+{
+    data: {
+        Objectives: [
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.custom:minecraft.walk_on_water_one_cm",
+                Name: "a"
+            },
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.custom:minecraft.walk_under_water_one_cm",
+                Name: "b"
+            },
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.killed:minecraft.snow_golem",
+                Name: "c"
+            },
+            {RenderType: "integer", CriteriaName: "minecraft.killed_by:minecraft.cow", Name: "d"},
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.killed:minecraft.pufferfish",
+                Name: "e"
+            },
+            {RenderType: "integer", CriteriaName: "minecraft.mined:minecraft.kelp", Name: "f"},
+            {RenderType: "integer", CriteriaName: "minecraft.crafted:minecraft.melon", Name: "g"},
+            {RenderType: "integer", CriteriaName: "minecraft.used:minecraft.melon_slice", Name: "h"},
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.broken:minecraft.tropical_fish",
+                Name: "i"
+            },
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.picked_up:minecraft.nether_portal",
+                Name: "j"
+            },
+            {RenderType: "integer", CriteriaName: "minecraft.dropped:minecraft.seagrass", Name: "k"},
+            {RenderType: "integer", CriteriaName: "mymod.kind:mymod.thing.x", Name: "l"},
+            {RenderType: "integer", CriteriaName: "Bad Name:x", Name: "m"},
+            {RenderType: "integer", CriteriaName: "minecraft.mined:Bad", Name: "n"},
+            {RenderType: "integer", CriteriaName: "teamkill.red", Name: "o"}
+        ]
+    },
+    DataVersion: 1465
+}

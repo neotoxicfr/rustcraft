@@ -6,7 +6,7 @@ use rc_audio::ambience::{Ambience, AmbientSettings, Mood, Music, Track};
 use rc_audio::{AudioEngine, Category, JavaRandom, SoundHandle, SoundRequest};
 use rc_data::{SoundType, VersionData, flags};
 use rc_env::{AmbientSounds, Attr, BackgroundMusic, MusicTrack};
-use rc_physics::{Player, Tables, World};
+use rc_physics::{FallRule, Player, Tables, World};
 
 use crate::environ::{EnvState, WorldView};
 
@@ -30,17 +30,72 @@ fn is_air(data: &VersionData, state: u32) -> bool {
 
 const HONEY_SLIDE: &str = "minecraft:block.honey_block.slide";
 
-/// Sound of the local player landing on `state` after a fall of `fall` blocks, from the block's
-/// fall effect: honey plays its slide sound; powder snow, from 4 blocks, the player's small fall
-/// sound (big from 7).
-fn landing_sound(phys: &Tables, state: u32, fall: f64) -> Option<&'static str> {
-    if phys.is_honey(state) {
-        Some(HONEY_SLIDE)
-    } else if phys.is_powder_snow(state) && fall >= 4.0 {
-        Some(if fall < 7.0 { "minecraft:entity.player.small_fall" } else { "minecraft:entity.player.big_fall" })
-    } else {
-        None
+/// A sound with its volume and its pitch.
+type Sound<'a> = (&'a str, f32, f32);
+
+/// The player's own fall sound, `big` or small.
+fn player_fall_sound(big: bool) -> Sound<'static> {
+    (if big { "minecraft:entity.player.big_fall" } else { "minecraft:entity.player.small_fall" }, 1.0, 1.0)
+}
+
+/// Fall sound of the block `state`.
+fn block_fall_sound(data: &VersionData, state: u32) -> Option<Sound<'_>> {
+    sound_type(data, state).map(|t| (&*t.fall, t.volume * 0.5, t.pitch * 0.75))
+}
+
+/// Sounds of a fall of `dist` blocks (factor `mult`) that hurts the local player: its fall sound,
+/// the big one beyond 4 of damage, then that of the block `under` its feet (0.2 below them).
+/// None, and false, for a fall without damage.
+fn hurting_fall<'a>(
+    data: &'a VersionData,
+    p: &Player,
+    under: u32,
+    (dist, mult): (f64, f64),
+    out: &mut Vec<Sound<'a>>,
+) -> bool {
+    let damage = p.fall_damage(dist, mult);
+    if damage > 0.0 {
+        out.push(player_fall_sound(damage > 4.0));
+        if !is_air(data, under) {
+            out.extend(block_fall_sound(data, under));
+        }
     }
+    damage > 0.0
+}
+
+/// Sounds of the local player landing on `state` after a fall of `fall` blocks (`under`: state 0.2
+/// below its feet; `shift`: it cancels the bounce): those of the damage it expects; honey plays
+/// its slide sound first and its fall sound again last; powder snow, which hurts nobody, the
+/// player's small fall sound from 4 blocks, the big one from 7.
+fn landing_sounds<'a>(
+    data: &'a VersionData,
+    phys: &Tables,
+    p: &Player,
+    (state, fall): (u32, f64),
+    under: u32,
+    shift: bool,
+) -> Vec<Sound<'a>> {
+    let mut out = Vec::new();
+    let honey = phys.is_honey(state);
+    if honey {
+        out.push((HONEY_SLIDE, 1.0, 1.0));
+    }
+    match phys.fall_rule(state, fall, shift) {
+        FallRule::Damage(dist, mult, _) => {
+            if hurting_fall(data, p, under, (dist, mult), &mut out) && honey {
+                out.extend(block_fall_sound(data, state));
+            }
+        }
+        FallRule::Snow if fall >= 4.0 => out.push(player_fall_sound(fall >= 7.0)),
+        FallRule::Snow | FallRule::Nothing => {}
+    }
+    out
+}
+
+/// State 0.2 under the player's feet (its fall sound, whatever it lands on).
+fn state_under(world: &dyn World, p: &Player) -> u32 {
+    let y = (p.pos[1] - f64::from(0.2f32)).floor() as i32;
+    world.state(p.pos[0].floor() as i32, y, p.pos[2].floor() as i32).unwrap_or(0)
 }
 
 /// Slide sounds heard for `slides` slides along honey: one draw in five per slide (`draw_of_5`
@@ -487,19 +542,42 @@ impl WorldSounds {
         }
     }
 
-    /// Sounds of the local player's landing and slides, which the game's client plays itself
-    /// (the server leaves the player out). `landed`: state landed on and fall distance.
-    pub fn landing_and_slides(
+    /// Sounds of the local player's landing, which the game's client plays itself (the server
+    /// leaves the player out). `landed`: state landed on and fall distance; `shift`: held.
+    pub fn landing(
         &mut self,
         audio: &mut AudioEngine,
-        phys: &Tables,
-        landed: Option<(u32, f64)>,
-        honey_slides: u8,
-        at: [f64; 3],
+        (data, phys): (&VersionData, &Tables),
+        world: &dyn World,
+        p: &Player,
+        landed: (u32, f64),
+        shift: bool,
     ) {
-        if let Some(sound) = landed.and_then(|(state, fall)| landing_sound(phys, state, fall)) {
-            self.play_at(audio, sound, at, 1.0, 1.0);
+        for (sound, volume, pitch) in landing_sounds(data, phys, p, landed, state_under(world, p), shift) {
+            self.play_at(audio, sound, p.pos, volume, pitch);
         }
+    }
+
+    /// Sounds of the fall of the mount the local player steers, passed on to it: `dist` blocks
+    /// with the factor `mult` of the block landed on.
+    pub fn rider_falls(
+        &mut self,
+        audio: &mut AudioEngine,
+        data: &VersionData,
+        world: &dyn World,
+        p: &Player,
+        dist: f64,
+        mult: f64,
+    ) {
+        let mut sounds = Vec::new();
+        hurting_fall(data, p, state_under(world, p), (dist, mult), &mut sounds);
+        for (sound, volume, pitch) in sounds {
+            self.play_at(audio, sound, p.pos, volume, pitch);
+        }
+    }
+
+    /// Sounds of the local player's `honey_slides` slides along honey, played by its client too.
+    pub fn slides(&mut self, audio: &mut AudioEngine, honey_slides: u8, at: [f64; 3]) {
         for _ in 0..honey_slide_sounds(honey_slides, || self.rng.next_int_bounded(5)) {
             self.play_at(audio, HONEY_SLIDE, at, 1.0, 1.0);
         }

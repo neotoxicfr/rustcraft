@@ -1,0 +1,26 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            x: 0,
+            y: 0,
+            z: 0,
+            Items: [
+                {
+                    count: 1,
+                    components: {
+                        "minecraft:entity_data": {
+                            Passengers: [{variant: "minecraft:british", id: "minecraft:cat"}],
+                            id: "minecraft:allay"
+                        }
+                    },
+                    id: "minecraft:writable_book"
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 3000,
+    xPos: 0
+}

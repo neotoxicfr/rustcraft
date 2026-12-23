@@ -1,0 +1,73 @@
+{
+    Level: {
+        Entities: [
+            {
+                ArmorDropChances: [0.5f, 0.0f, 1.0f, 2.0f],
+                HandDropChances: [0.085f, 0.0f],
+                id: "Zombie",
+                Equipment: [
+                    {id: 267s, Count: 1b, Damage: 5s},
+                    {},
+                    {},
+                    {id: "minecraft:iron_chestplate", Count: 1b, Damage: 0s},
+                    {}
+                ],
+                HandItems: [{Damage: 5s, id: 267, Count: 1b}, {}],
+                ArmorItems: [{}, {}, {Damage: 0s, id: "minecraft:iron_chestplate", Count: 1b}, {}]
+            },
+            {
+                ArmorDropChances: [0.0f, 0.0f, 0.0f, 0.0f],
+                HandDropChances: [1.0f, 1.0f],
+                id: "Skeleton",
+                Equipment: [{id: "bow", Count: 1b}],
+                HandItems: [{id: "minecraft:bow", Count: 1b}, {}]
+            },
+            {Equipment: "broken", id: "Zombie"},
+            {Equipment: [], id: "Zombie"},
+            {Equipment: [{id: "stone"}, 5], id: "Zombie", HandItems: [{id: "dirt"}]},
+            {
+                ArmorDropChances: [0.2f, 0.3f, 0.4f, 0.5f],
+                HandDropChances: [0.1f, 0.0f],
+                id: "Zombie",
+                Equipment: [{id: "s0"}, {id: "s1"}, {id: "s2"}, {id: "s3"}, {id: "s4"}, {id: "s5"}],
+                HandItems: [{id: "minecraft:s0"}, {}],
+                ArmorItems: [
+                    {id: "minecraft:s1"},
+                    {id: "minecraft:s2"},
+                    {id: "minecraft:s3"},
+                    {id: "minecraft:s4"}
+                ]
+            },
+            {
+                body_armor_item: {id: "dirt"},
+                id: "Creeper",
+                Equipment: [{id: "stone"}],
+                ArmorItems: 5,
+                HandItems: [{id: "minecraft:stone"}, {}]
+            },
+            {
+                id: "Creeper",
+                Equipment: [{}, {id: "stone"}],
+                saddle: {id: "dirt"},
+                ArmorItems: [{id: "minecraft:stone"}, {}, {}, {}],
+                HandItems: [{}, {}]
+            },
+            {
+                ArmorDropChances: [0.0f, 0.5f, 0.0f, 0.0f],
+                HandDropChances: [1.0f, 0.0f],
+                id: "ArmorStand"
+            },
+            {
+                Item: {id: "minecraft:stone"},
+                ArmorDropChances: [0.0f, 0.0f, 0.0f, 0.0f],
+                HandDropChances: 5,
+                id: "Item"
+            },
+            {ArmorDropChances: "x", HandDropChances: [1.0f, 0.0f], id: "Pig"},
+            {Profession: 2, CanPickUpLoot: 1b, id: "Villager"},
+            {CanPickUpLoot: 1b, id: "Villager"},
+            {CanPickUpLoot: 0b, id: "Zombie"}
+        ]
+    },
+    DataVersion: 99
+}

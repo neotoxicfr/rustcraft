@@ -5,6 +5,7 @@
 
 use rc_physics::Aabb;
 
+use crate::blocks::Kind;
 use crate::server::Server;
 
 /// No entity to leave out of the search (a placement is made for no entity).
@@ -44,8 +45,12 @@ impl Server {
         self.bs.entities.list.iter().any(|e| !e.removed && hit(&moving_block_box(e.pos)))
     }
 
-    /// An entity that blocks building stands in the collision shape of `state` placed at `p`.
+    /// An entity that blocks building stands in the collision shape of `state` placed at `p`
+    /// (never for scaffolding: whoever stands there is let through).
     pub(crate) fn placement_obstructed(&self, state: u32, p: [i32; 3]) -> bool {
+        if self.view().kind(state) == Kind::Scaffolding {
+            return false;
+        }
         let shape = self.data.shape(self.view().info(state).collision);
         let corner = p.map(f64::from);
         let at = |b: &rc_data::Aabb| Aabb {

@@ -1,0 +1,159 @@
+{
+    DataVersion: 99,
+    Level: {
+        xPos: 0,
+        zPos: 0,
+        Entities: [
+            {
+                id: "Item",
+                Item: {
+                    id: "stone",
+                    Count: 1b,
+                    tag: {
+                        EntityTag: {
+                            id: "Zombie",
+                            Equipment: [{id: 350s, Count: 1b}],
+                            Riding: {id: "Item", Item: {id: 350s, Count: 1b}}
+                        },
+                        CanDestroy: ["stone", 1b],
+                        CanPlaceOn: ["dirt"],
+                        Items: [{id: 350s, Count: 1b}],
+                        ChargedProjectiles: [{id: 350s, Count: 1b}],
+                        pages: ["a"],
+                        filtered_pages: {0: "a"},
+                        display: {Name: "x", Lore: ["a"]}
+                    }
+                }
+            },
+            {
+                id: "ItemFrame",
+                Item: {
+                    id: "chest",
+                    Count: 1b,
+                    tag: {
+                        BlockEntityTag: {
+                            Items: [
+                                {id: "minecraft:cooked_fished", Count: 1b},
+                                {
+                                    id: "dispenser",
+                                    Count: 1b,
+                                    tag: {
+                                        BlockEntityTag: {Items: [{id: "minecraft:cooked_fished", Count: 1b}]}
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            {id: "Arrow", inTile: 1b},
+            {id: "TippedArrow", inTile: 1b},
+            {id: "SpectralArrow", inTile: 1b},
+            {id: "ThrownEgg", inTile: 1b},
+            {id: "Snowball", inTile: 1b},
+            {id: "Fireball", inTile: 1b},
+            {id: "SmallFireball", inTile: 1b},
+            {id: "ThrownEnderpearl", inTile: 1b},
+            {id: "ThrownExpBottle", inTile: 1b},
+            {id: "WitherSkull", inTile: "stone"},
+            {
+                id: "FallingSand",
+                Block: "chest",
+                TileEntityData: {id: "Chest", Items: [{id: 350s, Count: 1b}]}
+            },
+            {id: "FireworksRocketEntity", FireworksItem: {id: 350s, Count: 1b}},
+            {id: "Minecart", Type: 1, DisplayTile: 20, Items: [{id: 350s, Count: 1b}]},
+            {id: "MinecartChest", DisplayTile: 20b, Items: [{id: 350s, Count: 1b}]},
+            {id: "MinecartHopper", DisplayTile: "glass", Items: [{id: 350s, Count: 1b}]},
+            {id: "MinecartRideable", DisplayTile: 20s},
+            {id: "MinecartFurnace", DisplayTile: 20},
+            {id: "MinecartTNT", DisplayTile: 20},
+            {
+                id: "MinecartSpawner",
+                DisplayTile: 52,
+                EntityId: "Item",
+                SpawnData: {Item: {id: "minecraft:cooked_fished", Count: 1b}},
+                SpawnPotentials: [
+                    {
+                        Weight: 1,
+                        Type: "Item",
+                        Properties: {Item: {id: "minecraft:cooked_fished", Count: 1b}}
+                    }
+                ]
+            },
+            {id: "MinecartCommandBlock", DisplayTile: 137, LastOutput: "{\"text\":\"a\"}"},
+            {id: "Enderman", carried: 2s},
+            {
+                id: "EntityHorse",
+                Type: 1,
+                Items: [{id: 350s, Count: 1b}],
+                SaddleItem: {id: 350s, Count: 1b}
+            },
+            {
+                id: "EntityHorse",
+                Type: 0,
+                ArmorItem: {id: 350s, Count: 1b},
+                SaddleItem: {id: 350s, Count: 1b}
+            },
+            {
+                id: "Villager",
+                Inventory: [{id: 350s, Count: 1b}],
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: 350s, Count: 1b},
+                            buyB: {id: 350s, Count: 1b},
+                            sell: {id: 350s, Count: 1b}
+                        }
+                    ]
+                }
+            },
+            {id: "AreaEffectCloud", Particle: "mobSpell"},
+            {
+                id: "Zombie",
+                CustomName: "x",
+                Equipment: [{id: 350s, Count: 1b}, {id: 350s, Count: 1b}, {}, {}, {id: 350s, Count: 1b}],
+                Riding: {id: "MinecartHopper", Items: [{id: 350s, Count: 1b}]}
+            }
+        ],
+        TileEntities: [
+            {x: 0, y: 5, z: 0, id: "Furnace", Items: [{id: 350s, Count: 1b}]},
+            {x: 1, y: 5, z: 0, id: "Chest", Items: [{id: 350s, Count: 1b}]},
+            {x: 2, y: 5, z: 0, id: "Trap", Items: [{id: 350s, Count: 1b}]},
+            {x: 3, y: 5, z: 0, id: "Dropper", Items: [{id: 350s, Count: 1b}]},
+            {x: 4, y: 5, z: 0, id: "Cauldron", Items: [{id: 350s, Count: 1b}]},
+            {x: 5, y: 5, z: 0, id: "Hopper", Items: [{id: 350s, Count: 1b}]},
+            {x: 6, y: 5, z: 0, id: "RecordPlayer", RecordItem: {id: 2256s, Count: 1b}},
+            {
+                x: 7,
+                y: 5,
+                z: 0,
+                id: "Sign",
+                Text1: "a",
+                Text2: "b",
+                Text3: "c",
+                Text4: "d",
+                FilteredText1: "a"
+            },
+            {
+                x: 8,
+                y: 5,
+                z: 0,
+                id: "MobSpawner",
+                EntityId: "Item",
+                SpawnData: {Item: {id: "minecraft:cooked_fished", Count: 1b}},
+                SpawnPotentials: [
+                    {
+                        Weight: 1,
+                        Type: "Item",
+                        Properties: {Item: {id: "minecraft:cooked_fished", Count: 1b}}
+                    }
+                ]
+            },
+            {x: 9, y: 5, z: 0, id: "Control", LastOutput: "{\"text\":\"a\"}", CustomName: "x"},
+            {x: 10, y: 5, z: 0, id: "Skull", SkullType: 3b},
+            {x: 11, y: 5, z: 0, id: "Banner", Base: 4, CustomName: "x"}
+        ],
+        TileTicks: [{i: 1b, x: 0, y: 0, z: 0, t: 1, p: 0}, {i: "stone", x: 1, y: 0, z: 0, t: 1, p: 0}]
+    }
+}

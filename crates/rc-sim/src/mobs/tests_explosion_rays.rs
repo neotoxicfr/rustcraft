@@ -281,7 +281,8 @@ const FROZEN: &[(&str, &str)] = &[
     ("items", "d4a59b02c01ac18f"),
     ("mobs", "efe03ced8e874517"),
     ("decorations", "eb3c7dd8ef42a80d"),
-    ("player", "c57c813a84dd981a"),
+    // Player boxes in single precision; with the former double sizes c57c813a84dd981a again.
+    ("player", "7dc2629fbc8f8e6f"),
     ("blocks", "8034538fd1394bb7"),
 ];
 

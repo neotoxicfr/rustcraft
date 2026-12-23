@@ -5,6 +5,7 @@
 
 use rc_proto::nbt::Nbt;
 
+use super::super::brains::InteractSwing;
 use super::super::mob::{Ent, Mob, Passenger};
 use super::super::mth::{DEG, block_of, cos, dist2, sin};
 use super::super::nav::Path;
@@ -966,12 +967,8 @@ impl Server {
     /// Baby nautilus born from two nautiluses, tamed if the parent is.
     pub(crate) fn nautilus_breed(&mut self, m: &mut Mob, partner: i32) {
         let Some(pi) = self.mob_index(partner) else { return };
-        let mut baby = self.new_mob(Kind::Nautilus, m.pos(), 0.0);
+        let mut baby = self.nautilus_offspring(m);
         baby.age = -24000;
-        if m.tame {
-            baby.owner = m.owner;
-            baby.tame = true;
-        }
         self.s9_bred(m, partner, Some(&baby));
         m.age = 6000;
         m.reset_love();
@@ -980,15 +977,21 @@ impl Server {
             p.reset_love();
         }
         self.mob_event(m, 18);
-        if !skips_copies_and_dead_work() {
-            // Old path: a second statistic call, which records nothing since both loves were reset.
-            self.s9_bred(m, partner, Some(&baby));
-        }
         if self.rule("minecraft:mob_drops", true) {
             let xp = m.rng.next_int_bound(7) + 1;
-            self.spawn_orbs(m.pos(), xp);
+            self.add_orb(m.pos(), xp);
         }
         self.add_mob(baby);
+    }
+
+    /// The young of a nautilus: tamed with the same owner if it is (not yet a baby).
+    pub(crate) fn nautilus_offspring(&mut self, m: &Mob) -> Mob {
+        let mut baby = self.new_mob(Kind::Nautilus, m.pos(), 0.0);
+        if m.tame {
+            baby.owner = m.owner;
+            baby.tame = true;
+        }
+        baby
     }
 
     // ---------- Interactions ----------
@@ -1024,6 +1027,7 @@ impl Server {
                 }
                 let snd = eat_sound(m);
                 self.make_sound(m, snd);
+                self.mobs.interaction_swing = InteractSwing::ServerOnly;
                 return Some(true);
             }
             if food(self, m, item) && m.health < m.max_health() {
@@ -1062,9 +1066,7 @@ impl Server {
         }
         if m.age == 0 && m.in_love <= 0 {
             self.nautilus_use_item(slot, item);
-            m.in_love = 600;
-            m.love_cause = true;
-            self.mob_event(m, 18);
+            self.fall_in_love(m);
             let snd = eat_sound(m);
             self.make_sound(m, snd);
             return true;
@@ -1097,11 +1099,11 @@ impl Server {
             } else if let Some(i) = (36..45).chain(9..36).find(|&i| self.slots[i].is_none()) {
                 self.slots[i] = Some(water);
             } else {
-                self.drop_from_player(water, false);
+                self.drop_from_player(water, true);
             }
             return;
         }
-        self.consume_held(slot);
+        self.feed_from(slot);
     }
 
     /// Nutritional value of an item (component `food`).

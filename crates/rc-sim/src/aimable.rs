@@ -87,8 +87,8 @@ impl Server {
 
     /// Box of a kept entity one can aim at; `None` for the others.
     fn aimable_kept_box(&self, e: &Nbt) -> Option<Aabb> {
-        if crate::display::kind_of(e) == Some(crate::display::Kind::Interaction) {
-            return Some(crate::display::interaction_box(e));
+        if let Some(b) = Self::interaction_box(e) {
+            return Some(b);
         }
         let marker = crate::nbtio::int(e, "Marker").is_some_and(|v| v != 0);
         if marker && crate::decoration::kind_of(e) == Some(DKind::Stand) {

@@ -189,6 +189,35 @@ fn lerp4(t: f32, a: V, b: V) -> V {
     std::array::from_fn(|i| lerp(t, a[i], b[i]))
 }
 
+/// The value at `t` of the way from `a` to `b`.
+pub fn blend(t: f32, a: V, b: V) -> V {
+    lerp4(t, a, b)
+}
+
+/// What the game sets for an attribute, whatever the data packs say.
+#[derive(Debug, Clone, Copy)]
+pub struct Definition {
+    pub kind: Kind,
+    pub default: V,
+    /// Lowest and highest value.
+    pub bounds: (f32, f32),
+    /// Modifiers of the rain and of the thunder.
+    pub weather: Option<[(EnvOp, V); 2]>,
+}
+
+/// Definition of an attribute the client follows, by its name without `minecraft:`.
+pub fn definition(name: &str) -> Option<Definition> {
+    let a = Attr::from_name(name)?;
+    let d = a.def();
+    Some(Definition { kind: d.kind, default: d.default, bounds: (d.min, d.max), weather: weather_mods(a) })
+}
+
+/// Value at `ticks` of a track given by its keys (not empty, sorted by tick); `step`: without
+/// intermediate values; `period` 0: played once.
+pub fn sample_keys(keys: Vec<(u32, V)>, period: u32, step: bool, ease: Ease, ticks: i64) -> V {
+    Track { clock: 0, period, step, op: EnvOp::Override, ease, keys }.sample_scan(ticks)
+}
+
 /// Applies a modifier to value `s` (spec § 1.3).
 pub fn apply(kind: Kind, op: EnvOp, s: V, a: V) -> V {
     let color = matches!(kind, Kind::Rgb | Kind::Argb);

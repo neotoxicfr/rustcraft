@@ -1,0 +1,5 @@
+{
+    RandomSeed: 1L,
+    generatorName: "buffet",
+    generatorOptions: {biome_source: {type: "minecraft:fixed", options: {biomes: [5, "minecraft:plains"]}}}
+}

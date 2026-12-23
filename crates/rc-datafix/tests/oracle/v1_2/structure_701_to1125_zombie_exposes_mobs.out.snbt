@@ -1,0 +1,77 @@
+{
+    palette: [],
+    DataVersion: 701,
+    size: [1, 1, 1],
+    entities: [
+        {
+            nbt: {
+                Profession: 2,
+                id: "minecraft:zombie_villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            sell: {
+                                id: "minecraft:spawn_egg",
+                                Count: 1b,
+                                tag: {
+                                    EntityTag: {
+                                        SaddleItem: {
+                                            id: "minecraft:chest",
+                                            tag: {
+                                                EntityTag: {
+                                                    Items: [
+                                                        {
+                                                            id: "minecraft:chest",
+                                                            tag: {
+                                                                BlockEntityTag: {id: "minecraft:chest"}
+                                                            }
+                                                        }
+                                                    ],
+                                                    id: "minecraft:donkey"
+                                                }
+                                            }
+                                        },
+                                        id: "minecraft:donkey"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            sell: {
+                                id: "minecraft:spawn_egg",
+                                Count: 1b,
+                                tag: {EntityTag: {id: "minecraft:husk"}}
+                            }
+                        },
+                        {
+                            sell: {
+                                id: "minecraft:spawn_egg",
+                                Count: 1b,
+                                tag: {EntityTag: {id: "minecraft:armor_stand"}}
+                            }
+                        },
+                        {
+                            sell: {
+                                id: "minecraft:spawn_egg",
+                                Count: 1b,
+                                tag: {EntityTag: {Color: 10b, id: "minecraft:shulker"}}
+                            }
+                        },
+                        {
+                            sell: {
+                                id: "minecraft:chest",
+                                tag: {
+                                    BlockEntityTag: {
+                                        Items: [{id: "minecraft:totem_of_undying"}],
+                                        id: "minecraft:chest"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    ],
+    blocks: []
+}

@@ -1,0 +1,56 @@
+{
+    Level: {
+        Entities: [
+            {
+                Profession: 2,
+                id: "minecraft:zombie_villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            sell: {id: "minecraft:spawn_egg", tag: {EntityTag: {id: "minecraft:donkey"}}}
+                        }
+                    ]
+                }
+            },
+            {
+                Profession: 2,
+                id: "minecraft:zombie_villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            sell: {
+                                id: "minecraft:spawn_egg",
+                                tag: {EntityTag: {ZombieType: 6, id: "minecraft:zombie"}}
+                            }
+                        }
+                    ]
+                }
+            },
+            {
+                Profession: 2,
+                id: "minecraft:zombie_villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            sell: {
+                                id: "minecraft:chest",
+                                tag: {
+                                    BlockEntityTag: {
+                                        Items: [
+                                            {
+                                                id: "minecraft:spawn_egg",
+                                                tag: {EntityTag: {id: "minecraft:husk"}}
+                                            }
+                                        ],
+                                        id: "minecraft:chest"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    DataVersion: 701
+}

@@ -1,0 +1,7 @@
+{
+    block_entities: [
+        {final_state: "minecraft:iron_chain{a:1}[b]", id: "minecraft:jigsaw"},
+        {final_state: "minecraft:iron_chain[axis=x]", id: "minecraft:jigsaw"}
+    ],
+    DataVersion: 4540
+}

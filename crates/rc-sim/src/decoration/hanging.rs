@@ -296,7 +296,8 @@ impl Server {
             put_after(e, "UUID", "CustomName", n.clone());
         }
         if let Some(d) = crate::items::component(st, "minecraft:entity_data")
-            && d.get("id").and_then(Nbt::as_str) == e.get("id").and_then(Nbt::as_str)
+            && let (Some(named), Some(own)) = (d.get("id").and_then(Nbt::as_str), e.get("id").and_then(Nbt::as_str))
+            && crate::resource_id::id_eq(named, own)
         {
             let uuid = e.get("UUID").cloned();
             let mut add = d.clone();

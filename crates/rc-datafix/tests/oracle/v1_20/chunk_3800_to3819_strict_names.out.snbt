@@ -1,0 +1,394 @@
+{
+    block_entities: [
+        {
+            Items: [
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:custom_name": "{\"a\":[1.5e3,true,null,\"\\u0041\\n\"]} ",
+                        "minecraft:custom_data": {n: 0}
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "12", "minecraft:custom_data": {n: 1}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "\"x\"", "minecraft:custom_data": {n: 2}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "", "minecraft:custom_data": {n: 3}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": " \n", "minecraft:custom_data": {n: 4}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "null", "minecraft:custom_data": {n: 5}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "null x", "minecraft:custom_data": {n: 6}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "﻿1", "minecraft:custom_data": {n: 7}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 8}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 9}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 10}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 11}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 12}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 13}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 14}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 15}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 16}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 17}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 18}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 19}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 20}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 21}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 22}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 23}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 24}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 25}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 26}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 27}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 28}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:custom_name": "[18446744073709551616]",
+                        "minecraft:custom_data": {n: 29}
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 30}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 31}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 32}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "null ;", "minecraft:custom_data": {n: 33}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "null,", "minecraft:custom_data": {n: 34}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "null]", "minecraft:custom_data": {n: 35}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 36}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 37}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 38}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 39}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "[1e5,-0,1.5E+3]", "minecraft:custom_data": {n: 40}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 41}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 42}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 43}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "[null]", "minecraft:custom_data": {n: 44}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "{}", "minecraft:custom_data": {n: 45}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "{\"a\":1,\"a\":2}", "minecraft:custom_data": {n: 46}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 47}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 48}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 49}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "﻿", "minecraft:custom_data": {n: 50}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 51}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 52}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 53}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_name": "\"\u007f\"", "minecraft:custom_data": {n: 54}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 55}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 56}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:custom_name": "{\"a\" : 1 , \"b\":[ ]}",
+                        "minecraft:custom_data": {n: 57}
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 58}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 59}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:custom_name": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+                        "minecraft:custom_data": {n: 60}
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {"minecraft:custom_data": {n: 61}},
+                    id: "minecraft:stone"
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 3800
+}

@@ -1,0 +1,27 @@
+{
+    block_entities: [
+        {
+            id: "minecraft:sign",
+            front_text: {
+                messages: [
+                    "a",
+                    ["a"],
+                    ["a", "b"],
+                    {},
+                    ["a", "b"],
+                    "a",
+                    "\"a\" # d",
+                    "\"a\"// d\n",
+                    "\"a\" /* d */",
+                    "{\"a\":1}#",
+                    "a#",
+                    "a//b",
+                    "\"a\"/",
+                    "\"a\";",
+                    "{\"a\":1}\u0001"
+                ]
+            }
+        }
+    ],
+    DataVersion: 4289
+}

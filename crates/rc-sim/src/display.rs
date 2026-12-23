@@ -341,13 +341,6 @@ pub(crate) enum Kind {
     Interaction,
 }
 
-/// Box of the interaction entity `e` (its compound): its own width and height.
-pub(crate) fn interaction_box(e: &Nbt) -> rc_physics::Aabb {
-    let p = crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-    let (w, h) = (f64::from(get_float(e, "width", 1.0)), f64::from(get_float(e, "height", 1.0)));
-    rc_physics::Aabb { min: [p[0] - w / 2.0, p[1], p[2] - w / 2.0], max: [p[0] + w / 2.0, p[1] + h, p[2] + w / 2.0] }
-}
-
 pub(crate) fn kind_of(e: &Nbt) -> Option<Kind> {
     Some(match e.get("id").and_then(Nbt::as_str)? {
         "minecraft:block_display" => Kind::Block,
@@ -770,25 +763,26 @@ impl Server {
         }
     }
 
-    /// Interaction entity `id` reachable by the player (eyes within the interaction range + 3 of
-    /// its box, block inside the border): its compound's position, otherwise nothing.
-    fn interaction_target(&self, id: i32) -> Option<((i32, i32), usize, bool)> {
+    /// Interaction entity `id`: its compound's place in the lists, otherwise nothing.
+    fn interaction_target(&self, id: i32) -> Option<((i32, i32), usize)> {
         let (c, i) = self
             .entities
             .iter()
             .find_map(|(c, l)| l.iter().position(|e| e.0 == id).map(|i| (*c, i)))?;
-        let e = &self.entities[&c][i].1;
+        (kind_of(&self.entities[&c][i].1) == Some(Kind::Interaction)).then_some((c, i))
+    }
+
+    /// Box of an interaction entity, of the width and height it carries; `None` for another kind.
+    pub(crate) fn interaction_box(e: &Nbt) -> Option<rc_physics::Aabb> {
         if kind_of(e) != Some(Kind::Interaction) {
             return None;
         }
         let p = crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        let b = interaction_box(e);
-        let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
-        let d2: f64 = (0..3).map(|a| (eye[a] - eye[a].clamp(b.min[a], b.max[a])).powi(2)).sum();
-        let block = crate::mobs::mth::block_of(p);
-        let ok = d2 < range * range && Self::block_in_border(self.border_bounds(), block);
-        Some((c, i, ok))
+        let (w, h) = (f64::from(get_float(e, "width", 1.0)), f64::from(get_float(e, "height", 1.0)));
+        Some(rc_physics::Aabb {
+            min: [p[0] - w / 2.0, p[1], p[2] - w / 2.0],
+            max: [p[0] + w / 2.0, p[1] + h, p[2] + w / 2.0],
+        })
     }
 
     /// Records `{player, timestamp}` (player's UUID, game time) under `key`; chunk to rewrite.
@@ -808,8 +802,8 @@ impl Server {
     /// `response` the attack stops there, otherwise it goes on as on a target that takes no
     /// damage (charge spent, knockback sound when sprinting at full charge, "no damage" sound).
     pub(crate) fn interaction_attacked(&mut self, id: i32) -> bool {
-        let Some((c, i, ok)) = self.interaction_target(id) else { return false };
-        if !ok || self.game_mode == 3 || self.life.vit.dead {
+        let Some((c, i)) = self.interaction_target(id) else { return false };
+        if self.game_mode == 3 || self.life.vit.dead {
             return true;
         }
         self.interaction_record(c, i, "attack");
@@ -839,8 +833,8 @@ impl Server {
     /// recorded, `player_interacted_with_entity` with the stack held before (no swing, the game
     /// consumes the action). A spectator does nothing.
     pub(crate) fn interaction_used(&mut self, id: i32, hand: i32) -> bool {
-        let Some((c, i, ok)) = self.interaction_target(id) else { return false };
-        if !ok || self.game_mode == 3 || self.life.vit.dead {
+        let Some((c, i)) = self.interaction_target(id) else { return false };
+        if self.game_mode == 3 || self.life.vit.dead {
             return true;
         }
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };

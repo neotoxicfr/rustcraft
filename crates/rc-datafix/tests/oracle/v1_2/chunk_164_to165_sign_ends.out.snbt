@@ -1,0 +1,35 @@
+{
+    Level: {
+        TileEntities: [
+            {
+                Text4: "{}",
+                Text3: "{\"text\":\"\\\"a\\\"/*\\\"\"}",
+                Text2: "{\"text\":\"[1]#]\"}",
+                id: "Sign",
+                Text1: "{\"text\":\"[1]//]\"}"
+            },
+            {
+                Text4: "{\"a\":[{\"c\":true,\"d\":1}],\"b\":null}",
+                Text3: "{\"text\":\"null\"}",
+                Text2: "{\"text\":\"\"}",
+                id: "Sign",
+                Text1: "[]"
+            },
+            {
+                Text4: "{\"text\":\"\\\"a\\\"b\\\"\"}",
+                Text3: "[]",
+                Text2: "{\"text\":\" null\"}",
+                id: "Sign",
+                Text1: "{\"text\":\"NULL\"}"
+            },
+            {
+                Text4: "{\"text\":\"'a'\"}",
+                Text3: "{\"text\":\"\"}",
+                Text2: "[\"é\\u2028\"]",
+                id: "Sign",
+                Text1: "{\"text\":\"é\\\"\\\\\"}",
+                FilteredText1: "a"
+            }
+        ]
+    }
+}

@@ -8,6 +8,7 @@ use rc_proto_v777::entity::Meta;
 
 use super::{PKind, Pickup, Proj};
 use crate::items::{component, remove_component, set_component};
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -90,7 +91,7 @@ impl Proj {
 impl Server {
     /// Known movement of the player added to the shot (vertical zero on the ground).
     fn known_movement(&self) -> [f64; 3] {
-        let m = self.proj_player.known_move;
+        let m = self.player_known_movement();
         [m[0], if self.on_ground { 0.0 } else { m[1] }, m[2]]
     }
 
@@ -130,13 +131,14 @@ impl Server {
         // Blank map (S8, `maps.rs`).
         if id == "map" {
             if !self.on_cooldown(&s) && self.empty_map_use(slot) {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
                 self.s8_used(&s.id); // S9
             }
             return true;
         }
         // G5-F10: Eye of Ender thrown towards the located structure.
         if id == "ender_eye" {
-            return self.ender_eye_use(hand);
+            return self.on_cooldown(&s) || self.ender_eye_use(hand);
         }
         let handled = matches!(
             id.as_str(),
@@ -174,6 +176,7 @@ impl Server {
         // cooldown come with a successful release (`proj_release`), never at the start.
         if used && !matches!(id.as_str(), "bow" | "crossbow" | "trident") {
             // An instant use: the stack's remainder and cooldown, read before the throw.
+            self.mobs.interaction_swing = InteractSwing::Predicted;
             self.apply_after_use_effects(slot, &s);
             self.s8_used(&s.id);
         }
@@ -239,11 +242,7 @@ impl Server {
     fn cooldown_group(&self, s: &Stack) -> Option<(String, i32)> {
         let c = component(s, "minecraft:use_cooldown")
             .map(|n| {
-                let secs = match n.get("seconds") {
-                    Some(Nbt::Float(f)) => f64::from(*f),
-                    Some(Nbt::Double(d)) => *d,
-                    _ => 0.0,
-                };
+                let secs = n.get("seconds").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
                 (secs, n.get("cooldown_group").and_then(Nbt::as_str).map(str::to_owned))
             })
             .or_else(|| {
@@ -903,47 +902,30 @@ impl Server {
 
     /// `START_FALL_FLYING`: glide if the player can glide (glider worn, in the air).
     pub(crate) fn start_fall_flying(&mut self) {
-        let can = !self.on_ground
-            && !self.flying
-            && !self.proj_player.fall_flying
-            && !self.player_in_liquid()
-            && self.glider_slot().is_some();
+        let can = !self.proj_player.fall_flying && !self.player_in_liquid() && self.player_can_glide().is_some();
+        // Refusal: a flight in progress ends, and the official server switches the flag off then
+        // on again so that the client predicting the glide receives the current value.
+        self.life.fx.resend_flags |= !can;
+        self.proj_player.fall_flying = can;
+        self.proj_player.glide_blocked = [false; 2];
         if can {
-            self.proj_player.fall_flying = true;
             self.proj_player.fall_fly_ticks = 0;
-        } else {
-            // Refusal: the official server switches the flag off then on again so that the client
-            // predicting the glide receives the current value.
-            self.life.fx.resend_flags = true;
         }
     }
 
-    /// Player in water or lava (box reduced by 0.001, surface above the bottom of the
-    /// box), like the client's liquid test.
+    /// Player touching water or lava.
     fn player_in_liquid(&self) -> bool {
-        let h = if self.sneaking { 1.5 } else { 1.8 };
-        let (min, max) = (
-            [self.pos[0] - 0.3 + 0.001, self.pos[1] + 0.001, self.pos[2] - 0.3 + 0.001],
-            [self.pos[0] + 0.3 - 0.001, self.pos[1] + h - 0.001, self.pos[2] + 0.3 - 0.001],
-        );
-        let lo = min.map(|v| v.floor() as i32);
-        let hi = max.map(|v| v.ceil() as i32);
-        for x in lo[0]..hi[0] {
-            for y in lo[1]..hi[1] {
-                for z in lo[2]..hi[2] {
-                    let Some(s) = self.state_at([x, y, z]) else { continue };
-                    let f = self.phys.fluids.fluid(s);
-                    if f != rc_physics::Fluid::Water && f != rc_physics::Fluid::Lava {
-                        continue;
-                    }
-                    let above = self.st([x, y + 1, z]);
-                    if f64::from(y) + f64::from(self.phys.fluids.height_at(s, above)) > min[1] {
-                        return true;
-                    }
-                }
-            }
+        let (water, lava, _) = self.player_fluids();
+        water > 0.0 || lava > 0.0
+    }
+
+    /// Slot of the glider the player can glide with now: in the air, out of creative flight, riding
+    /// nothing, without Levitation. Checked at the start and at every tick of a flight.
+    fn player_can_glide(&self) -> Option<usize> {
+        if self.on_ground || self.flying || self.player_riding_any() || self.life.fx.has("minecraft:levitation") {
+            return None;
         }
-        false
+        self.glider_slot()
     }
 
     /// Slot carrying a usable glider (not about to break).
@@ -957,20 +939,22 @@ impl Server {
         (5..9).find(|&i| self.slots[i].as_ref().is_some_and(|s| glider(s) && !self.next_damage_breaks(s)))
     }
 
-    /// Gliding: vibration at the 10th tick of the flight and every 10 ticks, glider wear at the
-    /// 20th and every 20 ticks, end on the ground.
+    /// Gliding: fall bounded, vibration at the 10th tick of the flight and every 10 ticks, glider
+    /// wear at the 20th and every 20 ticks, end when the player can no longer glide, then the
+    /// movement.
     pub(crate) fn fall_flying_tick(&mut self) {
         if !self.proj_player.fall_flying {
             return;
         }
-        let Some(slot) = self.glider_slot() else {
+        // Not falling fast (0.5 per tick): the distance comes back to 1, however high the flight
+        // started; also on the tick that ends it.
+        if self.proj_player.known_move[1] > -0.5 && self.life.vit.fall > 1.0 {
+            self.life.vit.fall = 1.0;
+        }
+        let Some(slot) = self.player_can_glide() else {
             self.proj_player.fall_flying = false;
             return;
         };
-        if self.on_ground || self.flying {
-            self.proj_player.fall_flying = false;
-            return;
-        }
         self.proj_player.fall_fly_ticks += 1;
         let t = self.proj_player.fall_fly_ticks;
         if t % 10 == 0 {
@@ -980,6 +964,43 @@ impl Server {
             }
             let pos = self.pos;
             self.game_event_at("minecraft:elytra_glide", pos, Some(Ent::Player));
+        }
+        self.glide_move();
+    }
+
+    /// The movement of a gliding tick, which only the server judges: nothing in a liquid (the
+    /// player swims), the end of the flight in a climbable block, otherwise a wall hurts for the
+    /// horizontal speed it takes away (10 per block per tick, minus 3), without a sound for the
+    /// player itself. The game's server works out its own velocity for the player; here it is the
+    /// client's last movement, less the axes the previous tick already stopped against a wall.
+    fn glide_move(&mut self) {
+        if self.player_in_liquid() {
+            return;
+        }
+        if self.player_on_climbable() {
+            self.proj_player.fall_flying = false;
+            return;
+        }
+        let stopped = std::mem::take(&mut self.proj_player.glide_blocked);
+        let k = self.proj_player.known_move;
+        let last = [if stopped[0] { 0.0 } else { k[0] }, k[1], if stopped[1] { 0.0 } else { k[2] }];
+        let gravity = self.player_attribute("minecraft:gravity");
+        let slow = last[1] <= 0.0 && self.life.fx.has("minecraft:slow_falling");
+        let gravity = if slow { gravity.min(0.01) } else { gravity };
+        let v = rc_physics::glide_velocity(last, self.yaw, self.pitch, gravity);
+        let world = self.world_for_room(self.room_for_player());
+        let step = self.player_attribute("minecraft:step_height");
+        let got = rc_physics::collide::resolve(&world, &self.player_aabb(), v, false, step);
+        let blocked = [0, 2].map(|a| (got[a] - v[a]).abs() >= f64::from(1.0e-5f32));
+        self.proj_player.glide_blocked = blocked;
+        if blocked == [false; 2] {
+            return;
+        }
+        let left = (if blocked[0] { 0.0 } else { v[0] }).hypot(if blocked[1] { 0.0 } else { v[2] });
+        let damage = ((last[0].hypot(last[2]) - left) * 10.0 - 3.0) as f32;
+        if damage > 0.0 {
+            self.player_fall_damage_sound(f64::from(damage.trunc()));
+            self.hurt("minecraft:fly_into_wall", damage);
         }
     }
 }

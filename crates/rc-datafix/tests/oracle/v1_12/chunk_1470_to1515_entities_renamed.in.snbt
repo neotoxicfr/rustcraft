@@ -1,0 +1,15 @@
+{
+    DataVersion: 1470,
+    Level: {
+        Entities: [
+            {id: "minecraft:commandblock_minecart", DisplayState: {Name: "minecraft:portal"}, Passengers: [{id: "minecraft:snowman", HandItems: [{id: "minecraft:mob_spawner", Count: 1b}]}]},
+            {id: "ender_crystal"}, {id: "minecraft:evocation_illager", ArmorItems: [{id: "minecraft:oak_bark", Count: 1b}]}, {id: "minecraft:evocation_fangs"},
+            {id: "minecraft:illusion_illager"}, {id: "minecraft:vindication_illager"}, {id: "minecraft:villager_golem"}, {id: "minecraft:xp_orb"}, {id: "minecraft:xp_bottle"},
+            {id: "minecraft:eye_of_ender_signal"}, {id: "minecraft:fireworks_rocket", FireworksItem: {id: "minecraft:clownfish", Count: 1b}}, {id: "minecraft:cow"},
+            {id: "minecraft:shulker", Color: 10b}, {id: "minecraft:shulker", Color: 266}, {id: "minecraft:shulker", Color: "10"}
+        ],
+        TileTicks: [{i: "minecraft:purple_shulker_box"}, {i: "minecraft:flowing_water"}, {i: "flowing_lava"}, {i: "minecraft:sea_grass"}, {i: "minecraft:tall_sea_grass"},
+            {i: "minecraft:prismarine_bricks_slab"}, {i: "minecraft:prismarine_bricks_stairs"}, {i: "minecraft:portal"}, {i: "minecraft:blue_coral_fan"}],
+        Heightmaps: 5
+    }
+}

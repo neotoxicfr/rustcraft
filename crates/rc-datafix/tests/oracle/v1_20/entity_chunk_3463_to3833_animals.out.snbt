@@ -1,0 +1,100 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [
+        {
+            ArmorDropChances: [0.085f, 0.085f, 0.085f, 0.085f],
+            body_armor_item: {count: 1, id: "minecraft:iron_horse_armor"},
+            body_armor_drop_chance: 2.0f,
+            ArmorItems: [{}, {}, {}, {}],
+            Attributes: [
+                {Base: 0.7d, Name: "minecraft:generic.jump_strength"},
+                {Base: 25.0d, Name: "generic.max_health"},
+                {Base: 1.0d},
+                5
+            ],
+            SaddleItem: {count: 1, id: "minecraft:saddle"},
+            id: "minecraft:horse"
+        },
+        {
+            ArmorDropChances: [0.0f, 0.0f, 0.0f, 0.0f],
+            ArmorItems: [{}, {}, {count: 1, id: "minecraft:stone"}, {}],
+            id: "minecraft:horse"
+        },
+        {
+            ArmorDropChances: [],
+            body_armor_item: {},
+            body_armor_drop_chance: 2.0f,
+            id: "minecraft:horse",
+            ArmorItems: [{}, {}]
+        },
+        {body_armor_item: 5, body_armor_drop_chance: 2.0f, id: "minecraft:horse", ArmorItems: []},
+        {ArmorItem: {id: "minecraft:iron_horse_armor", Count: 1b}, id: "minecraft:skeleton_horse"},
+        {
+            ArmorDropChances: [0.085f, 0.085f, 0.0f, 0.085f],
+            body_armor_item: {count: 1, id: "minecraft:red_carpet"},
+            body_armor_drop_chance: 2.0f,
+            Items: [{count: 1, Slot: -1b, id: "minecraft:stone"}, {count: 1, id: "minecraft:dirt"}],
+            id: "minecraft:llama",
+            ArmorItems: [{}, {}, {count: 1, id: "minecraft:red_carpet"}, {}]
+        },
+        {
+            body_armor_item: {count: 1, id: "minecraft:turtle_scute"},
+            body_armor_drop_chance: 2.0f,
+            Items: [{count: 1, Slot: 3b, id: "minecraft:turtle_scute"}],
+            id: "minecraft:trader_llama"
+        },
+        {
+            ChestedHorse: 1b,
+            Items: [
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:container": [{item: {count: 1, id: "minecraft:turtle_scute"}, slot: 5}]
+                    },
+                    id: "minecraft:shulker_box"
+                },
+                {count: 3, Slot: 14b, id: "minecraft:dirt"}
+            ],
+            id: "minecraft:donkey"
+        },
+        {
+            Items: [
+                {count: 1, Slot: 127b, id: "minecraft:stone"},
+                {count: 1, Slot: 0b, id: "minecraft:stone"},
+                {count: 1, Slot: 42b, id: "minecraft:stone"}
+            ],
+            SaddleItem: {count: 1, Slot: 5b, id: "minecraft:saddle"},
+            id: "minecraft:mule"
+        },
+        {Items: 5, id: "minecraft:mule"},
+        {Items: [{count: 1, Slot: 5b, id: "minecraft:stone"}], id: "minecraft:chest_minecart"},
+        {
+            Health: 30.0f,
+            Attributes: [
+                {Base: 40.0d, Name: "minecraft:generic.max_health"},
+                {Base: 0.3d, Name: "minecraft:generic.movement_speed"}
+            ],
+            id: "minecraft:wolf"
+        },
+        {
+            Health: 8.0f,
+            Attributes: [{Base: 8.0d, Name: "generic.max_health"}, {Base: "20", Name: "generic.max_health"}],
+            id: "minecraft:wolf"
+        },
+        {
+            Health: 0.0f,
+            Attributes: [{Base: 40.0d, Name: "generic.max_health"}, {Base: 40.0d, Name: "generic.max_health"}],
+            id: "minecraft:wolf"
+        },
+        {Attributes: [{Base: 40.0d, Name: "generic.max_health"}, 5], id: "minecraft:wolf"},
+        {Health: 8.0f, Attributes: [], id: "minecraft:wolf"},
+        {Health: 8.0f, id: "minecraft:wolf"},
+        {
+            Health: 8.0f,
+            Attributes: [{Base: 20.0d, Name: "minecraft:generic.jump_strength"}],
+            id: "minecraft:cow"
+        }
+    ]
+}

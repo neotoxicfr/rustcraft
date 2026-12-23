@@ -8,10 +8,12 @@
 
 mod blocks;
 mod fluid_use;
+mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
 mod chunk_disk;
 mod stored_light; // the game's reading of a chunk's light sheets, shared by every server reader
 mod light_async; // the end-of-tick relight on its own thread, joined before the first reader of its outputs
+pub mod debug_chunks;
 pub mod debug_report;
 pub mod demo;
 pub mod gen_debug;
@@ -37,6 +39,10 @@ mod solid_entities; // the solid entities (shulkers, still happy ghasts) in the 
 #[cfg(test)]
 mod solid_entities_tests;
 pub mod placement_prediction; // the client's block placement at the click, with the server's rules
+pub mod component_test; // component conditions of the item definitions, with the server's predicates
+pub mod click_prediction; // the client's reaction to a right click on a block, with the server's states
+pub mod item_on_block_prediction; // what the held item then does to the block, for the client
+mod neighbour_shapes; // the blocks around a change of the client, reshaped by the client itself
 pub mod entity_use_prediction; // the client's reaction to a right click on an entity, with the server's tables
 #[cfg(test)]
 mod placement_prediction_tests;
@@ -55,6 +61,8 @@ pub mod world;
 // W8a: equipment attributes, client packets specific to singleplayer.
 pub mod attrs;
 pub mod contact; // G5-F02e: crossed blocks, enchanted boots
+mod footing; // steps of the vehicles, bounces heard
+mod vehicle_contacts; // what boats and minecarts bump into, the players that push them
 mod solo_packets;
 mod tech_blocks; // G6-F14: structure, jigsaw and test blocks, live templates
 #[cfg(test)]
@@ -91,6 +99,7 @@ mod tick_stages; // composition of the slowest ticks (`RUSTCRAFT_PERFLOG_STAGES`
 mod helper_pool; // short parallel jobs of the server, on threads kept apart from chunk generation
 // Mobs (S4).
 pub mod mobs;
+mod zone_loading; // chunks loaded around the players without being sent to them
 mod walk; // L10-ORDER: one entity walk for every family, in list order
 pub(crate) mod decoration;
 // Dimensions and portals (S6).
@@ -102,6 +111,7 @@ mod respawn;
 // Effects, potions, enchanting, stations, loot chests (S7).
 pub mod brewing;
 pub mod effects;
+mod env_attr;
 pub mod enchanting;
 pub mod lootchest;
 mod lootfn;
@@ -117,6 +127,8 @@ mod tests_beacon_crafter_recipe_book;
 #[cfg(test)]
 mod tests_debug_report; // F3 values answered by the server
 #[cfg(test)]
+mod tests_ecarts_m29; // F3 views and lines of the server's chunks
+#[cfg(test)]
 mod tests_g4f09; // G4-F09: turtle helmet, 1.21 effects, hurt sound, statistics
 #[cfg(test)]
 mod tests_g4f12; // G4-F12: iron and copper golems
@@ -124,6 +136,18 @@ mod tests_g4f12; // G4-F12: iron and copper golems
 mod tests_g5f02c; // G5-F02c: fall (wind charge, per-block rules, multiplier, sound, dust)
 #[cfg(test)]
 mod tests_g5f02e; // G5-F02e: contacts with crossed blocks, enchanted boots
+#[cfg(test)]
+mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a mount, blocks the box touches
+#[cfg(test)]
+mod tests_ecarts_m02; // clicks on a block: block then item, triggers, limits, spectators, lecterns
+#[cfg(test)]
+mod tests_ecarts_m03; // clicks on a block foreseen by the client, shapes around a change
+#[cfg(test)]
+mod tests_ecarts_m04; // hoppers on double chests and shelves, dispensers on mobs, stands and rails
+#[cfg(test)]
+mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
+#[cfg(test)]
+mod tests_ecarts_m17; // projectiles in blocks, everything they hit, bobber, dragon's breath, lightning
 mod thorns; // G5-F02d: player thorns
 mod tests_g5f02d;
 mod tests_g5f05; // G5-F05: orbs, ground items, displays, interaction, marker
@@ -158,6 +182,8 @@ pub(crate) mod brush;
 pub mod minecart;
 pub mod boat; // boats and rafts, a kind of the minecarts' vehicle structure
 
+pub use blocks::adventure::value_rank;
+pub use blocks::entities::block_entity_id;
 pub use blocks::fluid::shape_face_full;
 pub use blocks::piston_plan::{MovingBlock, PistonReplay, PistonWorld, ReplayOp, ReplayWorld};
 pub use blocks::redstone::{button_sound, openable_sound_name};
@@ -241,7 +267,11 @@ mod newworld_tests;
 #[cfg(test)]
 mod chunk_disk_tests;
 #[cfg(test)]
+mod disk_read_threads_tests; // which threads read the saved chunks: never the shared pool in the tick
+#[cfg(test)]
 mod portal_tests;
+#[cfg(test)]
+mod portal_search_tests; // the portal chosen without reading chunks again, the exit of an End gateway
 #[cfg(test)]
 mod portal_site_tests;
 #[cfg(test)]
@@ -286,6 +316,8 @@ mod tests_g3f13;
 mod tests_chunk_tickets; // pearl and fight tickets, state kept with its dimension
 #[cfg(test)]
 mod tests_ecarts_zs1; // living zone around the players on every view and simulation distance
+#[cfg(test)]
+mod tests_ecarts_zs2; // the whole square loaded around the players, sent or not
 #[cfg(test)]
 mod tests_entity_tick_order; // one entity walk, every kind in the order of arrival
 #[cfg(test)]
@@ -345,13 +377,27 @@ mod tests_g4f08; // G4-F08: shulker push, TNT, sulfur cube, creaking, warden, sm
 #[cfg(test)]
 mod tests_g3f08; // G3-F08: compute, posteffect, fetchprofile, attribute reset, loot targets
 #[cfg(test)]
+mod tests_ecarts_m18; // shulker box lids, End crystals and armor stands pushed
+#[cfg(test)]
+mod tests_ecarts_m22; // loot of blocks nobody breaks, looting, names, what predicates read, attributes
+#[cfg(test)]
 mod tests_l10ent; // L10-ENT: pistons and shulkers on stands, mannequins, minecarts; item fields; raids per dimension
 #[cfg(test)]
 mod tests_combat_and_entity_commands; // smash and wind reach, hurt trigger, stand attributes, summon, profile cache
 #[cfg(test)]
 mod tests_ecarts_m23; // brush aim, boats placed from inside an entity, frames, bees in and out of a hive
 #[cfg(test)]
+mod tests_ecarts_m11; // hardcore death, waking of a sleeper, equip sounds of the swap key, player boxes
+#[cfg(test)]
+mod tests_ecarts_m13; // items used by creatures: start and end, food and drink, spears
+#[cfg(test)]
+mod tests_ecarts_m08; // chunks becoming active: marked fluids, saved ticks, forced chunks; clone, schedule
+#[cfg(test)]
+mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisions
+#[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
+#[cfg(test)]
+mod tests_ecarts_m34; // a tamed animal is in the team of its owner
 #[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization
 #[cfg(test)]
@@ -374,6 +420,9 @@ mod per_dimension_tests; // forced chunks, world-limited selectors, `execute at`
 mod living_entity_rules_tests; // equipment reaction, conversion team, enemy test, ghast invulnerability
 #[cfg(test)]
 mod execute_across_worlds_tests; // `execute` steps find and read each entity in its own world
+pub mod world_upgrade; // files of an old world moved to today's places ("upgrade and play")
+#[cfg_attr(not(test), expect(dead_code, reason = "called once worlds of 1.17.1 and older are converted"))]
+mod upgrade_data; // blocks a converted old chunk marked for a shape update
 
 use std::path::{Path, PathBuf};
 

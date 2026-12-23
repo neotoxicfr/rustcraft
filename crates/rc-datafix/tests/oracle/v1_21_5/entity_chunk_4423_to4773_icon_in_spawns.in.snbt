@@ -1,0 +1,6 @@
+{DataVersion: 4423, Entities: [
+  {id: "minecraft:spawner_minecart", SpawnData: {entity: {
+    id: "minecraft:donkey", Health: 5f, Items: ["minecraft:chain"], Passengers: [{id: "minecraft:chicken", Health: 4f}], locator_bar_icon: {color: 1}}}},
+  {id: "minecraft:item", Item: {id: "minecraft:donkey_spawn_egg", count: 1, components: {"minecraft:entity_data": {
+    id: "minecraft:donkey", Health: 5f, Items: ["minecraft:chain"], Passengers: [{id: "minecraft:chicken", Health: 4f}], locator_bar_icon: {color: 1}}}}}
+]}

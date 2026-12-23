@@ -1,0 +1,8 @@
+{
+    DataVersion: 4311,
+    equipment: {FallDistance: 4.0f, feet: "dirt"},
+    Inventory: [{Slot: 100b, id: "iron_boots", count: 1, FallDistance: 1.0f}, {Slot: 103, id: "iron_helmet"}, {Slot: 256100}, "stone"],
+    SpawnX: 1, SpawnY: 2, SpawnZ: 3, SpawnDimension: 5, respawn: {angle: 9.0f},
+    SleepingX: 1b, SleepingY: 2s, SleepingZ: 3L,
+    RootVehicle: {Entity: {id: "minecraft:pig", equipment: {feet: "dirt"}, SleepingX: 1, SleepingY: 2, SleepingZ: 3}}
+}

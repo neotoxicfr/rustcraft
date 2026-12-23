@@ -1,0 +1,11 @@
+{
+    Level: {
+        Status: "carved",
+        TileEntities: [
+            {Item: "minecraft:red_flower", x: 0, y: 0, z: 0, id: "minecraft:flower_pot"},
+            {note: 1b, id: "minecraft:noteblock"}
+        ],
+        hasLegacyStructureData: 1b
+    },
+    DataVersion: 1452
+}

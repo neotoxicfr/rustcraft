@@ -125,7 +125,7 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) {
     }
     if s.rule("minecraft:mob_drops", true) {
         let xp = m.rng.next_int_bound(7) + 1;
-        s.spawn_orbs(m.pos(), xp);
+        s.add_orb(m.pos(), xp);
     }
 }
 
