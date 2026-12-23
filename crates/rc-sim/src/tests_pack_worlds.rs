@@ -231,6 +231,39 @@ fn a_marker_of_the_game_is_not_given_again() {
     drop(w.open());
 }
 
+/// A timeline or a dimension type naming a clock no pack declares refuses the world, at its creation
+/// (the debug world's, which generates nothing) as at its opening.
+#[test]
+fn an_undeclared_clock_refuses_the_world() {
+    let w = World::new("clocks", Preset::Flat, &[]);
+    let timeline = ("data/t/timeline/pulse.json", r#"{"clock":"t:clock"}"#, "t:pulse");
+    let kind = ("data/t/dimension_type/low.json", r#"{"min_y":0,"height":64,"default_clock":"t:clock"}"#, "t:low");
+    for (path, text, who) in [timeline, kind] {
+        w.write(path, text.as_bytes());
+        let opening = w.refusal();
+        let other = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-worlds-clock-{}", std::process::id())));
+        let pack = other.join("datapacks").join("t");
+        let file = pack.join(path);
+        std::fs::create_dir_all(file.parent().expect("folder")).expect("folder made");
+        std::fs::write(pack.join("pack.mcmeta"), PACK_META).expect("file written");
+        std::fs::write(&file, text).expect("file written");
+        let mut debug = NewWorld::new("refused");
+        debug.preset = Preset::Debug;
+        let packs = ChosenPacks { enabled: vec!["vanilla".into(), "file/t".into()], ..Default::default() };
+        let creation = create_world_with_packs(&other, &w.data, &debug, packs).expect_err("created").to_string();
+        assert!(!other.join("data").exists(), "refused before anything is written");
+        for why in [opening, creation] {
+            assert!(why.contains(who) && why.contains("t:clock"), "{why}");
+        }
+        std::fs::remove_file(w.dir.join("datapacks").join("t").join(path)).expect("file removed");
+    }
+    // The clock declared by the pack: accepted.
+    w.write(timeline.0, timeline.1.as_bytes());
+    w.write(kind.0, kind.1.as_bytes());
+    w.write("data/t/world_clock/clock.json", b"{}");
+    drop(w.open());
+}
+
 /// What the active world makes of the hour 21,500: creakings awake, eggs hatching at once, bees at
 /// home, dark outside, bright outside.
 fn at_night(p: &mut Probe, world: &str) -> [bool; 5] {

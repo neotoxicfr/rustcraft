@@ -124,6 +124,7 @@ fn contents_received_replace_the_games() {
         ],
         timelines: vec![("t:one".into(), Some(json!({ "clock": "t:clock" }))), ("t:two".into(), Some(json!({ "clock": "t:clock" })))],
         timeline_tags: vec![("t:mine".into(), vec![1])],
+        clocks: vec!["t:clock".into()],
     };
     let types = entries.resolve(&base).expect("valid registries");
 
@@ -155,8 +156,41 @@ fn known_entries_alone_give_the_games_own_types() {
         biomes: named(own.biomes.iter().map(|b| &b.name).collect()),
         timelines: named(own.timelines.iter().map(|t| &t.name).collect()),
         timeline_tags: Vec::new(),
+        clocks: vec!["minecraft:overworld".into(), "minecraft:the_end".into()],
     };
     assert!(entries.resolve(&base).unwrap() == own);
+}
+
+/// A clock, a timeline or a timeline tag that nothing declares refuses the registries, with the
+/// name of what asks for it: the game leaves no reference without its entry.
+#[test]
+fn every_name_of_a_clock_or_a_timeline_is_declared() {
+    let base = VersionData::default();
+    let entries = |clock: &str, more: Value| {
+        let mut kind = json!({ "min_y": 0, "height": 256 });
+        kind.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        WorldEntries {
+            dimension_types: vec![("t:kind".into(), Some(kind))],
+            timelines: vec![("t:pulse".into(), Some(json!({ "clock": clock })))],
+            timeline_tags: vec![("t:none".into(), Vec::new())],
+            clocks: vec!["t:clock".into()],
+            ..WorldEntries::default()
+        }
+    };
+    let accepted = json!({ "default_clock": "t:clock", "timelines": ["t:pulse"] });
+    assert!(entries("t:clock", accepted).resolve(&base).is_ok());
+    assert!(entries("t:clock", json!({ "timelines": "#t:none" })).resolve(&base).is_ok(), "empty tag");
+    for (clock, more, who, missing) in [
+        ("t:lost", json!({}), "t:pulse", "t:lost"),
+        ("clock", json!({}), "t:pulse", "minecraft:clock"),
+        ("t:clock", json!({ "default_clock": "t:lost" }), "t:kind", "t:lost"),
+        ("t:clock", json!({ "default_clock": 5 }), "t:kind", "default_clock"),
+        ("t:clock", json!({ "timelines": "t:lost" }), "t:kind", "t:lost"),
+        ("t:clock", json!({ "timelines": "#t:lost" }), "t:kind", "t:lost"),
+    ] {
+        let why = entries(clock, more).resolve(&base).expect_err("accepted").to_string();
+        assert!(why.contains(who) && why.contains(missing), "{why}");
+    }
 }
 
 /// Data of the target version, absent from a machine without the game.

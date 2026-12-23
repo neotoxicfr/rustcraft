@@ -84,11 +84,13 @@ fn stacked_entries(regs: &Registries) -> WorldEntries {
             .find(|(r, _)| r == "minecraft:timeline")
             .map(|(_, tags)| tags.clone())
             .unwrap_or_default(),
+        clocks: regs.entries("minecraft:world_clock").to_vec(),
     }
 }
 
 /// Keeps the types in force in `regs` and returns the version data that carry them: the game's
-/// own (`data` itself) unless a pack placed one. An invalid timeline refuses the world.
+/// own (`data` itself) unless a pack placed one. An invalid timeline, or the name of a clock no
+/// pack declares, refuses the world.
 pub(crate) fn in_force(data: Arc<VersionData>, regs: &mut Registries) -> Result<Arc<VersionData>, crate::Error> {
     let entries = stacked_entries(regs);
     let types = entries.resolve(&data).map_err(|e| crate::Error::Refused(e.to_string()))?;

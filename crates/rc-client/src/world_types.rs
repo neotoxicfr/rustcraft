@@ -32,6 +32,10 @@ pub fn keep_registry(kept: &mut WorldEntries, name: &str, entries: &RegistryEntr
         "minecraft:dimension_type" => &mut kept.dimension_types,
         "minecraft:worldgen/biome" => &mut kept.biomes,
         "minecraft:timeline" => &mut kept.timelines,
+        "minecraft:world_clock" => {
+            kept.clocks = entries.iter().map(|(id, _)| id.clone()).collect();
+            return;
+        }
         _ => return,
     };
     *list = entries.iter().map(|(id, contents)| (id.clone(), contents.as_ref().map(nbt_json))).collect();

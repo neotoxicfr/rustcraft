@@ -73,6 +73,7 @@ fn contents_sent_by_the_server_are_in_force() {
         registry("minecraft:dimension_type", &[("minecraft:overworld", None), ("t:void", Some(void))]),
         registry("minecraft:worldgen/biome", &[("minecraft:plains", Some(plains)), ("minecraft:desert", None)]),
         registry("minecraft:timeline", &[("t:night", Some(timeline("in_back")))]),
+        registry("minecraft:world_clock", &[("minecraft:overworld", None)]),
     ] {
         conn.registry_data(&mut Reader::new(&body), &mut out).expect("registry accepted");
     }
@@ -107,8 +108,30 @@ fn a_marker_sent_twice_does_not_end_the_connection() {
     };
     let body = registry("minecraft:timeline", &[("minecraft:day", None), ("t:a", marked(5)), ("t:b", marked(7))]);
     conn.registry_data(&mut Reader::new(&body), &mut out).expect("registry accepted");
+    let clocks = registry("minecraft:world_clock", &[("minecraft:overworld", None)]);
+    conn.registry_data(&mut Reader::new(&clocks), &mut out).expect("registry accepted");
     let types = conn.received.resolve(&data).expect("entered");
     assert_eq!(types.timelines.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["minecraft:day", "t:a", "t:b"]);
+}
+
+/// A server whose timeline names a clock it does not declare is not entered.
+#[test]
+fn an_undeclared_clock_ends_the_connection() {
+    let Some(data) = rc_testdata::version_data() else { return };
+    let (link, seq, _events) = memory_link(&data);
+    let cfg = Config::default();
+    let mut conn = in_play(&cfg, &link, &data);
+    let mut out = Emit::new(&seq);
+    let pulse = Some(compound(vec![("clock", text("t:clock"))]));
+    let mut resolved = |clocks: &[(&str, Option<Nbt>)]| {
+        for body in [registry("minecraft:timeline", &[("t:pulse", pulse.clone())]), registry("minecraft:world_clock", clocks)] {
+            conn.registry_data(&mut Reader::new(&body), &mut out).expect("registry accepted");
+        }
+        conn.received.resolve(&data).map(|types| types.timelines.len()).map_err(|e| e.to_string())
+    };
+    let refused = resolved(&[("minecraft:overworld", None)]);
+    assert!(matches!(&refused, Err(why) if why.contains("t:pulse") && why.contains("t:clock")), "{refused:?}");
+    assert_eq!(resolved(&[("minecraft:overworld", None), ("t:clock", Some(compound(vec![])))]), Ok(1));
 }
 
 /// The game never repairs a timeline: the registry it is in is refused, and the connection with it.

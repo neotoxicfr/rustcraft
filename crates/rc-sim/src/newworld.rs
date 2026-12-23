@@ -165,6 +165,8 @@ pub fn create_world_with_packs(
     let mut stacked = crate::registries::Jar::read(&jar)?;
     crate::packs::open_configured(&mut stacked, dir, (packs.enabled, packs.disabled, packs.features));
     crate::pack_types::check_files(&stacked)?;
+    let mut regs = crate::registries::load_jar(&stacked, data);
+    let types_data = crate::pack_types::in_force(data.clone(), &mut regs)?;
     // Held until the server of this world takes them: the spawn search and the server find them again.
     let world_data = kept_world_data(data, &stacked.generation);
     let preset = match &world_data {
@@ -246,7 +248,7 @@ pub fn create_world_with_packs(
         None => [0, 80, 0],
         Some(_) => {
             let height = settings.height(data, &dimension_pack, overworld);
-            find_spawn(dir, data, &stacked, &settings, height, w.bonus_chest)?
+            find_spawn(dir, &types_data, &regs, &settings, height, w.bonus_chest)?
         }
     };
     write_dat(&dir.join("level.dat"), &level_dat(w, spawn, debug))?;
@@ -379,13 +381,11 @@ fn level_dat(w: &NewWorld, spawn: [i32; 3], debug: bool) -> Nbt {
 fn find_spawn(
     dir: &Path,
     data: &Arc<VersionData>,
-    jar: &crate::registries::Jar,
+    regs: &crate::registries::Registries,
     settings: &crate::dims::GenSettings,
     height: crate::chunk::Height,
     bonus_chest: bool,
 ) -> Result<[i32; 3], Error> {
-    let mut regs = crate::registries::load_jar(jar, data);
-    let data = &crate::pack_types::in_force(data.clone(), &mut regs)?;
     let dimension = "minecraft:overworld";
     let (tx, rx) = crossbeam_channel::unbounded();
     let biomes = regs.entries("minecraft:worldgen/biome").to_vec();
@@ -426,7 +426,7 @@ fn find_spawn(
     sink.absorb(&mut fulls)?;
     let spawn = found.unwrap_or([origin.0 * 16 + 8, fallback_y, origin.1 * 16 + 8]);
     if bonus_chest {
-        bonus_chest_at(&mut fulls, spawn, data, &regs, &mut w, &mut sink, height)?;
+        bonus_chest_at(&mut fulls, spawn, data, regs, &mut w, &mut sink, height)?;
     }
     // Proto-chunks still in memory (lazy writing): returned before writing; never
     // a full one (those follow and would replace their proto anyway).

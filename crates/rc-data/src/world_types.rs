@@ -27,6 +27,8 @@ pub struct WorldEntries {
     pub timelines: Entries,
     /// Tags of the timeline registry: name, then network identifiers.
     pub timeline_tags: Vec<(String, Vec<i32>)>,
+    /// Names of the clocks: a timeline or a dimension type cannot name another one.
+    pub clocks: Vec<String>,
 }
 
 impl VersionData {
@@ -89,13 +91,21 @@ impl WorldEntries {
     }
 
     /// The types these registries describe, the entries without contents taken from the game's
-    /// own (`base`). An unreadable timeline refuses the whole registry, like the game.
+    /// own (`base`). An unreadable timeline refuses the whole registry, like the game, and so does
+    /// the name of a clock, a timeline or a timeline tag that nothing declares.
     pub fn resolve(&self, base: &VersionData) -> Result<WorldTypes> {
-        let dimension_types = self
+        let undeclared = |what: &str, name: &str, missing: &str| {
+            Err(Error::Format(format!("{what} {name}: {missing} does not exist")))
+        };
+        let mut unknown_tag = None;
+        let dimension_types: Vec<DimensionType> = self
             .dimension_types
             .iter()
             .map(|(name, contents)| match contents {
-                Some(v) => dimension_type_from_json(name, v, &mut |tag, out| out.extend(self.tagged(tag).unwrap_or_default())),
+                Some(v) => dimension_type_from_json(name, v, &mut |tag, out| match self.tagged(tag) {
+                    Some(timelines) => out.extend(timelines),
+                    None => unknown_tag = Some((name, format!("timeline tag {tag}"))),
+                }),
                 None => {
                     let own = base.dimension_types.iter().find(|t| &t.name == name).cloned();
                     let mut own = completed_type(own.unwrap_or_else(|| DimensionType {
@@ -114,6 +124,22 @@ impl WorldEntries {
                 }
             })
             .collect::<Result<_>>()?;
+        if let Some((name, tag)) = unknown_tag {
+            return undeclared("dimension type", name, &tag);
+        }
+        let timelines = resolve_timelines(&self.timelines, base)?;
+        if let Some(t) = timelines.iter().find(|t| !self.clocks.contains(&t.clock)) {
+            return undeclared("timeline", &t.name, &format!("clock {}", t.clock));
+        }
+        for (t, (_, contents)) in dimension_types.iter().zip(&self.dimension_types) {
+            if !t.default_clock.is_empty() && !self.clocks.contains(&t.default_clock) {
+                return undeclared("dimension type", &t.name, &format!("clock {}", t.default_clock));
+            }
+            let declared = |id: &String| self.timelines.iter().any(|(name, _)| name == id);
+            if contents.is_some() && let Some(id) = t.timelines.iter().find(|id| !declared(id)) {
+                return undeclared("dimension type", &t.name, &format!("timeline {id}"));
+            }
+        }
         let biomes = self
             .biomes
             .iter()
@@ -128,7 +154,7 @@ impl WorldEntries {
                 ),
             })
             .collect();
-        Ok(WorldTypes { dimension_types, biomes, timelines: resolve_timelines(&self.timelines, base)? })
+        Ok(WorldTypes { dimension_types, biomes, timelines })
     }
 }
 
