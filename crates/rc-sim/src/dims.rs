@@ -524,6 +524,9 @@ pub(crate) struct PearlJump {
     pub cooling: bool,
 }
 
+/// Nether portal blocks of each chunk read from disk by a portal search (none: an empty list).
+pub(crate) type SavedPortals = HashMap<(i32, i32), Box<[P]>>;
+
 /// Dimensions and "portals" state of the player.
 #[derive(Default)]
 pub(crate) struct Dims {
@@ -537,6 +540,8 @@ pub(crate) struct Dims {
     pub ents: HashMap<i32, EntPortal>,
     /// End gateway delays: (dimension, position) → remaining ticks.
     pub gateways: HashMap<(String, P), i32>,
+    /// Chunks that a portal search read from disk, by dimension ([`Server::find_closest_portal_with`]).
+    pub saved_portals: HashMap<String, SavedPortals>,
     /// Player fields read.
     pub read: bool,
     /// During the tick of a parked dimension: real dimension and position of the player.

@@ -430,7 +430,8 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   is missing (shape update). Player delay: rule `players_nether_portal_default_delay` (80) or
   `..._creative_delay` (0) if invulnerable; other entities: immediate; return delay 10 (player)
   or 300. Arrival: coordinates × scale (1/8 toward the Nether), nearest existing portal within
-  a square of 16 (toward the Nether) or 128 blocks (distance then lowest Y), otherwise creation:
+  a square of 16 (toward the Nether) or 128 blocks (distance, then lowest Y, then the first chunk in
+  the order z, x; a chunk read from disk for it is read once per session), otherwise creation:
   spiral of radius 16, columns scanned from the `MOTION_BLOCKING` height, complete frame preferred,
   otherwise partial, otherwise 3×2 obsidian platform in the air (Y 70 at least). Relative position in
   the portal kept, yaw + 90° if the axes differ, velocity kept. Packets: `respawn`
@@ -440,7 +441,8 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   (global event 1038). Arrival at (100.5; 49; 0.5), yaw 90, 5×5 obsidian platform
   dug out (blocks broken). Portal in the End: credits the first time (event 4), then respawn
   point; items: world point. Gateways: 40-tick delay, exit created at ~1024 blocks
-  (islet if the chunk is empty), return gateway placed 10 blocks above.
+  (islet if the chunk is empty), return gateway placed 10 blocks above. The chunks around an exit
+  are loaded before its highest block is looked for, a known exit's included.
 - Respawn: remembered point looked up in ITS dimension (anchor charged where it works, bed
   where the bed rule allows it, forced point), otherwise the world point of the spawn dimension;
   anchor: glowstone charge, one charge consumed per respawn. Bed outside the overworld and
