@@ -472,6 +472,28 @@ impl Dimension {
     ) -> Vec<((i32, i32), Load)> {
         let dir = self.region_dir();
         if !plan.shared_handle {
+    /// The chunks `chunks` read whatever their status, as if their generation was finished: for
+    /// their blocks only.
+    pub(crate) fn load_as_finished(
+        &self,
+        chunks: &[(i32, i32)],
+        data: &VersionData,
+        states: &States,
+    ) -> Vec<((i32, i32), Load)> {
+        let read = |root: Option<rc_proto::nbt::Nbt>| {
+            let Some(mut root) = root else { return Load::Absent };
+            if let Err(why) = chunk::upgrade(&mut root, &self.name, self.generator.as_deref()) {
+                return Load::Skipped(why);
+            }
+            crate::nbtio::set(&mut root, "Status", rc_proto::nbt::Nbt::String("minecraft:full".into()));
+            chunk::parse(root, data, states, self.height).map_or_else(Load::Skipped, |c| Load::Loaded(Box::new(c)))
+        };
+        self.read_raw("region", chunks)
+            .into_iter()
+            .map(|(p, root)| (p, root.map_or_else(Load::Unreadable, read)))
+            .collect()
+    }
+
             // Old path: one task per region file.
             return self
                 .regions()
