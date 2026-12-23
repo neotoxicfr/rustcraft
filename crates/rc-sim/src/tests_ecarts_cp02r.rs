@@ -399,6 +399,61 @@ fn a_rabbit_turns_like_a_new_one_in_another_world() {
     finish(p, dir);
 }
 
+/// Gone to another world while it rests on the ground, or while it flees along a path, a rabbit
+/// lands there first: it turns to the origin, by a quarter turn at most, without a jump, and does
+/// not jump before ten ticks. Before: it jumped at once, the one on a path towards where that path
+/// led in the world it left.
+#[test]
+fn a_rabbit_on_the_ground_does_not_jump_into_another_world() {
+    let (mut p, dir) = open("cp02r-rabbit-ground");
+    p.s.game_mode = 1; // nobody to run from
+    let jump = p.s.sound_id("minecraft:entity.rabbit.jump").expect("known sound");
+    for fleeing in [false, true] {
+        cmd(&mut p, "summon minecraft:rabbit 4.5 -60 0.5 {PersistenceRequired:1b}");
+        game_ticks(&mut p, 2);
+        let id = the(&p, Kind::Rabbit).id;
+        let slot = p.s.mob_index(id).expect("rabbit");
+        let mut m = p.s.mobs.list.take(slot).expect("rabbit");
+        m.set_pos([4.5, -60.0, 0.5]);
+        (m.on_ground, m.vel, m.yaw) = (true, [0.0, -0.0784, 0.0], -80.0); // at rest
+        (m.surf.was_on_ground, m.surf.jump_delay, m.jumping) = (true, 0, false);
+        if fleeing {
+            assert!(p.s.move_to_pos(&mut m, [9.5, -60.0, 6.5], 2.2), "setup: no path");
+            m.nav.delayed_recompute = true;
+            m.last_hit = Some(crate::mobs::mob::Hit {
+                ty: "minecraft:player_attack".to_owned(),
+                by: None,
+                tick: p.s.time as u64,
+            });
+        }
+        m.made_again();
+        p.s.mobs.list.put(slot, m);
+        let _ = p.take_events();
+        for tick in 1..=9 {
+            game_ticks(&mut p, 1);
+            let m = the(&p, Kind::Rabbit);
+            assert!(!m.jumping, "fleeing {fleeing}, tick {tick}: jumps");
+            assert!(m.on_ground, "fleeing {fleeing}, tick {tick}: left the ground");
+            if tick == 1 {
+                assert_eq!(m.surf.jump_delay, 10, "fleeing {fleeing}");
+                assert!((turn_between(m.yaw, -80.0) - 90.0).abs() < 0.01, "fleeing {fleeing}: facing {}", m.yaw);
+            }
+        }
+        for e in p.take_events() {
+            match e {
+                Event::Sound(s) => assert_ne!(s.sound, rc_proto_v777::play::SoundRef::Id(jump), "fleeing {fleeing}"),
+                Event::Entity(EntityEvent::Event { id: i, event }) => {
+                    assert_ne!((i, event), (id, 1), "fleeing {fleeing}")
+                }
+                _ => {}
+            }
+        }
+        p.s.mobs.get_mut(id).expect("rabbit").removed = true;
+        game_ticks(&mut p, 1);
+    }
+    finish(p, dir);
+}
+
 /// A guardian that swims, or aims its beam, tells it once. Before: its two values were written
 /// twice a tick, first as those of a young animal, and sent again on every tick.
 #[test]

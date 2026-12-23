@@ -1237,8 +1237,8 @@ impl Mob {
 
     /// It enters another world, where the game makes it again from its compound: its first tick
     /// there is one more first tick (`mob_refit`), and a cube or a rabbit moves again like a new
-    /// one. The goals of a cube go too: the direction they had chosen would come back at its first
-    /// tick on the ground.
+    /// one. Their goals go too: the direction those of a cube had chosen would come back at its
+    /// first tick on the ground, and a rabbit would follow a path of the world it left.
     pub(crate) fn made_again(&mut self) {
         (self.body_fx.dims, self.scale) = (None, 1.0);
         if self.kind.is_cube() {
@@ -1253,7 +1253,16 @@ impl Mob {
         } else if self.kind == Kind::Rabbit {
             // Already asked to go, at no speed, like the one `surface::on_new` makes.
             (self.move_ctl.op, self.move_ctl.wanted, self.move_ctl.speed_mod) = (MoveOp::MoveTo, [0.0; 3], 0.0);
-            (self.nav.speed_mod, self.surf.next_jump_speed) = (0.0, 0.0);
+            self.nav.speed_mod = 0.0;
+            (self.nav.path, self.nav.path_to, self.nav.target_pos) = (None, None, None);
+            self.nav.delayed_recompute = false;
+            // On the ground or not it has yet to land there, which holds its first jump back.
+            self.surf = super::surface::Surf { more_carrot: self.surf.more_carrot, ..Default::default() };
+            (self.jumping, self.jump_ctl, self.aggressive) = (false, false, false);
+            // The hit it was fleeing is not saved.
+            (self.target, self.last_hit) = (None, None);
+            (self.goals, self.targets) = Default::default();
+            super::surface::rabbit::register(self);
         }
     }
 
