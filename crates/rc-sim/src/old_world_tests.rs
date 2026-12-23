@@ -20,8 +20,8 @@ fn chunk_too_old() -> Nbt {
 }
 
 /// A chunk older than the conversion covers is refused on its version before its status: never
-/// "unfinished" (which has it generated over the player's terrain). The old code read the status first: a 1.16 chunk, whose status sits under `Level`, was
-/// unfinished and generated again.
+/// "unfinished" (which has it generated over the player's terrain). The old code read the status
+/// first: a 1.16 chunk, whose status sits under `Level`, was unfinished and generated again.
 #[test]
 fn old_chunks_are_refused_before_their_status() {
     let mut old = chunk_too_old();

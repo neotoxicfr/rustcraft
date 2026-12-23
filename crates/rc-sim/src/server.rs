@@ -42,7 +42,7 @@ pub const TICK: Duration = Duration::from_millis(50);
 pub struct Options {
     pub world: PathBuf,
     pub name: String,
-    /// Profile UUID; replaced by the world's `singleplayer_uuid` if it exists.
+    /// Profile UUID: who the host is in every world, whoever's file it takes over there.
     pub uuid: u128,
     pub info: rc_proto_v777::play::ClientInformation,
     /// Client simulation distance (`simulationDistance` setting), at least 2.
@@ -173,9 +173,10 @@ impl Handle {
     }
 }
 
-/// The player `level.dat` names as the owner of the world, once the files of an old world are where
-/// they are now looked for: the player's file moves too. The screens have already seen to that, asking
-/// first; whoever opens a world without them (a dedicated server) has it done without a question.
+/// The player `level.dat` names as the owner of the world, whose file the host takes over, once the
+/// files of an old world are where they are now looked for: the player's file moves too. The screens
+/// have already seen to that, asking first; whoever opens a world without them (a dedicated server)
+/// has it done without a question.
 pub(crate) fn ready_to_open(world: &std::path::Path) -> (Option<u128>, Result<(), Error>) {
     let owner = |level: Result<Level, Error>| level.ok().and_then(|l| l.singleplayer_uuid);
     match Level::read(world) {
@@ -202,8 +203,8 @@ pub fn start_in_language(
     let language_request: LanguageRequest = Arc::default();
     let lr = language_request.clone();
     let (level_uuid, upgraded) = ready_to_open(&opts.world);
-    let uuid = level_uuid.unwrap_or(opts.uuid);
-    let (session, peer) = rc_client::memory::session(data.clone(), uuid)?;
+    let owner = level_uuid.unwrap_or(opts.uuid);
+    let (session, peer) = rc_client::memory::session(data.clone(), opts.uuid)?;
     let paused = Arc::new(AtomicBool::new(false));
     let p = paused.clone();
     let saving = Arc::new(AtomicBool::new(false));
@@ -233,7 +234,7 @@ pub fn start_in_language(
         crate::commands::cmds_ents::set_client_language(language);
         let _ = peer.send(Event::LoginFinished);
         let opened = match upgraded {
-            Ok(()) => Server::open(opts, uuid, data, peer, p),
+            Ok(()) => Server::open(opts, owner, data, peer, p),
             Err(e) => Err((peer, e)),
         };
         match opened {
@@ -548,14 +549,18 @@ pub(crate) fn sha256_seed(seed: i64) -> i64 {
 }
 
 impl Server {
+    /// `owner`: the player whose file the host takes over (`ready_to_open`). Like the game, the host
+    /// stays who their account says, and is saved, named and counted as such.
     pub(crate) fn open(
         opts: Options,
-        uuid: u128,
+        owner: u128,
         data: Arc<VersionData>,
         peer: Peer,
         paused: Arc<AtomicBool>,
     ) -> Result<Server, (Peer, Error)> {
         let world = opts.world.clone();
+        let uuid = opts.uuid;
+        crate::items::know_items(&data);
         let fail = |peer, e| Err((peer, e));
         if crate::mem_stats::enabled() {
             crate::mem_stats::reset(); // previous world's readout (same process) cleared
@@ -605,7 +610,7 @@ impl Server {
         step("lock, level.dat, jar and packs read");
         // The player's dimension is known from here: its generation thread builds its generator
         // while the registries, tables and survival data load.
-        let pdata = match PlayerData::read(&world, uuid) {
+        let pdata = match PlayerData::read_as(&world, owner, uuid) {
             Ok(p) => p,
             Err(e) => return fail(peer, e),
         };

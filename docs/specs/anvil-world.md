@@ -347,9 +347,10 @@ point-of-interest state, write the matching `poi` section with `Valid = 0` (keep
 ## 5. Players (`players/data/<uuid>.dat`)
 
 Gzip. UUID as text with dashes. In singleplayer, the game loads the file of the UUID `singleplayer_uuid`
-from `level.dat` for the owner (whatever their session UUID); Rust singleplayer does the same:
-local player's UUID = `singleplayer_uuid` if it exists, otherwise the offline UUID of the username, written to
-`level.dat` on save.
+from `level.dat` for the owner (whatever their session UUID), their own without that key; the player nonetheless
+keeps the UUID of their account, even when the file read holds another: the file, the statistics and the advancements are
+saved under it, and it replaces `singleplayer_uuid` in `level.dat`. The file of the former owner stays as it was. Rust
+singleplayer does the same. A stack whose item is not in the registry is not read, hence lost at the next save.
 
 Useful fields (seen and read):
 | Key | Content |

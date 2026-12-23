@@ -509,9 +509,9 @@ impl Server {
     /// name is an identifier.
     pub(crate) fn owner_of_name(&mut self, name: &str) -> Option<u128> {
         if name.is_empty() || name.encode_utf16().count() > 16 {
-            return name.contains('-').then(|| rc_client::auth::parse_uuid(name)).flatten();
+            return name.contains('-').then(|| rc_client::status::parse_uuid(name)).flatten();
         }
-        // The host plays under the identifier the world gives its owner.
+        // The host may not be in the name cache yet.
         if name.eq_ignore_ascii_case(&self.name) {
             return Some(self.uuid);
         }

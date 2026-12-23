@@ -2,7 +2,6 @@
 
 use rc_proto::nbt::Nbt;
 
-use super::holds_stack;
 use crate::player::Stack;
 
 fn item(fields: Vec<(&str, Nbt)>) -> Nbt {
@@ -10,9 +9,14 @@ fn item(fields: Vec<(&str, Nbt)>) -> Nbt {
 }
 
 /// The borrowed test refuses exactly what decoding refuses: no identifier (or not a string), air,
+/// an item this version does not have,
 /// a count of zero or less, and takes a missing count as 1.
 #[test]
-fn holds_stack_agrees_with_decoding() {
+fn a_readable_stack_is_one_that_decodes() {
+    if let Some(data) = rc_testdata::version_data() {
+        crate::items::know_items(&data);
+        assert!(!Stack::readable(&item(vec![("id", Nbt::String("minecraft:double_stone_slab".into()))])));
+    }
     let id = |s: &str| ("id", Nbt::String(s.to_owned()));
     let cases = [
         item(vec![id("minecraft:filled_map"), ("count", Nbt::Int(1))]),
@@ -25,12 +29,15 @@ fn holds_stack_agrees_with_decoding() {
         item(vec![id("minecraft:stone"), ("count", Nbt::Long(0x1_0000_0000))]),
         item(vec![id("minecraft:air"), ("count", Nbt::Int(1))]),
         item(vec![id("minecraft:air")]),
+        item(vec![id("air")]),
+        item(vec![id("stone")]),
+        item(vec![id("minecraft:double_stone_slab")]),
         item(vec![("id", Nbt::Int(3)), ("count", Nbt::Int(1))]),
         item(vec![("count", Nbt::Int(1))]),
         item(vec![]),
         Nbt::String("minecraft:stone".to_owned()),
     ];
     for (n, case) in cases.iter().enumerate() {
-        assert_eq!(holds_stack(case), Stack::from_nbt(case).is_some(), "case {n}: {case:?}");
+        assert_eq!(Stack::readable(case), Stack::from_nbt(case).is_some(), "case {n}: {case:?}");
     }
 }

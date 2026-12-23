@@ -118,10 +118,10 @@ pub(crate) fn settle_stacks(be: &mut Nbt) {
         for it in items.iter() {
             // An unsigned byte, 0 when absent; anything else refuses the entry.
             let slot = it.get("Slot").map_or(Some(0), Nbt::as_i64).map(|s| usize::from(s as u8));
-            if let Some(slot) = slot.filter(|&s| s < size)
-                && let Some(st) = Stack::from_nbt(it)
-            {
-                slots[slot] = Some(st.to_nbt(Some(slot as i8)));
+            let Some(slot) = slot.filter(|&s| s < size) else { continue };
+            match Stack::from_nbt(it) {
+                Some(st) => slots[slot] = Some(st.to_nbt(Some(slot as i8))),
+                None => crate::items::tell_unknown("block entity", it),
             }
         }
         *items = slots.into_iter().flatten().collect();
@@ -159,7 +159,7 @@ fn already_settled(items: &[Nbt], size: usize) -> bool {
         let slot = i64::from(*slot);
         let in_order = slot >= next && slot < size as i64;
         next = slot + 1;
-        f.len() == 3 && in_order && *count > 0 && id.contains(':') && id != "minecraft:air"
+        f.len() == 3 && in_order && *count > 0 && id.contains(':') && crate::items::exists(id)
     })
 }
 

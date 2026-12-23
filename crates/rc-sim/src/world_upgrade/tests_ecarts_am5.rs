@@ -11,7 +11,7 @@ use crate::storage;
 /// place (`"0 31"`), any other compound a gzip file, a text a file as it is.
 pub(super) struct Case {
     pub(super) name: String,
-    files: Nbt,
+    pub(super) files: Nbt,
     upgraded: Nbt,
 }
 
@@ -297,9 +297,32 @@ fn blocks_lost(game: &Nbt, ours: &Nbt, found: &mut Vec<String>) {
     }
 }
 
-/// The world opened without the screens, played for two seconds and left: its player, and the
-/// blocks, the block entities and the entities of their chunk, are saved with all that the game's
-/// own conversion gives them.
+/// Takes out of `value` the stacks of items this version does not have, which the game does not read,
+/// and gives their names.
+fn lose_unknown_items(data: &rc_data::VersionData, value: &mut Nbt) -> Vec<String> {
+    let mut lost = Vec::new();
+    match value {
+        Nbt::Compound(fields) => {
+            fields.iter_mut().for_each(|(_, value)| lost.extend(lose_unknown_items(data, value)));
+        }
+        Nbt::List(elements) => {
+            elements.retain(|e| {
+                let stack = e.get("item").unwrap_or(e);
+                let id = stack.get("id").and_then(Nbt::as_str).filter(|_| stack.get("count").is_some());
+                let unknown = id.filter(|id| data.registry_id("minecraft:item", id).is_none());
+                lost.extend(unknown.map(str::to_owned));
+                unknown.is_none()
+            });
+            elements.iter_mut().for_each(|value| lost.extend(lose_unknown_items(data, value)));
+        }
+        _ => {}
+    }
+    lost
+}
+
+/// The world opened without the screens, played for two seconds and left: its player, now the one
+/// who opened it, and the blocks, the block entities and the entities of their chunk, are saved with
+/// all that the game's own conversion gives them, but for the stacks the game itself does not read.
 #[test]
 fn older_worlds_are_played_and_saved_with_what_they_held() {
     let Some(data) = rc_testdata::version_data().map(std::sync::Arc::new) else { return };
@@ -311,6 +334,16 @@ fn older_worlds_are_played_and_saved_with_what_they_held() {
         let mut game = case.upgraded.get(player).expect("a player").clone();
         let outcome = nbtio::upgrade(rc_datafix::FileKind::Player, &mut game, &rc_datafix::Context::default());
         assert!(outcome.readable(), "{}: {outcome:?}", case.name);
+        let host = rc_client::offline_uuid("AgentSolo");
+        nbtio::set(&mut game, "UUID", nbtio::uuid_nbt(host));
+        let gone = lose_unknown_items(&data, &mut game);
+        let expected: &[&str] = match &case.name[..] {
+            // Number 43 of 1.2.1, and a stack in a shulker box: names the conversion leaves alone.
+            "world_-1_flat" => &["minecraft:double_stone_slab"],
+            "world_3465_played" => &["minecraft:grass_path"],
+            _ => &[],
+        };
+        assert_eq!(gone, expected, "{}", case.name);
 
         let (session, handle, at) = crate::tests::start_test(&world, data.clone());
         let left: Vec<f64> = nbtio::list(game.get("Pos")).iter().filter_map(crate::mobs::mob::f64_of).collect();
@@ -337,7 +370,8 @@ fn older_worlds_are_played_and_saved_with_what_they_held() {
                 blocks_lost(game.expect("the game's chunk"), &saved, &mut found);
             }
         }
-        let saved = nbtio::read_dat(&world.join(player)).unwrap();
+        let saved = nbtio::read_dat(&world.join(format!("players/data/{}.dat", nbtio::uuid_text(host)))).unwrap();
+        assert!(lose_unknown_items(&data, &mut saved.clone()).is_empty(), "{}: a stack the game loses", case.name);
         lost("player", &game, &saved, &mut found);
         // Seated in a boat, the player is not where it was left; the place it came back to is checked above.
         found.retain(|what| !what.starts_with("player/Pos["));
