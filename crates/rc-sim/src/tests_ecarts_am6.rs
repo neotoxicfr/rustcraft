@@ -269,6 +269,35 @@ fn entities_out_of_the_generation_live_at_once() {
     finish(p, dir);
 }
 
+/// The surface of a world of before 1.18 is completed by the generation, which hands its entities and
+/// its marked blocks over: both are taken up in the same opening, and once.
+#[test]
+fn an_old_chunk_completed_by_the_generation_keeps_its_entities_and_marks() {
+    let (mut p, dir) = open("am6-completed");
+    let fence = [HOME.0 * 16 + 12, -60, 4];
+    for (x, name) in [(fence[0], "minecraft:oak_fence"), (fence[0] + 1, "minecraft:stone")] {
+        let state = p.s.default_state(name);
+        p.s.set_block([x, -60, 4], state, flag::CLIENTS | flag::KNOWN_SHAPE | flag::SKIP_ON_PLACE);
+    }
+    let data = saved_and_closed(p);
+    rewrite(&dir, HOME, |root| {
+        set(root, "Status", text("minecraft:empty"));
+        set(root, "below_zero_retrogen", compound(vec![("target_status", text("minecraft:spawn"))]));
+        set(root, "entities", Nbt::List(one_of_each(HOME)));
+        set(root, FIELD, upgrade_data(fence));
+    });
+    for opening in 1..=2 {
+        let mut p = reopen(&dir, data.clone());
+        p.s.wake_chunks();
+        assert_eq!(alive(&p.s), ALL, "opening {opening}");
+        assert!(state_string(&p.s, p.s.get(fence)).contains("east=true"), "opening {opening}: fence not joined");
+        assert!(chunk(&p.s, HOME).root.get(FIELD).is_none(), "opening {opening}");
+        saved_and_closed(p);
+    }
+    let p = reopen(&dir, data);
+    finish(p, dir);
+}
+
 // ---------- Marked blocks ----------
 
 /// `UpgradeData` with the cell `at` marked, the lists of a section outside the world and an empty one.
