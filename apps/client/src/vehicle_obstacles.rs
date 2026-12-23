@@ -146,9 +146,9 @@ mod tests {
         assert!(!stops_vehicle(&ents.map[&1], false, || true), "cow on a ladder");
         assert!(!stops_vehicle(&ents.map[&2], true, || false), "spectator");
         assert!(!of(3, &|e| e.passengers = vec![1]), "ridden horse");
-        assert!(!of(4, &|e| _ = e.meta.insert(16, Meta::Bool(false))), "creaking under a gaze");
-        assert!(of(4, &|e| _ = e.meta.insert(16, Meta::Bool(true))), "free creaking");
-        assert!(!of(5, &|e| _ = e.meta.insert(6, Meta::Pose(13))), "emerging warden");
+        assert!(!of(4, &|e| e.meta.insert(16, Meta::Bool(false))), "creaking under a gaze");
+        assert!(of(4, &|e| e.meta.insert(16, Meta::Bool(true))), "free creaking");
+        assert!(!of(5, &|e| e.meta.insert(6, Meta::Pose(13))), "emerging warden");
     }
 
     /// Neither the vehicle, nor what rides it, nor what is far away is an obstacle.
