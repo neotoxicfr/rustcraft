@@ -45,14 +45,19 @@ fn varint_of(s: &ItemStack, id: Option<u16>) -> Option<i32> {
     rc_proto::varint::read_varint(&mut rc_proto::Reader::new(b)).ok()
 }
 
-/// (usable worn glider, leather boots on the feet), from the armor slots of the
-/// inventory menu (5 head, 6 chest, 7 legs, 8 feet). Glider: `glider` component, stack made
-/// for this slot, and the next wear point does not break it.
-pub(crate) fn gear(menu: &[Option<ItemStack>], data: &VersionData, names: &[String]) -> (bool, bool) {
+/// (usable worn glider, leather boots on the feet), from the inventory menu: armor slots (5 head,
+/// 6 chest, 7 legs, 8 feet), hand (hotbar slot `selected`) and off hand (45). Glider: `glider`
+/// component, stack made for this slot, and the next wear point does not break it.
+pub(crate) fn gear(
+    menu: &[Option<ItemStack>],
+    selected: usize,
+    data: &VersionData,
+    names: &[String],
+) -> (bool, bool) {
     let ids = gear_ids(data);
-    // Slot code of `ItemInfo::equip_slot` for each slot: head, chest, legs, feet.
+    // Slot code of `ItemInfo::equip_slot` for each slot: head, chest, legs, feet, hand, off hand.
     let mut glider = false;
-    for (slot, equip) in [(5usize, 5u8), (6, 4), (7, 3), (8, 2)] {
+    for (slot, equip) in [(5usize, 5u8), (6, 4), (7, 3), (8, 2), (36 + selected, 1), (45, 6)] {
         let Some(Some(s)) = menu.get(slot) else { continue };
         let Some(info) = usize::try_from(s.item).ok().and_then(|i| data.items.get(i)) else { continue };
         if crate::stack::equip_code(s, Some(info), ids.equippable) != equip || !has(s, &info.components, ids.glider) {
@@ -186,7 +191,7 @@ fn nearby_with(
 impl crate::App {
     /// Before the physics tick: worn glider and boots, attached rockets, neighbors.
     pub(crate) fn player_env_tick(&mut self) {
-        let (glider, boots) = gear(&self.inventory.menu, &self.data, &self.item_names);
+        let (glider, boots) = gear(&self.inventory.menu, self.hud.selected, &self.data, &self.item_names);
         self.player.glider = glider;
         self.player.leather_boots = boots;
         self.player.rocket_boosts = rockets(&self.entities, self.player_id);
@@ -240,7 +245,7 @@ mod kind_tests {
     }
 
     /// The glider follows the components of the stack: a stick the server made a glider worn on the
-    /// chest glides; elytra whose `equippable` was removed, or worn on the head, do not.
+    /// chest or in the hand it is made for glides; elytra whose `equippable` was removed, or worn on the head, do not.
     #[test]
     fn a_glider_is_what_the_stack_says() {
         let data = data();
@@ -254,17 +259,25 @@ mod kind_tests {
         let glides = |slot: usize, s: Option<ItemStack>| {
             let mut menu = vec![None; 46];
             menu[slot] = s;
-            gear(&menu, &data, &names).0
+            gear(&menu, 2, &data, &names).0
         };
         assert!(glides(6, item("minecraft:elytra", vec![], vec![])));
         assert!(!glides(5, item("minecraft:elytra", vec![], vec![])));
         assert!(!glides(6, item("minecraft:elytra", vec![], vec![equippable])));
         // Slot 3 (chest), registry sound 1, no look, no overlay, everyone, five flags.
-        let chest = [3, 1, 0, 0, 0, 1, 1, 1, 0, 0].into();
-        let made = vec![(glider, Box::default()), (equippable, chest)];
+        let made_for = |slot: u8| {
+            let equips = [slot, 1, 0, 0, 0, 1, 1, 1, 0, 0].into();
+            vec![(glider, Box::default()), (equippable, equips)]
+        };
+        let made = made_for(3);
         assert!(glides(6, item("minecraft:stick", made.clone(), vec![])));
         assert!(!glides(5, item("minecraft:stick", made, vec![])));
         assert!(!glides(6, item("minecraft:stick", vec![(glider, Box::default())], vec![])));
+        // Made for a hand (slots 0 and 5): held there, not in another slot of the hotbar.
+        for (slot, made, expected) in [(38, 0, true), (37, 0, false), (45, 0, false), (45, 5, true), (38, 5, false)] {
+            let held = item("minecraft:stick", made_for(made), vec![]);
+            assert_eq!(glides(slot, held), expected, "slot {slot}, made for {made}");
+        }
     }
 
     /// Push rule of every type of the 26.3 registry: facts and names agree.
