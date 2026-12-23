@@ -9,6 +9,7 @@ use rc_proto_v777::play::{SoundPacket, SoundRef};
 use super::mob::{Ent, Hit, Mob};
 use super::mth::{DEG, cos, sin};
 use super::species::Kind;
+use crate::ench_fx::Side;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -76,6 +77,9 @@ pub(crate) fn same_identifier(full: &str, written: &str) -> bool {
         None => full == written,
     }
 }
+
+/// Entity id standing for a player who is not in the game: no entity carries it.
+const ABSENT_PLAYER: i32 = -1;
 
 impl Server {
     /// Damage type in a tag (`tags/damage_type`). The tag may be written short (`is_fire`, from
@@ -534,27 +538,10 @@ impl Server {
             m.hurt_time = 10;
             true
         };
-        if let Some(b) = by
-            && !self.dmg_tag(ty, "minecraft:no_anger")
-            // `#no_anger_from_wind_charge`: the wind charge does not designate the thrower.
-            && !(ty == "minecraft:wind_charge" && m.kind.no_anger_from_wind_charge())
-        {
-            m.last_hurt_by_mob = Some((b, m.tick_count));
-            self.npc_hurt_by(m, b); // F05: reputation
-        }
-        match by {
-            Some(Ent::Player) => {
-                m.last_hurt_by_player = 100;
-                // Its attacker, its anger and the credit of its death name this player.
-                self.bind_mob_to_installed_player(m);
-            }
-            // G5-F04: a tamed wolf credits its owner (tamed without an owner: memory forgotten).
-            Some(Ent::Mob(id)) => {
-                if let Some(w) = self.mob_ref(id).filter(|w| w.kind == Kind::Wolf && w.tame) {
-                    m.last_hurt_by_player = if w.owner.is_some() { 100 } else { 0 };
-                }
-            }
-            None => {}
+        self.mob_blames(m, ty, by);
+        if by == Some(Ent::Player) {
+            // Its attacker and its anger name this player.
+            self.bind_mob_to_installed_player(m);
         }
         if full {
             let _ = self.send(Event::Entity(EntityEvent::Hurt { id: m.id, yaw: 0.0 }));
@@ -566,7 +553,10 @@ impl Server {
                 self.mob_knockback(m, 0.4, xd, zd, by, damage, false);
             }
         }
-        if m.health <= 0.0 {
+        let deadly = m.health <= 0.0;
+        if deadly && self.mob_death_protection(m, ty) {
+            // Saved by what it held: neither its death nor the sound of a hurt.
+        } else if deadly {
             if full {
                 let d = super::surface::hurt_sound(m, true)
                     .or_else(|| super::mounts::hurt_sound(m, true))
@@ -642,6 +632,57 @@ impl Server {
         true
     }
 
+    /// Who is responsible for a hurt of `m` by `by`: its last attacker, unless the damage angers
+    /// nobody; then the player its death is credited to for 100 ticks, who hit it itself or through
+    /// its tamed wolf (tamed without an owner: memory forgotten).
+    pub(crate) fn mob_blames(&mut self, m: &mut Mob, ty: &str, by: Option<Ent>) {
+        if let Some(b) = by
+            && !self.dmg_tag(ty, "minecraft:no_anger")
+            // `#no_anger_from_wind_charge`: the wind charge does not designate the thrower.
+            && !(ty == "minecraft:wind_charge" && m.kind.no_anger_from_wind_charge())
+        {
+            m.last_hurt_by_mob = Some((b, m.tick_count));
+            self.npc_hurt_by(m, b); // F05: reputation
+        }
+        match by {
+            Some(Ent::Player) => {
+                m.last_hurt_by_player = 100;
+                m.credited_player = self.uuid;
+            }
+            Some(Ent::Mob(id)) => {
+                if let Some(owner) = self.mob_ref(id).filter(|w| w.kind == Kind::Wolf && w.tame).map(|w| w.owner) {
+                    m.last_hurt_by_player = if owner.is_some() { 100 } else { 0 };
+                    m.credited_player = owner.unwrap_or(0);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Protection against death of a mob, like any living entity's: unless the damage bypasses
+    /// invulnerability, the first hand (main then off) holding a protective item (a totem) loses one;
+    /// health 1, the item's effects, event 35. True if the mob is saved.
+    fn mob_death_protection(&mut self, m: &mut Mob, ty: &str) -> bool {
+        if self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
+            return false;
+        }
+        for k in [0, 1] {
+            let Some(mut s) = m.equipment[k].clone() else { continue };
+            let Some(protection) = self.comp_json(&s, "minecraft:death_protection") else { continue };
+            s.count -= 1;
+            if s.count <= 0 {
+                self.mob_remove_stack_mods(m, &s, k);
+            }
+            m.equipment[k] = (s.count > 0).then_some(s);
+            self.send_mob_equipment(m, &[k]);
+            m.health = 1.0f32.min(m.max_health());
+            self.run_mob_consume_effects(m, protection["death_effects"].as_array().map_or(&[][..], Vec::as_slice));
+            self.mob_event(m, 35);
+            return true;
+        }
+        false
+    }
+
     /// G5-F04: enchantment protection of a mob's equipment against a hit (`damage_protection`
     /// effects of the pack: none for `bypasses_invulnerability` damage, like their conditions).
     fn mob_protection(&mut self, m: &mut Mob, ty: &str, by: Option<Ent>) -> f32 {
@@ -680,10 +721,11 @@ impl Server {
         dmg * (1.0 - frac)
     }
 
-    /// G5-F04: a horse's body armor wears down with the hits (⌊d/4⌋, at least 1), if it is worn
-    /// down on hurt and does not resist the type; the other mobs never wear their pieces.
-    fn horse_armor_wear(&mut self, m: &mut Mob, ty: &str, dmg: f32) {
-        if dmg <= 0.0 || m.kind != Kind::Horse {
+    /// G5-F04: the body armor of a horse or of a wolf wears down with the hits that reach the animal
+    /// (⌊d/4⌋, at least 1), if it is worn down on hurt and does not resist the type; the other mobs
+    /// never wear their pieces. What the wolf's armor takes whole does not come here.
+    fn body_armor_wear(&mut self, m: &mut Mob, ty: &str, dmg: f32) {
+        if dmg <= 0.0 || !matches!(m.kind, Kind::Horse | Kind::Wolf) {
             return;
         }
         let n = (dmg / 4.0).max(1.0) as i32;
@@ -699,7 +741,7 @@ impl Server {
             return;
         }
         if !self.dmg_tag(ty, "minecraft:bypasses_armor") {
-            self.horse_armor_wear(m, ty, dmg);
+            self.body_armor_wear(m, ty, dmg);
             dmg = self.mob_armor_absorb(m, ty, dmg, by);
         }
         // S7: Resistance effect, then enchantment protections of the armor (feet → body).
@@ -726,6 +768,17 @@ impl Server {
         // the resistance and the protections.
         if m.kind == Kind::Witch && self.dmg_tag(ty, "minecraft:witch_resistant_to") {
             dmg *= 0.15;
+        }
+        // The absorption reserve goes first.
+        if m.x.absorption > 0.0 {
+            let original = dmg;
+            dmg = (dmg - m.x.absorption).max(0.0);
+            let absorbed = original - dmg;
+            super::effects::set_absorption(m, m.x.absorption - absorbed);
+            // `damage_dealt_absorbed` statistic of the author player (tenths of a point).
+            if by == Some(Ent::Player) && absorbed > 0.0 && absorbed < 3.402_823_5e37 {
+                self.award_custom("damage_dealt_absorbed", (absorbed * 10.0).round() as i32);
+            }
         }
         if dmg != 0.0 {
             // G5-F04: the hits of an owned tamed animal are kept for its death message.
@@ -801,7 +854,8 @@ impl Server {
         let loot_ok = super::piglins::drops_loot(m).unwrap_or_else(|| monster || !m.is_baby());
         self.wild_death_loot(m); // F11: fox's mouth item
         if loot_ok && self.rule("minecraft:mob_drops", true) {
-            self.drop_loot(m, ty, by, player_killed);
+            // The table's own "killed by a player" wants that player still in the game.
+            self.drop_loot(m, ty, by, self.credited_player(m).is_some());
             self.drop_equipment(m, by, player_killed);
             self.wither_death_loot(m); // F16: nether star
         }
@@ -958,7 +1012,8 @@ impl Server {
             origin: Some(m.pos()),
             attacker: source,
             direct_attacker: direct_who,
-            attacking_player: player_killed.then_some(Who::E(crate::commands::ents::E::Player)),
+            attacking_player: player_killed
+                .then(|| Who::E(self.credited_player(m).unwrap_or(crate::commands::ents::E::Player))),
             damage: Some(Dmg { ty: ty.to_owned(), source, direct: direct_who, pos: None }),
             ..Default::default()
         });
@@ -1090,29 +1145,16 @@ impl Server {
         }
         self.illager_before_attack(m); // F07: ravager's hit
         super::recent::before_melee(self, m); // F14: warden impact, creaking's arms
-        // Attack attribute (G5-F04: the held weapon's modifiers are in it, vindicator's axe, vex's
-        // sword…), then enchantments.
-        let mut dmg = m.attrs.attack.value() as f32;
-        // S7: weapon enchantments (sharpness, smite, bane; knockback).
         let weapon = m.equipment[0].clone();
-        let wl = |s: &Self, e: &str| weapon.as_ref().map_or(0, |w| s.life.items.enchantment(w, e)) as f32;
-        let sharp = wl(self, "minecraft:sharpness");
-        if sharp > 0.0 {
-            dmg += 0.5 * sharp + 0.5;
-        }
-        if let Ent::Mob(id) = t
-            && let Some(o) = self.mob_ref(id)
-            && let Some(w) = &weapon
-        {
-            dmg += self.kind_ench_bonus(w, o.kind);
-        }
-        let kb_ench = wl(self, "minecraft:knockback");
-        // G5-F04: damage source of the weapon (its type, the mace's smash), then the mace's bonus
-        // by fallen block (mobs never glide).
+        // G5-F04: damage source of the weapon: its type, the mace's smash (mobs never glide).
         let smash = weapon.as_ref().is_some_and(|w| w.id == crate::mace::MACE)
             && crate::mace::can_smash(m.fall_distance, false);
         let ty = self.weapon_damage_type(weapon.as_ref(), smash, "minecraft:mob_attack");
         let ty = ty.as_str();
+        // Attack attribute (G5-F04: the held weapon's modifiers are in it, vindicator's axe, vex's
+        // sword…), then the weapon's enchantments, then the mace's bonus by fallen block.
+        let mut dmg = m.attrs.attack.value() as f32;
+        dmg = self.mob_blow_value(m, t, ty, weapon.as_ref(), "minecraft:damage", dmg);
         if smash {
             // Value effects drawn on the victim's random (the player's, or the mob's, written back).
             let (mut own_p, mut own_m) = (self.life.rng, t_rng(self, t));
@@ -1164,7 +1206,8 @@ impl Server {
             }
         };
         if hurt {
-            let kb = (m.attrs.attack_knockback.value() as f32 + kb_ench) / 2.0;
+            let own = m.attrs.attack_knockback.value() as f32;
+            let kb = self.mob_blow_value(m, t, ty, weapon.as_ref(), "minecraft:knockback", own) / 2.0;
             if kb > 0.0 {
                 let (s, c) = (sin(m.yaw * DEG), cos(m.yaw * DEG));
                 match t {
@@ -1236,7 +1279,7 @@ impl Server {
 
     /// Damage of a mob's hit on the player after the difficulty; `None` if the difficulty cancels
     /// it (the shoulder parrots still get off).
-    fn mob_damage_on_player(&mut self, ty: &str, amount: f32) -> Option<f32> {
+    pub(crate) fn mob_damage_on_player(&mut self, ty: &str, amount: f32) -> Option<f32> {
         self.prog.riposte = None;
         let scaling = self
             .life
@@ -1274,7 +1317,11 @@ impl Server {
         if self.prog.dmg_src.pos.is_none() {
             self.prog.dmg_src = self.melee_src(&m, ty);
         }
-        let id = m.id;
+        // Recorded before the hurt, like a player's hit (`hurt_by_player`): a death inside it reads
+        // its killer there.
+        let before = (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player, self.mobs.player_attacker_died);
+        self.player_blames(&m, ty);
+        self.prog.hurt_parts = None;
         let at = self.pos;
         // Direct attacker, named in the death message ("killed by a husk").
         self.mobs.hit_by = Some(m.kind);
@@ -1283,15 +1330,35 @@ impl Server {
         self.prog.attacker = None; // S9
         self.mobs.hit_by = None;
         if !ok {
+            // A hit parried whole is remembered all the same; a refused one is not.
+            if self.prog.hurt_parts.is_none() {
+                (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player, self.mobs.player_attacker_died) = before;
+            }
             return false;
         }
-        self.mobs.player_hurt_by = Some((Ent::Mob(id), self.mobs.player_ticks));
         if full && !self.dmg_tag(ty, "minecraft:no_knockback") {
             // Without an origin, the game still pushes, in a randomly drawn direction.
             let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
             self.player_knockback(0.4, xd, zd);
         }
         true
+    }
+
+    /// Who is responsible for a hurt of the installed player by the mob `m`, by the rule of any
+    /// living entity ([`Self::mob_blames`]): its last attacker, unless the damage angers nobody;
+    /// then, for a tamed wolf, the owner its death is credited to for 100 ticks, in the game or not
+    /// (tamed without an owner: memory forgotten).
+    fn player_blames(&mut self, m: &Mob, ty: &str) {
+        let now = self.mobs.player_ticks;
+        if !self.dmg_tag(ty, "minecraft:no_anger") {
+            self.mobs.player_hurt_by = Some((Ent::Mob(m.id), now));
+        }
+        if m.kind == Kind::Wolf && m.tame {
+            let owner = m.owner.map(|u| self.player_with_uuid(u).map_or(ABSENT_PLAYER, |e| self.ent_id(e)));
+            self.mobs.player_hurt_by_player = owner.map(|id| (id, now));
+            // Credited, but the wolf is the last attacker.
+            self.mobs.player_attacker_died = true;
+        }
     }
 
     /// Knockback direction `kb` of a hit on the player, computed by the caller before the hit from
@@ -1327,60 +1394,6 @@ impl Server {
             m.ill.stun_tick = stun;
             m.rng = rng;
         }
-    }
-
-    /// Adds `v` to the player's velocity as is, then sends the velocity back to its client.
-    pub(crate) fn player_add_velocity(&mut self, v: [f64; 3]) {
-        let pv = self.mobs.player_vel;
-        let nv = [pv[0] + v[0], pv[1] + v[1], pv[2] + v[2]];
-        self.mobs.player_vel = nv;
-        let _ = self
-            .send(Event::Entity(EntityEvent::Motion { id: self.player_id, velocity: super::track::lp_quantize(nv) }));
-    }
-
-    /// Entity push of the player against the mob `a`: moved apart from each other by
-    /// 0.05 at most (the player on one side, the mob on the other).
-    pub(crate) fn player_push_from(&mut self, a: &mut Mob) {
-        let Some((xa, za)) = Self::entity_push_amount(self.pos, a.pos()) else { return };
-        self.player_add_velocity([-xa, 0.0, -za]);
-        a.vel = [a.vel[0] + xa, a.vel[1], a.vel[2] + za];
-        a.needs_sync = true;
-    }
-
-    /// Player knockback: server velocity, sent back to the client.
-    pub(crate) fn player_knockback(&mut self, power: f64, xd: f64, zd: f64) {
-        if self.push_player_velocity(power, xd, zd) {
-            self.send_player_velocity();
-        }
-    }
-
-    /// The player's server velocity sent to its client.
-    pub(crate) fn send_player_velocity(&self) {
-        let velocity = super::track::lp_quantize(self.mobs.player_vel);
-        let _ = self.send(Event::Entity(EntityEvent::Motion { id: self.player_id, velocity }));
-    }
-
-    /// Player knockback on the server velocity only, not sent; false when the knockback
-    /// resistance cancels it.
-    pub(crate) fn push_player_velocity(&mut self, power: f64, mut xd: f64, mut zd: f64) -> bool {
-        // W8a: knockback resistance (netherite, `/attribute`) like a mob's knockback.
-        let power = power * (1.0 - self.player_attribute("minecraft:knockback_resistance"));
-        if power <= 0.0 {
-            return false;
-        }
-        while xd * xd + zd * zd < f64::from(1.0e-5f32) {
-            xd = (self.mobs.rng.next_double() - self.mobs.rng.next_double()) * 0.01;
-            zd = (self.mobs.rng.next_double() - self.mobs.rng.next_double()) * 0.01;
-        }
-        let l = (xd * xd + zd * zd).sqrt();
-        let v = self.mobs.player_vel;
-        let nv = [
-            v[0] / 2.0 - xd / l * power,
-            if self.on_ground { (v[1] / 2.0 + power).min(0.4) } else { v[1] },
-            v[2] / 2.0 - zd / l * power,
-        ];
-        self.mobs.player_vel = nv;
-        true
     }
 
     /// Value of a player attribute with the modifiers of the held item.
@@ -1428,7 +1441,7 @@ impl Server {
     }
 
     pub(crate) fn player_attack_mob(&mut self, m: &mut Mob) {
-        let Some(mut swing) = self.player_swing_start(|sv, w| sv.enchanted_bonus(w, m)) else { return };
+        let Some(mut swing) = self.player_swing_start(Side::Mob(m)) else { return };
         // G5-F04: the mace's bonus by fallen block, added after the charge scaling, before the
         // critical hit.
         if swing.smash {
@@ -1453,11 +1466,11 @@ impl Server {
             self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
             return;
         }
-        let knockback = self.player_swing_knockback(&swing);
+        let knockback = self.player_swing_knockback(&swing, Side::Mob(m));
         if knockback > 0.0 {
             let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));
             self.mob_knockback(m, f64::from(knockback), f64::from(s), f64::from(-c), Some(Ent::Player), swing.total(), true);
-            self.life.vit.sprinting = false;
+            self.player_gave_knockback();
         }
         // Struck mob out of the list: still found by id during the sweep (raid bar of a neighbor of
         // the same raid).
@@ -1481,6 +1494,7 @@ impl Server {
                 ty,
                 victim: crate::ench_fx::Side::Mob(m),
                 attacker: Some(crate::ench_fx::Side::Player),
+                proj: None,
                 direct: true,
             };
             self.post_attack(&mut hit, swing.weapon.as_ref());
@@ -1490,17 +1504,22 @@ impl Server {
         self.player_swing_end(&swing, dealt, m.pos(), f64::from(m.height()));
     }
 
-    /// Start of a player's swing at a living target (mob, mannequin, other player): the attack's
-    /// charge, spent; the weapon's enchantment bonus against the target (`bonus`) scaled by it;
-    /// the sprint knockback's sound; the mace's smash and the damage type. `None` when the swing
-    /// would deal nothing. The caller adds the mace's bonus, then aims it ([`Self::player_swing_aim`]).
-    pub(crate) fn player_swing_start(&mut self, bonus: impl FnOnce(&Self, &Stack) -> f32) -> Option<PlayerSwing> {
+    /// Start of a player's swing at `target`: the mace's smash and the damage type; the attack's
+    /// charge, spent; the weapon's enchantment bonus against the target scaled by it; the sprint
+    /// knockback's sound. `None` when the swing would deal nothing. The caller adds the mace's
+    /// bonus, then aims it ([`Self::player_swing_aim`]).
+    pub(crate) fn player_swing_start(&mut self, target: Side<'_>) -> Option<PlayerSwing> {
         let weapon = self.player_weapon();
+        let fall = self.life.vit.fall;
+        let smash =
+            weapon.as_ref().is_some_and(|w| w.id == crate::mace::MACE) && crate::mace::can_smash(fall, self.proj_player.fall_flying);
+        let ty = self.weapon_damage_type(weapon.as_ref(), smash, "minecraft:player_attack");
         let mut base = self.player_base_damage();
+        let enchanted = self.player_blow_value(target, &ty, weapon.as_ref(), "minecraft:damage", base);
         let speed = self.player_attr("minecraft:attack_speed");
         let delay = (1.0 / speed * 20.0) as f32;
         let scale = ((self.mobs.attack_ticker as f32 + 0.5) / delay).clamp(0.0, 1.0);
-        let magic = scale * weapon.as_ref().map_or(0.0, |w| bonus(self, w));
+        let magic = scale * (enchanted - base);
         base *= 0.2 + scale * scale * 0.8;
         self.mobs.attack_ticker = 0;
         if base <= 0.0 && magic <= 0.0 {
@@ -1511,15 +1530,11 @@ impl Server {
         if sprint_knockback {
             self.world_sound("minecraft:entity.player.attack.knockback", 7, self.pos, 1.0, 1.0);
         }
-        let fall = self.life.vit.fall;
-        let smash =
-            weapon.as_ref().is_some_and(|w| w.id == crate::mace::MACE) && crate::mace::can_smash(fall, self.proj_player.fall_flying);
-        let ty = self.weapon_damage_type(weapon.as_ref(), smash, "minecraft:player_attack");
         Some(PlayerSwing { weapon, base, scale, magic, full, sprint_knockback, fall, smash, ty, crit: false, sweep: false })
     }
 
-    /// The critical hit (× 1.5: full charge, falling, in the air, not sprinting, not climbing nor
-    /// blinded)
+    /// The critical hit (× 1.5: full charge, falling, in the air, not sprinting, neither climbing,
+    /// nor in water, nor blinded, nor riding; never on a dragon part, which is no living entity)
     /// and whether the swing sweeps, once the mace's bonus is in.
     pub(crate) fn player_swing_aim(&self, swing: &mut PlayerSwing) {
         swing.crit = swing.full
@@ -1527,18 +1542,22 @@ impl Server {
             && !self.on_ground
             && !self.life.vit.sprinting
             && !self.player_on_climbable()
-            && !self.life.fx.has("minecraft:blindness");
+            && !self.player_in_water()
+            && !self.life.fx.has("minecraft:blindness")
+            && !self.player_riding_any()
+            && !self.mobs.end.part_attack;
         if swing.crit {
             swing.base *= 1.5;
         }
         swing.sweep = self.sweep_allowed(swing.full, swing.crit, swing.sprint_knockback, swing.weapon.as_ref());
     }
 
-    /// Extra knockback of a landed swing: half the weapon's Knockback level, 0.5 more for a
-    /// sprint knockback.
-    pub(crate) fn player_swing_knockback(&self, swing: &PlayerSwing) -> f32 {
-        let enchanted = swing.weapon.as_ref().map_or(0, |w| self.life.items.enchantment(w, "minecraft:knockback")) as f32;
-        enchanted / 2.0 + if swing.sprint_knockback { 0.5 } else { 0.0 }
+    /// Extra knockback of a landed swing at `target`: half of the attack knockback attribute after
+    /// the weapon's enchantments, 0.5 more for a sprint knockback.
+    pub(crate) fn player_swing_knockback(&mut self, swing: &PlayerSwing, target: Side<'_>) -> f32 {
+        let own = self.player_attribute("minecraft:attack_knockback") as f32;
+        let value = self.player_blow_value(target, &swing.ty, swing.weapon.as_ref(), "minecraft:knockback", own);
+        value / 2.0 + if swing.sprint_knockback { 0.5 } else { 0.0 }
     }
 
     /// A landed swing on target `id` of box `bbox`: the sweep around it, the critical hit's sound
@@ -1589,15 +1608,15 @@ impl Server {
 
     /// Hit from the current player on another local-network player (`who`: their seat, then their
     /// position, the box of their pose, dead, mode): same computation as on a mob (charge, crit,
-    /// sharpness, sprint knockback, sweep), damage, knockback and fire applied on the victim's side;
+    /// sharpness, sprint knockback, sweep), damage and knockback applied on the victim's side;
     /// refused (hit without damage) if the `pvp` rule or the victim's team forbids it.
     fn player_attack_player(&mut self, id: i32, target: crate::lan::OtherPlayer) {
         let (who, pos, _, dead, mode) = target;
         if dead || mode == 3 {
             return;
         }
-        // A player is neither undead, nor arthropod, nor aquatic: sharpness only.
-        let Some(mut swing) = self.player_swing_start(|sv, w| sv.sharpness_bonus(w)) else { return };
+        let other = crate::commands::ents::E::OtherPlayer(id);
+        let Some(mut swing) = self.player_swing_start(Side::Other(other, pos)) else { return };
         // G5-F04: weapon damage source and mace bonus, as on a mob.
         if swing.smash {
             let me = crate::progress::pred::Who::E(crate::commands::ents::E::Player);
@@ -1606,9 +1625,19 @@ impl Server {
             swing.base += self.mace_bonus(swing.weapon.as_ref(), swing.fall, true, &ctx, &mut own);
         }
         self.player_swing_aim(&mut swing);
-        let hit = self.pvp_hit(&swing.ty, swing.weapon.as_ref(), swing.total(), self.player_swing_knockback(&swing));
+        let knockback = self.player_swing_knockback(&swing, Side::Other(other, pos));
+        let hit = self.pvp_hit(&swing.ty, swing.weapon.as_ref(), swing.total(), knockback);
         // A kill is credited by the victim's own death (it records this player as its attacker).
-        let (parts, landed) = self.as_player(who, |sv| sv.pvp_receive(&hit));
+        let (parts, landed) = self.as_player(who, |sv| {
+            let velocity_before = sv.mobs.player_vel;
+            let received = sv.pvp_receive(&hit);
+            // Only the target of the blow itself: a swept player keeps its push on the server and
+            // hears of it at the next tracking.
+            if received.1.is_some() {
+                sv.send_velocity_of_blow(velocity_before);
+            }
+            received
+        });
         // The victim's hurt went past its invulnerability window (even fully parried).
         if let Some((original, taken, blocked)) = parts {
             self.s9_player_hurt_player(&swing.ty, original, taken, blocked);
@@ -1618,14 +1647,14 @@ impl Server {
             return;
         };
         if hit.knockback > 0.0 {
-            self.life.vit.sprinting = false;
+            self.player_gave_knockback();
         }
         // The hit got a sleeper up: what follows happens where it now stands.
         let (pos, b) = self.as_player(who, |sv| (sv.pos, sv.player_aabb()));
         self.player_swing_feedback(&swing, id, &b);
         self.set_last_hurt_player(id);
-        // G5-F04: the mace's smash on the other player (on the ground or not), the weapon's
-        // after-hit effects (Wind Burst; the victim's equipment is not read).
+        // G5-F04: the mace's smash on the other player (on the ground or not), the after-hit
+        // effects of the victim's equipment (thorns), then of the weapon (fire, wind burst).
         if swing.smash {
             let (on_ground, uuid) = self.as_player(who, |sv| (sv.on_ground, sv.uuid));
             let st = crate::mace::Struck {
@@ -1638,14 +1667,14 @@ impl Server {
             };
             self.player_smash(&st);
         }
-        self.player_weapon_post_attack(crate::commands::ents::E::Other(id), pos, &swing.ty, swing.weapon.as_ref());
+        self.player_weapon_post_attack(crate::commands::ents::E::OtherPlayer(id), pos, &swing.ty, swing.weapon.as_ref());
         // Like on a mob: damage dealt, weapon used; half the height of the victim's box (its pose).
         self.player_swing_end(&swing, old_h - new_h, pos, b.max[1] - b.min[1]);
     }
 
     /// Hit from another player received by the current player: `pvp` rule and team (allies without
     /// friendly fire: refused), then "player hit" damage (shield, armor…), base knockback
-    /// from the attacker, extra knockback in their gaze, fire. Returns the hurt report (damage
+    /// from the attacker, extra knockback in their gaze. Returns the hurt report (damage
     /// received, after the shield, parried) if the hit went past the invulnerability window, and
     /// the health before and after the hit if it landed.
     fn pvp_receive(&mut self, hit: &PvpHit) -> (Option<HurtParts>, Option<(f32, f32)>) {
@@ -1666,10 +1695,35 @@ impl Server {
             let (s, c) = (sin(hit.yaw * DEG), cos(hit.yaw * DEG));
             self.player_knockback(f64::from(hit.knockback), f64::from(s), f64::from(-c));
         }
-        if hit.fire > 0 && self.life.vit.fire < hit.fire {
-            self.life.vit.fire = hit.fire;
-        }
         (parts, Some((old, self.life.vit.health)))
+    }
+
+    /// Damage of type `ty` that `author` deals to the installed player other than by its own blow
+    /// (its projectile, its enchanted gear, a command naming it): refused like a hit from it (`pvp`
+    /// rule, team), its name known to the death message, recorded as the last attacker; then the
+    /// default knockback from the direction `kb`. The hurt report is left in `prog.hurt_parts`.
+    pub(crate) fn player_hurt_by_author(
+        &mut self,
+        author: &super::explode::PlayerAuthor,
+        ty: &str,
+        amount: f32,
+        kb: Option<(f64, f64)>,
+    ) -> bool {
+        self.prog.hurt_parts = None;
+        if self.refuses_player_damage(&author.name) {
+            self.prog.dmg_src = Default::default();
+            return false;
+        }
+        let full = self.life.vit.cooldown <= 10 || self.dmg_tag(ty, "minecraft:bypasses_cooldown");
+        self.prog.attacker_player = Some((author.display.clone(), author.named_item.clone()));
+        let (at, along_flight) = (self.pos, self.prog.dmg_src.along_flight);
+        let landed = self.hurt_by_player(ty, amount, author.id);
+        self.prog.attacker_player = None;
+        if landed && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
+            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
+            self.player_knockback(0.4, xd, zd);
+        }
+        landed
     }
 
     /// The hurt of a hit from another player received by the current player: "player hit" damage
@@ -1703,8 +1757,7 @@ impl Server {
         // which the mob attacker slot cannot hold.
         self.mobs.player_hurt_by_player = Some((author, self.mobs.player_ticks));
         // An arrow may outlive the player who shot it.
-        self.mobs.player_attacker_died =
-            self.other_player(author).is_some_and(|c| c.vit.dead && c.client_world == self.client_world);
+        self.mobs.player_attacker_died = self.other_player(author).is_some_and(|c| c.vit.dead);
         self.mobs.player_hurt_by = None;
         self.prog.hurt_parts = None;
         let ok = self.hurt(ty, amount);
@@ -1715,20 +1768,34 @@ impl Server {
     }
 
     /// The player (entity id) credited with the installed player's death: the last one who hurt
-    /// it, at most 100 ticks ago (the game prefers it to any mob).
+    /// it, itself or through its tamed wolf, at most 100 ticks ago (the game prefers it to any mob).
     pub(crate) fn recent_player_attacker(&self) -> Option<i32> {
         let (id, ts) = self.mobs.player_hurt_by_player?;
         (self.mobs.player_ticks - ts <= 100).then_some(id)
     }
 
-    /// The player of entity `id` (the installed one included) stands in the installed player's
-    /// world: the game looks for a remembered attacker among that world's players only.
-    pub(crate) fn player_in_this_world(&self, id: i32) -> bool {
-        self.player_in_world(id, &self.client_world).is_some()
+    /// The player of entity `id` (the installed one included) as a command entity: the game looks
+    /// for a remembered attacker among all the players connected, whatever world each stands in.
+    /// Nobody once that player is removed after its death, until it respawns.
+    pub(crate) fn player_in_game(&self, id: i32) -> Option<crate::commands::ents::E> {
+        use crate::commands::ents::E;
+        if id == self.player_id {
+            return (!self.life.vit.removed_after_death()).then_some(E::Player);
+        }
+        self.other_player(id).filter(|c| !c.vit.removed_after_death()).map(|_| E::OtherPlayer(id))
+    }
+
+    /// The player the death of `m` is credited to: the last one who hurt it, itself or through its
+    /// tamed wolf, in the last 100 ticks, if it is still in the game.
+    pub(crate) fn credited_player(&self, m: &Mob) -> Option<crate::commands::ents::E> {
+        if m.last_hurt_by_player <= 0 {
+            return None;
+        }
+        self.player_in_game(self.ent_id(self.player_with_uuid(m.credited_player)?))
     }
 
     /// The player of entity `id` as a command entity, when it stands in world `world`.
-    fn player_in_world(&self, id: i32, world: &str) -> Option<crate::commands::ents::E> {
+    pub(crate) fn player_in_world(&self, id: i32, world: &str) -> Option<crate::commands::ents::E> {
         use crate::commands::ents::E;
         if id == self.player_id {
             return (self.client_world == world).then_some(E::Player);
@@ -1738,14 +1805,12 @@ impl Server {
 
     /// The last attacker a player remembers, as a command entity (the game's last hurt-by): its
     /// mob attacker (`mob`), otherwise the player who hurt it (`player`: entity id and time on the
-    /// victim's clock `ticks`; none if they died since) in the last 100 ticks, found only in the
-    /// victim's world.
+    /// victim's clock `ticks`; none if they died since) in the last 100 ticks.
     pub(crate) fn remembered_attacker(
         &self,
         mob: Option<(Ent, i32)>,
         player: Option<(i32, i32)>,
         ticks: i32,
-        victim_world: &str,
     ) -> Option<crate::commands::ents::E> {
         use crate::commands::ents::E;
         if let Some((e, _)) = mob {
@@ -1755,11 +1820,11 @@ impl Server {
             });
         }
         let (id, _) = player.filter(|&(_, ts)| ticks - ts <= 100)?;
-        self.player_in_world(id, victim_world)
+        self.player_in_game(id)
     }
 
     /// Hit from the current player on another player: `total` damage of type `ty` with `weapon`,
-    /// `knockback` along the attacker's gaze, the weapon's fire and shield disabling.
+    /// `knockback` along the attacker's gaze, the weapon's shield disabling.
     fn pvp_hit(&self, ty: &str, weapon: Option<&Stack>, total: f32, knockback: f32) -> PvpHit {
         PvpHit {
             id: self.player_id,
@@ -1774,7 +1839,6 @@ impl Server {
             yaw: self.yaw,
             total,
             knockback,
-            fire: weapon.map_or(0, |w| 80 * self.life.items.enchantment(w, "minecraft:fire_aspect")),
             disable_secs: weapon
                 .and_then(|w| self.comp_json(w, "minecraft:weapon"))
                 .and_then(|w| w["disable_blocking_for_seconds"].as_f64())
@@ -1788,25 +1852,28 @@ impl Server {
     /// of them happened, the enchantment spark, the weapon's after-hit effects of a hurt, its wear,
     /// the statistics, the damage particles and the exhaustion.
     pub(crate) fn player_stab_other_player(&mut self, id: i32, hand: i32, fx: crate::player_spear::StabEffects) -> bool {
-        let Some((who, _, _, dead, mode)) = self.lan_player(id) else { return false };
+        let Some((who, pos, _, dead, mode)) = self.lan_player(id) else { return false };
         if dead || mode == 3 {
             return false;
         }
         let slot = self.hand_slot(hand);
         let weapon = self.slots[slot].clone();
-        // A player is neither undead, nor arthropod, nor aquatic: sharpness only, read on the main hand.
-        let bonus = self.slots[36 + self.held as usize].as_ref().map_or(0.0, |w| self.sharpness_bonus(w));
-        let (base, magic) = self.stab_damage(hand, fx.damage, bonus);
+        let other = crate::commands::ents::E::OtherPlayer(id);
         let ty = self.weapon_damage_type(weapon.as_ref(), false, "minecraft:player_attack");
+        let (base, magic) = self.stab_damage(hand, fx.damage, &ty, Side::Other(other, pos));
         let total = if fx.deals_damage { base + magic } else { 0.0 };
-        let hit = self.pvp_hit(&ty, weapon.as_ref(), total, self.stab_weapon_knockback());
+        let knockback = self.stab_weapon_knockback(&ty, Side::Other(other, pos));
+        let hit = self.pvp_hit(&ty, weapon.as_ref(), total, knockback);
         let (parts, received) = self.as_player(who, |sv| sv.pvp_receive_stab(&hit, fx));
         if let Some((original, taken, blocked)) = parts {
             self.s9_player_hurt_player(&ty, original, taken, blocked);
         }
         let Some(r) = received else { return false };
         if fx.deals_knockback {
-            self.life.vit.sprinting = false;
+            self.player_gave_knockback();
+            if hit.knockback > 0.0 {
+                self.player_gave_knockback();
+            }
         }
         if !r.hurt && !fx.deals_knockback && !r.dismounted {
             return false;
@@ -1818,7 +1885,7 @@ impl Server {
         // Where the victim stands after the stab, which got it up if it slept.
         let (pos, b) = self.as_player(who, |sv| (sv.pos, sv.player_aabb()));
         if r.hurt {
-            self.player_weapon_post_attack(crate::commands::ents::E::Other(id), pos, &ty, weapon.as_ref());
+            self.player_weapon_post_attack(crate::commands::ents::E::OtherPlayer(id), pos, &ty, weapon.as_ref());
         }
         self.stab_weapon_wear(slot, weapon.as_ref());
         let dealt = r.health_before - r.health_after;
@@ -1835,8 +1902,8 @@ impl Server {
 
     /// A stab from another player received by the current player: its damage (with the default
     /// knockback of a hurt unless its type has none), then its two knockbacks along the attacker's
-    /// yaw (0.4, then the weapon's) whether it hurt or not, then the dismount from a mob vehicle,
-    /// then the fire of a hurt. `None`: refused (`pvp`, team).
+    /// yaw (0.4, then the weapon's) whether it hurt or not, then the dismount from a mob vehicle.
+    /// `None`: refused (`pvp`, team).
     fn pvp_receive_stab(
         &mut self,
         hit: &PvpHit,
@@ -1850,36 +1917,22 @@ impl Server {
         let full = self.life.vit.cooldown <= 10;
         let (parts, hurt) = if fx.deals_damage { self.pvp_hurt(hit) } else { (None, false) };
         let ty = hit.ty.as_str();
-        // A full hurt marks the velocity to send (drowning aside); the game sends it at the first
-        // knockback below and then puts back the velocity from before the stab.
-        let mut velocity_to_send = hurt && full && !self.dmg_tag(ty, "minecraft:no_impact");
-        let default_knockback = hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback");
-        if default_knockback {
-            self.push_player_velocity(0.4, hit.pos[0] - self.pos[0], hit.pos[2] - self.pos[2]);
+        if hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
+            self.player_knockback(0.4, hit.pos[0] - self.pos[0], hit.pos[2] - self.pos[2]);
         }
         if fx.deals_knockback {
             let (s, c) = (f64::from(sin(hit.yaw * DEG)), f64::from(cos(hit.yaw * DEG)));
             for power in [0.4, hit.knockback] {
                 if power > 0.0 {
-                    self.push_player_velocity(f64::from(power), s, -c);
+                    self.player_knockback(f64::from(power), s, -c);
                 }
-                // Only the first knockback reaches the client; the second one stays on the server.
-                if velocity_to_send {
-                    self.send_player_velocity();
-                    self.mobs.player_vel = velocity_before;
-                    velocity_to_send = false;
-                }
+                // A full hurt asked for the velocity: it goes out at the first knockback, and only
+                // there; the second one stays on the server. Without a stab knockback, it goes out
+                // at the next tracking, like after any hurt.
+                self.send_velocity_of_blow(velocity_before);
             }
         }
-        // Without a stab knockback, the hurt's own velocity (the default knockback) goes out
-        // like after any hurt that pushes.
-        if velocity_to_send && default_knockback {
-            self.send_player_velocity();
-        }
         let dismounted = fx.dismounts && self.player_dismount_by_item();
-        if hurt && hit.fire > 0 && self.life.vit.fire < hit.fire {
-            self.life.vit.fire = hit.fire;
-        }
         let received = StabReceived { hurt, dismounted, health_before, health_after: self.life.vit.health };
         (parts, Some(received))
     }
@@ -1911,35 +1964,6 @@ impl Server {
     /// component: none.
     pub(crate) fn weapon_wear(&self, w: &Stack) -> i32 {
         self.comp_json(w, "minecraft:weapon").map_or(0, |v| v["item_damage_per_attack"].as_i64().unwrap_or(1) as i32)
-    }
-
-    /// Sharpness bonus of the weapon (any target).
-    pub(crate) fn sharpness_bonus(&self, w: &Stack) -> f32 {
-        let sharp = self.life.items.enchantment(w, "minecraft:sharpness") as f32;
-        if sharp > 0.0 { 0.5 * sharp + 0.5 } else { 0.0 }
-    }
-
-    /// Enchantment bonus of the weapon against a target (sharpness, smite, bane).
-    pub(crate) fn enchanted_bonus(&self, w: &Stack, m: &Mob) -> f32 {
-        self.sharpness_bonus(w) + self.kind_ench_bonus(w, m.kind)
-    }
-
-    /// Enchantment bonus filtered by victim type: smite (`#sensitive_to_smite`),
-    /// bane (`#sensitive_to_bane_of_arthropods`), impaling (`#sensitive_to_impaling`, in
-    /// melee too).
-    pub(crate) fn kind_ench_bonus(&self, w: &Stack, k: Kind) -> f32 {
-        let lvl = |e: &str| self.life.items.enchantment(w, e) as f32;
-        let mut b = 0.0;
-        if k.undead() {
-            b += 2.5 * lvl("minecraft:smite");
-        }
-        if k.arthropod() {
-            b += 2.5 * lvl("minecraft:bane_of_arthropods");
-        }
-        if k.aquatic() {
-            b += 2.5 * lvl("minecraft:impaling");
-        }
-        b
     }
 
     /// Sweep hit allowed: full charge, neither crit nor sprint knockback, on the ground, movement
@@ -1975,8 +1999,8 @@ impl Server {
             max: [tb.max[0] + 1.0, tb.max[1] + 0.25, tb.max[2] + 1.0],
         };
         let me = self.name.clone();
-        // Allies are spared: the player's team looked up once, each entity's team found by its
-        // UUID (never formatted), or by its owner's for a tamed animal.
+        // Allies are spared. The living decorations only have their team: the player's looked up
+        // once, theirs found by their UUID (never formatted).
         let own_team = self.cmd.scores.team_of(&me).map(|t| t.name.clone());
         let ally = |team: Option<&crate::commands::scores::Team>| {
             own_team.as_deref().is_some_and(|own| team.is_some_and(|t| t.name == own))
@@ -1986,35 +2010,39 @@ impl Server {
             .list
             .iter()
             .filter(|o| Some(o.id) != target && o.touches(&area) && super::mth::dist2(o.pos(), self.pos) < 9.0)
-            .filter(|o| !ally(self.team_of_mob(o)))
+            .filter(|o| !self.allied(super::allies::Party::Player, super::allies::Party::Mob(o)))
             .map(|o| o.id)
             .collect();
         let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));
         for id in ids {
             let Some(i) = self.mob_index(id) else { continue };
             let mut o = self.mobs.list.take(i).expect("mob");
-            let dmg = (sweep + weapon.map_or(0.0, |w| self.enchanted_bonus(w, &o))) * scale;
+            let dmg = self.player_blow_value(Side::Mob(o.as_mut()), ty, weapon, "minecraft:damage", sweep) * scale;
             if self.mob_hurt(&mut o, ty, dmg, Some(Ent::Player), Some(self.pos)) {
                 self.mob_knockback(&mut o, 0.4, f64::from(s), f64::from(-c), Some(Ent::Player), dmg, false);
                 let mut hit = crate::ench_fx::Hit {
                     ty,
                     victim: crate::ench_fx::Side::Mob(o.as_mut()),
                     attacker: Some(crate::ench_fx::Side::Player),
+                    proj: None,
                     direct: true,
                 };
                 self.post_attack(&mut hit, weapon);
             }
             self.mobs.list.put(i, o);
         }
-        // Armor stands (markers left out) and mannequins: the stand takes the hit as a stand
+        // Armor stands (markers left out) and mannequins, the struck one left out: the stand takes the hit as a stand
         // (wobble or broken), the mannequin as a living entity.
-        let bonus = weapon.map_or(0.0, |w| self.sharpness_bonus(w));
         for d in self.deco_living() {
-            if d.marker || !d.bbox.intersects(&area) || super::mth::dist2(d.pos, self.pos) >= 9.0 || ally(self.cmd.scores.team_of_uuid(d.uuid)) {
+            if Some(d.id) == target || d.marker || !d.bbox.intersects(&area) || super::mth::dist2(d.pos, self.pos) >= 9.0 {
+                continue;
+            }
+            if ally(self.cmd.scores.team_of_uuid(d.uuid)) {
                 continue;
             }
             let Some(e) = self.deco_nbt(d.id).cloned() else { continue };
-            let dmg = (sweep + bonus) * scale;
+            let struck = Side::Other(crate::commands::ents::E::Other(d.id), d.pos);
+            let dmg = self.player_blow_value(struck, ty, weapon, "minecraft:damage", sweep) * scale;
             let landed = if crate::decoration::kind_of(&e) == Some(crate::decoration::DKind::Stand) {
                 self.stand_hurt(d.id, &e, ty, Some(Ent::Player))
             } else {
@@ -2034,14 +2062,16 @@ impl Server {
             if self.same_team(&me, &name) {
                 continue;
             }
-            let hit = self.pvp_hit(ty, weapon, (sweep + bonus) * scale, 0.4);
+            let struck = Side::Other(crate::commands::ents::E::OtherPlayer(o.id), o.pos);
+            let dmg = self.player_blow_value(struck, ty, weapon, "minecraft:damage", sweep) * scale;
+            let hit = self.pvp_hit(ty, weapon, dmg, 0.4);
             let (parts, landed) = self.as_player(o.who, |sv| sv.pvp_receive(&hit));
             if let Some((original, taken, blocked)) = parts {
                 self.s9_player_hurt_player(ty, original, taken, blocked);
             }
             if landed.is_some() {
                 let pos = self.as_player(o.who, |sv| sv.pos);
-                self.player_weapon_post_attack(crate::commands::ents::E::Other(o.id), pos, ty, weapon);
+                self.player_weapon_post_attack(crate::commands::ents::E::OtherPlayer(o.id), pos, ty, weapon);
             }
         }
         let (dx, dz) = (-f64::from(s), f64::from(c));
@@ -2082,8 +2112,6 @@ struct PvpHit {
     total: f32,
     /// Extra knockback (enchantment, sprint).
     knockback: f32,
-    /// Fire ticks (fire aspect).
-    fire: i32,
     /// Shield disabled (seconds, `weapon` component of the weapon).
     disable_secs: f32,
 }

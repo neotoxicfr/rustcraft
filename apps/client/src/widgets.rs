@@ -828,6 +828,8 @@ pub struct List {
     pub inworld: bool,
     /// Entries drawn by the screen (`Panel::draw_with`): neither label nor selection here.
     pub custom_rows: bool,
+    /// The arrows outline an entry without choosing it (`Event::Highlight`).
+    pub arrows_only_highlight: bool,
     /// The list has focus (entry clicked or chosen with the arrows, no component focused):
     /// outline of the chosen entry white instead of grey.
     pub focused: bool,
@@ -857,6 +859,7 @@ impl List {
             selected: None,
             inworld: true,
             custom_rows: false,
+            arrows_only_highlight: false,
             focused: false,
             background: true,
             separators: true,
@@ -959,6 +962,8 @@ pub enum Event {
     /// List entry chosen (click), and validated (double click or validation).
     Select(usize),
     Activate(usize),
+    /// List entry reached with the arrows, in a list where they do not choose it.
+    Highlight(usize),
 }
 
 /// Components of a screen, focus, list and tooltip.
@@ -1425,6 +1430,7 @@ impl Panel {
                     let n = l.entries.len();
                     let s = match l.selected {
                         Some(s) => (s as i32 + dir).clamp(0, n as i32 - 1) as usize,
+                        None if dir < 0 => n - 1,
                         None => 0,
                     };
                     l.selected = Some(s);
@@ -1432,7 +1438,7 @@ impl Panel {
                     let e = &l.entries[s];
                     let (top, bottom) = (2 + e.top, 2 + e.top + e.h);
                     l.reveal(top, bottom);
-                    out.push(Event::Select(s));
+                    out.push(if l.arrows_only_highlight { Event::Highlight(s) } else { Event::Select(s) });
                 } else {
                     self.arrow((0, dir));
                 }
@@ -2525,6 +2531,20 @@ mod tests {
         p.focus = None;
         p.key(KeyCode::ArrowDown, ModifiersState::empty(), &mut ev);
         assert!(p.list.as_ref().unwrap().focused);
+    }
+
+    /// List without a chosen entry: Up takes the last one, Down the first.
+    #[test]
+    fn arrows_enter_a_list_by_the_end_they_come_from() {
+        for (k, entry) in [(KeyCode::ArrowUp, 2), (KeyCode::ArrowDown, 0)] {
+            let mut p = Panel::new(Vec::new());
+            let mut l = List::new(0, 0, 200, 100, 100, 20);
+            l.entries = (0..3).map(|i| Entry { top: i * 20, h: 20, label: Vec::new() }).collect();
+            p.list = Some(l);
+            let mut ev = Vec::new();
+            p.key(k, ModifiersState::empty(), &mut ev);
+            assert_eq!(ev, vec![Event::Select(entry)]);
+        }
     }
 
     /// Icon buttons: icon centred (20 × 20: 3 px from the edge, not 2); text and icon button

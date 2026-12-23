@@ -140,7 +140,7 @@ fn lead_stops_the_sorting() {
     w.set(LEFT, "minecraft:copper_chest[facing=north]");
     w.put(LEFT, 0, 20);
     let lead =
-        || Some(Box::new(Leash { holder: Some(Holder::Player), anchor: Anchor::Uuid(0), angular: 0.0, home: None }));
+        || Some(Leash::new(Some(Holder::Player), Anchor::Uuid(0)));
     let mut m = w.golem(0);
     m.leash = lead();
     brain_tick(&mut w.p.s, &mut m);

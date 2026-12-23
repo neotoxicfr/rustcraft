@@ -402,7 +402,7 @@ fn a_player_too_high_is_not_fled() {
 }
 
 fn on_lead(holder: Option<Holder>) -> Option<Box<Leash>> {
-    Some(Box::new(Leash { holder, anchor: Anchor::Uuid(1), angular: 0.0, home: None }))
+    Some(Leash::new(holder, Anchor::Uuid(1)))
 }
 
 /// A parrot on a lead does not walk after the creature it follows; one whose lead has not found its
@@ -469,12 +469,7 @@ fn every_species_panic_counts() {
         let uuid = p.s.uuid;
         let mut called_back = |panicking: bool| {
             let mut led = creature(&mut p, kind, [4.5, Y, 0.5], 1);
-            led.leash = Some(Box::new(Leash {
-                holder: Some(Holder::Player),
-                anchor: Anchor::Uuid(uuid),
-                angular: 0.0,
-                home: None,
-            }));
+            led.leash = Some(Leash::new(Some(Holder::Player), Anchor::Uuid(uuid)));
             led.goals.goals.iter_mut().filter(|w| w.goal.is_panic()).for_each(|w| w.running = panicking);
             p.s.leash_tick(&mut led);
             !led.nav.is_done()

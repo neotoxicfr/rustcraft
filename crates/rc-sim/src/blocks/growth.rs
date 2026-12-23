@@ -8,6 +8,7 @@ use rc_data::PropKey;
 use serde_json::Value;
 
 use super::{Dir, P, above, flag, rel};
+use super::transform_rules::allows_face;
 use crate::blocks::rules::*;
 use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
@@ -707,7 +708,14 @@ impl Server {
         {
             return false;
         }
-        if let Some((data, ns)) = self.transformation(t, p, face) {
+        let mut rng = self.mobs.rng;
+        let found = t.as_array().and_then(|list| {
+            list.iter().filter(|data| allows_face(data, face)).find_map(|data| {
+                Some((data, self.eval_state_provider(&data["block_state_provider"], p, &mut rng)?))
+            })
+        });
+        self.mobs.rng = rng;
+        if let Some((data, ns)) = found {
             let ns = if data["update_from_neighbors"].as_bool().unwrap_or(true) {
                 self.update_from_neighbour_shapes(ns, p)
             } else {

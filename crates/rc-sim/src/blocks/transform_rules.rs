@@ -8,14 +8,17 @@ use serde_json::Value;
 use super::rules::*;
 use super::{Dir, P, rel};
 
+/// The transformation `data` applies to a click on `face`.
+pub(super) fn allows_face(data: &Value, face: Dir) -> bool {
+    !data["disallowed_faces"].as_array().is_some_and(|a| a.iter().any(|f| f.as_str() == Some(face.name())))
+}
+
 pub(crate) trait TransformRules: BlockReader {
     /// First transformation of `transformer` that allows the clicked `face` and whose rule gives a
     /// state for the block at `p`, with this state.
     fn transformation<'v>(&self, transformer: &'v Value, p: P, face: Dir) -> Option<(&'v Value, u32)> {
-        transformer.as_array()?.iter().find_map(|data| {
-            let faces = data["disallowed_faces"].as_array();
-            let banned = faces.is_some_and(|a| a.iter().any(|f| f.as_str() == Some(face.name())));
-            if banned { None } else { Some((data, self.eval_state_provider(&data["block_state_provider"], p)?)) }
+        transformer.as_array()?.iter().filter(|data| allows_face(data, face)).find_map(|data| {
+            Some((data, self.eval_state_provider(&data["block_state_provider"], p)?))
         })
     }
 
