@@ -1022,6 +1022,7 @@ impl Server {
             m
         } else {
             let mut full = ent.clone();
+            self.turn_riders(&mut full, false);
             self.join_teams_of_compound(&mut full);
             let type_name = kind.info().name;
             self.loaded_mob(kind, type_name, pos, &full, crate::mobs::spawn::LoadedFacing::Drawn, &mut riders)
@@ -1049,12 +1050,27 @@ impl Server {
         Some((uuid, Src::Living(Ent::Mob(id))))
     }
 
+    /// The passengers of compound `e`, at any depth, each made to face a random way. Without `all`,
+    /// the mobs that ride mobs alone are left out: their reading draws it.
+    fn turn_riders(&mut self, e: &mut Nbt, all: bool) {
+        let Some(Nbt::List(passengers)) = nbtio::get_mut(e, "Passengers") else { return };
+        for p in passengers {
+            let all = all || p.get("id").and_then(Nbt::as_str).and_then(Kind::from_name).is_none();
+            if all {
+                let yaw = self.mobs.rng.next_float() * 360.0;
+                nbtio::set(p, "Rotation", Nbt::List(vec![Nbt::Float(yaw), Nbt::Float(0.0)]));
+            }
+            self.turn_riders(p, all);
+        }
+    }
+
     /// An entity that is not a mob (primed TNT, armor stand, arrow…) read from a trial spawner's
     /// spawn data like a summon, facing a random way. Its UUID and its placement event source.
     fn trial_place_other_entity(&mut self, type_name: &str, ent: &Nbt, pos: [f64; 3]) -> Option<(u128, Src)> {
         let yaw = self.mobs.rng.next_float() * 360.0;
         let mut compound = ent.clone();
         nbtio::set(&mut compound, "Rotation", Nbt::List(vec![Nbt::Float(yaw), Nbt::Float(0.0)]));
+        self.turn_riders(&mut compound, true);
         let source = self.server_source();
         let placed = self.summon_entity(&source, type_name, pos, Some(compound)).ok()?;
         Some((self.ent_uuid(placed), Src::Other))
