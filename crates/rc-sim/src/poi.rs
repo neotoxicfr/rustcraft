@@ -390,6 +390,9 @@ pub struct Pois {
     pending: Vec<Change>,
     /// Chunks to rewrite into `poi/`.
     dirty: HashSet<(i32, i32)>,
+    /// Chunks that `poi/` holds in a version the conversion does not cover: never written over. What
+    /// is known of them here comes from their blocks.
+    pub(crate) too_old: HashSet<(i32, i32)>,
     seq: u64,
 }
 
@@ -950,7 +953,8 @@ impl Server {
             return;
         }
         let read = self.dim.load_raw("poi", &missing);
-        let (read, _) = crate::loader::upgraded(read, rc_datafix::FileKind::PoiChunk);
+        let (read, too_old) = crate::loader::upgraded(read, rc_datafix::FileKind::PoiChunk);
+        self.mobs.poi.too_old.extend(too_old);
         for (c, nbt) in read {
             for (key, s) in nbt.and_then(|root| self.poi_sections_of(c, &root)).unwrap_or_default() {
                 self.mobs.poi.insert_section(key, s);
@@ -1176,7 +1180,8 @@ impl Server {
         }
         // Generator of the wandering trader (same family).
         self.trader_save_job(jobs);
-        let dirty: Vec<(i32, i32)> = self.mobs.poi.dirty.drain().collect();
+        let Pois { dirty, too_old, .. } = &mut self.mobs.poi;
+        let dirty: Vec<(i32, i32)> = dirty.drain().filter(|c| !too_old.contains(c)).collect();
         let min_sec = self.dim.height.min_y >> 4;
         let n = self.dim.height.sections as i32;
         for (cx, cz) in dirty {

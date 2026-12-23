@@ -36,14 +36,14 @@ fn old_chunks_are_refused_before_their_status() {
     assert_eq!(crate::chunk::parse(chunk_of_1_16(), &data, &states, h).err(), Some(Skip::OldVersion(2586)));
 }
 
-fn write_raw(path: &Path, (x, z): (i32, i32), root: &Nbt) {
+pub(crate) fn write_raw(path: &Path, (x, z): (i32, i32), root: &Nbt) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut f = RegionFile::open_or_create(path).unwrap();
     f.write(local_index(x, z), x, z, &nbtio::encode_root(root)).unwrap();
     f.close().unwrap();
 }
 
-fn read_raw(path: &Path, (x, z): (i32, i32)) -> Option<Vec<u8>> {
+pub(crate) fn read_raw(path: &Path, (x, z): (i32, i32)) -> Option<Vec<u8>> {
     RegionFile::open(path, false).ok()?.read(local_index(x, z), x, z).ok().flatten()
 }
 

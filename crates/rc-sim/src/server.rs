@@ -1237,6 +1237,7 @@ impl Server {
         }
         self.want_generated(generate);
         self.poi_loaded(read.poi); // F05: points of interest
+        self.mobs.poi.too_old.extend(read.too_old_poi);
         // Entities chunk by chunk in the order of the request, each chunk adopted before the next
         // one draws its identifiers: the identifiers (and the ground items' saved UUIDs, the mobs'
         // random sources drawn from them) then depend on that order alone, not on how the
@@ -1283,10 +1284,7 @@ impl Server {
             }
         }
         // After the entities: what an earlier read could not give is settled by then.
-        for &p in &read.too_old_entities {
-            eprintln!("singleplayer: entities of chunk {p:?} ignored: not converted (version too old, or damaged data)");
-            self.too_old_entity_chunks.insert(p);
-        }
+        self.too_old_entity_chunks.extend(&read.too_old_entities);
         self.note_unread(&read.unread);
         self.send_again(&late);
     }

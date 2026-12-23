@@ -441,6 +441,8 @@ mod living_entity_rules_tests; // equipment reaction, conversion team, enemy tes
 mod execute_across_worlds_tests; // `execute` steps find and read each entity in its own world
 #[cfg(test)]
 mod tests_ecarts_m07; // item data: predicates on absent components, canonical values, every component sent and read
+#[cfg(test)]
+mod tests_ecarts_am1; // old data left unconverted: player, level.dat, optimisation, points of interest; generator's type
 pub mod world_upgrade; // files of an old world moved to today's places ("upgrade and play")
 #[cfg_attr(not(test), expect(dead_code, reason = "called once worlds of 1.17.1 and older are converted"))]
 mod upgrade_data; // blocks a converted old chunk marked for a shape update
@@ -455,14 +457,12 @@ pub enum Error {
     Format(String),
     #[error("{0}")]
     Refused(String),
-}
-
     /// A player's file whose conversion failed: the player is turned away, the file stays as it is.
     #[error("player file {path}: {failure}")]
     PlayerNotConverted { path: PathBuf, failure: Box<rc_datafix::Failure> },
+}
+
 impl Error {
-    pub(crate) fn io(path: &Path, source: std::io::Error) -> Self {
-        Error::Io { path: path.to_owned(), source }
     /// What a player turned away by this error is told.
     pub(crate) fn told(&self) -> rc_text::Component {
         match self {
@@ -473,6 +473,8 @@ impl Error {
         }
     }
 
+    pub(crate) fn io(path: &Path, source: std::io::Error) -> Self {
+        Error::Io { path: path.to_owned(), source }
     }
 }
 
