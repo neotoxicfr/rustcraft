@@ -1424,7 +1424,20 @@ impl Gui {
     #[allow(clippy::too_many_arguments)]
     pub fn sprite_region_pre(&mut self, id: Pre, sw: f32, sh: f32, u: f32, v: f32, x: f32, y: f32, w: f32, h: f32) {
         let Some(s) = self.pre(id) else { return };
-        self.sprite_part(&s, [x, y, x + w, y + h], [u / sw, v / sh, (u + w) / sw, (v + h) / sh], argb(0xffff_ffff));
+        self.region_of(s, [sw, sh], [u, v], [x, y, w, h], 0xffff_ffff);
+    }
+
+    /// Part of a sprite drawn at size `[sw, sh]`, from `(u, v)`, in `[x, y, w, h]`. Like the game, one that does not
+    /// simply stretch is drawn whole, and cut.
+    fn region_of(&mut self, s: Sprite, [sw, sh]: [f32; 2], [u, v]: [f32; 2], [x, y, w, h]: [f32; 4], color: u32) {
+        let r = [x, y, x + w, y + h];
+        if s.scaling == Scaling::Stretch {
+            return self.sprite_part(&s, r, [u / sw, v / sh, (u + w) / sw, (v + h) / sh], argb(color));
+        }
+        let old = self.clip;
+        self.clip = Some(old.map_or(r, |c| [c[0].max(r[0]), c[1].max(r[1]), c[2].min(r[2]), c[3].min(r[3])]));
+        self.sprite_of(Some(s), x - u, y - v, sw, sh, color);
+        self.clip = old;
     }
 
     /// Body of [`Gui::sprite`] for an already looked-up sprite.
@@ -1534,8 +1547,7 @@ impl Gui {
         color: u32,
     ) {
         let Some(&s) = self.atlas.sprites.get(name) else { return };
-        let [x, y, w, h] = r;
-        self.sprite_part(&s, [x, y, x + w, y + h], [u / sw, v / sh, (u + w) / sw, (v + h) / sh], argb(color));
+        self.region_of(s, [sw, sh], [u, v], r, color);
     }
 
     /// Fraction `uv` (`[u0, v0, u1, v1]`) of the loading logo stretched over `rect` (`[x0, y0, x1, y1]`),
