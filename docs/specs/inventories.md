@@ -489,7 +489,8 @@ Slot order = the protocol's slot number. "Standard inventory (top T)" = 27 slots
   `ay = atan((cy − sy)/40)`; body orientation `180° + 20·ax`, head `20·ax` in yaw and
   `−20·ay` in pitch (0 when gliding), plus an overall tilt of `20·ay` degrees around
   X; no shadow nor outline, scale forced to 1, anchored at mid-height of the box + 0.0625.
-  3D rendering into a texture: uncertain implementation point.
+  The game draws it in an image of that area, then shows the image: nothing of the model goes past the edges. The same
+  holds for every model of a screen (mount, enchanting book, smithing dummy, loom banner).
 - Recipe book button `(gx + 104, H/2 − 22)`, 20 × 18, sprites `recipe_book/button`
   / `button_highlighted`: book in uncertain points (§ 6).
 - Active effects: drawn next to the image (sprites `container/inventory/effect_background*`)

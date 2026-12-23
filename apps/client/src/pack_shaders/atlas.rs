@@ -3,7 +3,10 @@
 //! animated images are drawn again as they change.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
+use rayon::prelude::*;
+use rc_assets::Assets;
 use rc_assets::bake::{AnimationClock, TextureAnimation};
 use rc_data::shader_table::{Pipeline, ShaderTable};
 use rc_pack_shaders::{
@@ -11,8 +14,9 @@ use rc_pack_shaders::{
 };
 use wgpu::util::DeviceExt;
 
-use super::pipelines::{Target, entry, render_pipeline};
-use super::post_chain::guarded;
+use super::pipelines::{Family, Target, entry, render_pipeline};
+use super::post_chain::{Compiler, guarded};
+use super::uniforms::{Block, FrameValues};
 use crate::options::Options;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -26,6 +30,126 @@ pub(crate) fn settings(options: &Options, limit: u32) -> AtlasSettings {
         anisotropy: if anisotropic { options.i("maxAnisotropyBit").clamp(1, 3) as u32 } else { 0 },
         max_size: 1 << limit.clamp(1, 16384).ilog2(),
     }
+}
+
+/// The atlases that the images of `family` come from.
+pub(crate) fn read_by(family: Family) -> &'static [&'static str] {
+    match family {
+        Family::Entities => &[
+            "minecraft:banner_patterns",
+            "minecraft:blocks",
+            "minecraft:chests",
+            "minecraft:decorated_pot",
+            "minecraft:paintings",
+            "minecraft:shield_patterns",
+            "minecraft:shulker_boxes",
+        ],
+        Family::Interface => &["minecraft:banner_patterns", "minecraft:gui", "minecraft:map_decorations"],
+        _ => &[],
+    }
+}
+
+/// The atlases of the families drawn with the packs, each made once whatever the number of families that read it.
+pub(crate) struct Atlases {
+    programs: SpritePrograms,
+    globals: wgpu::Buffer,
+    made: BTreeMap<&'static str, (SpriteAtlas, wgpu::TextureView)>,
+    settings: AtlasSettings,
+    /// Another one each time they are made again: the images may have moved.
+    pub stamp: u32,
+}
+
+impl Atlases {
+    /// Those of `read`, made with `settings`, by the sprite programs of `sources`. `Err`: this card cannot make them.
+    pub fn new(
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        sources: &Sources,
+        read: BTreeMap<&'static str, Atlas>,
+        settings: AtlasSettings,
+    ) -> Result<Atlases, String> {
+        let compiler = Compiler::open().ok_or("the compiler of the game is missing")?;
+        let table = rc_data::shader_table("26.3").map_err(|e| e.to_string())?;
+        let globals = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("values of the frame for the sprites"),
+            contents: &padded(&FrameValues::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let programs = |sources| SpritePrograms::new(device, &compiler.judge, &table, sources, &globals);
+        let programs = programs(sources).or_else(|why| {
+            eprintln!("atlases for the shaders of packs: drawn with the game's own sprite programs: {why}");
+            programs(compiler.game())
+        })?;
+        let mut atlases = Atlases { programs, globals, made: BTreeMap::new(), settings, stamp: 0 };
+        atlases.make((device, queue), read)?;
+        Ok(atlases)
+    }
+
+    fn make(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        read: BTreeMap<&'static str, Atlas>,
+    ) -> Result<(), String> {
+        let mut made = BTreeMap::new();
+        for (name, places) in read {
+            let atlas = SpriteAtlas::new(device, queue, &self.programs, places)?;
+            let view = atlas.texture.create_view(&Default::default());
+            made.insert(name, (atlas, view));
+        }
+        // Those of the packs loaded before have other ones too.
+        static MADE: AtomicU32 = AtomicU32::new(1);
+        (self.made, self.stamp) = (made, MADE.fetch_add(1, Ordering::Relaxed));
+        Ok(())
+    }
+
+    /// Makes them again if the choices of the player now give others: `true`. `Err`: they are as they were.
+    pub fn follow(
+        &mut self,
+        gpu: (&wgpu::Device, &wgpu::Queue),
+        assets: &Assets,
+        settings: AtlasSettings,
+    ) -> Result<bool, String> {
+        let before = std::mem::replace(&mut self.settings, settings);
+        if before == settings {
+            return Ok(false);
+        }
+        let names: Vec<_> = self.made.keys().copied().collect();
+        self.make(gpu, read(assets, &names, settings)?)?;
+        Ok(true)
+    }
+
+    pub fn get(&self, name: &str) -> Option<(&Atlas, &wgpu::TextureView)> {
+        self.made.get(name).map(|(atlas, view)| (&atlas.places, view))
+    }
+
+    /// See [`SpriteAtlas::tick`]. `values`: those of the frame.
+    pub fn tick(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, values: &FrameValues) {
+        queue.write_buffer(&self.globals, 0, &padded(values));
+        let mut encoder = device.create_command_encoder(&Default::default());
+        for (atlas, _) in self.made.values_mut() {
+            atlas.tick(device, &self.programs, &mut encoder);
+        }
+        queue.submit([encoder.finish()]);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn names(&self) -> Vec<&'static str> {
+        self.made.keys().copied().collect()
+    }
+}
+
+/// The atlases `names`, ready to go to the card. `Err`: one of them cannot be made, the game fails to load.
+pub(crate) fn read(
+    assets: &Assets,
+    names: &[&'static str],
+    settings: AtlasSettings,
+) -> Result<BTreeMap<&'static str, Atlas>, String> {
+    names.par_iter().map(|name| Ok((*name, Atlas::load(assets, name, settings)?))).collect()
+}
+
+fn padded(values: &FrameValues) -> Vec<u8> {
+    let mut bytes = Block::Globals(values).bytes();
+    bytes.resize(bytes.len().next_multiple_of(16), 0);
+    bytes
 }
 
 /// The two programs that draw images on the atlases: one image, or a blend of two.

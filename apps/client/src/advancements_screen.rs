@@ -775,7 +775,7 @@ fn draw_tab_background(gui: &mut Gui, slot: usize, (ix, iy): (i32, i32), scroll:
     let f = |v: i32| v as f32;
     let (ox, oy) = (scroll.0 % 16, scroll.1 % 16);
     let sprite = background_sprite(slot);
-    if tiled {
+    if tiled && !gui.records_game_faces() {
         gui.sprite_tiled(sprite, f(ix), f(iy), f(ix + IW), f(iy + IH), 16.0, 16.0, f(-ox), f(-oy));
         return;
     }

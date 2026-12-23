@@ -346,7 +346,8 @@ Items drawn like item stacks (`items.md`), block light:
   S(1, 0.375, 1)` → planes at y = 0.375 and y = 0.75.
 - Effect (dedicated pipeline, vertices = positions only): texture coordinates **projected onto the
   screen** (the texture does not follow the surface: window effect onto a starry sky fixed relative
-  to the view). Colour = `end_sky × C₀` + sum over `i = 1..N` of `end_portal_tex(proj ×
+  to the view), from the bottom left corner: the first row of the two images is at the bottom of the
+  screen. Colour = `end_sky × C₀` + sum over `i = 1..N` of `end_portal_tex(proj ×
   M_i) × C_{i−1}`, with `end_sky` = `textures/environment/end_sky.png`, `end_portal_tex` =
   `textures/entity/end_portal/end_portal.png`, `N = 15`, and 16 constant colours `C`
   (dark blue-greens, from (0.022, 0.098, 0.111) to (0.081, 0.315, 0.661) — exact table in the

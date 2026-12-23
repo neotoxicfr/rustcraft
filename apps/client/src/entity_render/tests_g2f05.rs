@@ -49,7 +49,7 @@ fn ominous_spawner_grows_then_spins() {
 // Wiring through the GPU kit.
 
 /// An entity from the real registry (`kind` without namespace), with id `id`.
-fn spawn(k: &Kit, kind: &str, id: i32, edit: impl FnOnce(&mut Entity)) -> Entity {
+pub(super) fn spawn(k: &Kit, kind: &str, id: i32, edit: impl FnOnce(&mut Entity)) -> Entity {
     let names = k.r.source.registry("minecraft:entity_type").map(|r| r.entries.clone()).unwrap_or_default();
     let idx = names.iter().position(|n| *n == format!("minecraft:{kind}")).unwrap_or_else(|| panic!("{kind}"));
     let mut all = crate::entities::Entities { type_names: names, ..Default::default() };

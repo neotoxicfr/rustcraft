@@ -3,6 +3,7 @@
 
 use crate::debug_screen::{Chart, DebugScreen, RING, Ring};
 use crate::gui::Gui;
+use crate::gui::aside::Slice;
 
 const BG: u32 = 0x9050_5050;
 const TEXT: u32 = 0xFFE0_E0E0;
@@ -226,35 +227,37 @@ fn pie_center_y(top: f32, bottom: f32) -> f32 {
     (top + bottom) / 2.0 - 5.0
 }
 
-/// Pie chart disc in the band `[top, bottom]`: centered by `pie_center_y`, parts in
-/// a fan (radius 105, flattened by half, one subdivision per 4% slice), then a 10 px slice
-/// darkened on the front half, clipped to the band.
-fn draw_pie_disc(gui: &mut Gui, fields: &[crate::profiler::Field], cx: f32, top: f32, bottom: f32) {
-    let cy = pie_center_y(top, bottom);
+/// Slices of the pie chart: a fan (radius 105, flattened by half, one subdivision per 4%), then an edge of 10 units,
+/// darkened, on the front half.
+pub(crate) fn pie_slices(fields: &[crate::profiler::Field]) -> Vec<Slice> {
     let mut total = 0.0f64;
-    for f in fields {
+    let slice = |f: &crate::profiler::Field| {
         let (pct, cur) = (f.percentage, total);
         total += pct;
         let steps = (pct / 4.0).floor() as i32 + 1;
         let color = f.color() | 0xFF00_0000;
-        let dark = shade(color);
         let at = |j: i32| {
             let dir = ((cur + pct * f64::from(j) / f64::from(steps)) * f64::from(std::f32::consts::TAU) / 100.0) as f32;
-            (dir.sin() * 105.0, dir.cos() * 105.0 * 0.5)
+            [dir.sin() * 105.0, dir.cos() * 105.0 * 0.5]
         };
-        for j in (1..=steps).rev() {
-            let (x0, y0) = at(j);
-            let (x1, y1) = at(j - 1);
-            let q = [[cx, cy], [cx + x0, cy + y0], [cx + x1, cy + y1], [cx + x1, cy + y1]];
-            fill_quad_banded(gui, q, top, bottom, color);
+        let rim: Vec<[f32; 2]> = (0..=steps).rev().map(at).collect();
+        let front = rim.array_windows().filter(|[a, b]| (a[1] + b[1]) / 2.0 >= 0.0);
+        let edge = front.flat_map(|&[a, b]| [a, [a[0], a[1] + 10.0], [b[0], b[1] + 10.0], b]).collect();
+        Slice { fan: std::iter::once([0.0; 2]).chain(rim).collect(), edge, colors: [color, shade(color)] }
+    };
+    fields.iter().map(slice).collect()
+}
+
+/// Pie chart in the band `[top, bottom]`, which cuts it, centered by `pie_center_y`.
+pub(crate) fn draw_pie_disc(gui: &mut Gui, slices: &[Slice], cx: f32, top: f32, bottom: f32) {
+    let cy = pie_center_y(top, bottom);
+    let place = |[x, y]: [f32; 2]| [cx + x, cy + y];
+    for Slice { fan, edge, colors: [color, dark] } in slices {
+        for &[a, b] in fan[1..].array_windows() {
+            fill_quad_banded(gui, [fan[0], a, b, b].map(place), top, bottom, *color);
         }
-        for j in (1..=steps).rev() {
-            let (x0, y0) = at(j);
-            let (x1, y1) = at(j - 1);
-            if (y0 + y1) / 2.0 >= 0.0 {
-                let q = [[cx + x0, cy + y0], [cx + x0, cy + y0 + 10.0], [cx + x1, cy + y1 + 10.0], [cx + x1, cy + y1]];
-                fill_quad_banded(gui, q, top, bottom, dark);
-            }
+        for corners in edge.as_chunks().0 {
+            fill_quad_banded(gui, corners.map(place), top, bottom, *dark);
         }
     }
 }
@@ -394,7 +397,10 @@ impl DebugScreen {
         let lines = split_node_name(gui, &name, top_max, top_max - 10.0);
         let top = cy - 62.0 - (lines.len().max(1) - 1) as f32 * 9.0;
         gui.fill(left - 5.0, top - 5.0, right + 5.0, bottom + 5.0, BG);
-        draw_pie_disc(gui, &list, cx, cy - 52.0, cy + 62.0);
+        let (disc_top, disc_bottom) = (cy - 52.0, cy + 62.0);
+        gui.draw_pie_aside([left, disc_top, right, disc_bottom], pie_slices(&list), |gui, slices| {
+            draw_pie_disc(gui, slices, cx, disc_top, disc_bottom);
+        });
         let prefix = if name != "unspecified" && name != "root" { "[0] " } else { "" };
         let first = format!("{prefix}{}", lines.first().map_or("", String::as_str));
         let text = |gui: &mut Gui, s: &str, x: f32, y: f32, color: u32| {

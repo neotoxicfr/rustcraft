@@ -10,6 +10,10 @@ use glam::Mat4;
 use glam::Vec3;
 use rc_assets::texture::Image;
 
+use crate::pack_shaders::draws::{Layer, Sampling, Texture, Vertices};
+use crate::pack_shaders::pipelines::{Family, PackShaders};
+use crate::pack_shaders::uniforms::{Block, Transforms};
+use crate::pack_shaders::vertices::Vertex as Corner;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
 use crate::small_layers::{READ_BACK, SmallLayerOptions};
@@ -71,11 +75,17 @@ pub fn advance(spin: f32, dt_ms: f32, speed: f32) -> f32 {
 
 /// Projection × view: 180° then 10° around X, then −spin around Y.
 pub fn view_proj(aspect: f32, spin: f32) -> Mat4 {
-    let proj = crate::render::perspective(FOV_DEG, aspect, 0.05, 10.0);
-    let view = Mat4::from_rotation_x(std::f32::consts::PI)
+    projection(aspect) * view(spin)
+}
+
+fn projection(aspect: f32) -> Mat4 {
+    crate::render::perspective(FOV_DEG, aspect, 0.05, 10.0)
+}
+
+fn view(spin: f32) -> Mat4 {
+    Mat4::from_rotation_x(std::f32::consts::PI)
         * Mat4::from_rotation_x(TILT_DEG.to_radians())
-        * Mat4::from_rotation_y((-spin).to_radians());
-    proj * view
+        * Mat4::from_rotation_y((-spin).to_radians())
 }
 
 /// Look direction at the screen center, in the cube frame (for the tests).
@@ -93,6 +103,7 @@ const UNIFORM_BYTES: u64 = 64;
 
 pub struct Panorama {
     uniform: FrameBuffer,
+    cube: wgpu::TextureView,
     bind: wgpu::BindGroup,
     cube_pipe: wgpu::RenderPipeline,
     overlay_pipe: Option<wgpu::RenderPipeline>,
@@ -262,7 +273,7 @@ impl Panorama {
             .overlay
             .is_some()
             .then(|| make("panorama veil", "vs_overlay", "fs_overlay", Some(wgpu::BlendState::ALPHA_BLENDING)));
-        Panorama { uniform, bind, cube_pipe, overlay_pipe, spin: 0.0, speed: 1.0, last: None }
+        Panorama { uniform, cube: cube_view, bind, cube_pipe, overlay_pipe, spin: 0.0, speed: 1.0, last: None }
     }
 
     /// Advances the rotation in real time and sends the matrix.
@@ -282,16 +293,63 @@ impl Panorama {
         self.uniform.write(up, queue, bytemuck::cast_slice(&m.to_cols_array()));
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub fn draw_cube(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_bind_group(0, &self.bind, &[]);
         pass.set_pipeline(&self.cube_pipe);
         pass.draw(0..36, 0..1);
+    }
+
+    pub fn draw_veil(&self, pass: &mut wgpu::RenderPass<'_>) {
         if let Some(p) = &self.overlay_pipe {
+            pass.set_bind_group(0, &self.bind, &[]);
             pass.set_pipeline(p);
             pass.draw(0..6, 0..1);
         }
     }
+
+    /// The cube for the shaders of the packs, seen in a window of `size`.
+    pub fn record(&self, packs: &mut PackShaders, size: (u32, u32)) {
+        let Some(pipeline) = packs.family(Family::Panorama).and_then(|family| family.get("panorama")).cloned() else {
+            return;
+        };
+        let aspect = size.0 as f32 / size.1.max(1) as f32;
+        packs.draws.set(Block::Projection(projection(aspect)));
+        packs.draws.set(Block::Transforms(Transforms { model_view: view(self.spin), ..Default::default() }));
+        packs.draws.set(Block::Fog(None));
+        let sampling = Sampling { smooth_when_small: true, smooth_when_large: true, ..Default::default() };
+        let cube = Texture { name: "Sampler0", view: &self.cube, sampling };
+        let corners = CUBE.map(|corner| Corner { position: corner.map(f32::from), ..Default::default() });
+        packs.draws.push((Family::Panorama, Layer::Front), &pipeline, &[cube], None, Vertices::Own(&corners));
+    }
 }
+
+/// Corners of the six faces, in the order of the game.
+const CUBE: [[i8; 3]; 24] = [
+    [-1, -1, 1],
+    [-1, 1, 1],
+    [1, 1, 1],
+    [1, -1, 1],
+    [1, -1, 1],
+    [1, 1, 1],
+    [1, 1, -1],
+    [1, -1, -1],
+    [1, -1, -1],
+    [1, 1, -1],
+    [-1, 1, -1],
+    [-1, -1, -1],
+    [-1, -1, -1],
+    [-1, 1, -1],
+    [-1, 1, 1],
+    [-1, -1, 1],
+    [-1, -1, -1],
+    [-1, -1, 1],
+    [1, -1, 1],
+    [1, -1, -1],
+    [-1, 1, 1],
+    [-1, 1, -1],
+    [1, 1, -1],
+    [1, 1, 1],
+];
 
 #[cfg(test)]
 mod tests {
