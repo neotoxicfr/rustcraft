@@ -10,7 +10,7 @@
 //! is accepted.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use rc_proto::nbt::Nbt;
 
@@ -99,7 +99,9 @@ pub(crate) struct Wrong(Option<String>);
 
 impl Wrong {
     pub(crate) fn add(&mut self, message: Option<String>) {
-        if message.is_some() {
+        // Far past what anyone reads: a hostile value with an error at every key must not write it
+        // again whole each time.
+        if message.is_some() && self.0.as_ref().is_none_or(|m| m.len() < 1 << 16) {
             self.0 = joined(message, self.0.take());
         }
     }
@@ -619,6 +621,8 @@ fn entries(v: &Nbt, entry: impl Fn(&str, &Nbt) -> (Read, Read), name: impl Fn(&s
     let mut out: Fields = Vec::with_capacity(fields.len());
     let mut wrong = Wrong::default();
     let mut missed: Fields = Vec::new();
+    // Keys met, once there are too many to look through at each one.
+    let mut met = (fields.len() > 32).then(HashSet::new);
     for (k, v) in fields {
         let (key, value) = entry(k, v);
         let error = joined(value.error, key.error);
@@ -626,7 +630,11 @@ fn entries(v: &Nbt, entry: impl Fn(&str, &Nbt) -> (Read, Read), name: impl Fn(&s
             missed.push((k.clone(), v.clone()));
         }
         if let (Some(Nbt::String(key)), Some(value)) = (key.value, value.value) {
-            if get(&out, &key).is_some() {
+            let twice = match &mut met {
+                Some(met) => !met.insert(key.clone()),
+                None => get(&out, &key).is_some(),
+            };
+            if twice {
                 wrong.add(Some(format!("Duplicate entry for key: {}", name(&key))));
                 missed.push((k.clone(), v.clone()));
                 continue;

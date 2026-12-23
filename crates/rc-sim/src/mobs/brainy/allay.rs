@@ -65,7 +65,7 @@ fn same_item(a: &Stack, b: &Stack) -> bool {
 fn can_add(s: &Server, m: &Mob, st: &Stack) -> bool {
     match &m.bm.inventory {
         None => true,
-        Some(inv) => inv.id == st.id && inv.components == st.components && inv.count < s.life.items.max_stack(inv),
+        Some(inv) => crate::items::same(inv, st) && inv.count < s.life.items.max_stack(inv),
     }
 }
 

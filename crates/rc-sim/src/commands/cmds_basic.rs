@@ -866,7 +866,7 @@ impl Server {
             // Remainder not stored (the game drops what found no room, even after a
             // partial store); in creative everything is absorbed.
             let like = |sv: &Self| -> i32 {
-                sv.slots.iter().flatten().filter(|t| t.id == st.id && t.components == st.components).map(|t| t.count).sum()
+                sv.slots.iter().flatten().filter(|t| crate::items::same(t, &st)).map(|t| t.count).sum()
             };
             let before = like(self);
             let _ = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st.clone(), creative);

@@ -421,7 +421,7 @@ impl Server {
     pub(crate) fn filled_result(&mut self, slot: usize, new: Stack, limit: bool) {
         let selected = self.held as usize;
         if self.game_mode == 1 {
-            let has = self.slots.iter().flatten().any(|t| t.id == new.id && t.components == new.components);
+            let has = self.slots.iter().flatten().any(|t| crate::items::same(t, &new));
             if !limit || !has {
                 let _ = self.pickup_into_inventory(new, true, selected);
             }
