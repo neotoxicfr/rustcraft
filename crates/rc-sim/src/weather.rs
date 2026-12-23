@@ -424,6 +424,7 @@ impl Server {
         }
         self.life.vit.sleep_timer = if forced { 0 } else { 100 };
         self.teleport_to(self.pos);
+        self.life.vit.moved_once_accepted = true;
     }
 
     /// Start of the current player's tick: sleep counter (capped at 100 ticks); the sleeper gets up

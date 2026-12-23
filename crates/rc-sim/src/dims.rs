@@ -1577,6 +1577,7 @@ impl Server {
 
     /// Player passage to `t` (same dimension: simple teleportation).
     pub(crate) fn teleport_player(&mut self, t: Transition) {
+        self.life.vit.moved_once_accepted = false;
         self.player_remove_vehicle(); // no longer a passenger
         if t.dim == self.dim.name {
             self.send_relative_teleport(t.pos, t.yaw, t.pitch, t.relative);

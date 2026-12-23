@@ -104,6 +104,9 @@ pub struct Vitals {
     pub(crate) pose_room: crate::mobs::PoseRoom,
     pub sleep_timer: i32,
     pub age: u64,
+    /// Its own tick sent the player elsewhere without moving it there yet (chorus fruit, getting up):
+    /// it stays where that tick began until its client accepts.
+    pub(crate) moved_once_accepted: bool,
     on_fire_sent: bool,
     /// Last values of the read-only criteria (restart from zero on respawn).
     pub(crate) crit: crate::score_criteria::CriteriaWatch,
@@ -264,6 +267,7 @@ impl Vitals {
             pose_room: Default::default(),
             sleep_timer: int(p, "SleepTimer").unwrap_or(0) as i32,
             age: 0,
+            moved_once_accepted: false,
             on_fire_sent: false,
             crit: Default::default(),
         }
@@ -1279,6 +1283,8 @@ impl Server {
     /// its death, its effects, the item in use, its equipment, the blocks it touches, then its hunger.
     pub(crate) fn vitals_tick(&mut self) {
         self.life.vit.age += 1;
+        let start = self.pos;
+        self.life.vit.moved_once_accepted = false;
         if self.life.vit.impulse_grace > 0 {
             self.life.vit.impulse_grace -= 1;
         }
@@ -1348,6 +1354,9 @@ impl Server {
         self.food_tick();
         self.send_health();
         self.criteria_tick(); // health/food/air/armor/xp/level criteria
+        if std::mem::take(&mut self.life.vit.moved_once_accepted) && self.teleport.is_some() {
+            self.pos = start;
+        }
     }
 
     /// The movement the server gives the player's body on its own (gravity, currents, collisions):

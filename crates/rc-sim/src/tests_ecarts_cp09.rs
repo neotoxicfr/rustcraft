@@ -7,9 +7,14 @@ use rc_text::{Arg, Component, Content};
 use crate::blocks::probe::Probe;
 use crate::input::Input;
 use crate::other_dimension_send_tests::{new_world, run};
+use crate::player::Stack;
 
 /// The ground of a flat world.
 const G: f64 = -60.0;
+
+fn stack(id: &str) -> Option<Stack> {
+    Some(Stack { id: id.into(), count: 1, components: None })
+}
 
 /// Key of a translated text and what fills it, colours and clicks aside.
 fn words(c: &Component) -> String {
@@ -145,6 +150,31 @@ fn the_ground_is_found_again_after_a_teleport() {
     p.s.vitals_tick();
     assert!(p.s.on_ground, "its body stands on the ground");
     assert_eq!(p.s.pos, [4.5, G, 0.5], "and moved nothing for its client");
+}
+
+/// A teleport asked by the player's own tick (chorus fruit, a bed left at dawn) only counts once its
+/// client accepts it.
+#[test]
+fn a_teleport_of_its_own_tick_waits_for_the_client() {
+    let (mut p, _dir) = new_world("cp09-chorus");
+    p.s.slots[36] = stack("minecraft:chorus_fruit");
+    p.s.held = 0;
+    p.s.life.vit.food = 10;
+    let from = p.s.pos;
+    if !p.s.w8c_use_item(0) {
+        p.s.on_use_item(0);
+    }
+    assert!(p.s.life.vit.using.is_some(), "setup: eating");
+    let mut n = 0;
+    while p.s.teleport.is_none() && n < 40 {
+        p.s.vitals_tick();
+        n += 1;
+    }
+    let to = p.s.teleport.expect("eaten: sent elsewhere").1;
+    assert_ne!(to, from, "setup: elsewhere");
+    assert_eq!(p.s.pos, from, "not yet");
+    accept(&mut p);
+    assert_eq!(p.s.pos, to);
 }
 
 /// Scaffolding lets through who is inside it: neither a movement down it nor standing up in it
