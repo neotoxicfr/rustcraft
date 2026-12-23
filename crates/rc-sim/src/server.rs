@@ -616,7 +616,7 @@ impl Server {
                 generator
             })
         });
-        let dim = Dimension::new(&world, &dim_name, height);
+        let dim = Dimension::new(&world, &dim_name, height).with_generator(wgs.generator_type(&dim_name));
         let read = |f: &str| nbtio::read_dat(&world.join("data").join("minecraft").join(f)).ok();
         let rules = read("game_rules.dat").and_then(|v| v.get("data").cloned()).unwrap_or(Nbt::Compound(Vec::new()));
         let clocks_loaded = crate::world_clocks::read(&world, regs.entries("minecraft:world_clock"));

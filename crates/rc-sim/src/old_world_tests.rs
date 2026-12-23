@@ -26,10 +26,10 @@ fn chunk_of_1_16() -> Nbt {
 #[test]
 fn old_chunks_are_refused_before_their_status() {
     let mut old = chunk_of_1_16();
-    assert_eq!(crate::chunk::upgrade(&mut old, OVERWORLD), Err(Skip::OldVersion(2586)));
+    assert_eq!(crate::chunk::upgrade(&mut old, OVERWORLD, None), Err(Skip::OldVersion(2586)));
     assert_eq!(old, chunk_of_1_16(), "an old chunk is left as it is");
     let mut unversioned = Nbt::Compound(vec![("Status".into(), Nbt::String("minecraft:noise".into()))]);
-    assert_eq!(crate::chunk::upgrade(&mut unversioned, OVERWORLD), Err(Skip::OldVersion(-1)));
+    assert_eq!(crate::chunk::upgrade(&mut unversioned, OVERWORLD, None), Err(Skip::OldVersion(-1)));
     let Some(data) = rc_testdata::version_data() else { return };
     let states = crate::states::States::new(&data, Vec::new());
     let h = crate::dimension_height(&data, OVERWORLD);

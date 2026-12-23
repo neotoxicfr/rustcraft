@@ -916,21 +916,19 @@ impl SectionsInRoot {
     }
 }
 
-/// Brings a chunk read from disk in dimension `dimension` to the current data version, as the
-/// game does at every read: true when it was converted (to be written back). A chunk older than
-/// the conversion covers is refused before anything else is looked at (`Skip::OldVersion`), so
-/// it is neither read as unfinished nor empty: never generated again, never rewritten.
-pub fn upgrade(root: &mut Nbt, dimension: &str) -> Result<bool, Skip> {
-    let context = rc_datafix::Context { dimension: Some(dimension), generator: None };
-    let converted = match rc_datafix::upgrade(rc_datafix::FileKind::Chunk, root, &context) {
+/// Brings a chunk read from disk in dimension `dimension`, whose generator is of type `generator`,
+/// to the current data version, as the game does at every read: true when it was converted (to be
+/// written back). A chunk older than the conversion covers is refused before anything else is
+/// looked at (`Skip::OldVersion`), so it is neither read as unfinished nor empty: never generated
+/// again, never rewritten.
+pub fn upgrade(root: &mut Nbt, dimension: &str, generator: Option<&str>) -> Result<bool, Skip> {
+    let context = rc_datafix::Context { dimension: Some(dimension), generator };
+    let converted = match crate::nbtio::upgrade(rc_datafix::FileKind::Chunk, root, &context) {
         rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) => false,
         rc_datafix::Outcome::Upgraded(_) => true,
         rc_datafix::Outcome::TooOld(version) => return Err(Skip::OldVersion(i64::from(version))),
         // Not to be told apart from damaged data: the game treats both the same way.
-        rc_datafix::Outcome::Failed(f) => {
-            let (from, version, step, reason) = (f.from, f.version, f.step, f.reason);
-            return Err(Skip::Corrupt(format!("data of version {from} not converted at {version}.{step}: {reason}")));
-        }
+        rc_datafix::Outcome::Failed(failure) => return Err(Skip::Corrupt(failure.to_string())),
     };
     settle_sections(root)?;
     Ok(converted)
@@ -1008,9 +1006,10 @@ pub(crate) fn saved_biome_cell(
     states: &States,
     h: Height,
     dimension: &str,
+    generator: Option<&str>,
 ) -> Option<u32> {
     // Converted first when older, as the full read does.
-    upgrade(&mut root, dimension).ok()?;
+    upgrade(&mut root, dimension, generator).ok()?;
     let status = root.get("Status").and_then(Nbt::as_str).unwrap_or("");
     if status.strip_prefix("minecraft:").unwrap_or(status) != "full" {
         return None;
@@ -1343,7 +1342,7 @@ mod saved_biome_cell_tests {
     /// The cell as the whole chunk read and converted gives it.
     fn whole_read(root: &Nbt, data: &VersionData, states: &States, section_y: i32, cell: usize) -> Option<u32> {
         let mut root = root.clone();
-        upgrade(&mut root, "minecraft:overworld").ok()?;
+        upgrade(&mut root, "minecraft:overworld", None).ok()?;
         let chunk = parse(root, data, states, H).ok()?;
         Some(chunk.sections[(section_y - H.min_section()) as usize].biomes.get(cell))
     }
@@ -1401,7 +1400,7 @@ mod saved_biome_cell_tests {
         for (label, root) in cases {
             for section_y in H.min_section()..H.min_section() + H.sections as i32 {
                 for cell in 0..SECTION_BIOMES {
-                    let alone = saved_biome_cell(root.clone(), section_y, cell, &states, H, "minecraft:overworld");
+                    let alone = saved_biome_cell(root.clone(), section_y, cell, &states, H, "minecraft:overworld", None);
                     let whole = whole_read(&root, &data, &states, section_y, cell);
                     assert_eq!(alone, whole, "{label}, section {section_y}, cell {cell}");
                     answers.insert(alone);
@@ -1409,7 +1408,7 @@ mod saved_biome_cell_tests {
             }
         }
         assert!(answers.len() >= 4, "several biomes and no answer: {answers:?}");
-        assert!(saved_biome_cell(with(section(0, broken.clone())), -4, 0, &states, H, "minecraft:overworld").is_none(), "skipped");
+        assert!(saved_biome_cell(with(section(0, broken.clone())), -4, 0, &states, H, "minecraft:overworld", None).is_none(), "skipped");
     }
 }
 

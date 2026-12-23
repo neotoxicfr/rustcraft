@@ -251,6 +251,15 @@ pub fn spec_from_nbt(g: &Nbt) -> Option<GenSpec> {
     }
 }
 
+/// The type [`spec_from_nbt`] read these settings from.
+fn generator_type(spec: &GenSpec) -> &'static str {
+    match spec {
+        GenSpec::Noise { .. } => "minecraft:noise",
+        GenSpec::Flat(_) => "minecraft:flat",
+        GenSpec::Debug => "minecraft:debug",
+    }
+}
+
 /// `reports/` folder of the official data generator prepared with the version data
 /// (biome parameter lists).
 pub fn reports_dir(data: &VersionData) -> PathBuf {
@@ -724,7 +733,7 @@ impl Worker {
         Ok(Worker {
             states,
             light,
-            dim: Dimension::new(&s.world, &s.dimension, s.height),
+            dim: Dimension::new(&s.world, &s.dimension, s.height).with_generator(Some(generator_type(&s.spec))),
             height: s.height,
             data: s.data,
             dg,
@@ -1242,7 +1251,7 @@ impl Worker {
         }
         for (q, root) in self.dim.load_raw("region", &on_disk) {
             let Some(mut root) = root else { continue };
-            if crate::chunk::upgrade(&mut root, &self.dim.name).is_ok()
+            if crate::chunk::upgrade(&mut root, &self.dim.name, self.dim.generator.as_deref()).is_ok()
                 && let Some(s) = root.get("structures")
             {
                 self.dg.restore_structures(q.0, q.1, s);
@@ -1493,8 +1502,8 @@ impl Worker {
         {
             let loaded = self.dim.read_raw("region", &terrain);
             let conv = self.conv();
-            let dimension = self.dim.name.as_str();
-            let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, raw)| read_for_generation(&conv, dimension, p, raw)).collect();
+            let dim = &self.dim;
+            let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, raw)| read_for_generation(&conv, dim, p, raw)).collect();
             drop(conv);
             for DiskRead { pos: p, usable, saved_starts, converted, too_old, failed } in read {
                 if let Some(why) = failed {
@@ -2113,8 +2122,8 @@ struct DiskRead {
     failed: Option<String>,
 }
 
-/// Reads disk chunk `pos` of `dimension`, converted first when older.
-fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), raw: crate::world::RawRead) -> DiskRead {
+/// Reads disk chunk `pos` of `dim`, converted first when older.
+fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: crate::world::RawRead) -> DiskRead {
     let mut read = DiskRead { pos, usable: None, saved_starts: None, converted: false, too_old: None, failed: None };
     let mut root = match raw {
         Ok(Some(root)) => root,
@@ -2125,7 +2134,7 @@ fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), raw: c
             return read;
         }
     };
-    match crate::chunk::upgrade(&mut root, dimension) {
+    match crate::chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
         Ok(converted) => {
             read.converted = converted;
             read.saved_starts = saved_starts_proto(&root);

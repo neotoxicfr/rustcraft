@@ -220,9 +220,9 @@ fn an_optimisation_brings_level_dat_up_to_date() {
         ("CustomThing", Nbt::Int(3)),
     ]);
     std::fs::write(world.join("level.dat"), &old).expect("level.dat");
-    let (name, dims) = storage::refresh_level(&world, None, Default::default()).expect("brought up to date");
+    let (name, p) = storage::refresh_level(&world, None, Default::default()).expect("brought up to date");
     assert_eq!(name, "Mine");
-    assert_eq!(dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]);
+    assert_eq!(p.dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]);
     let d = data_of(&world);
     assert_eq!(d.get("DataVersion"), Some(&Nbt::Int(DATA_VERSION)));
     assert_eq!(d.get("Version").and_then(|v| v.get("Id")), Some(&Nbt::Int(DATA_VERSION)));
@@ -266,9 +266,8 @@ fn every_dimension_of_the_world_is_optimised() {
     for dimension in ["minecraft:the_nether", "t:void"] {
         raw_region(&dimension_folder(&world, dimension, "region").join("r.0.0.mca"), &[(0, 2, &good, None)]);
     }
-    let (_, dims) = storage::refresh_level(&world, None, Default::default()).expect("brought up to date");
-    assert_eq!(dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end", "t:void"]);
-    let p = Optimize::new(dims);
+    let (_, p) = storage::refresh_level(&world, None, Default::default()).expect("brought up to date");
+    assert_eq!(p.dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end", "t:void"]);
     storage::optimize(&world, true, &p);
     assert_eq!(p.converted.load(Ordering::Relaxed), 2);
     assert_eq!([0, 1, 2, 3].map(|k| p.dim_progress(k)), [0.0, 0.5, 0.0, 0.5]);

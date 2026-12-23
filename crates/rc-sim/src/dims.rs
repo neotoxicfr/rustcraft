@@ -235,7 +235,8 @@ impl GenSettings {
         self.generator_type(name) == Some("minecraft:debug")
     }
 
-    fn generator_type(&self, name: &str) -> Option<&str> {
+    /// Type of the chunk generator of the dimension `name` (`minecraft:noise`…).
+    pub fn generator_type(&self, name: &str) -> Option<&str> {
         self.dimension(name).and_then(|d| d.get("generator")?.get("type")?.as_str())
     }
 }
@@ -744,7 +745,7 @@ impl Server {
 
     fn new_world(&self, name: &str) -> World {
         let height = self.wgs.height(&self.data, &self.life.pack, name);
-        let dim = Dimension::new(&self.world, name, height);
+        let dim = Dimension::new(&self.world, name, height).with_generator(self.wgs.generator_type(name));
         let forced = crate::commands::cmds_world::read_forced(&dim.dir);
         let portal_tickets = crate::commands::cmds_world::read_portal_tickets(&dim.dir);
         World {

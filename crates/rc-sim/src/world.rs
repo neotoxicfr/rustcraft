@@ -107,6 +107,9 @@ pub struct Dimension {
     pub name: String,
     pub dir: PathBuf,
     pub height: Height,
+    /// Type of its chunk generator (`minecraft:noise`…), told to the conversion of its old chunks;
+    /// `None` when the world's settings say nothing of it.
+    pub(crate) generator: Option<String>,
     /// Flags of the dimension type (data extracted from the game, immutable), read at first
     /// use instead of a name lookup at each call (`RUSTCRAFT_OPT_SIMLIGHTMISC`).
     pub(crate) kind: std::sync::OnceLock<DimKind>,
@@ -176,11 +179,17 @@ impl Dimension {
             name: name.to_owned(),
             dir: dimension_dir(world, name),
             height,
+            generator: None,
             kind: std::sync::OnceLock::new(),
             region_files: Default::default(),
             failed_reads: Default::default(),
             day_cycle: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The same dimension, its chunks made by a generator of type `generator`.
+    pub(crate) fn with_generator(self, generator: Option<&str>) -> Dimension {
+        Dimension { generator: generator.map(str::to_owned), ..self }
     }
 
     /// Region file of a chunk in the folder `sub` (`region`, `entities`, `poi`).
@@ -273,7 +282,7 @@ impl Dimension {
         }
         let file = self.region_files.get(&self.region_dir().join(region_name(x, z))).ok()??;
         let root = file.read_then(local_index(x, z), x, z, plan.read, crate::nbtio::parse_root).ok()??.ok()?;
-        crate::chunk::saved_biome_cell(root, section_y, cell, states, self.height, &self.name)
+        crate::chunk::saved_biome_cell(root, section_y, cell, states, self.height, &self.name, self.generator.as_deref())
     }
 
     /// Loads chunks: grouped by region, one task per region.
@@ -590,7 +599,7 @@ fn chunk_of(
         Ok(r) => r,
         Err(e) => return Load::Skipped(Skip::Corrupt(e.to_string())),
     };
-    let converted = match chunk::upgrade(&mut root, &dim.name) {
+    let converted = match chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
         Ok(converted) => converted,
         Err(s) => return Load::Skipped(s),
     };

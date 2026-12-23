@@ -226,10 +226,12 @@ struct OptimizeTexts {
 
 /// Status line of the optimisation: counting before any pass works, then "upgrading" or
 /// "finishing up" for the pass (entities, points of interest, chunks). A pass still counting
-/// keeps the previous status with its own name, as in the game.
+/// keeps the previous status with its own name, as in the game. A chunk whose conversion failed
+/// ends it all, whatever the pass.
 fn optimize_status(stage: u8, pass: u8) -> String {
     let kind = usize::from(pass).checked_sub(1).and_then(|i| rc_sim::storage::OPTIMIZE_PASSES.get(i));
     match (stage, kind) {
+        (3, _) => "optimizeWorld.stage.failed".to_owned(),
         (0, _) | (_, None) => "optimizeWorld.stage.counting".to_owned(),
         (1, Some((_, k))) => format!("optimizeWorld.stage.upgrading.{k}"),
         (_, Some((_, k))) => format!("optimizeWorld.stage.finished.{k}"),
@@ -252,8 +254,8 @@ impl Optimizing {
     pub fn new(dir: &Path, erase: bool) -> Result<Optimizing, rc_sim::Error> {
         let data = crate::create_world::shared_data();
         let rules = rc_sim::packs::OpenRules { links: Some(crate::servers::allowed_symlinks()), safe_mode: false };
-        let (name, dims) = rc_sim::storage::refresh_level(dir, data.as_deref(), rules)?;
-        let progress = Arc::new(rc_sim::storage::Optimize::new(dims));
+        let (name, progress) = rc_sim::storage::refresh_level(dir, data.as_deref(), rules)?;
+        let progress = Arc::new(progress);
         let p = progress.clone();
         let d = dir.to_owned();
         let thread = std::thread::Builder::new()
@@ -459,5 +461,6 @@ mod tests {
         assert_eq!(optimize_status(2, 2), "optimizeWorld.stage.finished.poi");
         assert_eq!(optimize_status(1, 3), "optimizeWorld.stage.upgrading.chunks");
         assert_eq!(optimize_status(2, 3), "optimizeWorld.stage.finished.chunks");
+        assert_eq!(optimize_status(3, 3), "optimizeWorld.stage.failed");
     }
 }
