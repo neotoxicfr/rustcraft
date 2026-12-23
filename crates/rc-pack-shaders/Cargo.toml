@@ -21,6 +21,7 @@ zip.workspace = true
 [dev-dependencies]
 # What wgpu does with the modules on each system, for the tests without a card.
 naga = { workspace = true, features = ["hlsl-out", "spv-out"] }
+png.workspace = true
 pollster.workspace = true
 rc-testdata.workspace = true
 wgpu = { workspace = true, features = ["naga-ir"] }

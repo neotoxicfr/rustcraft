@@ -36,5 +36,9 @@ under a fingerprint of its own: changing it does not rebuild `data.bin`.
 conversion on NBT files we write, to give the reference outputs of the `rc-datafix` comparison
 tests (`docs/specs/datafix.md`, Proof). Its tests: `test_oracle.py`, in the same folder.
 
+`atlas_oracle/` (development tool, run by hand through its `oracle.py`) has the game place the images
+of its atlases, with or without packs, or pieces of any size, and prints the places and fingerprints that the
+tests of the two-dimensional atlases compare with (`docs/specs/resource-packs.md`, § 6.2).
+
 `reference/` (development tool, run through `tools/compare/reference.py`) starts the game's own
 server code to play scenes and record what happens at each tick: see `tools/compare/README.md`.

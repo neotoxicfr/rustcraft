@@ -213,20 +213,25 @@ fn scale_alpha(img: &mut Image, desired: f32, reference: f32, bias: f32) {
 }
 
 /// Levels 0 to `levels` of an image (whole strip for an animated texture), like the game.
-pub fn generate(mut base: Image, levels: u32, strategy: Strategy, bias: f32) -> Vec<Image> {
+pub fn generate(base: Image, levels: u32, strategy: Strategy, bias: f32) -> Vec<Image> {
+    generate_filled(base, levels, strategy, bias, true)
+}
+
+/// [`generate`]; `fill`: false for the images of items, whose empty pixels the game leaves as they are.
+pub(crate) fn generate_filled(mut base: Image, levels: u32, strategy: Strategy, bias: f32, fill: bool) -> Vec<Image> {
     let strategy = match strategy {
         Strategy::Auto if base.rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 0) => Strategy::Cutout,
         Strategy::Auto => Strategy::Mean,
         s => s,
     };
     match strategy {
-        Strategy::Cutout | Strategy::StrictCutout => solidify(&mut base),
-        Strategy::DarkCutout => fill_dark(&mut base),
+        Strategy::Cutout | Strategy::StrictCutout if fill => solidify(&mut base),
+        Strategy::DarkCutout if fill => fill_dark(&mut base),
         _ => {}
     }
     let cutout = matches!(strategy, Strategy::Cutout | Strategy::StrictCutout | Strategy::DarkCutout);
     let reference = if strategy == Strategy::StrictCutout { 0.3 } else { 0.5 };
-    let original = if cutout { coverage(&base, reference, 1.0) } else { 0.0 };
+    let original = if cutout && levels > 0 { coverage(&base, reference, 1.0) } else { 0.0 };
     let mut out = vec![base];
     for _ in 1..=levels {
         let last = out.last().expect("level");

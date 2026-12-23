@@ -1,6 +1,9 @@
 //! Shaders and screen effects of the packs (`docs/specs/resource-packs.md` § 6.1), judged while the resources load:
 //! like in the game, one refused shader fails the whole load. Nothing runs for packs without any.
 
+#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+pub(crate) mod atlas;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
@@ -107,3 +110,5 @@ pub(crate) fn verdict_of_the_game(install: &rc_data::Install, replaced: &Replace
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod tests_ecarts_sh13;
