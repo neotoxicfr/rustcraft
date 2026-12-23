@@ -544,6 +544,9 @@ impl crate::App {
         if !chat_takes_mouse(self.chat.is_open(), self.menus.is_open(), dialog) {
             return false;
         }
+        if matches!(event, WindowEvent::MouseInput { .. }) {
+            self.chat.note_navigation(false);
+        }
         match event {
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 if let Some(m) = self.gui_mouse() {

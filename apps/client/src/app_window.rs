@@ -39,8 +39,13 @@ impl ApplicationHandler for App {
         if self.reload_blocks_input(&event)
             || self.links_window_event(&event)
             || self.pack_prompt_window_event(&event)
-            || self.pack_screen_window_event(&event)
         {
+            return;
+        }
+        // A server dialog takes the place of the packs, advancements, statistics and F3 options screens
+        // and of the loading screen: not drawn (`app_frame.rs`), they get no input either.
+        let dialog = self.exact.dialog.is_some();
+        if !dialog && self.pack_screen_window_event(&event) {
             return;
         }
         if !self.menus.is_open() && self.dialog_window_event(&event) {
@@ -85,12 +90,12 @@ impl ApplicationHandler for App {
             ref e @ (WindowEvent::MouseInput { .. }
             | WindowEvent::MouseWheel { .. }
             | WindowEvent::CursorMoved { .. })
-                if self.debug.options_open() =>
+                if self.debug.options_open() && !dialog =>
             {
                 self.debug_options_mouse(e);
             }
             // Text validated by the IME: typing in the field of the debug options screen.
-            ref e @ WindowEvent::Ime(_) if self.debug.options_open() => {
+            ref e @ WindowEvent::Ime(_) if self.debug.options_open() && !dialog => {
                 if let (Some(t), Some(s)) = (ime::commit(e), &mut self.debug.options_screen) {
                     let mut ev = Vec::new();
                     s.panel.typed(t, &mut ev);

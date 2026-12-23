@@ -173,7 +173,7 @@ impl App {
             }
         }
         // Server packs prompt and resource loading screen (`reload.rs`).
-        self.packs.draw(&mut r.gui, &q, &self.options, mouse);
+        self.packs.draw(&mut r.gui, &q, &self.options, mouse, dialog_open);
         r.show_panorama = true;
         // Partly released (24 MB of VRAM): reloaded from the resource cache on return.
         if r.panorama.is_none()
@@ -238,7 +238,7 @@ impl App {
 
     /// Input meant for the screens outside a world (menus closed); true if the event is consumed.
     pub(crate) fn front_window_event(&mut self, event: &WindowEvent) -> bool {
-        if !self.front.is_open() || self.menus.is_open() {
+        if !self.front.is_open() || self.menus.is_open() || self.exact.dialog.is_some() {
             return false;
         }
         let actions = match event {
@@ -949,7 +949,8 @@ impl App {
     }
 
     /// World of the player loaded (for `player_loaded`): end of the loading screen (§ 4.3),
-    /// mouse captured when it closes (outside test scripts).
+    /// mouse captured when it closes (outside test scripts), unless a screen is shown (a dialog the
+    /// server sent on arrival, the chat).
     pub(crate) fn world_loaded(&mut self) -> bool {
         // Eye block of the player (the camera at loading); its column meshed and appeared enough
         // (fade ≥ 0.3). Without a renderer (no window yet), the received column is enough.
@@ -964,8 +965,8 @@ impl App {
         let ready = level_ready(cam[1], height, self.env.game_mode == 3, self.hud.dead(), shown);
         let was_open = self.front.is_open();
         let done = self.front.loading_done(ready);
-        if done && was_open && !self.front.is_open() && !self.front.direct && !self.chat.is_open() {
-            self.grab(true);
+        if done && was_open && !self.front.direct {
+            self.mouse_to_game();
         }
         done
     }

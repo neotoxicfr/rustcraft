@@ -58,7 +58,7 @@ impl App {
         self.creative_ui.open = false;
         self.creative_ui.bar_drag = false;
         self.inventory.carried = None;
-        self.grab(true);
+        self.mouse_to_game();
     }
 
     /// Window resized: the open screen is laid out again like the game's (`bundle::screen_init`);

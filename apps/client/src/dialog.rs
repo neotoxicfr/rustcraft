@@ -2008,6 +2008,13 @@ fn follow(action: Option<&str>, configuration: bool) -> Follow {
     }
 }
 
+/// Actions that change nothing before the next screen. A suggestion is one, even over the open chat: the
+/// game writes it in the input field the chat had, and the chat comes back with a new field holding the
+/// text typed when the dialog took its place.
+fn without_effect(action: &str) -> bool {
+    action == "suggest_command"
+}
+
 /// A command with a signed argument can only be suggested in the chat when nothing else is to be
 /// shown next: the dialog closes on the world, and the player may send commands.
 pub(crate) fn suggest_allowed(after: After, under: Top, commands: bool) -> bool {
@@ -2029,6 +2036,12 @@ impl App {
     /// The game shows a screen by itself (loading of a world, container, book, sign, death, end) or
     /// closes the one shown: the dialog and the chat leave.
     pub(crate) fn leave_dialog_and_chat(&mut self) {
+        if self.exact.dialog.is_some() {
+            // The screens it had taken the place of do not come back either.
+            self.progress.screen = None;
+            self.packs.screen = None;
+            self.debug.options_screen = None;
+        }
         if self.chat.is_open() {
             self.cmd.close(&mut self.chat);
         }
@@ -2053,8 +2066,11 @@ impl App {
             Some(s) => s.hand_over(&mut next),
             // In place of the screen shown, which comes back when the dialog closes.
             None => {
-                next.keyboard = self.menus.set_aside();
+                let in_chat = !self.menus.is_open() && self.chat.navigated();
+                next.keyboard = self.menus.set_aside() || in_chat;
                 self.chat.reset_scroll();
+                self.progress_covered();
+                self.debug.switcher = None;
             }
         }
         self.chat.confirm = None;
@@ -2131,9 +2147,7 @@ impl App {
             self.cmd.open(&mut self.chat);
             self.commands_send();
         }
-        if self.front.in_world && self.pause_top() == Top::None {
-            self.grab(true);
-        }
+        self.mouse_to_game();
     }
 
     /// Screen after an action, according to `after`; `anew`: the dialog, if it is the one, is shown
@@ -2188,12 +2202,7 @@ impl App {
                 "custom" => {
                     let _ = self.session.link.send_custom_click_action(config, &e.value, e.nbt.as_ref());
                 }
-                // Suggestion: only when the next screen is the chat, in place of its text.
-                "suggest_command" => {
-                    if after == After::Close && self.screen_under_dialog() == Top::Chat {
-                        self.chat.insert_text(&e.value, true);
-                    }
-                }
+                a if without_effect(a) => {}
                 other => eprintln!("dialog: action without effect ({other})"),
             }
         }
@@ -2231,7 +2240,7 @@ impl App {
                 true
             }
             Outcome::Disconnect => {
-                self.exact.dialog = None;
+                self.leave_dialog_and_chat();
                 self.front.kicked = Some(Component::translate("menu.custom_screen_info.disconnect", vec![]));
                 self.session_end("dialog");
                 true

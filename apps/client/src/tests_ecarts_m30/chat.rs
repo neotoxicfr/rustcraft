@@ -46,3 +46,35 @@ fn chat_double_click_ignores_a_one_pixel_move() {
     c.press_field(&gui, (20.0, y), false, t0 + ms(100));
     assert_eq!(c.selected(), "");
 }
+
+/// Back after a dialog, the arrow up recalls the last message again, wherever the player was in the
+/// history; before, it went on from there.
+#[test]
+fn the_history_starts_again_when_the_chat_comes_back() {
+    let mut c = Chat::default();
+    c.open("");
+    c.history = ["one", "two", "three"].map(str::to_owned).to_vec();
+    c.shown_again();
+    let value = |c: &Chat| c.input.as_ref().expect("open").value();
+    assert!(c.history_step(-1) && c.history_step(-1));
+    assert_eq!(value(&c), "two");
+    c.shown_again();
+    assert_eq!(value(&c), "two", "text kept");
+    assert!(c.history_step(-1));
+    assert_eq!(value(&c), "three");
+}
+
+/// Tab or an arrow as the last input of the chat gives the focus to the first component of the dialog
+/// that takes its place; a click since then does not.
+#[test]
+fn the_chat_remembers_a_navigation_key() {
+    let mut c = Chat::default();
+    c.note_navigation(true);
+    assert!(!c.navigated(), "chat closed");
+    c.open("");
+    assert!(!c.navigated());
+    c.note_navigation(true);
+    assert!(c.navigated());
+    c.note_navigation(false);
+    assert!(!c.navigated());
+}

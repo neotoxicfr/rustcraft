@@ -24,6 +24,8 @@ pub(crate) struct DrawCtx<'a> {
     pub assets: &'a rc_assets::Assets,
     pub blur: i32,
     pub time: f64,
+    /// A server dialog is shown.
+    pub dialog: bool,
 }
 
 /// Input forwarded to the open screen (interface units).
@@ -71,6 +73,12 @@ impl Progression {
         self.screen = None;
     }
 
+    /// The open screen, drawn and given the input; none under a server dialog, which takes its place
+    /// until it closes.
+    fn visible(&mut self, dialog: bool) -> Option<&mut Screen> {
+        self.screen.as_mut().filter(|_| !dialog)
+    }
+
     pub fn draw(
         &mut self,
         gui: &mut Gui,
@@ -79,6 +87,9 @@ impl Progression {
         ctx: &DrawCtx<'_>,
         mouse: Option<(f32, f32)>,
     ) {
+        if self.visible(ctx.dialog).is_none() {
+            return;
+        }
         match &mut self.screen {
             Some(Screen::Advancements(s)) => s.draw(gui, q, it, &mut self.adv, ctx.assets, ctx.blur, mouse, ctx.time),
             Some(Screen::Stats(s)) => s.draw(gui, q, it, &self.stats, ctx.blur, mouse, ctx.time),
@@ -202,8 +213,18 @@ impl App {
         self.set_progress_cursor(Cursor::Default);
         if !parent || !self.menus.is_open() {
             self.menus.close_all();
-            self.grab(true);
+            self.mouse_to_game();
         }
+    }
+
+    /// A server dialog takes the place of the screen, which comes back when it closes.
+    pub(crate) fn progress_covered(&mut self) {
+        match &mut self.progress.screen {
+            Some(Screen::Advancements(s)) => s.cover(),
+            Some(Screen::Stats(s)) => s.release(),
+            None => return,
+        }
+        self.progress_flush();
     }
 
     /// Pending packets, click sounds, cursor.
@@ -245,6 +266,9 @@ impl App {
     pub(crate) fn progress_tick(&mut self) {
         let mouse = self.gui_mouse();
         let Some(r) = &self.renderer else { return };
+        if self.progress.visible(self.exact.dialog.is_some()).is_none() {
+            return;
+        }
         match &mut self.progress.screen {
             Some(Screen::Advancements(s)) => s.tick(&r.gui, &mut self.progress.adv, mouse),
             Some(Screen::Stats(_)) => {}
@@ -328,8 +352,10 @@ impl App {
             return false;
         }
         let mouse = self.gui_mouse();
-        if let Some(Screen::Stats(s)) = &mut self.progress.screen {
-            s.mods = self.mods;
+        match self.progress.visible(self.exact.dialog.is_some()) {
+            Some(Screen::Stats(s)) => s.mods = self.mods,
+            Some(Screen::Advancements(_)) => {}
+            None => return false,
         }
         let input = match event {
             WindowEvent::KeyboardInput { event: k, .. } => {
@@ -359,6 +385,10 @@ impl App {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/progress_app.rs"]
+mod tests_ecarts_m30;
 
 #[cfg(test)]
 mod tests {

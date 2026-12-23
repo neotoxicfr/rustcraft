@@ -530,7 +530,7 @@ impl crate::App {
             Some(_) => {}
             None => return,
         }
-        self.grab(true);
+        self.mouse_to_game();
     }
 
     /// Opens a screen outside a container.
@@ -766,7 +766,7 @@ impl crate::App {
             && matches!(self.inventory.container.as_ref().map(|c| c.kind), Some(Kind::Special(Sp::Lectern)));
         if !lectern && matches!(&self.special.overlay, Some(Overlay::Book(b)) if b.is_lectern()) {
             self.special.overlay = None;
-            self.grab(true);
+            self.mouse_to_game();
         }
         if let Some(c) = &self.inventory.container
             && let Kind::Special(s) = c.kind

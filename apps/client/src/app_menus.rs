@@ -21,7 +21,7 @@ impl App {
         self.bundle_close();
         self.inventory.container = None;
         self.screens.hide();
-        self.grab(true);
+        self.mouse_to_game();
     }
 
     /// Clicks produced by the screen: prediction and sending, in order.
@@ -178,6 +178,10 @@ impl App {
 
     /// Input field key (keyboard or test script).
     pub(crate) fn chat_input(&mut self, k: commands::Key) {
+        use commands::Key as K;
+        if matches!(k, K::Tab { .. } | K::Left | K::Right | K::Move { .. } | K::Up | K::Down) {
+            self.chat.note_navigation(true);
+        }
         let outcome = self.cmd.key(&mut self.chat, k);
         self.commands_send();
         match outcome {
@@ -238,9 +242,8 @@ impl App {
     pub(crate) fn menu_actions(&mut self, actions: Vec<menus::Action>) {
         for a in actions {
             match a {
-                // Back to the open chat (restrictions screen): mouse left free.
-                menus::Action::Resume if self.chat.is_open() => {}
-                menus::Action::Resume => self.grab(true),
+                // Not back to the open chat (restrictions screen): mouse left free.
+                menus::Action::Resume => self.mouse_to_game(),
                 // Closing on the client side, back to the server list (`flow.rs`).
                 menus::Action::Disconnect => self.disconnect_to_menu(),
                 menus::Action::Changed => self.apply_options(),
@@ -329,11 +332,16 @@ impl App {
         let lost =
             self.unfocused_at.is_some_and(|t| t.elapsed().as_millis() > 500) && self.options.b("pauseOnLostFocus");
         // Automatic captures: no pause if the window loses focus.
-        if lost && self.positioned && self.capture.is_none() && !self.quit_after_capture && !launch::background() {
+        // Over the world alone: a screen shown (dialog included) stays, the menu opens once it closes.
+        if lost
+            && self.positioned
+            && self.capture.is_none()
+            && !self.quit_after_capture
+            && !launch::background()
+            && self.no_screen()
+        {
             self.unfocused_at = None;
-            if !self.screens.open && self.death.is_none() && self.chat.input.is_none() {
-                self.open_pause(false);
-            }
+            self.open_pause(false);
         }
         self.progress_tick();
         self.world_menus_tick();

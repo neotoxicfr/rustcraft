@@ -246,7 +246,7 @@ impl crate::App {
     /// F3+F6: closes the options screen if it is open, otherwise closes the current screen and opens it.
     pub(crate) fn debug_options_toggle(&mut self) {
         if self.debug.options_screen.take().is_some() {
-            self.grab(true);
+            self.mouse_to_game();
             return;
         }
         if self.menus.is_open() {
@@ -274,7 +274,7 @@ impl crate::App {
         }
         if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
             self.debug.options_screen = None;
-            self.grab(true);
+            self.mouse_to_game();
             return true;
         }
         let mut ev = Vec::new();
@@ -354,7 +354,7 @@ impl crate::App {
             match e {
                 Event::Press(DONE) => {
                     self.debug.options_screen = None;
-                    self.grab(true);
+                    self.mouse_to_game();
                     return;
                 }
                 Event::Press(DEFAULT) => self.debug.load_profile(Profile::Default),

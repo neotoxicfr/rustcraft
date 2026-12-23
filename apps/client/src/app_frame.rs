@@ -549,6 +549,7 @@ impl App {
                 assets: &self.assets,
                 blur: self.options.i("menuBackgroundBlurriness"),
                 time: self.started.elapsed().as_secs_f64(),
+                dialog: dialog_open,
             };
             self.progress.draw(&mut r.gui, &q, &items, &ctx, screen_mouse);
             // Autosave indicator (singleplayer, `world_list.rs`): above the open screen,
@@ -597,20 +598,23 @@ impl App {
                 widgets::request_cursor(widgets::Cursor::Hand);
             }
             // End screen (`win_screen.rs`): alone, on the End portal background.
-            if let Some(w) = &mut self.win {
+            if let Some(w) = &mut self.win
+                && !dialog_open
+            {
                 let (ww, wh) = r.size();
                 r.gui.begin(ww, wh);
                 w.draw(&mut r.gui, &q, self.exact.rate.tick_len());
             }
             // World loading screen (`flow.rs`): alone, on the panorama. Not drawn under the opaque
             // loading screen, like the game: the title screen's opening fade starts after it.
-            if self.front.is_open() && !self.packs.screens_hidden() {
+            // A dialog received meanwhile takes its place.
+            if self.front.is_open() && !self.packs.screens_hidden() && !dialog_open {
                 let (ww, wh) = r.size();
                 r.gui.begin(ww, wh);
                 self.front.draw(&mut r.gui, &q, &self.options, screen_mouse, self.started.elapsed().as_secs_f64());
             }
             // Server pack prompt, resource loading screen (`reload.rs`).
-            self.packs.draw(&mut r.gui, &q, &self.options, screen_mouse);
+            self.packs.draw(&mut r.gui, &q, &self.options, screen_mouse, dialog_open);
             if debug_text {
                 self.debug.draw(&mut r.gui, &q, (ww, wh), self.options.i("debugGuiScale"), self.options.i("maxFps"));
             }
@@ -638,7 +642,9 @@ impl App {
             }
             let (scale, time) = (self.options.i("debugGuiScale"), self.started.elapsed().as_secs_f64());
             self.debug.menu_blur = self.options.i("menuBackgroundBlurriness");
-            self.debug.draw_options(&mut r.gui, &q, screen_mouse, scale, time);
+            if !dialog_open {
+                self.debug.draw_options(&mut r.gui, &q, screen_mouse, scale, time);
+            }
             // IME composition of the focused field: over the interface, under the tooltips (`ime.rs`).
             ime::finish_frame(&mut r.gui, &q);
         }

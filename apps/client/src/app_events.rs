@@ -129,8 +129,8 @@ impl App {
                 self.ev.totem.reset();
                 self.ev.reset_world();
                 self.act.reset_world();
-                if self.death.take().is_some() && !self.front.is_open() {
-                    self.grab(true);
+                if self.death.take().is_some() {
+                    self.mouse_to_game();
                 }
                 let names = std::mem::take(&mut self.biome_names);
                 self.env.join(&self.data, &dimension, &names, flat);
@@ -234,9 +234,7 @@ impl App {
                 self.leave_dialog_and_chat();
                 if shown {
                     self.screens.hide();
-                    if self.pause_top() == crate::pause::Top::None {
-                        self.grab(true);
-                    }
+                    self.mouse_to_game();
                 }
             }
             ev @ (Event::MerchantOffers(_)

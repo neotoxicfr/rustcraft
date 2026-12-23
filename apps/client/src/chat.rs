@@ -182,6 +182,8 @@ pub struct Input {
     focus: Instant,
     history_pos: usize,
     history_buffer: String,
+    /// The last input was Tab or an arrow, not the mouse.
+    navigated: bool,
     /// Draft restored, not yet modified: grey italic, Backspace erases everything.
     pub is_draft: bool,
     /// Length limit in UTF-16 units: `MAX_INPUT` for the chat; the command block editor mirrors
@@ -203,6 +205,7 @@ impl Input {
             focus: Instant::now(),
             history_pos: 0,
             history_buffer: String::new(),
+            navigated: false,
             is_draft,
             max: MAX_INPUT,
         }
@@ -803,11 +806,27 @@ impl Chat {
         self.last_click = Default::default();
     }
 
-    /// The chat is the screen shown again after another one: text kept, cursor at its end.
+    /// Tab or an arrow pressed in the open chat, or a mouse button.
+    pub fn note_navigation(&mut self, key: bool) {
+        if let Some(i) = &mut self.input {
+            i.navigated = key;
+        }
+    }
+
+    /// The last input of the open chat was Tab or an arrow: the screen shown next gives the focus to
+    /// its first component.
+    pub fn navigated(&self) -> bool {
+        self.input.as_ref().is_some_and(|i| i.navigated)
+    }
+
+    /// The chat is the screen shown again after another one: text kept, cursor at its end, the arrows
+    /// start again from the last message sent.
     pub fn shown_again(&mut self) {
+        let newest = self.history.len();
         if let Some(i) = &mut self.input {
             let text = std::mem::take(&mut i.text);
             i.set(text, usize::MAX);
+            i.history_pos = newest;
         }
         self.dragging = false;
         self.last_click = Default::default();

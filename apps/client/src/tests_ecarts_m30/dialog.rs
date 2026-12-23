@@ -329,3 +329,19 @@ fn a_menu_comes_back_after_the_dialog() {
     menus.bring_back();
     assert!(menus.is_open() && !menus.is_aside());
 }
+
+/// A suggestion of a dialog opened over the chat is lost, like in the game: the chat comes back with what
+/// was being typed. Before, the suggestion replaced it.
+#[test]
+fn a_suggestion_does_not_replace_the_text_of_the_chat_under_the_dialog() {
+    let mut chat = crate::chat::Chat::default();
+    chat.open("abc");
+    if !without_effect("suggest_command") {
+        chat.insert_text("/help", true);
+    }
+    chat.shown_again();
+    assert_eq!(chat.input.as_ref().map(crate::chat::Input::value).as_deref(), Some("abc"));
+    for other in ["run_command", "open_url", "copy_to_clipboard", "custom", "show_dialog"] {
+        assert!(!without_effect(other), "{other}");
+    }
+}
