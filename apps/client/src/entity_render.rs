@@ -2248,9 +2248,9 @@ const SRC_BLOCK_CENTER: u8 = 0x10;
 /// Drawing order: opaques (cutouts, opaques, dissolve) with the patterns and the separate glints
 /// that lie on them, then translucents and effects. In classic rendering, the game's translucent
 /// phase draws the translucent entity models (including the ghost of an invisible entity), then the
-/// free geometry, and only then the translucent items and moving blocks (sorted among themselves
+/// lightning, and only then the translucent items and moving blocks (sorted among themselves
 /// from farthest to nearest): a slime shows behind a stained glass held in front of it. The water
-/// mask comes last.
+/// mask comes last. Not here: the rays of a dying dragon, drawn after all of this.
 const PASS_ORDER: [usize; PASSES] = [
     0,
     PASS_CUTOUT_CULL,

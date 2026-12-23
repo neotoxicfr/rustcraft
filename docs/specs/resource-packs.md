@@ -450,8 +450,9 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the 
   - Order: what does not blend; the patterns, the cracks of an armour and the separate glints on them; what blends, the
     shadows first, from the farthest entity to the nearest, the faces of a piece too; the translucent items and blocks;
     the water masks.
-  - What lies on something else is nearer to the eye by 1/4096 of its distance (armours, heads, shulkers, shadows), what
-    hangs on a wall as much further, by the matrix `ModelViewMat`; in a screen, neither.
+  - What lies on something else is nearer to the eye by 1/4096 of its distance (armours, heads, the shulker, shadows; not
+    the box of the shulker), what hangs on a wall as much further, by the matrix `ModelViewMat`. In a screen the game moves
+    them by 1/512 in depth instead; ours stay where they are, which is not seen.
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
 

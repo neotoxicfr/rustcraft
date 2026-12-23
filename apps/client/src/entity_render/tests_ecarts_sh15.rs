@@ -21,6 +21,9 @@ use rc_proto_v777::item::ItemStack;
 /// The one that the kit makes our pipelines for.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 
+/// Overlay of what is neither hurt nor about to blow.
+const UNHURT: u32 = 10 << 16;
+
 /// Shaders of `pack`, that the game accepts, and the resources of the game with it.
 fn accepted(pack: &std::path::Path) -> Option<(Arc<PackShaderSources>, rc_assets::Assets)> {
     let install = installed()?;
@@ -183,7 +186,7 @@ fn scenes(k: &mut Kit) -> Vec<(&'static str, Entity)> {
         add(plain, plain, &mut |_| {});
     }
     add("wind charge", "wind_charge", &mut |e| e.age = 20);
-    add("slime", "slime", &mut |e| e.meta.insert(16, Meta::Int(3)));
+    add("slime", "slime", &mut |e| e.meta.insert(18, Meta::Int(3)));
     add("charged creeper", "creeper", &mut |e| e.meta.insert(17, Meta::Bool(true)));
     add("hurt creeper", "creeper", &mut |e| e.hurt_time = 5);
     add("dying dragon", "ender_dragon", &mut |e| e.death_time = 100);
@@ -509,4 +512,135 @@ fn nothing_changes_without_such_a_pack() {
     let Some((shaders, _)) = accepted(&pack) else { return };
     let (packs, left_out) = PackShaders::new(&device, &shaders, FORMAT, &[Family::Entities]);
     assert!(packs.is_none() && left_out.is_empty());
+}
+
+/// Models of blocks, placed and held: same image as ours, and the materials that the game gives them. A box has the
+/// images of a shulker, not its place a little nearer to the eye.
+#[test]
+fn models_of_blocks_are_the_same_too() {
+    use Material::*;
+    let Some(install) = installed() else { return };
+    let Some(loaded) = accepted(&witness_pack(&install, "entities-blocks")) else { return };
+    let Some(mut k) = kit() else { return };
+    ready(&mut k, &loaded.1);
+    let mut packs = on_card(&k, &loaded, FORMAT);
+    let mut wrong = Vec::new();
+    let mut same = |k: &mut Kit, what: String, expected: &[Material]| {
+        let ours = by_us(k, FORMAT, Part::World);
+        let (theirs, materials) = by_the_packs(k, &mut packs, FORMAT, Part::World);
+        let (drawn, far) = compared(&ours, &theirs);
+        eprintln!("{what}: {drawn} pixels, {far} differ, {materials:?}");
+        if drawn < 20 || far > 0 || materials != expected.iter().copied().collect() {
+            wrong.push((what, drawn, far, materials));
+        }
+    };
+
+    let shulker = spawn(&k, "shulker", 1, |e| (e.pos[2], e.pos_o[2]) = (3.0, 3.0));
+    k.draw(&shulker);
+    same(&mut k, "shulker".into(), &[CutoutNearer]);
+
+    let nothing = spawn(&k, "marker", 2, |_| {});
+    let root = Mat4::from_translation(Vec3::new(0.0, 64.5, 2.5));
+    for (block, expected) in [
+        ("shulker_box", &[Cutout][..]),
+        ("red_shulker_box", &[Cutout]),
+        ("chest", &[CutoutCulled]),
+        ("bell", &[Solid]),
+        ("white_banner", &[Solid, Pattern]),
+        ("zombie_head", &[CutoutNearer]),
+        // Of nobody.
+        ("player_head", &[CutoutNearer]),
+        ("decorated_pot", &[Solid]),
+        ("conduit", &[Solid]),
+        ("enchanting_table", &[Solid]),
+        ("copper_golem_statue", &[Cutout]),
+    ] {
+        k.draw(&nothing);
+        let state = k.r.source.default_state_of(&format!("minecraft:{block}")).expect(block);
+        assert!(k.r.push_block(state, root, 0xf0f0, UNHURT));
+        // In the world, like what the placed blocks have.
+        k.r.hand_from = std::array::from_fn(|i| k.r.instances[i].len());
+        same(&mut k, format!("{block}, placed"), expected);
+    }
+
+    // The zombie is of the first material.
+    for (item, expected) in [
+        ("shulker_box", &[Cutout][..]),
+        ("red_shulker_box", &[Cutout]),
+        ("chest", &[Cutout, CutoutCulled]),
+        ("white_banner", &[Cutout, Solid, Pattern]),
+        ("zombie_head", &[Cutout, CutoutNearer]),
+        ("player_head", &[Cutout, Translucent]),
+        ("decorated_pot", &[Cutout, Solid]),
+        ("conduit", &[Cutout, Solid]),
+        ("copper_golem_statue", &[Cutout]),
+    ] {
+        let held = stack(&k, &format!("minecraft:{item}"), &[]);
+        let holder = spawn(&k, "zombie", 3, |e| {
+            (e.pos[2], e.pos_o[2]) = (3.0, 3.0);
+            e.equipment[0] = held.clone();
+        });
+        let bare = spawn(&k, "zombie", 3, |e| (e.pos[2], e.pos_o[2]) = (3.0, 3.0));
+        k.draw(&bare);
+        let without = by_us(&mut k, FORMAT, Part::World);
+        k.draw(&holder);
+        assert_ne!(by_us(&mut k, FORMAT, Part::World), without, "{item} is not seen");
+        same(&mut k, format!("{item}, held"), expected);
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A slime behind a stained glass that an entity shows is seen through it: the glass, drawn first, hid it.
+#[test]
+fn a_slime_is_seen_through_a_stained_glass() {
+    let Some(mut k) = kit() else { return };
+    let glass = k.r.source.default_state_of("minecraft:red_stained_glass").expect("glass");
+    let slime = spawn(&k, "slime", 1, |e| {
+        e.meta.insert(18, Meta::Int(3));
+        (e.pos[2], e.pos_o[2]) = (1.5, 1.5);
+    });
+    let nothing = spawn(&k, "marker", 2, |_| {});
+    let mut image = |seen: &Entity, glazed: bool| {
+        k.draw(seen);
+        if glazed {
+            assert!(k.r.push_block(glass, Mat4::from_translation(Vec3::new(0.0, 64.0, 3.0)), 0xf0f0, UNHURT));
+            k.r.hand_from = std::array::from_fn(|i| k.r.instances[i].len());
+        }
+        by_us(&mut k, FORMAT, Part::World)
+    };
+    let [slime_alone, glass_alone, both] = [image(&slime, false), image(&nothing, true), image(&slime, true)];
+    let empty = [255; 4];
+    let pixels = slime_alone.as_chunks().0.iter().zip(glass_alone.as_chunks().0).zip(both.as_chunks::<4>().0);
+    let through: Vec<_> = pixels.filter(|((slime, glass), _)| **slime != empty && **glass != empty).collect();
+    let hidden = through.iter().filter(|((_, glass), both)| glass == both).count();
+    assert!(through.len() > 60 && hidden == 0, "{hidden} of {}", through.len());
+}
+
+/// A reload without the pack gives back all the memory that its programs, its atlases and its images took.
+#[test]
+fn a_reload_without_the_pack_keeps_nothing_of_it() {
+    let Some(install) = installed() else { return };
+    let Some(loaded) = accepted(&witness_pack(&install, "entities-released")) else { return };
+    let Some(mut k) = kit() else { return };
+    let (device, queue) = k.gpu.clone();
+    let allocated = || {
+        queue.submit([]);
+        crate::render::wait_for_released_gpu_memory(&device);
+        device.generate_allocator_report().map(|report| report.total_allocated_bytes)
+    };
+    let zombie = spawn(&k, "zombie", 7, |_| {});
+    k.draw(&zombie);
+    // Twice: our own buffers have their size.
+    let before = [(); 2].map(|()| by_us(&mut k, FORMAT, Part::World));
+    let Some(bare) = rc_testdata::need(allocated(), "GPU allocator report") else { return };
+    let mut packs = on_card(&k, &loaded, FORMAT);
+    k.draw(&zombie);
+    by_the_packs(&mut k, &mut packs, FORMAT, Part::World);
+    let (names, with) = (packs.atlases.as_ref().expect("atlases").names().len(), allocated().expect("report"));
+    drop(packs);
+    k.draw(&zombie);
+    assert_eq!(by_us(&mut k, FORMAT, Part::World), before[1]);
+    let after = allocated().expect("report");
+    eprintln!("{names} atlases: {bare} bytes, {with} with the pack, {after} without");
+    assert!(names == 7 && with > bare + (1 << 20) && after <= bare, "{bare} bytes, {with}, then {after}");
 }

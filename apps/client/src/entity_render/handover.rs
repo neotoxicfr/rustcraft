@@ -119,7 +119,8 @@ fn of_model(layer: &str, equipment: bool, pass: usize, light: u32, image: &str) 
         0 if SKULLS.iter().any(|skull| skull.1 == layer) && image.starts_with("entity/") => {
             near(Material::CutoutNearer)
         }
-        0 if image.starts_with("entity/shulker/") && image != "entity/shulker/spark" => plain(Material::CutoutNearer),
+        // The box of the same images is not: it stays where it is.
+        0 if layer == "minecraft:shulker#main" => plain(Material::CutoutNearer),
         0 => plain(Material::Cutout),
         1 if worn => near(Material::Cracks),
         1 if light & LIGHT_EMISSIVE != 0 => plain(Material::Emissive),
@@ -146,10 +147,10 @@ fn of_special(kind: u16, pass: usize, light: u32, image: &str) -> Material {
     match kind {
         _ if pass == 6 => Material::ShieldGlint,
         _ if is_pattern(image) => Material::Pattern,
-        1 | 6 => Material::CutoutNearer,
+        1 => Material::CutoutNearer,
         2 => Material::Translucent,
         5 => Material::CutoutCulled,
-        10 => Material::Cutout,
+        6 | 10 => Material::Cutout,
         _ if glint => Material::SolidGlint,
         _ => Material::Solid,
     }
