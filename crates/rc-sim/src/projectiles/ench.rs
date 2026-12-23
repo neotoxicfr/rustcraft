@@ -4,6 +4,7 @@
 //! loyalty, riptide, quick charge, flame (`projectile_spawned`), lure and luck of the sea.
 //! Values per level and conditions evaluated like the game (useful subset here).
 
+use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
 use crate::player::Stack;
@@ -34,15 +35,25 @@ pub fn slot_in_group(group: &str, slot: &str) -> bool {
     }
 }
 
-/// The stack carries an enchantment whose definition has the effect component `component`.
+/// The stack carries an enchantment whose definition has the effect component `component`. Its
+/// enchantments are read in place, the stack's own or else the item's default: a mob standing by
+/// armor it refuses asks at every tick.
 pub(crate) fn has_component(
     pack: &crate::datapack::DataPack,
     items: &crate::items::Items,
     s: &Stack,
     component: &str,
 ) -> bool {
-    let carried = crate::enchanting::read_comp(items, s, "minecraft:enchantments");
-    carried.iter().any(|(id, _)| pack.get("enchantment", id).is_some_and(|d| d["effects"].get(component).is_some()))
+    let has = |id: &str| pack.get("enchantment", id).is_some_and(|d| d["effects"].get(component).is_some());
+    if let Some(own) = crate::items::component(s, "minecraft:enchantments") {
+        // 26.3 form `{id: level}`; older form `{levels: {id: level}}`.
+        return match own.get("levels").unwrap_or(own) {
+            Nbt::Compound(levels) => levels.iter().any(|(id, level)| level.as_i64().is_some() && has(id)),
+            _ => false,
+        };
+    }
+    crate::items::component(s, "!minecraft:enchantments").is_none()
+        && items.defaults(&s.id)["minecraft:enchantments"].as_object().is_some_and(|levels| levels.keys().any(|id| has(id)))
 }
 
 /// Value per level.
