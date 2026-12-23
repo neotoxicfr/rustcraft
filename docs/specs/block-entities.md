@@ -353,8 +353,9 @@ Items drawn like item stacks (`items.md`), block light:
   shader `rendertype_end_portal.fsh` of the resources). Each layer `M_i` = uniform scale
   `(4.5 − i/4) × 2`, in-plane rotation by angle `(4321 i² + 9 i) × 2` degrees, translation
   `(17/i, (2 + i/1.5) × 1.5 × G)` where `G = (game_time mod 24000 + pt) / 24000`, applied after
-  a scale of 0.5 and an offset of 0.25 of the projected frame. Result: layers of dots that scroll
-  at different speeds (parallax). Opaque, fog applied, alpha 1.
+  a scale of 0.5 and an offset of 0.25 of the projected frame. The projected frame has its origin at the
+  bottom left of the screen, and the images are read as they are: the top row of an image is at the bottom.
+  Result: layers of dots that scroll at different speeds (parallax). Opaque, fog applied, alpha 1.
 - No light and no crack.
 
 ### 4.11 End gateway (`end_gateway`)

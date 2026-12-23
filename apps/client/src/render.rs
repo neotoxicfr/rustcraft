@@ -1103,7 +1103,7 @@ impl Renderer {
         let imgs = [
             load("entity/beacon/beacon_beam"),
             load("entity/end_portal/end_gateway_beam"),
-            load("entity/end_portal/end_sky"),
+            load("environment/end_sky"),
             load("entity/end_portal/end_portal"),
         ];
         self.block_fx.set_textures(&self.device, &self.queue, [&imgs[0], &imgs[1], &imgs[2], &imgs[3]]);
