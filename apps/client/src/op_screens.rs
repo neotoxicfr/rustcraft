@@ -322,10 +322,6 @@ impl OpScreen {
 
     fn set_value(&mut self, id: u32, s: &str) {
         if let Some(t) = self.text_field(id) {
-            t.text.clear();
-            t.cursor = 0;
-            t.anchor = 0;
-            t.offset = 0;
             t.set_value(s);
         }
         self.values.resize(10, String::new());
@@ -828,17 +824,31 @@ impl OpScreen {
         self.handle(Some(gui), ev, mods.alt_key())
     }
 
-    /// Mouse on the test instance's information area (frame and scroll bar).
-    fn over_info(&self, gui: &Gui, m: (f32, f32)) -> bool {
-        if !self.is_test_instance() {
-            return false;
+    /// Mouse moved: a field held by the mouse extends its selection; the suggestions follow the
+    /// cursor of the command.
+    pub fn motion(&mut self, m: (f32, f32), mods: ModifiersState) -> Vec<OpAction> {
+        let before = self.command_cursor();
+        let mut ev = Vec::new();
+        self.panel.motion(m, &mut ev);
+        if self.command_cursor() != before {
+            self.push_chat();
+            self.pull_chat();
         }
-        let left = (gui.width as i32 / 2 - 158) as f32;
-        m.0 >= left && m.0 < left + (INFO_W + INFO_BAR) as f32 && m.1 >= INFO_Y as f32 && m.1 < (INFO_Y + INFO_H) as f32
+        self.handle(None, ev, mods.alt_key()).0
+    }
+
+    /// The button comes up: end of the drag.
+    pub fn release(&mut self, mods: ModifiersState) -> Vec<OpAction> {
+        if let Ed::TestInstance { held_bar, .. } = &mut self.ed {
+            *held_bar = None;
+        }
+        let mut ev = Vec::new();
+        self.panel.release(&mut ev);
+        self.handle(None, ev, mods.alt_key()).0
     }
 
     /// The mouse moves: the scroll bar of the information area follows it while it is held.
-    pub fn motion(&mut self, gui: &Gui, m: (f32, f32)) {
+    pub fn drag_info(&mut self, gui: &Gui, m: (f32, f32)) {
         if let Ed::TestInstance { info, scroll, held_bar, .. } = &mut self.ed
             && let Some(last) = held_bar
         {
@@ -847,11 +857,22 @@ impl OpScreen {
         }
     }
 
-    /// Left button released.
-    pub fn release(&mut self) {
-        if let Ed::TestInstance { held_bar, .. } = &mut self.ed {
-            *held_bar = None;
+    /// Cursor of the command field, if this screen has suggestions.
+    fn command_cursor(&self) -> Option<usize> {
+        self.chat.as_ref()?;
+        match self.panel.get(1).map(|w| &w.kind) {
+            Some(W::Field(t)) => Some(t.cursor),
+            _ => None,
         }
+    }
+
+    /// Mouse on the test instance's information area (frame and scroll bar).
+    fn over_info(&self, gui: &Gui, m: (f32, f32)) -> bool {
+        if !self.is_test_instance() {
+            return false;
+        }
+        let left = (gui.width as i32 / 2 - 158) as f32;
+        m.0 >= left && m.0 < left + (INFO_W + INFO_BAR) as f32 && m.1 >= INFO_Y as f32 && m.1 < (INFO_Y + INFO_H) as f32
     }
 
     /// Scrolling of the information area by `d` pixels (bounded); true if it changed.
@@ -989,9 +1010,10 @@ impl OpScreen {
             return;
         };
         if let Some(t) = self.text_field(1) {
-            t.text = text;
-            t.cursor = cursor.min(t.text.len());
-            t.anchor = t.cursor;
+            // An arrow in the suggestion list changes neither: the selection stays.
+            if t.text != text || t.cursor != cursor {
+                t.replace(text, cursor);
+            }
         }
         self.pull_chat();
     }
@@ -1650,11 +1672,11 @@ mod tests {
         assert_eq!(shape(&mut s, &mut gui), Cursor::Hand);
         s.press(&gui, at(10), 0, ModifiersState::empty());
         assert_eq!(shape(&mut s, &mut gui), Cursor::ResizeNs);
-        s.motion(&gui, at(20));
+        s.drag_info(&gui, at(20));
         let Ed::TestInstance { scroll, .. } = s.ed else { unreachable!() };
         assert!(scroll > 10.0, "{scroll}");
-        s.release();
-        s.motion(&gui, at(60));
+        s.release(ModifiersState::empty());
+        s.drag_info(&gui, at(60));
         assert!(matches!(s.ed, Ed::TestInstance { scroll: now, .. } if now == scroll));
         assert_eq!(shape(&mut s, &mut gui), Cursor::Hand);
     }
@@ -1841,3 +1863,7 @@ mod tests {
         assert_eq!(parse_integrity("x"), 1.0);
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/op_screens.rs"]
+mod tests_ecarts_m30;

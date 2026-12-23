@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 
 use rc_proto_v777::item::ItemStack;
 use rc_text::StyledChar;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
 
 use crate::entities::{Entities, Entity};
@@ -521,7 +521,7 @@ impl crate::App {
     /// Closing a screen outside a container (Esc, Done, forced closing).
     pub(crate) fn close_overlay(&mut self) {
         match self.special.overlay.take() {
-            Some(Overlay::Sign(s)) => self.sign_close(*s),
+            Some(Overlay::Sign(s)) => self.sign_close(&s),
             Some(Overlay::Book(b)) if b.is_lectern() => {
                 self.special.overlay = Some(Overlay::Book(b));
                 self.close_screen();
@@ -530,11 +530,12 @@ impl crate::App {
             Some(_) => {}
             None => return,
         }
-        self.grab(true);
+        self.mouse_to_game();
     }
 
     /// Opens a screen outside a container.
     pub(crate) fn open_overlay(&mut self, o: Overlay) {
+        self.leave_screen();
         self.special.overlay = Some(o);
         self.keys.clear();
         self.grab(false);
@@ -634,17 +635,15 @@ impl crate::App {
             WindowEvent::CloseRequested | WindowEvent::Resized(_) | WindowEvent::ModifiersChanged(_) => false,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some((position.x, position.y));
-                let m = self.gui_mouse();
-                if let (Some(m), Some(r), Some(Overlay::Op(op))) = (m, &self.renderer, &mut self.special.overlay) {
-                    op.motion(&r.gui, m);
+                if let Some(m) = self.gui_mouse() {
+                    self.overlay_drag(Some(m));
                 }
                 true
             }
-            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
-                if let Some(Overlay::Op(op)) = &mut self.special.overlay {
-                    op.release();
-                }
-                true
+            // The rest of the application sees the release too.
+            WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+                self.overlay_drag(None);
+                false
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 let Some(b) = crate::keys::mouse_index(*button) else { return true };
@@ -683,6 +682,22 @@ impl crate::App {
             }
             _ => false,
         }
+    }
+
+    /// Mouse moved to `m` or button let go (`None`): selections that follow the mouse.
+    fn overlay_drag(&mut self, m: Option<(f32, f32)>) {
+        let mods = self.mods;
+        let actions = match (&mut self.special.overlay, &self.renderer, m) {
+            (Some(Overlay::Book(b)), Some(r), Some(m)) => return b.motion(&r.gui, m, mods.shift_key()),
+            (Some(Overlay::Book(b)), _, None) => return b.release(),
+            (Some(Overlay::Op(op)), Some(r), Some(m)) => {
+                op.drag_info(&r.gui, m);
+                op.motion(m, mods)
+            }
+            (Some(Overlay::Op(op)), _, None) => op.release(mods),
+            _ => return,
+        };
+        self.op_action(actions);
     }
 
     fn overlay_press(&mut self, m: (f32, f32), b: u8) {
@@ -755,7 +770,7 @@ impl crate::App {
             && matches!(self.inventory.container.as_ref().map(|c| c.kind), Some(Kind::Special(Sp::Lectern)));
         if !lectern && matches!(&self.special.overlay, Some(Overlay::Book(b)) if b.is_lectern()) {
             self.special.overlay = None;
-            self.grab(true);
+            self.mouse_to_game();
         }
         if let Some(c) = &self.inventory.container
             && let Kind::Special(s) = c.kind
@@ -766,7 +781,10 @@ impl crate::App {
                 _ => self.work_tick(s),
             }
         }
-        if let Some(Overlay::Sign(_)) = &self.special.overlay {
+        // Under a dialog the editor is not the screen shown: checked again when it is back.
+        if let Some(Overlay::Sign(_)) = &self.special.overlay
+            && self.exact.dialog.is_none()
+        {
             self.sign_tick();
         }
         if let Some(Overlay::Op(_)) = &self.special.overlay {

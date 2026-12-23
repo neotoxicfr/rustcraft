@@ -67,7 +67,7 @@ impl App {
         self.creative_ui.open = false;
         self.creative_ui.bar_drag = false;
         self.inventory.carried = None;
-        self.grab(true);
+        self.mouse_to_game();
     }
 
     /// Window resized: the open screen is laid out again like the game's (`bundle::screen_init`);
@@ -84,9 +84,7 @@ impl App {
         self.bundle_resize();
         if self.creative_ui.open {
             let rows = self.hotbar_rows();
-            self.creative_ui.reload(&self.data, &rows, true);
-            let search = &mut self.creative_ui.search;
-            (search.cursor, search.anchor) = (search.text.len(), search.text.len());
+            self.creative_ui.laid_out_again(&self.data, &rows);
         }
     }
 
@@ -253,6 +251,13 @@ impl App {
                 self.cursor = Some((position.x, position.y));
                 if let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) {
                     self.creative_ui.bar_motion(&r.gui, m);
+                    // Over a slot or with a stack on the cursor, the motion is the slots'.
+                    if self.creative_ui.search_drag
+                        && self.inventory.carried.is_none()
+                        && self.creative_ui.hovered(&r.gui, &self.data, m).is_none()
+                    {
+                        self.creative_ui.search_motion(crate::creative_screen::origin(&r.gui), m);
+                    }
                     self.creative_motion(m);
                 }
                 false
@@ -269,11 +274,20 @@ impl App {
                 let Some(b) = crate::keys::mouse_index(*button) else { return true };
                 let rows = self.hotbar_rows();
                 let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return true };
+                self.creative_ui.search_drag = false;
                 if *state == ElementState::Pressed {
                     if b == 0 && self.creative_ui.tab_at(&r.gui, &self.data, m).is_some() {
                         return true;
                     }
                     if b == 0 && self.creative_ui.bar_press(&r.gui, &self.data, m) {
+                        return true;
+                    }
+                    let corner = crate::creative_screen::origin(&r.gui);
+                    let (shift, double) = (self.mods.shift_key(), self.screens.clicks.quick);
+                    if b == 0
+                        && self.creative_ui.kind(&self.data) == CreativeKind::Search
+                        && self.creative_ui.search_press(corner, m, shift, double)
+                    {
                         return true;
                     }
                     self.creative_press(b, m);

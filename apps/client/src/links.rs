@@ -5,11 +5,13 @@
 
 use std::time::Instant;
 
+use rc_proto_v777::item::ItemStack;
 use rc_text::{Arg, CharStyle, ClickEvent, Component, HoverEvent, StyledChar};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::gui::{Gui, TextContext};
+use crate::hotbars::{Names, shown_stack};
+use crate::widgets::{Panel, Widget};
 
 /// Style of the character under the abscissa `x` (line frame, origin at the first character),
 /// looked up like the game in the line as it is drawn (visual order, Arabic forms).
@@ -182,6 +184,8 @@ pub enum Origin {
     Chat,
     Book,
     Death,
+    /// Server dialog, and what its action leads to.
+    Dialog(crate::dialog::After),
 }
 
 /// Accept button of a command to confirm.
@@ -202,6 +206,9 @@ enum Kind {
 pub struct Confirm {
     kind: Kind,
     origin: Origin,
+    /// Buttons, by index, placed with the layout.
+    panel: Panel,
+    opened: Instant,
     /// Content placed at the last draw, kept from one frame to the next.
     layout: Option<Layout>,
 }
@@ -216,8 +223,6 @@ struct Layout {
     warning: Option<Vec<StyledChar>>,
     /// Top of the title.
     top: i32,
-    /// Buttons (x, y, width, label).
-    buttons: Vec<(i32, i32, i32, Vec<StyledChar>)>,
 }
 
 /// What a [`Layout`] depends on besides the confirmation itself.
@@ -226,7 +231,7 @@ fn layout_key(gui: &Gui) -> (TextContext, i32, i32) {
 }
 
 impl Layout {
-    fn new(kind: &Kind, gui: &Gui) -> Layout {
+    fn new(kind: &Kind, gui: &Gui, panel: &mut Panel) -> Layout {
         let line = |c: &Component| rc_text::styled_chars(&rc_text::flatten(c, &gui.lang));
         let key = |k: &str| line(&Component::translate(k, Vec::new()));
         let built_for @ (_, w, h) = layout_key(gui);
@@ -262,28 +267,35 @@ impl Layout {
         let n = labels.len() as i32;
         let x0 = (w - (n * bw + (n - 1) * 4)) / 2;
         let y = top + above_buttons;
-        let buttons = labels.into_iter().enumerate().map(|(i, l)| (x0 + i as i32 * (bw + 4), y, bw, l)).collect();
-        Layout { built_for, title, message, warning, top, buttons }
+        for (i, (button, label)) in panel.widgets.iter_mut().zip(labels).enumerate() {
+            (button.x, button.y, button.w, button.msg) = (x0 + i as i32 * (bw + 4), y, bw, label);
+        }
+        Layout { built_for, title, message, warning, top }
     }
 }
 
 impl Confirm {
     fn new(kind: Kind, origin: Origin) -> Confirm {
-        Confirm { kind, origin, layout: None }
+        let buttons = if matches!(kind, Kind::Link(_)) { 3 } else { 2 };
+        let button = |i| Widget::new(i, crate::widgets::Kind::Button, 0, 0, 0, 20, Vec::new());
+        Confirm { kind, origin, panel: Panel::new((0..buttons).map(button).collect()), opened: Instant::now(), layout: None }
     }
 
-    /// Index of the "no / back" button (Esc).
+    /// Index of the "no / back" button (Esc), the last one.
     fn back(&self) -> usize {
-        match self.kind {
-            Kind::Link(_) => 2,
-            Kind::Command { .. } => 1,
-        }
+        self.panel.widgets.len() - 1
     }
 
     pub(crate) fn hit(&self, m: (f32, f32)) -> Option<usize> {
-        self.layout.as_ref()?.buttons.iter().position(|(x, y, w, _)| {
-            m.0 >= *x as f32 && m.1 >= *y as f32 && m.0 < (x + w) as f32 && m.1 < (y + 20) as f32
-        })
+        self.panel.widgets.iter().position(|b| crate::special::inside(Some(m), b.x, b.y, b.w, b.h))
+    }
+
+    /// Button that what the panel returned, or Escape, presses, and whether it clicks (not with Escape).
+    fn answer(&self, ev: &[crate::widgets::Event], escape: bool) -> Option<(usize, bool)> {
+        match ev.first() {
+            Some(crate::widgets::Event::Press(i)) => Some((*i as usize, true)),
+            _ => escape.then(|| (self.back(), false)),
+        }
     }
 
     /// Drawing over the game's menu background (blur, then texture): a confirmation is not an
@@ -296,7 +308,7 @@ impl Confirm {
         backdrop: crate::widgets::MenuBackdrop,
     ) {
         let kept = self.layout.take().filter(|l| l.built_for == layout_key(gui));
-        let layout = &*self.layout.insert(kept.unwrap_or_else(|| Layout::new(&self.kind, gui)));
+        let layout = &*self.layout.insert(kept.unwrap_or_else(|| Layout::new(&self.kind, gui, &mut self.panel)));
         gui.next_layer();
         backdrop.draw(gui);
         let mid = gui.width as i32 / 2;
@@ -311,16 +323,7 @@ impl Confirm {
         if let Some(wn) = &layout.warning {
             crate::widgets::centered(gui, q, wn, mid, y, 0xffff_cccc);
         }
-        for (x, by, bw, label) in &layout.buttons {
-            let hovered = mouse.is_some_and(|(mx, my)| {
-                mx >= *x as f32 && my >= *by as f32 && mx < (x + bw) as f32 && my < (by + 20) as f32
-            });
-            let sprite = if hovered { "widget/button_highlighted" } else { "widget/button" };
-            gui.sprite(sprite, *x as f32, *by as f32, *bw as f32, 20.0, 0xffff_ffff);
-            crate::widgets::button_cursor(hovered, true);
-            let lw = rc_text::width(gui, label);
-            gui.text(q, label, (x + bw / 2 - lw / 2) as f32, (by + 6) as f32, 0xffff_ffff, true, 0);
-        }
+        self.panel.draw(gui, q, mouse, self.opened.elapsed().as_secs_f64());
     }
 }
 
@@ -389,16 +392,34 @@ pub fn hover_lines(gui: &Gui, h: &HoverEvent, data: &rc_data::VersionData, advan
     }
 }
 
-/// Hover tooltip drawn near the mouse.
-pub fn draw_hover(
-    gui: &mut Gui,
-    q: &wgpu::Queue,
-    h: &HoverEvent,
-    m: (f32, f32),
-    data: &rc_data::VersionData,
-    advanced: bool,
-) {
-    let lines = hover_lines(gui, h, data, advanced);
+/// What the item shown by a text or by a dialog is drawn and described from.
+#[derive(Clone, Copy)]
+pub struct ItemTips<'a> {
+    pub items: &'a crate::hud::HotbarItems<'a>,
+    /// Names of the enchantments (id order).
+    pub enchantments: &'a [String],
+    /// Registries received from the server, which name the components of the stack.
+    pub received: &'a crate::creative::Received,
+}
+
+impl ItemTips<'_> {
+    /// Stack of an item given in saved form, `None` if the item is unknown.
+    pub fn stack(&self, id: &str, count: i32, components: Option<&rc_proto::nbt::Nbt>) -> Option<ItemStack> {
+        let names = Names::of(self.items.data, self.received, crate::item_ids::indexed_name_lookups());
+        shown_stack(id, count, components, &names)
+    }
+}
+
+/// Hover tooltip drawn near the mouse: an item has the one it would have in an inventory.
+pub fn draw_hover(gui: &mut Gui, q: &wgpu::Queue, h: &HoverEvent, m: (f32, f32), tips: ItemTips<'_>) {
+    if let HoverEvent::Item { id, count, components } = h
+        && let Some(st) = tips.stack(id, *count, components.as_ref())
+    {
+        gui.next_layer();
+        crate::special::item_tooltip(gui, q, tips.items, tips.enchantments, &st, m);
+        return;
+    }
+    let lines = hover_lines(gui, h, tips.items.data, crate::screens::advanced());
     if lines.is_empty() {
         return;
     }
@@ -424,8 +445,7 @@ pub fn draw_overlay(
     book: Option<&mut crate::book::Book>,
     death: Option<&crate::death::DeathScreen>,
     mouse: Option<(f32, f32)>,
-    data: &rc_data::VersionData,
-    advanced: bool,
+    tips: ItemTips<'_>,
     backdrop: crate::widgets::MenuBackdrop,
 ) {
     let mouse = chat.test_mouse.or(mouse);
@@ -442,7 +462,7 @@ pub fn draw_overlay(
         .or_else(|| book.and_then(|b| b.style_at(gui, m)).and_then(|s| s.hover))
         .or_else(|| death.and_then(|d| d.cause_style_at(gui, m)).and_then(|s| s.hover));
     if let Some(h) = hover {
-        draw_hover(gui, q, &h, m, data, advanced);
+        draw_hover(gui, q, &h, m, tips);
     }
 }
 
@@ -464,6 +484,11 @@ pub fn clickable_under(
         .or_else(|| book.and_then(|b| b.style_at(gui, m)))
         .or_else(|| death.and_then(|d| d.cause_style_at(gui, m)));
     style.is_some_and(|s| wants_hand(&s, shift))
+}
+
+/// The mouse is for the open chat: no other screen covers it.
+fn chat_takes_mouse(open: bool, menu: bool, dialog: bool) -> bool {
+    open && !menu && !dialog
 }
 
 /// Style that calls for the hand: action on click, or text to insert with Shift.
@@ -493,7 +518,13 @@ pub(crate) fn click_in_chat(
     left: bool,
     shift: bool,
 ) -> ChatClick {
-    if cmd.click(chat, m) || !left {
+    // Only a click something takes counts for the next double click, which wants the same button.
+    let now = Instant::now();
+    if cmd.click(chat, m) {
+        chat.last_click.accept(now, u8::from(!left));
+        return ChatClick::Done;
+    }
+    if !left {
         return ChatClick::Done;
     }
     match chat.style_at(gui, m) {
@@ -502,16 +533,18 @@ pub(crate) fn click_in_chat(
                 cmd.text_changed(chat);
             }
         }
-        Some(CharStyle { click: Some(ev), .. }) if !shift => return ChatClick::Event((*ev).clone()),
+        Some(CharStyle { click: Some(ev), .. }) if !shift => {
+            chat.last_click.accept(now, 0);
+            return ChatClick::Event((*ev).clone());
+        }
         _ => {}
     }
-    let double = chat.last_click.is_some_and(|(t, p)| t.elapsed().as_millis() < 250 && p == m);
-    chat.last_click = Some((Instant::now(), m));
     if bed.over_button((gui.width, gui.height), m) {
+        chat.last_click.accept(now, 0);
         bed.leave_focused = true;
         return ChatClick::LeaveBed;
     }
-    if chat.field_click(gui, m, shift, double) {
+    if chat.press_field(gui, m, shift, now) {
         bed.leave_focused = false;
     }
     ChatClick::Done
@@ -533,32 +566,24 @@ impl crate::App {
             return true;
         }
         if self.chat.confirm.is_some() {
-            match event {
-                WindowEvent::KeyboardInput { event, .. } => {
-                    if event.state == ElementState::Pressed
-                        && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
-                        && let Some(c) = &self.chat.confirm
-                    {
-                        let b = c.back();
-                        self.confirm_press(b);
-                    }
-                    return true;
+            let m = self.chat.test_mouse.or_else(|| self.gui_mouse());
+            let mods = self.mods;
+            let Some(c) = &mut self.chat.confirm else { return false };
+            let Some((ev, escape)) = crate::dialog::buttons_input(&mut c.panel, event, m, mods) else {
+                return matches!(event, WindowEvent::Ime(_));
+            };
+            if let Some((i, click)) = c.answer(&ev, escape) {
+                if click {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                 }
-                WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                    let m = self.chat.test_mouse.or_else(|| self.gui_mouse());
-                    if let (Some(m), Some(c)) = (m, &self.chat.confirm)
-                        && let Some(i) = c.hit(m)
-                    {
-                        self.confirm_press(i);
-                    }
-                    return true;
-                }
-                WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::Ime(_) => return true,
-                _ => return false,
+                self.confirm_press(i);
             }
+            return true;
         }
         // Death screen: only a link (`open_url`) of the cause is clickable.
+        let dialog = self.exact.dialog.is_some();
         if self.death.is_some()
+            && !dialog
             && let WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } = event
             && let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse())
             && let Some(d) = &self.death
@@ -568,8 +593,11 @@ impl crate::App {
             self.click_event(&ev, Origin::Death);
             return true;
         }
-        if self.chat.input.is_none() || self.menus.is_open() {
+        if !chat_takes_mouse(self.chat.is_open(), self.menus.is_open(), dialog) {
             return false;
+        }
+        if matches!(event, WindowEvent::MouseInput { .. }) {
+            self.chat.note_navigation(false);
         }
         match event {
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
@@ -639,7 +667,7 @@ impl crate::App {
                     return;
                 }
                 if self.chat.settings.links_prompt {
-                    ask(&mut self.chat, &mut self.bed, Confirm::new(Kind::Link(ev.value.clone()), origin));
+                    self.ask(Kind::Link(ev.value.clone()), origin);
                 } else {
                     open_url(&ev.value);
                 }
@@ -668,10 +696,6 @@ impl crate::App {
                     None => None,
                 };
                 if let Some(d) = d {
-                    if origin == Origin::Chat {
-                        self.cmd.close(&mut self.chat);
-                        self.chat.close();
-                    }
                     self.show_dialog(d, false);
                 }
             }
@@ -703,8 +727,16 @@ impl crate::App {
         let issue = if !full.valid(&input) {
             Some(("multiplayer.confirm_command.parse_errors", Accept::Run))
         } else if !signable(tree, &full, &input).is_empty() {
-            // From the chat: copy; with no screen to reopen (book): suggestion in the chat.
-            let accept = if origin == Origin::Book && self.cmd.allowed.1 { Accept::Suggest } else { Accept::Copy };
+            // From the chat: copy; with no screen to reopen (book, dialog over the world): suggestion
+            // in the chat.
+            let suggest = match origin {
+                Origin::Book => self.cmd.allowed.1,
+                Origin::Dialog(after) => {
+                    crate::dialog::suggest_allowed(after, self.screen_under_dialog(), self.cmd.allowed.1)
+                }
+                Origin::Chat | Origin::Death => false,
+            };
+            let accept = if suggest { Accept::Suggest } else { Accept::Copy };
             Some(("multiplayer.confirm_command.signature_required", accept))
         } else {
             let bare =
@@ -717,24 +749,39 @@ impl crate::App {
                 self.after_command(origin);
             }
             Some((key, accept)) => {
-                let kind = Kind::Command { command: command.to_owned(), key, accept };
-                ask(&mut self.chat, &mut self.bed, Confirm::new(kind, origin));
+                self.ask(Kind::Command { command: command.to_owned(), key, accept }, origin);
             }
         }
     }
 
-    /// Screen after a sent command: the chat stays open; a book closes.
+    /// A confirmation takes the place of the screen the click comes from; its first button takes the
+    /// focus if the last input was Tab or an arrow.
+    fn ask(&mut self, kind: Kind, origin: Origin) {
+        let keyboard = match origin {
+            Origin::Dialog(_) => self.exact.dialog.as_ref().is_some_and(|d| d.last_input_is_keyboard()),
+            Origin::Chat => self.chat.navigated(),
+            Origin::Book | Origin::Death => false,
+        };
+        self.dialog_covered();
+        let mut confirm = Confirm::new(kind, origin);
+        confirm.panel.initial_focus(keyboard);
+        ask(&mut self.chat, &mut self.bed, confirm);
+    }
+
+    /// Screen after a sent command: the chat stays open; a book closes; a dialog says which.
     fn after_command(&mut self, origin: Origin) {
-        if origin == Origin::Book {
-            self.close_overlay();
+        match origin {
+            Origin::Book => self.close_overlay(),
+            Origin::Dialog(after) => self.dialog_next(after, true),
+            Origin::Chat | Origin::Death => {}
         }
     }
 
     /// Button of the confirmation screen.
     pub(crate) fn confirm_press(&mut self, i: usize) {
         let Some(c) = self.chat.confirm.take() else { return };
-        if let Some(a) = self.audio.get() {
-            a.play(crate::widgets::CLICK_SOUND, rc_audio::Category::Ui, None, 0.25, 1.0, None);
+        if let (Origin::Dialog(_), Some(d)) = (c.origin, &mut self.exact.dialog) {
+            d.note_last_input(c.panel.keyboard);
         }
         match (&c.kind, i) {
             (Kind::Link(url), 0) => open_url(url),
@@ -744,8 +791,14 @@ impl crate::App {
                     let _ = self.session.link.send_command(command);
                     self.after_command(c.origin);
                 }
-                Accept::Copy => set_clipboard(&format!("/{command}")),
+                Accept::Copy => {
+                    set_clipboard(&format!("/{command}"));
+                    if let Origin::Dialog(after) = c.origin {
+                        self.dialog_next(after, true);
+                    }
+                }
                 Accept::Suggest => {
+                    self.exact.dialog = None;
                     self.close_overlay();
                     self.chat.open("/");
                     self.chat.insert_text(command, false);
@@ -758,8 +811,17 @@ impl crate::App {
             },
             _ => {}
         }
+        // A link leads to the next screen of the dialog whatever the answer; "Back" of a command
+        // leaves the dialog as it was.
+        if let (Kind::Link(_), Origin::Dialog(after)) = (&c.kind, c.origin) {
+            self.dialog_next(after, true);
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/links.rs"]
+mod tests_ecarts_m30;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -838,8 +900,8 @@ pub(crate) mod tests {
             c.draw(gui, &e.queue, None, crate::widgets::MenuBackdrop { blur: 5, in_world: true });
             let layout = c.layout.as_mut().expect("drawn");
             let built = !std::mem::take(&mut layout.title).is_empty();
-            let (x, y, _, label) = &layout.buttons[0];
-            let (at, label) = ((*x, *y), label.iter().map(|c| c.c).collect::<String>());
+            let button = &c.panel.widgets[0];
+            let (at, label) = ((button.x, button.y), button.msg.iter().map(|c| c.c).collect::<String>());
             assert_eq!(c.hit((at.0 as f32, at.1 as f32)), Some(0));
             (built, at, label)
         };

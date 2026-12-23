@@ -718,7 +718,7 @@ fn as_bool(n: Option<&Nbt>) -> bool {
     n.and_then(Nbt::as_i64).is_some_and(|v| v != 0)
 }
 
-fn uuid_of(n: &Nbt) -> Option<u128> {
+pub(crate) fn uuid_of(n: &Nbt) -> Option<u128> {
     match n {
         Nbt::IntArray(a) if a.len() == 4 => Some(a.iter().fold(0u128, |acc, &w| (acc << 32) | u128::from(w as u32))),
         Nbt::String(s) => u128::from_str_radix(&s.replace('-', ""), 16).ok(),

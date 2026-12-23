@@ -289,6 +289,9 @@ pub struct AdvancementsScreen {
     fade: f32,
     /// Drag: left button held, armed, last position.
     drag: Option<(bool, (f32, f32))>,
+    /// Another screen took its place: like in the game, it no longer follows the advancements once it
+    /// is back, and a click on a tab only tells the server.
+    covered: bool,
     /// Backgrounds written into the atlas slots.
     slots: Vec<BackgroundSlot>,
     /// Font identity of the interface whose atlas the slots were written in.
@@ -321,6 +324,7 @@ impl AdvancementsScreen {
             hovered: None,
             fade: 0.0,
             drag: None,
+            covered: false,
             slots: vec![BackgroundSlot::Empty; rc_assets::gui::ADV_BG_SLOTS],
             clicks: 0,
         };
@@ -440,6 +444,9 @@ impl AdvancementsScreen {
 
     /// Model tracking: rebuild after an update, tab imposed by the server.
     fn sync(&mut self, adv: &mut Advancements) {
+        if self.covered {
+            return;
+        }
         if self.generation != adv.generation {
             self.rebuild(adv);
         }
@@ -485,11 +492,20 @@ impl AdvancementsScreen {
     }
 
     fn select(&mut self, i: usize, adv: &mut Advancements) {
-        self.selected = Some(i);
-        self.hovered = None;
+        if !self.covered {
+            self.selected = Some(i);
+            self.hovered = None;
+        }
         let root = self.tabs[i].root.clone();
         self.outgoing.push(Some(root.clone()));
         adv.selected_tab = Some(root);
+    }
+
+    /// Another screen takes its place: "screen closed" sent, and sent again when it closes for good.
+    pub fn cover(&mut self) {
+        self.covered = true;
+        self.outgoing.push(None);
+        self.drag = None;
     }
 
     pub fn press(&mut self, gui: &Gui, adv: &mut Advancements, m: (f32, f32), button: u8) -> Option<Action> {
@@ -1075,6 +1091,10 @@ fn split2(s: &str) -> [String; 2] {
     let (a, b) = s.split_once('/').unwrap_or((s, ""));
     [a.to_owned(), b.to_owned()]
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/advancements_screen.rs"]
+mod tests_ecarts_m30;
 
 #[cfg(test)]
 mod tests {

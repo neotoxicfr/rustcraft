@@ -129,8 +129,8 @@ impl App {
                 self.ev.totem.reset();
                 self.ev.reset_world();
                 self.act.reset_world();
-                if self.death.take().is_some() && !self.front.is_open() {
-                    self.grab(true);
+                if self.death.take().is_some() {
+                    self.mouse_to_game();
                 }
                 let names = std::mem::take(&mut self.biome_names);
                 self.env.join(&self.data, &dimension, &names, flat);
@@ -226,13 +226,8 @@ impl App {
                 self.keys.clear();
                 self.grab(false);
             }
-            Event::ContainerClosed => {
-                self.inventory.container = None;
-                if self.screens.open {
-                    self.screens.hide();
-                    self.grab(true);
-                }
-            }
+            // The screen shown closed in `deliver`, whichever it was.
+            Event::ContainerClosed => {}
             ev @ (Event::MerchantOffers(_)
             | Event::UpdateRecipes(_)
             | Event::MountScreen { .. }
