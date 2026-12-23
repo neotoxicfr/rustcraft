@@ -38,15 +38,19 @@ pub struct Transient {
     landed_at: u64,
 }
 
-/// Experimental minecart: queue of steps and batch in progress (§ 5.6).
-#[derive(Default)]
-struct Cart {
+/// Way of a minecart of a world with the improved minecarts experiment: queue of steps and batch in
+/// progress (§ 5.6), kept in its entity.
+#[derive(Clone, Default)]
+pub(crate) struct Cart {
     queue: Vec<MinecartStep>,
     current: Vec<MinecartStep>,
     start: Option<MinecartStep>,
     remaining: i32,
     /// Sum of the batch's weights, in double precision like the game's.
     total: f64,
+    /// Degrees it has turned while moving, and how many of them its rider's view has followed.
+    turned: f32,
+    followed: f32,
 }
 
 /// Starting point of a batch before the first one is set (the game's zero step).
@@ -66,7 +70,6 @@ pub struct Misc {
     camera_seen: Option<(Option<i32>, bool)>,
     /// Received acceleration power of propelled projectiles.
     pub power: HashMap<i32, f64>,
-    carts: HashMap<i32, Cart>,
     /// "Low disk space" notification: last (re)launch.
     disk_toast: Option<Instant>,
     disk_toast_text: Kept<ToastText>,
@@ -214,7 +217,6 @@ impl Misc {
         self.pickups.clear();
         self.transient.clear();
         self.power.clear();
-        self.carts.clear();
         self.camera_seen = None;
         self.entity_effect = None;
     }
@@ -319,10 +321,8 @@ impl App {
                 self.misc.transient.push(Transient { pos: p, state, born: Instant::now(), landed_at });
             }
             Packet::MinecartSteps { id, steps } => {
-                if self.exact.features.iter().any(|f| f == "minecraft:minecart_improvements")
-                    && self.entities.map.get(&id).is_some_and(|e| e.kind.ends_with("minecart"))
-                {
-                    self.misc.carts.entry(id).or_default().queue.extend(steps);
+                if let Some(way) = self.entities.map.get_mut(&id).and_then(|e| e.way.as_mut()) {
+                    way.receive(steps);
                 }
             }
             Packet::LowDiskSpace => self.misc.disk_toast = Some(Instant::now()),
@@ -406,33 +406,51 @@ impl App {
         }
         // Propelled projectiles: received power kept for their tick (`projectile_sim.rs`).
         d.power.retain(|id, _| ents.map.contains_key(id));
-        // Experimental minecarts: batch of 3 ticks shared according to the weights.
-        d.carts.retain(|id, _| ents.map.contains_key(id));
-        for (id, cart) in &mut d.carts {
-            let Some(e) = ents.map.get_mut(id) else { continue };
-            cart.remaining -= 1;
-            if cart.remaining <= 0 {
-                cart.start =
-                    Some(MinecartStep { pos: e.pos, vel: e.velocity, yaw: e.yaw, pitch: e.pitch, weight: 0.0 });
-                cart.current.clear();
-                if !cart.queue.is_empty() {
-                    cart.current = std::mem::take(&mut cart.queue);
-                    cart.total = cart.current.iter().map(|s| f64::from(s.weight)).sum();
-                    cart.remaining = if cart.total == 0.0 { 0 } else { 3 };
-                }
-            }
-            if let Some(s) = cart.at(1.0) {
-                (e.pos, e.velocity, e.yaw, e.pitch) = (s.pos, s.vel, s.yaw, s.pitch);
-            }
-        }
     }
 }
 
 impl Cart {
+    /// Steps received: they wait for the batch in progress to end.
+    pub(crate) fn receive(&mut self, steps: Vec<MinecartStep>) {
+        self.queue.extend(steps);
+    }
+
+    /// One tick of the cart, which stands as `here`: a batch of steps lasts 3 ticks, shared according
+    /// to their weights. Where it goes, if it follows one.
+    pub(crate) fn tick(&mut self, here: MinecartStep) -> Option<MinecartStep> {
+        self.remaining -= 1;
+        if self.remaining <= 0 {
+            self.start = Some(here);
+            self.current.clear();
+            if !self.queue.is_empty() {
+                std::mem::swap(&mut self.current, &mut self.queue);
+                self.total = self.current.iter().map(|s| f64::from(s.weight)).sum();
+                self.remaining = if self.total == 0.0 { 0 } else { 3 };
+            }
+        }
+        self.at(1.0)
+    }
+
+    /// It turned by `degrees` during a tick in which it moved.
+    pub(crate) fn turns(&mut self, degrees: f32) {
+        self.turned = (self.turned + degrees) % 360.0;
+    }
+
+    /// The local player clicks to board it: the turns made so far are not its own.
+    pub(crate) fn boarded(&mut self) {
+        self.followed = self.turned;
+    }
+
+    /// Degrees the view of its rider turns by in a tick to follow it: half of what is left.
+    pub(crate) fn turn_rider(&mut self) -> f32 {
+        let followed = rot_lerp(0.5, self.followed, self.turned);
+        followed - std::mem::replace(&mut self.followed, followed)
+    }
+
     /// State interpolated by steps at fraction `pt`, like the game: the step where the weights
     /// reach the share of the batch due (the last one if none does), interpolated from the step
     /// just before it in the list, whatever its weight (the batch's start for the first one).
-    fn at(&self, pt: f32) -> Option<MinecartStep> {
+    pub(crate) fn at(&self, pt: f32) -> Option<MinecartStep> {
         let last = self.current.len().checked_sub(1)?;
         let alpha = (3.0 - self.remaining as f32 + pt) / 3.0;
         let goal = f64::from(alpha) * self.total;
@@ -513,7 +531,12 @@ pub fn leash_vertices(
             continue;
         }
         let lights = [eye_light(e, ctx.pt, ctx.table, light), eye_light(h, ctx.pt, ctx.table, light)];
-        for rope in crate::leash::ropes(e, h, holder, ctx) {
+        // Drawn with the leashed entity, along the way of the improved minecart it rides.
+        let [x, y, z] = ents.way_offset(e, ctx.pt).unwrap_or_default();
+        for mut rope in crate::leash::ropes(e, h, holder, ctx) {
+            for end in [&mut rope.start, &mut rope.end] {
+                *end = [end[0] + x, end[1] + y, end[2] + z];
+            }
             crate::leash::geometry(&rope, lights, origin, out);
         }
     }
@@ -664,6 +687,7 @@ mod tests {
             start: Some(s(0.0, 0.0)),
             remaining: 3,
             total: 3.0,
+            ..Cart::default()
         };
         // α = 1/3: end of the first step; α = 2/3: middle of the second.
         assert!((cart.at(1.0).unwrap().pos[0] - 1.0).abs() < 1e-6);
@@ -681,6 +705,7 @@ mod tests {
             start: Some(s(0.0, 0.0)),
             remaining: 3,
             total: 3.0,
+            ..Cart::default()
         };
         // α = 2/3: halfway through the third step, from the second (x = 5) to x = 3.
         assert_eq!(cart.at(2.0).unwrap().pos[0], 4.0);

@@ -3,7 +3,8 @@
 //! every frame. Code as it was, only its output handed to a [`TagSink`].
 
 use super::{
-    EARS_TAG_RAISE, PickedTag, TagFrame, TagSink, frame_item_name, holder_name, mannequin_description, team_holder,
+    EARS_TAG_RAISE, PickedTag, TagFrame, TagSink, drawn_on_way, frame_item_name, holder_name, mannequin_description,
+    team_holder,
 };
 use crate::{entities, entity_render, nametag, players, scoreboard, stack};
 
@@ -92,7 +93,7 @@ pub(super) fn push_tags(
             (p[0] - f64::from(origin[0])) as f32,
             (p[1] + f64::from(d.tag) + 0.5 + entity_render::crouch_offset(e)) as f32,
             (p[2] - f64::from(origin[1])) as f32,
-        );
+        ) + drawn_on_way(ents, e, f.pt);
         // "deadmau5" player (ears): the two lines raised by 10 px of the text.
         if e.kind == "player" && players.name(e.uuid) == Some("deadmau5") {
             anchor.y += EARS_TAG_RAISE;

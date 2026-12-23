@@ -16,6 +16,8 @@ use rc_proto_v777::item::ItemStack;
 
 use crate::App;
 use crate::entities::{Entity, Kind};
+use crate::entity_loops::silent_off_rails;
+use crate::environ::WorldView;
 
 /// Brings an angle back into [−180, 180).
 fn wrap(a: f32) -> f32 {
@@ -531,6 +533,14 @@ impl App {
                 self.riding.hands_busy = input.left || input.right || input.forward || input.backward;
             }
         }
+        // "Rotate with Minecart": the view follows the turns of an improved one, smoothed as well.
+        if self.options.b("rotateWithMinecart")
+            && let Some(way) = self.entities.map.get_mut(&v).filter(|e| e.kind == "minecart").and_then(|e| e.way.as_mut())
+        {
+            let turn = -way.turn_rider();
+            self.yaw += turn;
+            self.riding.turn = turn;
+        }
         self.player.yaw = self.yaw;
         self.player.pitch = self.pitch;
         self.riding.controls = Controls::from_input(*input);
@@ -884,13 +894,17 @@ impl App {
             return;
         }
         let eyes = self.player.eyes_in_water;
+        let view = WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let Some(a) = self.audio.get() else { return };
         for s in &self.riding.sounds {
             let Some(e) = self.entities.map.get(&s.vehicle) else { continue };
             let d: [f64; 3] = std::array::from_fn(|i| e.pos[i] - e.pos_o[i]);
             let (speed, active) = match s.kind {
                 // Minecart: speed synchronised by the server (it is never piloted here).
-                RideSoundKind::Minecart { underwater } => (e.velocity[0].hypot(e.velocity[2]), underwater == eyes),
+                RideSoundKind::Minecart { underwater } => {
+                    let rolls = !silent_off_rails(e, &self.data, |x, y, z| view.state(x, y, z));
+                    (e.velocity[0].hypot(e.velocity[2]), rolls && underwater == eyes)
+                }
                 RideSoundKind::Ghast => ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(), !eyes),
                 RideSoundKind::Nautilus => ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(), eyes),
             };

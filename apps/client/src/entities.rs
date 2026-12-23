@@ -4,6 +4,7 @@
 use hashbrown::HashMap;
 
 use rc_client::EntityEvent;
+use rc_client::misc::MinecartStep;
 use rc_data::java_math::wrap_degrees;
 use rc_proto_v777::entity::{Meta, PositionPath};
 use rc_proto_v777::item::ItemStack;
@@ -420,6 +421,8 @@ pub struct Entity {
     pub bobber: Option<Box<rc_physics::body::Bobber>>,
     /// TNT minecart fuse (event 70): remaining ticks, −1 not primed.
     pub fuse: i32,
+    /// Minecart of a world with the improved minecarts: the way it follows.
+    pub(crate) way: Option<Box<crate::misc::Cart>>,
     /// Display entities: render state frozen at the tick and interpolation (`entity_render`).
     pub display: Option<Box<crate::entity_render::DisplayState>>,
     /// Poses tracked on the client (swimming, gliding, elytra, use): `entity_render`.
@@ -1087,6 +1090,19 @@ impl Entity {
         }
     }
 
+    /// Improved minecart: a tick along its way, and what it turned by.
+    fn step_way(&mut self) {
+        let Some(way) = &mut self.way else { return };
+        let here = MinecartStep { pos: self.pos, vel: self.velocity, yaw: self.yaw, pitch: self.pitch, weight: 0.0 };
+        if let Some(s) = way.tick(here) {
+            (self.pos, self.velocity, self.yaw, self.pitch) = (s.pos, s.vel, s.yaw, s.pitch);
+        }
+        let moved: f64 = (0..3).map(|i| (self.pos[i] - self.pos_o[i]).powi(2)).sum();
+        if moved.sqrt() > 0.01 {
+            way.turns((self.yaw - self.yaw_o) % 360.0);
+        }
+    }
+
     /// One client tick (§ 1.1 of part 3).
     fn tick(&mut self) {
         self.age += 1;
@@ -1097,6 +1113,7 @@ impl Entity {
         self.body_o = self.body;
         self.head_o = self.head;
         self.step_interpolation();
+        self.step_way();
         crate::entity_render::display_tick(self);
         if let Some((target, n)) = self.head_target {
             self.head = rot_lerp(1.0 / n as f32, self.head, target);
@@ -1330,6 +1347,8 @@ pub struct Entities {
     pub subsets: EntitySubsets,
     /// The local player touched the water at the previous splash check (`Entity::was_wet`).
     pub local_was_wet: Option<bool>,
+    /// The world has the improved minecarts experiment.
+    pub improved_minecarts: bool,
 }
 
 /// `RUSTCRAFT_OPT_RIDERLIST=0`: the mob-rider pass walks every entity instead of the vehicles.
@@ -1342,6 +1361,25 @@ impl Entities {
         self.map.clear();
         self.riders.clear();
         self.subsets.clear();
+    }
+
+    /// Offset at fraction `pt` of the drawing of `e` from its interpolated position: an improved
+    /// minecart and what rides it are drawn on its way, between two rails included.
+    pub fn way_offset(&self, e: &Entity, pt: f32) -> Option<[f64; 3]> {
+        if !self.improved_minecarts {
+            return None;
+        }
+        let cart = if e.way.is_some() { e } else { self.map.get(&e.vehicle?)? };
+        let (on_way, p) = (cart.way.as_ref()?.at(pt)?.pos, cart.render_pos(pt));
+        Some(std::array::from_fn(|i| on_way[i] - p[i]))
+    }
+
+    /// Feet at fraction `pt` of the rider of `vehicle` sitting at `feet`, when it is a plain improved
+    /// minecart on its way: the camera goes along it, between two rails included.
+    pub fn feet_on_the_way(&self, vehicle: Option<i32>, feet: [f64; 3], pt: f32) -> Option<[f64; 3]> {
+        let cart = self.map.get(&vehicle?).filter(|e| e.kind == "minecart")?;
+        let on_way = cart.way.as_ref()?.at(pt)?.pos;
+        Some(std::array::from_fn(|i| on_way[i] + (feet[i] - cart.pos[i])))
     }
 
     /// Position of a sound attached to entity `id`, or nothing when it must be cut (entity
@@ -1612,6 +1650,9 @@ impl Entities {
                 }
                 let pitch = if living { a.pitch.clamp(-90.0, 90.0) } else { a.pitch };
                 let facts = KindFacts::of(&kind);
+                // An improved minecart only goes along the steps it receives.
+                let way = (self.improved_minecarts && kind.ends_with("minecart")).then(Default::default);
+                let interp = if way.is_some() { Interp::None } else { interp };
                 self.map.insert(
                     a.id,
                     Entity {
@@ -1682,6 +1723,7 @@ impl Entities {
                         peek: 0.0,
                         bobber: None,
                         fuse: -1,
+                        way,
                         display: None,
                         pose_anim: Default::default(),
                         in_water: false,

@@ -1177,7 +1177,13 @@ impl crate::App {
             self.feed_furnace_minecart(hand, id);
         }
         if kind.ends_with("minecart") {
-            return minecart_use(&kind, sneak, occupied);
+            let reaction = minecart_use(&kind, sneak, occupied);
+            if matches!(reaction, UseRes::Success { swing: false })
+                && let Some(way) = self.entities.map.get_mut(&id).and_then(|e| e.way.as_mut())
+            {
+                way.boarded();
+            }
+            return reaction;
         }
         self.entity_use(hand, id)
     }

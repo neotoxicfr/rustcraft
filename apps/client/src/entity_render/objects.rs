@@ -154,6 +154,8 @@ pub(super) struct Objects {
     bobber_owners: hashbrown::HashSet<i32>,
     /// Players with an active bobber (rod "cast" in the hand that holds the line).
     pub(crate) fishers: hashbrown::HashSet<i32>,
+    /// Improved minecarts on their way and what rides them: offset of their drawing (frame).
+    pub(super) on_way: hashbrown::HashMap<i32, [f64; 3]>,
     /// Id of the frame's local player (only carrier whose selected slot and current use
     /// count for held items).
     pub(crate) local: i32,
@@ -292,6 +294,7 @@ impl Objects {
             decoration_path: String::new(),
             bobber_owners: Default::default(),
             fishers: Default::default(),
+            on_way: Default::default(),
             local: -1,
             guardian_eyes: Default::default(),
             lines: Vec::new(),
@@ -1763,21 +1766,11 @@ impl EntityRenderer {
         self.rail_probe(world, x, y, z)
     }
 
-    /// Minecart (§ 2.3, old behaviour: rail probe) and its displayed block.
-    fn push_minecart(
-        &mut self,
-        e: &Entity,
-        pt: f32,
-        t: Mat4,
-        p: [f64; 3],
-        light: u32,
-        world: &dyn Fn(i32, i32, i32) -> u32,
-    ) -> bool {
-        let k = e.kind.as_str();
+    /// Place and tilt of a minecart of the old behaviour drawn at `p`: those of the rail under it.
+    fn minecart_pose(&self, e: &Entity, pt: f32, p: [f64; 3], world: &dyn Fn(i32, i32, i32) -> u32) -> Mat4 {
         let mut yaw = rot_lerp(pt, e.yaw_o, e.yaw);
         let mut pitch = e.pitch_o + (e.pitch - e.pitch_o) * pt;
-        // Minecart's own offset first (two stacked minecarts do not flicker).
-        let mut m = t * Mat4::from_translation(minecart_offset(e.id));
+        let mut m = Mat4::IDENTITY;
         if let Some(c) = self.rail_probe(world, p[0], p[1], p[2]) {
             let f = self.rail_probe_offset(world, p[0], p[1], p[2], 0.3).unwrap_or(c);
             let b = self.rail_probe_offset(world, p[0], p[1], p[2], -0.3).unwrap_or(c);
@@ -1794,11 +1787,32 @@ impl EntityRenderer {
                 pitch = d.y.atan() * 73.0;
             }
         }
-        let m = m
-            * Mat4::from_translation(Vec3::new(0.0, 0.375, 0.0))
+        m * Mat4::from_translation(Vec3::new(0.0, 0.375, 0.0))
             * Mat4::from_rotation_y(deg(180.0 - yaw))
             * Mat4::from_rotation_z(deg(-pitch))
-            * hurt_shake(e, pt);
+    }
+
+    /// Minecart (§ 2.3; old behaviour: rail probe, improved: its steps) and its displayed block.
+    fn push_minecart(
+        &mut self,
+        e: &Entity,
+        pt: f32,
+        t: Mat4,
+        p: [f64; 3],
+        light: u32,
+        world: &dyn Fn(i32, i32, i32) -> u32,
+    ) -> bool {
+        let k = e.kind.as_str();
+        // Minecart's own offset first (two stacked minecarts do not flicker).
+        let own = t * Mat4::from_translation(minecart_offset(e.id));
+        let m = match &e.way {
+            Some(way) => {
+                let (yaw, pitch) = way.at(pt).map_or((e.yaw, e.pitch), |s| (s.yaw, s.pitch));
+                own * improved_minecart_pose(yaw, pitch)
+            }
+            None => own * self.minecart_pose(e, pt, p, world),
+        };
+        let m = m * hurt_shake(e, pt);
         let default = match k {
             "chest_minecart" => Some(self.default_state("minecraft:chest")),
             "furnace_minecart" => Some(self.furnace_state(e.meta_bool(13))),
@@ -1833,6 +1847,13 @@ impl EntityRenderer {
         }
         self.push_layers(e, m * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0)), light, |_| {})
     }
+}
+
+/// Tilt of an improved minecart: turned first, then raised by 0.375 along its own tilted axis.
+pub(crate) fn improved_minecart_pose(yaw: f32, pitch: f32) -> Mat4 {
+    Mat4::from_rotation_y(deg(yaw))
+        * Mat4::from_rotation_z(deg(-pitch))
+        * Mat4::from_translation(Vec3::new(0.0, 0.375, 0.0))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2372,6 +2393,11 @@ impl EntityRenderer {
         self.objects.bobber_owners.clear();
         self.objects.fishers.clear();
         self.objects.local = f.local;
+        self.objects.on_way.clear();
+        if ents.improved_minecarts {
+            let all = ents.map.values().chain(&ents.me);
+            self.objects.on_way.extend(all.filter_map(|e| Some((e.id, ents.way_offset(e, f.pt)?))));
+        }
         self.objects.lines.clear();
         self.objects.guardian_eyes.clear();
         let subsets = &ents.subsets;
