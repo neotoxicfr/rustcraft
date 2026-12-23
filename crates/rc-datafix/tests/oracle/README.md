@@ -103,6 +103,6 @@ version of the game: do not commit it.
 
 `oracle.py world <world> <new folder> [generator]` converts the chunks, entity chunks and points of
 interest of a copy of a world the same way, one by one, and `oracle.py compare <world> <world>` lists
-what differs between two world folders, chunk by chunk and field by field. For the rest of a world
-(files moved from one version to the next), compare with a copy upgraded by the game itself. Worlds
-are never committed.
+what differs between two world folders, chunk by chunk and field by field. `oracle.py upgrade <world>`
+moves the files of a copy, in place, the way the game does before it opens an old world. No real world
+is ever committed; those made up for the tests are in `crates/rc-sim/tests/oracle`.

@@ -20,7 +20,7 @@ use crate::storage;
 use crate::world::{Dimension, Load};
 
 /// A version the conversion does not cover, and one it does.
-pub(crate) const TOO_OLD: i32 = 3700;
+pub(crate) const TOO_OLD: i32 = 2586;
 pub(crate) const OLD: i32 = 4950;
 
 pub(crate) fn scratch(tag: &str) -> PathBuf {
@@ -55,13 +55,18 @@ pub(crate) fn files_of(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     entries.map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).expect("file"))).collect()
 }
 
-/// The two player files that are not converted, with what the refused player is told: the game's own
-/// message when the conversion fails, which version is at fault when ours does not cover it.
-fn unconverted_players() -> [(&'static str, Nbt, &'static str); 2] {
+/// The player files that are not converted, with what the refused player is told: the game's own
+/// message when the conversion fails (made to, or by itself, on a block predicate the game does not
+/// read either), which version is at fault when ours does not cover it.
+fn unconverted_players() -> [(&'static str, Nbt, &'static str); 3] {
     let player = snbt("{XpLevel: 30, Inventory: [{Slot: 0b, id: \"minecraft:elytra\", count: 1}]}");
+    let unreadable = snbt(
+        r#"{XpLevel: 30, Inventory: [{Slot: 0b, id: "stick", Count: 1b, tag: {CanPlaceOn: ["stone}a{"]}}]}"#,
+    );
     [
         ("failing", failing(with_version(player.clone(), OLD)), "multiplayer.disconnect.configuration_error"),
-        ("too-old", with_version(player, TOO_OLD), "data version 3700"),
+        ("unreadable", with_version(unreadable, 3463), "multiplayer.disconnect.configuration_error"),
+        ("too-old", with_version(player, TOO_OLD), "data version 2586"),
     ]
 }
 

@@ -23,7 +23,7 @@ fn skip_walks_without_target() -> bool {
 /// Oldest data version from which every rule was compared with the game's: older ones are written,
 /// but not trusted yet. Data of an older version is never converted (left as it is, see
 /// [`crate::Outcome::TooOld`]).
-pub const OLDEST_CONVERTIBLE: i32 = 4899;
+pub const OLDEST_CONVERTIBLE: i32 = 2852;
 
 /// Result of a rule that can fail: `Err`, with what the data had wrong, stops the conversion of
 /// the whole file, which stays as it was.

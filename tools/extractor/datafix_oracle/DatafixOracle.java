@@ -12,6 +12,8 @@
 //   rules <out.txt>                                every rule in order, and the data types it reaches
 //   cases <list.txt> <results.txt>                 used by `oracle.py cases`: one line per case
 //                                                  (type, versions, in, out); a failure is a result
+//   upgrade <world>...                             moves the files of these world folders, in place, the
+//                                                  way the game does before it opens an old world
 //
 // <type> is the lowercase name of one of the game's data file types (chunk, player, level,
 // entity_chunk, poi_chunk, structure, hotbar, ...) or of a kind found inside files (item_stack,
@@ -45,10 +47,13 @@ import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
+import net.minecraft.server.Bootstrap;
 import net.minecraft.util.StrictJsonParser;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.util.datafix.fixes.References;
+import net.minecraft.util.worldupdate.UpgradeProgress;
+import net.minecraft.world.level.storage.LevelStorageSource;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -82,7 +87,21 @@ public class DatafixOracle {
             case "dump" -> dump(fixer, args[1], Path.of(args[2]));
             case "rules" -> rules(fixer, Path.of(args[1]));
             case "cases" -> cases(fixer, Path.of(args[1]), Path.of(args[2]));
+            case "upgrade" -> {
+                Bootstrap.bootStrap();
+                for (String world : List.of(args).subList(1, args.length)) {
+                    upgrade(Path.of(world).toAbsolutePath());
+                }
+            }
             default -> throw new IllegalArgumentException("unknown mode " + args[0]);
+        }
+    }
+
+    /** No server and no client: only the part of the opening that moves files. */
+    private static void upgrade(Path world) throws Exception {
+        LevelStorageSource saves = LevelStorageSource.createDefault(world.getParent());
+        try (var access = saves.createAccess(world.getFileName().toString())) {
+            DataFixers.getFileFixer().fix(access, access.getUnfixedDataTag(false), new UpgradeProgress());
         }
     }
 
