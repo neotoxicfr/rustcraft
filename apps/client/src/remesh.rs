@@ -820,6 +820,7 @@ mod tests {
                 meshes: Default::default(),
                 counter: 0,
                 hm_rules: Vec::new(),
+                held_over: Vec::new(),
             };
             w.grid.insert(col.clone());
             assert!(!w.touch_light(0, 0, &[None, a.clone(), None, None], &none, same_arc), "same shared layer");

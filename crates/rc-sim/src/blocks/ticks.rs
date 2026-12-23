@@ -694,7 +694,7 @@ pub(crate) fn fluid_index(names: &[&str], name: &str) -> Option<u32> {
 }
 
 impl Server {
-    fn rule_int(&self, name: &str, default: i64) -> i64 {
+    pub(crate) fn rule_int(&self, name: &str, default: i64) -> i64 {
         self.rules.get(name).and_then(Nbt::as_i64).unwrap_or(default)
     }
 
@@ -705,6 +705,15 @@ impl Server {
         self.tick_level_blocks(false);
         self.tick_sim_entities();
         self.tick_block_entities();
+    }
+
+    /// Purge of the expired pearl and portal tickets of the world the server works in. None expires
+    /// while generation works around it, so nothing it kept in generation is left to give up.
+    pub(crate) fn purge_tickets(&mut self, now: i64) {
+        let generator = &self.generator;
+        let busy = |c| generator.as_ref().is_some_and(|g| g.works_around(c));
+        self.proj.pearl_tickets_purge(now, busy);
+        self.portal_tickets.purge(now, busy);
     }
 
     /// Phases of a world tick from the scheduled ticks to the block events (§ 1.2, steps 7 to
@@ -719,6 +728,9 @@ impl Server {
         let mut clock = BlockPhaseTime::default();
         self.bs.handling_tick = true;
         let now = self.time;
+        // The debug world has neither scheduled ticks, nor spawns, nor random ticks: its blocks
+        // cannot change, a leaf that decays there would drop its loot again and again.
+        let live = !self.debug_world;
         // L9-TICK: the pearl and portal tickets created during the previous tick apply (between
         // two ticks).
         self.proj.pearl_tickets_apply();
@@ -731,7 +743,9 @@ impl Server {
         let (centers, ticking) = clock.count(|| {
             let centers = self.sim_centers();
             let ticking = self.ticking_chunks_with(&centers, paths.simulated_candidates, &mut scratch);
-            self.run_scheduled_ticks(now, &ticking, paths.tick_queue_candidates);
+            if live {
+                self.run_scheduled_ticks(now, &ticking, paths.tick_queue_candidates);
+            }
             (centers, ticking)
         });
         if world {
@@ -740,20 +754,21 @@ impl Server {
         }
         // 9. Chunk source: purge of the expired tickets first (L9-TICK: a pearl's ticket
         // stops counting from here, its chunks no longer simulated for the rest of the tick).
-        self.proj.pearl_tickets_purge(now);
-        self.portal_tickets.purge(now);
+        self.purge_tickets(now);
         // The chunks' new states: entities whose chunk ticks again join the entity list.
         self.walk_rejoin();
-        if world {
+        if world && live {
             // Then the spawning chunks (thunder, natural spawns).
             self.natural_spawn_tick();
         }
         #[cfg(test)]
         crate::server::phase("random");
-        clock.count(|| self.run_random_ticks(&ticking, &centers, &mut scratch));
+        if live {
+            clock.count(|| self.run_random_ticks(&ticking, &centers, &mut scratch));
+        }
         scratch.recycle(ticking);
         self.bs.tick_scratch = scratch;
-        if world {
+        if world && live {
             // 9. Then the special spawners (phantoms, patrols, cats, siege, trader).
             self.custom_spawners_tick();
         }

@@ -12,7 +12,7 @@ use crate::{CmdError, LITERAL_INCORRECT};
 pub enum Value {
     Compound(Vec<(String, Value)>),
     List(Vec<Value>),
-    /// Typed array: `B`, `I` or `L`, then its elements (none kept for `uuid(…)`).
+    /// Typed array: `B`, `I` or `L`, then its elements.
     Array(char, Vec<i64>),
     Str(String),
     Number(Num),
@@ -40,7 +40,7 @@ impl Num {
         }
     }
 
-    fn as_i64(self) -> i64 {
+    pub(crate) fn as_i64(self) -> i64 {
         match self {
             Num::Byte(i) => i64::from(i),
             Num::Short(i) => i64::from(i),
@@ -48,6 +48,14 @@ impl Num {
             Num::Long(i) => i,
             Num::Float(f) => f as i64,
             Num::Double(f) => f as i64,
+        }
+    }
+
+    pub(crate) fn as_f64(self) -> f64 {
+        match self {
+            Num::Float(f) => f64::from(f),
+            Num::Double(f) => f,
+            n => n.as_i64() as f64,
         }
     }
 
@@ -158,7 +166,9 @@ fn unquoted_or_builtin(r: &mut Reader<'_>) -> Result<Value, CmdError> {
             ("bool", Value::Bool(b)) => Ok(Value::Bool(b)),
             ("bool", Value::Number(n)) => Ok(Value::Bool(!n.is_zero())),
             ("bool", _) => Err(r.err0("snbt.parser.expected_number_or_boolean")),
-            (_, Value::Str(_)) => Ok(Value::Array('I', Vec::new())),
+            (_, Value::Str(s)) if let Some(ints) = crate::text_schema::uuid_ints(&s) => {
+                Ok(Value::Array('I', ints.map(i64::from).to_vec()))
+            }
             _ => Err(r.err0("snbt.parser.expected_string_uuid")),
         };
     }
@@ -263,7 +273,7 @@ fn compound(r: &mut Reader<'_>) -> Result<Value, CmdError> {
         } else {
             let k = r.read_unquoted();
             if k.is_empty() {
-                return Err(expected(r, "}"));
+                return Err(expected(r, "\""));
             }
             k
         };

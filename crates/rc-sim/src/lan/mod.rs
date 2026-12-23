@@ -26,6 +26,8 @@ mod tests_command_relay;
 #[cfg(test)]
 mod tests_dimensions; // players of different worlds: presence, cracks, tracking and world events
 #[cfg(test)]
+mod tests_ecarts_m24; // a chunk read late reaches every player of its world
+#[cfg(test)]
 mod tests_commands_reach_guests; // selectors, player commands, whispers, bars, chat tags, arrival scoreboard
 #[cfg(test)]
 mod tests_shared_vehicles; // host and guest on one camel, in one boat: an entry and a seat each
@@ -62,13 +64,25 @@ mod tests_sounds_for_others;
 #[cfg(test)]
 mod tests_waypoints;
 #[cfg(test)]
+mod tests_ecarts_m23; // frames read with their chunk as a guest arrives
+#[cfg(test)]
+mod tests_ecarts_m26; // steps of the improved minecarts
+#[cfg(test)]
+mod tests_ecarts_m27; // vehicles pushed and boarded by a guest
+#[cfg(test)]
 mod tests_ecarts_m28; // a guest's tamed animals
 #[cfg(test)]
+mod tests_ecarts_m39; // a respawn at once: what the player no longer sees
+#[cfg(test)]
 mod tests_ecarts_m40;
+#[cfg(test)]
+mod tests_ecarts_m12; // thorns, fire and credits between players
 #[cfg(test)]
 mod tests_ecarts_m14; // the arm swing of a player as the others see it
 #[cfg(test)]
 mod tests_ecarts_m11; // a guest saved asleep
+#[cfg(test)]
+mod tests_ecarts_m05; // a guest on a mount that takes a portal
 #[cfg(test)]
 mod tests_ecarts_m10; // rights and modes, arrivals and departures, waypoints of every world
 #[cfg(test)]
@@ -166,6 +180,8 @@ pub struct GuestNet {
     pub pending: Option<i64>,
     /// The player's choice to appear in server lists.
     pub allow_listing: bool,
+    /// World where the guest arrived and the chunks around it whose entities were not read yet.
+    pub arrival: (String, Vec<(i32, i32)>),
     /// A position received since the end of its client's last tick: it sends one per tick at most.
     pub position_this_client_tick: bool,
 }
@@ -388,10 +404,11 @@ fn world_key(c: &rc_text::Component) -> bool {
 }
 
 /// Body of the `commands` packet of permission level `op`, as the extractor wrote it: the bytes the
-/// level keeps (`RUSTCRAFT_OPT_CMDPACKETBYTES`), or else a copy read from the file.
+/// level keeps (`RUSTCRAFT_OPT_CMDPACKETBYTES`, or a world without the speed rule of the improved
+/// minecarts: the file has it), or else a copy read from the file.
 pub(crate) fn commands_body(sv: &Server, op: u8) -> Option<Arc<[u8]>> {
     let level = usize::from(op.min(4));
-    if crate::commands::packet_kept_as_bytes() {
+    if crate::commands::packet_kept_as_bytes() || !sv.minecart_improvements {
         return sv.cmd.levels.get(level).map(|l| Arc::clone(l.packet_bytes()));
     }
     if let Some(l) = &sv.lan {
@@ -988,6 +1005,7 @@ impl Server {
         eprintln!("lan: {} joined the game (entity {id})", j.name);
         // Guest enters the game: like the host, then the other players and entities.
         self.as_guest(i, |sv| {
+            sv.note_arrival();
             sv.join_player();
             sv.lan_show_others();
         });
@@ -999,6 +1017,34 @@ impl Server {
         self.lan_announce_player(i);
         // One more player in its world: that world's sleepers list refreshed.
         self.as_guest(i, Server::update_sleeping_list);
+    }
+
+    /// The installed guest arrives: the game reads the chunks around it (7 × 7) before it is in the
+    /// world, so it hears nothing of their reading. Ours come in the next ticks: remembered here
+    /// until each one is read.
+    fn note_arrival(&mut self) {
+        let (x, z) = self.chunk_pos();
+        let around = (x - 3..=x + 3).flat_map(|x| (z - 3..=z + 3).map(move |z| (x, z)));
+        let unread = around.filter(|p| !self.deco.adopted.contains(p)).collect();
+        let world = self.dim.name.clone();
+        if let Some(g) = self.lan.as_mut().and_then(|l| l.active.and_then(|i| l.guests.get_mut(i))) {
+            g.net.arrival = (world, unread);
+        }
+    }
+
+    /// Whether chunk `p` of this world is one player `seat` (`None`: the host) waits for to arrive.
+    pub(crate) fn arrives_with_chunk(&self, seat: Option<usize>, p: (i32, i32)) -> bool {
+        let guest = self.lan.as_ref().and_then(|l| l.guests.get(seat?));
+        guest.is_some_and(|g| g.net.arrival.0 == self.dim.name && g.net.arrival.1.contains(&p))
+    }
+
+    /// The entities of chunk `p` of this world are read: no arrival waits for it any more.
+    pub(crate) fn arrival_chunk_read(&mut self, p: (i32, i32)) {
+        for g in self.lan.iter_mut().flat_map(|l| &mut l.guests) {
+            if g.net.arrival.0 == self.dim.name {
+                g.net.arrival.1.retain(|q| *q != p);
+            }
+        }
     }
 
     /// A profile back while the save of its departure may still be queued on the write thread
@@ -1015,7 +1061,10 @@ impl Server {
         }
         l.left_saves.clear();
         if let Some(w) = self.writer.take() {
+            // Like the closing save: what this thread could not write goes away with it.
+            let failed = w.failed.clone();
             w.finish();
+            self.tell_storage_failures(failed.take());
         }
     }
 
@@ -1069,6 +1118,7 @@ impl Server {
         let _ = self.send(Event::PlayersRemoved(vec![uuid]));
         // One player less in the world it stood in: that world's sleepers list refreshed.
         self.in_world(&world, Server::update_sleeping_list);
+        self.generation_follows_players_left_in(&world);
         eprintln!("lan: {name} left the game");
     }
 
@@ -1288,9 +1338,15 @@ impl Server {
         seat.and_then(|g| g.ctx.as_mut()).is_some_and(|c| std::mem::take(&mut c.world_part_ticked))
     }
 
-    /// The other players standing in the world the server works in: their state.
+    /// The other players standing in the world the server works in: their state. One removed from
+    /// the world after its death stands nowhere until it respawns.
     pub(crate) fn lan_others_here(&self) -> impl Iterator<Item = &ctx::PlayerCtx> {
-        self.lan_others().filter(|c| self.stands_here(&c.client_world))
+        self.lan_others().filter(|c| self.stands_here(&c.client_world) && !c.vit.removed_after_death())
+    }
+
+    /// The same for the current player: it stands in the world the server works in.
+    pub(crate) fn player_present_here(&self) -> bool {
+        self.player_stands_here() && !self.life.vit.removed_after_death()
     }
 
     /// The joined guests standing in the world the server works in, with their seat: only they
@@ -1550,6 +1606,7 @@ impl Server {
         self.life.vit.warden_tracker.tick(); // F14
         self.player_world_rest();
         self.vitals_tick();
+        self.player_velocity_tick();
         self.mobs_player_tick(); // S4: hand, memory, parrots, swimming, darts
         if self.player_stands_here() {
             self.rec_world_tick(); // Sensors and shriekers stepped on
@@ -1611,7 +1668,7 @@ impl Server {
     /// every tick positions, the tick's changed data in one packet, and equipment, to the observers
     /// already paired. A player entity replaced by a respawn is removed from its observers and
     /// paired again as the new entity; as an observer, it is told every player it saw again.
-    fn lan_broadcast_players(&mut self) {
+    pub(crate) fn lan_broadcast_players(&mut self) {
         // The working buffers of the last pass, emptied, taken out while the players are borrowed:
         // a pass where nothing changes allocates nothing.
         let Some((mut pairs, mut seen)) =
@@ -2134,7 +2191,7 @@ struct Shown<'a> {
     entity_data: &'a RefCell<entity_data::PlayerEntityData>,
     /// Its synced attributes as its own client holds them: what pairing tells.
     attributes: &'a crate::attrs::EquipAttrs,
-    equip: [Option<&'a Stack>; 6],
+    equip: [Option<&'a Stack>; 8],
     /// Chunks received by this player.
     sent: &'a HashSet<(i32, i32)>,
     /// The world its client shows: players of different worlds never see each other.
@@ -2142,13 +2199,13 @@ struct Shown<'a> {
 }
 
 /// Worn equipment as the others see it, in the game's slot order: main hand, off hand, feet,
-/// legs, chest, head.
-fn worn_equipment(slots: &[Option<Stack>], held: i32) -> [Option<&Stack>; 6] {
-    [36 + held as usize, 45, 8, 7, 6, 5].map(|i| slots.get(i).and_then(Option::as_ref))
+/// legs, chest, head, body, saddle.
+fn worn_equipment(slots: &[Option<Stack>], held: i32) -> [Option<&Stack>; 8] {
+    std::array::from_fn(|k| slots.get(crate::player::equipment_slot(held, k)).and_then(Option::as_ref))
 }
 
 /// Is the equipment last broadcast the one worn now?
-fn same_equipment(kept: &[Option<Stack>], worn: &[Option<&Stack>; 6]) -> bool {
+fn same_equipment(kept: &[Option<Stack>], worn: &[Option<&Stack>; 8]) -> bool {
     kept.len() == worn.len() && kept.iter().zip(worn).all(|(k, w)| k.as_ref() == *w)
 }
 
@@ -2282,6 +2339,33 @@ mod own_state_tests {
         crate::save::TEST_WRITER_DELAY_MS.with(|d| d.set(1_000));
         t.s.writer = Some(crate::save::Writer::new());
         crate::save::TEST_WRITER_DELAY_MS.with(|d| d.set(0));
+    }
+
+    /// A chunk that could not be written before a guest comes back (a folder in the place of its region
+    /// file): the host is told, though the return ends the write thread that knew of it.
+    #[test]
+    fn a_write_that_failed_before_a_guest_came_back_is_told() {
+        let mut t = open("failed-before-return");
+        publish(&mut t, false);
+        let _first = join(&mut t, "Guest", 2);
+        if let Some(w) = t.s.writer.take() {
+            w.finish();
+        }
+        // Written on this thread: the failure is noted before the guest is back.
+        crate::save::TEST_WRITER_NO_THREAD.set(true);
+        std::fs::create_dir_all(t.s.dim.region_path("entities", (320, 0))).expect("folder");
+        t.s.spawn_item([5120.5, 64.0, 0.5], [0.0; 3], stack("minecraft:stone", 1), 0);
+        t.s.save(false);
+        t.s.lan_leave(0);
+        // The save of the departure still queued, as when the disk is slow.
+        let queued = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let lan = t.s.lan.as_mut().expect("published");
+        lan.left_saves.last_mut().expect("just left").1 = queued;
+        assert!(t.s.alerts.take_failures().is_empty());
+        let _back = join(&mut t, "Guest", 2);
+        crate::save::TEST_WRITER_NO_THREAD.set(false);
+        let told: Vec<_> = t.s.alerts.take_failures().into_iter().map(|f| (f.load, f.storage, f.chunk)).collect();
+        assert_eq!(told, [(false, "entities", (320, 0))]);
     }
 
     /// The guest seated last: where it stands, what its first hotbar slot holds.

@@ -84,11 +84,14 @@ Gzip. Root `{ Data: { … } }`. Keys seen in 26.3 (test world):
 | `singleplayer_uuid` | int[4] | owner's UUID in singleplayer (§ 5); absent on a dedicated-server world |
 
 Reading: `Time` absent ⇒ 0; `spawn` absent ⇒ (0, 64?, 0) at the surface — see uncertain points.
-Writing: the official game **rebuilds** `Data` from its model (unknown keys lost);
+Writing: the official game **rebuilds** `Data` from its model: the keys of the table above and
+nothing else, anything another tool or an older version left there is lost at the first save
+(`removed_features` is written only when it is not empty), and the root holds `Data` alone.
 Rust singleplayer starts from the compound it read, updates `Time`, `LastPlayed`, `spawn`,
 `difficulty_settings`, `GameType`, `singleplayer_uuid`, and at every save the version fields the
 game rewrites whatever the file said (`Version`, `DataVersion`, `version`, `ServerBrands`,
-`WasModded`, `version_history`, rules above), and **keeps everything else as is**.
+`WasModded`, `version_history`, rules above), then drops the same keys. Renaming the world and
+choosing its data packs only change their own key, in both.
 
 Safe replacement (§ 8.2) with backup copy `level.dat_old`. On opening: if `level.dat` is
 unreadable, try `level.dat_old`. Recovery ("Restore" of the recovery screen): the damaged
@@ -119,10 +122,19 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
 - Types: **1 gzip, 2 zlib ("deflate", the game's default), 3 none, 4 LZ4 (block format of
   `lz4-java`)**, 127 = custom compression (a modified UTF string follows: the game refuses ⇒
   chunk unreadable). Unknown type ⇒ unreadable.
+- LZ4 stream: blocks of a 21-byte header then the data: 8 bytes `LZ4Block`, a byte (method in the
+  high half: `0x10` stored, `0x20` compressed; class of the block size in the low half,
+  `1 << (10 + class)`), then in little-endian the data length, the length once decompressed, and
+  the xxHash32 (seed `0x9747b28c`, 28 low bits) of the decompressed bytes. An empty block ends the
+  stream; what follows it is not read. Checked against streams made by the game's own library.
 - Bit `0x80` of the type: **external stream** in `c.<cx>.<cz>.mcc` (absolute chunk coordinates,
   in the region's folder); the sector then contains only a stub (`length = 1`,
   type `| 0x80`). The `.mcc` contains the compressed stream alone, with no header.
 - Length 0 ⇒ "allocated but empty" (absent). Length − 1 > reserved space ⇒ truncated (unreadable).
+- `xPos`/`zPos` differing from the place of the chunk (region file renamed or copied by hand, or no
+  position at all): the chunk is used **where it is stored**, its block entities follow, its
+  scheduled ticks are dropped, and the failure is told (§ 8.4). Same for the `Position` of an
+  entity chunk.
 - The choice of write type comes from the server property `region-file-compression`
   (`deflate`, `lz4`, `none`); Rust singleplayer writes **2 (zlib)**, and reads all four.
 
@@ -189,6 +201,11 @@ treated as **empty** (air, full sky light, the dimension's default biome), it is
 **never rewritten** (its original NBT stays in place, byte for byte), and a block placed in it
 is refused (the chunk is not loaded on the server side).
 
+**With the generation**: a chunk absent, not `full` or damaged (stream, NBT or section unreadable,
+conversion stopped by its data, length beyond the sectors, external stream missing) is generated, and
+saved over what was there, like the game. Only a chunk too old to convert, or that may be sound
+(§ 8.4), is still left as above.
+
 ### 4.2 Section
 Compound: `Y` (byte, section index), `block_states` (§ 4.3), `biomes` (§ 4.3), `BlockLight`
 and `SkyLight` (optional, 2,048 bytes, § 4.4).
@@ -196,6 +213,8 @@ and `SkyLight` (optional, 2,048 bytes, § 4.4).
 - **Light** sections may exist outside the world bounds (`Y` = −5 and 20 at the
   surface): they only have `SkyLight`/`BlockLight`. To be kept.
 - Block section missing within the bounds ⇒ air, default biome.
+- An entry of the list that is not a compound is skipped, `Y` missing ⇒ 0, a field of another type than
+  the one expected ⇒ left out. A light layer of another size than 2,048 bytes ⇒ damaged chunk.
 
 ### 4.3 Paletted containers (disk)
 `{ palette: [...], data: long[]? }`.
@@ -323,7 +342,8 @@ Useful fields (seen and read):
 Item stack (common format): `id`, `count` (int, default 1), `components` (components differing
 from the default values, format of `item-components.md`).
 
-Reading: `.dat`, otherwise backup copy `<uuid>_corrupted_<date>.dat` then `.dat_old`. Missing
+Reading: `.dat`; if it is there and cannot be read, it is copied to
+`<uuid>_corrupted_<YYYY-MM-DD_HH-MM-SS>.dat` (local time) and `.dat_old` is read. Missing
 file ⇒ new player (world spawn point, `GameType`). Writing: temporary file
 `<uuid>-<random>.dat` in `players/data`, then safe replacement with `.dat_old` (§ 8.2). The
 `advancements/` and `stats/` files are not touched at milestone 1.
@@ -421,6 +441,48 @@ deleted.
 Players → chunks of each dimension (blocks, entities, poi) → `level.dat` → `data/`. On
 closing: same, then closing the regions (padding, § 3.3.6), then releasing the lock.
 
+### 8.4 What the host is told
+A failure to read or write a chunk (blocks, entities, points of interest) is shown to the host
+alone, over any screen, and goes on being shown once the world is left (closing save): system
+notification with a red title `chunk.toast.loadFailure` or `chunk.toast.saveFailure` (argument
+`[x, z]`), message `chunk.toast.checkLog`, 5 s; one for the reads and one for the writes, a new
+failure replacing the one shown. Its details go to
+`debug/chunk-<world folder>-<date>-server.txt` in the game folder (layout of a crash report, title
+"Minecraft Chunk IO Error Report", section "Chunk Info": level, dimension, storage `chunk`,
+`entities` or `poi`, position), unless less than 8,192 bytes are left.
+- Reported: input/output errors, stream, NBT or section damaged, conversion stopped by the data, chunk
+  in the wrong place. Rust singleplayer: also when the generation of a neighbour is the first to read the
+  chunk (then only its input/output errors and damage), once for both readers.
+- Only logged, the chunk being taken as absent: header cut, length beyond the sectors, unknown
+  compression, external stream missing. The `.dat` files are only logged too.
+- An entity chunk that could not be read is never written over, except one cut short or whose external
+  stream is missing: nothing can be got from it any more, it is written anew as soon as an entity lies
+  there. Rust singleplayer: one of unknown compression is kept (the game writes it anew too).
+- Points of interest that could not be read are found again from the blocks and saved, like the game:
+  only the claims of the villagers are lost.
+- Rust singleplayer: a block chunk that may be sound is never written over either (the game makes new
+  terrain there), and the chunks whose generation reaches it are not made: unknown compression,
+  input/output error, region file that is there but does not open (its chunks count as absent only
+  when there is no such file, or a folder in its place), chunk of a newer version not readable here.
+- Rust singleplayer: what an input/output error kept from being read (blocks, entities, and the chunks
+  not made because of it) is read again away from the server thread, 5 s later then twice
+  as long after each failure (up to 2 min 40 s), without telling the host again. Once read, it
+  is sent to the players that have the place in view, its entities beside those that came there in the
+  meantime, and saved again like any other. Until then nothing that lies there is saved.
+- An unknown block is read as air and an unknown biome as the default one, by the generation of the
+  neighbours too: the rest of the chunk is kept.
+- Less than 64 MiB left under the world: "low disk space" notification (`miscellaneous.md` § 5.7)
+  when the world opens, after each save of a running world (not the closing one) and after each
+  failure. The free space is unknown (never low) outside Windows and 64-bit Linux.
+
+### 8.5 "Optimize World"
+`level.dat` is first read, converted and written back (the game would fall back on `level.dat_old`,
+we do not: the "Edit" screen does not open on a damaged file), its former version kept as
+`level.dat_old`: version fields and `LastPlayed` of now, no brand added. A damaged file, or a
+version the conversion does not cover: nothing is written, back to the title screen. The dimensions
+worked on are those of the world, data packs included. The chunks counted are those with a sound
+header: known compression, length from 1 to the reserved sectors + 1, or external stream present.
+
 ---
 
 ## 9. Compatibility and refusals
@@ -449,8 +511,6 @@ closing: same, then closing the regions (padding, § 3.3.6), then releasing the 
 - Scheduled ticks of a chunk modified without a behaviour engine: keeping them as is may
   trigger, once reopened by the official game, a tick on a replaced block (the game generally ignores a tick
   whose block no longer matches). To be confirmed block by block when the engine arrives.
-- LZ4: exact stream format (`lz4-java` "block", with `LZ4Block` headers and xxhash
-  checksum) to be checked on a real file before writing a reader; no test world uses it.
 - `InhabitedTime`: exact increment rule (per tick, if a player is within the simulation radius)
   not reread; no visible effect at milestone 1.
 - Exact list of "point of interest" states: to be extracted from the game's data by

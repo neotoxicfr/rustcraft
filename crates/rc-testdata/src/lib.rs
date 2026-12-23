@@ -27,6 +27,21 @@ pub fn need<T>(v: Option<T>, what: &str) -> Option<T> {
     v
 }
 
+/// Rewrites what both lists of an archive declare for each of its files: the checksum made wrong, the uncompressed size
+/// replaced. The archive has no comment, no zip64 field, and no content that looks like a header.
+pub fn falsify_zip(bytes: &mut [u8], wrong_checksum: bool, size: Option<u32>) {
+    for (mark, checksum) in [(b"PK\x01\x02", 16), (b"PK\x03\x04", 14)] {
+        let entries: Vec<usize> = bytes.windows(4).enumerate().filter(|(_, w)| w == mark).map(|(at, _)| at).collect();
+        assert!(!entries.is_empty(), "not an archive");
+        for at in entries.into_iter().map(|at| at + checksum) {
+            bytes[at] ^= if wrong_checksum { 0xff } else { 0 };
+            if let Some(size) = size {
+                bytes[at + 8..at + 12].copy_from_slice(&size.to_le_bytes());
+            }
+        }
+    }
+}
+
 /// Empties `dir` and hands it back; it is removed again when the calling test's thread ends, even
 /// if the test fails (a failed assertion skips the erasing at the end of the test: these folders,
 /// worlds often, piled up by the hundreds in the temporary folder). Each test runs on its own

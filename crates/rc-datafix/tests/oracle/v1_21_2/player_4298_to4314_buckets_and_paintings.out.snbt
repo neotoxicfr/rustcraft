@@ -1,0 +1,142 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {"minecraft:bucket_entity_data": {}, "minecraft:axolotl/variant": "lucy"},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {"minecraft:bucket_entity_data": {}, "minecraft:axolotl/variant": "wild"},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {"minecraft:bucket_entity_data": {}, "minecraft:axolotl/variant": "gold"},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {"minecraft:bucket_entity_data": {}, "minecraft:axolotl/variant": "cyan"},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 4b,
+            components: {"minecraft:bucket_entity_data": {}, "minecraft:axolotl/variant": "blue"},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 5b,
+            components: {"minecraft:bucket_entity_data": {}, "minecraft:axolotl/variant": "lucy"},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 6b,
+            components: {"minecraft:bucket_entity_data": {}, "minecraft:axolotl/variant": "lucy"},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 7b,
+            components: {"minecraft:bucket_entity_data": {}, "minecraft:axolotl/variant": "gold"},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 8b,
+            components: {"minecraft:bucket_entity_data": {Variant: "1"}},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 9b,
+            components: {"minecraft:bucket_entity_data": {Age: 3}, "minecraft:axolotl/variant": "wild"},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 10b,
+            components: {"minecraft:bucket_entity_data": {Age: 3}},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 11b,
+            components: {"minecraft:bucket_entity_data": 5},
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            Slot: 12b,
+            components: {"minecraft:bucket_entity_data": {}, "minecraft:salmon/size": "large"},
+            id: "minecraft:salmon_bucket"
+        },
+        {
+            count: 1,
+            Slot: 13b,
+            components: {"minecraft:bucket_entity_data": {Health: 1.0f}, "minecraft:salmon/size": 3},
+            id: "minecraft:salmon_bucket"
+        },
+        {
+            count: 1,
+            Slot: 14b,
+            components: {"minecraft:bucket_entity_data": {}},
+            id: "minecraft:salmon_bucket"
+        },
+        {
+            count: 1,
+            Slot: 15b,
+            components: {"minecraft:bucket_entity_data": {Variant: 1, BucketVariantTag: 1, type: "large"}},
+            id: "minecraft:cod_bucket"
+        },
+        {
+            count: 1,
+            Slot: 16b,
+            components: {"minecraft:painting/variant": "minecraft:kebab"},
+            id: "minecraft:painting"
+        },
+        {
+            count: 1,
+            Slot: 17b,
+            components: {
+                "minecraft:entity_data": {facing: 1b, id: "minecraft:painting"},
+                "minecraft:painting/variant": "minecraft:kebab"
+            },
+            id: "minecraft:painting"
+        },
+        {count: 1, Slot: 18b, components: {}, id: "minecraft:painting"},
+        {
+            count: 1,
+            Slot: 19b,
+            components: {"minecraft:painting/variant": 5},
+            id: "minecraft:painting"
+        },
+        {
+            count: 1,
+            Slot: 20b,
+            components: {"minecraft:entity_data": {variant: "x", id: "minecraft:pig"}},
+            id: "minecraft:painting"
+        },
+        {
+            count: 1,
+            Slot: 21b,
+            components: {"minecraft:entity_data": {variant: "x"}},
+            id: "minecraft:painting"
+        },
+        {
+            count: 1,
+            Slot: 22b,
+            components: {"minecraft:entity_data": {variant: "x", id: "minecraft:painting"}},
+            id: "minecraft:stone"
+        }
+    ],
+    DataVersion: 4298
+}

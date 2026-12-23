@@ -1,0 +1,29 @@
+{
+    Inventory: [
+        {
+            Damage: 0s,
+            id: "minecraft:spawn_egg",
+            tag: {EntityTag: {id: "Zombie", HandItems: [{id: "stone"}]}}
+        },
+        {
+            Damage: 0s,
+            id: "minecraft:spawn_egg",
+            tag: {
+                EntityTag: {
+                    id: "Creeper",
+                    saddle: {id: "minecraft:a"},
+                    ArmorItems: [{id: 1s}],
+                    HandItems: [{id: "minecraft:stone"}]
+                }
+            }
+        },
+        {
+            Damage: 0s,
+            id: "minecraft:spawn_egg",
+            tag: {
+                EntityTag: {Equipment: [{id: 1s}], id: "Zombie", HandItems: [{id: "minecraft:stone"}, {}]}
+            }
+        },
+        {Damage: 0s, id: "minecraft:spawn_egg", tag: {EntityTag: {CanPickUpLoot: 1b, id: "Zombie"}}}
+    ]
+}

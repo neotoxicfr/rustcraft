@@ -1,0 +1,256 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:jukebox_playable": "minecraft:cat",
+                "minecraft:attribute_modifiers": [{amount: 1.0d}],
+                "minecraft:enchantments": {"minecraft:sharpness": 5},
+                "minecraft:unbreakable": {},
+                "minecraft:can_place_on": [{blocks: "minecraft:stone"}],
+                "minecraft:stored_enchantments": {"minecraft:mending": 1},
+                "minecraft:tooltip_display": {
+                    hide_tooltip: 0b,
+                    hidden_components: [
+                        "minecraft:jukebox_playable",
+                        "minecraft:attribute_modifiers",
+                        "minecraft:enchantments",
+                        "minecraft:unbreakable",
+                        "minecraft:can_place_on",
+                        "minecraft:stored_enchantments",
+                        "minecraft:can_break",
+                        "minecraft:trim",
+                        "minecraft:dyed_color"
+                    ]
+                },
+                "minecraft:can_break": [],
+                "minecraft:trim": {material: "a", pattern: "b"},
+                "minecraft:dyed_color": 255
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:bundle_contents": [],
+                "minecraft:instrument": "minecraft:ponder_goat_horn",
+                "minecraft:fireworks": {},
+                "minecraft:bees": [],
+                "minecraft:block_state": {},
+                "minecraft:container": [],
+                "minecraft:tooltip_display": {
+                    hide_tooltip: 0b,
+                    hidden_components: [
+                        "minecraft:bundle_contents",
+                        "minecraft:instrument",
+                        "minecraft:map_id",
+                        "minecraft:fireworks",
+                        "minecraft:bees",
+                        "minecraft:container_loot",
+                        "minecraft:firework_explosion",
+                        "minecraft:block_state",
+                        "minecraft:container",
+                        "minecraft:banner_patterns",
+                        "minecraft:block_entity_data",
+                        "minecraft:charged_projectiles"
+                    ]
+                },
+                "minecraft:charged_projectiles": [],
+                "minecraft:map_id": 1,
+                "minecraft:container_loot": {loot_table: "a"},
+                "minecraft:firework_explosion": {shape: "star"},
+                "minecraft:banner_patterns": [],
+                "minecraft:block_entity_data": {id: "minecraft:bell"}
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {
+                "minecraft:painting/variant": "minecraft:kebab",
+                "minecraft:instrument": "minecraft:ponder_goat_horn",
+                "minecraft:fireworks": {},
+                "minecraft:container": [],
+                "minecraft:tooltip_display": {
+                    hide_tooltip: 0b,
+                    hidden_components: [
+                        "minecraft:painting/variant",
+                        "minecraft:instrument",
+                        "minecraft:map_id",
+                        "minecraft:fireworks",
+                        "minecraft:container_loot",
+                        "minecraft:firework_explosion",
+                        "minecraft:container",
+                        "minecraft:written_book_content",
+                        "minecraft:pot_decorations",
+                        "minecraft:potion_contents",
+                        "minecraft:tropical_fish/pattern",
+                        "minecraft:charged_projectiles"
+                    ]
+                },
+                "minecraft:charged_projectiles": [],
+                "minecraft:map_id": 1,
+                "minecraft:container_loot": {loot_table: "a"},
+                "minecraft:firework_explosion": {shape: "star"},
+                "minecraft:written_book_content": {title: {raw: "t"}, author: "a", pages: []},
+                "minecraft:pot_decorations": [],
+                "minecraft:potion_contents": {potion: "minecraft:water"},
+                "minecraft:tropical_fish/pattern": "kob"
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {
+                "minecraft:attribute_modifiers": [{amount: 1.0d}],
+                "minecraft:bees": [],
+                "minecraft:enchantments": {"minecraft:sharpness": 5},
+                "minecraft:block_state": {},
+                "minecraft:can_place_on": [{blocks: "minecraft:stone"}],
+                "minecraft:stored_enchantments": {"minecraft:mending": 1},
+                "minecraft:tooltip_display": {
+                    hide_tooltip: 0b,
+                    hidden_components: [
+                        "minecraft:attribute_modifiers",
+                        "minecraft:bees",
+                        "minecraft:enchantments",
+                        "minecraft:block_state",
+                        "minecraft:can_place_on",
+                        "minecraft:stored_enchantments",
+                        "minecraft:can_break",
+                        "minecraft:trim",
+                        "minecraft:jukebox_playable",
+                        "minecraft:unbreakable",
+                        "minecraft:banner_patterns",
+                        "minecraft:dyed_color",
+                        "minecraft:block_entity_data"
+                    ]
+                },
+                "minecraft:can_break": [],
+                "minecraft:trim": {material: "a", pattern: "b"},
+                "minecraft:jukebox_playable": "minecraft:cat",
+                "minecraft:unbreakable": {},
+                "minecraft:banner_patterns": [],
+                "minecraft:dyed_color": 255,
+                "minecraft:block_entity_data": {id: "minecraft:bell"}
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 4b,
+            components: {
+                "minecraft:bundle_contents": [],
+                "minecraft:painting/variant": "minecraft:kebab",
+                "minecraft:instrument": "minecraft:ponder_goat_horn",
+                "minecraft:fireworks": {},
+                "minecraft:bees": [],
+                "minecraft:block_state": {},
+                "minecraft:container": [],
+                "minecraft:tooltip_display": {
+                    hide_tooltip: 0b,
+                    hidden_components: [
+                        "minecraft:bundle_contents",
+                        "minecraft:painting/variant",
+                        "minecraft:instrument",
+                        "minecraft:fireworks",
+                        "minecraft:bees",
+                        "minecraft:block_state",
+                        "minecraft:container",
+                        "minecraft:charged_projectiles",
+                        "minecraft:map_id",
+                        "minecraft:container_loot",
+                        "minecraft:firework_explosion",
+                        "minecraft:written_book_content",
+                        "minecraft:banner_patterns",
+                        "minecraft:pot_decorations",
+                        "minecraft:potion_contents",
+                        "minecraft:tropical_fish/pattern",
+                        "minecraft:block_entity_data"
+                    ]
+                },
+                "minecraft:charged_projectiles": [],
+                "minecraft:map_id": 1,
+                "minecraft:container_loot": {loot_table: "a"},
+                "minecraft:firework_explosion": {shape: "star"},
+                "minecraft:written_book_content": {title: {raw: "t"}, author: "a", pages: []},
+                "minecraft:banner_patterns": [],
+                "minecraft:pot_decorations": [],
+                "minecraft:potion_contents": {potion: "minecraft:water"},
+                "minecraft:tropical_fish/pattern": "kob",
+                "minecraft:block_entity_data": {id: "minecraft:bell"}
+            },
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 5b,
+            components: {
+                "minecraft:instrument": "minecraft:ponder_goat_horn",
+                "minecraft:fireworks": {},
+                "minecraft:attribute_modifiers": [{amount: 1.0d}],
+                "minecraft:enchantments": {"minecraft:sharpness": 5},
+                "minecraft:container": [],
+                "minecraft:tooltip_display": {
+                    hide_tooltip: 0b,
+                    hidden_components: [
+                        "minecraft:instrument",
+                        "minecraft:fireworks",
+                        "minecraft:attribute_modifiers",
+                        "minecraft:enchantments",
+                        "minecraft:container",
+                        "minecraft:trim",
+                        "minecraft:jukebox_playable",
+                        "minecraft:container_loot",
+                        "minecraft:unbreakable",
+                        "minecraft:written_book_content",
+                        "minecraft:potion_contents",
+                        "minecraft:tropical_fish/pattern",
+                        "minecraft:bundle_contents",
+                        "minecraft:painting/variant",
+                        "minecraft:bees",
+                        "minecraft:block_state",
+                        "minecraft:can_place_on",
+                        "minecraft:stored_enchantments",
+                        "minecraft:can_break",
+                        "minecraft:charged_projectiles",
+                        "minecraft:map_id",
+                        "minecraft:firework_explosion",
+                        "minecraft:banner_patterns",
+                        "minecraft:pot_decorations",
+                        "minecraft:dyed_color",
+                        "minecraft:block_entity_data"
+                    ]
+                },
+                "minecraft:trim": {material: "a", pattern: "b"},
+                "minecraft:jukebox_playable": "minecraft:cat",
+                "minecraft:container_loot": {loot_table: "a"},
+                "minecraft:unbreakable": {},
+                "minecraft:written_book_content": {title: {raw: "t"}, author: "a", pages: []},
+                "minecraft:tropical_fish/pattern": "kob",
+                "minecraft:potion_contents": {potion: "minecraft:water"},
+                "minecraft:bundle_contents": [],
+                "minecraft:painting/variant": "minecraft:kebab",
+                "minecraft:bees": [],
+                "minecraft:block_state": {},
+                "minecraft:stored_enchantments": {"minecraft:mending": 1},
+                "minecraft:can_place_on": [{blocks: "minecraft:stone"}],
+                "minecraft:can_break": [],
+                "minecraft:charged_projectiles": [],
+                "minecraft:map_id": 1,
+                "minecraft:firework_explosion": {shape: "star"},
+                "minecraft:pot_decorations": [],
+                "minecraft:banner_patterns": [],
+                "minecraft:block_entity_data": {id: "minecraft:bell"},
+                "minecraft:dyed_color": 255
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    DataVersion: 4306
+}

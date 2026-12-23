@@ -516,7 +516,7 @@ impl Server {
     pub(crate) fn player_boards_other(&mut self, vid: i32, event: bool) -> bool {
         let Some(at) = self.other_pos(vid) else { return false };
         // The previous vehicle is left first.
-        self.player_leave_any_vehicle();
+        self.player_gets_off_first();
         let me = self.player_passenger();
         self.deco.seat = Some(vid);
         self.player_stands_up_to_ride();
@@ -1192,7 +1192,7 @@ impl Server {
             Place::Slot(Fam::Orb, i) => self.orb_ent_nbt(&self.life.orbs[i]),
             Place::Slot(Fam::Proj, i) => self.proj_to_nbt(&self.proj.list[i]),
             Place::Slot(Fam::Crystal, i) => self.mobs.end.crystals[i].save(),
-            Place::Slot(Fam::Cloud, i) => self.proj.clouds[i].to_nbt(),
+            Place::Slot(Fam::Cloud, i) => self.proj.clouds[i].to_nbt(self.portal_cooldown(id)),
             Place::Slot(..) => return None,
         };
         Some(self.with_passengers(id, n))
@@ -1238,12 +1238,19 @@ impl Server {
         }
     }
 
-    /// The riders packed with vehicle `id`, just arrived at `at`, made real again on it.
-    pub(crate) fn riders_unpacked(&mut self, id: i32, at: [f64; 3]) {
-        let packed = self.mob_ref(id).map(|m| m.mount.foreign_passengers.is_empty());
-        if packed.or_else(|| self.cart_ref(id).map(|c| c.foreign.is_empty())) == Some(false) {
+    /// The riders packed with vehicle `id` (a mob, a minecart or a boat), just arrived, and with the
+    /// mobs it carries, made real again on them.
+    pub(crate) fn riders_unpacked(&mut self, id: i32) {
+        let vehicle = self.mob_ref(id).map(|m| (m.pos(), m.mount.foreign_passengers.is_empty()));
+        let vehicle = vehicle.or_else(|| self.cart_ref(id).map(|c| (c.pos, c.foreign.is_empty())));
+        if let Some((at, false)) = vehicle {
             self.rides.arrives(id);
             self.rides_settle(Some(at));
+        }
+        for p in self.riders_of(id).to_vec() {
+            if let Passenger::Mob(rider) = p {
+                self.riders_unpacked(rider);
+            }
         }
     }
 
@@ -1254,8 +1261,9 @@ impl Server {
             self.unlink(p.id());
             match p {
                 Passenger::Player(_) => {}
-                Passenger::Mob(m) => {
-                    if let Some(m) = self.mobs.get_mut(m) {
+                Passenger::Mob(id) => {
+                    self.take_away(id);
+                    if let Some(m) = self.mobs.get_mut(id) {
                         m.removed = true;
                     }
                 }

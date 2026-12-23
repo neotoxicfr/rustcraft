@@ -1,0 +1,39 @@
+{
+    Level: {
+        zPos: 2,
+        xPos: -1,
+        Sections: [
+            {Blocks: [B; 26, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26], Y: 4b},
+            {Add: [B; 1], Blocks: [B; 0, 26], Y: 0b},
+            {Blocks: [0, 282, 26.9d, -230], Y: 1b},
+            {Blocks: [0, 26, "x"], Y: 2b},
+            {Blocks: [I; 26], Y: 3b},
+            {Blocks: [L; 26, 0], Y: "x"},
+            {Blocks: "x"},
+            {Y: 5b}
+        ],
+        TileEntities: [
+            {
+                x: -16,
+                y: 64,
+                z: 32,
+                Items: [
+                    {Damage: 14s, id: "minecraft:bed"},
+                    {Damage: 5s, id: "minecraft:bed"},
+                    {Damage: 14s, id: "minecraft:bed"}
+                ],
+                id: "minecraft:chest"
+            },
+            {x: 1, y: 2, z: 3, id: "bed"},
+            {color: 14s, x: -16, y: 64, z: 32, id: "minecraft:bed"},
+            {color: 14s, x: -14, y: 64, z: 33, id: "minecraft:bed"},
+            {color: 14s, x: -15, y: 0, z: 32, id: "minecraft:bed"},
+            {color: 14s, x: -15, y: 16, z: 32, id: "minecraft:bed"},
+            {color: 14s, x: -14, y: 16, z: 32, id: "minecraft:bed"},
+            {color: 14s, x: -13, y: 16, z: 32, id: "minecraft:bed"},
+            {color: 14s, x: -16, y: 48, z: 32, id: "minecraft:bed"},
+            {color: 14s, x: -16, y: 0, z: 32, id: "minecraft:bed"}
+        ]
+    },
+    DataVersion: 1124
+}

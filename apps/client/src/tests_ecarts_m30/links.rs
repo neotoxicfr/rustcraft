@@ -82,6 +82,7 @@ fn the_events_that_clear_the_screen() {
         online_mode: false,
         enforces_secure_chat: false,
     };
+    let spawn = Box::new(login.spawn.clone());
     let joined = Event::Joined {
         login: Box::new(login),
         height,
@@ -89,7 +90,7 @@ fn the_events_that_clear_the_screen() {
         dimension: overworld(),
         flat: false,
     };
-    let respawn = Event::Respawn { height, dimension: overworld(), flat: false, keep: 0, last_death: None };
+    let respawn = Event::Respawn { spawn, height, dimension: overworld(), keep: 0 };
     let clears = |ev: &Event, chat: bool, mount: bool| crate::dialog::screen_cleared_by(ev, || chat, |_, _| mount);
     for world in [&joined, &respawn] {
         assert!(clears(world, false, false) && !clears(world, true, false), "the chat alone comes back");

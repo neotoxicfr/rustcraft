@@ -396,7 +396,7 @@ impl Server {
             id => {
                 let Some(kind) = crate::mobs::sealife::fish::bucket_kind(id) else { return Some(stack) };
                 let sound = crate::mobs::brainy::bucket_empty_sound(kind).unwrap_or("minecraft:item.bucket.empty_fish");
-                let ok = self.empty_water(front, None, sound);
+                let ok = self.empty_water(front, None, sound, false);
                 if ok {
                     // A mob bucket plays its own emptying sound instead of the water's, which gives
                     // off no `fluid_place`: only the mob placed is heard.
@@ -471,21 +471,11 @@ impl Server {
 
     /// `n` points of wear without a holder: durability drawn on the world random;
     /// worn down to the end, the item disappears.
-    fn hurt_dispensed(&mut self, mut s: Stack, n: i32) -> Option<Stack> {
-        if !self.life.items.damageable(&s) {
-            return Some(s);
+    fn hurt_dispensed(&mut self, s: Stack, n: i32) -> Option<Stack> {
+        match self.wear_stack(&s, n) {
+            Some((left, _)) => left,
+            None => Some(s),
         }
-        let n = self.unbreaking_kept(&s, n, false);
-        if n <= 0 {
-            return Some(s);
-        }
-        let items = &self.life.items;
-        let (max, dmg) = (items.max_damage(&s), items.damage(&s).saturating_add(n));
-        if dmg >= max {
-            return shrink(s);
-        }
-        crate::items::set_component(&mut s, "minecraft:damage", Nbt::Int(dmg));
-        Some(s)
     }
 
     /// Shulker box placed in front: facing `f` if the
@@ -586,7 +576,7 @@ impl Server {
         }
         let cell = cell_box(front);
         // Each entity in the cell: its leads (its own and those it holds) first.
-        // Walk order: mobs, knot, players (the game follows the order of its entity list).
+        // Walk order: mobs, boats, knot, players (the game follows the order of its entity list).
         let shorn = self.first_mob_in(
             &cell,
             |_| true,
@@ -603,6 +593,16 @@ impl Server {
         );
         if shorn {
             return true;
+        }
+        let boats = self.carts.list.iter().flatten().filter(|c| c.kind.is_boat() && !c.removed);
+        let boats: Vec<i32> = boats.filter(|c| c.bbox().intersects(&cell)).map(|c| c.id).collect();
+        for id in boats {
+            let Some((i, mut c)) = self.cart_take(id) else { continue };
+            let cut = self.boat_shear_off_all(&mut c, false);
+            self.cart_put(i, c);
+            if cut {
+                return true;
+            }
         }
         if let Some(k) = self.knot_at(front)
             && self.shear_off_all(crate::mobs::leash::Holder::Knot(k), None, false)
@@ -708,13 +708,7 @@ impl Server {
         let players = self.seats_of_players_touching(cell);
         players.into_iter().any(|seat| {
             self.as_player(seat, |s| {
-                // Menu 0 slots of the player's equipment.
-                let target = match slot {
-                    0 => 36 + s.held as usize,
-                    1 => 45,
-                    2..=5 => 10 - slot,
-                    _ => return false,
-                };
+                let target = crate::player::equipment_slot(s.held, slot);
                 if s.slots[target].is_some() {
                     return false;
                 }

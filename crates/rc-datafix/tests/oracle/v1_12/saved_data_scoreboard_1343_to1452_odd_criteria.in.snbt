@@ -1,0 +1,7 @@
+{DataVersion: 1343, data: {Objectives: [
+    {Name: "a", CriteriaName: "stat.mineBlock.minecraft.skull"}, {Name: "b", CriteriaName: "stat.mineBlock.mymod.deep.ore"}, {Name: "c", CriteriaName: "stat.killEntity.Giant"},
+    {Name: "d", CriteriaName: "stat.mineBlock.stone"}, {Name: "e", CriteriaName: "stat.mineBlock..stone"}, {Name: "f", CriteriaName: "stat.mineBlock."}, {Name: "g", CriteriaName: "stat.useItem.minecraft.Bad"},
+    {Name: "h", CriteriaName: "killedByTeam.red"}, {Name: "i", CriteriaName: "killedByTeam.pink"}, {Name: "j", CriteriaName: "teamkill."}, {Name: "k", CriteriaName: "stat.playOneMinute", CriteriaType: {type: "x", id: "y"}},
+    {Name: "l", CriteriaName: "stat.killEntity.PigZombie", DisplayName: 5}, {Name: "m", CriteriaName: "Trigger"}, {Name: "n", CriteriaType: {type: "_special", id: "dummy"}}, {Name: "o", CriteriaType: {type: "stat.x", id: "minecraft:y"}},
+    {Name: "p", CriteriaName: ["stat.jump"]}, {Name: "q", CriteriaName: "stat.killEntity.CaveSpider"}, {Name: "r", CriteriaName: "stat.entityKilledBy.EvocationIllager"}
+  ]}}

@@ -724,10 +724,10 @@ pub fn now_ms() -> i64 {
     std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64)
 }
 
-/// `yyyy-MM-dd HH:mm:ss Z` in the local time zone.
+/// `yyyy-MM-dd HH:mm:ss Z` of instant `ms`, in the local time zone of that instant.
 pub fn format_date(ms: i64) -> String {
     let (y, mo, d, h, mi, s) = crate::storage::local_datetime(ms);
-    let off = crate::storage::local_offset_secs() / 60;
+    let off = crate::storage::local_offset_at(ms) / 60;
     let sign = if off < 0 { '-' } else { '+' };
     let off = off.abs();
     format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02} {sign}{:02}{:02}", off / 60, off % 60)
@@ -829,11 +829,11 @@ impl Server {
     }
 
     fn adv_display(&self, d: &Display) -> adv::Display {
-        let icon_stack = Stack {
-            id: crate::commands::args::id(d.icon.get("id").and_then(Value::as_str).unwrap_or("minecraft:air")),
-            count: d.icon.get("count").and_then(Value::as_i64).unwrap_or(1) as i32,
-            components: d.icon.get("components").filter(|c| c.is_object()).map(crate::recipes::json_to_nbt),
-        };
+        let icon_stack = crate::items::stack_of_json(
+            &crate::commands::args::id(d.icon.get("id").and_then(Value::as_str).unwrap_or("minecraft:air")),
+            d.icon.get("count").and_then(Value::as_i64).unwrap_or(1) as i32,
+            &d.icon["components"],
+        );
         let icon = self.net(Some(&icon_stack)).unwrap_or(rc_proto_v777::item::ItemStack {
             item: 0,
             count: 1,
@@ -959,7 +959,7 @@ impl Server {
     }
 
     /// Reward item that does not fit in the inventory: placed in front of the player like a
-    /// dropped item (not thrown by hand), pickable at once.
+    /// dropped item (not thrown by hand), pickable at once, by this player only.
     fn drop_reward(&mut self, stack: Stack) {
         let n = self.life.drops.len();
         self.drop_from_player(stack, false);
@@ -967,7 +967,7 @@ impl Server {
             && let Some(d) = self.life.drops.last_mut()
         {
             d.pickup_delay = 0;
-            (d.thrower, d.thrown_by) = (None, None);
+            d.kept.update(|k| (k.thrown_by, k.reserved_for) = (None, Some(self.uuid)));
         }
     }
 

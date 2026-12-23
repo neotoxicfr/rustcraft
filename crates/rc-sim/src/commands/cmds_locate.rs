@@ -246,6 +246,7 @@ impl Server {
                 None => return Err(Fail(tr!("argument.resource.not_found", id, REG))),
             }
         };
+        self.poi_read_unloaded(origin, 256);
         let Some(found) = self.poi_closest(|t| types.contains(&t), origin, 256, Occupancy::Any) else {
             return Err(Fail(tr!("commands.locate.poi.not_found", printable)));
         };
@@ -525,7 +526,11 @@ impl Server {
             return true;
         }
         use rc_proto::nbt::Nbt;
-        let disk = self.dim.load_raw("region", &[(cx, cz)]).pop().and_then(|(_, n)| n);
+        let Some((_, Ok(disk))) = self.dim.read_raw("region", &[(cx, cz)]).pop() else {
+            // Something is saved there that could not be read: never written over, the reference
+            // holds for the session.
+            return true;
+        };
         let status = disk.as_ref().and_then(|r| r.get("Status")).and_then(Nbt::as_str).map(str::to_owned);
         let root = match disk {
             Some(mut r) if saved_references(&r, id).is_some() => {

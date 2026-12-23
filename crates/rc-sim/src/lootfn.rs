@@ -10,6 +10,7 @@ use crate::enchanting;
 use crate::items::{Items, set_component};
 use crate::loot::{Ctx, Loot};
 use crate::player::Stack;
+use crate::progress::pred::{flag, num, whole};
 use crate::randsrc::Rand;
 
 const CUSTOM_DATA: &str = "minecraft:custom_data";
@@ -28,7 +29,7 @@ impl Loot<'_> {
             "enchant_randomly" => {
                 let e = enchanting::of(self.pack);
                 let book = s.id == "minecraft:book";
-                let check = !book && f["only_compatible"].as_bool().unwrap_or(true);
+                let check = !book && flag(&f["only_compatible"]).unwrap_or(true);
                 let opts: Vec<usize> = e
                     .options(&f["options"])
                     .into_iter()
@@ -55,7 +56,7 @@ impl Loot<'_> {
             "set_damage" => {
                 let max = items.max_damage(&s);
                 if items.damageable(&s) && max > 0 {
-                    let base = if f["add"].as_bool().unwrap_or(false) {
+                    let base = if flag(&f["add"]).unwrap_or(false) {
                         1.0 - items.damage(&s) as f32 / max as f32
                     } else {
                         0.0
@@ -71,7 +72,7 @@ impl Loot<'_> {
                     s.id = "minecraft:enchanted_book".into();
                 }
                 let mut list = enchanting::enchants_of(items, &s);
-                let add = f["add"].as_bool().unwrap_or(false);
+                let add = flag(&f["add"]).unwrap_or(false);
                 if let Some(m) = f["enchantments"].as_object() {
                     for (id, lv) in m {
                         let cur = list.iter().find(|(e, _)| e == id).map_or(0, |x| x.1);
@@ -155,7 +156,7 @@ impl Loot<'_> {
             "set_custom_data" => {
                 let tag = match &f["tag"] {
                     Value::String(t) => crate::commands::snbt::parse(t).ok(),
-                    o @ Value::Object(_) => Some(crate::recipes::json_to_nbt(o)),
+                    o @ Value::Object(_) => Some(crate::items::json_data(o)),
                     _ => None,
                 };
                 if let Some(tag @ Nbt::Compound(_)) = tag {
@@ -166,7 +167,7 @@ impl Loot<'_> {
                 s
             }
             "set_attributes" => {
-                let replace = f["replace"].as_bool().unwrap_or(true);
+                let replace = flag(&f["replace"]).unwrap_or(true);
                 let mut list = if replace { Vec::new() } else { attribute_entries(items, &s) };
                 for m in f["modifiers"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
                     let slots: Vec<&str> = match &m["slot"] {
@@ -284,7 +285,7 @@ impl Loot<'_> {
                     && let Some(t) = f["loot_table_id"].as_str()
                 {
                     let mut c = vec![("loot_table".to_owned(), Nbt::String(args::id(t)))];
-                    if let Some(seed) = f["seed"].as_i64().filter(|&x| x != 0) {
+                    if let Some(seed) = whole(&f["seed"]).filter(|&x| x != 0) {
                         c.push(("seed".to_owned(), Nbt::Long(seed)));
                     }
                     set_component(&mut s, "minecraft:container_loot", Nbt::Compound(c));
@@ -302,7 +303,7 @@ impl Loot<'_> {
             }
             "set_banner_pattern" => {
                 let new: Vec<Nbt> = f["patterns"].as_array().map(|a| a.iter().map(banner_layer).collect()).unwrap_or_default();
-                let list = if f["append"].as_bool().unwrap_or(false) {
+                let list = if flag(&f["append"]).unwrap_or(false) {
                     let mut old = list_of(&s, "minecraft:banner_patterns");
                     old.extend(new);
                     old
@@ -314,10 +315,10 @@ impl Loot<'_> {
             }
             "set_fireworks" => {
                 let old = crate::items::effective_component(&s, "minecraft:fireworks").unwrap_or(Nbt::Compound(Vec::new()));
-                let flight = match f["flight_duration"].as_i64() {
+                let flight = match whole(&f["flight_duration"]) {
                     Some(x) if (0..=255).contains(&x) => x as i32,
                     Some(_) => return s,
-                    None => old.get("flight_duration").and_then(Nbt::as_i64).map_or(0, |x| i32::from(x as u8)),
+                    None => i32::from(crate::items::flight_duration(&old)),
                 };
                 let mut ex = crate::nbtio::list(old.get("explosions")).to_vec();
                 if let Some(op) = f.get("explosions") {
@@ -343,7 +344,7 @@ impl Loot<'_> {
             "set_book_cover" => {
                 let title = f.get("title").map(filterable_raw_string);
                 if title.as_ref().is_some_and(|t| t.get("raw").and_then(Nbt::as_str).is_some_and(|r| r.encode_utf16().count() > 32))
-                    || f["generation"].as_i64().is_some_and(|g| !(0..=3).contains(&g))
+                    || whole(&f["generation"]).is_some_and(|g| !(0..=3).contains(&g))
                 {
                     return s;
                 }
@@ -358,7 +359,7 @@ impl Loot<'_> {
                         f["author"].as_str().map(|a| Nbt::String(a.to_owned())).or_else(|| old.get("author").cloned()).unwrap_or(Nbt::String(String::new())),
                     ),
                 ];
-                let generation = f["generation"].as_i64().or_else(|| old.get("generation").and_then(Nbt::as_i64)).unwrap_or(0);
+                let generation = whole(&f["generation"]).or_else(|| old.get("generation").and_then(Nbt::as_i64)).unwrap_or(0);
                 if generation != 0 {
                     c.push(("generation".to_owned(), Nbt::Int(generation as i32)));
                 }
@@ -406,7 +407,7 @@ impl Loot<'_> {
                     .filter_map(|x| x.as_str().map(str::to_owned))
                     .collect();
                 for (k, shown) in f["toggles"].as_object().into_iter().flatten() {
-                    let (k, hide_it) = (args::id(k), !shown.as_bool().unwrap_or(true));
+                    let (k, hide_it) = (args::id(k), !flag(shown).unwrap_or(true));
                     if hidden.contains(&k) == hide_it {
                         continue;
                     }
@@ -439,7 +440,7 @@ impl Loot<'_> {
                             .iter()
                             .map(|v| match k {
                                 "floats" => Nbt::Float(self.float(v, ctx, rng)),
-                                "flags" => Nbt::Byte(i8::from(v.as_bool().unwrap_or(false))),
+                                "flags" => Nbt::Byte(i8::from(flag(v).unwrap_or(false))),
                                 "strings" => Nbt::String(v.as_str().unwrap_or("").to_owned()),
                                 _ => Nbt::Int(match v.as_array() {
                                     Some(rgb) => rgb_color(rgb),
@@ -512,7 +513,13 @@ impl Loot<'_> {
                 s
             }
             "filtered" => {
-                let pass = self.item_pred(&f["item_filter"], Some(&s));
+                // A map made later, where the loot is placed, counts as made: finding nothing empties it.
+                let made = crate::maps::ExplorationSettings::marked(&s).then(|| {
+                    let mut map = s.clone();
+                    set_component(&mut map, "minecraft:map_id", Nbt::Int(0));
+                    map
+                });
+                let pass = self.item_pred(&f["item_filter"], Some(made.as_ref().unwrap_or(&s)), ctx);
                 let g = if pass { &f["on_pass"] } else { &f["on_fail"] };
                 if g.is_null() { s } else { self.apply(g, s, ctx, rng) }
             }
@@ -645,7 +652,7 @@ pub(crate) fn list_op<T: Clone>(op: &Value, old: Vec<T>, new: Vec<T>, max: usize
     let num = |k: &str| -> Option<Option<usize>> {
         match op.get(k) {
             None => Some(None),
-            Some(v) => v.as_u64().and_then(|x| usize::try_from(x).ok()).map(Some),
+            Some(v) => whole(v).and_then(|x| usize::try_from(x).ok()).map(Some),
         }
     };
     let (Some(offset), Some(size)) = (num("offset"), num("size")) else { return old };
@@ -854,7 +861,7 @@ fn explosion(v: &Value, old: &Nbt) -> Nbt {
     for k in ["colors", "fade_colors"] {
         let l = match v.get(k) {
             Some(a) => Some(Nbt::List(
-                a.as_array().into_iter().flatten().filter_map(Value::as_i64).map(|x| Nbt::Int(x as i32)).collect(),
+                a.as_array().into_iter().flatten().filter_map(whole).map(|x| Nbt::Int(x as i32)).collect(),
             )),
             None => old.get(k).cloned(),
         };
@@ -868,7 +875,7 @@ fn explosion(v: &Value, old: &Nbt) -> Nbt {
         }
     }
     for k in ["has_trail", "has_twinkle"] {
-        if v[k].as_bool().or_else(|| old.get(k).and_then(Nbt::as_i64).map(|x| x != 0)).unwrap_or(false) {
+        if flag(&v[k]).or_else(|| old.get(k).and_then(Nbt::as_i64).map(|x| x != 0)).unwrap_or(false) {
             c.push((k.to_owned(), Nbt::Byte(1)));
         }
     }
@@ -890,7 +897,7 @@ fn written_book(s: &Stack) -> Nbt {
 /// Colour written as three floats (`[r, g, b]` in 0..1): opaque ARGB integer, each channel
 /// floored after scaling to 255.
 fn rgb_color(rgb: &[Value]) -> i32 {
-    let ch = |i: usize| ((rgb.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32 * 255.0).floor() as i32) & 255;
+    let ch = |i: usize| ((rgb.get(i).and_then(num).unwrap_or(0.0) as f32 * 255.0).floor() as i32) & 255;
     (255 << 24) | (ch(0) << 16) | (ch(1) << 8) | ch(2)
 }
 

@@ -123,6 +123,7 @@ mod small_layers;
 mod item_regs;
 mod spear_anim;
 mod stack;
+mod storage_notices;
 mod subtitles;
 mod symlink_notice;
 mod tablist;
@@ -138,6 +139,7 @@ mod tooltips_items;
 mod tooltips_more;
 mod weather;
 mod weather_render;
+mod vehicle_obstacles;
 mod video;
 mod gpu_backend;
 mod gpu_time;
@@ -172,6 +174,7 @@ mod bundle;
 mod inv_effects;
 mod item_special;
 mod tutorial;
+mod world_entry;
 mod world_fx;
 mod entity_events;
 mod totem_anim;
@@ -193,7 +196,7 @@ mod memstats;
 mod startup;
 
 // Moved out of this file; other modules still reach them as `crate::...`.
-pub(crate) use app_entity_sets::holder_name;
+pub(crate) use app_entity_sets::team_holder;
 pub(crate) use grid_world::GridWorld;
 
 use hashbrown::{HashMap, HashSet};
@@ -295,6 +298,9 @@ struct World {
     /// `rc_world::heightmap::HM_*` bits per state, from the received tags: height maps
     /// followed at each block change (empty before the tags).
     hm_rules: Vec<u8>,
+    /// Columns held through a respawn in the same world: the server may track them no more without
+    /// a word (it never tells a dead player), so they leave once out of the grid's reach.
+    held_over: Vec<(i32, i32)>,
 }
 
 impl World {
@@ -362,6 +368,8 @@ struct App {
     hotbars: hotbars::Hotbars,
     recipe_book: recipe_book::RecipeBook,
     toasts: toasts::Toasts,
+    /// Alerts of the singleplayer world's storage.
+    storage: storage_notices::StorageNotices,
     /// World effects, jukebox, music notification (`world_fx.rs`).
     fx: world_fx::WorldFx,
     /// Local effects of the entity events, totem animation (`entity_events.rs`).
@@ -540,6 +548,10 @@ fn main() {
 
 #[cfg(test)]
 mod tests_ecarts_m29;
+#[cfg(test)]
+mod tests_ecarts_m03;
+#[cfg(test)]
+mod tests_ecarts_m26; // improved minecarts: steps, riders, camera, turning view, silence off rails
 #[cfg(test)]
 mod tests_ecarts_m42;
 #[cfg(test)]

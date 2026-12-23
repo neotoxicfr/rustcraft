@@ -43,6 +43,17 @@ pub fn status_rank(s: &str) -> Option<u8> {
     ORDER.iter().position(|o| *o == s).map(|i| i as u8)
 }
 
+/// Whether a saved chunk is at a known status under `terrain`: nothing is built in it yet.
+pub(crate) fn before_terrain(root: &Nbt) -> bool {
+    root.get("Status").and_then(Nbt::as_str).and_then(status_rank).is_some_and(|rank| rank < RANK_TERRAIN)
+}
+
+/// The saved chunk has blocks to read: status `terrain` or higher, or an old one converted.
+pub(crate) fn holds_terrain(root: &Nbt) -> bool {
+    let rank = root.get("Status").and_then(Nbt::as_str).and_then(status_rank);
+    rank.is_some_and(|rank| rank >= RANK_TERRAIN || root.get("below_zero_retrogen").is_some())
+}
+
 /// Proto-chunk at the "structure starts" status: its `structures`, nothing else generated.
 pub(crate) fn structure_starts_proto((cx, cz): (i32, i32), min_section: i32, time: i64, structures: Nbt) -> Nbt {
     Nbt::Compound(vec![
@@ -380,7 +391,8 @@ impl<'a> Conv<'a> {
         }
         let finals = [Hm::OceanFloor, Hm::MotionBlockingNoLeaves, Hm::MotionBlocking, Hm::WorldSurface];
         let block_containers: Vec<&Container> = sections.iter().map(|s| &s.blocks).collect();
-        let block_entities = self.block_entities(dc, false, disk, &block_containers);
+        let mut block_entities = self.block_entities(dc, false, disk, &block_containers);
+        block_entities.iter_mut().for_each(crate::loot::be::settle_stacks);
         let (root_sections, disk_sections) = if keeping.slim {
             (Vec::new(), self.generated_disk_sections(nbt_sections, &sections, lazy, keeping))
         } else {
@@ -478,6 +490,10 @@ impl<'a> Conv<'a> {
         let air = self.states.air_state;
         // Section absent: game default biome (plains), like a new section.
         let plains = self.states.biomes.get("minecraft:plains").and_then(|r| self.reg_to_biome.get(r)).copied();
+        // Like the game, an unknown block is read as air and an unknown biome as the default one: the
+        // rest of the chunk is kept. So is a biome this dimension does not generate (`/fillbiome`):
+        // only the server writes finished chunks, with the biomes it read.
+        let default_biome = u32::from(plains.unwrap_or(0));
         if !fill_absent_only {
             dc.blocks.fill(air);
             if let Some(p) = plains {
@@ -492,10 +508,8 @@ impl<'a> Conv<'a> {
             }
             let i = i as usize;
             if let Some(bs) = s.get("block_states") {
-                let pal: Vec<u32> = list(bs.get("palette"))
-                    .iter()
-                    .map(|e| self.states.state_of(self.data, e))
-                    .collect::<Option<Vec<_>>>()?;
+                let pal: Vec<u32> =
+                    list(bs.get("palette")).iter().map(|e| self.states.state_of(self.data, e).unwrap_or(air)).collect();
                 let dst = &mut dc.blocks[i * SECTION_BLOCKS..(i + 1) * SECTION_BLOCKS];
                 unpack(bs.get("data"), &pal, bits_for(pal.len()).max(4), dst)?;
                 read[i].0 = true;
@@ -504,10 +518,10 @@ impl<'a> Conv<'a> {
                 let pal: Vec<u32> = list(bi.get("palette"))
                     .iter()
                     .map(|e| {
-                        let reg = e.as_str().and_then(|n| self.states.biomes.get(n).copied())?;
-                        self.reg_to_biome.get(&reg).map(|&b| u32::from(b))
+                        let reg = e.as_str().and_then(|n| self.states.biomes.get(n));
+                        reg.and_then(|r| self.reg_to_biome.get(r)).map_or(default_biome, |&b| u32::from(b))
                     })
-                    .collect::<Option<Vec<_>>>()?;
+                    .collect();
                 let mut v = [0u32; SECTION_BIOMES];
                 unpack(bi.get("data"), &pal, bits_for(pal.len()), &mut v)?;
                 for (d, s) in dc.biomes[i * SECTION_BIOMES..(i + 1) * SECTION_BIOMES].iter_mut().zip(v) {
@@ -581,10 +595,10 @@ fn fill_absent_sections(dc: &mut DecoChunk, read: &[(bool, bool)], air: u32, pla
 }
 
 /// Values of a disk palette container (`data` absent: single value). An empty palette is
-/// unreadable (with or without `data`).
+/// unreadable (with or without `data`), like several entries without `data`.
 fn unpack(data: Option<&Nbt>, pal: &[u32], bits: u8, out: &mut [u32]) -> Option<()> {
     let first = *pal.first()?;
-    if pal.len() == 1 || data.is_none() {
+    if pal.len() == 1 {
         out.fill(first);
         return Some(());
     }

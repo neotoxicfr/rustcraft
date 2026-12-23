@@ -193,11 +193,11 @@ fn sound(s: &mut Server, m: &mut Mob, name: &str, volume: f32) {
 /// inside the world border.
 pub fn can_target(s: &Server, m: &Mob, e: Ent) -> bool {
     // Same scoreboard team; the teams found by UUID (nothing formatted), `None`: the player.
-    let allied = |target_uuid: Option<u128>| {
+    let allied = |target: Option<&Mob>| {
         let scores = &s.cmd.scores;
         !scores.teams.is_empty()
-            && scores.team_of_uuid(m.uuid).is_some_and(|own| match target_uuid {
-                Some(uuid) => scores.uuid_in_team(uuid, &own.name),
+            && scores.team_of_uuid(m.uuid).is_some_and(|own| match target {
+                Some(o) => s.team_of_mob(o).is_some_and(|t| t.name == own.name),
                 None => scores.team_of(&s.name).is_some_and(|t| t.name == own.name),
             })
     };
@@ -213,7 +213,7 @@ pub fn can_target(s: &Server, m: &Mob, e: Ent) -> bool {
             o.alive()
                 && o.kind != Kind::Warden
                 && !o.is_invulnerable()
-                && !allied(Some(o.uuid))
+                && !allied(Some(o))
                 && s.box_in_border(&o.bbox())
         }),
     }
@@ -354,7 +354,7 @@ fn set_disturbance(s: &Server, m: &Mob, b: &mut Brain, p: [i32; 3]) {
 /// The application of darkness around the warden / the application of an effect to nearby players: darkness 13 s
 /// (without particles or icon) to players in survival or adventure within the radius, unless they already have it
 /// for more than 10 s. Every living player of the world is looked at, LAN guests included.
-pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>, radius: f64) {
+pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], source: Option<&Mob>, radius: f64) {
     for p in s.players_standing_here() {
         if !matches!(p.game_mode, 0 | 2) || crate::mobs::mth::dist2(p.pos, pos) >= radius * radius {
             continue;
@@ -368,7 +368,7 @@ pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>
                 let mut e = crate::effects::Inst::new("minecraft:darkness", 260, 0);
                 e.visible = false;
                 e.icon = false;
-                sv.add_effect(e);
+                sv.add_effect_from(e, source.map(crate::progress::pred::Who::Mob));
             }
         });
     }
@@ -395,7 +395,7 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     s.bz_brain_tick(m, b);
     m.target = b.mem.attack.get();
     if (m.tick_count + m.id) % 120 == 0 {
-        apply_darkness_around(s, m.pos(), Some(Ent::Mob(m.id)), 20.0);
+        apply_darkness_around(s, m.pos(), Some(&*m), 20.0);
     }
     if m.tick_count % 20 == 0 {
         anger_tick(s, m);
@@ -711,7 +711,7 @@ pub fn sonic_tick(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     if hurt {
         let res = s.player_attribute("minecraft:knockback_resistance");
         let (kv, kh) = (0.5 * (1.0 - res), 2.5 * (1.0 - res));
-        s.player_push([n[0] * kh, n[1] * kv, n[2] * kh]);
+        s.player_add_velocity([n[0] * kh, n[1] * kv, n[2] * kh]);
     }
 }
 

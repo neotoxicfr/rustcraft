@@ -129,9 +129,9 @@ impl Server {
         held.iter().any(|s| s.as_ref().is_some_and(|st| super::items::is_loved(self, st)))
     }
 
-    /// Player's armor in `#piglin_safe_armor`.
+    /// Player's armor (feet to head, body) in `#piglin_safe_armor`.
     pub(crate) fn player_wears_gold(&self) -> bool {
-        (5..9).any(|i| self.slots[i].as_ref().is_some_and(|s| self.item_tag(&s.id, "minecraft:piglin_safe_armor")))
+        (2..=6).filter_map(|k| self.equip_stack(k)).any(|s| self.item_tag(&s.id, "minecraft:piglin_safe_armor"))
     }
 
     /// Mob (out of the list during its tick) and its brain.
@@ -751,12 +751,8 @@ impl Server {
         let v = eff * f64::from(self.mobs.rng.next_float()) * 0.5;
         match t {
             Ent::Player => {
-                let pv = self.mobs.player_vel;
-                let nv = [pv[0] + hx, pv[1] + v, pv[2] + hz];
-                self.mobs.player_vel = nv;
-                let velocity = super::super::track::lp_quantize(nv);
-                let _ = self
-                    .send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id: self.player_id, velocity }));
+                self.player_add_velocity([hx, v, hz]);
+                self.request_player_velocity();
             }
             Ent::Mob(id) => {
                 if let Some(i) = self.mob_index(id)

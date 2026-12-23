@@ -251,13 +251,13 @@ pub struct CustomSpawners {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MonsterLight {
     block_limit: i32,
-    level: LightLevel,
+    level: BrightnessBound,
 }
 
 /// The brightness bound: a fixed value, or drawn between two inclusive bounds (one draw of the
 /// world's random source, equal bounds included).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LightLevel {
+enum BrightnessBound {
     Fixed(i32),
     Uniform(i32, i32),
 }
@@ -265,7 +265,7 @@ enum LightLevel {
 impl MonsterLight {
     /// The surface's rule, also kept for a dimension type that cannot be read and for a level
     /// given by another kind of integer provider (the game's dimension types use none).
-    const SURFACE: MonsterLight = MonsterLight { block_limit: 0, level: LightLevel::Uniform(0, 7) };
+    const SURFACE: MonsterLight = MonsterLight { block_limit: 0, level: BrightnessBound::Uniform(0, 7) };
 
     fn of(def: Option<&serde_json::Value>) -> MonsterLight {
         let Some(def) = def else { return Self::SURFACE };
@@ -273,10 +273,10 @@ impl MonsterLight {
         let level = &def["monster_spawn_light_level"];
         let kind = level["type"].as_str().map(|t| t.strip_prefix("minecraft:").unwrap_or(t));
         let level = match (int(level), kind) {
-            (Some(v), _) => Some(LightLevel::Fixed(v)),
-            (None, Some("constant")) => int(&level["value"]).map(LightLevel::Fixed),
+            (Some(v), _) => Some(BrightnessBound::Fixed(v)),
+            (None, Some("constant")) => int(&level["value"]).map(BrightnessBound::Fixed),
             (None, Some("uniform")) => {
-                int(&level["min_inclusive"]).zip(int(&level["max_inclusive"])).map(|(a, b)| LightLevel::Uniform(a, b))
+                int(&level["min_inclusive"]).zip(int(&level["max_inclusive"])).map(|(a, b)| BrightnessBound::Uniform(a, b))
             }
             _ => None,
         };
@@ -289,8 +289,8 @@ impl MonsterLight {
     /// The brightness bound for one spawn test.
     fn draw_level(self, rng: &mut JRand) -> i32 {
         match self.level {
-            LightLevel::Fixed(v) => v,
-            LightLevel::Uniform(a, b) => rng.next_int_bound(b - a + 1) + a,
+            BrightnessBound::Fixed(v) => v,
+            BrightnessBound::Uniform(a, b) => rng.next_int_bound(b - a + 1) + a,
         }
     }
 }
@@ -962,6 +962,8 @@ impl Server {
         let mut merged = self.mob_nbt(m);
         crate::commands::cmds_data::merge(&mut merged, &extra);
         let uuid = m.uuid;
+        self.join_team_of_entity(uuid, &merged);
+        crate::nbtio::remove(&mut merged, "Team");
         self.load_mob(m, &merged);
         self.load_portal_cooldown(m.id, &merged);
         m.uuid = uuid;
@@ -1775,7 +1777,7 @@ impl Server {
     }
 
     /// A forced chunk lies within `r` chunks (Chebyshev) of `c`.
-    fn forced_near(&self, c: (i32, i32), r: i32) -> bool {
+    pub(crate) fn forced_near(&self, c: (i32, i32), r: i32) -> bool {
         let forced = &self.cmd.forced;
         // Up to a few forced chunks, comparing them all costs less than searching the set.
         if forced.len() <= 8 || !crate::blocks::ticks::BlockTickPaths::current().simulated_candidates {
@@ -2061,9 +2063,9 @@ impl Server {
                 draw_new_delay = true;
                 break;
             };
-            let pos = match crate::nbtio::list(compound.get("Pos")) {
-                [Nbt::Double(x), Nbt::Double(y), Nbt::Double(z)] => [*x, *y, *z],
-                _ => {
+            let pos = match crate::nbtio::f64s::<3>(compound.get("Pos")) {
+                Some(at) => at,
+                None => {
                     let r = &mut self.mobs.rng;
                     let x = f64::from(p[0]) + (r.next_double() - r.next_double()) * f64::from(spawn_range) + 0.5;
                     let y = f64::from(p[1] + r.next_int_bound(3) - 1);
@@ -2116,7 +2118,9 @@ impl Server {
         let mut m = if species_only {
             self.new_mob(kind, pos, 0.0)
         } else {
-            self.loaded_mob(kind, spawn.type_name, pos, spawn.compound, LoadedFacing::Read, &mut riders)
+            let mut full = spawn.compound.clone();
+            self.join_teams_of_compound(&mut full);
+            self.loaded_mob(kind, spawn.type_name, pos, &full, LoadedFacing::Read, &mut riders)
         };
         let near = self.mobs.of_kind(kind).filter(|o| !o.removed && o.touches(&spawn.area)).count();
         if near as i32 >= spawn.max_near {
@@ -2182,27 +2186,16 @@ impl Server {
     }
 
     /// Entities of the class of `type_name`, other than mobs and players, whose box touches
-    /// `area`: projectiles in flight count too (a spawner of arrows reaches its cap).
+    /// `area`: projectiles in flight, primed TNT and falling blocks count too (a spawner of arrows
+    /// reaches its cap).
     fn non_mob_entities_in(&self, type_name: &str, area: &rc_physics::Aabb) -> usize {
-        use crate::blocks::entities::EntKind;
         use crate::commands::ents::E;
-        let listed = self.all_ents().into_iter().filter(|&e| {
+        let counted = |e: E| {
             !matches!(e, E::Player | E::Mob(_))
                 && same_entity_class(&self.ent_type(e), type_name)
                 && self.e_bbox(e).intersects(area)
-        });
-        // Primed TNT and falling blocks live in the block simulation's own list.
-        let simulated = self.bs.entities.list.iter().filter(|e| {
-            let name = match e.kind {
-                EntKind::Tnt(_) => "minecraft:tnt",
-                EntKind::Falling(_) => "minecraft:falling_block",
-            };
-            !e.removed && name == type_name && Self::entity_box(e).intersects(area)
-        });
-        // Projectiles live in their own list; each type has its own class.
-        let projectiles =
-            self.proj.list.iter().filter(|p| !p.removed && p.kind.name() == type_name && p.bbox().intersects(area));
-        listed.count() + simulated.count() + projectiles.count()
+        };
+        self.all_ents().into_iter().filter(|&e| counted(e)).count()
     }
 
     /// A living player within `RequiredPlayerRange` of the spawner, read on its data in place.
@@ -2633,19 +2626,6 @@ impl Server {
         }
         self.mobs.attack_ticker += 1;
         self.arm_swing_tick();
-        // Server-known speed for the player (damped as outside the simulation).
-        let v = &mut self.mobs.player_vel;
-        *v = v.map(|x| x * 0.98);
-        if v[0].abs() < 0.003 {
-            v[0] = 0.0;
-        }
-        if v[1].abs() < 0.003 {
-            v[1] = 0.0;
-        }
-        if v[2].abs() < 0.003 {
-            v[2] = 0.0;
-        }
-        let _ = Ent::Player;
     }
 }
 

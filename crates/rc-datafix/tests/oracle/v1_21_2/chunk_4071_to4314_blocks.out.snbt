@@ -1,0 +1,69 @@
+{
+    block_entities: [
+        {
+            lit_total_time: 800s,
+            cooking_time_spent: 100s,
+            Items: [],
+            cooking_total_time: 200s,
+            id: "minecraft:furnace",
+            lit_time_remaining: 800s
+        },
+        {cooking_time_spent: 5s, id: "minecraft:smoker"},
+        {
+            lit_total_time: 7,
+            cooking_time_spent: 2,
+            id: "minecraft:blast_furnace",
+            lit_time_remaining: 7
+        },
+        {lit_total_time: 3s, id: "minecraft:furnace", lit_time_remaining: 3s},
+        {CookTime: 5s, id: "minecraft:campfire"},
+        {id: "minecraft:chest"},
+        {lock: {components: {"minecraft:custom_name": "\"key\""}}, id: "minecraft:chest"},
+        {lock: {components: {"minecraft:custom_name": "\"\""}, count: 1}, id: "minecraft:hopper"},
+        {
+            lock: {components: {"minecraft:damage": 1, "minecraft:custom_name": "\"\""}},
+            id: "minecraft:barrel"
+        },
+        {lock: {components: {"minecraft:custom_name": "{\"text\":\"\"}"}}, id: "minecraft:barrel"},
+        {lock: "\"\"", id: "minecraft:barrel"},
+        {lock: {}, id: "minecraft:barrel"},
+        {components: {}, id: "minecraft:shulker_box"},
+        {
+            CookTime: 1s,
+            lock: {components: {"minecraft:custom_name": "\"\""}},
+            id: "othermod:machine"
+        }
+    ],
+    sections: [
+        {
+            Y: 0b,
+            block_states: {
+                palette: [
+                    {
+                        Properties: {natural: "true", axis: "y", creaking_heart_state: "awake"},
+                        Name: "minecraft:creaking_heart"
+                    },
+                    {
+                        Properties: {axis: "x", creaking_heart_state: "uprooted"},
+                        Name: "creaking_heart"
+                    },
+                    {
+                        Properties: {creaking_heart_state: "uprooted"},
+                        Name: "minecraft:creaking_heart"
+                    },
+                    {Properties: {axis: "y"}, Name: "minecraft:creaking_heart"},
+                    {Name: "minecraft:creaking_heart"},
+                    {Properties: "x", Name: "minecraft:creaking_heart"},
+                    {Properties: {creaking_heart_state: "awake"}, Name: "minecraft:creaking_heart"},
+                    {Properties: {test_block_mode: "fail", active: "true"}, Name: "minecraft:stone"},
+                    {Properties: {mode: "fail"}, Name: "minecraft:test_block"},
+                    {Properties: {mode: ""}, Name: "test_block"},
+                    {Properties: {mode: "log"}, Name: "minecraft:test_block"},
+                    {Properties: {active: "true"}, Name: 5},
+                    "minecraft:creaking_heart"
+                ]
+            }
+        }
+    ],
+    DataVersion: 4071
+}

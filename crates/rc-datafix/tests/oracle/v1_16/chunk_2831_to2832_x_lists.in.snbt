@@ -1,0 +1,5 @@
+{Level: {Status: "full",
+  UpgradeData: {Sides: 1b, Indices: {"+5": 1, "7": 2, "-1": [I; 3], "2147483647": 4, "-2147483648": 5, "2147483648": 6, x: 7, "": 8, "-": 9, " 1": 10}},
+  CarvingMasks: {A: [1, 2.9d, 300, -1L], B: [L; 1, 2, 256, -1, 5, 6, 7, 8, 9], C: "x", D: [1, "x"], E: [B; 0, 0, 0, 0, 0, 0, 0, 0, 0], F: [I; 1], G: {}},
+  Heightmaps: {WORLD_SURFACE: [1.5d, 511, -3b], OCEAN_FLOOR: [1, "x"], other: "kept", MOTION_BLOCKING: {}},
+  ToBeTicked: [I; 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3], LiquidsToBeTicked: [[1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s], [1s]], PostProcessing: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]}, __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}}

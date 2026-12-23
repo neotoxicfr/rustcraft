@@ -13,6 +13,7 @@ mod living_attribute_and_effect_tests;
 mod living_blocks;
 #[cfg(test)]
 mod living_tests;
+mod living_push;
 mod living_tick;
 mod mannequin;
 pub(crate) mod stand;
@@ -24,7 +25,7 @@ mod tests;
 
 pub(crate) use hanging::framed_map_of;
 pub(crate) use living_blocks::decoration_sound_rng;
-pub(crate) use summoned::{entity_fields, summoned};
+pub(crate) use summoned::{default_description, entity_fields, summoned};
 
 use hashbrown::HashSet;
 
@@ -88,7 +89,7 @@ impl DKind {
     }
 
     /// Attached to a block: survival checked every 100 ticks.
-    fn attached(self) -> bool {
+    pub fn attached(self) -> bool {
         self.hanging() || matches!(self, DKind::Cushion | DKind::Knot)
     }
 }
@@ -109,6 +110,15 @@ pub(crate) fn tracked_position(e: &Nbt) -> Option<[f64; 3]> {
         return None;
     }
     nbtio::f64s::<3>(e.get("Pos"))
+}
+
+/// Position the clients are told for the kept compound `e`: a painting's is the corner of its block
+/// (the middle of an even one lies in the next block, where they would hang it), otherwise its own.
+pub(crate) fn synced_position(e: &Nbt) -> [f64; 3] {
+    if kind_of(e) == Some(DKind::Painting) {
+        return block_pos_of(e).map(f64::from);
+    }
+    nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default()
 }
 
 /// Push scans reach each compound from its registry entry (`RUSTCRAFT_OPT_DECOSCAN=0`: by
@@ -317,6 +327,8 @@ struct Brief {
 #[derive(Default)]
 pub(crate) struct Decos {
     live: Vec<Live>,
+    /// Mannequins among `live`: with none, nothing that pushes has to look for one.
+    mannequins: usize,
     /// Entity chunks already read (single registration).
     pub(crate) adopted: HashSet<(i32, i32)>,
     /// Cushion on which the player is sitting.
@@ -331,6 +343,8 @@ pub(crate) struct Decos {
     pub(crate) frame_maps_due: Vec<crate::maps::FramedMap>,
     /// The server tick `frame_maps_due` was drawn up for (a world not ticked since keeps an old one).
     pub(crate) frame_maps_due_tick: Option<u64>,
+    /// Modifiers `/attribute` took from the equipment of armor stands and mannequins.
+    pub(crate) taken_mods: Vec<crate::attrs::TakenMod>,
 }
 
 // ---------- Directions and boxes ----------
@@ -466,6 +480,11 @@ fn named(id: &str, e: &Nbt) -> Stack {
     s
 }
 
+/// Invulnerable for good or for the ticks it has left: every ordinary hit is refused.
+fn invulnerable(e: &Nbt) -> bool {
+    flag(e, "Invulnerable") || int(e, "invulnerable_time").is_some_and(|left| left > 0)
+}
+
 fn flag(e: &Nbt, k: &str) -> bool {
     int(e, k).is_some_and(|v| v != 0)
 }
@@ -503,8 +522,10 @@ impl Server {
             for (slot, (id, e)) in list.iter().enumerate() {
                 if let Some(kind) = kind_of(e) {
                     self.deco.live.push(Live::new(*id, kind, *p, slot, e));
+                    self.deco.mannequins += usize::from(kind == DKind::Mannequin);
                 }
             }
+            self.loaded_frame_sounds(*p);
         }
     }
 
@@ -514,6 +535,7 @@ impl Server {
             let chunk = chunk_of(nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default());
             // Its place in the chunk's list is not known yet: the first lookup records it.
             self.deco.live.push(Live::new(id, kind, chunk, 0, e));
+            self.deco.mannequins += usize::from(kind == DKind::Mannequin);
         }
     }
 
@@ -746,6 +768,29 @@ impl Server {
         }
     }
 
+    /// Where the clients place kept entity `e`, and its angles.
+    fn announced_place(e: &Nbt) -> ([f64; 3], [f32; 2]) {
+        (synced_position(e), nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default())
+    }
+
+    /// Kept entity `id`, read again as `new` (`/data`) instead of `old`: the clients are told when
+    /// it is elsewhere or turned. The tick of an armor stand or of a mannequin tells it itself.
+    pub(crate) fn announce_kept_move(&mut self, id: i32, old: &Nbt, new: &Nbt) {
+        let (place, was) = (Self::announced_place(new), Self::announced_place(old));
+        // The angles of a hung one follow the side it hangs on, not those of its compound.
+        let turned = was.1 != place.1 && !kind_of(new).is_some_and(DKind::hanging);
+        if !client_visible(new) || (was.0 == place.0 && !turned) {
+            return;
+        }
+        if tracked_position(new).is_some() {
+            if let Some(l) = self.deco.live.iter_mut().find(|l| l.id == id) {
+                l.track.needs_sync = true;
+            }
+            return;
+        }
+        self.announce_still_move(id, place.0, [0.0; 3], place.1, flag(new, "OnGround"));
+    }
+
     /// Data specific to decorations, added to those of `send_entity_meta`.
     pub(crate) fn deco_meta(&self, e: &Nbt, values: &mut Vec<(u8, Meta)>) {
         let Some(k) = kind_of(e) else { return };
@@ -915,6 +960,7 @@ impl Server {
         }
         let first_tick = !self.deco.live[i].ticked;
         self.deco.live[i].ticked = true;
+        self.deco_invulnerable_time_runs(i);
         if !l.kind.attached() {
             // Armor stand, mannequin: a living entity's tick (under the world, it is hurt).
             self.living_tick(i, pos, first_tick);
@@ -943,6 +989,15 @@ impl Server {
                 self.deco_drop_item(&e, None);
             }
         }
+    }
+
+    /// Its temporary invulnerability, if any, loses a tick (the field goes with the last one).
+    fn deco_invulnerable_time_runs(&mut self, i: usize) {
+        let Some(left) = self.live_nbt(i).and_then(|e| nbtio::int(e, "invulnerable_time")) else { return };
+        self.deco_edit_at(i, |n| match left - 1 {
+            left @ 1.. => nbtio::set(n, "invulnerable_time", Nbt::Int(left as i32)),
+            _ => nbtio::remove(n, "invulnerable_time"),
+        });
     }
 
     /// The frames due to show their map this tick: the clock of each frame in an entity-ticking
@@ -976,6 +1031,7 @@ impl Server {
     pub(crate) fn deco_post(&mut self) {
         if self.deco.live.iter().any(|l| l.removed) {
             self.deco.live.retain(|l| !l.removed);
+            self.deco.mannequins = self.deco.live.iter().filter(|l| l.kind == DKind::Mannequin).count();
         }
     }
 
@@ -1592,7 +1648,12 @@ impl Server {
             }
             nbtio::set(n, "attributes", Nbt::List(list));
         });
-        // A synchronised attribute goes to the client (scale, armor…).
+        self.tell_deco_attribute(id, name);
+    }
+
+    /// Sends the clients attribute `name` of living decoration `id` as it stands (scale, armor…);
+    /// nothing for one that is not synchronised or that its type does not have.
+    pub(crate) fn tell_deco_attribute(&self, id: i32, name: &str) {
         if let Some(e) = self.deco_nbt(id)
             && let Some(ty) = e.get("id").and_then(Nbt::as_str)
             && client_visible(e)
@@ -1600,6 +1661,19 @@ impl Server {
             let attributes = self.nbt_synced_attributes(e, ty, Some(name));
             if !attributes.is_empty() {
                 let _ = self.send(Event::Attributes { entity: id, attributes });
+            }
+        }
+    }
+
+    /// Living decoration `id`, read again (`/data`) from what `old` was: the clients are told the
+    /// attributes that changed.
+    pub(crate) fn tell_deco_attributes_changed(&self, id: i32, old: &Nbt) {
+        let Some(e) = self.deco_nbt(id) else { return };
+        let Some(ty) = e.get("id").and_then(Nbt::as_str) else { return };
+        for d in crate::attrs::ATTRS.iter().filter(|d| d.synced) {
+            let now = self.nbt_synced_attributes(e, ty, Some(d.name));
+            if now != self.nbt_synced_attributes(old, ty, Some(d.name)) {
+                self.tell_deco_attribute(id, d.name);
             }
         }
     }
@@ -1662,7 +1736,7 @@ impl Server {
     /// it or comes from a creative player), or a fall on a type the fall-immune tag holds.
     pub(super) fn deco_refuses_hit(&self, k: DKind, e: &Nbt, ty: &str, by: Option<crate::mobs::mob::Ent>) -> bool {
         let creative_author = by == Some(crate::mobs::mob::Ent::Player) && self.game_mode == 1;
-        if flag(e, "Invulnerable") && !creative_author && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
+        if invulnerable(e) && !creative_author && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
             return true;
         }
         self.dmg_tag(ty, "minecraft:is_fall")
@@ -1671,7 +1745,7 @@ impl Server {
 
     /// A living decoration set on fire for `ticks` (times its burning time), like the game's
     /// ignition: a longer fire is kept, and the entity thaws.
-    pub(super) fn deco_ignite(&mut self, id: i32, ticks: i32) {
+    pub(crate) fn deco_ignite(&mut self, id: i32, ticks: i32) {
         if let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed) {
             self.deco_ignite_at(i, ticks);
         }
@@ -1686,8 +1760,7 @@ impl Server {
             return true;
         }
         match kind {
-            DKind::Stand => self.stand_attacked(id),
-            DKind::Mannequin => self.mannequin_attacked(id),
+            DKind::Stand | DKind::Mannequin => self.living_decoration_attacked(id, kind == DKind::Stand),
             k => {
                 // Hit at 0 if the block is reachable.
                 let Some(e) = self.deco_nbt(id).cloned() else { return true };

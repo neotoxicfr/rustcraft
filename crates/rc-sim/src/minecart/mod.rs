@@ -2,6 +2,7 @@
 //! hopper, spawner and command block minecarts. "Old" behaviour of game 26.3 (that
 //! of a world without the `minecart_improvements` experiment): movement on rails, leaving the rail,
 //! pushes, mounting, damage and breaking, contents and loot, variants, save in the game's format.
+//! With the experiment: `improved`.
 //!
 //! Minecarts read with a chunk are taken out of the frozen entities (`Server.entities`) and
 //! simulated here; commands still see them as "other" entities (`E::Other`).
@@ -9,6 +10,7 @@
 //! The boats and rafts share this vehicle structure (`CKind::Boat`, their own code in
 //! `crate::boat`): the game builds both on one vehicle base and one container base.
 
+pub(crate) mod improved;
 mod physics;
 pub(crate) mod save;
 mod track;
@@ -179,6 +181,8 @@ pub struct Cart {
     pub no_gravity: bool,
     pub silent: bool,
     pub invulnerable: bool,
+    /// Ticks left of a temporary invulnerability (`invulnerable_time`).
+    pub invulnerable_time: i32,
     // --- Container (chest, hopper). ---
     pub items: Vec<Option<Stack>>,
     pub loot: Option<String>,
@@ -204,6 +208,10 @@ pub struct Cart {
     pub pending_command: Option<([f64; 3], [f32; 2])>,
     // --- Boat. ---
     pub boat: crate::boat::BoatState,
+    // --- Improved behaviour. ---
+    pub(crate) improved: improved::Improved,
+    /// Lead that holds it (a boat only: a minecart takes none).
+    pub leash: Option<Box<crate::mobs::leash::Leash>>,
     // --- Passengers. ---
     pub passengers: Vec<Passenger>,
     /// Passengers not simulated, in the order read.
@@ -269,11 +277,12 @@ pub struct PlayerCart {
 }
 
 impl Cart {
-    /// Its own movement known to the server: a boat's velocity; a minecart's (old behaviour) with
-    /// its horizontal part capped at 0.4 per tick, none for a velocity that is not a number.
-    pub(crate) fn known_movement(&self) -> [f64; 3] {
+    /// Its own movement known to the server: its velocity for a boat or an `improved` minecart; for
+    /// one of the old behaviour with its horizontal part capped at 0.4 per tick, none for a velocity
+    /// that is not a number.
+    pub(crate) fn known_movement(&self, improved: bool) -> [f64; 3] {
         let v = self.vel;
-        if self.kind.is_boat() {
+        if improved || self.kind.is_boat() {
             return v;
         }
         if v.iter().any(|c| c.is_nan()) {
@@ -322,6 +331,7 @@ impl Cart {
             no_gravity: false,
             silent: false,
             invulnerable: false,
+            invulnerable_time: 0,
             items: vec![None; kind.container_size()],
             loot: None,
             loot_seed: 0,
@@ -336,6 +346,8 @@ impl Cart {
             last_activated: 0,
             pending_command: None,
             boat: crate::boat::BoatState::default(),
+            improved: improved::Improved::default(),
+            leash: None,
             passengers: Vec::new(),
             foreign: Vec::new(),
             nbt: Nbt::Compound(Vec::new()),
@@ -562,10 +574,12 @@ impl Server {
             return;
         }
         let id = cart.id;
-        cart.known_speed = std::array::from_fn(|k| cart.pos[k] - cart.old_pos[k]);
+        let last = cart.improved.tick_start.take().unwrap_or(cart.old_pos);
+        cart.known_speed = std::array::from_fn(|k| cart.pos[k] - last[k]);
         cart.old_pos = cart.pos;
         cart.yaw_o = cart.yaw;
         cart.tick_count += 1;
+        cart.invulnerable_time -= i32::from(cart.invulnerable_time > 0);
         self.carts.ticking_index = Some(i);
         self.cart_tick(&mut cart);
         self.carts.ticking_index = None;
@@ -592,6 +606,7 @@ impl Server {
         }
         self.carts.list.retain(Option::is_some);
         for c in removed {
+            self.entity_scores_removed(c.uuid);
             self.cart_release_passengers(&c);
         }
         self.tell_gone(&gone);

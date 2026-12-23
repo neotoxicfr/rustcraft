@@ -11,13 +11,13 @@ fn text(t: &str) -> Nbt {
 
 fn written(data: Vec<(String, Nbt)>) -> Nbt {
     let mut d = Nbt::Compound(data);
-    super::write_level_version(&mut d);
+    super::write_level_version(&mut d, Some(super::SERVER_BRAND));
     d
 }
 
 /// A `Data` compound from another version and server: every version field replaced, the brands
 /// read kept once each with `vanilla` added last, the history extended because its last entry
-/// is another version (an earlier occurrence of ours does not count), unknown fields kept.
+/// is another version (an earlier occurrence of ours does not count), the other fields kept.
 #[test]
 fn version_fields_follow_the_game() {
     let d = written(vec![

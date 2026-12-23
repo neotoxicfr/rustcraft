@@ -27,6 +27,8 @@ pub struct Ctx {
     pub game_mode: i32,
     /// Singleplayer world open (`rc-sim`): the player is its host.
     pub solo: bool,
+    /// Client launched in demo mode.
+    pub demo: bool,
     /// Rights, modes and local network of that world's server.
     pub host: HostState,
 }
@@ -96,10 +98,14 @@ pub struct World {
     /// Error of the port field (translation key, bounds 1024–65535); `None`: valid port.
     port_err: Option<&'static str>,
     // Modified rules: full id, entered text.
-    edits: Vec<(String, String)>,
+    pub(crate) edits: Vec<(String, String)>,
     // Social interactions: tab (0 all, 1 hidden, 2 blocked), players shown.
     social_page: u8,
     shown: Vec<u128>,
+    /// Tab and lower-case search the players shown were chosen for; `None`: to choose.
+    shown_for: Option<(u8, String)>,
+    /// Labels of the keys named by the demo welcome: forward, left, back, right, jump, inventory.
+    pub demo_keys: [String; 6],
     /// Names of the players known during the session.
     seen: Vec<Player>,
     /// Player entities that appeared while listed, this connection: they stay in the "All"
@@ -342,7 +348,9 @@ impl World {
         self.edits.clear();
     }
 
-    /// Online players (also remembered for the hidden tab).
+    /// Online players (also remembered for the hidden tab). While the social interactions are open,
+    /// the rows stay where they are: one who left is greyed, one who arrives is added at the end if
+    /// the tab "All" is shown or if the player is hidden or blocked, and the search accepts the name.
     pub fn set_players(&mut self, players: Vec<Player>) {
         for p in &players {
             if let Some(s) = self.seen.iter_mut().find(|s| s.uuid == p.uuid) {
@@ -351,7 +359,24 @@ impl World {
                 self.seen.push(p.clone());
             }
         }
+        if let Some((page, search)) = &self.shown_for {
+            for p in &players {
+                let arrives = !self.players.iter().any(|o| o.uuid == p.uuid) && !self.shown.contains(&p.uuid);
+                if arrives
+                    && (*page == 0 || rc_client::chat::is_hidden(p.uuid) || rc_client::session::is_blocked(p.uuid))
+                    && p.name.to_lowercase().contains(search.as_str())
+                {
+                    self.shown.push(p.uuid);
+                }
+            }
+        }
         self.players = players;
+    }
+
+    /// Social interactions opened: tab "All", players to choose.
+    pub(crate) fn social_opened(&mut self) {
+        self.social_page = 0;
+        self.shown_for = None;
     }
 
     fn difficulty_allowed(&self) -> bool {
@@ -588,6 +613,7 @@ const ATTRIBUTION_URL: &str = "https://aka.ms/MinecraftJavaAttribution";
 const LICENSES_URL: &str = "https://aka.ms/MinecraftJavaLicenses";
 const BLOCKING_URL: &str = "https://aka.ms/javablocking";
 const ACCOUNT_SETTINGS_URL: &str = "https://aka.ms/JavaAccountSettings";
+const BUY_URL: &str = "https://aka.ms/BuyMinecraftJava";
 
 /// Stack change requested of `Menus`.
 pub(crate) enum Step {
@@ -595,6 +621,8 @@ pub(crate) enum Step {
     /// Top screen closed (`n` screens).
     Pop(usize),
     Open(Id),
+    /// Another screen in place of the top one.
+    Replace(Id),
     /// Components to rebuild (values changed).
     Rebuild,
 }
@@ -733,8 +761,10 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
             chars(&gv(gui, "selectWorld.allowCommands", &on_off(gui, w.wanted.commands))),
         );
         // A hardcore world opened with commands (its owner has the highest level) keeps the choice.
-        c.active = !ctx.hardcore || ctx.op_level >= 4;
-        let tip = if !c.active {
+        c.active = !ctx.demo && (!ctx.hardcore || ctx.op_level >= 4);
+        let tip = if ctx.demo {
+            "options.worldOptions.allow_commands.disabled.demo.tooltip"
+        } else if !c.active {
             "options.worldOptions.allow_commands.disabled.tooltip"
         } else {
             "options.worldOptions.allow_commands.tooltip"
@@ -1042,31 +1072,49 @@ fn build_restrictions(gui: &Gui, o: &Options, solo: bool, sw: i32, sh: i32) -> (
     (v, Some(List::new(0, 33, sw, sh - 66, 250, 9)))
 }
 
-/// Confirmations: difficulty lock (pop-up window), abandoning the rules, link.
+/// Window of 250 (content 214) in the middle of the screen: bold title, blocks of text (one text per
+/// line), two buttons side by side; 12 pixels between them.
+fn popup(gui: &Gui, (sw, sh): (i32, i32), title: &str, blocks: &[&[String]], buttons: [&str; 2]) -> Vec<Widget> {
+    let wrap = |text: &str| rc_text::wrap(gui, &chars(text), 214.0);
+    let mut texts = vec![wrap(&format!("§l{}", t(gui, title)))];
+    texts.extend(blocks.iter().map(|lines| lines.iter().flat_map(|l| wrap(l)).collect()));
+    let h = texts.iter().map(|lines| 9 * lines.len() as i32 + 12).sum::<i32>() + 20;
+    let mut y = (sh - h) / 2;
+    let mut v = Vec::new();
+    for lines in texts {
+        for l in lines {
+            v.push(label(0, 0, y, sw, l, 0xffff_ffff, true));
+            y += 9;
+        }
+        y += 12;
+    }
+    let x = sw / 2 - 107;
+    v.push(Widget::button(YES, x, y, 104, &t(gui, buttons[0])));
+    v.push(Widget::button(NO, x + 110, y, 104, &t(gui, buttons[1])));
+    v
+}
+
+/// Confirmations: difficulty lock and demo welcome (windows), abandoning the rules, link.
 fn build_confirm(c: Confirm, gui: &Gui, w: &World, sw: i32, sh: i32) -> Vec<Widget> {
     let mut v = Vec::new();
     match c {
         Confirm::LockDifficulty => {
-            // Window of 250 (content 214): bold title, question, Yes / No; margins of 12.
             let dname =
                 t(gui, &format!("options.difficulty.{}", DIFFICULTIES[w.wanted.difficulty.clamp(0, 3) as usize]));
-            let title = rc_text::wrap(gui, &chars(&format!("§l{}", t(gui, "difficulty.lock.title"))), 214.0);
-            let msg = rc_text::wrap(gui, &chars(&tr(&gui.lang, "difficulty.lock.question", &[dname])), 214.0);
-            let h = 9 * title.len() as i32 + 12 + 9 * msg.len() as i32 + 12 + 20;
-            let mut y = (sh - h) / 2;
-            for l in title {
-                v.push(label(0, 0, y, sw, l, 0xffff_ffff, true));
-                y += 9;
-            }
-            y += 12;
-            for l in msg {
-                v.push(label(0, 0, y, sw, l, 0xffff_ffff, true));
-                y += 9;
-            }
-            y += 12;
-            let x = sw / 2 - 107;
-            v.push(Widget::button(YES, x, y, 104, &t(gui, "gui.yes")));
-            v.push(Widget::button(NO, x + 110, y, 104, &t(gui, "gui.no")));
+            let question = [tr(&gui.lang, "difficulty.lock.question", &[dname])];
+            return popup(gui, (sw, sh), "difficulty.lock.title", &[&question], ["gui.yes", "gui.no"]);
+        }
+        Confirm::DemoIntro => {
+            let line = |key: &str, keys: &[String]| tr(&gui.lang, key, keys);
+            let controls = [
+                line("demo.help.movementShort", &w.demo_keys[..4]),
+                line("demo.help.movementMouse", &[]),
+                line("demo.help.jump", &w.demo_keys[4..5]),
+                line("demo.help.inventory", &w.demo_keys[5..]),
+            ];
+            let about = [line("demo.help.fullWrapped", &[])];
+            let buttons = ["demo.help.buy", "demo.help.later"];
+            return popup(gui, (sw, sh), "demo.help.title", &[&controls, &about], buttons);
         }
         Confirm::DiscardRules | Confirm::Link => {
             let (title, msg) = match c {
@@ -1111,6 +1159,7 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
     l.background = false;
     l.separators = false;
     l.custom_rows = true;
+    l.clip_top = 4;
     let (left, right) = (l.row_left(), l.row_left() + 220);
     let bw = 220 / 3;
     let tabs = [
@@ -1137,24 +1186,28 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
         ));
     }
     v.push(Widget::button(DONE, (sw - 200) / 2, sh - 26, 200, &t(gui, "gui.done")));
-    // Players of the tab, filtered and sorted.
+    // Players of the tab, filtered and sorted: chosen when the tab or the search changes; until then
+    // the rows stay in place, whoever arrives, leaves or is hidden (`World::set_players`).
     let hidden = rc_client::chat::hidden_players();
-    let needle = search.to_lowercase();
-    let mut list = w.social_players(w.social_page, &hidden);
-    list.retain(|p| needle.is_empty() || p.name.to_lowercase().contains(&needle));
-    w.sort_social(&mut list);
-    for p in &list {
-        if !w.seen.iter().any(|s| s.uuid == p.uuid) {
-            w.seen.push(p.clone());
+    let wanted = (w.social_page, search.to_lowercase());
+    if w.shown_for.as_ref() != Some(&wanted) {
+        let mut list = w.social_players(w.social_page, &hidden);
+        list.retain(|p| p.name.to_lowercase().contains(&wanted.1));
+        w.sort_social(&mut list);
+        w.shown = list.iter().map(|p| p.uuid).collect();
+        for p in list {
+            if !w.seen.iter().any(|s| s.uuid == p.uuid) {
+                w.seen.push(p);
+            }
         }
+        w.shown_for = Some(wanted);
     }
-    w.shown = list.iter().map(|p| p.uuid).collect();
     let mut top = 0;
-    for (i, p) in list.iter().enumerate() {
-        l.entries.push(Entry { top, h: 36, label: chars(&p.name) });
-        if p.uuid != w.local {
+    for (i, &uuid) in w.shown.iter().enumerate() {
+        l.entries.push(Entry { top, h: 36, label: chars(w.name_of(uuid)) });
+        if uuid != w.local {
             let by = 2 + top + 8;
-            let is_hidden = hidden.contains(&p.uuid);
+            let is_hidden = hidden.contains(&uuid);
             let (sprite, key, tip) = if is_hidden {
                 (
                     "social_interactions/unmute_button",
@@ -1169,15 +1222,16 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
                 )
             };
             let mut hb =
-                Widget::new(S_HIDE + i as u32, Kind::Sprite(sprite), right - 24 - 24, by, 20, 20, chars(&t(gui, key)))
+                Widget::new(S_HIDE + i as u32, Kind::Sprite(sprite), right - 26 - 24, by, 20, 20, chars(&t(gui, key)))
                     .with_tooltip(gui, &t(gui, tip));
             hb.in_list = true;
+            hb.tooltip_delay = 0.5;
             v.push(hb);
             // Report: service unavailable (offline).
             let mut rb = Widget::new(
                 S_REPORT + i as u32,
                 Kind::Sprite("social_interactions/report_button"),
-                right - 24,
+                right - 26,
                 by,
                 20,
                 20,
@@ -1186,6 +1240,7 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
             .with_tooltip(gui, &t(gui, "gui.socialInteractions.tooltip.report.disabled"));
             rb.active = false;
             rb.in_list = true;
+            rb.tooltip_delay = 0.5;
             v.push(rb);
         }
         top += 36;
@@ -1288,6 +1343,11 @@ pub(crate) fn handle(
                 Step::Pop(1)
             }
         }
+        (Id::Confirm(Confirm::DemoIntro), Event::Press(YES)) => {
+            // Whatever the answer about the link, the game comes back, not the welcome.
+            w.url = BUY_URL.to_owned();
+            Step::Replace(Id::Confirm(Confirm::Link))
+        }
         (Id::Confirm(Confirm::LockDifficulty), Event::Press(YES)) => {
             apply_world_options(w, out);
             Step::Pop(2)
@@ -1350,6 +1410,7 @@ pub(crate) fn handle(
         }
         (Id::Social, Event::Press(b)) if (S_TAB..S_TAB + 3).contains(b) => {
             w.social_page = (b - S_TAB) as u8;
+            w.shown_for = None;
             Step::Rebuild
         }
         (Id::Social, Event::Press(S_BLOCKING)) => {
@@ -1361,8 +1422,9 @@ pub(crate) fn handle(
             let Some(&uuid) = w.shown.get((b - S_HIDE) as usize) else { return Step::None };
             let hide = !rc_client::chat::is_hidden(uuid);
             rc_client::chat::set_hidden(uuid, hide);
-            let name = w.seen.iter().find(|p| p.uuid == uuid).map(|p| p.name.clone()).unwrap_or_default();
-            out.push(Action::HidePlayer(hide, name));
+            out.push(Action::HidePlayer(hide, w.name_of(uuid).to_owned()));
+            // The other button of the pair takes its place, with a tooltip of its own.
+            panel.restart_tooltip();
             Step::Rebuild
         }
         _ => {
@@ -1443,7 +1505,7 @@ pub(crate) fn draw(id: Id, gui: &mut Gui, q: &wgpu::Queue, w: &World, panel: &Pa
             let dots = chars(DOTS[((time * 1000.0) as u64 / 300 % 4) as usize]);
             crate::widgets::centered(gui, q, &dots, sw / 2, y + 13, 0xff80_8080);
         }
-        Id::Confirm(Confirm::LockDifficulty) => {
+        Id::Confirm(Confirm::LockDifficulty | Confirm::DemoIntro) => {
             // Window background around the content (margin 18).
             let ys: Vec<i32> = panel.widgets.iter().map(|x| x.y).collect();
             let (top, bottom) = (ys.iter().min().copied().unwrap_or(0), ys.iter().max().copied().unwrap_or(0) + 20);
@@ -1500,15 +1562,40 @@ pub(crate) fn draw(id: Id, gui: &mut Gui, q: &wgpu::Queue, w: &World, panel: &Pa
     }
 }
 
-/// Player rows (background, name, state) in the clip of the list.
-pub(crate) fn draw_social_rows(gui: &mut Gui, q: &wgpu::Queue, w: &World, l: &List) {
+/// Draws the 24 × 24 head of a player: (row, player), top left corner.
+pub type Heads<'a> = &'a mut dyn FnMut(&mut Gui, &wgpu::Queue, (usize, u128), (i32, i32));
+
+/// Parts of the row of a player at `(x, y)`: 2 pixels of margin around a background of 216 × 32.
+#[derive(Debug, PartialEq)]
+struct SocialRow {
+    /// Left, top, right, bottom.
+    back: [i32; 4],
+    head: (i32, i32),
+    text_x: i32,
+    name_y: i32,
+    /// Second line, when the player has a status.
+    status_y: Option<i32>,
+}
+
+fn social_row(x: i32, y: i32, status: bool) -> SocialRow {
+    SocialRow {
+        back: [x + 2, y + 2, x + 218, y + 34],
+        head: (x + 6, y + 6),
+        text_x: x + 34,
+        name_y: if status { y + 9 } else { y + 13 },
+        status_y: status.then_some(y + 21),
+    }
+}
+
+/// Player rows (background, head, name, state) in the clip of the list.
+pub(crate) fn draw_social_rows(gui: &mut Gui, q: &wgpu::Queue, w: &World, l: &List, heads: Heads<'_>) {
     // `RUSTCRAFT_OPT_HIDDEN_ROW_LOOKUP`: hidden state read per visible row instead of one copy of
     // the list per frame (`=0`). The lookup skips its lock while nobody is hidden (the usual case),
     // so it no longer loses there (docs/perf.md, D-M05).
     let per_row = rc_data::opt_switch!("RUSTCRAFT_OPT_HIDDEN_ROW_LOOKUP");
     let hidden = if per_row { Vec::new() } else { rc_client::chat::hidden_players() };
     for (i, uuid) in w.shown.iter().enumerate() {
-        let Some((x, y, rw, rh)) = l.entry_rect(i) else { continue };
+        let Some((x, y, _, rh)) = l.entry_rect(i) else { continue };
         if y + rh < l.y || y > l.y + l.h {
             continue;
         }
@@ -1525,21 +1612,18 @@ pub(crate) fn draw_social_rows(gui: &mut Gui, q: &wgpu::Queue, w: &World, l: &Li
             _ => None,
         };
         let bg = if status.is_some() { 0xff30_3030 } else { 0xff4a_4a4a };
-        gui.fill(x as f32, y as f32, (x + rw) as f32, (y + rh) as f32, bg);
-        let tx = x + 4 + 24 + 4;
-        let name = w.seen.iter().find(|p| p.uuid == *uuid).map(|p| p.name.as_str()).unwrap_or("");
-        let ty = match status {
-            Some(k) => {
-                let ty = y + (rh - 18) / 2;
-                let s = chars(&format!("§o{}", t(gui, k)));
-                gui.text(q, &s, tx as f32, (ty + 12) as f32, 0x8cff_ffff, true, 0);
-                ty
-            }
-            None => y + (rh - 9) / 2,
-        };
-        gui.text(q, &chars(name), tx as f32, ty as f32, 0xffff_ffff, true, 0);
+        let row = social_row(x, y, status.is_some());
+        let [x0, y0, x1, y1] = row.back.map(|v| v as f32);
+        gui.fill(x0, y0, x1, y1, bg);
+        if let (Some(k), Some(line)) = (status, row.status_y) {
+            let s = chars(&format!("§o{}", t(gui, k)));
+            gui.text(q, &s, row.text_x as f32, line as f32, 0x8cff_ffff, true, 0);
+        }
+        heads(gui, q, (i, *uuid), row.head);
+        gui.text(q, &chars(w.name_of(*uuid)), row.text_x as f32, row.name_y as f32, 0xffff_ffff, true, 0);
         if !online {
-            gui.fill((x + 4) as f32, (y + 6) as f32, (x + 28) as f32, (y + 30) as f32, 0xbe00_0000);
+            let (hx, hy) = (row.head.0 as f32, row.head.1 as f32);
+            gui.fill(hx, hy, hx + 24.0, hy + 24.0, 0xbe00_0000);
         }
     }
 }
@@ -1547,6 +1631,11 @@ pub(crate) fn draw_social_rows(gui: &mut Gui, q: &wgpu::Queue, w: &World, l: &Li
 // ---------- Application ----------
 
 impl World {
+    /// Name of a player met during the session.
+    fn name_of(&self, uuid: u128) -> &str {
+        self.seen.iter().find(|p| p.uuid == uuid).map_or("", |p| p.name.as_str())
+    }
+
     /// Tags of the dialog registry: those of the pause menu (`pause_screen_additions`).
     pub fn set_tags(&mut self, tags: &rc_proto_v777::play::Tags) {
         if let Some((_, list)) = tags.iter().find(|(r, _)| r == "minecraft:dialog" || r == "dialog") {
@@ -1591,21 +1680,17 @@ impl crate::App {
             op_level: self.debug.op_level,
             game_mode: self.env.game_mode,
             solo: crate::world_list::solo_open(),
+            demo: rc_sim::demo::launch_demo(),
             host: self.solo.as_ref().map(rc_sim::Handle::host_state).unwrap_or_default(),
         };
         self.menus.set_world(ctx);
         let top = self.menus.top();
-        let w = &mut self.menus.world;
-        w.local = self.local_uuid;
-        // Compared in place first: an unchanged list is not copied again every tick.
-        let map = &self.players.map;
-        if (top == Some(Id::Social) || top == Some(Id::Pause))
-            && !same_players(&w.players, map.len(), |u| map.get(&u).map(|p| p.name.as_str()))
-        {
-            let mut players: Vec<Player> = map.iter().map(|(u, p)| Player { uuid: *u, name: p.name.clone() }).collect();
-            players.sort_by_key(|p| p.uuid);
-            w.set_players(players);
+        self.menus.world.local = self.local_uuid;
+        let social = top == Some(Id::Social);
+        if (social || top == Some(Id::Pause)) && self.refresh_social_players() && social {
+            self.menus.rebuild();
         }
+        let w = &mut self.menus.world;
         // Server button in the pause menu (pause dialog or server links).
         let id = pause_dialog(&w.pause_tag, &self.exact.dialogs, !self.exact.links.is_empty());
         if id != w.pause_dialog {
@@ -1613,20 +1698,6 @@ impl crate::App {
             let w = &mut self.menus.world;
             w.pause_dialog = id;
             w.pause_extra = label;
-        }
-        // Reconfiguration: the server sends the session back to configuration.
-        if self.front.in_world
-            && !self.front.is_reconfiguring()
-            && self.session.link.names.phase() == rc_data::Phase::Configuration
-        {
-            self.menus.close_all();
-            if crate::dialog::leaves_with_the_world(self.exact.dialog.as_ref()) {
-                self.leave_screen();
-            } else {
-                self.leave_under_dialog();
-            }
-            self.front.open_reconfig();
-            self.grab(false);
         }
         // Demonstration: `RUSTCRAFT_COCTEST=<text>` simulates a received code of conduct (once).
         if !self.menus.world.coc_test
@@ -1649,6 +1720,19 @@ impl crate::App {
             self.options.set("onboardAccessibility", Val::B(false));
             self.save_options();
         }
+    }
+
+    /// Players online given to the social interactions; true if they changed.
+    pub(crate) fn refresh_social_players(&mut self) -> bool {
+        // Compared in place first: an unchanged list is not copied again every tick.
+        let map = &self.players.map;
+        if same_players(&self.menus.world.players, map.len(), |u| map.get(&u).map(|p| p.name.as_str())) {
+            return false;
+        }
+        let mut players: Vec<Player> = map.iter().map(|(u, p)| Player { uuid: *u, name: p.name.clone() }).collect();
+        players.sort_by_key(|p| p.uuid);
+        self.menus.world.set_players(players);
+        true
     }
 
     /// External title of a dialog of the registry (otherwise its title).
@@ -1852,6 +1936,10 @@ impl RulesEditor {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m36_world.rs"]
+mod tests_ecarts_m36_world;
 
 #[cfg(test)]
 mod tests {

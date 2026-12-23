@@ -1,0 +1,37 @@
+{
+    data: {
+        Objectives: [
+            {CriteriaName: "minecraft.mined:minecraft.short_grass", Name: "a"},
+            {CriteriaName: "minecraft.used:minecraft.turtle_scute", Name: "b"},
+            {CriteriaName: "minecraft.mined:minecraft.scute", Name: "c"},
+            {CriteriaName: "minecraft.picked_up:minecraft.short_grass", Name: "d"},
+            {CriteriaName: "dummy", Name: "e"}
+        ],
+        Teams: [],
+        DisplaySlots: {
+            other: "y",
+            slot_19: "19",
+            sidebar.team.light_purple: "16",
+            sidebar.team.green: "13",
+            sidebar.team.yellow: "17",
+            sidebar.team.dark_green: "5",
+            sidebar.team.gray: "10",
+            list: "0",
+            sidebar.team.red: "15",
+            sidebar.team.dark_red: "7",
+            sidebar.team.dark_gray: "11",
+            sidebar: "1",
+            sidebar.team.gold: "9",
+            sidebar.team.black: "3",
+            sidebar.team.white: 18,
+            below_name: "2",
+            Slot_1: "x",
+            sidebar.team.dark_purple: "8",
+            sidebar.team.dark_blue: "4",
+            sidebar.team.dark_aqua: "6",
+            sidebar.team.aqua: "14",
+            sidebar.team.blue: "12"
+        }
+    },
+    DataVersion: 3463
+}

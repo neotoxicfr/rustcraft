@@ -1,0 +1,11 @@
+{
+    DataVersion: 2831,
+    Level: {
+        Status: "biomes",
+        Sections: [
+            {Y: 0b, Palette: [{Name: "minecraft:air"}], BlockStates: [L;]},
+            {Y: 1b, Palette: [{Name: "stone"}, {Name: 5}, {}]}
+        ]
+    },
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

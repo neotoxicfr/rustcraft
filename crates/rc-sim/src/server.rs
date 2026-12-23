@@ -46,11 +46,14 @@ pub struct Options {
     pub info: rc_proto_v777::play::ClientInformation,
     /// Client simulation distance (`simulationDistance` setting), at least 2.
     pub sim_distance: i32,
+    pub packs: crate::packs::OpenRules,
 }
 
 /// Integrated server thread, seen from the client.
 pub struct Handle {
     thread: Option<JoinHandle<()>>,
+    /// Set by the very last instruction of the thread: a finished thread without it panicked.
+    ended: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     saving: Arc<AtomicBool>,
     /// Changes of the world options screen, applied by the server in their order.
@@ -71,6 +74,8 @@ pub struct Handle {
     pub debug_chunks: Arc<crate::debug_chunks::DebugChunks>,
     /// The client's new language table, picked up by the server on its next loop turn.
     language: LanguageRequest,
+    /// What the world's storage has to tell the player.
+    alerts: Arc<crate::storage_alerts::StorageAlerts>,
 }
 
 /// A language table the client hands to its integrated server (`None`: nothing new).
@@ -124,6 +129,12 @@ impl Handle {
         self.saving.load(Ordering::Acquire)
     }
 
+    /// Chunks that could not be read or written, disk nearly full. To be kept after the world is
+    /// closed: its last save may fail too.
+    pub fn storage_alerts(&self) -> Arc<crate::storage_alerts::StorageAlerts> {
+        self.alerts.clone()
+    }
+
     /// Singleplayer pause (pause screen open), `integrated-server.md` § 9.
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Release);
@@ -138,6 +149,12 @@ impl Handle {
     /// Rights, modes and local network of the server.
     pub fn host_state(&self) -> crate::lan::rights::HostState {
         *self.host_state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The server's thread panicked: nothing answers the client any more, nothing saves the world.
+    /// False for a server that closed, or whose world could not be opened (told by its events).
+    pub fn died(&self) -> bool {
+        self.thread.as_ref().is_some_and(JoinHandle::is_finished) && !self.ended.load(Ordering::Acquire)
     }
 
     /// Waits for the server to finish (closing save included); to call after having
@@ -190,6 +207,10 @@ pub fn start_in_language(
     let gd = gen_debug.clone();
     let debug_report: Arc<crate::debug_report::DebugReport> = Arc::default();
     let dr = debug_report.clone();
+    let ended = Arc::new(AtomicBool::new(false));
+    let en = ended.clone();
+    let alerts: Arc<crate::storage_alerts::StorageAlerts> = Arc::default();
+    let al = alerts.clone();
     let debug_chunks: Arc<crate::debug_chunks::DebugChunks> = Arc::default();
     let dc = debug_chunks.clone();
     let thread = std::thread::Builder::new().name("singleplayer".into()).stack_size(SOLO_STACK).spawn(move || {
@@ -207,6 +228,8 @@ pub fn start_in_language(
                 s.entity_distance_req = ed;
                 s.gen_debug = gd;
                 s.debug_report = dr;
+                s.alerts = al;
+                s.warn_on_low_disk();
                 s.debug_chunks = dc;
                 s.prep_open(pr);
                 s.run()
@@ -217,9 +240,11 @@ pub fn start_in_language(
                 let _ = peer.send(Event::Disconnected(e.to_string()));
             }
         }
+        en.store(true, Ordering::Release);
     })?;
     Ok((session, Handle {
         thread: Some(thread),
+        ended,
         paused,
         saving,
         world_options,
@@ -231,6 +256,7 @@ pub fn start_in_language(
         debug_report,
         debug_chunks,
         language: language_request,
+        alerts,
     }))
 }
 
@@ -243,6 +269,9 @@ pub struct Server {
     pub(crate) world: PathBuf,
     /// World generation settings, read once at opening (`dims.rs`).
     pub(crate) wgs: crate::dims::GenSettings,
+    /// World of every block state (`minecraft:debug` generator): no block of any of its
+    /// dimensions changes.
+    pub(crate) debug_world: bool,
     /// Portal tickets of the world the server works in (swapped with each world).
     pub(crate) portal_tickets: crate::dims::PortalTickets,
     lock: Option<SessionLock>,
@@ -252,7 +281,8 @@ pub struct Server {
     pub(crate) regs: Registries,
     pub(crate) dim: Dimension,
     pub(crate) chunks: HashMap<(i32, i32), Slot>,
-    /// Bumped by every swap of the whole map, the only way a chunk leaves it: a memo saying every
+    /// Bumped by every swap of the whole map and when requested chunks are given up before their
+    /// generation (`generation_follows_players`), the only ways a chunk leaves it: a memo saying every
     /// chunk of a set is present (the End arena ticket) stays true while it does not move, since
     /// insertions only add keys.
     pub(crate) chunk_map_swaps: u64,
@@ -260,9 +290,13 @@ pub struct Server {
     pub(crate) entities: HashMap<(i32, i32), Vec<(i32, Nbt)>>,
     /// Where each compound of `entities` sits, checked at every read (`kept_entity_index`).
     pub(crate) kept_index: crate::commands::kept_entity_index::KeptEntityIndex,
-    /// Entity chunks on disk older than the conversion covers: their entities are not read and
-    /// their file is never written over.
+    /// Entity chunks on disk older than the conversion covers, or that could not be read: their
+    /// entities are not there and their file is never written over.
     pub(crate) too_old_entity_chunks: HashSet<(i32, i32)>,
+    /// Chunks the disk failed to give, read again now and then (`unread_chunks.rs`).
+    pub(crate) unread: crate::unread_chunks::UnreadChunks,
+    /// Their reading under way, whatever the world.
+    pub(crate) rereading: Option<crate::unread_chunks::Attempt>,
     pub(crate) next_entity: i32,
     pub(crate) paused: Arc<AtomicBool>,
     /// Save in progress (read by the client: indicator), reset to false by the write thread.
@@ -278,6 +312,8 @@ pub struct Server {
     pub(crate) gen_debug: Arc<crate::gen_debug::GenDebug>,
     /// F3 server values requested by the client (`debug_report.rs`).
     pub(crate) debug_report: Arc<crate::debug_report::DebugReport>,
+    /// What the world's storage has to tell the host (`storage_alerts.rs`).
+    pub(crate) alerts: Arc<crate::storage_alerts::StorageAlerts>,
     /// Squares of chunks requested by the client's F3 view (`debug_chunks.rs`).
     pub(crate) debug_chunks: Arc<crate::debug_chunks::DebugChunks>,
     was_paused: bool,
@@ -349,6 +385,9 @@ pub struct Server {
     /// The "redstone experiments" feature is among them: oriented neighbour updates and the
     /// wire's second power evaluator (read on every neighbour update, hence kept apart).
     pub(crate) redstone_experiments: bool,
+    /// The "minecart improvements" feature is among them: the minecarts move, collide and are told
+    /// to the clients by their improved behaviour (`crate::minecart::improved`).
+    pub(crate) minecart_improvements: bool,
     /// Collisions (movement replay) and light.
     pub(crate) phys: rc_physics::Tables,
     pub(crate) light: Arc<rc_light::LightTables>,
@@ -538,7 +577,7 @@ impl Server {
         };
         // World data packs chosen according to level.dat and stacked on the jar; the
         // computed selection is rewritten into level.dat, like the game.
-        let (builtin_packs, packs) = crate::packs::open(&mut jar, &world, level.root.get("Data"));
+        let (builtin_packs, packs) = crate::packs::open(&mut jar, &world, level.root.get("Data"), opts.packs);
         if let Some(d) = nbtio::get_mut(&mut level.root, "Data") {
             crate::packs::write_config(d, &packs);
         }
@@ -604,8 +643,10 @@ impl Server {
             &dim.dir,
             &opts.name,
             level.allow_commands,
+            packs.features.iter().any(|f| f == crate::packs::MINECART_IMPROVEMENTS_FLAG),
         )); // S5
         cmd.builtin_packs = builtin_packs;
+        cmd.pack_rules = opts.packs;
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
@@ -638,6 +679,7 @@ impl Server {
             pcart: crate::minecart::PlayerCart::default(),
             maps: Box::default(), // S8
             peer,
+            debug_world: wgs.is_debug("minecraft:overworld"),
             wgs,
             portal_tickets: crate::commands::cmds_world::read_portal_tickets(&dim.dir),
             world,
@@ -651,6 +693,8 @@ impl Server {
             entities: HashMap::new(),
             kept_index: Default::default(),
             too_old_entity_chunks: HashSet::new(),
+            unread: Default::default(),
+            rereading: None,
             next_entity: 2,
             paused,
             saving: Arc::new(AtomicBool::new(false)),
@@ -660,6 +704,7 @@ impl Server {
             entity_distance_req: Arc::new(AtomicU64::new(1.0f64.to_bits())),
             gen_debug: Arc::default(),
             debug_report: Arc::default(),
+            alerts: Arc::default(),
             debug_chunks: Arc::default(),
             was_paused: false,
             tick: 0,
@@ -711,6 +756,7 @@ impl Server {
             pending_light_updates: Vec::new(),
             autosave: autosave_first(),
             redstone_experiments: packs.features.iter().any(|f| f == crate::packs::REDSTONE_EXPERIMENTS_FLAG),
+            minecart_improvements: packs.features.iter().any(|f| f == crate::packs::MINECART_IMPROVEMENTS_FLAG),
             features: packs.features,
             phys,
             light: Arc::new(light),
@@ -909,7 +955,7 @@ impl Server {
                 hashed_seed: sha256_seed(self.seed()),
                 game_mode: self.game_mode,
                 previous_game_mode: self.pdata.previous_game_mode,
-                debug: false,
+                debug: self.debug_world,
                 flat,
                 last_death: self.last_death_pos(),
                 portal_cooldown: self.dims.player.cooldown, // S6
@@ -924,7 +970,7 @@ impl Server {
             login: Box::new(login),
             height,
             biomes: self.states.biome_names.clone(),
-            dimension: self.dim.name.clone(),
+            dimension: self.dimension_type_of(&self.dim.name),
             flat,
         });
         let _ = self.send(Event::Difficulty { id: self.level.difficulty_id(), locked: self.level.difficulty_locked });
@@ -1071,6 +1117,10 @@ impl Server {
         for (x, z) in gone {
             self.forget_chunk(x, z);
         }
+        if host && self.sent.is_empty() && let Some(marks) = &mut self.send_landmarks {
+            marks.moved_far(Instant::now());
+        }
+        self.generation_follows_players();
     }
 
     /// Chunk (x, z) leaves the current player's view: its client is told to forget it, and the
@@ -1113,6 +1163,8 @@ impl Server {
         // queue.
         self.queue.clear();
         // The entities tracked by distance: the other players still holding them keep them.
+        // Told now, not left to the next tracking pass: a respawn at once comes before that pass and
+        // forgets the pairings, and in the same world the client keeps what it was not told is gone.
         let (held, bars) = self.untrack_installed_player();
         for id in bars {
             self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id, op: rc_proto_v777::play::BossOp::Remove }));
@@ -1123,6 +1175,7 @@ impl Server {
         // Holding no chunk, it is told no block nor light change any more, and paired with nothing.
         self.sent.clear();
         self.center = None;
+        self.generation_follows_players();
     }
 
     /// Loads the requested chunks (in parallel) if they are not.
@@ -1132,7 +1185,7 @@ impl Server {
 
     /// [`Server::ensure_loaded`], reads in tasks of at most `per_task` chunks per region.
     fn ensure_loaded_split(&mut self, wanted: &[(i32, i32)], per_task: usize) {
-        let missing: Vec<(i32, i32)> = wanted.iter().copied().filter(|p| !self.chunks.contains_key(p)).collect();
+        let missing = self.chunks_to_read(wanted);
         if missing.is_empty() {
             return;
         }
@@ -1147,18 +1200,19 @@ impl Server {
         self.join_light(crate::light_async::Site::Adopt);
         #[cfg(test)]
         crate::loader::ADOPTED.with(|a| a.borrow_mut().extend_from_slice(missing));
+        // Those that fill a place left empty because the disk had failed.
+        let mut late = Vec::new();
         let mut generate = Vec::new();
         for (p, l) in read.chunks {
+            let settled = self.settle_unread_chunk(p, &l);
+            if l.is_made_again() {
+                generate.push(p);
+            }
             let slot = match l {
                 Load::Loaded(c) => Some(c),
-                Load::Absent | Load::Skipped(crate::chunk::Skip::NotFull(_)) => {
-                    generate.push(p);
-                    None
-                }
+                Load::Absent | Load::Skipped(crate::chunk::Skip::NotFull(_)) => None,
                 Load::Skipped(s) => {
-                    if !matches!(s, crate::chunk::Skip::NotFull(_)) {
-                        eprintln!("singleplayer: chunk {p:?} ignored: {s}");
-                    }
+                    eprintln!("singleplayer: chunk {p:?} ignored: {s}");
                     None
                 }
                 Load::Unreadable(e) => {
@@ -1166,6 +1220,9 @@ impl Server {
                     None
                 }
             };
+            if settled && slot.is_some() {
+                late.push(p);
+            }
             self.chunks.insert(p, slot);
             self.import_chunk_ticks(p);
         }
@@ -1173,13 +1230,13 @@ impl Server {
             // Before the request: the batch it starts lights its chunks with the current blocks.
             self.send_block_changes_to_generator();
         }
-        if let Some(g) = &mut self.generator {
-            g.want(generate);
+        if generate.len() > 1 && self.generator.as_ref().is_some_and(|g| g.paths.follow_players) {
+            // The read groups the chunks by region: back to the order asked, from the nearest to
+            // the farthest (the player's own region is not always the first read).
+            let absent: HashSet<(i32, i32)> = generate.drain(..).collect();
+            generate.extend(missing.iter().copied().filter(|p| absent.contains(p)));
         }
-        for &p in &read.too_old_entities {
-            eprintln!("singleplayer: entities of chunk {p:?} ignored: data version older than the conversion covers");
-            self.too_old_entity_chunks.insert(p);
-        }
+        self.want_generated(generate);
         self.poi_loaded(read.poi); // F05: points of interest
         // Entities chunk by chunk in the order of the request, each chunk adopted before the next
         // one draws its identifiers: the identifiers (and the ground items' saved UUIDs, the mobs'
@@ -1208,17 +1265,32 @@ impl Server {
                 .collect();
             // Displays, interactions and markers as the game holds them once read.
             for (_, e) in &mut list {
+                self.join_teams_of_compound(e);
                 if let Some(normal) = self.normalized_still_entity(e) {
                     *e = normal;
                 }
             }
+            let come_since = self.settle_unread_entities(p);
             self.entities.insert(p, list);
             if had_bolt {
                 // Written by an older Rustcraft: the chunk is saved again without them.
                 self.life.drop_chunks.insert(p);
             }
             self.adopt_entities_of(p);
+            if let Some(others) = come_since {
+                if self.entities.get(&p).is_some_and(|l| !l.is_empty()) {
+                    late.push(p);
+                }
+                self.keep_beside(p, others);
+            }
         }
+        // After the entities: what an earlier read could not give is settled by then.
+        for &p in &read.too_old_entities {
+            eprintln!("singleplayer: entities of chunk {p:?} ignored: not converted (version too old, or damaged data)");
+            self.too_old_entity_chunks.insert(p);
+        }
+        self.note_unread(&read.unread);
+        self.send_again(&late);
     }
 
     /// The entities read with chunk `p` made live (furnaces and brewing stands: with the other
@@ -1231,6 +1303,7 @@ impl Server {
         self.adopt_carts(&one); // G5-F06: minecarts
         self.deco_adopt(&one); // paintings, frames, stands, cushions
         self.rides_adopt(p); // the passengers of them all
+        self.arrival_chunk_read(p);
     }
 
     /// Batches of the read thread (`RUSTCRAFT_OPT_ASYNC_LOAD`), picked up at the start of the tick and adopted
@@ -1255,11 +1328,13 @@ impl Server {
             let skip_filter = crate::loader::sabotage() == 4;
             #[cfg(not(test))]
             let skip_filter = false;
+            // Read by another caller too, then given up by the generator: its entities live already.
+            let given_up = |p: (i32, i32)| self.generator.as_ref().is_some_and(|g| g.gave_up(p));
             let keep: Vec<(i32, i32)> = b
                 .list
                 .iter()
                 .copied()
-                .filter(|p| l.pending.remove(p) && (skip_filter || !self.chunks.contains_key(p)))
+                .filter(|&p| l.pending.remove(&p) && (skip_filter || !self.chunks.contains_key(&p)) && !given_up(p))
                 .collect();
             if keep.len() != b.list.len() {
                 let set: HashSet<(i32, i32)> = keep.iter().copied().collect();
@@ -1316,7 +1391,7 @@ impl Server {
             // Spawn square read right away, the rest on the thread (`RUSTCRAFT_OPT_ASYNC_NEARSYNC`).
             let near_now = read_apart && stream && done == 0 && first > 0 && crate::loader::near_sync();
             if read_apart && !near_now {
-                let missing: Vec<(i32, i32)> = slice.iter().copied().filter(|p| !self.chunks.contains_key(p)).collect();
+                let missing = self.chunks_to_read(slice);
                 if self.loader.is_none() && !missing.is_empty() {
                     self.loader = crate::loader::Loader::start(self.data.clone(), self.states.clone());
                 }
@@ -1339,10 +1414,12 @@ impl Server {
         if read_apart && done < q.len() && self.loader.is_none() {
             self.loader = crate::loader::Loader::start(self.data.clone(), self.states.clone());
         }
-        if read_apart && let Some(l) = &mut self.loader {
+        if read_apart {
             for slice in q[done..].chunks(crate::loader::SLICE) {
-                let missing: Vec<(i32, i32)> = slice.iter().copied().filter(|p| !self.chunks.contains_key(p)).collect();
-                l.want(&self.dim, &missing);
+                let missing = self.chunks_to_read(slice);
+                if let Some(l) = &mut self.loader {
+                    l.want(&self.dim, &missing);
+                }
             }
         }
         // Rest of the queue: for the next tick (neither loaded nor marked sent).
@@ -1538,6 +1615,7 @@ impl Server {
         // The previous tick's relight, if it went to the light thread: every light read, write
         // and broadcast of this tick comes after it.
         self.join_light(crate::light_async::Site::Tick);
+        self.run_enchantment_functions(); // of the blows received since the last tick
         // Chunks that arrived between the two ticks.
         self.wake_chunks();
         let blocks_at_tick_end = Self::blocks_sent_at_tick_end();
@@ -1597,6 +1675,9 @@ impl Server {
             self.teleport = self.teleport.map(|(n, p, _)| (n, p, self.tick));
             self.send_teleport();
         }
+        // The players' velocities their hurts asked for, with the entity tracking: before anything
+        // moves this tick, after the players' own tick of the last one.
+        self.send_requested_velocities();
         // Entity walk (`walk.rs`): every entity of the world in the order it joined the
         // world's list, every kind together, the player's world part at its rank (mining, demo,
         // menu broadcast, advancements sent); then the player's health, pushes and pickups.
@@ -1671,6 +1752,7 @@ impl Server {
         crate::commands::cmds_ents::debug_profiler_tick_start(self.tick); // `/debug start`
         // (0 bis) chunks read on the separate thread, adopted before everything else in the tick.
         self.poll_loader();
+        self.report_storage_failures();
         self.stage_log.lap(TickStage::ChunkAdoption);
         // (1) client messages, after its language change (a command typed next is read in it).
         self.take_language_change();
@@ -1732,6 +1814,9 @@ impl Server {
         }
         // (3) chunks.
         self.update_tracking();
+        if !paused {
+            self.read_failed_chunks_again();
+        }
         self.poll_gen();
         self.stage_log.lap(TickStage::Tracking);
         // Batches finished during the tick: adopted right away, sent in this tick rather
@@ -1743,7 +1828,10 @@ impl Server {
         self.send_chunks();
         self.release_tick();
         if let Some(marks) = &mut self.send_landmarks {
-            for line in marks.after_sending(self.sent.len(), self.queue.is_empty(), Instant::now()) {
+            let (x, z) = self.center.unwrap_or_default();
+            let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx, z + dz)));
+            let around = around.filter(|p| self.sent.contains(p)).count();
+            for line in marks.after_sending(self.sent.len(), around, self.queue.is_empty(), Instant::now()) {
                 eprintln!("{line}");
             }
         }
@@ -1822,13 +1910,20 @@ impl Server {
         self.in_players_world(|sv| sv.stop_sleep_in_bed(true, false));
         self.join_light(crate::light_async::Site::Close);
         self.lan_close(); // S9
+        let stopping = Instant::now();
+        let left = self.abandon_generation();
         self.stop_gen();
         self.stop_parked(); // S6
+        eprintln!(
+            "singleplayer: generation stopped in {:.0} ms, {left} chunks left in the queue",
+            stopping.elapsed().as_secs_f64() * 1e3
+        );
         self.lan_leave_at_closing();
         self.mount_unload_with_player(); // F04: the vehicle leaves with the player
         self.award_custom("leave_game", 1); // S9: leaving statistic (like removing a player from the list)
         self.save(true);
         // Region files kept open for reading: closed before the folder is deleted or reused.
+        self.rereading = None;
         self.dim.close_region_files();
         self.dims.parked.iter().for_each(|w| w.dim.close_region_files());
         if let Some(l) = self.lock.take() {
@@ -2054,6 +2149,7 @@ mod handle_tests {
     fn handle(server: fn()) -> super::Handle {
         super::Handle {
             thread: Some(std::thread::spawn(server)),
+            ended: Arc::default(),
             paused: Arc::default(),
             saving: Arc::default(),
             world_options: Arc::default(),
@@ -2065,6 +2161,7 @@ mod handle_tests {
             debug_report: Arc::default(),
             debug_chunks: Arc::default(),
             language: Arc::default(),
+            alerts: Arc::default(),
         }
     }
 
@@ -2072,6 +2169,39 @@ mod handle_tests {
     fn a_panicked_server_did_not_close_cleanly() {
         assert!(handle(|| ()).closed_cleanly());
         assert!(!handle(|| panic!("expected by the test")).closed_cleanly());
+    }
+
+    /// The thread of a crashed server is over without having said so; that of a running or stopped
+    /// one is not taken for it.
+    #[test]
+    fn a_crashed_server_is_told_from_a_stopped_one() {
+        static RUNNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let over = |h: &super::Handle| {
+            while !h.thread.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
+                std::thread::yield_now();
+            }
+        };
+        let lock = RUNNING.lock().expect("lock");
+        let h = handle(|| {
+            let _wait = RUNNING.lock();
+            panic!("expected by the test");
+        });
+        assert!(!h.died(), "running");
+        drop(lock);
+        over(&h);
+        assert!(h.died());
+        h.ended.store(true, std::sync::atomic::Ordering::Release);
+        assert!(!h.died(), "stopped by itself");
+        // The real thread says so when it stops, the client having left.
+        let Some(data) = rc_testdata::version_data().map(Arc::new) else { return };
+        let dir = std::env::temp_dir().join(format!("rc-server-ended-{}", std::process::id()));
+        let dir = rc_testdata::scratch(dir);
+        crate::newworld::create_world(&dir, &data, &crate::newworld::NewWorld::new("ended")).expect("world creation");
+        let (session, h, _) = crate::tests::start_test(&dir, data);
+        assert!(!h.died(), "playing");
+        session.link.disconnect();
+        over(&h);
+        assert!(!h.died(), "world left");
     }
 }
 
@@ -2136,20 +2266,31 @@ fn perf_tick_report(t: &crate::tickrate::TickRate) -> bool {
 /// Loading landmarks of the chunk sending, once per world opening, in ms since the opening began
 /// (the origin of `singleplayer: opened in`): first chunk sent, then first tick that ends with an
 /// empty send queue. The generation itself has its own line (`singleplayer: generated`).
+/// After a move that leaves nothing of the view (teleport, but also respawn or change of dimension,
+/// which empty it), since that move: first chunk sent, then the 3 × 3 around the player.
 struct ChunkSendLandmarks {
     opened: Instant,
     first_sent: bool,
     queue_emptied: bool,
+    /// Last far move whose 3 × 3 is not sent yet; its first chunk already logged.
+    far_move: Option<(Instant, bool)>,
 }
 
 impl ChunkSendLandmarks {
     fn new(opened: Instant) -> Self {
-        ChunkSendLandmarks { opened, first_sent: false, queue_emptied: false }
+        ChunkSendLandmarks { opened, first_sent: false, queue_emptied: false, far_move: None }
     }
 
-    /// Lines to log after a tick's sending (`sent`: chunks sent so far); at most one of each per
-    /// opening. The queue only counts as emptied once something has been sent.
-    fn after_sending(&mut self, sent: usize, queue_empty: bool, now: Instant) -> Vec<String> {
+    /// Nothing the client was sent is left in the player's view (never before the first sending:
+    /// that wait is the opening's).
+    fn moved_far(&mut self, now: Instant) {
+        self.far_move = self.first_sent.then_some((now, false));
+    }
+
+    /// Lines to log after a tick's sending (`sent`: chunks the client holds, `around` of them in the
+    /// 3 × 3 of the player); at most one of each per opening and per far move. The queue only counts
+    /// as emptied once something has been sent.
+    fn after_sending(&mut self, sent: usize, around: usize, queue_empty: bool, now: Instant) -> Vec<String> {
         let ms = now.duration_since(self.opened).as_secs_f64() * 1e3;
         let mut lines = Vec::new();
         if sent > 0 && !self.first_sent {
@@ -2159,6 +2300,16 @@ impl ChunkSendLandmarks {
         if self.first_sent && queue_empty && !self.queue_emptied {
             self.queue_emptied = true;
             lines.push(format!("singleplayer: chunk queue empty {ms:.0} ms after opening ({sent} chunks sent)"));
+        }
+        if let Some((moved, first_logged)) = &mut self.far_move {
+            let ms = now.duration_since(*moved).as_secs_f64() * 1e3;
+            if sent > 0 && !std::mem::replace(first_logged, true) {
+                lines.push(format!("singleplayer: first chunk sent {ms:.0} ms after a far move"));
+            }
+            if around == 9 {
+                self.far_move = None;
+                lines.push(format!("singleplayer: 3x3 around the player sent {ms:.0} ms after a far move"));
+            }
         }
         lines
     }
@@ -2175,18 +2326,38 @@ mod send_landmark_tests {
         let opened = Instant::now();
         let at = |ms: u64| opened + std::time::Duration::from_millis(ms);
         let mut marks = ChunkSendLandmarks::new(opened);
-        assert!(marks.after_sending(0, true, at(50)).is_empty());
-        assert_eq!(marks.after_sending(9, false, at(120)), ["singleplayer: first chunk sent 120 ms after opening"]);
-        assert!(marks.after_sending(30, false, at(170)).is_empty());
+        assert!(marks.after_sending(0, 0, true, at(50)).is_empty());
+        assert_eq!(marks.after_sending(9, 9, false, at(120)), ["singleplayer: first chunk sent 120 ms after opening"]);
+        assert!(marks.after_sending(30, 9, false, at(170)).is_empty());
         assert_eq!(
-            marks.after_sending(49, true, at(220)),
+            marks.after_sending(49, 9, true, at(220)),
             ["singleplayer: chunk queue empty 220 ms after opening (49 chunks sent)"]
         );
-        assert!(marks.after_sending(60, false, at(400)).is_empty());
-        assert!(marks.after_sending(60, true, at(450)).is_empty());
+        assert!(marks.after_sending(60, 9, false, at(400)).is_empty());
+        assert!(marks.after_sending(60, 9, true, at(450)).is_empty());
         // Everything sent within one tick: both lines in that tick.
         let mut marks = ChunkSendLandmarks::new(opened);
-        assert_eq!(marks.after_sending(4, true, at(80)).len(), 2);
+        assert_eq!(marks.after_sending(4, 0, true, at(80)).len(), 2);
+    }
+
+    /// After a teleport out of the view: its first chunk, then the nine around the player, each
+    /// once; a teleport before anything was sent belongs to the opening.
+    #[test]
+    fn a_far_move_has_its_own_landmarks() {
+        let opened = Instant::now();
+        let at = |ms: u64| opened + std::time::Duration::from_millis(ms);
+        let mut marks = ChunkSendLandmarks::new(opened);
+        marks.moved_far(at(10));
+        assert_eq!(marks.after_sending(9, 9, true, at(100)).len(), 2, "the opening's two lines only");
+        marks.moved_far(at(1000));
+        assert!(marks.after_sending(0, 0, false, at(1000)).is_empty());
+        assert_eq!(marks.after_sending(3, 3, false, at(1100)), ["singleplayer: first chunk sent 100 ms after a far move"]);
+        assert!(marks.after_sending(8, 8, false, at(1150)).is_empty());
+        assert_eq!(
+            marks.after_sending(20, 9, false, at(1250)),
+            ["singleplayer: 3x3 around the player sent 250 ms after a far move"]
+        );
+        assert!(marks.after_sending(25, 9, true, at(1300)).is_empty());
     }
 }
 

@@ -1,0 +1,12 @@
+{DataVersion: 3463, Position: [I; 0, 0], Entities: [
+
+ {id: "minecraft:horse", ArmorItem: {id: "scute", tag: {CustomPotionEffects: 1}}, ArmorItems: [{id: "scute"}, {}, 5, {id: "grass"}]},
+ {id: "minecraft:horse", ArmorItem: {id: "scute"}, ArmorItems: [{id: "scute"}, {}, {}, 5], CustomName: 5, SaddleItem: 5},
+ {id: "minecraft:horse", ArmorItem: {id: "scute"}, body_armor_item: 5, HandItems: {a: 1}, ArmorDropChances: [1.0f, 2.0f, 3.0d], Passengers: [{id: "horse", ArmorItem: {id: "grass"}}, {id: "othermod:x"}]},
+ {id: "minecraft:horse", ArmorItem: {id: "scute"}, Passengers: [{id: "llama", DecorItem: {id: "grass"}, ArmorItems: [{}, {}, {id: "grass"}, {}]}]},
+ {id: "minecraft:llama", DecorItem: 5, ArmorItems: 5, Items: [{Slot: 3b, id: "scute"}]},
+ {id: "minecraft:llama", ArmorItem: {id: "scute"}, Items: [{Slot: 3b, id: "scute"}, 5]},
+ {id: "minecraft:trader_llama", ArmorItem: {id: "scute"}, DecorItem: {}, body_armor_item: {id: "scute"}, body_armor_drop_chance: "x"},
+ {id: "minecraft:trader_llama", body_armor_item: {id: "scute"}},
+ {id: "minecraft:zombie_horse", ArmorItem: {id: "scute"}, SaddleItem: {id: "scute"}}
+]}

@@ -185,6 +185,8 @@ pub struct MenuEnv<'a> {
     pub rng: &'a mut Rng,
     /// S8: loaded maps (cartography table).
     pub maps: &'a crate::maps::Maps,
+    /// Definitions of the enchantments.
+    pub(crate) pack: &'a crate::datapack::DataPack,
 }
 
 impl Env for MenuEnv<'_> {
@@ -208,6 +210,9 @@ impl Env for MenuEnv<'_> {
     }
     fn creative(&self) -> bool {
         self.creative
+    }
+    fn locks_armor(&self, s: &Stack) -> bool {
+        crate::projectiles::ench::has_component(self.pack, self.items, s, "minecraft:prevent_armor_change")
     }
     fn selected(&self) -> usize {
         self.selected
@@ -260,7 +265,7 @@ impl Env for MenuEnv<'_> {
         self.pending.grid = g.iter().flatten().cloned().collect(); // S9
     }
     fn is_fuel(&self, s: &Stack) -> bool {
-        self.items.default_component(s, "minecraft:cooking_fuel").is_some()
+        self.items.stack_component(s, "minecraft:cooking_fuel").is_some()
     }
     fn can_smelt(&self, s: &Stack, kind: u8) -> bool {
         let k = match kind {
@@ -316,7 +321,7 @@ impl Server {
         let selected = self.held as usize;
         let limited = self.rule("minecraft:limited_crafting", false);
         let life = &mut *self.life;
-        let Life { items, recipes, codec, pending, last_recipe, inv_menu, menu, known, stations, rng, vit, .. } = life;
+        let Life { items, recipes, codec, pending, last_recipe, inv_menu, menu, known, stations, rng, vit, pack, .. } = life;
         let mut env = MenuEnv {
             st: stations,
             xp_level: vit.xp_level,
@@ -330,6 +335,7 @@ impl Server {
             last_recipe,
             limited: if limited { Some(known) } else { None },
             maps: &self.maps, // S8
+            pack,
         };
         let m = if open { menu.as_mut()? } else { inv_menu };
         Some(f(m, &mut self.slots, &mut env))
@@ -452,7 +458,10 @@ impl Server {
             let data = read_varint(r).unwrap_or(0);
             match action {
                 Ok(0) => self.wake_up(),
-                Ok(1) => self.life.vit.sprinting = true,
+                Ok(1) => {
+                    self.life.vit.sprinting = true;
+                    self.life.attrs.sprint_started();
+                }
                 Ok(2) => self.life.vit.sprinting = false,
                 Ok(6) => self.start_fall_flying(),    // S8: elytra
                 Ok(a) => self.mount_command(a, data), // F04: mount jump, inventory
@@ -811,6 +820,7 @@ impl Server {
         use crate::nbtio::set;
         self.life.vit.write(root);
         self.life.fx.write(root); // S7
+        self.write_effect_modifiers(root);
         let strings = |s: &BTreeSet<String>| Nbt::List(s.iter().map(|x| Nbt::String(x.clone())).collect());
         let mut book = root.get("recipeBook").cloned().unwrap_or(Nbt::Compound(Vec::new()));
         set(&mut book, "recipes", strings(&self.life.known));
@@ -845,6 +855,7 @@ impl Server {
         self.vitals_tick();
         self.sign_editors_tick(); // W8a: sign editors too far away forgotten
         self.sync_attributes(); // W8a: attributes changed (equipment, effects, mode)
+        self.player_velocity_tick();
         if self.life.menu.is_some() && !self.menu_valid() {
             self.close_menu(true);
         }

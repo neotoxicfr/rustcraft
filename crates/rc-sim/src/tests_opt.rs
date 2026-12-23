@@ -139,7 +139,15 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// `SleepTimer` of ECART-M11 (eed28b32…3373, 712 for ECART-M08 whole); with it, the value below.
 /// Then ECART-M09: the player file carries `warden_spawn_tracker`, like the game's, the only cause of
 /// the change (without that key 8fc67c5c…fb44, 712 comes back, measured).
-const EXPECTED_NEW: (&str, usize) = ("c9025978989339c3f90634c57ddaa8ee0064c4db72521ea3ad3487fc544e6aa4", 712);
+/// Then ECART-M21: a save surveys the loaded chunks whose points of interest nothing had asked for,
+/// so that `poi/` covers the whole world like the game's: one file more, the value below; without
+/// that survey c9025978…6aa4, 712 comes back (measured).
+/// Then ECART-M12: every mob is saved with its `AbsorptionAmount`, even 0, like the game's, the only
+/// cause of the change (without that key d6e33d30…d31b, 713 comes back, measured).
+/// Then ECART-M06: ground items and falling blocks save the UUID the clients know them by, no longer
+/// one made from their identifier, the only cause of the change (with the former UUIDs
+/// 5be7ceef…6dc4, 713 comes back, measured).
+const EXPECTED_NEW: (&str, usize) = ("3398a1633de41d4b6097a088eb0924f5e0e613b69ebbaf4d930ac385229f7e60", 713);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -344,7 +352,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// value below).
 /// Then ECART-M09: the `warden_spawn_tracker` key of the player file (see `EXPECTED_NEW`), the only
 /// cause of the change (without it bbf937cd…9a53, 373 comes back, measured).
-const EXPECTED_MECH: (&str, usize) = ("ef079458d6b225a402868be85e220560eda97050a5eae8258289d23a965808ee", 373);
+/// Then ECART-M12: the `AbsorptionAmount` of the mobs (see `EXPECTED_NEW`), the only cause of the
+/// change (without it ef079458…08ee, 373 comes back, measured).
+const EXPECTED_MECH: (&str, usize) = ("280ce6d7997720cc1431ce8fe71aeb7c96c824cd3bfe5d01fb9fe0c5520f30f7", 373);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -554,7 +564,13 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// Then ECART-M08, the marked fluids and the delay of the saved ticks (see `EXPECTED_NEW`): alone
 /// f9f4e4c8…8b20, 1238 and ed0d075a…1b40, 1237; both taken out 030c72a3…45d4, 1237 comes back
 /// (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("d290c89ee595a62e1ba2f3e92ee525765eccd8d9244b4b3263631f056e8687bf", 1238);
+/// Then ECART-M21, the survey of the points of interest at each save (see `EXPECTED_NEW`): 6 chunks
+/// of the Overworld's `poi/`; without it d290c89e…87bf, 1238 comes back under every variant (measured).
+/// Then ECART-M12, the `AbsorptionAmount` of the mobs (see `EXPECTED_NEW`): without it
+/// ee305b5e…4250, 1244 comes back under every variant (measured).
+/// Then ECART-M06, the UUID of the ground items (see `EXPECTED_NEW`): with the former ones 10ba28e5…1ead,
+/// 1244 comes back under every variant (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("77e3c7dfa4999d483a1842ceafaae1705c6789085dae92c7d517fcc05a0a438b", 1244);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and
@@ -858,7 +874,7 @@ fn input_digest(root: &Path) -> String {
 fn run_model(model: &Path) -> Option<Vec<(String, String)>> {
     let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
     need(crate::registries::client_jar(&data), "26.3 client jar")?;
-    let dir = crate::tests::fresh_copy(model, "opt");
+    let dir = crate::tests::plain_copy(model, "opt");
     let mut s = crate::portal_tests::open_world(&dir, data);
     setup(&mut s);
     let mut out = Vec::new();
@@ -967,7 +983,7 @@ fn bench_crowd() {
         return;
     }
     for n in [100usize, 400, 1600] {
-        let dir = crate::tests::fresh_copy(&model, &format!("optcrowd{n}"));
+        let dir = crate::tests::plain_copy(&model, &format!("optcrowd{n}"));
         let mut s = crate::portal_tests::open_world(&dir, data.clone());
         setup(&mut s);
         crate::nbtio::set(&mut s.rules, "minecraft:spawn_mobs", rc_proto::nbt::Nbt::Byte(0));
@@ -1056,7 +1072,7 @@ fn bench_ticks() {
     if need(crate::registries::client_jar(&data), "26.3 client jar").is_none() {
         return;
     }
-    let dir = crate::tests::fresh_copy(&model, "optbench");
+    let dir = crate::tests::plain_copy(&model, "optbench");
     let mut s = crate::portal_tests::open_world(&dir, data);
     setup(&mut s);
     s.sim_dist = 6;
@@ -1201,6 +1217,7 @@ mod loading {
             uuid,
             info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         match Server::open(opts, uuid, data, peer, Arc::new(std::sync::atomic::AtomicBool::new(false))) {
             Ok(s) => (s, session),
@@ -1301,7 +1318,7 @@ mod loading {
         SABOTAGE.with(|c| c.set(sabotage));
         ADOPTED.with(|a| a.borrow_mut().clear());
         let tag = TEST_SPLIT.with(std::cell::Cell::get) == Some(false);
-        let dir = crate::tests::fresh_copy(
+        let dir = crate::tests::plain_copy(
             model,
             &format!("i02-{}{}{}-{sabotage}{}", opt.0 as u8, opt.1 as u8, tag as u8, race as u8),
         );
@@ -1467,7 +1484,7 @@ mod loading {
     fn quit_case(model: &Path, data: &Arc<rc_data::VersionData>, sabotage: u8) {
         TEST_OPT.with(|c| c.set(Some((false, true))));
         SABOTAGE.with(|c| c.set(sabotage));
-        let dir = crate::tests::fresh_copy(model, &format!("i02-quit{sabotage}"));
+        let dir = crate::tests::plain_copy(model, &format!("i02-quit{sabotage}"));
         let (mut s, _session) = open(&dir, data.clone());
         s.view = 8;
         place(&mut s, SITES[0]);
@@ -1511,7 +1528,7 @@ mod loading {
             TEST_NEAR.with(|c| c.set(Some(near)));
             TEST_SPLIT.with(|c| c.set(Some(split)));
             TEST_OPT.with(|c| c.set(Some(opt)));
-            let dir = crate::tests::fresh_copy(
+            let dir = crate::tests::plain_copy(
                 &model,
                 &format!("i02-bench-{}{}{}{}", opt.0 as u8, opt.1 as u8, split as u8, near as u8),
             );

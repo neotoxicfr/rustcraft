@@ -452,7 +452,7 @@ fn boolean(v: &Value) -> Option<bool> {
 pub(crate) fn valid_id(s: &str) -> bool {
     let (ns, path) = s.split_once(':').unwrap_or(("minecraft", s));
     let ok = |c: char, slash: bool| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.') || (slash && c == '/');
-    ns.chars().all(|c| ok(c, false)) && path.chars().all(|c| ok(c, true))
+    ns != ".." && ns.chars().all(|c| ok(c, false)) && path.chars().all(|c| ok(c, true))
 }
 
 /// String of exactly one code point.

@@ -6,7 +6,8 @@
 
 use rc_proto::nbt::Nbt;
 
-use super::{MapData, is_map_item};
+use super::{MapData, is_map_item, table_order};
+use crate::commands::snbt::java_table_grown;
 use crate::items::component;
 use crate::player::Stack;
 use crate::server::Server;
@@ -26,6 +27,11 @@ fn marker_key(entity_id: i32) -> String {
 }
 
 impl MapFrame {
+    /// Key of the entry in the game's table of frames (not that of its marker, `marker_key`).
+    fn id(&self) -> String {
+        format!("frame-{},{},{}", self.pos[0], self.pos[1], self.pos[2])
+    }
+
     /// The frame list's entry read from the file (all three fields required).
     pub(super) fn from_nbt(n: &Nbt) -> Option<MapFrame> {
         let pos = match n.get("pos") {
@@ -65,9 +71,16 @@ impl MapData {
             }
             None => {
                 self.frames.push(frame);
+                self.frame_table = java_table_grown(self.frame_table, self.frames.len());
                 true
             }
         }
+    }
+
+    /// The frames in the order the game's table walks them.
+    pub(super) fn frames_in_table_order(&self) -> impl Iterator<Item = &MapFrame> {
+        let keys: Vec<String> = self.frames.iter().map(MapFrame::id).collect();
+        table_order(&keys, self.frame_table).into_iter().map(|i| &self.frames[i])
     }
 
     /// Frame `frame` seen holding this map while the game runs: the marker of another frame

@@ -1,0 +1,7 @@
+{
+    DataVersion: 4786,
+    data: {
+        "a:b": {Name: {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}}, Max: 10},
+        "a:c": {Max: 1}
+    }
+}

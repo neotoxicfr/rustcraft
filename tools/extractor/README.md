@@ -27,6 +27,14 @@ The names called here are the game's public API, as for a mod: no code is copied
 `rc-data` runs this extraction by itself on the first start of a version, from the installed client
 jar (the server jar when the game is incomplete).
 
+`PipelineExtractor.java` is apart: it lists the game's render pipelines (what each pair of shaders
+receives and draws to), needed only when a resource pack replaces shaders. `rc_data::shader_table` runs
+it at that moment, once per version (about 2.5 s), and keeps `shader_pipelines.bin` next to `data.bin`
+under a fingerprint of its own: changing it does not rebuild `data.bin`.
+
 `datafix_oracle/` (development tool, run by hand through its `oracle.py`) calls the game's own data
 conversion on NBT files we write, to give the reference outputs of the `rc-datafix` comparison
 tests (`docs/specs/datafix.md`, Proof). Its tests: `test_oracle.py`, in the same folder.
+
+`reference/` (development tool, run through `tools/compare/reference.py`) starts the game's own
+server code to play scenes and record what happens at each tick: see `tools/compare/README.md`.

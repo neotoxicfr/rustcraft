@@ -379,7 +379,8 @@ impl App {
         touched.clear();
         touched.extend(inside);
         for &id in &touched {
-            let colliders = entity_motion::colliders(&self.entities, Some(id), None);
+            let piloted_here = self.riding.simulated_root() == Some(id);
+            let colliders = self.mount_colliders(id);
             let world = GridWorld {
                 grid: &self.world.grid,
                 min_y: self.world.min_y,
@@ -391,7 +392,6 @@ impl App {
                 noclip,
                 palette_prefilter: crate::grid_world::palette_prefilter(),
             };
-            let piloted_here = self.riding.simulated_root() == Some(id);
             let piloted = self.local_authority(id)
                 || (self.entities.map.get(&id))
                     .is_some_and(|e| crate::riding::steered_by_other_player(&self.entities, e, &self.item_names));

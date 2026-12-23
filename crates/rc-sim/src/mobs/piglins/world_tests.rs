@@ -382,7 +382,8 @@ fn nether_portal_spawns_zombified_piglin() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Survival: a hoglin charges, hits and launches the player (velocity sent).
+/// Survival: a hoglin charges, hits and launches the player. The knockback and the launch leave in
+/// one velocity, at the tracking that follows the hit.
 #[test]
 fn hoglin_attacks_and_throws() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
@@ -390,6 +391,8 @@ fn hoglin_attacks_and_throws() {
     let data = std::sync::Arc::new(data);
     let (s, handle, p) = start_test(&dir, data.clone());
     settle(&s, p.pos);
+    // The knockback lifts only a player whose client says it stands on the ground.
+    s.link.send_move(rc_client::link::Move::Pos { pos: p.pos }, true, false).unwrap();
     cmd(
         &s,
         &format!(
@@ -401,17 +404,16 @@ fn hoglin_attacks_and_throws() {
     );
     let id = added(&s, &data, "minecraft:hoglin");
     let (mut ev4, mut hit, mut launched) = (false, false, false);
-    // The player's id, known by its first hit, and the upward speed the knockback of the last hit
-    // gave it: the launch comes right after, on top.
-    let (mut player, mut knocked) = (None, None);
+    // The player's id, known by its first hit. The knockback alone lifts a player standing still by
+    // 0.2752 (`mob_hit_velocity_is_sent_after_one_simulated_tick`), the launch adds up to 0.49.
+    let mut player = None;
     drain_until(&s, 20, |e| {
         match e {
             Event::Entity(EntityEvent::Event { id: i, event: 4 }) if *i == id => ev4 = true,
-            Event::Entity(EntityEvent::Hurt { id: i, .. }) if *i != id => (player, knocked) = (Some(*i), None),
+            Event::Entity(EntityEvent::Hurt { id: i, .. }) if *i != id => player = Some(*i),
             Event::Health { .. } => hit |= hurt(e),
             Event::Entity(EntityEvent::Motion { id: i, velocity }) if player == Some(*i) => {
-                let up = *knocked.get_or_insert(velocity[1]);
-                launched |= velocity[1] > up + 0.01;
+                launched |= velocity[1] > 0.28;
             }
             _ => {}
         }

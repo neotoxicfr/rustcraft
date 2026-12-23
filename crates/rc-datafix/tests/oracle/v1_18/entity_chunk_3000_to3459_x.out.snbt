@@ -1,0 +1,80 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3000,
+    Entities: [
+        {
+            Item: {
+                id: "minecraft:writable_book",
+                Count: 1b,
+                tag: {
+                    EntityTag: {
+                        id: "minecraft:allay",
+                        Passengers: [{variant: "minecraft:british_shorthair", id: "minecraft:cat"}],
+                        ActiveEffects: [{Duration: 10, FactorCalculationData: {ticks_active: 30}, Id: 33b}],
+                        ArmorItems: [
+                            {
+                                id: "minecraft:potion",
+                                Count: 1b,
+                                tag: {
+                                    CustomPotionEffects: [
+                                        {
+                                            Duration: 10,
+                                            FactorCalculationData: {ticks_active: 30},
+                                            Id: 33b
+                                        }
+                                    ]
+                                }
+                            },
+                            {id: "minecraft:archer_pottery_sherd", Count: 1b}
+                        ],
+                        HandItems: [
+                            {
+                                id: "minecraft:oak_sign",
+                                Count: 1b,
+                                tag: {
+                                    BlockEntityTag: {
+                                        back_text: {
+                                            color: "black",
+                                            messages: [
+                                                "{\"text\":\"\"}",
+                                                "{\"text\":\"\"}",
+                                                "{\"text\":\"\"}",
+                                                "{\"text\":\"\"}"
+                                            ],
+                                            has_glowing_text: 0b
+                                        },
+                                        _filtered_correct: 1b,
+                                        is_waxed: 0b,
+                                        id: "minecraft:sign",
+                                        front_text: {
+                                            filtered_messages: [
+                                                "{\"text\":\"f\"}",
+                                                "{\"text\":\"\"}",
+                                                "{\"text\":\"\"}",
+                                                "{\"text\":\"\"}"
+                                            ],
+                                            messages: [
+                                                "{\"text\":\"a\"}",
+                                                "{\"text\":\"\"}",
+                                                "{\"text\":\"\"}",
+                                                "{\"text\":\"\"}"
+                                            ],
+                                            has_glowing_text: 0b,
+                                            color: "black"
+                                        }
+                                    }
+                                }
+                            },
+                            {
+                                id: "minecraft:cow_spawn_egg",
+                                Count: 1b,
+                                tag: {EntityTag: {id: "minecraft:cow"}}
+                            }
+                        ]
+                    }
+                }
+            },
+            id: "minecraft:item"
+        }
+    ]
+}

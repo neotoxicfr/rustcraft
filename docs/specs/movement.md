@@ -724,6 +724,12 @@ The sprint modifier carries the id `minecraft:sprinting` (+0.3F, multiplicative 
 total). A received attribute replaces base and modifiers entirely: the one the server sends back
 after `START_SPRINTING` takes the place of ours instead of adding to it (speed ×1.3, not ×1.69).
 
+The server also ends a sprint by itself (a hit that knocks back further because the player runs):
+it removes the modifier and clears bit 8 of the shared flags (data 0) of the player's own entity.
+With the sprint key held the client sprints again at the next tick, and tells the server only a
+state that differs from the last it sent: here none, so the next hit has no extra knockback.
+A new entity after a death starts without a sprint and with the bases of its attributes only.
+
 ### 9.3 Box in `f32`
 
 Width, height and eyes are `f32` multiplied by the scale in `f32`; the half-width is
@@ -795,6 +801,9 @@ normalized), 20 ticks of spin attack (pose 0.6 × 0.6), and on the ground a move
 1.1999999F upward. Each tick: countdown; an entity in the swept zone stops the attack
 (living: v × −0.2), otherwise a horizontal collision.
 
+The client pushes its own player on release (held for 10 ticks, in water or rain, not riding, the
+trident not about to break); the pose waits for the server's entity flags.
+
 ---
 
 ## Uncertain points / to complete
@@ -804,4 +813,3 @@ normalized), 20 ticks of spin attack (pose 0.6 × 0.6), and on the ground a move
   default value to be noted in the data.
 - "Camera" height of a fluid for the eyes test.
 - Push: minecarts not handled; width of the neighbors without their scale attribute.
-- Riptide: the client-side trigger (enchantment strength, rain) is not wired up.

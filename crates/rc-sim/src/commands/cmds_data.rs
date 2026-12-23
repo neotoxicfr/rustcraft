@@ -866,6 +866,8 @@ impl Server {
                 crate::nbtio::set(&mut n, k, v.clone());
             }
         }
+        crate::loot::be::settle_stacks(&mut n);
+        self.resolve_sign(p, &mut n);
         if let Some(be) = self.be_get_mut(p) {
             *be = n;
         }
@@ -935,11 +937,13 @@ impl Server {
     }
 
     /// `data_of_block` read in place when it is the stored block entity itself: no live furnace
-    /// or brewing stand to write in, no `keepPacked` to drop.
+    /// or brewing stand to write in, no field of a sign to add, no `keepPacked` to drop.
     pub(crate) fn block_data_view(&self, p: [i32; 3]) -> Option<Cow<'_, Nbt>> {
         let be = self.be_get(p)?;
-        let rewritten =
-            be.get("keepPacked").is_some() || self.life.furnaces.contains_key(&p) || self.life.brewers.contains_key(&p);
+        let rewritten = be.get("keepPacked").is_some()
+            || self.life.furnaces.contains_key(&p)
+            || self.life.brewers.contains_key(&p)
+            || crate::solo_packets::sign_lacks_fields(be);
         if rewritten { self.data_of_block(p).map(Cow::Owned) } else { Some(Cow::Borrowed(be)) }
     }
 

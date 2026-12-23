@@ -82,8 +82,8 @@ impl WorldFx {
     }
 
     /// Column sent by the server, in place of `old` if the client still has it: its songs are over
-    /// in both cases. A respawn in the same dimension empties the grid but not the sounds, and the
-    /// server forgets no column of a dead player: it only sends them again.
+    /// in both cases. A respawn in the same world keeps the columns and the sounds, and the server
+    /// forgets no column of a dead player: it only sends them again.
     pub(crate) fn column_received(
         &mut self,
         col: &mut rc_world::Column,
@@ -650,7 +650,7 @@ impl crate::App {
         // Fluid read ABOVE the root of the column (same rule as the block animation).
         let mud = self.data.blocks.iter().position(|b| b.name == "minecraft:mud").map_or(u16::MAX, |i| i as u16);
         let top = self.world.min_y + self.world.height;
-        let nether = self.dimension.ends_with("the_nether");
+        let nether = self.env.water_evaporates();
         let state = |q: [i32; 3]| self.fx_state(q);
         let Some((kind, _)) =
             crate::block_anim::stalactite_fluid(&self.data, &state, &self.phys, top, mud, p, s, nether)

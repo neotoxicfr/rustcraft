@@ -1,0 +1,21 @@
+{
+    DataVersion: 1948,
+    Level: {
+        Entities: [{id: "zombie_pigman"}, {id: "mymod:beast"}],
+        TileEntities: [
+            {id: "chest", Items: [{id: "bee_hive", Count: 1b}, "bee_hive"]},
+            {
+                id: "mob_spawner",
+                SpawnData: {id: "mymod:beast"},
+                SpawnPotentials: [{Entity: {id: "zombie_pigman"}}]
+            },
+            {id: "banner", CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}"}
+        ],
+        TileTicks: [{i: "bee_hive"}, {x: 1}],
+        Sections: [{Palette: [{Name: "minecraft:bee_hive", Properties: {facing: "north"}}]}, 5],
+        Structures: {Starts: {a: {references: 0}, b: 5}},
+        Biomes: "x",
+        Heightmaps: [5],
+        isLightOn: 1b
+    }
+}

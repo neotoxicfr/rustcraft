@@ -3,11 +3,78 @@
 //! tracked tick after tick like the game: each slot (main hand → saddle) is compared with the
 //! stack seen on the previous tick; for each changed slot the old stack's modifiers are removed,
 //! then those of the new stack (if it is not broken) replace any modifier with the same
-//! identifier. Transient modifiers: never saved. Only modeled attributes receive them.
+//! identifier. Transient modifiers: never saved. Those of an attribute the simulation does not
+//! read (scale…) are kept apart and told to the clients (`attrs::wear_on_kept`).
 
 use super::mob::{Mob, SLOT_NAMES, intern};
+use super::species::Kind;
 use crate::player::Stack;
 use crate::server::Server;
+
+/// Slots of the bag a species carries besides its equipment (0: none).
+pub(crate) fn bag_size(kind: Kind) -> usize {
+    match kind {
+        Kind::Villager | Kind::WanderingTrader | Kind::Piglin => 8,
+        Kind::Pillager => 5,
+        _ => 0,
+    }
+}
+
+/// The bag of `m`; the list may be shorter than [`bag_size`]: its missing tail is empty.
+pub(crate) fn bag_mut(m: &mut Mob) -> Option<&mut Vec<Option<Stack>>> {
+    match m.kind {
+        Kind::Villager | Kind::WanderingTrader => m.npc.as_mut().map(|n| &mut n.inv),
+        Kind::Piglin => Some(&mut m.pig.inventory),
+        Kind::Pillager => Some(&mut m.ill.inventory),
+        _ => None,
+    }
+}
+
+/// Stack in slot `i` of the bag of `m`.
+pub(crate) fn bag_get(m: &Mob, i: usize) -> Option<&Stack> {
+    let bag = match m.kind {
+        Kind::Villager | Kind::WanderingTrader => &m.npc.as_ref()?.inv,
+        Kind::Piglin => &m.pig.inventory,
+        Kind::Pillager => &m.ill.inventory,
+        _ => return None,
+    };
+    bag.get(i)?.as_ref()
+}
+
+/// The bag of `m`, just read from its data, filled again stack by stack like the game's: each
+/// first completes those of the same item that have room, then takes the first free slot; what finds
+/// none is lost.
+pub(crate) fn bag_settle(items: &crate::items::Items, m: &mut Mob) {
+    let size = bag_size(m.kind);
+    let Some(bag) = bag_mut(m) else { return };
+    for i in 0..bag.len() {
+        let Some(mut st) = bag[i].take() else { continue };
+        let max = items.max_stack(&st);
+        for held in bag[..i].iter_mut().flatten() {
+            if !crate::items::same(held, &st) {
+                continue;
+            }
+            let moved = st.count.min(max - held.count).max(0);
+            held.count += moved;
+            st.count -= moved;
+        }
+        if st.count > 0 {
+            st.count = st.count.min(max);
+            let _ = bag_put(bag, size, st);
+        }
+    }
+    bag.truncate(size);
+}
+
+/// Puts `st` in the first free slot of a bag of `size` slots; gives it back when there is none.
+pub(crate) fn bag_put(bag: &mut Vec<Option<Stack>>, size: usize, st: Stack) -> Option<Stack> {
+    match bag.iter().position(Option::is_none) {
+        Some(free) => bag[free] = Some(st),
+        None if bag.len() < size => bag.push(Some(st)),
+        None => return Some(st),
+    }
+    None
+}
 
 impl Server {
     /// Equipment changes since the previous tick: modifiers updated (after the item in use,
@@ -38,6 +105,8 @@ impl Server {
                         let id = intern(&md.id);
                         a.remove_mod(id);
                         a.set_mod(id, md.amount, md.op);
+                    } else {
+                        crate::attrs::wear_on_kept(m, md);
                     }
                 }
             }
@@ -59,6 +128,8 @@ impl Server {
         for md in self.stack_mods(s, SLOT_NAMES[k]) {
             if let Some(a) = m.attrs.by_name_mut(&md.attr) {
                 a.remove_mod(intern(&md.id));
+            } else {
+                crate::attrs::take_off_kept(m, &md.attr, &md.id);
             }
         }
     }
@@ -68,32 +139,41 @@ impl Server {
     /// slot, equipment sent back.
     pub(crate) fn mob_hurt_slot(&mut self, m: &mut Mob, k: usize, n: i32) {
         let Some(s) = m.equipment[k].clone() else { return };
-        if !self.life.items.damageable(&s) {
-            return;
+        let Some((worn, broken)) = self.wear_stack(&s, n) else { return };
+        if broken {
+            self.mob_remove_stack_mods(m, &s, k);
         }
-        let armor = self.life.items.has_tag("minecraft:enchantable/armor", &s.id);
-        let n = self.unbreaking_kept(&s, n, armor);
+        m.equipment[k] = worn;
+        if broken {
+            let event = BREAK_EVENTS[k];
+            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Event { id: m.id, event }));
+        }
+        self.send_mob_equipment(m, &[k]);
+    }
+
+    /// Stack `s` worn by `n` points: what is left of it and whether an item of it broke; `None` when
+    /// nothing changes (not damageable, all points avoided by Unbreaking).
+    pub(crate) fn wear_stack(&mut self, s: &Stack, n: i32) -> Option<(Option<Stack>, bool)> {
+        if !self.life.items.damageable(s) {
+            return None;
+        }
+        let n = self.ench_item_count(Some(s), "minecraft:item_damage", n);
         if n <= 0 {
-            return;
+            return None;
         }
         // 32-bit sum like the game: past the largest value it wraps, and the wear stored is then
         // clamped to 0 (the piece is not broken, it comes out unworn), never negative or a panic.
-        let dmg = self.life.items.damage(&s).wrapping_add(n);
-        let mut s = s;
+        let dmg = self.life.items.damage(s).wrapping_add(n);
+        let mut s = s.clone();
         let max = self.life.items.max_damage(&s);
-        if dmg >= max {
-            self.mob_remove_stack_mods(m, &s, k);
+        let broken = dmg >= max;
+        if broken {
             s.count -= 1;
-            // The rest of the stack keeps the wear, capped at the durability (broken too).
-            crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(max));
-            m.equipment[k] = (s.count > 0).then_some(s);
-            let event = BREAK_EVENTS[k];
-            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Event { id: m.id, event }));
-        } else {
-            crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(dmg.max(0)));
-            m.equipment[k] = Some(s);
         }
-        self.send_mob_equipment(m, &[k]);
+        // The rest of a broken stack keeps the wear, capped at the durability (broken too).
+        let kept = if broken { max } else { dmg.max(0) };
+        crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(kept));
+        Some(((s.count > 0).then_some(s), broken))
     }
 }
 

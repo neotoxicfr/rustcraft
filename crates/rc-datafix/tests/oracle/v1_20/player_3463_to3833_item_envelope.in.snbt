@@ -1,0 +1,17 @@
+{DataVersion: 3463, Inventory: [
+    {id: "minecraft:shulker_box", Count: 1b, Slot: 3b, tag: {BlockEntityTag: {Items: [{Slot: 0b, id: "minecraft:bundle", Count: 1b, tag: {Items: [{id: "minecraft:diamond_sword", Count: 1b, tag: {Damage: 5, Enchantments: [{id: "minecraft:sharpness", lvl: 300}]}}]}}, {Slot: -1b, id: "minecraft:stone", Count: 64b}]}, display: {Name: '{"text":"Box"}', Lore: ['"ok"', 'not json'], other: 1b}}},
+    {id: "stone", tag: {Damage: 1, CanDestroy: ["stone"]}},
+    {id: "stone", tag: {}},
+    {id: "stone", Count: "1", tag: {Damage: 1}},
+    {Count: 1b, tag: {Damage: 1}},
+    {id: 5, Count: 1b, tag: {Damage: 1}},
+    {},
+    {id: "Bad Id", Count: 1b},
+    {id: "stone", Count: -5b},
+    {id: "stone", Count: 3.7f, tag: {}},
+    {id: "stone", Count: 4294967298L, tag: 5},
+    {id: "stone", Count: 1b, tag: "x"},
+    {id: "stone", Count: 1b, count: 7, components: {"minecraft:pot_decorations": ["scute"]}, Extra: 1b},
+    {id: "stone", Count: 1b, components: {"minecraft:pot_decorations": ["scute"]}, tag: {Damage: 1}},
+    {id: "stone", Count: 1b, components: {"minecraft:container": [{slot: 0, item: "scute"}]}},
+    {id: "stone", count: 1, components: {"minecraft:pot_decorations": ["scute"], "minecraft:container": [{slot: 0, item: {id: "scute", Count: 1b}}]}}]}

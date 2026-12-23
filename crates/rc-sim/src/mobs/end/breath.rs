@@ -90,7 +90,7 @@ impl Server {
             super::super::mob::Ent::Player => self.uuid,
             super::super::mob::Ent::Mob(id) => self.mob_ref(id).map_or(0, |m| m.uuid),
         });
-        self.level_event(2006, p.block_pos(), if p.silent { -1 } else { 1 });
+        self.level_event(2006, p.block_pos(), if p.kept.silent { -1 } else { 1 });
         let per_tick = (7.0f32 - 3.0) / 600.0;
         self.spawn_breath_cloud(owner, at, 3.0, 600, per_tick, 1);
         p.removed = true;

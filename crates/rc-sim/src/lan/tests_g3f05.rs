@@ -17,7 +17,7 @@ use crate::server::Server;
 pub(super) struct T {
     pub(super) s: Server,
     pub(super) session: rc_client::Session,
-    dir: std::path::PathBuf,
+    pub(super) dir: std::path::PathBuf,
 }
 
 impl Drop for T {
@@ -48,6 +48,7 @@ pub(super) fn open(tag: &str) -> T {
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     let mut s = match Server::open(opts, uuid, data, peer, Arc::new(AtomicBool::new(false))) {
         Ok(s) => s,
@@ -905,13 +906,13 @@ pub(super) fn host_stab(t: &mut T) {
 }
 
 /// The velocity packets a guest received, as their bodies.
-fn motion_bodies(t: &T, g: &G) -> Vec<Vec<u8>> {
+pub(super) fn motion_bodies(t: &T, g: &G) -> Vec<Vec<u8>> {
     let motion = ids(t).set_entity_motion;
     guest_packets(g).iter().filter(|p| id_of(p) == motion).map(|p| body(p).to_vec()).collect()
 }
 
 /// The body of the velocity packet of entity `id` carrying `velocity`.
-fn motion_body(id: i32, velocity: [f64; 3]) -> Vec<u8> {
+pub(super) fn motion_body(id: i32, velocity: [f64; 3]) -> Vec<u8> {
     let mut out = Vec::new();
     write_varint(&mut out, id);
     super::encode::lp_vec3(&mut out, crate::mobs::track::lp_quantize(velocity));
@@ -954,6 +955,7 @@ fn stab_knockback_reaches_another_player_like_the_game() {
     for _ in 0..3 {
         t.s.lan_tick();
     }
+    guest(&mut t).player_vel = [0.0; 3];
     let _ = guest_packets(&g);
     let power = f64::from(0.4f32);
     // Spear type (no default knockback): one packet, 0.4 along the host's gaze (south).

@@ -1,0 +1,26 @@
+{
+    game_rules: {
+        "minecraft:max_block_modifications": 1,
+        "minecraft:max_minecart_speed": -2147483648,
+        "minecraft:elytra_movement_check": 0b,
+        "minecraft:max_command_forks": "2147483648",
+        mymod_rule: "7",
+        "minecraft:fire_spread_radius_around_player": -1,
+        "minecraft:keep_inventory": 1b,
+        "minecraft:respawn_radius": "10.5",
+        "minecraft:players_nether_portal_default_delay": "-",
+        "minecraft:raids": 1b,
+        "minecraft:mob_drops": 0b,
+        "minecraft:spawn_phantoms": 0b,
+        "minecraft:random_tick_speed": "",
+        "minecraft:max_snow_accumulation_height": 0,
+        "minecraft:player_movement_check": 1b,
+        "minecraft:pvp": 0b,
+        "minecraft:command_blocks_work": 0b,
+        "minecraft:max_entity_cramming": 24,
+        "minecraft:max_command_sequence_length": 7,
+        "minecraft:players_nether_portal_creative_delay": 34,
+        "minecraft:players_sleeping_percentage": " 5"
+    },
+    DataVersion: 4657
+}

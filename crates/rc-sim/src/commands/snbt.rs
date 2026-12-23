@@ -457,7 +457,7 @@ const JAVA_UNASSIGNED: [(u32, u32); 45] = [
 /// point without a proper name. Java 25 table (Unicode 16): named controls, additions of Unicode 17
 /// unknown.
 fn char_by_name(name: &str) -> Option<char> {
-    let n = name.trim_matches(|c: char| c <= ' ').to_ascii_uppercase();
+    let n = rc_text::java_trim(name).to_ascii_uppercase();
     if let Some(&(cp, _)) = JAVA_CONTROLS.iter().find(|c| c.1 == n) {
         return char::from_u32(cp);
     }
@@ -751,10 +751,21 @@ fn java_hash(s: &str) -> i32 {
 /// Iteration order of a Java hash table filled in the given order (capacity 16,
 /// doubled beyond 3/4). Approximation: no tree in the buckets (>8 collisions).
 pub fn java_order(keys: &[&str]) -> Vec<usize> {
-    let mut cap = 16usize;
-    while keys.len() > cap * 3 / 4 {
+    java_order_in(keys, java_table_grown(16, keys.len()))
+}
+
+/// Capacity of a Java hash table of capacity `cap` once it holds `len` keys: doubled beyond 3/4,
+/// it never shrinks.
+pub(crate) fn java_table_grown(mut cap: usize, len: usize) -> usize {
+    while len > cap * 3 / 4 {
         cap *= 2;
     }
+    cap
+}
+
+/// [`java_order`] of a table whose capacity `cap` (a power of two) is known: one that lost keys,
+/// or that was not created with 16.
+pub(crate) fn java_order_in(keys: &[&str], cap: usize) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..keys.len()).collect();
     let bucket = |k: &str| {
         let h = java_hash(k);

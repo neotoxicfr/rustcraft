@@ -107,6 +107,7 @@ fn tnt_explodes_rule_off_keeps_blocks() {
 fn chained_tnt_sends_its_short_fuse() {
     let Some((mut p, dir)) = probe("w4b-fuse") else { return };
     p.run(BASE);
+    p.s.sent.insert((6, 6)); // the client holds the chunk of the TNT
     let _ = p.take_events();
     p.s.tnt_was_exploded([110, -58, 110], None);
     let fuse = p.s.bs.entities.list.last().and_then(|e| if let EntKind::Tnt(f) = e.kind { Some(f) } else { None });
@@ -206,9 +207,9 @@ fn concrete_powder_landing_beside_water_solidifies() {
     // Placed without a shape update: only the landing can harden it.
     p.s.set_block([120, -59, 120], s, flag::CLIENTS | flag::KNOWN_SHAPE);
     assert_eq!(name_at(&p, [120, -59, 120]), "minecraft:white_concrete_powder", "hardened before landing");
-    p.s.on_land([120, -59, 120], s, air);
+    p.s.on_land([120, -59, 120], s, air, false);
     assert_eq!(name_at(&p, [120, -59, 120]), "minecraft:white_concrete");
-    p.s.on_land([124, -59, 120], s, air);
+    p.s.on_land([124, -59, 120], s, air, false);
     assert_eq!(name_at(&p, [124, -59, 120]), "minecraft:white_concrete_powder");
     drop(p);
     let _ = std::fs::remove_dir_all(dir);

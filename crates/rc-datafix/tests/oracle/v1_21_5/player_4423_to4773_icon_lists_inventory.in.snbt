@@ -1,0 +1,7 @@
+{
+  DataVersion: 4423, Health: 20f, recipeBook: {isGuiOpen: 1b}, EnderItems: 5, equipment: {head: {id: "minecraft:chain", count: 1}},
+  locator_bar_icon: {
+    color: 1, Inventory: [{Slot: 0b, id: "minecraft:chain", count: 1}], EnderItems: ["minecraft:chain"], RootVehicle: {Entity: {id: "mod:thing"}},
+    equipment: {feet: {id: "minecraft:chain", count: 1}}
+  }
+}

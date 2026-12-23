@@ -44,10 +44,12 @@ pub(crate) mod rules;
 pub(crate) mod sculk_catalyst; // deaths heard, charges spreading the sculk
 pub(crate) mod sculk_sensor;
 pub(crate) mod redstone;
+mod providers;
 pub(crate) mod shape;
 pub(crate) mod speleothem;
 pub(crate) mod table;
 pub(crate) mod ticks;
+pub(crate) mod transform_rules; // what a tool makes of a clicked block, server and client alike
 pub(crate) mod turtle_egg;
 
 #[cfg(test)]
@@ -104,6 +106,8 @@ mod container_openers_tests;
 mod crafter_craft_tests;
 #[cfg(test)]
 mod bubble_column_tests;
+#[cfg(test)]
+mod melting_tests; // snow melted by light, broken ice and stalactite drops where water evaporates
 #[cfg(test)]
 mod use_on_block_tests; // off hand, entities in the way, concrete, candles, block entity data after its block
 #[cfg(test)]

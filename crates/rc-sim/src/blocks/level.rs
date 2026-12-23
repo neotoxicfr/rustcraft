@@ -535,7 +535,7 @@ impl Server {
 
     /// Placement (§ 1.8, course in 11 steps).
     pub(crate) fn set_block_limit(&mut self, p: P, state: u32, flags: u32, limit: i32) -> bool {
-        if !self.in_build_height(p[1]) {
+        if !self.in_build_height(p[1]) || self.debug_world {
             return false;
         }
         let Some(old) = self.write_raw(p, state) else { return false };
@@ -1468,18 +1468,10 @@ impl Server {
             return s; // S6: Nether portal
         }
         self.rec_update_shape(state, p); // F14: creaking heart
-        // Grass, podzol, mycelium: snowy according to the block above (tag `snow`).
-        if dir == Dir::Up && self.snowy_block(state) {
-            let snowy = self.view().block(ns);
-            let snowy =
-                self.block_tags.get("minecraft:snow").is_some_and(|t| t.binary_search(&u32::from(snowy)).is_ok());
-            return self.view().set_bool(state, PropKey::Snowy, snowy);
+        if let Some(snowy) = self.snowy_shape(state, dir, ns) {
+            return snowy;
         }
         self.shape_of(state, kind, p, dir, np, ns)
     }
 
-    /// "Snowable" block (grass, podzol, mycelium).
-    pub(crate) fn snowy_block(&self, s: u32) -> bool {
-        matches!(self.state_name(s), "minecraft:grass_block" | "minecraft:podzol" | "minecraft:mycelium")
-    }
 }

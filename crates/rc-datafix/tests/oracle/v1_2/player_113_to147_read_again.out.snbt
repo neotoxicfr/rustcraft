@@ -1,0 +1,4 @@
+{
+    ender_pearls: [{id: "Arrow"}, {id: "ArmorStand"}],
+    RootVehicle: {Entity: {Passengers: [{id: "Arrow"}], id: "ArmorStand", Marker: "x"}}
+}

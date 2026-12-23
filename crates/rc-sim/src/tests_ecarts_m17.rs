@@ -788,7 +788,7 @@ fn a_spit_lives_like_a_projectile() {
 
     let old = p.s.put_spit(owner, [8.5, -50.0, 0.5], [0.0; 3], 1300, true);
     let i = p.s.proj.list.iter().position(|q| q.id == old).expect("spit");
-    p.s.proj.list[i].no_gravity = true;
+    p.s.proj.list[i].kept.update(|k| k.no_gravity = true);
     p.s.projectiles_tick();
     let saved = p.s.proj_to_nbt(there(&p, old));
     assert_eq!(saved.get("id").and_then(Nbt::as_str), Some("minecraft:llama_spit"));

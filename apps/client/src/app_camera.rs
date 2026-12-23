@@ -33,6 +33,13 @@ impl App {
             pitch: self.pitch,
             followed_fov: self.followed_fov_modifier(),
         });
+        let blocking = self.act.using.as_ref().is_some_and(|u| {
+            let delay = self.hand_stack(u.hand).and_then(|s| crate::entity_render::block_delay(&self.data, s));
+            delay.is_some_and(|d| u.duration - u.remaining >= d)
+        });
+        if let Some(me) = &mut self.entities.me {
+            me.blocking = blocking;
+        }
         self.entities.tick_me(p.pos, self.yaw, self.pitch, p.on_ground, dead);
         // Equipment of the local player: hands and armor taken from the inventory.
         if let Some(me) = &mut self.entities.me {
@@ -67,7 +74,8 @@ impl App {
         // Camera on another entity (`set_camera`): its feet, its view (that of its head) and its
         // pull-back; lying down, the camera is over its bed in first person.
         if let Some(e) = self.camera_entity() {
-            let (feet, (yaw, pitch)) = (self.followed_feet(e, pt), e.view_rotation(pt));
+            let feet = self.entities.feet_on_the_way(e.vehicle, e.pos, pt).unwrap_or_else(|| self.followed_feet(e, pt));
+            let (yaw, pitch) = e.view_rotation(pt);
             let distance = self.followed_pull_back(e);
             let bed_yaw = e.sleeping_pos().filter(|_| !self.camera.view.detached()).map(|bed| self.bed_view_yaw(bed));
             let shot = self.shot_from(pt, feet, (yaw, pitch), distance);
@@ -82,8 +90,9 @@ impl App {
         if let Some(s) = self.bed_shot() {
             return s;
         }
-        let feet: [f64; 3] =
-            std::array::from_fn(|a| self.prev_pos[a] + (self.player.pos[a] - self.prev_pos[a]) * f64::from(pt));
+        let feet = self.entities.feet_on_the_way(self.player_vehicle(), self.player.pos, pt).unwrap_or_else(|| {
+            std::array::from_fn(|a| self.prev_pos[a] + (self.player.pos[a] - self.prev_pos[a]) * f64::from(pt))
+        });
         let scale = self.player.attribute("minecraft:scale").unwrap_or(1.0);
         let distance = if self.hud.dead() {
             4.0

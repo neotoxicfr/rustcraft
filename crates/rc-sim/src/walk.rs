@@ -411,6 +411,7 @@ impl Server {
                         } else {
                             self.fam_visit(f, i as usize);
                         }
+                        self.run_enchantment_functions();
                         i += 1;
                         let ahead = |s: &Server, i: u32| s.fam_rank(f, i as usize).is_some_and(|r| r < limit);
                         if i >= end || self.dim.name.as_ptr() != world || !ahead(self, i) {
@@ -651,6 +652,7 @@ impl Server {
             self.tick_riders_of_still_vehicles();
             self.sim_post();
             self.drops_post();
+            self.forget_taken_modifiers();
         }
         if with_player {
             self.life_player_tick();

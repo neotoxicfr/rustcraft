@@ -13,8 +13,13 @@ use rc_proto_v777::item::ItemStack;
 
 use super::*;
 
+// Blocks drawn like the terrain while they move (piston, fall, transient).
+mod moving_block;
 // Primed TNT (§ 4.1), drawn by the hundred when a heap goes off.
 mod primed_tnt;
+
+pub(super) use moving_block::MovingBlock;
+pub(crate) use moving_block::TerrainLook;
 
 /// Quad of a named block model: positions as a fraction of a block, UV as a fraction of the texture
 /// `tex` (atlas name), normal, tint index.
@@ -149,6 +154,8 @@ pub(super) struct Objects {
     bobber_owners: hashbrown::HashSet<i32>,
     /// Players with an active bobber (rod "cast" in the hand that holds the line).
     pub(crate) fishers: hashbrown::HashSet<i32>,
+    /// Improved minecarts on their way and what rides them: offset of their drawing (frame).
+    pub(super) on_way: hashbrown::HashMap<i32, [f64; 3]>,
     /// Id of the frame's local player (only carrier whose selected slot and current use
     /// count for held items).
     pub(crate) local: i32,
@@ -158,6 +165,7 @@ pub(super) struct Objects {
     pub(super) guardian_eyes: hashbrown::HashMap<i32, [f32; 2]>,
     /// Shared pose and kept placements of the primed TNT.
     primed_tnt: primed_tnt::TntDrawState,
+    moving_faces: moving_block::MovingFaces,
 }
 
 /// Colours of a block drawn as an entity: position-less colours of its tint sources
@@ -255,6 +263,11 @@ fn bolt_quads(seed: u64) -> Vec<[[f32; 3]; 4]> {
 }
 
 impl Objects {
+    #[cfg(test)]
+    pub(super) fn block_models(&self) -> Option<Arc<rc_assets::BlockModels>> {
+        self.blocks.clone()
+    }
+
     pub(super) fn new(
         blocks: Option<Arc<rc_assets::BlockModels>>,
         named: HashMap<String, Vec<ModelQuad>>,
@@ -281,10 +294,12 @@ impl Objects {
             decoration_path: String::new(),
             bobber_owners: Default::default(),
             fishers: Default::default(),
+            on_way: Default::default(),
             local: -1,
             guardian_eyes: Default::default(),
             lines: Vec::new(),
             primed_tnt: Default::default(),
+            moving_faces: Default::default(),
         }
     }
 }
@@ -719,7 +734,8 @@ impl EntityRenderer {
                 // Grows over 50 ticks, spins 40° per tick, full light; copies depending on the
                 // quantity like a ground item (no bobbing or lift).
                 let pre = t * ominous_spawner_pose(age);
-                self.push_item_cluster(models, stack, (e.id, e.pos, e.yaw), pre, None, Mat4::IDENTITY, 0xf0f0)
+                let owner = Some((e.id, e.pos, e.yaw));
+                self.push_item_cluster(models, stack, owner, pre, None, Mat4::IDENTITY, 0xf0f0)
             }
             "dragon_fireball" => {
                 let Some(rect) = self.atlas.rect("entity/enderdragon/dragon_fireball") else { return Some(false) };
@@ -764,17 +780,25 @@ impl EntityRenderer {
             "tnt" => self.push_primed_tnt(e, pt, rel, normal),
             "falling_block" => {
                 let state = u32::try_from(e.data).unwrap_or(0);
-                // Same state already placed in the world (landing): no duplicate.
-                if (world.state)(p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32) == state {
+                // Same state already placed in the world (landing): no duplicate. Position of the
+                // tick, like the reference cell: only the pose follows the frame.
+                let [x, y, z] = e.pos.map(|c| c.floor() as i32);
+                if (world.state)(x, y, z) == state {
                     return Some(false);
                 }
-                let m = t * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5));
-                // Tint: biome of the containing block (x, top of the box, z).
-                let top = p[1] + f64::from(e.dims(&self.dims)[1]);
-                let tint = self.world_tint(&[state], || {
-                    (world.biome_tints)(p[0].floor() as i32, top.floor() as i32, p[2].floor() as i32)
-                });
-                self.push_block_tinted(state, m, normal, NEUTRAL, tint)
+                let top = (e.pos[1] + f64::from(self.size_of(e).h)).floor() as i32;
+                // Model of the block it was: the start the server sends, else where it appeared.
+                let start = match e.meta.get(&8) {
+                    Some(Meta::BlockPos(Some(start))) => *start,
+                    _ => e.spawn_cell,
+                };
+                let block = MovingBlock {
+                    state,
+                    pose: t * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5)),
+                    cell: [x, top, z],
+                    seed_cell: start,
+                };
+                self.push_moving_block(&block, light, || (world.biome_tints)(x, top, z))
             }
             "leash_knot" => {
                 let m =
@@ -888,11 +912,7 @@ impl EntityRenderer {
                 let progress = ds.progress(e.age, pt);
                 ds.last.set(progress);
                 let m = self.display_matrix(e, pt, t, rs.billboard, &rs.pose(progress));
-                // Forced brightness: block and sky levels frozen from meta 16.
-                let lw = match rs.brightness {
-                    v if v != -1 => pack(((v >> 4) & 15) as u8, ((v >> 20) & 15) as u8),
-                    _ => normal,
-                };
+                let lw = ds.forced_light().map_or(normal, |(b, s)| pack(b, s));
                 match &rs.sub {
                     DisplaySub::Block(state) => *state != 0 && self.push_block(*state, m, lw, NEUTRAL),
                     DisplaySub::Item(stack, ctx) => {
@@ -909,10 +929,7 @@ impl EntityRenderer {
                 let DisplaySub::Text(text) = &rs.sub else { return Some(false) };
                 let progress = ds.progress(e.age, pt);
                 ds.last.set(progress);
-                let lw = match rs.brightness {
-                    v if v != -1 => pack(((v >> 4) & 15) as u8, ((v >> 20) & 15) as u8),
-                    _ => normal,
-                };
+                let lw = ds.forced_light().map_or(normal, |(b, s)| pack(b, s));
                 // Text frame: half-turn in Y then −0.025 block per font pixel.
                 let m = self.display_matrix(e, pt, t, rs.billboard, &rs.pose(progress))
                     * Mat4::from_rotation_y(PI)
@@ -1159,25 +1176,8 @@ impl EntityRenderer {
         }
         let models = self.objects.blocks.clone()?;
         let sm = models.states.get(state as usize)?;
-        let mut rng = rc_assets::bake::Lcg::new(42);
         let mut picked: Vec<u32> = Vec::new();
-        for part in &sm.parts {
-            let (start, count) = if part.options.len() == 1 {
-                (part.options[0].1, part.options[0].2)
-            } else {
-                let mut pick = rng.next_int(part.total_weight);
-                let mut chosen = part.options[0];
-                for &o in &part.options {
-                    if pick < o.0 {
-                        chosen = o;
-                        break;
-                    }
-                    pick -= o.0;
-                }
-                (chosen.1, chosen.2)
-            };
-            picked.extend(start..start + count);
-        }
+        sm.select(|| 42, &mut picked);
         let mut tints: Vec<i32> = picked.iter().map(|&q| models.quads[q as usize].tint).collect();
         tints.sort_unstable();
         tints.dedup();
@@ -1276,15 +1276,15 @@ impl EntityRenderer {
         BlockTint::World(biome_colours())
     }
 
-    /// Baked mesh with the given matrix (block cube from 0 to 1 from the origin); `tint`:
-    /// state and colours of the tinted groups (none for the named models).
-    fn push_mesh(&mut self, mesh: usize, m: Mat4, light: u32, overlay: u32, tint: Option<(u32, BlockTint)>) {
+    /// Baked mesh with the given matrix (block cube from 0 to 1 from the origin); `tinted`: state
+    /// that colours the tinted groups (none for the named models).
+    fn push_mesh(&mut self, mesh: usize, m: Mat4, light: u32, overlay: u32, tinted: Option<u32>) {
         let base = self.mats.len() as u32;
         self.mats.push(PartMat::new(&m));
         let (pass, src) = self.mesh_pass(mesh);
         for g in 0..self.objects.meshes[mesh].len() {
             let (t, first, count) = self.objects.meshes[mesh][g];
-            let c = tint.map_or(0xffff_ffff, |(state, b)| self.block_tint(state, t, b));
+            let c = tinted.map_or(0xffff_ffff, |state| self.block_tint(state, t, BlockTint::Entity));
             let color = argb_to_instance_rgba(c);
             self.instances[pass].push((
                 src,
@@ -1321,25 +1321,16 @@ impl EntityRenderer {
     }
 
     /// Block "as an item" (§ 13.1) with position-less colours (carried, displayed, in a
-    /// minecart, TNT).
-    pub(super) fn push_block(&mut self, state: u32, m: Mat4, light: u32, overlay: u32) -> bool {
-        self.push_block_tinted(state, m, light, overlay, BlockTint::Entity)
-    }
-
-    /// Block "as an item": light combined with the block's emission, full light for an
-    /// emissive block; state model with colours `tint`, then, for an item only
-    /// (`BlockTint::Entity`), special model of the block if it has one (chests, heads, banners,
+    /// minecart, TNT): light combined with the block's emission, full light for an emissive
+    /// block; state model, then special model of the block if it has one (chests, heads, banners,
     /// Shulker boxes…), drawn without block-entity data.
-    pub(super) fn push_block_tinted(&mut self, state: u32, m: Mat4, light: u32, overlay: u32, tint: BlockTint) -> bool {
+    pub(super) fn push_block(&mut self, state: u32, m: Mat4, light: u32, overlay: u32) -> bool {
         let light = self.block_as_entity_light(state, light);
         let mesh = self.block_mesh(state);
         if let Some(mesh) = mesh {
-            self.push_mesh(mesh, m, light, overlay, Some((state, tint)));
+            self.push_mesh(mesh, m, light, overlay, Some(state));
         }
-        // Moving block (falling, pushed, transient), with world colours: the game only
-        // places its state model, never the special model.
-        let special = matches!(tint, BlockTint::Entity) && self.push_block_special(state, m, light, overlay);
-        special || mesh.is_some()
+        self.push_block_special(state, m, light, overlay) || mesh.is_some()
     }
 
     /// Block entity of state `state` without data (kind, variant, properties read from the state),
@@ -1448,7 +1439,9 @@ impl EntityRenderer {
                     render_distance: 0,
                     top: 0,
                     state: &air,
+                    viewer: [0.0; 3],
                     scoping: false,
+                    scoped_view: false,
                     biome_tints: &plain,
                     cracked: &[],
                 };
@@ -1773,21 +1766,11 @@ impl EntityRenderer {
         self.rail_probe(world, x, y, z)
     }
 
-    /// Minecart (§ 2.3, old behaviour: rail probe) and its displayed block.
-    fn push_minecart(
-        &mut self,
-        e: &Entity,
-        pt: f32,
-        t: Mat4,
-        p: [f64; 3],
-        light: u32,
-        world: &dyn Fn(i32, i32, i32) -> u32,
-    ) -> bool {
-        let k = e.kind.as_str();
+    /// Place and tilt of a minecart of the old behaviour drawn at `p`: those of the rail under it.
+    fn minecart_pose(&self, e: &Entity, pt: f32, p: [f64; 3], world: &dyn Fn(i32, i32, i32) -> u32) -> Mat4 {
         let mut yaw = rot_lerp(pt, e.yaw_o, e.yaw);
         let mut pitch = e.pitch_o + (e.pitch - e.pitch_o) * pt;
-        // Minecart's own offset first (two stacked minecarts do not flicker).
-        let mut m = t * Mat4::from_translation(minecart_offset(e.id));
+        let mut m = Mat4::IDENTITY;
         if let Some(c) = self.rail_probe(world, p[0], p[1], p[2]) {
             let f = self.rail_probe_offset(world, p[0], p[1], p[2], 0.3).unwrap_or(c);
             let b = self.rail_probe_offset(world, p[0], p[1], p[2], -0.3).unwrap_or(c);
@@ -1804,23 +1787,44 @@ impl EntityRenderer {
                 pitch = d.y.atan() * 73.0;
             }
         }
-        let m = m
-            * Mat4::from_translation(Vec3::new(0.0, 0.375, 0.0))
+        m * Mat4::from_translation(Vec3::new(0.0, 0.375, 0.0))
             * Mat4::from_rotation_y(deg(180.0 - yaw))
             * Mat4::from_rotation_z(deg(-pitch))
-            * hurt_shake(e, pt);
-        let (default, offset) = match k {
-            "chest_minecart" => (Some(self.default_state("minecraft:chest")), 8),
-            "furnace_minecart" => (Some(self.furnace_state(e.meta_bool(13))), 6),
-            "hopper_minecart" => (Some(self.default_state("minecraft:hopper")), 1),
-            "tnt_minecart" => (Some(self.default_state("minecraft:tnt")), 6),
-            "spawner_minecart" => (Some(self.default_state("minecraft:spawner")), 6),
-            "command_block_minecart" => (Some(self.default_state("minecraft:command_block")), 6),
-            _ => (None, 6),
+    }
+
+    /// Minecart (§ 2.3; old behaviour: rail probe, improved: its steps) and its displayed block.
+    fn push_minecart(
+        &mut self,
+        e: &Entity,
+        pt: f32,
+        t: Mat4,
+        p: [f64; 3],
+        light: u32,
+        world: &dyn Fn(i32, i32, i32) -> u32,
+    ) -> bool {
+        let k = e.kind.as_str();
+        // Minecart's own offset first (two stacked minecarts do not flicker).
+        let own = t * Mat4::from_translation(minecart_offset(e.id));
+        let m = match &e.way {
+            Some(way) => {
+                let (yaw, pitch) = way.at(pt).map_or((e.yaw, e.pitch), |s| (s.yaw, s.pitch));
+                own * improved_minecart_pose(yaw, pitch)
+            }
+            None => own * self.minecart_pose(e, pt, p, world),
+        };
+        let m = m * hurt_shake(e, pt);
+        let default = match k {
+            "chest_minecart" => Some(self.default_state("minecraft:chest")),
+            "furnace_minecart" => Some(self.furnace_state(e.meta_bool(13))),
+            "hopper_minecart" => Some(self.default_state("minecraft:hopper")),
+            "tnt_minecart" => Some(self.default_state("minecraft:tnt")),
+            "spawner_minecart" => Some(self.default_state("minecraft:spawner")),
+            "command_block_minecart" => Some(self.default_state("minecraft:command_block")),
+            _ => None,
         };
         let state = meta_state(e, 11).filter(|&s| s != 0).or(default);
         if let Some(state) = state {
-            let off = e.meta_int(12).unwrap_or(offset) as f32;
+            let off = e.meta_int(12).unwrap_or_else(|| minecart_block_offset(k)) as f32;
             let mut bm = m
                 * Mat4::from_scale(Vec3::splat(0.75))
                 * Mat4::from_translation(Vec3::new(-0.5, (off - 8.0) / 16.0, 0.5))
@@ -1843,6 +1847,13 @@ impl EntityRenderer {
         }
         self.push_layers(e, m * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0)), light, |_| {})
     }
+}
+
+/// Tilt of an improved minecart: turned first, then raised by 0.375 along its own tilted axis.
+pub(crate) fn improved_minecart_pose(yaw: f32, pitch: f32) -> Mat4 {
+    Mat4::from_rotation_y(deg(yaw))
+        * Mat4::from_rotation_z(deg(-pitch))
+        * Mat4::from_translation(Vec3::new(0.0, 0.375, 0.0))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2058,6 +2069,12 @@ impl DisplayState {
         let since = (i64::from(age) - self.start) as f32 + pt;
         (since / self.duration as f32).clamp(0.0, 1.0)
     }
+
+    /// Forced brightness: block and sky levels of the frozen render state (meta 16), if any.
+    pub(crate) fn forced_light(&self) -> Option<(u8, u8)> {
+        let packed = self.render.as_ref()?.brightness;
+        (packed != -1).then_some(((packed >> 4 & 15) as u8, (packed >> 20 & 15) as u8))
+    }
 }
 
 fn is_display(k: &str) -> bool {
@@ -2151,6 +2168,40 @@ pub(crate) fn display_tick(e: &mut Entity) {
         });
     }
     e.display = Some(ds);
+}
+
+/// Box the game looks for in the field of view, from the box `bb` of the entity: wider for the
+/// models that reach out of it.
+pub(crate) fn widened_cull_box(e: &Entity, mut bb: rc_physics::Aabb) -> rc_physics::Aabb {
+    let sides = match e.kind.as_str() {
+        "illusioner" => [3.0, 0.0, 3.0],
+        "sniffer" => [f64::from(0.6f32); 3],
+        "trident" => [1.5; 3],
+        "happy_ghast" => {
+            bb.min[1] -= (bb.max[1] - bb.min[1]) / 2.0;
+            return bb;
+        }
+        k if is_minecart(k) => {
+            // Towards the block it shows.
+            let block = meta_state(e, 11).is_some_and(|s| s != 0) || k != "minecart";
+            let offset = e.meta_int(12).unwrap_or_else(|| minecart_block_offset(k));
+            return if block { bb.expand_towards([0.0, f64::from(offset) * 0.75 / 16.0, 0.0]) } else { bb };
+        }
+        _ => return bb,
+    };
+    rc_physics::Aabb {
+        min: std::array::from_fn(|i| bb.min[i] - sides[i]),
+        max: std::array::from_fn(|i| bb.max[i] + sides[i]),
+    }
+}
+
+/// Height of the block a minecart shows, in sixteenths, when the data does not say.
+fn minecart_block_offset(kind: &str) -> i32 {
+    match kind {
+        "chest_minecart" => 8,
+        "hopper_minecart" => 1,
+        _ => 6,
+    }
 }
 
 /// Box (width, height) of a display subject to out-of-view culling; `None` (never culled) while one of the two is 0, which is the default.
@@ -2342,6 +2393,11 @@ impl EntityRenderer {
         self.objects.bobber_owners.clear();
         self.objects.fishers.clear();
         self.objects.local = f.local;
+        self.objects.on_way.clear();
+        if ents.improved_minecarts {
+            let all = ents.map.values().chain(&ents.me);
+            self.objects.on_way.extend(all.filter_map(|e| Some((e.id, ents.way_offset(e, f.pt)?))));
+        }
         self.objects.lines.clear();
         self.objects.guardian_eyes.clear();
         let subsets = &ents.subsets;

@@ -1,0 +1,58 @@
+{
+    seed: 7L,
+    dimensions: {
+        overworld: {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:flat",
+                settings: {
+                    biome: "plains",
+                    layers: [
+                        {block: "bedrock", height: 1},
+                        {block: "minecraft:grass", height: 1},
+                        {height: 2}
+                    ],
+                    structures: {structures: {}}
+                }
+            }
+        },
+        "minecraft:the_nether": {
+            type: "minecraft:the_nether",
+            generator: {
+                type: "minecraft:noise",
+                seed: 7L,
+                biome_source: {
+                    type: "minecraft:checkerboard",
+                    biomes: ["nether_wastes", "minecraft:warped_forest"],
+                    scale: 2
+                },
+                settings: {default_block: {Name: "minecraft:grass"}, default_fluid: "lava"}
+            }
+        },
+        "mymod:fixed": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:noise",
+                biome_source: {type: "minecraft:fixed", biome: "desert"},
+                settings: {default_block: "grass", default_fluid: "water"}
+            }
+        },
+        "mymod:preset": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:noise",
+                settings: "minecraft:overworld",
+                biome_source: {type: "minecraft:multi_noise", preset: "overworld_update_1_20"}
+            }
+        },
+        "minecraft:the_end": {
+            type: "minecraft:the_end",
+            generator: {
+                type: "minecraft:noise",
+                settings: "minecraft:end",
+                biome_source: {type: "minecraft:the_end"}
+            }
+        },
+        "mymod:debug": {type: "minecraft:overworld", generator: {type: "minecraft:debug"}}
+    }
+}

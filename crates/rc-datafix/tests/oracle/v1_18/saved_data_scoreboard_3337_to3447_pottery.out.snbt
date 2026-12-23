@@ -1,0 +1,44 @@
+{
+    data: {
+        Objectives: [
+            {
+                DisplayName: "{\"text\":\"x\"}",
+                CriteriaName: "minecraft.used:minecraft.archer_pottery_sherd",
+                Name: "used"
+            },
+            {
+                DisplayName: "{\"text\":\"x\"}",
+                CriteriaName: "minecraft.crafted:minecraft.archer_pottery_sherd",
+                Name: "crafted"
+            },
+            {
+                DisplayName: "{\"text\":\"x\"}",
+                CriteriaName: "minecraft.broken:minecraft.archer_pottery_sherd",
+                Name: "broken"
+            },
+            {
+                DisplayName: "{\"text\":\"x\"}",
+                CriteriaName: "minecraft.picked_up:minecraft.archer_pottery_sherd",
+                Name: "picked_up"
+            },
+            {
+                DisplayName: "{\"text\":\"x\"}",
+                CriteriaName: "minecraft.dropped:minecraft.archer_pottery_sherd",
+                Name: "dropped"
+            },
+            {
+                DisplayName: "{\"text\":\"x\"}",
+                CriteriaName: "minecraft.mined:minecraft.pottery_shard_archer",
+                Name: "mined"
+            },
+            {
+                DisplayName: "{\"text\":\"x\"}",
+                CriteriaName: "minecraft.custom:minecraft.pottery_shard_archer",
+                Name: "custom"
+            },
+            {CriteriaName: "minecraft.used:minecraft.howl_pottery_sherd", Name: "h"},
+            {CriteriaName: "dummy", Name: "d"}
+        ]
+    },
+    DataVersion: 3337
+}

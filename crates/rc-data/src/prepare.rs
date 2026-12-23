@@ -33,7 +33,7 @@ const TAGGED_SOURCES: [&str; 5] =
     [EXTRACTOR_SRC, CLIENT_EXTRACTOR_SRC, MODEL_EXTRACTOR_SRC, CREATIVE_EXTRACTOR_SRC, COMMANDS_EXTRACTOR_SRC];
 
 /// 64-bit FNV-1a of the concatenation of the sources, evaluated at compile time.
-const fn fnv_sources(srcs: &[&str]) -> u64 {
+pub(crate) const fn fnv_sources(srcs: &[&str]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut s = 0;
     while s < srcs.len() {
@@ -302,14 +302,14 @@ pub fn prepare(install: &Install, dir: &Path, progress: &mut impl FnMut(&str)) -
     Ok(d)
 }
 
-fn absolute(p: &Path) -> Result<PathBuf> {
+pub(crate) fn absolute(p: &Path) -> Result<PathBuf> {
     std::path::absolute(p).map_err(|e| Error::io(p, e))
 }
 
 /// Classpath of the installed game: client jar and libraries of `<version>.json` retained by
 /// their rules for the current system, absolute (read from the cache folder). `None` if a file is
 /// missing (incomplete game).
-fn client_classpath(install: &Install) -> Option<Vec<PathBuf>> {
+pub(crate) fn client_classpath(install: &Install) -> Option<Vec<PathBuf>> {
     if !install.client_jar.is_file() {
         return None;
     }
@@ -436,7 +436,7 @@ fn hex_sha1(bytes: &[u8]) -> String {
     Sha1::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn run_java(cmd: &mut Command) -> Result<()> {
+pub(crate) fn run_java(cmd: &mut Command) -> Result<()> {
     let out = cmd.output().map_err(|e| Error::Java(format!("launch failed: {e}")))?;
     if out.status.success() {
         return Ok(());
@@ -966,6 +966,8 @@ mod tests {
         assert_eq!(d.version, "26.3");
         assert!(dir.join("commands.bin").is_file() && dir.join("generated").join("reports").is_dir());
         assert!(!d.entity_models.is_empty() && !d.creative.tabs.is_empty());
+        // Only read when a resource pack replaces shaders.
+        assert!(!dir.join("shader_pipelines.bin").exists());
     }
 
     /// `/version` identity read from the 26.3 jar: values of the file (fails if the jar is missing).

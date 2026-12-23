@@ -570,6 +570,8 @@ impl Server {
                     self.cart_put(k, c);
                 }
             }
+            E::Item(_) | E::Orb(_) => self.remove_ground_entity(e),
+            E::Other(i) if self.loose_discard(i).is_some() => {}
             _ => self.ent_kill(e),
         }
     }
@@ -1204,6 +1206,7 @@ impl Server {
         if !self.cmd.forced.is_empty() {
             self.cmd.forced.clear();
             self.cmd.forced_dirty = true;
+            self.generation_follows_players();
         }
     }
 

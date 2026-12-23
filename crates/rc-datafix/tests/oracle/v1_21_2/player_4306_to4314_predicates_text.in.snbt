@@ -1,0 +1,11 @@
+{
+    DataVersion: 4306,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:can_break": {predicates: "x"}}
+        }
+    ]
+}

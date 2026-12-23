@@ -20,11 +20,11 @@ const RANGE: i32 = 8;
 pub struct CTrack {
     /// Clients holding it.
     pub(crate) observers: Observers,
-    base: [f64; 3],
-    last_yaw: i8,
-    last_pitch: i8,
-    last_vel: [f64; 3],
-    tick: i32,
+    pub(super) base: [f64; 3],
+    pub(super) last_yaw: i8,
+    pub(super) last_pitch: i8,
+    pub(super) last_vel: [f64; 3],
+    pub(super) tick: i32,
     teleport_delay: i32,
     was_on_ground: bool,
     /// Passengers at the last send (network identifiers).
@@ -33,7 +33,7 @@ pub struct CTrack {
     pub sync_velocity: bool,
 }
 
-fn unpack(b: i8) -> f32 {
+pub(super) fn unpack(b: i8) -> f32 {
     f32::from(b) * 360.0 / 256.0
 }
 
@@ -130,6 +130,47 @@ impl Server {
         out
     }
 
+    /// The data every entity has (0 to 5, 7) that `/data` changed on `c`, sent to the clients that
+    /// see it: a value back to its default included. `before`: [`Server::cart_non_default`] before
+    /// the change. The values the vehicle's own tick keeps up to date (a boat's shared flags, the
+    /// freezing) go out with its tracking.
+    pub(crate) fn cart_common_data_changed(&self, c: &mut Cart, before: &[(u8, Meta)]) {
+        if c.kind.is_boat() {
+            Server::boat_sync_fire_flag(c);
+        } else {
+            // A minecart never shows itself burning: glowing is its only shared flag.
+            let glowing = crate::nbtio::int(&c.nbt, "Glowing").is_some_and(|v| v != 0);
+            c.set_meta(0, Meta::Byte(if glowing { 0x40 } else { 0 }));
+        }
+        let now = self.cart_non_default(c);
+        let defaults = [
+            (0, Meta::Byte(0)),
+            (1, Meta::Int(300)),
+            (2, Meta::Text(None)),
+            (3, Meta::Bool(false)),
+            (4, Meta::Bool(false)),
+            (5, Meta::Bool(false)),
+            (7, Meta::Int(0)),
+        ];
+        let mut values = Vec::new();
+        for (i, default) in defaults {
+            let of = |list: &[(u8, Meta)]| {
+                list.iter().find(|(k, _)| *k == i).map_or_else(|| default.clone(), |(_, v)| v.clone())
+            };
+            let value = of(&now);
+            if c.meta(i).is_some() {
+                c.set_meta(i, value);
+            } else if value != of(before) {
+                values.push((i, value));
+            }
+        }
+        if c.track.observers.any() && !values.is_empty() {
+            self.to_audience(Audience::of(c.track.observers), || {
+                let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
+            });
+        }
+    }
+
     /// Pairing: add, non-default data, passengers. The first player given it starts its shared
     /// tracking state; a later one (`shared`) is given that state as it stands (the position the
     /// next moves are coded from), and what the others are still to be sent stays to be sent.
@@ -168,6 +209,7 @@ impl Server {
         if !ids.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: c.id, passengers: ids.clone() }));
         }
+        self.pair_leash(c.id, c.leash.as_deref());
         if !shared {
             c.track.sent_passengers = ids;
         }
@@ -178,6 +220,9 @@ impl Server {
         self.cart_update_observers(c);
         if !c.track.observers.any() {
             c.discard_changes();
+            if c.track.tick % INTERVAL == 0 {
+                c.improved.steps.clear();
+            }
             c.track.tick += 1;
             c.track.sync_velocity = false;
             return;
@@ -204,6 +249,11 @@ impl Server {
             let riding = self.rides.carried(c.id);
             if riding {
                 (c.track.base, c.track.last_vel, c.track.teleport_delay) = (c.pos, c.vel, 400);
+            } else if self.cart_improved(c) {
+                self.improved_send_steps(c, yaw, pitch, rot);
+                c.needs_sync = false;
+                self.cart_end_sends(c);
+                return;
             }
             c.track.teleport_delay += 1;
             let d = [c.pos[0] - c.track.base[0], c.pos[1] - c.track.base[1], c.pos[2] - c.track.base[2]];
@@ -279,6 +329,11 @@ impl Server {
             }
             c.needs_sync = false;
         }
+        self.cart_end_sends(c);
+    }
+
+    /// End of a tick of sends: the velocity asked for apart.
+    fn cart_end_sends(&self, c: &mut Cart) {
         c.track.tick += 1;
         if c.track.sync_velocity {
             c.track.sync_velocity = false;

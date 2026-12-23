@@ -2429,6 +2429,7 @@ dependencies = [
  "rc-proto",
  "rc-proto-v777",
  "rc-testdata",
+ "rc-text",
 ]
 
 [[package]]
@@ -2437,6 +2438,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "fancy-regex",
+ "flate2",
  "hashbrown 0.17.2",
  "memmap2",
  "mimalloc",
@@ -2513,6 +2515,19 @@ dependencies = [
  "rc-data",
  "rc-proto",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rc-pack-shaders"
+version = "0.1.0"
+dependencies = [
+ "hashbrown 0.17.2",
+ "rc-assets",
+ "rc-data",
+ "rc-testdata",
+ "serde_json",
+ "sha1",
+ "zip",
 ]
 
 [[package]]

@@ -1,0 +1,6 @@
+{Level: {xPos: 2147483647, zPos: -2.5d, yPos: "x", Sections: [
+  {Y: 0b, biomes: {}, block_states: {palette: [{Name: "stone"}]}}, {Y: 0.5d, block_states: {palette: [{Name: "minecraft:dirt"}]}}, {Y: 0b, biomes: {}, block_states: 5},
+  {Y: 1b, block_states: {palette: "x"}}, {Y: 2b, block_states: {palette: []}},
+  {Y: 3b, block_states: {palette: [{Name: "minecraft:a"}, {Name: "minecraft:water", Properties: "x"}, {Name: "minecraft:slab", Properties: {waterlogged: 0.25d}}], data: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8720L, 1.5d]}},
+  {Y: 4b, block_states: {palette: [{Name: "minecraft:a"}, {Name: "minecraft:b"}], data: "x"}}, {Y: -7b, biomes: 5}, {Y: "x", biomes: {}}],
+  ToBeTicked: [[1.9d, 65537L, 40000, 4096], [1], [1], [1, 257, 258, 259, 273, 511], [I; 1, 2]], LiquidsToBeTicked: [[1], [1], [1], [1, 257, 258, 259, 273, 511], [1]]}, __context: {dimension: "minecraft:the_nether"}}

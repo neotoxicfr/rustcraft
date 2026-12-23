@@ -1,5 +1,5 @@
 //! Impacts (impact against an entity, impact against a block): damage and knockback of arrows (crit,
-//! piercing, flame, punch, effects), trident (loyalty, channeling), snowball, egg
+//! piercing, punch, effects), trident (loyalty), snowball, egg
 //! (chicks), pearl (teleport, endermite), potions (splash, cloud), experience
 //! bottle, rocket (explosion), fireball; reactions of the blocks hit.
 
@@ -10,6 +10,7 @@ use rc_proto_v777::entity::Meta;
 use super::physics::{BlockHit, EntityHit, FACES, Hit, Target};
 use super::{PKind, Pickup, Proj};
 use crate::blocks::{Dir, flag};
+use crate::commands::ents::E;
 use crate::decoration::DKind;
 use crate::effects::Inst;
 use crate::mobs::mob::Ent;
@@ -23,6 +24,11 @@ use crate::blocks::entities::{EntKind, SimEntity};
 /// weighted by their level, otherwise the base color.
 pub fn potion_color(s: &Stack) -> i32 {
     potion_color_or(s, -13083194)
+}
+
+/// Colour an arrow shows for the stack it is picked up as: its potion's, -1 without one.
+pub(crate) fn arrow_color(s: &Stack) -> i32 {
+    if crate::items::component(s, "minecraft:potion_contents").is_some() { potion_color(s) } else { -1 }
 }
 
 pub fn potion_color_or(s: &Stack, default: i32) -> i32 {
@@ -54,6 +60,21 @@ fn is_water(s: &Stack) -> bool {
     crate::potions::potion_of(s).as_deref() == Some("minecraft:water")
 }
 
+impl super::Proj {
+    /// Its slot 0, for the kinds that have one ([`Server::proj_item`]).
+    pub(crate) fn slot_item(&self) -> Option<&Stack> {
+        let held = self.kind.arrow_like() || matches!(self.kind, PKind::SmallFireball | PKind::LargeFireball);
+        held.then_some(&self.item)
+    }
+
+    pub(super) fn put_item(&mut self, item: Stack, shown: Option<(u8, Meta)>) {
+        self.item = item;
+        if let Some((i, value)) = shown {
+            self.set_meta(i, value);
+        }
+    }
+}
+
 /// Push of an arrow's punch: horizontal velocity normalized like the game
 /// (zero vector below 1e-5 in single precision), scaled by `scale`, 0.1 upward;
 /// `None` if nothing is pushed.
@@ -65,9 +86,10 @@ pub(crate) fn arrow_knockback_push(vel: [f64; 3], scale: f64) -> Option<[f64; 3]
     (m[0] * m[0] + m[1] * m[1] > 0.0).then_some([m[0], 0.1, m[1]])
 }
 
-/// What a splash potion spreads around it: its effects, its own duration scale, whether it is
+/// What a splash potion spreads around it: the potion, its effects, its own duration scale, whether it is
 /// water, the point it broke at.
 struct Splash<'a> {
+    potion: &'a Proj,
     effects: &'a [Inst],
     duration_scale: f32,
     water: bool,
@@ -75,6 +97,42 @@ struct Splash<'a> {
 }
 
 impl Server {
+    /// The stack in slot 0 of projectile `id`, for the kinds that have one: what an arrow or a
+    /// trident is picked up as, what a small or large fireball looks like.
+    pub(crate) fn proj_item(&self, id: i32) -> Option<&Stack> {
+        self.proj.list.iter().find(|p| p.id == id && !p.removed)?.slot_item()
+    }
+
+    /// Writes that slot: nothing puts the default item of the kind back, a fireball takes one item
+    /// of the stack. An arrow follows its potion's colour; a trident keeps its loyalty and its
+    /// glint until it is read again, like the game. False without such a projectile.
+    pub(crate) fn proj_set_item(&mut self, id: i32, v: Option<Stack>) -> bool {
+        if self.proj_item(id).is_none() {
+            return false;
+        }
+        let Some(at) = self.proj.list.iter().position(|p| p.id == id) else { return false };
+        let kind = self.proj.list[at].kind;
+        let item = v.unwrap_or_else(|| Stack { id: kind.default_item().into(), count: 1, components: None });
+        let (item, shown) = self.proj_item_shown(kind, item);
+        let p = &mut self.proj.list[at];
+        p.own_tick.note(|c| c.given(item.clone()));
+        p.put_item(item, shown);
+        true
+    }
+
+    /// The stack a projectile of this kind keeps of `item`, with the data that shows it.
+    pub(super) fn proj_item_shown(&self, kind: PKind, mut item: Stack) -> (Stack, Option<(u8, Meta)>) {
+        let shown = match kind {
+            PKind::Arrow => Some((11, Meta::Int(arrow_color(&item)))),
+            PKind::SmallFireball | PKind::LargeFireball => {
+                item.count = 1;
+                Some((8, Meta::Item(self.net(Some(&item)))))
+            }
+            _ => None,
+        };
+        (item, shown)
+    }
+
     /// Damage dealt to the player by the mob `id` (in the list or frozen copy) through a projectile
     /// or a potion. The mob stays in its slot for the hit (the player's death walks the mobs: they
     /// forgive it, the kill credit looks the shooter up); a copy of it is the damage source, made
@@ -155,16 +213,10 @@ impl Server {
         }
     }
 
-    /// Push (`push`) of a living entity.
+    /// Push of a living entity: a player's own client is told of it only if it was also hurt.
     pub(crate) fn push_ent(&mut self, t: Ent, d: [f64; 3]) {
         match t {
-            Ent::Player => {
-                let v = self.mobs.player_vel;
-                let nv = [v[0] + d[0], v[1] + d[1], v[2] + d[2]];
-                self.mobs.player_vel = nv;
-                let velocity = crate::mobs::track::lp_quantize(nv);
-                let _ = self.send(Event::Entity(EntityEvent::Motion { id: self.player_id, velocity }));
-            }
+            Ent::Player => self.player_add_velocity(d),
             Ent::Mob(id) => {
                 if let Some(i) = self.mob_index(id)
                     && let Some(m) = self.mobs.list.get_mut(i)
@@ -280,7 +332,7 @@ impl Server {
             if self.target_kind(t) != Some(Kind::EnderDragon) {
                 self.arrow_knockback(p, t);
                 // G5-F02d, G5-F04: thorns of the struck player or mob on the shooter.
-                self.post_attack_by(t, owner, ty);
+                self.post_attack_by(t, owner, ty, Some(p));
                 self.arrow_post_hurt(p, t);
                 // S9: `killed_by_arrow`. Arrow that pierced: the cumulative list of the killed, at
                 // each hit landed (even without a death); otherwise the target alone, if it dies.
@@ -305,7 +357,7 @@ impl Server {
                 }
             }
             let pitch = 1.2 / (p.rng.next_float() * 0.2 + 0.9);
-            if !p.silent {
+            if !p.kept.silent {
                 self.world_sound(p.hit_sound, 6, p.pos, 1.0, pitch);
             }
             if p.pierce == 0 {
@@ -407,9 +459,21 @@ impl Server {
             PKind::SpectralArrow => vec![Inst::new("minecraft:glowing", p.spectral_duration, 0)],
             _ => Vec::new(),
         };
+        let source = self.effect_source(p);
         for e in list {
-            self.give_ent_effect(t, e, 1.0);
+            self.give_ent_effect(t, e, 1.0, Some(source));
         }
+    }
+
+    /// Source of the effects projectile `p` gives: its owner (a player wherever it stands, a
+    /// living mob), the projectile itself when there is none.
+    pub(crate) fn effect_source<'a>(&self, p: &'a Proj) -> Who<'a> {
+        let owner = match self.proj_owner(p) {
+            Some(Ent::Player) => Some(E::Player),
+            Some(Ent::Mob(id)) => Some(E::Mob(id)),
+            None => p.owner.and_then(|u| self.player_with_uuid(u)),
+        };
+        owner.map_or(Who::Proj(p), Who::E)
     }
 
     /// Duration scale of a stack (`potion_duration_scale`, the item's default).
@@ -426,15 +490,16 @@ impl Server {
             .unwrap_or(1.0)
     }
 
-    /// Effect applied (instant one applied with `scale`), indirect source = owner.
-    pub(crate) fn give_ent_effect(&mut self, t: Ent, e: Inst, scale: f64) {
+    /// Effect applied (instant one applied with `scale`); `source`: who gives it, as the criteria
+    /// of a player see it.
+    pub(crate) fn give_ent_effect(&mut self, t: Ent, e: Inst, scale: f64, source: Option<Who<'_>>) {
         if crate::lootfn::instantaneous(&e.id) {
             self.instant_on(t, &e.id, e.amp, scale, None, None);
             return;
         }
         match t {
             Ent::Player => {
-                self.add_effect(e);
+                self.add_effect_from(e, source);
             }
             Ent::Mob(id) => {
                 if let Some(i) = self.mob_index(id)
@@ -538,8 +603,8 @@ impl Server {
         let state = self.st(b.pos);
         p.last_state = Some(state);
         self.block_projectile_hit(p, b);
-        if p.kind == PKind::Trident {
-            self.channeling_block(p, b);
+        if p.kind == PKind::Trident || p.weapon.is_some() {
+            self.projectile_weapon_hits_block(p, b);
         }
         let s = |v: f64| {
             if v > 0.0 {
@@ -554,7 +619,7 @@ impl Server {
         p.pos = [p.pos[0] - s(p.vel[0]) * k, p.pos[1] - s(p.vel[1]) * k, p.pos[2] - s(p.vel[2]) * k];
         p.vel = [0.0; 3];
         let pitch = 1.2 / (p.rng.next_float() * 0.2 + 0.9);
-        if !p.silent {
+        if !p.kept.silent {
             self.world_sound(p.hit_sound, 6, p.pos, 1.0, pitch);
         }
         p.in_ground = true;
@@ -638,7 +703,7 @@ impl Server {
         p.sync_arrow_flags();
     }
 
-    /// 8 damage (+ impaling), channeling, bounce.
+    /// 8 damage (+ impaling), the enchantments of the trident, bounce.
     fn trident_hit_entity(&mut self, p: &mut Proj, t: Ent) {
         let owner = self.proj_owner(p);
         let dmg = self.ench_damage(&p.item, p.kind, self.target_kind(t), 8.0);
@@ -646,14 +711,13 @@ impl Server {
         let kb = (-p.vel[0], -p.vel[2]);
         let hurt = self.proj_damage(t, "minecraft:trident", dmg, owner, kb);
         if hurt {
-            // G5-F02d, G5-F04: thorns of the struck player or mob, before the weapon's channeling.
-            self.post_attack_by(t, owner, "minecraft:trident");
-            self.channeling_entity(p, t);
+            // Thorns of the struck player or mob, then the enchantments of the trident (Channeling).
+            self.post_attack_by(t, owner, "minecraft:trident", Some(p));
             self.arrow_knockback_trident(p, t);
         }
         // Dodged enderman: neither sound nor bounce, the trident keeps going.
         if self.proj_side_effects(t, hurt) {
-            if !p.silent {
+            if !p.kept.silent {
                 self.world_sound("minecraft:item.trident.hit", 6, p.pos, 1.0, 1.0);
             }
             self.proj_deflect_reverse(p, [0.02, 0.2, 0.02]);
@@ -663,42 +727,6 @@ impl Server {
     fn arrow_knockback_trident(&mut self, p: &Proj, t: Ent) {
         // The trident carries no shooting weapon: no punch.
         let _ = (p, t);
-    }
-
-    /// Channeling on a target (thunderstorm, visible sky): lightning and thunder.
-    fn channeling_entity(&mut self, p: &Proj, t: Ent) {
-        if super::ench::level(&self.life.items, &p.item, "minecraft:channeling") <= 0 || !self.world_thundering() {
-            return;
-        }
-        let Some(pos) = self.ent_pos(t) else { return };
-        let bp = pos.map(|v| v.floor() as i32);
-        if !self.can_see_sky(bp) {
-            return;
-        }
-        // Thrown by the player: the "channeling" advancement follows the lightning's strikes.
-        let cause = self.proj_owner(p) == Some(Ent::Player);
-        self.proj_lightning(pos, cause);
-    }
-
-    /// Channeling on a lightning rod (thunderstorm, visible sky).
-    fn channeling_block(&mut self, p: &Proj, b: BlockHit) {
-        if super::ench::level(&self.life.items, &p.item, "minecraft:channeling") <= 0 || !self.world_thundering() {
-            return;
-        }
-        let name = self.state_name(self.st(b.pos)).to_owned();
-        if !name.ends_with("lightning_rod") || !self.can_see_sky(b.pos.map(|v| v)) {
-            return;
-        }
-        // Impact point brought back into the block.
-        let c = std::array::from_fn(|i| b.loc[i].clamp(f64::from(b.pos[i]), f64::from(b.pos[i] + 1)));
-        let cause = self.proj_owner(p) == Some(Ent::Player);
-        self.proj_lightning(c, cause);
-    }
-
-    /// Channeling lightning and thunder sound (volume 5).
-    fn proj_lightning(&mut self, pos: [f64; 3], cause: bool) {
-        self.spawn_lightning(pos, cause);
-        self.world_sound("minecraft:item.trident.thunder", 6, pos, 5.0, 1.0);
     }
 
     // ---------- Other projectiles ----------
@@ -792,7 +820,7 @@ impl Server {
                 if !self.proj_damage(t, ty, 5.0, owner, kb) {
                     self.set_fire_ent(t, before);
                 } else {
-                    self.post_attack_by(t, owner, ty); // G5-F02d, G5-F04: player or mob
+                    self.post_attack_by(t, owner, ty, Some(p)); // G5-F02d, G5-F04: player or mob
                 }
             }
             PKind::WindCharge | PKind::BreezeWindCharge => {
@@ -807,17 +835,17 @@ impl Server {
                 self.proj_damage(t, ty, if reflected { 1000.0 } else { 6.0 }, owner, kb);
                 self.mobs.fireballs.direct_large = false;
                 // G5-F02d, G5-F04: even without a hit dealt, like the game; player or mob.
-                self.post_attack_by(t, owner, ty);
+                self.post_attack_by(t, owner, ty, Some(p));
             }
             PKind::ShulkerBullet => self.shulker_bullet_hit(p, t, owner), // F15
             // Nothing without its llama.
             PKind::LlamaSpit => {
                 if owner.is_some() && self.proj_damage(t, "minecraft:spit", 1.0, owner, kb) {
-                    self.post_attack_by(t, owner, "minecraft:spit");
+                    self.post_attack_by(t, owner, "minecraft:spit", Some(p));
                 }
             }
             // F16: wither skull.
-            PKind::WitherSkull => self.wither_skull_hit_entity(t, owner, kb),
+            PKind::WitherSkull => self.wither_skull_hit_entity(p, t, owner, kb),
             _ => {}
         }
     }
@@ -839,15 +867,17 @@ impl Server {
     ) -> bool {
         match t {
             Target::Deco(id) => self.deco_hit_by_projectile(id, ty, amount, by, from.0, from.1),
-            // Marked hurt: the falling block's velocity goes out again.
+            // Marked hurt unless protected: the falling block's velocity goes out again.
             Target::Sim(id) => {
-                let falling = |e: &&mut SimEntity| e.id == id && matches!(e.kind, EntKind::Falling(_));
-                if let Some(e) = self.bs.entities.list.iter_mut().find(falling) {
-                    e.track.sync_velocity = true;
+                let falling = |e: &SimEntity| e.id == id && matches!(e.kind, EntKind::Falling(_));
+                if let Some(i) = self.bs.entities.list.iter().position(falling)
+                    && !self.invulnerable_to(self.bs.entities.list[i].common, ty, by)
+                {
+                    self.bs.entities.list[i].track.sync_velocity = true;
                 }
                 false
             }
-            Target::Crystal(id) => self.crystal_hurt(id, ty, by, false),
+            Target::Crystal(id) => self.crystal_hurt(id, ty, by),
             Target::Proj(id) => self.bullet_destroy(id),
             // G5-F06: minecart.
             Target::Cart(id) => match self.cart_take(id) {
@@ -900,8 +930,14 @@ impl Server {
             // G5-F06: burning trident on a TNT minecart, explosion before the damage.
             self.burning_arrow_on_tnt_cart(p, t, owner);
             let burning = Some(p.fire > 0);
-            self.with_direct(burning, |s| s.hurt_other(t, "minecraft:trident", owner, 8.0, (kb, false)));
-            if !p.silent {
+            let (Target::Crystal(id) | Target::Proj(id) | Target::Cart(id) | Target::Deco(id) | Target::Sim(id)) = t else {
+                return;
+            };
+            let at = self.e_pos(crate::commands::ents::E::Other(id));
+            if self.with_direct(burning, |s| s.hurt_other(t, "minecraft:trident", owner, 8.0, (kb, false))) {
+                self.trident_post_attack(p, id, at, owner);
+            }
+            if !p.kept.silent {
                 self.world_sound("minecraft:item.trident.hit", 6, p.pos, 1.0, 1.0);
             }
             self.proj_deflect_reverse(p, [0.02, 0.2, 0.02]);
@@ -943,7 +979,7 @@ impl Server {
                 self.arrow_knockback_deco(p, id);
             }
             let pitch = 1.2 / (p.rng.next_float() * 0.2 + 0.9);
-            if !p.silent {
+            if !p.kept.silent {
                 self.world_sound(p.hit_sound, 6, p.pos, 1.0, pitch);
             }
             if p.pierce == 0 {
@@ -1102,7 +1138,7 @@ impl Server {
             PKind::XpBottle => {
                 let bp = p.block_pos();
                 self.level_event(2002, bp, -13083194);
-                if !p.silent {
+                if !p.kept.silent {
                     self.level_event(1053, bp, 0);
                 }
                 let n = 3 + p.rng.next_int_bound(5) + p.rng.next_int_bound(5);
@@ -1310,12 +1346,12 @@ impl Server {
         let color = potion_color(&item);
         if instant {
             self.level_event(2007, bp, color);
-            if !p.silent {
+            if !p.kept.silent {
                 self.level_event(1054, bp, 0);
             }
         } else {
             self.level_event(2002, bp, color);
-            if !p.silent {
+            if !p.kept.silent {
                 self.level_event(1053, bp, 0);
             }
         }
@@ -1364,7 +1400,7 @@ impl Server {
             }
             (dist < 16.0).then(|| 1.0 - dist.sqrt() / 4.0)
         };
-        let splash = Splash { effects: &effects, duration_scale: scale_d, water: is_water(item), origin: p.pos };
+        let splash = Splash { potion: p, effects: &effects, duration_scale: scale_d, water: is_water(item), origin: p.pos };
         let by = self.proj_owner(p);
         for (e, _) in self.living_in(&area) {
             let Some(scale) = self.living_box(e).and_then(share) else { continue };
@@ -1399,7 +1435,7 @@ impl Server {
                     n.dur = (scale * f64::from(eff.dur) * f64::from(splash.duration_scale) + 0.5) as i32;
                 }
                 if n.infinite() || n.dur > 20 {
-                    self.give_ent_effect(e, n, 1.0);
+                    self.give_ent_effect(e, n, 1.0, Some(self.effect_source(splash.potion)));
                 }
             }
         }
@@ -1514,7 +1550,7 @@ impl Server {
     /// dripstone (trident). Buttons and plates react in the pass over the traversed blocks.
     pub(crate) fn block_projectile_hit(&mut self, p: &mut Proj, b: BlockHit) {
         let impact = p.kind.impact();
-        self.block_projectile_hit_as(p, b, impact);
+        self.proj_shown_to_commands(p, |s, p| s.block_projectile_hit_as(p, b, impact));
     }
 
     /// Whether breaking on impact is allowed: kind in the `impact_projectiles` tag (`impact`),

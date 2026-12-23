@@ -725,6 +725,8 @@ pub struct Widget {
     pub kind: Kind,
     /// In the scrolling list: `y` in content coordinates.
     pub in_list: bool,
+    /// Seconds the mouse or the focus stays on it before its tooltip shows.
+    pub tooltip_delay: f64,
 }
 
 impl Widget {
@@ -743,6 +745,7 @@ impl Widget {
             alpha: 1.0,
             kind,
             in_list: false,
+            tooltip_delay: 0.0,
         }
     }
 
@@ -828,12 +831,16 @@ pub struct List {
     pub inworld: bool,
     /// Entries drawn by the screen (`Panel::draw_with`): neither label nor selection here.
     pub custom_rows: bool,
+    /// The arrows outline an entry without choosing it (`Event::Highlight`).
+    pub arrows_only_highlight: bool,
     /// The list has focus (entry clicked or chosen with the arrows, no component focused):
     /// outline of the chosen entry white instead of grey.
     pub focused: bool,
     /// List background and separators drawn (false for the statistics lists).
     pub background: bool,
     pub separators: bool,
+    /// Pixels hidden at the top of the area (social interactions).
+    pub clip_top: i32,
     /// How far a row reaches above and below its components. `None`: scrolling pane without rows
     /// (dialogs), whose components all keep their tooltip on focus, in view or not, like the game.
     pub row_margin: Option<(i32, i32)>,
@@ -857,9 +864,11 @@ impl List {
             selected: None,
             inworld: true,
             custom_rows: false,
+            arrows_only_highlight: false,
             focused: false,
             background: true,
             separators: true,
+            clip_top: 0,
             row_margin: Some((0, 0)),
             keyboard_reveal: None,
         }
@@ -959,6 +968,8 @@ pub enum Event {
     /// List entry chosen (click), and validated (double click or validation).
     Select(usize),
     Activate(usize),
+    /// List entry reached with the arrows, in a list where they do not choose it.
+    Highlight(usize),
 }
 
 /// Components of a screen, focus, list and tooltip.
@@ -981,6 +992,8 @@ pub struct Panel {
     pub(crate) last_click: ClickTimer,
     /// Text field held by the mouse (the selection follows the drag).
     drag_field: Option<usize>,
+    /// Component asking for its tooltip, and since when (`Widget::tooltip_delay`).
+    tooltip_since: Option<(u32, f64)>,
 }
 
 impl Panel {
@@ -996,6 +1009,11 @@ impl Panel {
         self.widgets.iter_mut().find(|w| w.id == id)
     }
 
+    /// A text field has the focus and takes what is typed.
+    pub(crate) fn typing(&self) -> bool {
+        self.focus.and_then(|i| self.widgets.get(i)).is_some_and(|w| w.usable() && matches!(w.kind, Kind::Field(_)))
+    }
+
     /// Focus imposed by the screen (input field on opening).
     pub fn focus_widget(&mut self, id: u32) {
         let i = self.widgets.iter().position(|w| w.id == id);
@@ -1008,6 +1026,16 @@ impl Panel {
         if keyboard {
             self.tab(false);
         }
+    }
+
+    /// The focus is taken off its component (screen left for another one).
+    pub(crate) fn clear_focus(&mut self) {
+        self.set_focus(None, false);
+    }
+
+    /// The component under the mouse became another one: its tooltip waits for its delay again.
+    pub(crate) fn restart_tooltip(&mut self) {
+        self.tooltip_since = None;
     }
 
     /// Screen rectangle of a component (list: scrolling applied).
@@ -1425,6 +1453,7 @@ impl Panel {
                     let n = l.entries.len();
                     let s = match l.selected {
                         Some(s) => (s as i32 + dir).clamp(0, n as i32 - 1) as usize,
+                        None if dir < 0 => n - 1,
                         None => 0,
                     };
                     l.selected = Some(s);
@@ -1432,7 +1461,7 @@ impl Panel {
                     let e = &l.entries[s];
                     let (top, bottom) = (2 + e.top, 2 + e.top + e.h);
                     l.reveal(top, bottom);
-                    out.push(Event::Select(s));
+                    out.push(if l.arrows_only_highlight { Event::Highlight(s) } else { Event::Select(s) });
                 } else {
                     self.arrow((0, dir));
                 }
@@ -1478,7 +1507,7 @@ impl Panel {
         self.request_cursor(mouse);
         if let Some(l) = &self.list {
             draw_list_back(gui, q, l);
-            gui.set_clip(Some([l.x as f32, l.y as f32, (l.x + l.w) as f32, (l.y + l.h) as f32]));
+            gui.set_clip(Some([l.x as f32, (l.y + l.clip_top) as f32, (l.x + l.w) as f32, (l.y + l.h) as f32]));
             rows(gui, q, l);
             for i in 0..self.widgets.len() {
                 let w = &self.widgets[i];
@@ -1495,10 +1524,26 @@ impl Panel {
                 self.draw_widget(gui, q, i, time);
             }
         }
-        if let Some((i, by_mouse)) = self.tooltip_target(mouse) {
+        let target = self.tooltip_target(mouse);
+        if let (Some((i, by_mouse)), true) = (target, self.tooltip_due(target.map(|t| t.0), time)) {
             let w = &self.widgets[i];
             draw_tooltip(gui, q, w.shown_tooltip(), self.rect(w), mouse.filter(|_| by_mouse));
         }
+    }
+
+    /// The tooltip of component `i` (the one asking for it, if any) shows at `time` (seconds): asked
+    /// for as long as its delay.
+    fn tooltip_due(&mut self, i: Option<usize>, time: f64) -> bool {
+        let Some(w) = i.and_then(|i| self.widgets.get(i)) else {
+            self.tooltip_since = None;
+            return false;
+        };
+        let since = match self.tooltip_since {
+            Some((id, since)) if id == w.id => since,
+            _ => time,
+        };
+        self.tooltip_since = Some((w.id, since));
+        time - since >= w.tooltip_delay
     }
 
     /// Component whose tooltip is displayed, and whether the mouse places it: the focused one if the
@@ -2525,6 +2570,20 @@ mod tests {
         p.focus = None;
         p.key(KeyCode::ArrowDown, ModifiersState::empty(), &mut ev);
         assert!(p.list.as_ref().unwrap().focused);
+    }
+
+    /// List without a chosen entry: Up takes the last one, Down the first.
+    #[test]
+    fn arrows_enter_a_list_by_the_end_they_come_from() {
+        for (k, entry) in [(KeyCode::ArrowUp, 2), (KeyCode::ArrowDown, 0)] {
+            let mut p = Panel::new(Vec::new());
+            let mut l = List::new(0, 0, 200, 100, 100, 20);
+            l.entries = (0..3).map(|i| Entry { top: i * 20, h: 20, label: Vec::new() }).collect();
+            p.list = Some(l);
+            let mut ev = Vec::new();
+            p.key(k, ModifiersState::empty(), &mut ev);
+            assert_eq!(ev, vec![Event::Select(entry)]);
+        }
     }
 
     /// Icon buttons: icon centred (20 × 20: 3 px from the edge, not 2); text and icon button

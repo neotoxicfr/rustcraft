@@ -1,0 +1,1 @@
+{DataVersion: 3083, block_entities: [{id: "minecraft:sculk_sensor", listener: {event: {game_event: ":ring_bell"}}}, {id: "minecraft:sculk_sensor", listener: {event: {game_event: 5}}}, {id: "minecraft:sculk_shrieker", listener: {event: {game_event: "minecraft:step"}}}]}

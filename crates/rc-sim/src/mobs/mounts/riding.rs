@@ -276,13 +276,10 @@ impl Server {
         if !mount_has_room(m) {
             return false;
         }
-        if self.mobs.mounts.riding.vehicle.is_some() {
-            self.player_stop_riding();
-        }
-        self.cushion_stand_up(); // sitting on a cushion: leaves it first
+        self.player_gets_off_first();
         self.mobs.mounts.riding.vehicle = Some(m.id);
         self.player_stands_up_to_ride();
-        self.prog.ride_started = true; // W8c: `started_riding`
+        self.tell_players_aboard(m.id, None);
         let me = self.player_passenger();
         add_player_passenger(&mut m.mount.passengers, me);
         // Adding an equine passenger: the player takes the animal's view rotation.
@@ -326,21 +323,37 @@ impl Server {
             rider.yaw = v.yaw;
             rider.pitch = v.pitch;
         }
-        // W8c: the player carried (even indirectly) by the vehicle: `started_riding`.
-        let mut cur = self.mobs.mounts.riding.vehicle;
-        for _ in 0..16 {
-            let Some(id) = cur else { break };
-            if id == v.id {
-                self.prog.ride_started = true;
-                break;
-            }
-            cur = if id == rider.id {
-                rider.mount.vehicle
-            } else {
-                self.mobs.mob_ref_any(id).and_then(|m| m.mount.vehicle)
-            };
-        }
+        self.tell_players_aboard(v.id, Some(rider));
         true
+    }
+
+    /// Something just mounted `vehicle`: every player that vehicle carries, even through another
+    /// passenger, gets its `started_riding` trigger at its own tick. `rider`: the mob that mounted,
+    /// when it is out of the list.
+    pub(crate) fn tell_players_aboard(&mut self, vehicle: i32, rider: Option<&Mob>) {
+        let aboard = |sv: &Server, mut on: Option<i32>| {
+            for _ in 0..16 {
+                match on {
+                    None => return false,
+                    Some(id) if id == vehicle => return true,
+                    Some(id) => {
+                        on = match rider {
+                            Some(r) if r.id == id => r.mount.vehicle,
+                            _ => sv.mobs.mob_ref_any(id).and_then(|m| m.mount.vehicle),
+                        }
+                    }
+                }
+            }
+            false
+        };
+        if aboard(self, self.player_vehicle_id()) {
+            self.prog.ride_started = true;
+        }
+        let seats: smallvec::SmallVec<[Option<usize>; 8]> =
+            self.kept_players().filter(|(_, c)| aboard(self, c.vehicle_id())).map(|(seat, _)| seat).collect();
+        for seat in seats {
+            self.as_player(seat, |sv| sv.prog.ride_started = true);
+        }
     }
 
     // ---------- Dismounting ----------
@@ -444,6 +457,14 @@ impl Server {
     pub(crate) fn player_stop_riding(&mut self) {
         let Some(target) = self.player_unmount() else { return };
         self.set_down_from_vehicle(target);
+    }
+
+    /// Before riding something else, the player gets off what it rides: a mob, a minecart or a
+    /// boat, a cushion.
+    pub(crate) fn player_gets_off_first(&mut self) {
+        self.player_stop_riding();
+        self.player_stop_riding_cart();
+        self.cushion_stand_up();
     }
 
     /// The installed player's own client told at once who is left on `vehicle`, which the player has
@@ -921,21 +942,8 @@ impl Server {
                 continue;
             }
             let Some(id) = index(&name) else { continue };
-            let modifiers = crate::nbtio::list(e.get("modifiers"))
-                .iter()
-                .filter_map(|md| {
-                    Some(Modifier {
-                        id: md.get("id")?.as_str()?.to_owned(),
-                        amount: md.get("amount").and_then(super::super::mob::f64_of).unwrap_or(0.0),
-                        operation: match md.get("operation").and_then(rc_proto::nbt::Nbt::as_str) {
-                            Some("add_multiplied_base") => 1,
-                            Some("add_multiplied_total") => 2,
-                            _ => 0,
-                        },
-                    })
-                })
-                .collect();
-            let Some(base) = e.get("base").and_then(super::super::mob::f64_of) else { continue };
+            let Some((base, mods)) = crate::attrs::kept_entry(m, &name) else { continue };
+            let modifiers = mods.into_iter().map(|(id, amount, operation)| Modifier { id, amount, operation }).collect();
             out.push(Attribute { id, base, modifiers });
         }
         if !out.is_empty() {

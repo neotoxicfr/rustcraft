@@ -228,10 +228,7 @@ impl Vitals {
                 .get("fall_distance")
                 .and_then(|v| if let Nbt::Double(d) = v { Some(*d) } else { None })
                 .unwrap_or(0.0),
-            impulse_impact: match list(p.get("current_explosion_impact_pos")) {
-                [Nbt::Double(x), Nbt::Double(y), Nbt::Double(z)] => Some([*x, *y, *z]),
-                _ => None,
-            },
+            impulse_impact: crate::nbtio::f64s::<3>(p.get("current_explosion_impact_pos")),
             impulse_grace: int(p, "current_impulse_context_reset_grace_time").unwrap_or(0) as i32,
             piston_deltas: Default::default(),
             extra_fall_particles: int(p, "spawn_extra_particles_on_fall").is_some_and(|v| v != 0),
@@ -819,6 +816,11 @@ impl Server {
             self.play_sound(info.hurt_sound, 7, self.pos, 1.0, pitch);
             self.thorns_hit_sound(ty, 7, self.pos);
         }
+        // Any full hurt, fire and hunger included, sends the player its velocity at the next
+        // tracking; drowning does not, nor a hit parried whole.
+        if full && (!blocked || dealt > 0.0) && !self.damage_tag(ty, "no_impact") {
+            self.request_player_velocity();
+        }
         // Effects on injury (infestation): any hit that landed. The silverfish appear in the world
         // handed to the hit, like the game's.
         if !blocked || dealt > 0.0 {
@@ -842,7 +844,7 @@ impl Server {
                 rc_text::Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new())
             });
         let uuid = crate::nbtio::uuid_text(m.uuid);
-        let mut c = self.cmd.scores.decorate(&uuid, base.clone());
+        let mut c = self.team_of_mob(m).map_or_else(|| base.clone(), |t| t.decorate(base.clone()));
         c.style.hover =
             Some(std::sync::Arc::new(rc_text::HoverEvent::Entity { id: ty, uuid: m.uuid, name: Some(base) }));
         c.style.insertion = Some(std::sync::Arc::from(uuid));
@@ -922,16 +924,11 @@ impl Server {
     }
 
     /// Entity credited with the death without an author: the player who hurt the player at most
-    /// 100 ticks ago (none if it left this world: the game then names no mob either), otherwise the
+    /// 100 ticks ago (none if it left the game: the game then names no mob either), otherwise the
     /// last mob that hurt it at most 100 ticks ago, still alive.
     fn kill_credit(&self) -> Option<rc_text::Component> {
         if let Some(id) = self.recent_player_attacker() {
-            let killer = if id == self.player_id {
-                crate::commands::ents::E::Player
-            } else {
-                crate::commands::ents::E::OtherPlayer(id)
-            };
-            return self.player_in_this_world(id).then(|| self.ent_display(killer));
+            return self.player_in_game(id).map(|killer| self.ent_display(killer));
         }
         let (who, ts) = self.mobs.player_hurt_by?;
         if self.mobs.player_ticks - ts > 100 {
@@ -1090,7 +1087,7 @@ impl Server {
     pub(crate) fn mob_kill_credit(&self, m: &crate::mobs::mob::Mob) -> Option<rc_text::Component> {
         use crate::mobs::mob::Ent as E;
         if m.last_hurt_by_player > 0 {
-            return Some(self.player_display_name());
+            return self.credited_player(m).map(|player| self.ent_display(player));
         }
         match m.last_hurt_by_mob?.0 {
             E::Player => Some(self.player_display_name()),
@@ -1122,7 +1119,7 @@ impl Server {
         self.forget_dead_attacker();
         if self.game_mode != 3 && !self.rule("minecraft:keep_inventory", false) {
             // Vanishing curse: deleted; the rest scattered.
-            for i in 0..crate::player::MENU_SLOTS {
+            for i in 0..self.slots.len() {
                 if i < 5 && i != 0 {
                     // 2×2 grid: returned by closing the inventory.
                 }
@@ -1130,7 +1127,7 @@ impl Server {
                 if i == 0 {
                     continue;
                 }
-                if self.life.items.enchantment(&s, "minecraft:vanishing_curse") > 0 {
+                if self.ench_has(&s, "minecraft:prevent_equipment_drop") {
                     continue;
                 }
                 self.drop_from_player_with(s, true);
@@ -1384,11 +1381,12 @@ impl Server {
                 self.hurt("minecraft:starve", 1.0);
             }
         }
-        self.player_boots_tick(); // G5-F02e: Frost Walker, Soul Speed
+        self.player_worn_tick(); // Frost Walker, Soul Speed
         if self.game_mode != 3 {
             self.environment_damage();
         } else {
             self.inside_forget_player(); // spectator: no crossed block
+            self.player_freezing(false); // it thaws all the same
             // The fire counter runs down and the shared flags go out in the environment pass,
             // skipped here: a spectator does both itself. Its flags are "invisible", plus "on
             // fire" for the one tick its capped counter can still hold (never drawn: no flames on
@@ -1497,13 +1495,15 @@ impl Server {
     /// Can freeze: neither a spectator nor wearing an armor piece in `#freeze_immune_wearables`.
     pub(crate) fn player_can_freeze(&self) -> bool {
         self.game_mode != 3
-            && !self.slots[5..=8].iter().flatten().any(|s| self.item_tag(&s.id, "minecraft:freeze_immune_wearables"))
+            && !(2..=6)
+                .filter_map(|k| self.equip_stack(k))
+                .any(|s| self.item_tag(&s.id, "minecraft:freeze_immune_wearables"))
     }
 
     /// Player freezing (like the mobs), after the crossed-block pass, which adds 1 per tick in
-    /// powder snow (up to 140): −2 outside snow or if it cannot freeze;
-    /// 1 freeze damage every 40 ticks once frozen; counter sent to the client (data 7: frost
-    /// overlay).
+    /// powder snow (up to 140): −2 outside snow or if it cannot freeze; slowdown in proportion
+    /// above a block; 1 freeze damage every 40 ticks once frozen; counter sent to the client
+    /// (data 7: frost overlay).
     fn player_freezing(&mut self, in_snow: bool) {
         const REQUIRED: i32 = crate::inside_blocks::FREEZE_REQUIRED;
         let can_freeze = self.player_can_freeze();
@@ -1511,6 +1511,12 @@ impl Server {
         if !in_snow || !can_freeze {
             v.ticks_frozen = (v.ticks_frozen - 2).max(0);
         }
+        // Slowed down in proportion while the block 0.2 under the feet is not air.
+        let frozen = v.ticks_frozen;
+        let slowed = frozen > 0 && !self.phys.is_air(self.st(self.player_on_pos().1));
+        let taken = -0.05 * (frozen.min(REQUIRED) as f32 / REQUIRED as f32);
+        self.life.attrs.set_frost(if slowed { f64::from(taken) } else { 0.0 });
+        let v = &mut self.life.vit;
         if v.age.is_multiple_of(40) && v.ticks_frozen >= REQUIRED && can_freeze {
             self.hurt("minecraft:freeze", 1.0);
         }
@@ -1729,6 +1735,7 @@ impl Server {
                 let pos = self.pos;
                 let src = Some(crate::mobs::recent::vibration::Src::Living(crate::mobs::mob::Ent::Player));
                 self.game_event_src("minecraft:hit_ground", pos, src, Some(st));
+                self.player_bounces(fall, support, effect_st);
             }
             self.life.vit.fall = 0.0;
         }
@@ -1759,7 +1766,6 @@ impl Server {
         let v = &mut self.life.vit;
         v.dead = false;
         v.death_time = 0;
-        v.health = 20.0;
         v.food = 20;
         v.saturation = 5.0;
         v.exhaustion = 0.0;
@@ -1771,6 +1777,8 @@ impl Server {
         self.reset_effects_for_respawn();
         // W8a: new player, equipment to rediscover; the client restarts from fresh attributes.
         self.life.attrs = crate::attrs::EquipAttrs::default();
+        self.drop_saved_modifiers();
+        self.life.vit.health = self.max_health();
         self.life.combat = crate::vitals::Combat::default();
         // The new player remembers no attacker (nobody is credited with a later death), nor any
         // victim.
@@ -1780,11 +1788,8 @@ impl Server {
         self.mobs.player_hit_player = None;
         // G3-F08: the new player inherits the screen effects of the old one, sent again.
         self.pdata.post_effects_dirty = true;
-        let height = self.current_height();
-        let flat = self.spawn_info_flat();
-        let last_death = self.life.vit.last_death.clone();
         self.renew_player_entity();
-        let _ = self.send(Event::Respawn { height, dimension: self.dim.name.clone(), flat, keep: 0, last_death });
+        self.send_respawn(0);
         // The new entity is created with the player's skin parts and main arm.
         self.send_model_data();
         self.yaw = yaw;
@@ -1817,7 +1822,8 @@ impl Server {
             });
         }
         self.update_tracking();
-        // Client entities cleared: items and orbs re-announced.
+        // Its client holds no item nor orb any more (told gone at the removal, or cleared with the
+        // world left): announced again.
         self.reannounce_items_to_current_client();
         self.reannounce_orbs();
         self.update_sleeping_list(); // back among the world's players
@@ -1841,6 +1847,7 @@ impl Server {
         v.sent_frozen = None;
         v.fire = -20;
         v.fall = 0.0;
+        v.sprinting = false;
         v.impulse_reset();
         v.cooldown = 0;
         v.last_damage = None;
@@ -1852,6 +1859,8 @@ impl Server {
         v.crit = Default::default(); // new game player: criteria all rewritten
         // A kept score goes out again, like the game's copy onto the new player.
         v.sent_score = None;
+        self.mobs.player_vel = [0.0; 3];
+        self.life.attrs.motion.forget_request();
         self.mobs.wild.player_stingers = 0;
         self.mobs.wild.remove_stinger_time = 0;
         self.proj_player.arrow_count = 0;
@@ -1871,39 +1880,15 @@ impl Server {
         }
     }
 
-    /// Every item on the ground announced again to the current player's client, which cleared
-    /// its entities (respawn, dimension change): the other players still see them.
+    /// Every item on the ground announced again to the current player's client, which was told they
+    /// are gone (respawn) or cleared its entities (change of world): the other players still see
+    /// them.
     pub(crate) fn reannounce_items_to_current_client(&self) {
         for d in &self.life.drops {
             for e in self.item_announcement(d) {
                 let _ = self.send_to_current(e);
             }
         }
-    }
-
-    /// The two packets that announce an item on the ground to a client: the entity, at its
-    /// tracking base like the game (what the other clients hold), then its stack.
-    fn item_announcement(&self, d: &crate::drops::ItemEnt) -> [Event; 2] {
-        let kind = self
-            .data
-            .registry("minecraft:entity_type")
-            .and_then(|r| r.entries.iter().position(|e| e == "minecraft:item"))
-            .map_or(0, |i| i as i32);
-        let (pos, velocity) = d.track.announce_state(d.pos, d.vel);
-        let add = rc_proto_v777::entity::AddEntity {
-            id: d.id,
-            uuid: d.id as u128,
-            kind,
-            pos,
-            velocity,
-            pitch: 0.0,
-            yaw: d.yaw,
-            head_yaw: 0.0,
-            data: 0,
-        };
-        let net = self.net(Some(&d.stack));
-        let data = EntityEvent::Data { id: d.id, values: vec![(8, rc_proto_v777::entity::Meta::Item(net))] };
-        [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(data)]
     }
 
     /// Respawn place (S6: bed, anchor or forced point in its dimension, otherwise world
@@ -2244,6 +2229,8 @@ impl Server {
         // A spectator no longer counts among the active sleeping players of the world the player
         // stands in, even when the command runs in another one (`execute in`).
         self.in_players_world(Server::update_sleeping_list);
+        // Nor does it always load chunks (`spectators_generate_chunks`).
+        self.in_players_world(Server::generation_follows_players);
         self.send_attributes();
     }
 }

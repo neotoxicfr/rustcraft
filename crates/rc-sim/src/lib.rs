@@ -24,10 +24,12 @@ pub mod input;
 pub mod level;
 mod loader;
 pub mod lock;
+mod lz4_blocks; // chunk streams of a server set to LZ4
 pub mod mem_stats;
 pub mod nbtio;
 pub mod newworld;
 mod play;
+mod aimable; // entities a player can aim at (brush, boat placement)
 mod building_blockers; // entities in the way of a block placement or a mob spawn
 mod spectator_camera; // a spectator's camera on an entity: followed, given back on sneak, death, mode or teleport
 #[cfg(test)]
@@ -39,6 +41,9 @@ mod solid_entities; // the solid entities (shulkers, still happy ghasts) in the 
 mod solid_entities_tests;
 pub mod placement_prediction; // the client's block placement at the click, with the server's rules
 pub mod component_test; // component conditions of the item definitions, with the server's predicates
+pub mod click_prediction; // the client's reaction to a right click on a block, with the server's states
+pub mod item_on_block_prediction; // what the held item then does to the block, for the client
+mod neighbour_shapes; // the blocks around a change of the client, reshaped by the client itself
 pub mod entity_use_prediction; // the client's reaction to a right click on an entity, with the server's tables
 #[cfg(test)]
 mod placement_prediction_tests;
@@ -52,11 +57,15 @@ mod save;
 pub mod server;
 pub mod states;
 pub mod storage;
+pub mod storage_alerts; // chunks not read or written, disk nearly full: told to the host
+mod unread_chunks; // chunks the disk failed to give: read again until it does
 pub mod version_info;
 pub mod world;
 // W8a: equipment attributes, client packets specific to singleplayer.
 pub mod attrs;
 pub mod contact; // G5-F02e: crossed blocks, enchanted boots
+mod footing; // steps of the vehicles, bounces heard
+mod vehicle_contacts; // what boats and minecarts bump into, the players that push them
 mod solo_packets;
 mod tech_blocks; // G6-F14: structure, jigsaw and test blocks, live templates
 #[cfg(test)]
@@ -93,6 +102,7 @@ mod tick_stages; // composition of the slowest ticks (`RUSTCRAFT_PERFLOG_STAGES`
 mod helper_pool; // short parallel jobs of the server, on threads kept apart from chunk generation
 // Mobs (S4).
 pub mod mobs;
+mod common_fields;
 mod zone_loading; // chunks loaded around the players without being sent to them
 mod walk; // L10-ORDER: one entity walk for every family, in list order
 mod rides; // riders and vehicles of every kind of entity
@@ -136,6 +146,8 @@ mod tests_g5f02e; // G5-F02e: contacts with crossed blocks, enchanted boots
 mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a mount, blocks the box touches
 #[cfg(test)]
 mod tests_ecarts_m02; // clicks on a block: block then item, triggers, limits, spectators, lecterns
+#[cfg(test)]
+mod tests_ecarts_m03; // clicks on a block foreseen by the client, shapes around a change
 #[cfg(test)]
 mod tests_ecarts_m04; // hoppers on double chests and shelves, dispensers on mobs, stands and rails
 #[cfg(test)]
@@ -287,6 +299,8 @@ mod tests_c6m02;
 #[cfg(test)]
 mod collision_walk_tests;
 #[cfg(test)]
+mod tests_ecarts_m06;
+#[cfg(test)]
 mod tests_light_update_sections;
 #[cfg(test)]
 mod tests_solo_relight_cut;
@@ -308,6 +322,8 @@ mod tests_g3f11;
 mod tests_g3f13;
 #[cfg(test)]
 mod tests_chunk_tickets; // pearl and fight tickets, state kept with its dimension
+#[cfg(test)]
+mod tests_ecarts_m24; // saves: LZ4 chunks, storage failures told to the host, level.dat, damaged player file
 #[cfg(test)]
 mod tests_ecarts_zs1; // living zone around the players on every view and simulation distance
 #[cfg(test)]
@@ -379,15 +395,35 @@ mod tests_l10ent; // L10-ENT: pistons and shulkers on stands, mannequins, mineca
 #[cfg(test)]
 mod tests_combat_and_entity_commands; // smash and wind reach, hurt trigger, stand attributes, summon, profile cache
 #[cfg(test)]
+mod tests_ecarts_m23; // brush aim, boats placed from inside an entity, frames, bees in and out of a hive
+#[cfg(test)]
 mod tests_ecarts_m11; // hardcore death, waking of a sleeper, equip sounds of the swap key, player boxes
 #[cfg(test)]
 mod tests_ecarts_m13; // items used by creatures: start and end, food and drink, spears
 #[cfg(test)]
+mod tests_ecarts_m12; // combat: allies, critical hits, totems, absorption, credit of a death, pushes
+#[cfg(test)]
+mod tests_ecarts_m12_pack; // combat: the enchantments of a data pack
+#[cfg(test)]
 mod tests_ecarts_m08; // chunks becoming active: marked fluids, saved ticks, forced chunks; clone, schedule
+#[cfg(test)]
+mod tests_ecarts_m26; // improved minecarts: speed rule, dips, contacts, placement, steps sent
+#[cfg(test)]
+mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisions
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
 mod tests_ecarts_m16; // spawners read all their data, riders and vehicles of every family, spawn yaw
+#[cfg(test)]
+mod tests_ecarts_m20; // commands on items and attributes, credited recipes, components of the stack
+#[cfg(test)]
+mod tests_ecarts_m05; // portals taken with everything a vehicle carries, leads of boats and across worlds
+#[cfg(test)]
+mod tests_ecarts_m21; // clone, place, locate poi, structure and test blocks, border precision
+#[cfg(test)]
+mod tests_ecarts_m39; // name and type of the world told on login and on a change of world
+#[cfg(test)]
+mod tests_ecarts_m34; // a tamed animal is in the team of its owner
 #[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization
 #[cfg(test)]
@@ -410,6 +446,11 @@ mod per_dimension_tests; // forced chunks, world-limited selectors, `execute at`
 mod living_entity_rules_tests; // equipment reaction, conversion team, enemy test, ghast invulnerability
 #[cfg(test)]
 mod execute_across_worlds_tests; // `execute` steps find and read each entity in its own world
+#[cfg(test)]
+mod tests_ecarts_m07; // item data: predicates on absent components, canonical values, every component sent and read
+pub mod world_upgrade; // files of an old world moved to today's places ("upgrade and play")
+#[cfg_attr(not(test), expect(dead_code, reason = "called once worlds of 1.17.1 and older are converted"))]
+mod upgrade_data; // blocks a converted old chunk marked for a shape update
 
 use std::path::{Path, PathBuf};
 

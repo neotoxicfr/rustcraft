@@ -1,0 +1,26 @@
+{
+    data: {
+        seed: 5L,
+        dimensions: {
+            "minecraft:overworld": {
+                type: "minecraft:overworld",
+                generator: {
+                    settings: {
+                        layers: [
+                            {block: "minecraft:air", height: 64},
+                            {block: "minecraft:bedrock", height: 1},
+                            {block: "minecraft:dirt", height: 2},
+                            {block: "minecraft:dirt_path", height: 1}
+                        ],
+                        structures: {structures: {}},
+                        features: 0b,
+                        lakes: 0b,
+                        biome: "minecraft:snowy_plains"
+                    },
+                    type: "minecraft:flat"
+                }
+            }
+        }
+    },
+    DataVersion: 2586
+}

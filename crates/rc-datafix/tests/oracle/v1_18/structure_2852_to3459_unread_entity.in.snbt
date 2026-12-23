@@ -1,0 +1,12 @@
+{
+    DataVersion: 2852,
+    entities: [
+        {nbt: {id: "minecraft:goat"}},
+        {nbt: {id: "minecraft:item", Item: {id: "minecraft:pottery_shard_archer", Count: 1b}}},
+        5
+    ],
+    blocks: [
+        {nbt: {id: "mymod:box", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}},
+        {nbt: {id: "minecraft:chest", Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}}
+    ]
+}

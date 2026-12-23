@@ -177,7 +177,7 @@ impl Server {
     /// of an arrow that hurt them (to its own client), and `killed_by_arrow`.
     fn credit_arrow_shooter(&mut self, p: &mut Proj, id: i32, report: &OtherPlayerHit) {
         let arrow = matches!(p.kind, PKind::Arrow | PKind::SpectralArrow);
-        if arrow && report.landed && !p.silent {
+        if arrow && report.landed && !p.kept.silent {
             let _ = self.send(rc_client::Event::GameEvent { kind: ARROW_HIT_PLAYER_EVENT, param: 0.0 });
         }
         if arrow && report.landed {
@@ -208,26 +208,13 @@ impl Server {
         amount: f32,
         kb: Option<(f64, f64)>,
     ) -> Option<bool> {
-        let author = self.proj.other_player_hit.as_ref()?.author.as_ref()?;
-        if self.refuses_player_damage(&author.name) {
-            self.prog.dmg_src = Default::default(); // refused before the hurt that takes it
-            return Some(false);
-        }
-        self.prog.attacker_player = Some((author.display.clone(), author.named_item.clone()));
-        let author_id = author.id;
+        let author = self.proj.other_player_hit.as_mut()?.author.take()?;
         let alive = !self.life.vit.dead;
-        // The knockback of `player_hurt_kb`, the hurt itself through `hurt_by_player`.
-        let full = self.life.vit.cooldown <= 10;
-        let (at, along_flight) = (self.pos, self.prog.dmg_src.along_flight);
-        let landed = self.hurt_by_player(ty, amount, author_id);
-        if landed && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
-            self.player_knockback(0.4, xd, zd);
-        }
-        self.prog.attacker_player = None;
+        let landed = self.player_hurt_by_author(&author, ty, amount, kb);
         let killed = (alive && self.life.vit.dead).then(|| self.name.clone());
         let hurt = self.prog.hurt_parts.take().map(|parts| (parts, ty.to_owned()));
         if let Some(h) = self.proj.other_player_hit.as_mut() {
+            h.author = Some(author);
             // A second hurt of the same hit (a rocket's blast after its hit) keeps the last report.
             h.landed |= landed;
             if hurt.is_some() {

@@ -8,16 +8,30 @@ use rc_world::ChunkGrid;
 
 use crate::render::FrameEnv;
 
-/// Hashed seed of the current world (login packet), for the biome blur zoom. The official
-/// server sends the same one for all the dimensions of a world; respawning keeps it.
+/// Hashed seed of the current world, for the biome blur zoom: sent at each change of world. The
+/// dimensions of one save share it, the worlds behind a proxy or of a multi-world server do not.
+#[cfg(not(test))]
 static BIOME_ZOOM_SEED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
+// The tests of one program run side by side, each its own client on its own thread: a seed set by
+// one must not reach the frames another compares.
+#[cfg(test)]
+thread_local! {
+    static BIOME_ZOOM_SEED: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
 pub fn set_biome_zoom_seed(seed: i64) {
+    #[cfg(not(test))]
     BIOME_ZOOM_SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    BIOME_ZOOM_SEED.set(seed);
 }
 
 pub fn biome_zoom_seed() -> i64 {
-    BIOME_ZOOM_SEED.load(std::sync::atomic::Ordering::Relaxed)
+    #[cfg(not(test))]
+    return BIOME_ZOOM_SEED.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    BIOME_ZOOM_SEED.get()
 }
 
 /// `RUSTCRAFT_OPT_BIOMEZOOMMEMO` (read once; `=0`: old path): the blur zoom of a block read
@@ -206,6 +220,8 @@ pub const CLOUD_RANGE: i32 = 128;
 #[derive(Default)]
 pub struct EnvState {
     pub env: Env,
+    /// Dimension type of the current world (registry name).
+    pub dimension_type: String,
     probe: Probe,
     rain_fog: f32,
     pub water_vision: WaterVision,
@@ -447,9 +463,22 @@ impl EnvState {
         self.plains
     }
 
-    /// Entering a world (login or respawn).
-    pub fn join(&mut self, d: &rc_data::VersionData, dimension: &str, biomes: &[String], flat: bool) {
-        self.env = Env::new(d, dimension, biomes);
+    /// Water poured here evaporates: the Nether's dimension type, the only one that says so.
+    pub fn water_evaporates(&self) -> bool {
+        self.dimension_type == "minecraft:the_nether"
+    }
+
+    /// Entering the world `world` (login or change of dimension), of the dimension type `dimension`.
+    pub fn join(
+        &mut self,
+        d: &rc_data::VersionData,
+        dimension: &str,
+        world: &str,
+        biomes: &[String],
+        flat: bool,
+    ) {
+        self.env = Env::new(d, dimension, world, biomes);
+        dimension.clone_into(&mut self.dimension_type);
         self.probe.reset();
         self.rain_fog = 0.0;
         self.flat = flat;

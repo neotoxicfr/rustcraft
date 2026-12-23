@@ -1,0 +1,66 @@
+{
+    respawn: {pitch: 0.0f, pos: [I; 1, 64, 2], dimension: "minecraft:overworld", forced: 1b, yaw: 45.0f},
+    ShoulderEntityLeft: {equipment: {body: {count: 1, id: "minecraft:iron_chain"}}, id: "minecraft:parrot"},
+    RootVehicle: {
+        Entity: {Passengers: [{id: "minecraft:villager", VillagerDataFinalized: 1b}], id: "minecraft:pig"},
+        Attach: [I; 1, 2, 3, 4]
+    },
+    Health: 20.0f,
+    equipment: {
+        mainhand: {count: 1, id: "minecraft:iron_chain"},
+        head: {count: 1, id: "minecraft:iron_chain"},
+        feet: {count: 1, id: "minecraft:iron_chain"},
+        chest: {count: 1, id: "minecraft:iron_chain"},
+        other: {count: 1, id: "minecraft:chain"},
+        saddle: {count: 1, id: "minecraft:iron_chain"},
+        legs: {count: 1, id: "minecraft:iron_chain"},
+        body: {count: 1, id: "minecraft:iron_chain"},
+        offhand: {count: 1, id: "minecraft:iron_chain"}
+    },
+    Dimension: "minecraft:overworld",
+    recipeBook: {
+        isGuiOpen: 0b,
+        recipes: ["minecraft:quartz_slab_from_quartz_block_stonecutting"],
+        toBeDisplayed: ["minecraft:stone_brick_wall_from_stone_stonecutting"]
+    },
+    Pos: [0.5d, 64.0d, 0.5d],
+    ender_pearls: [
+        {
+            Passengers: [{id: "minecraft:zombie_villager", VillagerDataFinalized: 1b}],
+            id: "minecraft:ender_pearl"
+        }
+    ],
+    EnderItems: [{count: 1, Slot: 0b, id: "minecraft:iron_chain"}],
+    DataVersion: 4314,
+    Inventory: [
+        {count: 1, Slot: 0b, id: "minecraft:iron_chain"},
+        {count: 1, Slot: 1b, id: "minecraft:chain_command_block"},
+        {count: 1, id: "minecraft:iron_chain"},
+        {
+            count: 1,
+            Slot: 2b,
+            components: {"minecraft:consumable": {consume_seconds: 2.0f, animation: "trident"}},
+            id: "minecraft:trident"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {"minecraft:consumable": {animation: "eat"}},
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            Slot: 4b,
+            components: {
+                consumable: {animation: "spear"},
+                "!minecraft:consumable": {animation: "spear"},
+                "minecraft:consumable": {}
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    ShoulderEntityRight: {
+        CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+        id: "minecraft:parrot"
+    }
+}

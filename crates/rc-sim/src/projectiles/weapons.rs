@@ -10,7 +10,7 @@ use super::{PKind, Pickup, Proj};
 use crate::items::{component, remove_component, set_component};
 use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
-use crate::player::Stack;
+use crate::player::{BODY_SLOT, SADDLE_SLOT, Stack};
 use crate::server::Server;
 
 /// Degrees → radians factor in single float: `π / 180`.
@@ -39,7 +39,7 @@ pub fn firework_has_explosion(s: &Stack) -> bool {
 /// component leaves the field out (its default value).
 fn flight_duration(s: &Stack) -> i32 {
     match component(s, "minecraft:fireworks") {
-        Some(f) => f.get("flight_duration").and_then(Nbt::as_i64).unwrap_or(0) as i32,
+        Some(f) => i32::from(crate::items::flight_duration(f)),
         None => 1,
     }
 }
@@ -184,7 +184,8 @@ impl Server {
         true
     }
 
-    /// Click of a rocket on a block; true if handled.
+    /// Click of a rocket or a map on a block; true when the item was used (a map refused by the
+    /// banner is not, and does nothing else).
     pub(crate) fn proj_use_on(&mut self, hand: i32, pos: [i32; 3], face: usize, at: [f32; 3]) -> bool {
         let slot = self.hand_slot(hand);
         let Some(s) = self.slots[slot].clone() else { return false };
@@ -201,12 +202,12 @@ impl Server {
             return false;
         }
         if map {
-            let ok = self.map_use_on_banner(slot, pos);
-            if ok {
+            let used = self.map_use_on_banner(slot, pos);
+            if used == crate::maps::BannerUse::Done {
                 self.award_stat("minecraft:used", &s.id, 1);
                 self.apply_after_use_effects(slot, &s);
             }
-            return ok;
+            return used == crate::maps::BannerUse::Done;
         }
         let d = super::physics::FACES[face.min(5)];
         let c = [
@@ -285,8 +286,8 @@ impl Server {
                 return Some((Some(slot), s.clone()));
             }
         }
-        // Inventory: hotbar (0-8) then main storage (9-35), then off hand.
-        for slot in (36..45).chain(9..36).chain([45]) {
+        // The whole inventory: hotbar, bag, then feet, legs, chest, head, off hand, body and saddle.
+        for slot in (36..45).chain(9..36).chain([8, 7, 6, 5, 45, BODY_SLOT, SADDLE_SLOT]) {
             if let Some(s) = &self.slots[slot]
                 && is_arrow(s)
             {
@@ -425,12 +426,7 @@ impl Server {
             }
         }
         if kind == PKind::Arrow {
-            let color = if component(&p.item, "minecraft:potion_contents").is_some() {
-                super::hits::potion_color(&p.item)
-            } else {
-                -1
-            };
-            p.set_meta(11, Meta::Int(color));
+            p.set_meta(11, Meta::Int(super::hits::arrow_color(&p.item)));
         }
         p
     }
@@ -492,15 +488,11 @@ impl Server {
     /// Addition, then spawn effects (flame) of the stack and of
     /// the weapon.
     pub(crate) fn proj_spawn(&mut self, mut p: Proj, pickup: &Stack) {
-        let mut fire = self.ench_spawn_fire(pickup, &p);
+        self.projectile_spawned_effects(&mut p, pickup);
         if let Some(w) = p.weapon.clone()
             && w.id != pickup.id
         {
-            fire = fire.max(self.ench_spawn_fire(&w, &p));
-        }
-        if fire > 0 && p.fire < fire {
-            p.fire = fire;
-            p.sync_fire_flag();
+            self.projectile_spawned_effects(&mut p, &w);
         }
         self.proj_add(p);
     }
@@ -542,10 +534,19 @@ impl Server {
         false
     }
 
-    /// Charge duration (1.25 s modified by quick charge).
-    fn charge_duration(&self, w: &Stack) -> i32 {
+    /// Charge duration of the crossbow `w` (1.25 s modified by its enchantments).
+    pub(crate) fn charge_duration(&self, w: &Stack) -> i32 {
         let d = self.ench_value(w, "minecraft:crossbow_charge_time", 1.25, &super::ench::Ctx::default());
-        (d * 20.0).floor() as i32
+        (d.max(0.0) * 20.0).floor() as i32
+    }
+
+    /// Loading sound `part` ("start", "mid", "end") of the crossbow `w`: that of its enchantments, which
+    /// may leave one out, otherwise `default`.
+    pub(crate) fn charging_sound(&self, w: &Stack, part: &str, default: &str) -> Option<String> {
+        match self.ench_highest(w, "minecraft:crossbow_charging_sounds") {
+            Some(v) => v[part].as_str().map(str::to_owned),
+            None => Some(default.to_owned()),
+        }
     }
 
     /// Use tick of the items in use (crossbow: sounds and loading).
@@ -565,22 +566,15 @@ impl Server {
             return;
         }
         let w = w.clone();
-        let sounds = self.ench_highest(&w, "minecraft:crossbow_charging_sounds");
-        let snd = |k: &str, d: &str| -> Option<String> {
-            match &sounds {
-                Some(v) => v[k].as_str().map(str::to_owned),
-                None => Some(d.to_owned()),
-            }
-        };
         if start {
             self.proj_player.xbow_sounds.0 = true;
-            if let Some(s) = snd("start", "minecraft:item.crossbow.loading_start") {
+            if let Some(s) = self.charging_sound(&w, "start", "minecraft:item.crossbow.loading_start") {
                 self.play_sound(&s, 7, self.pos, 0.5, 1.0);
             }
         }
         if middle {
             self.proj_player.xbow_sounds.1 = true;
-            if let Some(s) = snd("mid", "minecraft:item.crossbow.loading_middle") {
+            if let Some(s) = self.charging_sound(&w, "mid", "minecraft:item.crossbow.loading_middle") {
                 self.play_sound(&s, 7, self.pos, 0.5, 1.0);
             }
         }
@@ -593,7 +587,7 @@ impl Server {
                 if let Some(st) = &mut self.slots[slot] {
                     set_component(st, "minecraft:charged_projectiles", list);
                 }
-                if let Some(s) = snd("end", "minecraft:item.crossbow.loading_end") {
+                if let Some(s) = self.charging_sound(&w, "end", "minecraft:item.crossbow.loading_end") {
                     let pitch = 1.0 / (self.life.rng.next_float() * 0.5 + 1.0) + 0.2;
                     self.play_sound(&s, 7, self.pos, 1.0, pitch);
                 }
@@ -682,7 +676,9 @@ impl Server {
             return true;
         }
         self.s8_used(&s.id); // S9
-        // Impulse: the client pushes the player; the server arms the spin attack.
+        // Impulse: the client pushes the player; the server does the same to the velocity it keeps,
+        // without sending it, and arms the spin attack.
+        self.player_add_velocity(rc_physics::riptide_push(self.yaw, self.pitch, r));
         self.proj_player.spin = 20;
         self.proj_player.spin_damage = 8.0;
         self.proj_player.spin_item = self.slots[slot].clone();
@@ -693,6 +689,7 @@ impl Server {
         if self.on_ground {
             self.pos[1] += self.player_carried([0.0, f64::from(1.199_999_9_f32), 0.0])[1];
             self.on_ground = false;
+            self.life.attrs.motion.told_on_ground(false);
         }
         self.send_living_flags();
         self.play_sound(&sound, 7, self.pos, 1.0, 1.0);
@@ -872,13 +869,14 @@ impl Server {
         p
     }
 
-    /// Rocket used while gliding: attached to the player.
+    /// Rocket used while gliding: attached to the player, whose leads all break.
     fn firework_use(&mut self, hand: i32) -> bool {
         if !self.proj_player.fall_flying {
             return false;
         }
         let slot = self.hand_slot(hand);
         let Some(s) = self.slots[slot].clone() else { return false };
+        self.break_leads_held_by_player();
         let mut one = s.clone();
         one.count = 1;
         let mut p = self.new_firework(self.pos, one, Some(self.uuid), false);
@@ -926,7 +924,7 @@ impl Server {
         self.glider_slot()
     }
 
-    /// Slot carrying a usable glider (not about to break).
+    /// Slot carrying a usable glider: an item that goes there, not about to break.
     fn glider_slot(&self) -> Option<usize> {
         // Presence only, nothing built: read at every tick of a flight.
         let glider = |s: &Stack| {
@@ -934,7 +932,11 @@ impl Server {
                 || component(s, "!minecraft:glider").is_none()
                     && !self.life.items.defaults(&s.id)["minecraft:glider"].is_null()
         };
-        (5..9).find(|&i| self.slots[i].as_ref().is_some_and(|s| glider(s) && !self.next_damage_breaks(s)))
+        let worn = crate::attrs::SLOTS.iter().enumerate().find(|&(k, slot)| {
+            self.equip_stack(k)
+                .is_some_and(|s| glider(s) && self.stack_equips_to(s, slot) && !self.next_damage_breaks(s))
+        });
+        worn.map(|(k, _)| crate::player::equipment_slot(self.held, k))
     }
 
     /// Gliding: fall bounded, vibration at the 10th tick of the flight and every 10 ticks, glider

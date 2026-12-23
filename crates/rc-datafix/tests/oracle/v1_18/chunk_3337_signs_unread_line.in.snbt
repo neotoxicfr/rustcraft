@@ -1,0 +1,18 @@
+{
+    DataVersion: 3337,
+    block_entities: [
+        {
+            id: "minecraft:sign",
+            Text1: 5,
+            Text2: "{\"text\":\"x\"}",
+            FilteredText1: "{\"text\":\"x\"}"
+        },
+        {
+            id: "minecraft:hanging_sign",
+            Text2: "{\"text\":\"x\"}",
+            FilteredText2: 5,
+            Color: "red",
+            GlowingText: 1b
+        }
+    ]
+}

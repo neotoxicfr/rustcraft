@@ -848,8 +848,8 @@ impl Server {
         true
     }
 
-    /// Who last attacked (`attack`) or used (`interaction`) an interaction entity: the local
-    /// player if it is them (the game looks the player up by UUID).
+    /// Who last attacked (`attack`) or used (`interaction`) an interaction entity: the player of
+    /// that UUID, looked up among those standing in the entity's world.
     pub(crate) fn interaction_player(&self, e: &Nbt, key: &str) -> Option<E> {
         if kind_of(e) != Some(Kind::Interaction) {
             return None;
@@ -858,7 +858,8 @@ impl Server {
         let action = e.get(key)?;
         action.get("timestamp").and_then(Nbt::as_i64)?;
         let who = crate::nbtio::uuid(action.get("player"))?;
-        (who == self.uuid).then_some(E::Player)
+        let player = self.ent_id(self.player_with_uuid(who)?);
+        self.player_in_world(player, &self.dim.name)
     }
 }
 

@@ -11,7 +11,7 @@ use super::ents::E;
 use super::src::{Fail, Src};
 use super::text::{self, GRAY, jf, lit};
 use super::{Parsed, R, Seg, args};
-use crate::player::Stack;
+use crate::player::{BODY_SLOT, SADDLE_SLOT, Stack};
 use crate::server::Server;
 use crate::tr;
 
@@ -629,6 +629,7 @@ impl Server {
     pub(crate) fn after_rule_change(&mut self, key: &str) {
         match key {
             "minecraft:advance_time" => self.send_time(true),
+            "minecraft:spectators_generate_chunks" => self.generation_follows_players_everywhere(),
             "minecraft:reduced_debug_info" => {
                 // Each player receives the event on their own entity (guests included).
                 let ev = if self.rule(key, false) { 22 } else { 23 };
@@ -863,19 +864,7 @@ impl Server {
             let mut st = proto.clone();
             st.count = size;
             let creative = self.game_mode == 1;
-            // Remainder not stored (the game drops what found no room, even after a
-            // partial store); in creative everything is absorbed.
-            let like = |sv: &Self| -> i32 {
-                sv.slots.iter().flatten().filter(|t| t.id == st.id && t.components == st.components).map(|t| t.count).sum()
-            };
-            let before = like(self);
-            let _ = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st.clone(), creative);
-            let left = if creative { 0 } else { size - (like(self) - before) };
-            let rest = (left > 0).then(|| {
-                let mut r = st.clone();
-                r.count = left;
-                r
-            });
+            let rest = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st, creative);
             // Item and sound in the player's own world, even under `execute in`.
             match rest {
                 None => self.in_players_world(|sv| {
@@ -929,10 +918,10 @@ impl Server {
     /// `clear` on the installed player: the items removed (or counted when `counting`).
     fn clear_installed_player(&mut self, pred: Option<&super::itempred::ItemPred>, max: i32, counting: bool) -> i32 {
         // Game order: inventory in its internal order (hotbar, storage, armor from the feet
-        // to the head, offhand), then crafting grid, then the item on the cursor.
+        // to the head, offhand, body, saddle), then crafting grid, then the item on the cursor.
         // The remainder to remove is `maxCount − already removed` (−1 − n stays unlimited).
         let mut n = 0;
-        let order = (36..45).chain(9..36).chain([8, 7, 6, 5, 45]).chain(1..5);
+        let order = (36..45).chain(9..36).chain([8, 7, 6, 5, 45, BODY_SLOT, SADDLE_SLOT]).chain(1..5);
         for i in order {
             let Some(st) = self.slots[i].clone() else { continue };
             let r = self.clear_stack(&st, pred, max - n, counting);
@@ -966,16 +955,17 @@ impl Server {
         n
     }
 
-    /// Item dropped by `give`: in front of the player,
-    /// without a thrower, pickup delay and age imposed.
+    /// Item dropped by `give`: in front of the player, without a thrower, pickup delay and age
+    /// imposed; the surplus (no age imposed) is reserved to the player.
     fn give_drop(&mut self, stack: Stack, pickup_delay: i32, age: Option<i32>) {
         let before = self.life.drops.len();
         self.drop_from_player_with(stack, false);
         if self.life.drops.len() > before
             && let Some(d) = self.life.drops.last_mut()
         {
-            (d.thrower, d.thrown_by) = (None, None);
             d.pickup_delay = pickup_delay;
+            let reserved_for = age.is_none().then_some(self.uuid);
+            d.kept.update(|k| (k.thrown_by, k.reserved_for) = (None, reserved_for));
             if let Some(a) = age {
                 d.age = a;
             }
@@ -1449,7 +1439,7 @@ impl Server {
 
     /// Particle and its options (`name{…}`), decoded like the game's codecs (see
     /// `decode_particle`).
-    fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_proto_v777::entity::Particle, Fail> {
+    pub(crate) fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_proto_v777::entity::Particle, Fail> {
         // Registry identifiers through the name index (`RUSTCRAFT_OPT_NAMEINDEX`).
         let kind = self.data.particle_types().and_then(|r| r.id(name)).map_or(0, |i| i as i32);
         let block_state = |v: &Nbt| self.states.state_of(&self.data, v).map(|s| s as i32);
@@ -1681,6 +1671,7 @@ pub fn rule_default(key: &str) -> &'static str {
         "max_command_sequence_length" => "65536",
         "max_command_forks" => "65536",
         "max_block_modifications" => "32768",
+        "max_minecart_speed" => "8",
         "max_snow_accumulation_height" => "1",
         "players_nether_portal_creative_delay" => "0",
         "players_nether_portal_default_delay" => "80",

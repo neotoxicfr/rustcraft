@@ -1,0 +1,116 @@
+{
+    palette: [],
+    DataVersion: 1927,
+    size: [1, 1, 1],
+    entities: [],
+    blocks: [
+        {
+            nbt: {
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            EntityTag: {
+                                Passengers: [
+                                    {
+                                        VillagerData: {level: 0},
+                                        Gossips: [{Type: "golem"}],
+                                        id: "minecraft:villager",
+                                        Offers: {Recipes: [{}, {}, {}, {}]}
+                                    },
+                                    {id: "minecraft:zombie_villager"}
+                                ],
+                                id: "minecraft:fox",
+                                HandItems: [
+                                    {
+                                        id: "minecraft:red_banner",
+                                        Count: 1b,
+                                        tag: {
+                                            BlockEntityTag: {
+                                                CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}",
+                                                id: "minecraft:banner"
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            EntityTag: {
+                                Passengers: [
+                                    {
+                                        VillagerData: {level: 0},
+                                        Gossips: [{Type: "golem"}],
+                                        id: "minecraft:villager",
+                                        Offers: {Recipes: [{}, {}, {}, {}]}
+                                    },
+                                    {id: "minecraft:zombie_villager"}
+                                ],
+                                id: "minecraft:cow",
+                                HandItems: [
+                                    {
+                                        id: "minecraft:red_banner",
+                                        Count: 1b,
+                                        tag: {
+                                            BlockEntityTag: {
+                                                CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}",
+                                                id: "minecraft:banner"
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            Items: [
+                                {
+                                    id: "minecraft:white_banner",
+                                    Count: 1b,
+                                    tag: {
+                                        EntityTag: {
+                                            Passengers: [
+                                                {
+                                                    VillagerData: {level: 0},
+                                                    Gossips: [{Type: "golem"}],
+                                                    id: "minecraft:villager",
+                                                    Offers: {Recipes: [{}, {}, {}, {}]}
+                                                },
+                                                {id: "minecraft:zombie_villager"}
+                                            ],
+                                            id: "minecraft:fox",
+                                            HandItems: [
+                                                {
+                                                    id: "minecraft:red_banner",
+                                                    Count: 1b,
+                                                    tag: {
+                                                        BlockEntityTag: {
+                                                            CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}",
+                                                            id: "minecraft:banner"
+                                                        }
+                                                    }
+                                                }
+                                            ]
+                                        },
+                                        display: {Name: "{\"translate\":\"block.minecraft.ominous_banner\"}"}
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            pos: [0, 0, 0],
+            state: 0
+        }
+    ]
+}

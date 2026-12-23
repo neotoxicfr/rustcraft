@@ -1,0 +1,85 @@
+{
+    DataVersion: 1631,
+    Level: {
+        Status: "postprocessed",
+        isLightOn: 1b,
+        Entities: [
+            {
+                id: "minecraft:villager",
+                Profession: 0,
+                Career: 1,
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        },
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        }
+                    ]
+                }
+            },
+            {
+                id: "minecraft:villager",
+                Profession: 0,
+                Career: 1,
+                CareerLevel: 3,
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "minecraft:wheat", Count: 20b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        }
+                    ]
+                }
+            },
+            {id: "minecraft:zombie_villager", Profession: 3, Career: 3, CareerLevel: 2},
+            {
+                id: "minecraft:ocelot",
+                CatType: 3,
+                Owner: "",
+                OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"
+            },
+            {
+                id: "minecraft:item",
+                Item: {
+                    id: "minecraft:white_banner",
+                    Count: 1b,
+                    tag: {
+                        display: {
+                            Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}",
+                            Lore: ["x"]
+                        },
+                        BlockEntityTag: {
+                            CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                        }
+                    }
+                }
+            }
+        ],
+        TileEntities: [
+            {
+                id: "minecraft:banner",
+                CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+            }
+        ]
+    }
+}

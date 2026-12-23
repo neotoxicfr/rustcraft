@@ -1,0 +1,17 @@
+{
+    respawn: {pos: [I; 1, 2, 3], dimension: 5},
+    sleeping_pos: [I; 1, 2, 3],
+    equipment: {
+        head: {id: "minecraft:iron_helmet"},
+        feet: {count: 1, FallDistance: 1.0f, id: "minecraft:iron_boots"}
+    },
+    RootVehicle: {
+        Entity: {
+            sleeping_pos: [I; 1, 2, 3],
+            equipment: {feet: {count: 1, id: "minecraft:dirt"}},
+            id: "minecraft:pig"
+        }
+    },
+    DataVersion: 4311,
+    Inventory: [{Slot: 256100}, {count: 1, id: "minecraft:stone"}]
+}

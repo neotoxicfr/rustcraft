@@ -1,0 +1,104 @@
+{
+    Level: {
+        Status: "liquid_carvers",
+        zPos: -1,
+        xPos: 2,
+        Sections: [
+            {
+                BlockStates: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 201216, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Properties: {facing: "north"}, Name: "minecraft:trapped_chest"},
+                    {Properties: {facing: "south"}, Name: "minecraft:trapped_chest"},
+                    {Name: "minecraft:chest"}
+                ],
+                Y: 4b
+            },
+            {
+                BlockStates: [L; 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                Palette: [
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:stone"},
+                    {Properties: {facing: "north"}, Name: "minecraft:trapped_chest"}
+                ],
+                Y: 5b
+            },
+            {
+                BlockStates: [I; 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Properties: {facing: "west"}, Name: "minecraft:trapped_chest"}
+                ],
+                Y: 2b
+            },
+            {
+                BlockStates: [L; 1048576, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Properties: {facing: "east"}, Name: "minecraft:trapped_chest"}
+                ]
+            },
+            {
+                BlockStates: [L; 1, 2, 3],
+                Palette: [{Name: "minecraft:air"}, {Name: "trapped_chest"}, {Name: 5}, {}],
+                Y: 6b
+            },
+            {BlockStates: [L; 1], Palette: 5, Y: 7b},
+            {Y: 8b}
+        ],
+        TileEntities: [
+            {
+                x: 35,
+                y: 65,
+                z: -14,
+                Items: [{Slot: 0b, id: "minecraft:red_dye", Count: 1b}],
+                id: "minecraft:trapped_chest"
+            },
+            {
+                x: 36,
+                y: 65,
+                z: -14,
+                Items: [{Slot: 0b, id: "minecraft:oak_sign", Count: 2b}],
+                id: "minecraft:chest"
+            },
+            {x: 36, y: 65, z: -14, id: "minecraft:sign"},
+            {x: 34.9d, y: 65s, z: -14L, id: "minecraft:trapped_chest"},
+            {
+                x: 44,
+                BurnTime: 5s,
+                y: 80,
+                z: -16,
+                Items: [{Slot: 0b, id: "minecraft:red_dye", Count: 1b}],
+                id: "minecraft:trapped_chest"
+            },
+            {x: 45, y: 80, z: -16, id: "minecraft:chest"},
+            {x: 32, y: 32, z: -16, id: "minecraft:trapped_chest"},
+            {x: 67, y: 65, z: -14, id: "minecraft:trapped_chest"},
+            {x: 37, y: 0, z: -16, id: "minecraft:trapped_chest"},
+            {x: 37, y: 0, z: -16, id: "minecraft:trapped_chest"},
+            {x: 37, y: 0, z: -16, id: "minecraft:trapped_chest"},
+            {x: 37, y: 0, z: -16, id: "minecraft:trapped_chest"},
+            {x: 37, y: 0, z: -16, id: "minecraft:trapped_chest"},
+            {x: 37, y: 0, z: -16, id: "minecraft:trapped_chest"},
+            {x: 37, y: 0, z: -16, id: "minecraft:trapped_chest"},
+            {x: 37, y: 0, z: -16, id: "mymod:thing"},
+            {x: 37, y: 0, z: -16},
+            {id: "minecraft:chest"}
+        ]
+    },
+    DataVersion: 1623
+}

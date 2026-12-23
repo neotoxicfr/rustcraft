@@ -685,6 +685,7 @@ impl Server {
         }
         let Some(target) = pos else {
             self.on_ground = on_ground;
+            self.life.attrs.motion.told_on_ground(on_ground);
             self.proj_player.horizontal_collision = horizontal_collision;
             // Rotation only: counted by the guests' speed check.
             if self.teleport.is_none() && self.lan_move_too_fast(None) {
@@ -813,6 +814,7 @@ impl Server {
         self.pos = target;
         self.last_good = target;
         self.on_ground = on_ground;
+        self.life.attrs.motion.told_on_ground(on_ground);
         self.proj_player.horizontal_collision = horizontal_collision;
     }
 
@@ -933,7 +935,9 @@ impl Server {
                 let air = self.view().is_air(state);
                 let mut progress = 1.0;
                 if !air {
-                    // Hit of the block (egg, note, ore), then progress from the previous state.
+                    // Enchantments of the main hand on the block, its own reaction to the hit (egg,
+                    // note, ore), then progress from the previous state.
+                    self.player_weapon_hits_block(pos, state);
                     self.block_attack(pos, state);
                     progress = self.mine_gain(state);
                 }
@@ -1078,8 +1082,8 @@ impl Server {
         // Loot, wear, experience and container contents (block entity still there), then
         // removal: linked halves, remaining fluid and notifications (`blocks::placement`).
         self.on_block_broken(pos, state);
-        self.player_destroy(pos);
-        if self.game_mode != 1 {
+        let removed = self.player_destroy(pos);
+        if removed && self.game_mode != 1 {
             self.player_destroyed(pos, state, tool.as_ref());
         }
         true
@@ -1216,6 +1220,7 @@ impl Server {
         let Some(mut stack) = self.clone_item(pos, state, with_data) else { return };
         if with_data && let Some(be) = self.be_get(pos) {
             block_data_on_item(&mut stack, be);
+            crate::items::canonicalize(&mut stack);
         }
         // W8a: choice shared with the entities: in survival, the item already carried
         // is selected or brought back to the hotbar; in creative, it is added if missing.
@@ -1307,7 +1312,7 @@ impl Server {
             _ => {}
         }
         let mut st = crate::player::Stack { id, count: 1, components };
-        crate::items::normalize_patch(&mut st);
+        crate::items::canonicalize(&mut st);
         Some(st)
     }
 

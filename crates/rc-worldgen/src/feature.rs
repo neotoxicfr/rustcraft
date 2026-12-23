@@ -7,7 +7,8 @@ use crate::Error;
 use crate::decor::Ctx;
 use crate::decor_blocks::{BlockId, Dir, State};
 use crate::decor_pred::{
-    Blockset, FloatP, IntP, ParseCtx, Pred, Provider, Rule, Weighted, get_f32, get_i32, opt_bool, opt_f32, opt_i32,
+    Blockset, FloatP, IntP, ParseCtx, Pred, Provider, Rule, Weighted, chance, get_bool, get_f32, i32_in, opt_bool,
+    opt_chance, opt_i32, weight, within,
 };
 use crate::decor_rng::DecoRng;
 use crate::json::Json;
@@ -89,8 +90,8 @@ pub struct Geode {
     pub middle: Provider,
     pub outer: Provider,
     pub inner_placements: Vec<State>,
-    pub cannot_replace: u16,
-    pub invalid_blocks: u16,
+    pub cannot_replace: Blockset,
+    pub invalid_blocks: Blockset,
     pub filling_l: f64,
     pub inner_l: f64,
     pub middle_l: f64,
@@ -123,7 +124,7 @@ pub struct Multiface {
 
 #[derive(Debug, Clone)]
 pub struct VegPatch {
-    pub replaceable: u16,
+    pub replaceable: Blockset,
     pub ground: Provider,
     pub vegetation: PlacedId,
     pub ceiling: bool,
@@ -143,7 +144,7 @@ pub struct RootSystem {
     pub level_test_distance: i32,
     pub max_level_deviation: i32,
     pub root_radius: i32,
-    pub root_replaceable: u16,
+    pub root_replaceable: Blockset,
     pub root_provider: Provider,
     pub root_attempts: i32,
     pub root_column_max_height: i32,
@@ -294,6 +295,10 @@ pub enum Feature {
         exit: Option<[i32; 3]>,
         exact: bool,
     },
+    /// Exit portal of the End, open (`active`) or not.
+    EndPodium {
+        active: bool,
+    },
     EndIsland,
     EndPlatform,
     ChorusPlant,
@@ -309,13 +314,13 @@ pub enum Feature {
     ReplaceBlock(Vec<OreTarget>),
     /// 33×33 stone platform (cobblestone at the centre) around (8, 3, 8), "the void" preset.
     VoidStartPlatform,
-    /// Bonus chest (placed at spawn by the server, not by decoration).
+    /// Bonus chest (the one of a new world is placed by the server, `rc-sim`).
     BonusChest,
     Unsupported(String),
 }
 
 /// Registry of the features (configured and placed) read from the data.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Registry {
     pub features: Vec<Feature>,
     pub feature_names: Vec<Option<String>>,
@@ -332,7 +337,7 @@ fn bad(w: impl Into<String>) -> Error {
 
 /// Optional block position (`[x, y, z]`).
 fn opt_pos(j: &Json, key: &str) -> Result<Option<[i32; 3]>, Error> {
-    let Some(v) = j.get(key) else { return Ok(None) };
+    let Some(v) = j.get(key).filter(|v| **v != Json::Null) else { return Ok(None) };
     let Some([x, y, z]) = v.as_array() else { return Err(bad(key)) };
     let axis = |v: &Json| v.as_i32().ok_or_else(|| bad(key));
     Ok(Some([axis(x)?, axis(y)?, axis(z)?]))
@@ -448,10 +453,6 @@ impl Registry {
         let b = c.b;
         let pred = |k: &str, c: &ParseCtx| Pred::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?, c);
         let block_set = |k: &str| Blockset::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?, b);
-        let tag_of = |k: &str| -> Result<u16, Error> {
-            let n = j.get(k).and_then(Json::as_str).ok_or_else(|| bad(k.to_owned()))?;
-            b.tag(n).ok_or_else(|| Error::Missing(format!("tag {n}")))
-        };
         Ok(match t {
             "no_op" => Feature::NoOp,
             "overlay" => Feature::Overlay(self.placed_list(j.get("features"), c)?),
@@ -460,7 +461,7 @@ impl Registry {
                 let mut entries = Vec::new();
                 for e in j.get("features").and_then(Json::as_array).ok_or_else(|| bad("features"))? {
                     let p = self.placed_ref(e.get("feature").ok_or_else(|| bad("feature"))?, c)?;
-                    entries.push((get_f32(e, "chance")?, p));
+                    entries.push((chance(e, "chance")?, p));
                 }
                 let default = self.placed_ref(j.get("default").ok_or_else(|| bad("default"))?, c)?;
                 Feature::RandomSelector { entries, default }
@@ -475,28 +476,31 @@ impl Registry {
                 let mut items = Vec::new();
                 for e in j.get("features").and_then(Json::as_array).ok_or_else(|| bad("features"))? {
                     let p = self.placed_ref(e.get("data").ok_or_else(|| bad("data"))?, c)?;
-                    items.push((p, get_i32(e, "weight")?));
+                    items.push((p, weight(e)?));
                 }
-                Feature::WeightedRandom(Weighted::new(items))
+                Feature::WeightedRandom(Weighted::read(items)?)
             }
             "simple_block" => Feature::SimpleBlock {
                 provider: Provider::parse(j.get("to_place").ok_or_else(|| bad("to_place"))?, c)?,
-                schedule_tick: opt_bool(j, "schedule_tick", false),
+                schedule_tick: opt_bool(j, "schedule_tick", false)?,
             },
             "block_column" => {
                 let mut layers = Vec::new();
                 for l in j.get("layers").and_then(Json::as_array).ok_or_else(|| bad("layers"))? {
                     layers.push(BlockColumnLayer {
-                        height: IntP::parse(l.get("height").ok_or_else(|| bad("height"))?)?,
+                        height: IntP::field(l, "height", 0, i32::MAX)?,
                         provider: Provider::parse(l.get("provider").ok_or_else(|| bad("provider"))?, c)?,
                     });
                 }
                 Feature::BlockColumn(Box::new(BlockColumn {
                     layers,
-                    dir: Dir::from_name(j.get("direction").and_then(Json::as_str).unwrap_or("up"))
+                    dir: j
+                        .get("direction")
+                        .and_then(Json::as_str)
+                        .and_then(Dir::from_name)
                         .ok_or_else(|| bad("direction"))?,
                     allowed: pred("allowed_placement", c)?,
-                    prioritize_tip: opt_bool(j, "prioritize_tip", false),
+                    prioritize_tip: get_bool(j, "prioritize_tip")?,
                 }))
             }
             "ore" | "scattered_ore" => {
@@ -509,102 +513,117 @@ impl Registry {
                 }
                 let o = Box::new(Ore {
                     targets,
-                    size: get_i32(j, "size")?,
-                    discard: opt_f32(j, "discard_chance_on_air_exposure", 0.0),
+                    size: i32_in(j, "size", 0, 64)?,
+                    discard: chance(j, "discard_chance_on_air_exposure")?,
                 });
                 if t == "ore" { Feature::Ore(o) } else { Feature::ScatteredOre(o) }
             }
             "disk" => Feature::Disk(Box::new(Disk {
                 provider: Provider::parse(j.get("state_provider").ok_or_else(|| bad("state_provider"))?, c)?,
                 target: pred("target", c)?,
-                radius: IntP::parse(j.get("radius").ok_or_else(|| bad("radius"))?)?,
-                half_height: get_i32(j, "half_height")?,
+                radius: IntP::field(j, "radius", 0, 8)?,
+                half_height: i32_in(j, "half_height", 0, 4)?,
             })),
             "lake" => Feature::Lake(Box::new(Lake {
                 fluid: Provider::parse(j.get("fluid").ok_or_else(|| bad("fluid"))?, c)?,
                 barrier: Provider::parse(j.get("barrier").ok_or_else(|| bad("barrier"))?, c)?,
-                can_place: j.get("can_place_feature").map_or(Ok(Pred::True), |p| Pred::parse(p, c))?,
-                can_replace_air_fluid: j
-                    .get("can_replace_with_air_or_fluid")
-                    .map_or(Ok(Pred::True), |p| Pred::parse(p, c))?,
-                can_replace_barrier: j.get("can_replace_with_barrier").map_or(Ok(Pred::True), |p| Pred::parse(p, c))?,
+                can_place: pred("can_place_feature", c)?,
+                can_replace_air_fluid: pred("can_replace_with_air_or_fluid", c)?,
+                can_replace_barrier: pred("can_replace_with_barrier", c)?,
             })),
             "spring_feature" => {
                 let st = j.get("state").ok_or_else(|| bad("state"))?;
                 let name =
-                    st.get("Name").or_else(|| st.get("id")).and_then(Json::as_str).ok_or_else(|| bad("fluid"))?;
-                let block = match name.strip_prefix("minecraft:").unwrap_or(name) {
-                    "water" | "flowing_water" => "water",
-                    "lava" | "flowing_lava" => "lava",
+                    st.get("id").and_then(Json::as_str).ok_or_else(|| bad("fluid"))?;
+                let (block, flowing) = match name.strip_prefix("minecraft:").unwrap_or(name) {
+                    "water" => ("water", false),
+                    "flowing_water" => ("water", true),
+                    "lava" => ("lava", false),
+                    "flowing_lava" => ("lava", true),
                     x => return Err(bad(format!("source fluid {x}"))),
                 };
                 let bid = b.block_id(block).ok_or_else(|| bad("fluid"))?;
+                // Level of the block for the fluid state: a source is 0 whatever its properties. A
+                // flowing fluid is of amount 1 and falling unless its properties say otherwise.
+                let property = |k: &str| st.get("properties").and_then(|p| p.get(k)).and_then(Json::as_str);
+                let amount = ["1", "2", "3", "4", "5", "6", "7", "8"].iter().position(|v| property("level") == Some(v));
+                let falling = if property("falling") == Some("false") { 0 } else { 8 };
+                let level = if flowing { 7 - amount.unwrap_or(0) as i32 + falling } else { 0 };
                 Feature::Spring(Box::new(Spring {
-                    state: b.default_state(bid),
-                    requires_below: opt_bool(j, "requires_block_below", true),
-                    rock_count: opt_i32(j, "rock_count", 4),
-                    hole_count: opt_i32(j, "hole_count", 1),
+                    state: b.with_int(b.default_state(bid), b.prop("level").ok_or_else(|| bad("level"))?, level),
+                    requires_below: opt_bool(j, "requires_block_below", true)?,
+                    rock_count: opt_i32(j, "rock_count", 4)?,
+                    hole_count: opt_i32(j, "hole_count", 1)?,
                     valid: Blockset::parse(j.get("valid_blocks").ok_or_else(|| bad("valid_blocks"))?, b)?,
                 }))
             }
             "underwater_magma" => Feature::UnderwaterMagma {
-                range: get_i32(j, "floor_search_range")?,
-                radius: get_i32(j, "placement_radius_around_floor")?,
-                prob: get_f32(j, "placement_probability_per_valid_position")?,
+                range: i32_in(j, "floor_search_range", 0, 512)?,
+                radius: i32_in(j, "placement_radius_around_floor", 0, 64)?,
+                prob: chance(j, "placement_probability_per_valid_position")?,
             },
             "monster_room" => Feature::MonsterRoom,
             "geode" => Feature::Geode(Box::new(crate::feature_geode::parse(j, c)?)),
             "freeze_top_layer" => Feature::FreezeTopLayer,
             "multiface_growth" => Feature::Multiface(Box::new(Multiface {
                 block: {
-                    let n = j.get("block").and_then(Json::as_str).unwrap_or("minecraft:glow_lichen");
-                    b.block_id(n).ok_or_else(|| Error::Missing(format!("block {n}")))?
+                    // The blocks that spread over several faces, the only ones that can grow so.
+                    let n = j.get("block").and_then(Json::as_str).ok_or_else(|| bad("block"))?;
+                    let block = b.block_id(n).ok_or_else(|| Error::Missing(format!("block {n}")))?;
+                    if !["glow_lichen", "sculk_vein"].iter().any(|k| b.block_id(k) == Some(block)) {
+                        return Err(bad(format!("{n} does not spread over faces")));
+                    }
+                    block
                 },
-                search_range: opt_i32(j, "search_range", 10),
-                floor: opt_bool(j, "can_place_on_floor", false),
-                ceiling: opt_bool(j, "can_place_on_ceiling", false),
-                wall: opt_bool(j, "can_place_on_wall", false),
-                chance: opt_f32(j, "chance_of_spreading", 0.5),
+                search_range: within("search_range", opt_i32(j, "search_range", 10), 1..=64)?,
+                floor: opt_bool(j, "can_place_on_floor", false)?,
+                ceiling: opt_bool(j, "can_place_on_ceiling", false)?,
+                wall: opt_bool(j, "can_place_on_wall", false)?,
+                chance: opt_chance(j, "chance_of_spreading", 0.5)?,
                 can_be_placed_on: Blockset::parse(
                     j.get("can_be_placed_on").ok_or_else(|| bad("can_be_placed_on"))?,
                     b,
                 )?,
             })),
             "vegetation_patch" | "waterlogged_vegetation_patch" => Feature::VegPatch(Box::new(VegPatch {
-                replaceable: tag_of("replaceable")?,
+                replaceable: block_set("replaceable")?,
                 ground: Provider::parse(j.get("ground_state").ok_or_else(|| bad("ground_state"))?, c)?,
                 vegetation: self
                     .placed_ref(j.get("vegetation_feature").ok_or_else(|| bad("vegetation_feature"))?, c)?,
-                ceiling: j.get("surface").and_then(Json::as_str) == Some("ceiling"),
-                depth: IntP::parse(j.get("depth").ok_or_else(|| bad("depth"))?)?,
-                extra_bottom: get_f32(j, "extra_bottom_block_chance")?,
-                vertical_range: get_i32(j, "vertical_range")?,
-                vegetation_chance: get_f32(j, "vegetation_chance")?,
+                ceiling: match j.get("surface").and_then(Json::as_str) {
+                    Some("ceiling") => true,
+                    Some("floor") => false,
+                    _ => return Err(bad("surface")),
+                },
+                depth: IntP::field(j, "depth", 1, 128)?,
+                extra_bottom: chance(j, "extra_bottom_block_chance")?,
+                vertical_range: i32_in(j, "vertical_range", 1, 256)?,
+                vegetation_chance: chance(j, "vegetation_chance")?,
                 xz_radius: IntP::parse(j.get("xz_radius").ok_or_else(|| bad("xz_radius"))?)?,
-                extra_edge: get_f32(j, "extra_edge_column_chance")?,
+                extra_edge: chance(j, "extra_edge_column_chance")?,
                 waterlogged: t == "waterlogged_vegetation_patch",
             })),
             "root_system" => Feature::RootSystem(Box::new(RootSystem {
                 feature: self.placed_ref(j.get("feature").ok_or_else(|| bad("feature"))?, c)?,
-                required_space: get_i32(j, "required_vertical_space_for_tree")?,
-                level_test_distance: opt_i32(j, "level_test_distance", 0),
-                max_level_deviation: opt_i32(j, "max_level_deviation", 0),
-                root_radius: get_i32(j, "root_radius")?,
-                root_replaceable: tag_of("root_replaceable")?,
+                required_space: i32_in(j, "required_vertical_space_for_tree", 1, 64)?,
+                level_test_distance: i32_in(j, "level_test_distance", 0, 16)?,
+                max_level_deviation: i32_in(j, "max_level_deviation", 0, 64)?,
+                root_radius: i32_in(j, "root_radius", 1, 64)?,
+                root_replaceable: block_set("root_replaceable")?,
                 root_provider: Provider::parse(
                     j.get("root_state_provider").ok_or_else(|| bad("root_state_provider"))?,
                     c,
                 )?,
-                root_attempts: get_i32(j, "root_placement_attempts")?,
-                root_column_max_height: get_i32(j, "root_column_max_height")?,
-                hanging_radius: get_i32(j, "hanging_root_radius")?,
-                hanging_span: get_i32(j, "hanging_roots_vertical_span")?,
+                root_attempts: i32_in(j, "root_placement_attempts", 1, 256)?,
+                root_column_max_height: i32_in(j, "root_column_max_height", 1, 4096)?,
+                hanging_radius: i32_in(j, "hanging_root_radius", 1, 64)?,
+                hanging_span: i32_in(j, "hanging_roots_vertical_span", 1, 16)?,
                 hanging_provider: Provider::parse(
                     j.get("hanging_root_state_provider").ok_or_else(|| bad("hanging_root_state_provider"))?,
                     c,
                 )?,
-                hanging_attempts: get_i32(j, "hanging_root_placement_attempts")?,
-                allowed_water: get_i32(j, "allowed_vertical_water_for_tree")?,
+                hanging_attempts: i32_in(j, "hanging_root_placement_attempts", 1, 256)?,
+                allowed_water: i32_in(j, "allowed_vertical_water_for_tree", 1, 64)?,
                 allowed_tree_position: pred("allowed_tree_position", c)?,
             })),
             "block_pile" => {
@@ -619,14 +638,14 @@ impl Registry {
                     Some(d @ (Dir::Up | Dir::Down)) => d,
                     _ => return Err(bad("single_block_pillar: direction must be up or down")),
                 },
-                chance: opt_f32(j, "chance_to_continue", 1.0),
+                chance: opt_chance(j, "chance_to_continue", 1.0)?,
                 cap: match j.get("cap_feature") {
                     Some(p) => Some(self.placed_ref(p, c)?),
                     None => None,
                 },
             })),
             "vines" => Feature::Vines,
-            "bamboo" => Feature::Bamboo(get_f32(j, "probability")?),
+            "bamboo" => Feature::Bamboo(chance(j, "probability")?),
             "blue_ice" => Feature::BlueIce,
             "iceberg" => Feature::Iceberg(b.parse_state(j.get("state").ok_or_else(|| bad("state"))?)?),
             "spike" => Feature::Spike {
@@ -638,7 +657,7 @@ impl Registry {
                 red: t == "huge_red_mushroom",
                 cap: Provider::parse(j.get("cap_provider").ok_or_else(|| bad("cap_provider"))?, c)?,
                 stem: Provider::parse(j.get("stem_provider").ok_or_else(|| bad("stem_provider"))?, c)?,
-                foliage_radius: opt_i32(j, "foliage_radius", 2),
+                foliage_radius: opt_i32(j, "foliage_radius", 2)?,
                 can_place_on: pred("can_place_on", c)?,
             })),
             "coral_tree" => Feature::CoralTree(self.placed_ref(j.get("feature").ok_or_else(|| bad("feature"))?, c)?),
@@ -649,62 +668,62 @@ impl Registry {
                 base: b.parse_state(j.get("base_block").ok_or_else(|| bad("base_block"))?)?,
                 pointed: b.block(b.parse_state(j.get("pointed_block").ok_or_else(|| bad("pointed_block"))?)?),
                 replaceable: block_set("replaceable_blocks")?,
-                taller: opt_f32(j, "chance_of_taller_generation", 0.2),
-                directional: opt_f32(j, "chance_of_directional_spread", 0.7),
-                r2: opt_f32(j, "chance_of_spread_radius2", 0.5),
-                r3: opt_f32(j, "chance_of_spread_radius3", 0.5),
+                taller: opt_chance(j, "chance_of_taller_generation", 0.2)?,
+                directional: opt_chance(j, "chance_of_directional_spread", 0.7)?,
+                r2: opt_chance(j, "chance_of_spread_radius2", 0.5)?,
+                r3: opt_chance(j, "chance_of_spread_radius3", 0.5)?,
             })),
             "speleothem_cluster" => Feature::SpeleothemCluster(Box::new(SpeleothemCluster {
                 base: b.parse_state(j.get("base_block").ok_or_else(|| bad("base_block"))?)?,
                 pointed: b.block(b.parse_state(j.get("pointed_block").ok_or_else(|| bad("pointed_block"))?)?),
                 replaceable: block_set("replaceable_blocks")?,
-                search_range: get_i32(j, "floor_to_ceiling_search_range")?,
-                height: IntP::parse(j.get("height").ok_or_else(|| bad("height"))?)?,
-                radius: IntP::parse(j.get("radius").ok_or_else(|| bad("radius"))?)?,
-                max_diff: get_i32(j, "max_stalagmite_stalactite_height_diff")?,
-                height_deviation: get_i32(j, "height_deviation")?,
-                layer_thickness: IntP::parse(
-                    j.get("speleothem_block_layer_thickness").ok_or_else(|| bad("speleothem_block_layer_thickness"))?,
-                )?,
-                density: FloatP::parse(j.get("density").ok_or_else(|| bad("density"))?)?,
-                wetness: FloatP::parse(j.get("wetness").ok_or_else(|| bad("wetness"))?)?,
-                chance_at_max: get_f32(j, "chance_of_speleothem_at_max_distance_from_center")?,
-                max_edge: get_i32(j, "max_distance_from_edge_affecting_chance_of_speleothem")?,
-                max_center: get_i32(j, "max_distance_from_center_affecting_height_bias")?,
+                search_range: i32_in(j, "floor_to_ceiling_search_range", 1, 512)?,
+                height: IntP::field(j, "height", 1, 128)?,
+                radius: IntP::field(j, "radius", 1, 128)?,
+                max_diff: i32_in(j, "max_stalagmite_stalactite_height_diff", 0, 64)?,
+                height_deviation: i32_in(j, "height_deviation", 1, 64)?,
+                layer_thickness: IntP::field(j, "speleothem_block_layer_thickness", 0, 128)?,
+                density: FloatP::field(j, "density", 0.0, 2.0)?,
+                wetness: FloatP::field(j, "wetness", 0.0, 2.0)?,
+                chance_at_max: chance(j, "chance_of_speleothem_at_max_distance_from_center")?,
+                max_edge: i32_in(j, "max_distance_from_edge_affecting_chance_of_speleothem", 1, 64)?,
+                max_center: i32_in(j, "max_distance_from_center_affecting_height_bias", 1, 64)?,
             })),
             "large_dripstone" => Feature::LargeDripstone(Box::new(LargeDripstone {
                 replaceable: block_set("replaceable_blocks")?,
-                search_range: opt_i32(j, "floor_to_ceiling_search_range", 30),
-                column_radius: {
-                    let r = IntP::parse(j.get("column_radius").ok_or_else(|| bad("column_radius"))?)?;
-                    // The wind may shift a column by 16 blocks less its radius.
-                    if r.min_value() < 1 || r.max_value() > 16 {
-                        return Err(bad("column_radius outside 1..=16"));
-                    }
-                    r
-                },
-                height_scale: FloatP::parse(j.get("height_scale").ok_or_else(|| bad("height_scale"))?)?,
-                ratio: get_f32(j, "max_column_radius_to_cave_height_ratio")?,
-                stalactite_bluntness: FloatP::parse(
-                    j.get("stalactite_bluntness").ok_or_else(|| bad("stalactite_bluntness"))?,
+                search_range: within(
+                    "floor_to_ceiling_search_range",
+                    opt_i32(j, "floor_to_ceiling_search_range", 30),
+                    1..=512,
                 )?,
-                stalagmite_bluntness: FloatP::parse(
-                    j.get("stalagmite_bluntness").ok_or_else(|| bad("stalagmite_bluntness"))?,
+                // The wind may shift a column by 16 blocks less its radius.
+                column_radius: IntP::field(j, "column_radius", 1, 16)?,
+                height_scale: FloatP::field(j, "height_scale", 0.0, 20.0)?,
+                ratio: within(
+                    "max_column_radius_to_cave_height_ratio",
+                    get_f32(j, "max_column_radius_to_cave_height_ratio"),
+                    0.1..=1.0,
                 )?,
-                wind_speed: FloatP::parse(j.get("wind_speed").ok_or_else(|| bad("wind_speed"))?)?,
-                min_radius_for_wind: get_i32(j, "min_radius_for_wind")?,
-                min_bluntness_for_wind: get_f32(j, "min_bluntness_for_wind")?,
+                stalactite_bluntness: FloatP::field(j, "stalactite_bluntness", 0.1, 10.0)?,
+                stalagmite_bluntness: FloatP::field(j, "stalagmite_bluntness", 0.1, 10.0)?,
+                wind_speed: FloatP::field(j, "wind_speed", 0.0, 2.0)?,
+                min_radius_for_wind: i32_in(j, "min_radius_for_wind", 0, 100)?,
+                min_bluntness_for_wind: within(
+                    "min_bluntness_for_wind",
+                    get_f32(j, "min_bluntness_for_wind"),
+                    0.0..=5.0,
+                )?,
             })),
             "block_blob" => Feature::BlockBlob {
                 state: b.parse_state(j.get("state").ok_or_else(|| bad("state"))?)?,
                 can_place_on: pred("can_place_on", c)?,
             },
             "sculk_patch" => Feature::SculkPatch(SculkPatch {
-                charge_count: get_i32(j, "charge_count")?,
-                amount_per_charge: get_i32(j, "amount_per_charge")?,
-                spread_attempts: get_i32(j, "spread_attempts")?,
-                growth_rounds: get_i32(j, "growth_rounds")?,
-                spread_rounds: get_i32(j, "spread_rounds")?,
+                charge_count: i32_in(j, "charge_count", 1, 32)?,
+                amount_per_charge: i32_in(j, "amount_per_charge", 1, 500)?,
+                spread_attempts: i32_in(j, "spread_attempts", 1, 64)?,
+                growth_rounds: i32_in(j, "growth_rounds", 0, 8)?,
+                spread_rounds: i32_in(j, "spread_rounds", 0, 8)?,
             }),
             "delta_feature" => Feature::Delta(Box::new(crate::feature_nether::parse_delta(j, c)?)),
             "huge_fungus" => Feature::HugeFungus(Box::new(crate::feature_nether::parse_fungus(j, c)?)),
@@ -716,17 +735,18 @@ impl Registry {
             "stepped_column_cluster" => Feature::SteppedColumns(Box::new(crate::feature_nether::parse_columns(j, c)?)),
             "end_spike" => Feature::EndSpike(crate::feature_end::EndSpikes {
                 spikes: crate::feature_end::parse_spikes(j)?,
-                crystal_invulnerable: opt_bool(j, "crystal_invulnerable", false),
+                crystal_invulnerable: opt_bool(j, "crystal_invulnerable", false)?,
                 crystal_beam_target: opt_pos(j, "crystal_beam_target")?,
             }),
-            "end_gateway" => Feature::EndGateway { exit: opt_pos(j, "exit")?, exact: opt_bool(j, "exact", false) },
+            "end_gateway" => Feature::EndGateway { exit: opt_pos(j, "exit")?, exact: get_bool(j, "exact")? },
+            "end_podium" => Feature::EndPodium { active: opt_bool(j, "active", false)? },
             "end_island" => Feature::EndIsland,
             "end_platform" => Feature::EndPlatform,
             "chorus_plant" => Feature::ChorusPlant,
-            "template" => Feature::Template(Box::new(crate::feature_templ::TemplateCfg::parse(j)?)),
-            "fossil" => Feature::Fossil(Box::new(crate::feature_templ::FossilCfg::parse(j)?)),
+            "template" => Feature::Template(Box::new(crate::feature_templ::TemplateCfg::parse(j, c)?)),
+            "fossil" => Feature::Fossil(Box::new(crate::feature_templ::FossilCfg::parse(j, c)?)),
             "fill_layer" => Feature::FillLayer {
-                height: get_i32(j, "height")?,
+                height: i32_in(j, "height", 0, 4064)?,
                 state: b.parse_state(j.get("state").ok_or_else(|| bad("state"))?)?,
             },
             "replace_single_block" => {
@@ -815,6 +835,7 @@ pub fn place_feature(cx: &mut Ctx, id: FeatureId, rng: &mut DecoRng, p: [i32; 3]
         Feature::SteppedColumns(c) => crate::feature_nether::stepped_columns(cx, c, rng, p),
         Feature::EndSpike(s) => crate::feature_end::end_spike(cx, s, rng, p),
         Feature::EndGateway { exit, exact } => crate::feature_end::end_gateway(cx, p, *exit, *exact),
+        Feature::EndPodium { active } => crate::feature_end::end_podium(cx, p, *active),
         Feature::EndIsland => crate::feature_end::end_island(cx, rng, p),
         Feature::EndPlatform => crate::feature_end::end_platform(cx, p),
         Feature::ChorusPlant => crate::feature_end::chorus_plant(cx, rng, p),
@@ -840,8 +861,7 @@ pub fn place_feature(cx: &mut Ctx, id: FeatureId, rng: &mut DecoRng, p: [i32; 3]
         Feature::FillLayer { height, state } => crate::feature_basic::fill_layer(cx, *height, *state, p),
         Feature::ReplaceBlock(t) => crate::feature_basic::replace_single_block(cx, t, rng, p),
         Feature::VoidStartPlatform => crate::feature_basic::void_start_platform(cx, p),
-        // Placed by the server at world creation (`rc-sim`), never by a step.
-        Feature::BonusChest => false,
+        Feature::BonusChest => crate::feature_basic::bonus_chest(cx, rng, p),
         Feature::Unsupported(name) => {
             cx.note_missing(name);
             false

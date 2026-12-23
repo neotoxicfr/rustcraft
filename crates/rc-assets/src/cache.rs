@@ -1003,9 +1003,10 @@ const KEEP_SNAP: usize = 2;
 /// and the decoder version, pinned by the lock file), stack semantics, and
 /// this module (file layout: table, entries, kinds, listing codec). Forgetting to
 /// bump `FORMAT` therefore cannot make a snapshot of another layout be read back.
-const SNAP_SOURCES: [&[u8]; 4] = [
+const SNAP_SOURCES: [&[u8]; 5] = [
     include_bytes!("texture.rs"),
     include_bytes!("source.rs"),
+    include_bytes!("../../rc-data/src/pack_zip.rs"),
     include_bytes!("../../../Cargo.lock"),
     include_bytes!("cache.rs"),
 ];

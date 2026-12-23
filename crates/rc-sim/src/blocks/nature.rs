@@ -287,7 +287,7 @@ impl Server {
             let (dx, dy, dz) = (pos[0] - f64::from(p[0]), pos[1] - f64::from(p[1]), pos[2] - f64::from(p[2]));
             game_mode != 3 && (dx * dx + dy * dy + dz * dz).sqrt() < r
         };
-        (self.player_stands_here() && near(self.pos, self.game_mode))
+        (self.player_present_here() && near(self.pos, self.game_mode))
             || self.lan_others_here().any(|c| near(c.pos, c.game_mode))
     }
 
@@ -314,20 +314,7 @@ impl Server {
 
     /// State of the fire placed at `p`.
     pub(crate) fn fire_state_for(&self, p: P) -> u32 {
-        let v = self.view();
-        let b = self.get(below(p));
-        if self.tag_id(crate::tag_bits::TagId::SoulFireBaseBlocks, v.block(b)) {
-            return v.default_state(self.bs.t.id.soul_fire);
-        }
-        let mut s = v.default_state(self.bs.t.id.fire);
-        if !self.can_burn(b) && !(v.sturdy(b, Dir::Up) && self.lid_bears(below(p), Dir::Up)) {
-            for d in Dir::ALL {
-                if d != Dir::Down {
-                    s = v.set_bool(s, d.key(), self.can_burn(self.get(rel(p, d))));
-                }
-            }
-        }
-        s
+        self.fire_state_at(p)
     }
 
     pub(crate) fn fire_on_place(&mut self, s: u32, p: P, old: u32) {
@@ -741,6 +728,7 @@ impl Server {
             Kind::Snow => {
                 if self.light_at(p, false) > 11 {
                     self.remove_block(p, false);
+                    self.game_event_block("minecraft:block_destroy", p, None, Some(s));
                 }
             }
             Kind::Farmland => {
@@ -1237,6 +1225,24 @@ pub(crate) trait NatureRules: BlockReader {
             return 0;
         }
         self.table().fire.get(self.view().block(s) as usize).map_or(0, |f| f.1)
+    }
+
+    /// State of the fire placed at `p`, joined to what burns around it.
+    fn fire_state_at(&self, p: P) -> u32 {
+        let v = self.view();
+        let b = self.get(below(p));
+        if self.tag_id(crate::tag_bits::TagId::SoulFireBaseBlocks, v.block(b)) {
+            return v.default_state(self.table().id.soul_fire);
+        }
+        let mut s = v.default_state(self.table().id.fire);
+        if !self.can_burn(b) && !(v.sturdy(b, Dir::Up) && self.lid_bears(below(p), Dir::Up)) {
+            for d in Dir::ALL {
+                if d != Dir::Down {
+                    s = v.set_bool(s, d.key(), self.can_burn(self.get(rel(p, d))));
+                }
+            }
+        }
+        s
     }
 
     fn can_burn(&self, s: u32) -> bool {

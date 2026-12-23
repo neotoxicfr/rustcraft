@@ -3,6 +3,8 @@
 use super::*;
 use crate::Tables;
 
+mod ecarts_m27;
+
 const AIR: u32 = 0;
 const STONE: u32 = 1;
 const WATER: u32 = 2;

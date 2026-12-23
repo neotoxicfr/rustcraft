@@ -1,0 +1,30 @@
+{
+    Level: {
+        Entities: [
+            {
+                SpawnData: {
+                    Items: [{id: "minecraft:cooked_fish"}, {Damage: 50s, id: "minecraft:spawn_egg"}],
+                    id: "minecraft:chest_minecart",
+                    UUIDMost: 4295098371L,
+                    UUIDLeast: 1125899906842629L,
+                    Health: 3.0f,
+                    HandItems: [{id: "minecraft:potion", tag: {Potion: "minecraft:water"}}]
+                },
+                id: "minecraft:spawner_minecart",
+                SpawnPotentials: [
+                    {
+                        Entity: {Profession: 2, VillagerProfession: 3, id: "minecraft:zombie_villager"}
+                    },
+                    {Entity: {id: "minecraft:arrow"}},
+                    {
+                        Entity: {
+                            SaddleItem: {Damage: 0s, Count: 1b, id: "minecraft:saddle"},
+                            id: "minecraft:donkey",
+                            Saddle: 1b
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+}

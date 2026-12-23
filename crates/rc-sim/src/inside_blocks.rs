@@ -292,12 +292,63 @@ pub(crate) fn each_cell_between(
 
 // ---------- Movements of the tick ----------
 
+/// Cell crossed by a movement: itself, the two ends of the segment that crosses it, and the step of the
+/// traversal that reaches it.
+pub(crate) type Crossed = ([i32; 3], [f64; 3], [f64; 3], i32);
+
 /// Recorded movement: start, arrival, wanted movement (axis order of the traversal).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Move {
     pub(crate) from: [f64; 3],
     pub(crate) to: [f64; 3],
     wanted: Option<[f64; 3]>,
+}
+
+impl Move {
+    /// A movement in a straight line, whatever its axes.
+    pub(crate) fn straight(from: [f64; 3], to: [f64; 3]) -> Move {
+        Move { from, to, wanted: None }
+    }
+
+    /// Cells crossed by a box (half-width `half`, height `h`) that makes this movement, in the order of
+    /// the traversal, once per segment (one per axis, or the straight line).
+    pub(crate) fn cells(&self, half: f64, h: f64, out: &mut Vec<Crossed>) {
+        let eps = f64::from(1.0e-5f32);
+        let mut seen = Seen::default();
+        let mut walk = |from: [f64; 3], to: [f64; 3], max: i32| -> i32 {
+            let at = Aabb {
+                min: [to[0] - half + eps, to[1] + eps, to[2] - half + eps],
+                max: [to[0] + half - eps, to[1] + h - eps, to[2] + half - eps],
+            };
+            let mut last = 0;
+            each_cell_stepped(from, to, &at, &mut seen, &mut |p, step| {
+                if step >= max {
+                    return false;
+                }
+                last = step;
+                out.push((p, from, to, step));
+                true
+            });
+            last + 1
+        };
+        let mut left = MAX_STEPS;
+        match self.wanted {
+            Some(w) if self.from != self.to => {
+                let order = if w[0].abs() < w[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
+                let mut p = self.from;
+                for a in order.into_iter().filter(|&a| self.from[a] != self.to[a]) {
+                    let mut q = p;
+                    q[a] = self.to[a];
+                    left -= walk(p, q, left);
+                    p = q;
+                }
+            }
+            _ => left -= walk(self.from, self.to, MAX_STEPS),
+        }
+        if left <= 0 {
+            walk(self.to, self.to, 1);
+        }
+    }
 }
 
 /// Movements of an entity's tick (at most 100: the two oldest are merged);
@@ -321,9 +372,14 @@ impl Moves {
         self.list.clear();
     }
 
+    /// Forgets the last movement recorded (a push whose blocks were already seen).
+    pub(crate) fn forget_last(&mut self) {
+        self.list.pop();
+    }
+
     /// Movements to traverse: those of the tick, completed up to `pos` (or from `old` to `pos`
     /// if nothing was recorded); the list starts empty again.
-    fn finish(&mut self, old: [f64; 3], pos: [f64; 3], out: &mut Vec<Move>) {
+    pub(crate) fn finish(&mut self, old: [f64; 3], pos: [f64; 3], out: &mut Vec<Move>) {
         out.clear();
         out.append(&mut self.list);
         match out.last() {
@@ -514,6 +570,7 @@ pub(crate) struct DecoMove {
     pub size: [f64; 2],
     /// Falling from above 2.5 blocks (the powder snow rule).
     pub falling: bool,
+    pub on_ground: bool,
 }
 
 impl DecoMove {
@@ -993,7 +1050,7 @@ impl Server {
                         self.deco_sound_at(d.index, "minecraft:entity.generic.burn", 0.4, pitch, false);
                     }
                     // Only a shulker bullet is hurt by lava.
-                    Who::Proj(p, _) if !p.silent => {
+                    Who::Proj(p, _) if !p.kept.silent => {
                         let pitch = 2.0 + p.rng.next_float() * 0.4;
                         self.world_sound("minecraft:entity.generic.burn", p.kind.sound_source(), p.pos, 0.4, pitch);
                     }
@@ -1309,7 +1366,7 @@ impl Server {
             // Fire damage on a fire-immune item: refused (resistance to "in fire").
             Who::Item(d) => {
                 let fire = self.dmg_tag(ty, "minecraft:is_fire");
-                !(fire && self.item_resists(&d.stack, "minecraft:in_fire")) && self.item_hurt_ent(d, ty, amount, false)
+                !(fire && self.item_resists(&d.stack, "minecraft:in_fire")) && self.item_hurt_ent(d, ty, amount)
             }
             Who::Orb(o) => self.orb_hurt_ent(o, ty, amount),
             Who::Proj(p, _) => self.proj_hurt(p),

@@ -144,6 +144,7 @@ fn dimension_state_stays_with_its_world() {
         owner: None,
         removed: false,
         rank: 0,
+        kept: Default::default(),
         observers: Default::default(),
     };
     p.s.mobs.ill.fangs.push(fangs(9001, 5, false));

@@ -111,6 +111,9 @@ impl App {
         if self.positioned {
             self.cooldowns.tick();
         }
+        if let Some(r) = &self.renderer {
+            crate::commands::set_language(&r.gui.lang);
+        }
         self.commands_tick();
         self.hud_extra.tick();
         self.front.loading_tick(); // loading screen: smoothed progress
@@ -137,8 +140,7 @@ impl App {
         self.tick_audio();
         entity_render::set_game_time(self.env.env.clocks.game_time);
         // World thunderstorm: world with weather, thunder > 0.9.
-        let weather_ok = self.env.has_sky && !self.dimension.ends_with("the_end");
-        entity_render::set_thundering(weather_ok && self.env.env.weather.thunder() > 0.9);
+        entity_render::set_thundering(self.env.env.thundering());
         profiler::pop_push("entities");
         {
             let view =

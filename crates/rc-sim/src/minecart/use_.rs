@@ -2,7 +2,6 @@
 //! breaking, contents dropped, menus, loot, passengers
 //! (player and mobs), dismounting, placing on a rail.
 
-use rc_client::Event;
 use rc_data::PropKey;
 use smallvec::SmallVec;
 
@@ -56,8 +55,13 @@ impl Server {
             }
             return;
         }
+        let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
         match c.kind {
-            CKind::Boat(_) => self.boat_use(c),
+            CKind::Boat(_) => {
+                if !self.boat_leash_interact(c, slot) {
+                    self.boat_use(c);
+                }
+            }
             CKind::Rideable => {
                 if !self.sneaking && !c.is_vehicle() && self.player_start_riding_cart(c) {
                     self.mobs.interaction_swing = InteractSwing::ServerOnly;
@@ -73,7 +77,6 @@ impl Server {
             }
             CKind::Furnace => {
                 self.mobs.interaction_swing = InteractSwing::Predicted;
-                let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
                 let fuel = self.slots[slot].as_ref().is_some_and(|s| self.item_tag(&s.id, "minecraft:furnace_minecart_fuel"));
                 if fuel && c.fuel + 3600 <= 32000 {
                     c.fuel += 3600;
@@ -111,73 +114,48 @@ impl Server {
         true
     }
 
+    /// Player hit on minecart `c` (held outside its list), the game's player attack on an entity that
+    /// is not a living one: no critical hit, no statistic nor weapon wear, a plain push instead of
+    /// the knockback.
     fn player_attack_cart(&mut self, c: &mut Cart) {
-        let weapon = self.player_weapon();
-        let mut base = self.player_base_damage();
-        let speed = self.player_attribute("minecraft:attack_speed");
-        let delay = (1.0 / speed * 20.0) as f32;
-        let scale = ((self.mobs.attack_ticker as f32 + 0.5) / delay).clamp(0.0, 1.0);
-        // Sharpness: the only weapon bonus valid against any entity.
-        let sharp = weapon.as_ref().map_or(0, |w| self.life.items.enchantment(w, "minecraft:sharpness"));
-        let ench = if sharp > 0 { 0.5 * sharp as f32 + 0.5 } else { 0.0 };
-        let magic = scale * ench;
-        base *= 0.2 + scale * scale * 0.8;
-        self.mobs.attack_ticker = 0;
-        if base <= 0.0 && magic <= 0.0 {
-            return;
-        }
-        let full = scale > 0.9;
-        let sprint_kb = self.life.vit.sprinting && full;
-        if sprint_kb {
-            self.world_sound("minecraft:entity.player.attack.knockback", 7, self.pos, 1.0, 1.0);
-        }
-        // G5-F04: damage source of the weapon; the mace's fall bonus counts against any entity (its
-        // smash effects and fall reset only follow a hit on a living one).
-        let fall = self.life.vit.fall;
-        let smash = weapon.as_ref().is_some_and(|w| w.id == crate::mace::MACE)
-            && crate::mace::can_smash(fall, self.proj_player.fall_flying);
-        let ty = self.weapon_damage_type(weapon.as_ref(), smash, "minecraft:player_attack");
-        if smash {
+        let Some(mut swing) = self.player_swing_start(crate::ench_fx::Side::Cart(c)) else { return };
+        // G5-F04: the mace's fall bonus counts against any entity (its smash effects and fall reset
+        // only follow a hit on a living one).
+        if swing.smash {
             let me = crate::progress::pred::Who::E(crate::commands::ents::E::Player);
             let mut own = self.life.rng;
-            let ctx = self.damage_ctx(&ty, me, c.pos, Some(me), true);
-            base += self.mace_bonus(weapon.as_ref(), fall, true, &ctx, &mut own);
+            let ctx = self.damage_ctx(&swing.ty, me, c.pos, Some(me), true);
+            swing.base += self.mace_bonus(swing.weapon.as_ref(), swing.fall, true, &ctx, &mut own);
         }
-        let total = base + magic;
-        // Never a critical hit against a non-living entity.
-        let sweep = self.sweep_allowed(full, false, sprint_kb, weapon.as_ref());
-        let hurt = self.cart_hurt(c, &ty, total, Some(Ent::Player));
-        if hurt {
-            let kb_ench = weapon.as_ref().map_or(0, |w| self.life.items.enchantment(w, "minecraft:knockback")) as f32;
-            let kb = kb_ench + if sprint_kb { 0.5 } else { 0.0 };
-            if kb > 0.0 {
-                let r = self.yaw * crate::mobs::mth::DEG;
-                let (s, co) = (crate::mobs::mth::sin(r), crate::mobs::mth::cos(r));
-                c.vel[0] += f64::from(-s * kb);
-                c.vel[1] += 0.1;
-                c.vel[2] += f64::from(co * kb);
-                c.needs_sync = true;
-                self.life.vit.sprinting = false;
-            }
-            if sweep {
-                self.world_sound("minecraft:entity.player.attack.sweep", 7, self.pos, 1.0, 1.0);
-                self.sweep_attack(&c.bbox(), None, base, scale, &ty, weapon.as_ref());
-            } else {
-                let s = if full { "minecraft:entity.player.attack.strong" } else { "minecraft:entity.player.attack.weak" };
-                self.world_sound(s, 7, self.pos, 1.0, 1.0);
-            }
-            if magic > 0.0 {
-                let _ = self.send(Event::Entity(rc_client::EntityEvent::Animate { id: c.id, action: 2 }));
-            }
-            // Non-living target: the player forgets their last victim (wolf that helps them).
-            self.set_last_hurt_mob(Some(Ent::Player), None);
-            // G5-F04: the weapon's after-hit effects still run on a non-living target (Wind Burst).
-            self.player_weapon_post_attack(crate::commands::ents::E::Other(c.id), c.pos, &ty, weapon.as_ref());
-            let invul = self.abilities().invulnerable;
-            self.life.vit.exhaust(0.1, invul);
-        } else {
+        swing.sweep = self.sweep_allowed(swing.full, false, swing.sprint_knockback, swing.weapon.as_ref());
+        if !self.cart_hurt(c, &swing.ty, swing.total(), Some(Ent::Player)) {
             self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
+            return;
         }
+        let kb = self.player_swing_knockback(&swing, crate::ench_fx::Side::Cart(c));
+        if kb > 0.0 {
+            let r = self.yaw * crate::mobs::mth::DEG;
+            let (s, co) = (crate::mobs::mth::sin(r), crate::mobs::mth::cos(r));
+            c.vel[0] += f64::from(-s * kb);
+            c.vel[1] += 0.1;
+            c.vel[2] += f64::from(co * kb);
+            c.needs_sync = true;
+            self.player_gave_knockback();
+        }
+        self.player_swing_feedback(&swing, c.id, &c.bbox());
+        // Non-living target: the player forgets their last victim (wolf that helps them).
+        self.set_last_hurt_mob(Some(Ent::Player), None);
+        // G5-F04: the weapon's after-hit effects still run on a non-living target (fire, wind burst).
+        let mut hit = crate::ench_fx::Hit {
+            ty: &swing.ty,
+            victim: crate::ench_fx::Side::Cart(c),
+            attacker: Some(crate::ench_fx::Side::Player),
+            proj: None,
+            direct: true,
+        };
+        self.post_attack(&mut hit, swing.weapon.as_ref());
+        let invul = self.abilities().invulnerable;
+        self.life.vit.exhaust(0.1, invul);
     }
 
     /// A lightning bolt strikes `area`: each minecart whose box touches it takes the common strike
@@ -207,7 +185,7 @@ impl Server {
             return true;
         }
         // TNT minecart hit by a flaming arrow: explosion (handled by the projectile).
-        if c.invulnerable && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
+        if (c.invulnerable || c.invulnerable_time > 0) && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
             let creative = by == Some(Ent::Player) && self.game_mode == 1;
             if !creative {
                 return false;
@@ -272,7 +250,7 @@ impl Server {
 
     /// Item dropped at the minecart's position (no offset), default
     /// delay.
-    fn cart_spawn_at_location(&mut self, c: &Cart, s: Stack) {
+    pub(crate) fn cart_spawn_at_location(&mut self, c: &Cart, s: Stack) {
         self.spawn_item_random(c.pos, s, 10);
     }
 
@@ -282,12 +260,14 @@ impl Server {
         self.game_event_src("minecraft:entity_die", c.pos, Some(Src::Other), None);
     }
 
-    /// Removal that destroys (killed or discarded): contents dropped by a container.
+    /// Removal that destroys (killed or discarded): contents dropped by a container, then the lead
+    /// of a held boat.
     pub(crate) fn cart_discard(&mut self, c: &mut Cart) {
         if c.removed {
             return;
         }
         c.removed = true;
+        self.entity_scores_removed(c.uuid);
         if c.kind.container_size() > 0 {
             self.cart_unpack_loot(c, false);
             let items: Vec<Stack> = c.items.iter_mut().filter_map(Option::take).collect();
@@ -295,6 +275,7 @@ impl Server {
                 self.drop_contents(c.pos, s);
             }
         }
+        self.boat_leash_drop(c, true);
     }
 
     // ---------- Menus and loot ----------
@@ -302,6 +283,7 @@ impl Server {
     /// Opening of the menu (spectator: refused while the loot is sealed); true if opened.
     pub(crate) fn cart_open_menu(&mut self, c: &mut Cart) -> bool {
         if c.loot.is_some() && self.game_mode == 3 {
+            self.tell_spectator_cannot_open();
             return false;
         }
         self.cart_unpack_loot(c, true);
@@ -400,15 +382,10 @@ impl Server {
         if !self.vehicle_can_add_passenger(c) {
             return false;
         }
-        if self.mobs.mounts.riding.vehicle.is_some() {
-            self.player_stop_riding();
-        }
-        if self.pcart.vehicle.is_some() {
-            self.player_stop_riding_cart();
-        }
+        self.player_gets_off_first();
         self.pcart.vehicle = Some(c.id);
         self.player_stands_up_to_ride();
-        self.prog.ride_started = true; // `started_riding`
+        self.tell_players_aboard(c.id, None);
         // The server puts a player in front of the mobs, so that it pilots a boat.
         let me = self.player_passenger();
         add_player_passenger(&mut c.passengers, me);
@@ -438,7 +415,8 @@ impl Server {
     /// The player gets off their minecart (→ dismount spot).
     pub(crate) fn player_stop_riding_cart(&mut self) {
         let Some(id) = self.pcart.vehicle.take() else { return };
-        self.mobs.mounts.riding.boarding_cooldown = 60;
+        // The delay a passenger gets on leaving is cleared at once for a player.
+        self.mobs.mounts.riding.boarding_cooldown = 0;
         let target = match self.cart_take(id) {
             Some((i, mut c)) => {
                 let me = self.player_passenger();
@@ -483,9 +461,12 @@ impl Server {
         m.mount.vehicle = Some(c.id);
         crate::rides::shulker_lets_go(m);
         c.passengers.push(Passenger::Mob(m.id));
+        self.game_event_src("minecraft:entity_mount", c.pos, Some(Src::Living(Ent::Mob(m.id))), None);
+        // Its lead falls where it stood.
+        self.leash_drop(m, true, true);
         m.set_pos(Self::cart_seat(c, Passenger::Mob(m.id), Some(m)));
         m.old = m.pos();
-        self.game_event_src("minecraft:entity_mount", c.pos, Some(Src::Living(Ent::Mob(m.id))), None);
+        self.tell_players_aboard(c.id, Some(m));
         true
     }
 
@@ -500,7 +481,7 @@ impl Server {
                 }
                 self.pcart.vehicle = Some(c.id);
                 self.player_stands_up_to_ride();
-                self.prog.ride_started = true;
+                self.tell_players_aboard(c.id, None);
                 let me = self.player_passenger();
                 add_player_passenger(&mut c.passengers, me);
                 let seat = Self::cart_seat(&c, me, None);
@@ -514,10 +495,12 @@ impl Server {
                     m.mount.vehicle = Some(c.id);
                     crate::rides::shulker_lets_go(&mut m);
                     c.passengers.push(Passenger::Mob(m.id));
+                    self.leash_drop(&mut m, true, true);
                     m.set_pos(Self::cart_seat(&c, Passenger::Mob(m.id), Some(&m)));
                     m.old = m.pos();
                     m.needs_sync = true;
                     self.mobs.list.put(i, m);
+                    self.tell_players_aboard(c.id, None);
                     true
                 }
                 None => false,
@@ -596,14 +579,15 @@ impl Server {
     }
 
     /// The installed player gets off minecart `c`, out of the list (its entry already gone):
-    /// dismount spot, game event, remount delay. Its own vehicle may already be cleared (a removed
+    /// dismount spot, game event, no remount delay. Its own vehicle may already be cleared (a removed
     /// minecart is no longer found by the player's tick); a player seated elsewhere since stays.
     fn player_leaves_removed_cart(&mut self, c: &Cart) {
         if self.pcart.vehicle.is_some_and(|v| v != c.id) {
             return;
         }
         self.pcart.vehicle = None;
-        self.mobs.mounts.riding.boarding_cooldown = 60;
+        // The delay a passenger gets on leaving is cleared at once for a player.
+        self.mobs.mounts.riding.boarding_cooldown = 0;
         self.tell_left_vehicle(c.id, self.cart_passenger_ids(c));
         let t = self.player_dismount_point(c);
         self.game_event_at("minecraft:entity_dismount", c.pos, Some(Ent::Player));
@@ -720,7 +704,11 @@ impl Server {
     /// otherwise the top of the box.
     pub(crate) fn cart_dismount_location(&self, c: &Cart, poses: &[(f32, f32, &[i32])]) -> [f64; 3] {
         let (dx, dz) = crate::mobs::mth::facing(c.yaw);
-        let fwd = clockwise(if c.flipped { [-dx, -dz] } else { [dx, dz] });
+        // The direction it moves in: its yaw's own for the improved behaviour.
+        let fwd = match self.minecart_improvements {
+            true => [dx, dz],
+            false => clockwise(if c.flipped { [-dx, -dz] } else { [dx, dz] }),
+        };
         let offsets = offsets_for(fwd);
         let v = c.block_pos();
         let w = self.world();
@@ -819,6 +807,10 @@ impl Server {
         let mut c = Cart::new(kind, self.next_entity, pos);
         // Stack components: custom name, custom data, entity data.
         self.apply_stack_to_vehicle(&mut c, item, self.cmd.op > 0);
+        self.improved_cart_placed(&mut c);
+        if self.improved_place_taken(&c) {
+            return None;
+        }
         let id = c.id;
         let below = self.st([clicked[0], clicked[1] - 1, clicked[2]]);
         self.cart_add(c);

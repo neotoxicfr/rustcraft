@@ -1,0 +1,26 @@
+{
+    DataVersion: 4786,
+    Entities: [
+        {
+            id: "minecraft:falling_block",
+            BlockState: {Name: "minecraft:sand", Properties: {a: "b"}},
+            TileEntityData: {id: "minecraft:bed"}
+        },
+        {id: "falling_block", TileEntityData: {id: "bed"}},
+        {id: "minecraft:falling_block", TileEntityData: {id: "minecraft:chest"}},
+        {id: "minecraft:falling_block", TileEntityData: {id: "mymod:thing"}},
+        {
+            id: "minecraft:item",
+            TileEntityData: {id: "minecraft:bed"},
+            Item: {
+                id: "minecraft:pig_spawn_egg",
+                components: {
+                    "minecraft:entity_data": {
+                        id: "minecraft:pig",
+                        Passengers: [{id: "minecraft:falling_block", TileEntityData: {id: "minecraft:bed"}}]
+                    }
+                }
+            }
+        }
+    ]
+}

@@ -5,13 +5,15 @@
 use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
-use crate::commands::cmds_data::{equipment_index, slot_ids};
-use crate::commands::cmds_s9b::{Slot, player_slot};
+use crate::commands::cmds_data::slot_ids;
+use crate::commands::cmds_s9b::{mob_slot, mob_slot_get};
 use crate::commands::ents::E;
+use crate::commands::loose_ents::Loose;
 use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
 use crate::player::Stack;
 use crate::projectiles::Proj;
+use crate::projectiles::cloud::Cloud;
 use crate::randsrc::Rand as _;
 use crate::resource_id::{full_id, id_eq};
 use crate::rng::Rng;
@@ -25,6 +27,8 @@ pub enum Who<'a> {
     E(E),
     Mob(&'a Mob),
     Proj(&'a Proj),
+    /// Effect cloud being ticked (taken out of its list, like a projectile).
+    Cloud(&'a Cloud),
 }
 
 impl<'a> From<E> for Who<'a> {
@@ -115,6 +119,8 @@ pub struct Ctx<'a> {
     pub tool: Option<Option<&'a Stack>>,
     pub block: Option<u32>,
     pub explosion: Option<f32>,
+    /// Whether the effect of an enchantment tied to a place already acts there.
+    pub enchantment_active: Option<bool>,
     /// The conditions reading `this` already answered in the world holding it
     /// ([`Server::answers_about_this`]); empty almost always.
     pub answers_about_this: &'a [AnswerAboutThis],
@@ -168,6 +174,10 @@ impl crate::loot::LootWorld for LootView<'_> {
         self.entities
     }
 
+    fn item_test(&self, p: &Value, s: Option<&Stack>) -> Option<bool> {
+        Some(self.sv.p_item(p, s))
+    }
+
     fn attacker_level(&self, ench: &str) -> i32 {
         self.ctx.attacker.map_or(0, |w| self.sv.w_enchantment_level(w, &full_id(ench)))
     }
@@ -218,12 +228,7 @@ impl crate::loot::LootWorld for LootView<'_> {
     }
 
     fn slots(&self, target: &str, range: &str) -> Option<Vec<Option<Stack>>> {
-        let e = match self.ctx.target_of(target)? {
-            Who::E(e) => e,
-            Who::Mob(m) => E::Mob(m.id),
-            Who::Proj(_) => return Some(Vec::new()),
-        };
-        Some(self.sv.entity_slot_range(e, range).into_iter().map(|s| self.sv.slot_get(s)).collect())
+        Some(self.sv.w_slots(self.ctx.target_of(target)?, range))
     }
 }
 
@@ -267,45 +272,54 @@ impl crate::randsrc::Rand for LocalRand {
 // ---------------------------------------------------------------------------------------------
 // Bounds.
 
-fn num(v: &Value) -> Option<f64> {
-    v.as_f64()
+/// A number, or the byte 0 or 1 of a value written in a command (`{min:1b}`), which its JSON holds
+/// as a boolean.
+pub(crate) fn num(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b))))
 }
 
-/// Integer bounds: a lone number or `{min, max}` (absent: everything).
+/// Whole number, a real cut to an int.
+pub(crate) fn whole(v: &Value) -> Option<i64> {
+    v.as_i64().or_else(|| num(v).map(|n| n as i64))
+}
+
+/// Flag of a pack file or of a command: any number but zero is set (0.5 and 256 too).
+pub(crate) fn flag(v: &Value) -> Option<bool> {
+    num(v).map(|n| n != 0.0)
+}
+
+/// Integer bounds: a lone number or `{min, max}` (absent: everything), reals cut to ints.
 pub fn ints(v: Option<&Value>, x: i64) -> bool {
     match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|m| m as i64 == x),
+        None => true,
         Some(Value::Object(o)) => {
-            o.get("min").and_then(num).is_none_or(|m| x as f64 >= m)
-                && o.get("max").and_then(num).is_none_or(|m| x as f64 <= m)
+            o.get("min").and_then(num).is_none_or(|m| x >= m as i64)
+                && o.get("max").and_then(num).is_none_or(|m| x <= m as i64)
         }
-        _ => true,
+        Some(v) => num(v).is_none_or(|m| m as i64 == x),
     }
 }
 
 /// Real bounds.
 pub fn doubles(v: Option<&Value>, x: f64) -> bool {
     match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|m| m == x),
+        None => true,
         Some(Value::Object(o)) => {
             o.get("min").and_then(num).is_none_or(|m| x >= m) && o.get("max").and_then(num).is_none_or(|m| x <= m)
         }
-        _ => true,
+        Some(v) => num(v).is_none_or(|m| m == x),
     }
 }
 
 /// Real bounds compared to a square.
 pub fn doubles_sqr(v: Option<&Value>, x2: f64) -> bool {
     match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|m| m * m == x2),
+        None => true,
         Some(Value::Object(o)) => {
             o.get("min").and_then(num).is_none_or(|m| x2 >= m * m)
                 && o.get("max").and_then(num).is_none_or(|m| x2 <= m * m)
         }
-        _ => true,
+        Some(v) => num(v).is_none_or(|m| m * m == x2),
     }
 }
 
@@ -322,8 +336,9 @@ pub fn in_set(v: &Value, id: &str, tag: &dyn Fn(&str, &str) -> bool) -> bool {
     }
 }
 
+/// Flag `k`, read by [`flag`].
 fn opt_bool(v: &Value, k: &str) -> Option<bool> {
-    v.get(k).and_then(Value::as_bool)
+    flag(v.get(k)?)
 }
 
 /// Components an entity can carry besides those of its species (named `species/part`).
@@ -404,7 +419,7 @@ pub fn json_eq_nbt(j: &Value, n: &Nbt) -> bool {
 fn nbt_of_json(v: &Value) -> Option<Nbt> {
     match v {
         Value::String(s) => crate::commands::snbt::parse(s).ok(),
-        o => Some(crate::recipes::json_to_nbt(o)),
+        o => Some(crate::items::json_data(o)),
     }
 }
 
@@ -451,7 +466,7 @@ impl Server {
                 return Some(v.clone());
             }
         }
-        self.life.items.default_component(s, name).map(|v| crate::recipes::json_to_nbt(&v))
+        self.life.items.default_component(s, name).map(|v| crate::items::json_data(&v))
     }
 
 }
@@ -521,10 +536,14 @@ item_predicates! {
     /// components (stack, entity, block entity), each read by `comp`.
     fn p_components_of(&self, p: &Value, comp: &dyn Fn(&str) -> Option<Nbt>) -> bool {
         if let Some(Value::Object(exact)) = p.get("components") {
+            // Both sides in the game's form, as it reads them (`{text:"A"}` is "A").
             for (k, want) in exact {
-                match comp(&full_id(k.trim_start_matches('!'))) {
-                    Some(have) if json_eq_nbt(want, &have) => {}
-                    _ => return false,
+                let id = full_id(k.trim_start_matches('!'));
+                let Some(have) = comp(&id) else { return false };
+                let have = crate::items::canonical(&id, &have).unwrap_or(have);
+                let Some(want) = crate::items::canonical(&id, &crate::items::json_data(want)) else { return false };
+                if !crate::items::nbt_eq(&want, &have) {
+                    return false;
                 }
             }
         }
@@ -608,6 +627,8 @@ item_predicates! {
                 nbt_of_json(p).is_some_and(|want| crate::commands::select::nbt_matches(&want, &have))
             }
             "minecraft:container" | "minecraft:bundle_contents" => {
+                // Without the component, false even with nothing asked of the contents
+                // (`clear @s *[container~{}]` must not take the whole inventory).
                 let Some(Nbt::List(l)) = comp(kind) else { return false };
                 let items: Vec<Stack> =
                     l.iter().filter_map(|e| Stack::from_nbt(e.get("item").unwrap_or(e))).collect();
@@ -672,7 +693,7 @@ item_predicates! {
                 let Some(c) = comp(kind) else { return false };
                 let explosions: Vec<&Nbt> = crate::nbtio::list(c.get("explosions")).iter().collect();
                 self.p_coll(p.get("explosions"), &explosions, |w, e| firework_test(w, e))
-                    && ints(p.get("flight_duration"), c.get("flight_duration").and_then(Nbt::as_i64).unwrap_or(0))
+                    && ints(p.get("flight_duration"), i64::from(crate::items::flight_duration(&c)))
             }
             "minecraft:attribute_modifiers" => {
                 // List `{type, id, amount, operation, slot}` (old form `{modifiers: […]}` also read).
@@ -841,9 +862,9 @@ impl Server {
             return false;
         }
         if let Some(n) = b.get("nbt") {
-            let Some(be) = self.be_get(p) else { return false };
+            let Some(be) = self.block_data_view(p) else { return false };
             let Some(want) = nbt_of_json(n) else { return false };
-            if !crate::commands::select::nbt_matches(&want, be) {
+            if !crate::commands::select::nbt_matches(&want, &be) {
                 return false;
             }
         }
@@ -879,18 +900,24 @@ impl Server {
         true
     }
 
-    fn p_fluid(&self, f: &Value, p: [i32; 3]) -> bool {
-        if !self.is_loaded(p) {
-            return false;
-        }
+    /// Identifier of the fluid at `p` (`minecraft:empty` without one).
+    pub(crate) fn fluid_name(&self, p: [i32; 3]) -> &'static str {
         let fl = self.fluid_at(p);
-        let name = match (fl.kind, fl.source) {
+        match (fl.kind, fl.source) {
             (1, true) => "minecraft:water",
             (1, false) => "minecraft:flowing_water",
             (2, true) => "minecraft:lava",
             (2, false) => "minecraft:flowing_lava",
             _ => "minecraft:empty",
-        };
+        }
+    }
+
+    fn p_fluid(&self, f: &Value, p: [i32; 3]) -> bool {
+        if !self.is_loaded(p) {
+            return false;
+        }
+        let fl = self.fluid_at(p);
+        let name = self.fluid_name(p);
         if let Some(set) = f.get("fluids")
             && !self.p_set("minecraft:fluid", set, name)
         {
@@ -950,6 +977,7 @@ impl Server {
             Who::Proj(p) if lend => Cow::Borrowed(p.kind.name()),
             Who::Mob(m) => Cow::Owned(m.kind.info().name.to_owned()),
             Who::Proj(p) => Cow::Owned(p.kind.name().to_owned()),
+            Who::Cloud(c) => Cow::Borrowed(Loose::Cloud(c).type_name()),
         }
     }
 
@@ -958,6 +986,7 @@ impl Server {
             Who::E(e) => self.e_pos(e),
             Who::Mob(m) => m.pos(),
             Who::Proj(p) => p.pos,
+            Who::Cloud(c) => c.pos,
         }
     }
 
@@ -965,7 +994,7 @@ impl Server {
         match w {
             Who::Mob(m) => Some(m),
             Who::E(E::Mob(i)) => self.mobs.mob_ref_any(i),
-            Who::E(_) | Who::Proj(_) => None,
+            Who::E(_) | Who::Proj(_) | Who::Cloud(_) => None,
         }
     }
 
@@ -976,6 +1005,7 @@ impl Server {
             Who::E(e) => self.ent_nbt(e),
             Who::Mob(m) => self.mob_nbt_and_riders(m),
             Who::Proj(p) => self.proj_to_nbt(p),
+            Who::Cloud(c) => self.loose_nbt(Loose::Cloud(c)),
         };
         if let Nbt::Compound(f) = &mut n {
             f.retain(|(k, _)| k != "id");
@@ -992,23 +1022,14 @@ impl Server {
         match w {
             Who::E(E::Player) | Who::Mob(_) => true,
             Who::E(e) => self.ent_is_living(e),
-            Who::Proj(_) => false,
+            Who::Proj(_) | Who::Cloud(_) => false,
         }
     }
 
     /// Equipment: head, chest, legs, feet, body, hand, offhand.
     fn w_equipment(&self, w: Who<'_>, slot: &str) -> Option<Stack> {
         let of_player = |slots: &[Option<Stack>], held: i32| {
-            let i = match slot {
-                "head" => 5,
-                "chest" => 6,
-                "legs" => 7,
-                "feet" => 8,
-                "mainhand" => 36 + held as usize,
-                "offhand" => 45,
-                _ => return None,
-            };
-            slots.get(i).cloned().flatten()
+            slots.get(crate::player::equipment_slot_named(held, slot)?).cloned().flatten()
         };
         match w {
             Who::E(E::Player) => of_player(&self.slots, self.held),
@@ -1124,11 +1145,12 @@ impl Server {
 
     /// Known movement: last move received from the client for the player (or that of what carries
     /// it), that of its rider for a steered mount, velocity otherwise.
-    fn w_velocity(&self, w: Who<'_>) -> [f64; 3] {
+    pub(crate) fn w_velocity(&self, w: Who<'_>) -> [f64; 3] {
         match w {
             Who::E(E::Player) => self.player_known_movement(),
             Who::E(E::OtherPlayer(id)) => self.other_player(id).map_or([0.0; 3], |c| self.other_known_movement(c)),
             Who::Proj(p) => p.vel,
+            Who::Cloud(c) => c.vel,
             Who::E(e) if self.cart_of(e).is_some() => {
                 self.cart_of(e).map_or([0.0; 3], |c| self.known_movement_of_cart(c))
             }
@@ -1155,7 +1177,7 @@ impl Server {
             Who::Mob(m) => m.support,
             Who::E(E::Mob(i)) => self.mobs.mob_ref_any(i).and_then(|m| m.support),
             Who::E(e) => self.cart_of(e).and_then(|c| c.support),
-            Who::Proj(_) => None,
+            Who::Proj(_) | Who::Cloud(_) => None,
         };
         self.on_pos(self.w_pos(w), support, off)
     }
@@ -1267,10 +1289,12 @@ impl Server {
                     .all(|s| v.get(*s).is_none_or(|ip| self.p_item(ip, self.w_equipment(w, s).as_ref())))
             }
             "minecraft:periodic_tick" => {
-                let n = v.as_i64().unwrap_or(1).max(1);
-                let tc = match self.w_mob(w) {
-                    Some(m) => i64::from(m.tick_count),
-                    None => self.tick as i64,
+                let n = whole(v).unwrap_or(1).max(1);
+                let tc = match (self.w_mob(w), w) {
+                    (Some(m), _) => i64::from(m.tick_count),
+                    (None, Who::E(E::Player)) => self.life.vit.age as i64,
+                    (None, Who::E(E::OtherPlayer(id))) => self.other_player(id).map_or(0, |c| c.vit.age as i64),
+                    (None, _) => self.tick as i64,
                 };
                 tc % n == 0
             }
@@ -1280,6 +1304,7 @@ impl Server {
                     Who::E(e) => self.vehicle_of(e),
                     Who::Mob(m) => m.mount.vehicle.map(|i| self.command_entity(i)),
                     Who::Proj(p) => self.rides.vehicle_of(p.id).map(|i| self.command_entity(i)),
+                    Who::Cloud(c) => self.rides.vehicle_of(c.id).map(|i| self.command_entity(i)),
                 };
                 self.p_entity(v, vehicle.map(Who::E), origin)
             }
@@ -1288,6 +1313,7 @@ impl Server {
                     Who::E(e) => self.riders_of(self.ent_id(e)),
                     Who::Mob(m) => &m.mount.passengers,
                     Who::Proj(p) => self.riders_of(p.id),
+                    Who::Cloud(c) => self.riders_of(c.id),
                 };
                 riders.iter().any(|&p| self.p_entity(v, Some(Who::E(self.passenger_entity(p))), origin))
             }
@@ -1296,15 +1322,7 @@ impl Server {
                 Some(Ent::Mob(i)) => self.p_entity(v, Some(Who::E(E::Mob(i))), origin),
                 None => false,
             },
-            "minecraft:team" => {
-                // Found by UUID: evaluated for every entity a selector walks, nothing formatted.
-                let team = match w {
-                    Who::E(e) => self.ent_team(e),
-                    Who::Mob(m) => self.cmd.scores.team_of_uuid(m.uuid),
-                    Who::Proj(p) => self.cmd.scores.team_of_uuid(p.uuid),
-                };
-                team.is_some_and(|t| Some(t.name.as_str()) == v.as_str())
-            }
+            "minecraft:team" => self.w_team(w).is_some_and(|t| Some(t.name.as_str()) == v.as_str()),
             "minecraft:slots" => {
                 let Value::Object(slots) = v else { return true };
                 slots.iter().all(|(range, ip)| self.w_slots(w, range).iter().any(|s| self.p_item(ip, s.as_ref())))
@@ -1321,7 +1339,7 @@ impl Server {
             "minecraft:entity_tags" => {
                 let tags = match w {
                     Who::E(e) => self.ent_tags(e),
-                    Who::Mob(_) | Who::Proj(_) => crate::nbtio::list(self.w_nbt(w).get("Tags"))
+                    Who::Mob(_) | Who::Proj(_) | Who::Cloud(_) => crate::nbtio::list(self.w_nbt(w).get("Tags"))
                         .iter()
                         .filter_map(|t| t.as_str().map(str::to_owned))
                         .collect(),
@@ -1371,25 +1389,16 @@ impl Server {
         }
     }
 
-    /// The slots of a named range (`container.*`, `hotbar.*`, `armor.*`, `weapon.*`…) that the
-    /// entity has, empty or not.
+    /// Stacks in the slots of `w` a slot name designates (the slots `w` does not have left out).
     fn w_slots(&self, w: Who<'_>, range: &str) -> Vec<Option<Stack>> {
-        let of_mob = |m: &Mob| {
-            slot_ids(range).into_iter().filter_map(equipment_index).map(|k| m.equipment[k].clone()).collect()
-        };
+        let ids = slot_ids(range).into_iter();
         match w {
-            // Not installed: the same slots, read from its kept state.
-            Who::E(E::OtherPlayer(id)) => self.other_player(id).map_or_else(Vec::new, |c| {
-                let held_by = |slot| match slot {
-                    Slot::Player(i) | Slot::PlayerEquipment(i) => c.slots.get(i).cloned().flatten(),
-                    Slot::Ender(i) => c.vit.ender.get(i).cloned().flatten(),
-                    _ => None,
-                };
-                slot_ids(range).into_iter().filter_map(|i| player_slot(i, c.held)).map(held_by).collect()
-            }),
-            Who::E(e) => self.entity_slot_range(e, range).into_iter().map(|s| self.slot_get(s)).collect(),
-            Who::Mob(m) => of_mob(m),
-            Who::Proj(_) => Vec::new(),
+            // A projectile and a mob are read on themselves: they are out of their list while they
+            // are resolved.
+            Who::Proj(p) => ids.filter(|&id| id == 0).filter_map(|_| p.slot_item().cloned().map(Some)).collect(),
+            Who::Mob(m) => ids.filter_map(|id| mob_slot(m, id)).map(|s| mob_slot_get(m, s)).collect(),
+            Who::E(e) => self.entity_slots(e, ids).into_iter().map(|s| self.slot_get_of(Some(e), s)).collect(),
+            Who::Cloud(_) => Vec::new(),
         }
     }
 
@@ -1459,7 +1468,7 @@ impl Server {
         }
         if let Some(Value::Object(recipes)) = v.get("recipes") {
             for (id, want) in recipes {
-                if known.contains(full_id(id).as_ref()) != want.as_bool().unwrap_or(true) {
+                if known.contains(full_id(id).as_ref()) != flag(want).unwrap_or(true) {
                     return false;
                 }
             }
@@ -1550,7 +1559,7 @@ impl Server {
         if let Some(Value::Array(tags)) = p.get("tags") {
             for t in tags {
                 let id = t["id"].as_str().unwrap_or("");
-                let expected = t["expected"].as_bool().unwrap_or(true);
+                let expected = flag(&t["expected"]).unwrap_or(true);
                 let has = match id.strip_prefix('#') {
                     Some(tag) => self.p_tag("minecraft:damage_type", tag, &d.ty),
                     None => id_eq(id, &d.ty),
@@ -1588,6 +1597,7 @@ impl Server {
             Who::E(e) => self.ent_id(e),
             Who::Mob(m) => m.id,
             Who::Proj(p) => p.id,
+            Who::Cloud(c) => c.id,
         }
     }
 
@@ -1648,7 +1658,7 @@ impl Server {
             "minecraft:location_check" => {
                 let Some(o) = ctx.origin else { return false };
                 // W8c: offsets at the condition's first level (`offsetX/Y/Z`).
-                let off = |k: &str| v[k].as_i64().unwrap_or(0) as f64;
+                let off = |k: &str| whole(&v[k]).unwrap_or(0) as f64;
                 match v.get("predicate") {
                     Some(p) => {
                         self.p_entity_location(p, [o[0] + off("offsetX"), o[1] + off("offsetY"), o[2] + off("offsetZ")])
@@ -1688,7 +1698,7 @@ impl Server {
             "minecraft:time_check" => {
                 let clock = v["clock"].as_str().unwrap_or("minecraft:overworld");
                 let mut t = self.clocks.iter().find(|c| id_eq(clock, &c.0)).map_or(self.time, |c| c.1);
-                if let Some(p) = v["period"].as_i64()
+                if let Some(p) = whole(&v["period"])
                     && p != 0
                 {
                     t %= p;
@@ -1696,7 +1706,7 @@ impl Server {
                 self.p_int_range(&v["value"], t as i32, ctx)
             }
             "minecraft:survives_explosion" => ctx.explosion.is_none_or(|r| LocalRand.next_float() <= 1.0 / r),
-            "minecraft:enchantment_active_check" => false,
+            "minecraft:enchantment_active_check" => ctx.enchantment_active.is_some_and(|a| opt_bool(v, "active") == Some(a)),
             // Chance, value and bounds are number providers: the loot engine's evaluator.
             "minecraft:random_chance" => self.with_loot(ctx, |loot, lctx, rng| {
                 let chance = loot.float(&v["chance"], lctx, rng);
@@ -1805,6 +1815,18 @@ impl Server {
             Who::E(e) => self.ent_score_name(e),
             Who::Mob(m) => crate::nbtio::uuid_text(m.uuid),
             Who::Proj(p) => crate::nbtio::uuid_text(p.uuid),
+            Who::Cloud(c) => crate::nbtio::uuid_text(c.uuid),
+        }
+    }
+
+    /// Team of an entity ([`Server::ent_team`]): found by UUID, nothing formatted (asked for every
+    /// entity a selector walks).
+    fn w_team(&self, w: Who<'_>) -> Option<&crate::commands::scores::Team> {
+        match w {
+            Who::E(e) => self.ent_team(e),
+            Who::Mob(m) => self.team_of_mob(m),
+            Who::Proj(p) => self.cmd.scores.team_of_uuid(p.uuid),
+            Who::Cloud(c) => self.cmd.scores.team_of_uuid(c.uuid),
         }
     }
 
@@ -1812,13 +1834,20 @@ impl Server {
     pub(super) fn w_display(&self, w: Who<'_>) -> rc_text::Component {
         let ty = self.w_type(w);
         let name = self.w_custom_name(w).as_ref().and_then(rc_text::from_nbt);
-        let name = name.unwrap_or_else(|| crate::commands::ents::type_name(&ty));
+        let name = name.unwrap_or_else(|| match w {
+            Who::E(e) if !e.is_player() => self.ent_name(e),
+            Who::Mob(m) => {
+                crate::commands::ents::villager_name(m).unwrap_or_else(|| crate::commands::ents::type_name(&ty))
+            }
+            _ => crate::commands::ents::type_name(&ty),
+        });
         let uuid = match w {
             Who::E(e) => self.ent_uuid(e),
             Who::Mob(m) => m.uuid,
             Who::Proj(p) => p.uuid,
+            Who::Cloud(c) => c.uuid,
         };
-        self.named_display(name, self.w_score_name(w), ty.into_owned(), uuid)
+        Self::named_display(name, self.w_score_name(w), self.w_team(w), (ty.into_owned(), uuid))
     }
 
     /// Custom name of an entity (`None`: unnamed; the player never carries one).
@@ -1848,7 +1877,7 @@ impl Server {
     fn p_int_range(&self, r: &Value, x: i32, ctx: &Ctx<'_>) -> bool {
         match r {
             Value::Null => true,
-            Value::Number(n) => n.as_i64() == Some(i64::from(x)),
+            Value::Number(_) | Value::Bool(_) => ints(Some(r), i64::from(x)),
             Value::Object(o) if o.values().all(Value::is_number) => ints(Some(r), i64::from(x)),
             _ => self.with_loot(ctx, |loot, lctx, rng| loot.int_test(r, &Value::from(x), lctx, rng)),
         }
@@ -1913,7 +1942,7 @@ pub fn p_distance(v: &Value, a: [f64; 3], b: [f64; 3]) -> bool {
 }
 
 /// Inventory menu slot index for an inventory index (0–8 hotbar, 9–35 main inventory,
-/// 36–39 feet→head, 40 offhand).
+/// 36–39 feet→head, 40 offhand, 41 body, 42 saddle: the last two are after the menu's slots).
 pub fn inv_to_menu(i: usize) -> usize {
     match i {
         0..=8 => 36 + i,
@@ -1923,6 +1952,8 @@ pub fn inv_to_menu(i: usize) -> usize {
         38 => 6,
         39 => 5,
         40 => 45,
+        41 => crate::player::BODY_SLOT,
+        42 => crate::player::SADDLE_SLOT,
         _ => usize::MAX,
     }
 }

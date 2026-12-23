@@ -1,0 +1,2 @@
+{DataVersion: 2830, __context: {dimension: "minecraft:overworld"}, Level: {TileEntities: [{id: "mymod:x", SpawnData: {id: "minecraft:pig"}}, {id: "mob_spawner", SpawnData: {id: "minecraft:pig"}}, 5],
+   Entities: [{id: "spawner_minecart", SpawnData: {id: "pig"}, DisplayState: {Name: "x"}}]}}

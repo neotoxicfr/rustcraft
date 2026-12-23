@@ -1,0 +1,23 @@
+{
+    DataVersion: 1343,
+    Level: {xPos: 0, zPos: 0, Entities: [
+        {id: "minecraft:wolf", CollarColor: 14b}, {id: "minecraft:wolf", CollarColor: "x"}, {id: "minecraft:wolf", CollarColor: 300}, {id: "minecraft:wolf"},
+        {id: "minecraft:item_frame", Facing: 0b}, {id: "minecraft:item_frame", Facing: 1b}, {id: "minecraft:item_frame", Facing: 2b},
+        {id: "minecraft:item_frame", Facing: 3b}, {id: "minecraft:item_frame", Facing: 7b}, {id: "minecraft:item_frame", Facing: 257}, {id: "minecraft:item_frame"},
+        {id: "minecraft:painting", Motive: "DonkeyKong"}, {id: "minecraft:painting", Motive: "Kebab"}, {id: "minecraft:painting", Motive: "BurningSkull"},
+        {id: "minecraft:painting", Motive: "SkullAndRoses"}, {id: "minecraft:painting", Motive: "minecraft:BurningSkull"},
+        {id: "minecraft:painting", Motive: 5}, {id: "minecraft:painting"}, {id: "minecraft:painting", Motive: "My Art"},
+        {id: "minecraft:shulker", Color: 10b}, {id: "minecraft:shulker", Color: 0b}, {id: "minecraft:shulker", Color: 10.5d}, {id: "minecraft:shulker"},
+        {id: "minecraft:zombie", CustomName: "Bob \"B\" \\ é\n"}, {id: "minecraft:zombie", CustomName: ""}, {id: "minecraft:zombie", CustomName: 5},
+        {id: "minecraft:commandblock_minecart", CustomName: "@"}, {id: "minecraft:commandblock_minecart", CustomName: ""}, {id: "minecraft:commandblock_minecart", CustomName: 5}, {id: "minecraft:commandblock_minecart"},
+        {id: "minecraft:villager", Offers: {Recipes: [
+            {buy: {id: "minecraft:pumpkin", Count: 8b, Damage: 0s}, buyB: {id: "minecraft:pumpkin", Count: 1b}, sell: {id: "minecraft:pumpkin", Count: 1b}},
+            {buy: {id: "minecraft:lit_pumpkin", Count: 1b}},
+            {}
+        ]}},
+        {id: "minecraft:villager", Offers: {Recipes: [{buy: {id: "minecraft:pumpkin", Count: 1b}, sell: 5}]}},
+        {id: "minecraft:ender_crystal"}, {id: "minecraft:snowman"}, {id: "minecraft:evocation_illager"}, {id: "minecraft:evocation_fangs"},
+        {id: "minecraft:illusion_illager"}, {id: "minecraft:vindication_illager"}, {id: "minecraft:villager_golem"}, {id: "minecraft:xp_orb"},
+        {id: "minecraft:xp_bottle"}, {id: "minecraft:eye_of_ender_signal"}, {id: "minecraft:fireworks_rocket"}
+    ]}
+}

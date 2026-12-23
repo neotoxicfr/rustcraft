@@ -18,6 +18,14 @@ use crate::mobs::species::Kind;
 use crate::server::Server;
 use crate::tr;
 
+/// What `/enchant` met in the hand of one living entity.
+enum EnchantHand {
+    Done,
+    Empty,
+    /// The stack it cannot go on.
+    Incompatible(crate::player::Stack),
+}
+
 /// Instant effects (duration in raw ticks).
 fn instant(id: &str) -> bool {
     crate::effects::def(id).is_some_and(|d| d.instant)
@@ -134,7 +142,7 @@ impl Server {
 
     /// Creation of an entity: simulated living species,
     /// other frozen types (NBT only, visible).
-    pub fn summon_entity(&mut self, s: &Src, ty: &str, pos: [f64; 3], nbt: Option<Nbt>) -> Result<E, Fail> {
+    pub fn summon_entity(&mut self, s: &Src, ty: &str, pos: [f64; 3], mut nbt: Option<Nbt>) -> Result<E, Fail> {
         if pos[0].abs() >= 30_000_000.0 || pos[2].abs() >= 30_000_000.0 || pos[1].abs() >= 20_000_000.0 {
             return Err(Fail(tr!("commands.summon.invalidPosition")));
         }
@@ -142,6 +150,9 @@ impl Server {
         if let Some(kind) = Kind::from_name(ty) {
             if kind.info().not_in_peaceful && self.level.difficulty_id() == 0 {
                 return Err(Fail(tr!("commands.summon.failed.peaceful")));
+            }
+            if let Some(n) = &mut nbt {
+                self.join_teams_of_compound(n);
             }
             self.summon_uuids_free(nbt.as_ref())?;
             let mut riders = Vec::new();
@@ -172,11 +183,13 @@ impl Server {
         if ty == "minecraft:player" {
             return Err(Fail(tr!("commands.summon.failed")));
         }
+        if let Some(n) = &mut nbt {
+            self.join_teams_of_compound(n);
+        }
         self.summon_uuids_free(nbt.as_ref())?;
-        // A real lightning bolt, struck like a thunderstorm's (no one caused it); it reads nothing
-        // from the compound and is never saved.
+        // A real lightning bolt, which reads what every entity does from the compound.
         if ty == crate::mobs::mounts::trap::LIGHTNING_BOLT {
-            return Ok(E::Other(self.spawn_lightning(pos, false)));
+            return Ok(E::Other(self.summon_lightning(pos, nbt.as_ref())));
         }
         // The vehicle enters the world first, then its passengers.
         if let Some(placed) = self.place_simulated(ty, pos, nbt.as_ref()) {
@@ -202,20 +215,6 @@ impl Server {
     }
 
     fn place_of_simulated_family(&mut self, ty: &str, pos: [f64; 3], nbt: Option<&Nbt>) -> Option<Result<E, Fail>> {
-        // Item on the ground with its stack: simulated (pickup, merging, damage) like a dropped item.
-        if ty == "minecraft:item"
-            && let Some(n) = nbt
-            && let Some(stack) = n.get("Item").and_then(crate::player::Stack::from_nbt)
-        {
-            let vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
-            let delay = crate::nbtio::int(n, "PickupDelay").unwrap_or(0) as i32;
-            let before = self.life.drops.len();
-            self.spawn_item(pos, vel, stack, delay);
-            if self.life.drops.len() > before {
-                self.item_read_nbt(before, n); // L10-ENT: the game's load, common part included
-                return Some(Ok(E::Item(self.life.drops[before].id)));
-            }
-        }
         // F15: crystal, cloud, dragon fireball, shulker bullet simulated.
         if let Some(id) = self.end_summon(ty, pos, nbt) {
             return Some(Ok(E::Other(id)));
@@ -224,8 +223,12 @@ impl Server {
         if let Some(id) = self.cart_summon(ty, pos, nbt) {
             return Some(Ok(E::Other(id)));
         }
+        // Item on the ground: simulated (pickup, merging, damage) like a dropped one, read as at
+        // load time. Without a stack it is removed as soon as it is read and the add fails
+        // (duplicate id message, like the game).
         if ty == "minecraft:item" {
-            return Some(self.summon_item(pos, nbt));
+            let id = nbt.and_then(|n| self.load_item(pos, n));
+            return Some(id.map(E::Item).ok_or_else(|| Fail(tr!("commands.summon.failed.uuid"))));
         }
         // Primed TNT, falling block, orb, projectiles: simulated, movement NBT included
         // (`Motion`, fuse, state, value…), as the game reads them at summon time.
@@ -261,19 +264,22 @@ impl Server {
         // text from the position written in the compound (origin if none).
         let load_pos = crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default();
         crate::nbtio::set(&mut n, "id", Nbt::String(ty.to_owned()));
+        self.new_frame_sound(&n); // likewise: not where the frame is summoned
         crate::nbtio::set(&mut n, "Pos", Nbt::List(pos.iter().map(|&x| Nbt::Double(x)).collect()));
         if n.get("UUID").is_none() {
             crate::nbtio::set(&mut n, "UUID", crate::nbtio::uuid_nbt(uuid));
         }
         // Display, interaction, marker: the compound the game writes for the entity it reads.
         self.normalize_kept_on_read(&mut n);
+        // Attached to the block it is summoned in, not to the one of its data.
+        self.put_kept_at(&mut n, pos);
         // Armor stand, mannequin: the living entity the game builds, saved with all its fields.
         if let Some(k @ (crate::decoration::DKind::Stand | crate::decoration::DKind::Mannequin)) =
             crate::decoration::DKind::from_name(ty)
         {
             n = crate::decoration::summoned(k, pos, crate::nbtio::uuid(n.get("UUID")).unwrap_or(uuid), &n);
         }
-        let own = crate::decoration::chunk_of(pos);
+        let own = crate::decoration::chunk_of(crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or(pos));
         let chunk = vehicle_chunk.filter(|_| !self.entities.contains_key(&own)).unwrap_or(own);
         self.entities.entry(chunk).or_default().push((id, n));
         self.life.drop_chunks.insert(chunk);
@@ -366,26 +372,6 @@ impl Server {
         m
     }
 
-    /// Summoned item on the ground: a real simulated item entity (fall, merging, pickup by the
-    /// player and mobs, sensors), read as at load time (`Item`, `Motion`, `Age`,
-    /// `PickupDelay` at 0 by default). Without an item, the entity is removed as soon as it is read and
-    /// the add fails (duplicate id message, like the game).
-    fn summon_item(&mut self, pos: [f64; 3], nbt: Option<&Nbt>) -> Result<E, Fail> {
-        let Some(n) = nbt else { return Err(Fail(tr!("commands.summon.failed.uuid"))) };
-        let Some(stack) = n.get("Item").and_then(crate::player::Stack::from_nbt) else {
-            return Err(Fail(tr!("commands.summon.failed.uuid")));
-        };
-        let vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
-        let delay = crate::nbtio::int(n, "PickupDelay").unwrap_or(0) as i32;
-        let before = self.life.drops.len();
-        self.spawn_item(pos, vel, stack, delay);
-        if self.life.drops.len() == before {
-            return Err(Fail(tr!("commands.summon.failed")));
-        }
-        self.item_read_nbt(before, n); // L10-ENT: the game's load, common part included
-        Ok(E::Item(self.life.drops[before].id))
-    }
-
     /// `execute on attacker|target|owner`.
     pub fn relation_attacker(&self, e: E) -> Option<E> {
         match e {
@@ -394,12 +380,12 @@ impl Server {
             E::Player => {
                 let m = &self.mobs;
                 let player = m.player_hurt_by_player.filter(|_| !m.player_attacker_died);
-                self.remembered_attacker(m.player_hurt_by, player, m.player_ticks, &self.client_world)
+                self.remembered_attacker(m.player_hurt_by, player, m.player_ticks)
             }
             E::OtherPlayer(id) => {
                 let c = self.other_player(id)?;
                 let player = c.player_hurt_by_player.filter(|_| !c.player_attacker_died);
-                self.remembered_attacker(c.player_hurt_by, player, c.player_ticks, &c.client_world)
+                self.remembered_attacker(c.player_hurt_by, player, c.player_ticks)
             }
             // G5-F05: interaction entity: the player of its last recorded hit.
             E::Other(i) => self.interaction_relation(i, "attack"),
@@ -431,12 +417,24 @@ impl Server {
     /// Adding an effect: the player's (S7, `effects.rs`), a simulated mob's (F01 + S7,
     /// `mobs/effects.rs`); another living entity (armor stand, mannequin) keeps its effects in its
     /// compound, where its damage, its breath and its save read them and its tick counts them down.
-    fn give_effect(&mut self, e: E, inst: Inst) -> bool {
+    /// `by`: the entity running the command, the source a player's criteria see.
+    pub(crate) fn give_effect(&mut self, e: E, inst: Inst, by: Option<E>) -> bool {
         if let E::OtherPlayer(_) = e {
-            return self.on_player(e, |sv| sv.give_effect(E::Player, inst)).unwrap_or(false);
+            let here = self.uuid;
+            return self
+                .on_player(e, |sv| {
+                    // On their side, they are the installed player.
+                    let by = match by {
+                        Some(E::Player) => sv.player_with_uuid(here),
+                        b if b == Some(e) => Some(E::Player),
+                        b => b,
+                    };
+                    sv.give_effect(E::Player, inst, by)
+                })
+                .unwrap_or(false);
         }
         if e == E::Player {
-            return self.add_effect(inst);
+            return self.add_effect_from(inst, by.map(crate::progress::pred::Who::E));
         }
         if let E::Mob(i) = e {
             let Some(k) = self.mob_index(i) else { return false };
@@ -458,7 +456,7 @@ impl Server {
         true
     }
 
-    fn take_effect(&mut self, e: E, which: Option<&str>) -> bool {
+    pub(crate) fn take_effect(&mut self, e: E, which: Option<&str>) -> bool {
         if let E::OtherPlayer(_) = e {
             return self.on_player(e, |sv| sv.take_effect(E::Player, which)).unwrap_or(false);
         }
@@ -566,7 +564,7 @@ impl Server {
                 }
                 // The game ties the icon to the particles: hidden particles hide the icon too.
                 let inst = Inst { visible: !hide, icon: !hide, ..Inst::new(&id, duration, amplifier) };
-                let r = self.give_effect(e, inst);
+                let r = self.give_effect(e, inst, s.entity);
                 t.track(self.touched(e), i32::from(r));
             }
             let d = duration / 20;
@@ -595,7 +593,6 @@ impl Server {
         }
         let single = targets.len() == 1;
         let mut t: Track<Touched> = Track::default();
-        let mut others = Vec::new();
         for e in &targets {
             // Item in the main hand of any living entity (player, mob, armor stand, mannequin);
             // a living entity whose hand is not modelled reads as empty-handed.
@@ -605,36 +602,26 @@ impl Server {
                 }
                 continue;
             }
-            let slot = self.entity_slot_range(*e, "weapon.mainhand").first().copied();
-            let Some((slot, mut st)) = slot.and_then(|sl| Some((sl, self.slot_get(sl)?))) else {
-                if single {
+            // Another player's hand is enchanted with that player installed.
+            let done = match e {
+                E::OtherPlayer(_) => self.on_player(*e, |sv| {
+                    let done = sv.enchant_hand(E::Player, &ench, level);
+                    sv.broadcast_menus();
+                    done
+                }),
+                _ => Some(self.enchant_hand(*e, &ench, level)),
+            };
+            match done {
+                Some(EnchantHand::Done) => t.track(self.touched(*e), 1),
+                Some(EnchantHand::Incompatible(item)) if single => {
+                    return Err(Fail(tr!("commands.enchant.failed.incompatible", plain(&self.stack_name(&item)))));
+                }
+                Some(EnchantHand::Empty) | None if single => {
                     let name = if *e == E::Player { self.player_display_name() } else { self.ent_display(*e) };
                     return Err(Fail(tr!("commands.enchant.failed.itemless", plain(&name))));
                 }
-                continue;
-            };
-            // The possible-enchantment test (supported items) and compatibility with each enchantment present.
-            let items = &self.life.items;
-            let have = crate::enchanting::enchants_of(items, &st);
-            let ok = defs.supports(items, def, &st.id) && have.iter().all(|(h, _)| defs.compatible(h, &ench));
-            if !ok {
-                if single {
-                    return Err(Fail(tr!("commands.enchant.failed.incompatible", plain(&self.stack_name(&st)))));
-                }
-                continue;
+                _ => {}
             }
-            crate::enchanting::upgrade(items, &mut st, &ench, level);
-            match slot {
-                // The player's stack changes in place: the menu goes out below, as before.
-                // Enchanted in place, like the game: no equip reaction.
-                Slot::Player(i) | Slot::PlayerEquipment(i) => self.slots[i] = Some(st),
-                other => others.push((other, st)),
-            }
-            t.track(self.touched(*e), 1);
-        }
-        // Other entities: their hand rewritten (equipment sent) once the definitions are released.
-        for (slot, st) in others {
-            self.slot_set(slot, Some(st));
         }
         self.broadcast_menus();
         self.track_feedback(
@@ -645,6 +632,39 @@ impl Server {
             |sv, n| tr!("commands.enchant.success.single", enchantment_name(&ench, level, max), sv.touched_name(n)),
             |c| tr!("commands.enchant.success.multiple", enchantment_name(&ench, level, max), c),
         )
+    }
+
+    /// `/enchant` on the main hand of a living entity `e` (an installed player, a mob, an armor
+    /// stand, a mannequin; one whose hand is not modelled reads as empty-handed). The stack
+    /// changes in place, like the game: no equip sound, no game event.
+    fn enchant_hand(&mut self, e: E, ench: &str, level: i32) -> EnchantHand {
+        let slot = self.entity_slot_range(e, "weapon.mainhand").first().copied();
+        let Some((slot, mut st)) = slot.and_then(|sl| Some((sl, self.slot_get(sl)?))) else {
+            return EnchantHand::Empty;
+        };
+        let defs = crate::enchanting::of(&self.life.pack);
+        let items = &self.life.items;
+        // The possible-enchantment test (supported items) and compatibility with each enchantment present.
+        let have = crate::enchanting::enchants_of(items, &st);
+        let fits = defs.get(ench).is_some_and(|def| defs.supports(items, def, &st.id))
+            && have.iter().all(|(h, _)| defs.compatible(h, ench));
+        if !fits {
+            return EnchantHand::Incompatible(st);
+        }
+        crate::enchanting::upgrade(items, &mut st, ench, level);
+        match slot {
+            Slot::Player(i) | Slot::PlayerEquipment(i) => self.slots[i] = Some(st),
+            Slot::Mob(id, k) => {
+                if let Some(m) = self.mobs.get_mut(id) {
+                    m.equipment[k] = Some(st);
+                    m.needs_sync = true;
+                }
+            }
+            // An armor stand's or a mannequin's compound.
+            Slot::Nbt(e, k, sub) => self.write_entity_compound_slot(e, k, sub, Some(&st)),
+            _ => {}
+        }
+        EnchantHand::Done
     }
 
     fn cmd_damage(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
@@ -728,8 +748,8 @@ impl Server {
                 self.mobs.list.put(k, m);
                 r
             }
-            E::Item(i) => self.item_hurt(i, ty, amount, matches!(causing, Some(E::Mob(_)))),
-            E::Orb(i) => self.orb_hurt(i, ty, amount),
+            E::Item(i) => self.item_hurt(i, ty, amount, by),
+            E::Orb(i) => self.orb_hurt(i, ty, amount, by),
             E::Other(i) => self.other_entity_hurt(i, ty, amount, by, src),
         }
     }
@@ -753,7 +773,7 @@ impl Server {
             return true;
         }
         // F15: End crystal.
-        self.crystal_hurt(id, ty, by, by == Some(Ent::Player) && self.game_mode == 1)
+        self.crystal_hurt(id, ty, by)
     }
 
     /// `damage` on the installed player without a mob author: with a player author, refused like a
@@ -766,18 +786,12 @@ impl Server {
         author: Option<&crate::mobs::explode::PlayerAuthor>,
         dir: (f64, f64),
     ) -> bool {
+        if let Some(a) = author {
+            return self.player_hurt_by_author(a, ty, amount, Some(dir));
+        }
         let full = self.life.vit.cooldown <= 10 || self.dmg_tag(ty, "minecraft:bypasses_cooldown");
         let at = self.pos;
-        let hurt = match author {
-            Some(a) if self.refuses_player_damage(&a.name) => false,
-            Some(a) => {
-                self.prog.attacker_player = Some((a.display.clone(), a.named_item.clone()));
-                let r = self.hurt_by_player(ty, amount, a.id);
-                self.prog.attacker_player = None;
-                r
-            }
-            None => self.hurt(ty, amount),
-        };
+        let hurt = self.hurt(ty, amount);
         if hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
             let (xd, zd) = self.knockback_once_up(Some(dir), at, false);
             self.player_knockback(0.4, xd, zd);
@@ -947,6 +961,12 @@ pub(crate) fn in_server_language<T>(english: &rc_text::Lang, f: impl FnOnce(&rc_
         Some(lang) => f(lang),
         None => f(english),
     })
+}
+
+/// Command error quoted in the message of another one (a text component's selector), in the
+/// server's language.
+pub(crate) fn error_text(key: &str, args: &[String]) -> String {
+    plain(&Component::translate(key, args.iter().map(|a| rc_text::Arg::Text(a.clone())).collect()))
 }
 
 /// Plain text of a component in the server's language (error parameters passed as a string by
@@ -1249,6 +1269,7 @@ mod debug_tests {
             uuid,
             info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         let s = match Server::open(opts, uuid, Arc::new(data), peer, Arc::new(AtomicBool::new(false))) {
             Ok(s) => s,

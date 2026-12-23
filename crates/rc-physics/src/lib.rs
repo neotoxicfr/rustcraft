@@ -264,6 +264,14 @@ pub fn view_vector(pitch: f32, yaw: f32) -> [f64; 3] {
     [f64::from(ys * xc), f64::from(-xs), f64::from(yc * xc)]
 }
 
+/// Velocity a riptide trident of `strength` adds to its player along its look, in `f32`.
+pub fn riptide_push(yaw: f32, pitch: f32, strength: f32) -> [f64; 3] {
+    let (yr, xr) = (yaw * DEG, pitch * DEG);
+    let d = [-sin_t(yr) * cos_t(xr), -sin_t(xr), cos_t(yr) * cos_t(xr)];
+    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    d.map(|c| f64::from(c * (strength / dist)))
+}
+
 /// Slide along a honey block at `c`: speed after the slide, `None` if the entity does not
 /// slide (on the ground, above the block, not fast enough downwards, or not against a side
 /// face). Common to the physics engine's entities and the integrated server's projectiles.
@@ -824,8 +832,19 @@ impl Tables {
             .is_some_and(|&b| self.special.glide_through.get(b as usize).copied().unwrap_or(false))
     }
 
-    fn suppresses_bounce(&self, s: u32) -> bool {
+    /// Landing with state `s` under the feet never bounces (carpets and the like on a bouncy block).
+    pub fn suppresses_bounce(&self, s: u32) -> bool {
         self.block.get(s as usize).is_some_and(|&b| self.no_bounce[b as usize])
+    }
+
+    /// Walking on state `s` holds back (slime block).
+    pub fn is_slime(&self, s: u32) -> bool {
+        self.inside(s) == inside::SLIME
+    }
+
+    /// State `s` is a bubble column, going up or down.
+    pub fn is_bubble_column(&self, s: u32) -> bool {
+        self.inside(s) & 0x7F == inside::BUBBLE_COLUMN
     }
 
     fn inside(&self, s: u32) -> u8 {
@@ -1310,6 +1329,8 @@ pub struct Player {
     pub spectator: bool,
     pub fly_speed: f32,
     pub sprinting: bool,
+    /// Sprint state the server was last told by this client ([`Player::sprint_news`]).
+    sprint_told: bool,
     /// Sneaking in the sense of inputs (slowdown, caution at the edge).
     pub crouching: bool,
     /// Swimming (state), distinct from the posture.
@@ -1397,6 +1418,7 @@ impl Player {
             spectator: false,
             fly_speed: 0.05,
             sprinting: false,
+            sprint_told: false,
             crouching: false,
             swimming: false,
             pose: Pose::Standing,
@@ -1491,17 +1513,39 @@ impl Player {
         fall_damage(dist, mult, safe, self.attr("minecraft:fall_damage_multiplier")).max(0.0)
     }
 
-    fn set_sprinting(&mut self, on: bool, sig: &mut Signals) {
-        if self.sprinting == on {
-            return;
+    /// The player's client dropped its entity for a new one: the attributes keep their base and
+    /// lose their modifiers (`keep` bit 0: kept too), the sprint, the gliding, the postures and
+    /// the powder snow start afresh (bit 1: kept).
+    pub fn respawn(&mut self, keep: u8) {
+        if keep & 1 == 0 {
+            for a in self.attrs.values_mut() {
+                a.modifiers.clear();
+            }
         }
+        if keep & 2 == 0 {
+            self.sprinting = false;
+            self.sprint_told = false;
+            self.reset_entity_state();
+        }
+    }
+
+    /// Sprint state the server has to be told: the one that differs from the last it was told by
+    /// this client. A sprint the server ended (a sprinting hit) and the key started again before
+    /// then is no news, like in the game: the server still counts the player as not sprinting.
+    pub fn sprint_news(&mut self) -> Option<bool> {
+        let news = self.sprinting != self.sprint_told;
+        self.sprint_told = self.sprinting;
+        news.then_some(self.sprinting)
+    }
+
+    /// Starts or ends the sprint, its speed modifier with it.
+    pub fn sprint(&mut self, on: bool) {
         self.sprinting = on;
         let a = self.attrs.entry("minecraft:movement_speed".into()).or_default();
         a.modifiers.retain(|m| m.0 != SPRINT_MODIFIER);
         if on {
             a.modifiers.push((SPRINT_MODIFIER.into(), f64::from(0.3f32), 2));
         }
-        sig.sprinting = Some(on);
     }
 
     fn scale(&self) -> f64 {
@@ -1740,13 +1784,13 @@ impl Player {
         {
             if !prev_forward {
                 if self.sprint_tap > 0 {
-                    self.set_sprinting(true, &mut sig);
+                    self.sprint(true);
                 } else {
                     self.sprint_tap = self.sprint_window;
                 }
             }
             if input.sprint {
-                self.set_sprinting(true, &mut sig);
+                self.sprint(true);
             }
         }
         if self.sprinting {
@@ -1758,9 +1802,10 @@ impl Player {
                     || (self.horizontal_collision && !self.minor_collision)
             };
             if stop {
-                self.set_sprinting(false, &mut sig);
+                self.sprint(false);
             }
         }
+        sig.sprinting = self.sprint_news();
         // Double tap on jump: flight (§ 5.1). Spectator: flight imposed, reported to the server.
         let mut toggled = false;
         if self.may_fly && self.spectator {
@@ -1809,13 +1854,7 @@ impl Player {
         if self.jump_delay > 0 {
             self.jump_delay -= 1;
         }
-        if self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] < 9.0e-6 {
-            self.vel[0] = 0.0;
-            self.vel[2] = 0.0;
-        }
-        if self.vel[1].abs() < 0.003 {
-            self.vel[1] = 0.0;
-        }
+        self.drop_tiny_velocity();
         // Inputs (§ 2.4): ×0.98, sneaking, "square" correction.
         if sx != 0.0 || fz != 0.0 {
             sx *= 0.98;
@@ -2049,6 +2088,47 @@ impl Player {
             self.vel[0] += f64::from(-sin_t(r) * 0.2);
             self.vel[2] += f64::from(cos_t(r) * 0.2);
         }
+    }
+
+    /// The speeds too small to count, forgotten at the start of the AI step: the two horizontal
+    /// axes together, the vertical one alone.
+    fn drop_tiny_velocity(&mut self) {
+        if self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] < 9.0e-6 {
+            self.vel[0] = 0.0;
+            self.vel[2] = 0.0;
+        }
+        if self.vel[1].abs() < 0.003 {
+            self.vel[1] = 0.0;
+        }
+    }
+
+    /// One tick of a player as a server that only receives its positions simulates it, keys
+    /// unknown but `shift`: currents, small speeds dropped, movement without input (friction,
+    /// gravity, collisions), effects of the blocks touched. The caller places the body first (the
+    /// client's position, look, pose and state) and keeps only its velocity and its ground flag.
+    pub fn server_tick(&mut self, shift: bool, w: &dyn World, t: &Tables) {
+        let input = Input { shift, ..Input::default() };
+        self.old_pos = self.pos;
+        self.descending = shift;
+        self.was_in_powder_snow = self.in_powder_snow;
+        self.in_powder_snow = false;
+        if self.spectator {
+            self.on_ground = false;
+        }
+        self.update_support(&self.ctx(w, t));
+        self.update_fluids(w, t);
+        self.drop_tiny_velocity();
+        self.travel(0.0, 0.0, input, w, t);
+        self.block_effects(input, w, t);
+        self.landed_on = None;
+        self.honey_slides = 0;
+    }
+
+    /// The jump a server recognizes in its player's movement (it left the ground upwards): the
+    /// velocity of a jump from where the body stands.
+    pub fn server_jump(&mut self, w: &dyn World, t: &Tables) {
+        self.update_support(&self.ctx(w, t));
+        self.jump_from_ground(w, t);
     }
 
     /// Jump boost bonus: 0.1 × (amplifier + 1).
@@ -2304,7 +2384,7 @@ impl Player {
 
     /// New player after respawn without keeping entity data: gliding,
     /// spin attack, powder snow and posture restart from their initial value.
-    pub fn reset_entity_state(&mut self) {
+    fn reset_entity_state(&mut self) {
         self.fall_flying = false;
         self.spin_attack = false;
         self.spin_attack_ticks = 0;
@@ -2330,17 +2410,8 @@ impl Player {
     /// 20 ticks of spin attack and, on the ground, a 1.2 movement upwards. `shift`:
     /// Shift held (caution at the edge during this movement).
     pub fn riptide(&mut self, strength: f32, shift: bool, w: &dyn World, t: &Tables) {
-        let (yr, xr) = (self.yaw * DEG, self.pitch * DEG);
-        let mut xd = -sin_t(yr) * cos_t(xr);
-        let mut yd = -sin_t(xr);
-        let mut zd = cos_t(yr) * cos_t(xr);
-        let dist = (xd * xd + yd * yd + zd * zd).sqrt();
-        xd *= strength / dist;
-        yd *= strength / dist;
-        zd *= strength / dist;
-        self.push([f64::from(xd), f64::from(yd), f64::from(zd)]);
+        self.push(riptide_push(self.yaw, self.pitch, strength));
         self.spin_attack_ticks = 20;
-        self.spin_attack = true;
         if self.on_ground {
             let input = Input { shift, ..Default::default() };
             self.descending = shift;

@@ -9,9 +9,12 @@ use rc_physics::body::{Body, Follow};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::{AddEntity, Meta};
 
+use crate::commands::ents::E;
+use crate::common_fields::Kept;
 use crate::items::same;
 use crate::menus::inventory_add;
 use crate::mobs::combat::same_identifier;
+use crate::mobs::mob::Ent;
 use crate::mobs::recent::vibration::Src;
 use crate::nbtio::int;
 use crate::player::Stack;
@@ -157,27 +160,26 @@ pub struct ItemEnt {
     pub health: i32,
     /// Physics shared with the client (`rc_physics::body`).
     pub body: Box<Body>,
-    /// W8c: thrower (`Owner`: the player who threw it, the allay who threw it) — triggers
-    /// `thrown_item_picked_up_by_*`.
-    pub thrower: Option<crate::mobs::mob::Ent>,
-    /// Profile of the player who threw it (`Thrower`), whoever is installed. Apart from the item:
-    /// few are thrown, and the entries walked every tick do not grow.
-    pub thrown_by: Option<Box<u128>>,
     /// Yaw drawn at creation (random, never changed afterwards): it rotates the velocity at the
     /// passage of an End portal.
     pub yaw: f32,
-    /// G5-F05: fire ticks left (`Fire`), and the "on fire" flag last sent to the client.
+    /// G5-F05: fire ticks left (`Fire`), and the shared flags (data 0) last sent to the client.
     pub fire: i32,
-    fire_flag: bool,
+    flags_sent: i8,
     /// Rank in the entity walk (`walk::next_rank`), and "ticked this tick" (only a ticked item
     /// goes through a portal, `drops_portal_tick`).
     pub(crate) rank: u64,
     pub(crate) ticked: bool,
     /// L10-ENT: entity fields kept and saved like the game's (`Air`, `Invulnerable`).
     pub common: Common,
+    pub uuid: u128,
+    /// Name, tags, silence… who threw the item and the player it is reserved for
+    /// (`common_fields.rs`).
+    pub(crate) kept: Kept,
 }
 
-/// Common entity fields of a ground item or an orb: the air supply (300, a value read from the
+/// Common entity fields of a ground item, an orb, a primed TNT, a falling block, a projectile or
+/// an effect cloud: the air supply (300, a value read from the
 /// NBT is kept), the permanent invulnerability and the ticks of temporary invulnerability left
 /// (an item dropped by a cushion struck by lightning: 20), counted down at each tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,17 +198,22 @@ impl Default for Common {
 }
 
 impl Common {
-    /// Start of the entity's tick: one tick less of temporary invulnerability.
-    fn count_down(&mut self) {
+    /// Start of the entity's tick, whatever it is: one tick less of temporary invulnerability.
+    pub(crate) fn count_down(&mut self) {
         if self.invulnerable_time > 0 {
             self.invulnerable_time -= 1;
         }
+    }
+
+    /// Invulnerable for good or for the ticks it has left.
+    pub(crate) fn protected(&self) -> bool {
+        self.invulnerable || self.invulnerable_time > 0
     }
 }
 
 /// Common entity part of an item or orb compound, read like the game's load: fire ticks, ground
 /// flag, fall distance, kept fields (the portal delay is restored by its caller).
-fn read_common(n: &Nbt) -> (i32, bool, f64, Common) {
+pub(crate) fn read_common(n: &Nbt) -> (i32, bool, f64, Common) {
     let fire = int(n, "Fire").unwrap_or(0) as i16 as i32;
     let on_ground = int(n, "OnGround").is_some_and(|v| v != 0);
     let fall = n.get("fall_distance").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
@@ -217,23 +224,24 @@ fn read_common(n: &Nbt) -> (i32, bool, f64, Common) {
 }
 
 /// Common entity part of an item or an orb as the game writes it.
-struct Part {
-    pos: [f64; 3],
-    vel: [f64; 3],
-    yaw: f32,
-    fall: f64,
-    fire: i32,
-    on_ground: bool,
-    common: Common,
-    cooldown: i32,
+pub(crate) struct Part {
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub rot: [f32; 2],
+    pub fall: f64,
+    pub fire: i32,
+    pub on_ground: bool,
+    pub common: Common,
+    pub cooldown: i32,
+    pub uuid: u128,
 }
 
-/// The game's write of the common entity part (without the UUID), in its order.
-fn write_common(f: &mut Vec<(String, Nbt)>, p: Part) {
+/// The game's write of the common entity part, in its order.
+pub(crate) fn write_common(f: &mut Vec<(String, Nbt)>, p: Part, kept: &Kept) {
     let dbl = |v: [f64; 3]| Nbt::List(v.iter().map(|&x| Nbt::Double(x)).collect());
     f.push(("Pos".into(), dbl(p.pos)));
     f.push(("Motion".into(), dbl(p.vel)));
-    f.push(("Rotation".into(), Nbt::List(vec![Nbt::Float(p.yaw), Nbt::Float(0.0)])));
+    f.push(("Rotation".into(), Nbt::List(vec![Nbt::Float(p.rot[0]), Nbt::Float(p.rot[1])])));
     f.push(("fall_distance".into(), Nbt::Double(p.fall)));
     f.push(("Fire".into(), Nbt::Short(p.fire as i16)));
     f.push(("Air".into(), Nbt::Short(p.common.air)));
@@ -243,19 +251,8 @@ fn write_common(f: &mut Vec<(String, Nbt)>, p: Part) {
     if p.common.invulnerable_time > 0 {
         f.push(("invulnerable_time".into(), Nbt::Int(p.common.invulnerable_time)));
     }
-}
-
-/// UUID shown and saved for a ground item or an orb (not kept from the world: derived from its
-/// identifier).
-pub(crate) fn ground_uuid(id: i32) -> u128 {
-    GROUND_UUID_PREFIX | id as u32 as u128
-}
-
-const GROUND_UUID_PREFIX: u128 = 0x5332_0000_0000_0000_0000_0000_0000_0000;
-
-/// Identifier whose [`ground_uuid`] is `u`, if `u` has that form.
-pub(crate) fn ground_id_of_uuid(u: u128) -> Option<i32> {
-    (u & !u128::from(u32::MAX) == GROUND_UUID_PREFIX).then_some(u as u32 as i32)
+    f.push(("UUID".into(), crate::nbtio::uuid_nbt(p.uuid)));
+    kept.write(f);
 }
 
 impl ItemEnt {
@@ -275,14 +272,14 @@ impl ItemEnt {
             removed: true,
             health: 0,
             body: server_body([0.0; 3], [0.0; 3], ITEM_SIZE, 0.2125),
-            thrower: None,
-            thrown_by: None,
             yaw: 0.0,
             fire: 0,
-            fire_flag: false,
+            flags_sent: 0,
             rank: 0,
             ticked: false,
             common: Common::default(),
+            uuid: 0,
+            kept: Kept::default(),
         }
     }
 
@@ -309,13 +306,16 @@ pub struct Orb {
     pub health: i32,
     /// Physics shared with the client (`rc_physics::body`).
     pub body: Box<Body>,
-    /// G5-F05: fire ticks left, and the "on fire" flag last sent to the client.
+    /// G5-F05: fire ticks left, and the shared flags (data 0) last sent to the client.
     pub fire: i32,
-    fire_flag: bool,
+    flags_sent: i8,
     /// Rank in the entity walk (`walk::next_rank`).
     pub(crate) rank: u64,
     /// L10-ENT: `Air` and `Invulnerable` kept and saved like the game's.
     pub common: Common,
+    pub uuid: u128,
+    /// Name, tags, silence… (`common_fields.rs`).
+    pub(crate) kept: Kept,
 }
 
 impl Orb {
@@ -335,9 +335,11 @@ impl Orb {
             health: 0,
             body: server_body([0.0; 3], [0.0; 3], ORB_SIZE, 0.425),
             fire: 0,
-            fire_flag: false,
+            flags_sent: 0,
             rank: 0,
             common: Common::default(),
+            uuid: 0,
+            kept: Kept::default(),
         }
     }
 }
@@ -585,28 +587,35 @@ impl Server {
 
     /// Item entity created and announced to the client.
     pub(crate) fn spawn_item(&mut self, pos: [f64; 3], vel: [f64; 3], stack: Stack, pickup_delay: i32) {
+        self.add_item(pos, vel, stack, pickup_delay, None);
+    }
+
+    /// Item of a compound (`/summon`, a chunk, a spawner) put in the world at `pos`, read before
+    /// it is announced, as the game does. `None` without a stack: the game removes the entity as
+    /// soon as it is read.
+    pub(crate) fn load_item(&mut self, pos: [f64; 3], n: &Nbt) -> Option<i32> {
+        let stack = n.get("Item").and_then(Stack::from_nbt)?;
+        let vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
+        self.add_item(pos, vel, stack, 0, Some(n))
+    }
+
+    fn add_item(
+        &mut self,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        stack: Stack,
+        pickup_delay: i32,
+        n: Option<&Nbt>,
+    ) -> Option<i32> {
         if stack.count <= 0 {
-            return;
+            return None;
         }
         if crate::life::s2log() {
             eprintln!("singleplayer: ground item {} ×{} at {pos:?} (delay {pickup_delay})", stack.id, stack.count);
         }
         let id = self.new_entity_id();
         let yaw = self.life.rng.next_float() * 360.0;
-        let add = AddEntity {
-            id,
-            uuid: (self.life.rng.next_long() as u128) << 64 | self.life.rng.next_long() as u64 as u128,
-            kind: self.entity_kind("minecraft:item"),
-            pos,
-            velocity: vel,
-            pitch: 0.0,
-            yaw,
-            head_yaw: 0.0,
-            data: 0,
-        };
-        let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        let net = self.net(Some(&stack));
-        let _ = self.send(Event::Entity(EntityEvent::Data { id, values: vec![(8, Meta::Item(net))] }));
+        let uuid = self.entity_uuid(n);
         let body = self.new_body(pos, vel, ITEM_SIZE, 0.2125);
         self.life.drops.push(ItemEnt {
             id,
@@ -622,35 +631,65 @@ impl Server {
             removed: false,
             health: 5,
             body,
-            thrower: None,
-            thrown_by: None,
             yaw,
             fire: 0,
-            fire_flag: false,
+            flags_sent: 0,
             rank: crate::walk::next_rank(),
             ticked: false,
             common: Common::default(),
+            uuid,
+            kept: Kept::default(),
         });
+        let k = self.life.drops.len() - 1;
+        if let Some(n) = n {
+            self.item_read_nbt(k, n);
+        }
+        let d = &mut self.life.drops[k];
+        d.flags_sent = d.kept.shared_flags(d.fire);
+        for e in self.item_announcement(&self.life.drops[k]) {
+            let _ = self.send(e);
+        }
+        Some(id)
     }
 
-    /// W8c: thrower of the last item placed on the ground.
-    pub(crate) fn set_last_thrower(&mut self, who: crate::mobs::mob::Ent) {
+    /// The two packets that announce an item on the ground to a client: the entity, at its
+    /// tracking base like the game (what the other clients hold), then its data (common fields
+    /// away from their default, its stack).
+    pub(crate) fn item_announcement(&self, d: &ItemEnt) -> [Event; 2] {
+        let (pos, velocity) = d.track.announce_state(d.pos, d.vel);
+        let add = AddEntity {
+            id: d.id,
+            uuid: d.uuid,
+            kind: self.entity_kind("minecraft:item"),
+            pos,
+            velocity,
+            pitch: 0.0,
+            yaw: d.yaw,
+            head_yaw: 0.0,
+            data: 0,
+        };
+        let mut values = d.kept.announced_data(d.flags_sent);
+        values.push((8, Meta::Item(self.net(Some(&d.stack)))));
+        [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(EntityEvent::Data { id: d.id, values })]
+    }
+
+    /// W8c: thrower (UUID) of the last item placed on the ground.
+    pub(crate) fn set_last_thrower(&mut self, who: u128) {
         if let Some(d) = self.life.drops.last_mut() {
-            d.thrower = Some(who);
+            d.kept.update(|k| k.thrown_by = Some(who));
         }
     }
 
-    /// W8c: a mob picks up an item: thrown by the player →
+    /// W8c: a mob picks up an item: thrown by a player (the host or a guest) →
     /// `thrown_item_picked_up_by_entity` (whole stack from before the pickup).
     pub(crate) fn thrown_pickup_by_mob(&mut self, item: i32, m: &crate::mobs::mob::Mob) {
         let Some(d) = self.life.drops.iter().find(|d| d.id == item && !d.removed) else { return };
-        if d.thrower == Some(crate::mobs::mob::Ent::Player) {
+        if let Some(player) = d.kept.thrown_by.and_then(|u| self.player_with_uuid(u)) {
             let s = d.stack.clone();
-            self.trig_picked_up(
-                "minecraft:thrown_item_picked_up_by_entity",
-                &s,
-                Some(crate::progress::pred::Who::Mob(m)),
-            );
+            let m = crate::progress::pred::Who::Mob(m);
+            let _ = self.on_player(player, |sv| {
+                sv.trig_picked_up("minecraft:thrown_item_picked_up_by_entity", &s, Some(m));
+            });
         }
     }
 
@@ -717,18 +756,14 @@ impl Server {
         };
         self.spawn_item(pos, vel, stack, 40);
         if !randomly {
-            self.set_last_thrower(crate::mobs::mob::Ent::Player); // W8c: thrown by hand
-            let me = self.uuid;
-            if let Some(d) = self.life.drops.last_mut() {
-                d.thrown_by = Some(Box::new(me));
-            }
+            self.set_last_thrower(self.uuid); // W8c: thrown by hand
         }
     }
 
     /// Item `d` as what hears it names it: with the player who threw it, if in this world (a
     /// shrieker answers that player, the host or a guest).
     pub(crate) fn item_src(&self, d: &ItemEnt) -> Src {
-        let player = d.thrown_by.as_deref().copied().filter(|&u| self.seat_of_profile_here(u).is_some());
+        let player = d.kept.thrown_by.filter(|&u| self.seat_of_profile_here(u).is_some());
         Src::Item { player, dampens: dampens_vibrations(&d.stack.id) }
     }
 
@@ -786,11 +821,7 @@ impl Server {
             pos = std::array::from_fn(|i| pos[i] + dir[i] / l * ORB_SIZE * 0.5);
         }
         let pos = self.orb_spawn_out_of_blocks(pos);
-        let rr = &mut self.life.rng;
-        let uuid = (rr.next_long() as u128) << 64 | rr.next_long() as u64 as u128;
-        for e in self.orb_announcement(id, uuid, pos, vel, v) {
-            let _ = self.send(e);
-        }
+        let uuid = self.entity_uuid(None);
         let body = self.new_body(pos, vel, ORB_SIZE, 0.425);
         self.life.orbs.push(Orb {
             id,
@@ -806,11 +837,23 @@ impl Server {
             health: 5,
             body,
             fire: 0,
-            fire_flag: false,
+            flags_sent: 0,
             rank: crate::walk::next_rank(),
             common: Common::default(),
+            uuid,
+            kept: Kept::default(),
         });
+        self.announce_last_orb();
         self.orb_joined();
+    }
+
+    /// The orb just pushed at the end of the list, announced to the clients.
+    fn announce_last_orb(&mut self) {
+        let Some(o) = self.life.orbs.last_mut() else { return };
+        o.flags_sent = o.kept.shared_flags(o.fire);
+        for e in self.life.orbs.last().map(|o| self.orb_announcement(o)).into_iter().flatten() {
+            let _ = self.send(e);
+        }
     }
 
     /// The orb just pushed at the end of the list, during a walk whose merge buckets are built:
@@ -838,14 +881,12 @@ impl Server {
         let (value, count, age, health) = (get("Value", 0), get("Count", 1).max(1), get("Age", 0), get("Health", 5));
         let vel = nbt.and_then(|n| crate::nbtio::motion(n.get("Motion"))).unwrap_or_default();
         let id = self.new_entity_id();
-        let rr = &mut self.life.rng;
-        let uuid = (rr.next_long() as u128) << 64 | rr.next_long() as u64 as u128;
-        for e in self.orb_announcement(id, uuid, pos, vel, value) {
-            let _ = self.send(e);
-        }
+        let uuid = self.entity_uuid(nbt);
         let (fire, on_ground, fall, common) = nbt.map(read_common).unwrap_or_default();
+        let kept = nbt.map(Kept::read).unwrap_or_default();
         let mut body = self.new_body(pos, vel, ORB_SIZE, 0.425);
         body.fall = fall;
+        body.no_gravity = kept.no_gravity;
         self.life.orbs.push(Orb {
             id,
             value,
@@ -860,13 +901,16 @@ impl Server {
             health,
             body,
             fire,
-            fire_flag: false,
+            flags_sent: 0,
             rank: crate::walk::next_rank(),
             common,
+            uuid,
+            kept,
         });
         if let Some(n) = nbt {
             self.load_portal_cooldown(id, n);
         }
+        self.announce_last_orb();
         self.orb_joined();
         id
     }
@@ -882,31 +926,33 @@ impl Server {
         }
     }
 
-    /// The two packets that announce an orb to a client: the entity, then its value.
-    fn orb_announcement(&self, id: i32, uuid: u128, pos: [f64; 3], velocity: [f64; 3], value: i32) -> [Event; 2] {
+    /// The two packets that announce an orb to a client: the entity, at its tracking base like the
+    /// game, then its data (common fields away from their default, its value).
+    fn orb_announcement(&self, o: &Orb) -> [Event; 2] {
+        let (pos, velocity) = o.track.announce_state(o.pos, o.vel);
         let add = AddEntity {
-            id,
-            uuid,
+            id: o.id,
+            uuid: o.uuid,
             kind: self.entity_kind("minecraft:experience_orb"),
             pos,
             velocity,
             pitch: 0.0,
             yaw: 0.0,
             head_yaw: 0.0,
-            data: value,
+            data: o.value,
         };
-        let data = EntityEvent::Data { id, values: vec![(8, Meta::Int(value))] };
-        [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(data)]
+        let mut values = o.kept.announced_data(o.flags_sent);
+        values.push((8, Meta::Int(o.value)));
+        [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(EntityEvent::Data { id: o.id, values })]
     }
 
-    /// Every experience orb announced again to the current player's client, which cleared its
-    /// entities (respawn). Announced at its tracking base and the base left as it is, like the
-    /// game: the other players still see the orbs from that base, and the next relative move is
-    /// coded from it for every client.
+    /// Every experience orb announced again to the current player's client, which was told they are
+    /// gone (respawn) or cleared its entities (change of world). Announced at its tracking base and
+    /// the base left as it is, like the game: the other players still see the orbs from that base,
+    /// and the next relative move is coded from it for every client.
     pub(crate) fn reannounce_orbs(&self) {
         for o in self.life.orbs.iter().filter(|o| !o.removed) {
-            let (pos, vel) = o.track.announce_state(o.pos, o.vel);
-            for e in self.orb_announcement(o.id, o.id as u128, pos, vel, o.value) {
+            for e in self.orb_announcement(o) {
                 let _ = self.send_to_current(e);
             }
         }
@@ -916,14 +962,16 @@ impl Server {
     pub(crate) fn item_ent_nbt(&self, d: &ItemEnt) -> Nbt {
         let mut f = vec![("id".to_owned(), Nbt::String("minecraft:item".into()))];
         let cooldown = self.portal_cooldown(d.id);
-        let (pos, vel, yaw, fall, fire, on_ground, common) = (d.pos, d.vel, d.yaw, d.body.fall, d.fire, d.on_ground, d.common);
-        write_common(&mut f, Part { pos, vel, yaw, fall, fire, on_ground, common, cooldown });
-        f.push(("UUID".into(), crate::nbtio::uuid_nbt(ground_uuid(d.id))));
+        let (pos, vel, rot, uuid) = (d.pos, d.vel, [d.yaw, 0.0], d.uuid);
+        let (fall, fire, on_ground, common) = (d.body.fall, d.fire, d.on_ground, d.common);
+        write_common(&mut f, Part { pos, vel, rot, fall, fire, on_ground, common, cooldown, uuid }, &d.kept);
         f.push(("Health".into(), Nbt::Short(d.health as i16)));
         f.push(("Age".into(), Nbt::Short(d.age as i16)));
         f.push(("PickupDelay".into(), Nbt::Short(d.pickup_delay as i16)));
-        if let Some(u) = d.thrown_by.as_deref() {
-            f.push(("Thrower".into(), crate::nbtio::uuid_nbt(*u))); // W8c
+        for (key, who) in [("Thrower", d.kept.thrown_by), ("Owner", d.kept.reserved_for)] {
+            if let Some(uuid) = who {
+                f.push((key.into(), crate::nbtio::uuid_nbt(uuid)));
+            }
         }
         f.push(("Item".into(), d.stack.to_nbt(None)));
         Nbt::Compound(f)
@@ -933,9 +981,9 @@ impl Server {
     pub(crate) fn orb_ent_nbt(&self, o: &Orb) -> Nbt {
         let mut f = vec![("id".to_owned(), Nbt::String("minecraft:experience_orb".into()))];
         let cooldown = self.portal_cooldown(o.id);
-        let (pos, vel, fall, fire, on_ground, common) = (o.pos, o.vel, o.body.fall, o.fire, o.on_ground, o.common);
-        write_common(&mut f, Part { pos, vel, yaw: 0.0, fall, fire, on_ground, common, cooldown });
-        f.push(("UUID".into(), crate::nbtio::uuid_nbt(ground_uuid(o.id))));
+        let (pos, vel, rot, uuid) = (o.pos, o.vel, [0.0; 2], o.uuid);
+        let (fall, fire, on_ground, common) = (o.body.fall, o.fire, o.on_ground, o.common);
+        write_common(&mut f, Part { pos, vel, rot, fall, fire, on_ground, common, cooldown, uuid }, &o.kept);
         f.push(("Health".into(), Nbt::Short(o.health as i16)));
         f.push(("Age".into(), Nbt::Short(o.age as i16)));
         f.push(("Value".into(), Nbt::Short(o.value as i16)));
@@ -944,11 +992,19 @@ impl Server {
     }
 
     /// Fields of the ground item at `k` read from `n` like the game's load (summon, chunk,
-    /// `data`): velocity, common entity part, health, age, pickup delay; the portal delay is
-    /// restored under its identifier.
-    pub(crate) fn item_read_nbt(&mut self, k: usize, n: &Nbt) {
+    /// `data`): velocity, rotation, common entity part, health, age, pickup delay, thrower and
+    /// reservation; the portal delay is restored under its identifier. Its UUID stays.
+    fn item_read_nbt(&mut self, k: usize, n: &Nbt) {
         let Some(d) = self.life.drops.get_mut(k) else { return };
         let (fire, on_ground, fall, common) = read_common(n);
+        d.yaw = crate::nbtio::entity_rot(n)[0];
+        d.kept = Kept::read(n);
+        let who = |key: &str| crate::nbtio::uuid(n.get(key));
+        let (thrown_by, reserved_for) = (who("Thrower"), who("Owner"));
+        if thrown_by.is_some() || reserved_for.is_some() {
+            d.kept.update(|k| (k.thrown_by, k.reserved_for) = (thrown_by, reserved_for));
+        }
+        d.body.no_gravity = d.kept.no_gravity;
         d.vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
         (d.fire, d.on_ground, d.body.fall, d.common) = (fire, on_ground, fall, common);
         d.health = int(n, "Health").unwrap_or(5) as i16 as i32;
@@ -958,25 +1014,87 @@ impl Server {
         self.load_portal_cooldown(id, n);
     }
 
-    /// Fields of the orb at `k` read back from `n` (`data`): health and the common entity part
-    /// (value, count and age stay: their reading at summon time is `summon_orb`'s).
-    pub(crate) fn orb_read_nbt(&mut self, k: usize, n: &Nbt) {
+    /// The ground item at `k` read back from the compound of a `/data` change: every field like
+    /// the game's load (its stack and position included), the values that changed sent.
+    pub(crate) fn item_modified(&mut self, k: usize, n: &Nbt) {
+        let was = self.life.drops[k].clone();
+        self.item_read_nbt(k, n);
+        let d = &mut self.life.drops[k];
+        d.pos = crate::nbtio::entity_pos(n);
+        d.track.needs_sync = true;
+        match n.get("Item").and_then(Stack::from_nbt).filter(|s| s.count > 0) {
+            Some(s) => d.stack = s,
+            // Read without a stack, the game discards it on the spot.
+            None => return self.remove_ground_entity(E::Item(was.id)),
+        }
+        let mut values = d.kept.data_changes(&was.kept);
+        let flags = d.kept.shared_flags(d.fire);
+        if std::mem::replace(&mut d.flags_sent, flags) != flags {
+            values.insert(0, (0, Meta::Byte(flags)));
+        }
+        let stack = (d.stack != was.stack).then(|| d.stack.clone());
+        if let Some(s) = stack {
+            values.push((8, Meta::Item(self.net(Some(&s)))));
+        }
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id: was.id, values }));
+        }
+    }
+
+    /// The orb at `k` read back from the compound of a `/data` change: every field like the game's
+    /// load, the values that changed sent.
+    pub(crate) fn orb_modified(&mut self, k: usize, n: &Nbt) {
         let Some(o) = self.life.orbs.get_mut(k) else { return };
         let (fire, on_ground, fall, common) = read_common(n);
         (o.fire, o.on_ground, o.body.fall, o.common) = (fire, on_ground, fall, common);
-        if let Some(v) = int(n, "Health") {
-            o.health = v as i32;
+        o.vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
+        o.pos = crate::nbtio::entity_pos(n);
+        o.track.needs_sync = true;
+        o.health = int(n, "Health").unwrap_or(5) as i16 as i32;
+        o.age = int(n, "Age").unwrap_or(0) as i16 as i32;
+        o.count = int(n, "Count").unwrap_or(1).max(1) as i32;
+        let kept = std::mem::replace(&mut o.kept, Kept::read(n));
+        o.body.no_gravity = o.kept.no_gravity;
+        let mut values = o.kept.data_changes(&kept);
+        let flags = o.kept.shared_flags(o.fire);
+        if std::mem::replace(&mut o.flags_sent, flags) != flags {
+            values.insert(0, (0, Meta::Byte(flags)));
+        }
+        let value = int(n, "Value").unwrap_or(0) as i16 as i32;
+        if std::mem::replace(&mut o.value, value) != value {
+            values.push((8, Meta::Int(value)));
         }
         let id = o.id;
         self.load_portal_cooldown(id, n);
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
+        }
     }
 
-    /// G5-F05: "on fire" flag (data 0, bit 0x01) of an item or orb, sent when it changes.
-    fn fire_flag(&self, id: i32, fire: i32, sent: &mut bool) {
-        let on = fire > 0;
-        if on != *sent {
-            *sent = on;
-            let _ = self.send(Event::Entity(EntityEvent::Data { id, values: vec![(0, Meta::Byte(i8::from(on)))] }));
+    /// A ground item or an orb removed by a command (`/kill`, an item read back without a stack).
+    /// During the entity walk (a command block minecart's command) the lists keep their slots: it
+    /// is only marked, and leaves with the walk's removals.
+    pub(crate) fn remove_ground_entity(&mut self, e: E) {
+        let id = self.ent_id(e);
+        if self.walk.on() {
+            match e {
+                E::Item(_) => self.life.drops.iter_mut().filter(|d| d.id == id).for_each(|d| d.removed = true),
+                _ => self.life.orbs.iter_mut().filter(|o| o.id == id).for_each(|o| o.removed = true),
+            }
+            return;
+        }
+        self.entity_scores_removed(self.ent_uuid(e));
+        match e {
+            E::Item(_) => self.life.drops.retain(|d| d.id != id),
+            _ => self.life.orbs.retain(|o| o.id != id),
+        }
+        let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
+    }
+
+    /// Shared flags (data 0: burning, glowing) of an item or an orb, sent when they change.
+    fn send_ground_flags(&self, id: i32, flags: i8, sent: &mut i8) {
+        if std::mem::replace(sent, flags) != flags {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id, values: vec![(0, Meta::Byte(flags))] }));
         }
     }
 
@@ -988,10 +1106,10 @@ impl Server {
     pub(crate) fn repair_with_xp(&mut self, mut amount: i32) -> i32 {
         const KEY: &str = "minecraft:repair_with_xp";
         loop {
-            // Equipment slots in the game's order: main hand, off hand, feet, legs, chest, head.
-            let order = [(36 + self.held as usize, "mainhand"), (45, "offhand"), (8, "feet"), (7, "legs"), (6, "chest"), (5, "head")];
             let mut found: Vec<usize> = Vec::new();
-            for (slot, name) in order {
+            // Equipment slots in the game's order.
+            for (k, name) in crate::attrs::SLOTS.into_iter().enumerate() {
+                let slot = crate::player::equipment_slot(self.held, k);
                 let Some(s) = self.slots[slot].as_ref() else { continue };
                 if !self.life.items.damageable(s) || self.life.items.damage(s) <= 0 {
                     continue;
@@ -1177,9 +1295,9 @@ impl Server {
             d.body.pos = d.pos;
             let lava = burn_due(d.fire, immune) && d.body.touching_lava(&self.world(), &self.phys);
             if burn_step(&mut d.fire, immune, lava) {
-                self.item_hurt_ent(d, "minecraft:on_fire", 1.0, false);
+                self.item_hurt_ent(d, "minecraft:on_fire", 1.0);
             }
-            self.fire_flag(d.id, d.fire, &mut d.fire_flag);
+            self.send_ground_flags(d.id, d.kept.shared_flags(d.fire), &mut d.flags_sent);
             if d.removed {
                 self.item_seen(i, d.pos, true);
                 return;
@@ -1206,7 +1324,11 @@ impl Server {
             // Fall distance then landing (`hit_ground` event, block effects).
             if self.fall_step(&mut d.body.fall, old, mv, wet, d.on_ground) {
                 let src = self.item_src(d);
-                self.landing_effects(d.pos, below, support, src);
+                self.landing_effects(d.pos, below, support, src, d.kept.silent);
+            }
+            if std::mem::take(&mut d.body.bounced) {
+                let src = self.item_src(d);
+                self.bounced_off(d.pos, support, self.get(below), false, src);
             }
             if d.on_ground {
                 d.body.fall = 0.0;
@@ -1343,6 +1465,7 @@ impl Server {
             || !may_merge(o, max)
             || d.stack.count >= max
             || d.stack.count + o.stack.count > max
+            || d.kept.reserved_for != o.kept.reserved_for
             || !same(&d.stack, &o.stack)
         {
             return false;
@@ -1387,6 +1510,7 @@ impl Server {
         if !crosses(&bbox(o.pos, ITEM_SIZE), &merge_reach(d.pos))
             || !may_merge(d, max)
             || !may_merge(o, max)
+            || d.kept.reserved_for != o.kept.reserved_for
             || !same(&d.stack, &o.stack)
             || d.stack.count + o.stack.count > max
         {
@@ -1469,7 +1593,8 @@ impl Server {
     fn pick_up_touched_items(&mut self, drops: &mut [ItemEnt]) {
         let reach = self.player_pickup_area();
         for d in drops.iter_mut().filter(|d| !d.removed && d.pickup_delay == 0) {
-            if !bbox(d.pos, ITEM_SIZE).intersects(&reach) {
+            // An item reserved for a player (`/give` surplus) is left alone by the others.
+            if !bbox(d.pos, ITEM_SIZE).intersects(&reach) || d.kept.reserved_for.is_some_and(|u| u != self.uuid) {
                 continue;
             }
             let before = d.stack.count;
@@ -1495,26 +1620,25 @@ impl Server {
     /// pickup packet, and the item removed.
     fn item_picked_up(&mut self, d: &mut ItemEnt, before: i32) {
         self.s9_picked_up(&d.stack.id, before); // S9
-        // W8c: the reaction to the pickup of a player item, the stack seen whole: player thrower
-        // → `…_by_entity` (the player), any thrower → `…_by_player`.
-        let seen = d.stack.clone();
-        if let Some(t) = d.thrower {
+        // W8c: the reaction to the pickup of a thrown item, the stack seen whole: `…_by_entity`
+        // for the player who threw it (this one, the host or a guest), then `…_by_player` for this
+        // one, whoever threw it.
+        if let Some(u) = d.kept.thrown_by {
             use crate::progress::pred::Who;
-            let me = Who::E(crate::commands::ents::E::Player);
-            if t == crate::mobs::mob::Ent::Player {
-                self.trig_picked_up("minecraft:thrown_item_picked_up_by_entity", &seen, Some(me));
+            let seen = d.stack.clone();
+            let player = self.player_with_uuid(u);
+            if let Some(e) = player {
+                let me = Who::E(self.seen_from_player(E::Player, e));
+                let _ = self.on_player(e, |sv| {
+                    sv.trig_picked_up("minecraft:thrown_item_picked_up_by_entity", &seen, Some(me));
+                });
             }
-            let mob = match t {
-                crate::mobs::mob::Ent::Mob(id) => self.mob_ref(id).map(|m| (*m).clone()),
-                crate::mobs::mob::Ent::Player => None,
+            let mob = match self.living_owner(Some(u)) {
+                Some(Ent::Mob(id)) => self.mob_ref(id).map(|m| (*m).clone()),
+                _ => None,
             };
-            let who = match &mob {
-                Some(m) => Some(Who::Mob(m)),
-                None if t == crate::mobs::mob::Ent::Player => Some(me),
-                None => None,
-            };
-            if who.is_some() {
-                self.trig_picked_up("minecraft:thrown_item_picked_up_by_player", &seen, who);
+            if let Some(who) = player.map(Who::E).or_else(|| mob.as_ref().map(Who::Mob)) {
+                self.trig_picked_up("minecraft:thrown_item_picked_up_by_player", &seen, Some(who));
             }
         }
         let _ =
@@ -1526,7 +1650,7 @@ impl Server {
     /// the clients are told in one packet.
     pub(crate) fn remove_gone_drops(&mut self) {
         let mut drops = std::mem::take(&mut self.life.drops);
-        let gone: Vec<i32> = drops.iter().filter(|d| d.removed).map(|d| d.id).collect();
+        let gone: Vec<(i32, u128)> = drops.iter().filter(|d| d.removed).map(|d| (d.id, d.uuid)).collect();
         let pool = DropSwitches::current().body_pool;
         if pool {
             for d in drops.extract_if(.., |d| d.removed) {
@@ -1538,7 +1662,7 @@ impl Server {
         drops.append(&mut self.life.drops);
         self.life.drops = drops;
         let mut orbs = std::mem::take(&mut self.life.orbs);
-        let gone_orbs: Vec<i32> = orbs.iter().filter(|o| o.removed).map(|o| o.id).collect();
+        let gone_orbs: Vec<(i32, u128)> = orbs.iter().filter(|o| o.removed).map(|o| (o.id, o.uuid)).collect();
         if pool {
             for o in orbs.extract_if(.., |o| o.removed) {
                 self.keep_body(o.body);
@@ -1548,24 +1672,23 @@ impl Server {
         }
         orbs.append(&mut self.life.orbs);
         self.life.orbs = orbs;
-        let all: Vec<i32> = gone.into_iter().chain(gone_orbs).collect();
+        let all: Vec<(i32, u128)> = gone.into_iter().chain(gone_orbs).collect();
         if !all.is_empty() {
-            // Scoreboard: items and orbs removed (command UUID derived from the id).
-            if self.cmd.scores.has_entries() {
-                for &i in &all {
-                    self.entity_scores_removed(self.ent_uuid(crate::commands::ents::E::Item(i)));
-                }
+            for &(_, uuid) in &all {
+                self.entity_scores_removed(uuid);
             }
-            let _ = self.send(Event::Entity(EntityEvent::Remove(all)));
+            let _ = self.send(Event::Entity(EntityEvent::Remove(all.into_iter().map(|(id, _)| id).collect())));
         }
     }
 
     /// Storing a picked-up item: returns what did not fit.
     pub(crate) fn pickup_into_inventory(&mut self, s: Stack, creative: bool, selected: usize) -> Option<Stack> {
-        if DropSwitches::current().pickup_in_place {
-            return self.pickup_in_place(s, creative, selected);
-        }
         let items = &self.life.items;
+        // Without the trial on a copy of the slots: adding to the inventory touches no slot when
+        // nothing fits.
+        if DropSwitches::current().pickup_in_place {
+            return inventory_add(&mut self.slots, items, selected, s, creative);
+        }
         let count = s.count;
         // Adding an item to the inventory completes as best it can; the rest stays on the ground.
         let mut probe = self.slots.clone();
@@ -1577,23 +1700,6 @@ impl Server {
                 let _ = inventory_add(&mut self.slots, items, selected, s.clone(), creative);
                 let after: i32 = self.slots.iter().flatten().filter(|t| same(t, &s)).map(|t| t.count).sum();
                 let placed = if creative { count } else { after - before };
-                (placed < count).then(|| Stack { count: count - placed, ..s })
-            }
-        }
-    }
-
-    /// [`Server::pickup_into_inventory`] without the trial on a copy of the slots: adding to the
-    /// inventory touches no slot when nothing fits (its first step always stores at least one
-    /// item when it finds a slot), so the real slots answer the same question.
-    fn pickup_in_place(&mut self, s: Stack, creative: bool, selected: usize) -> Option<Stack> {
-        let count = s.count;
-        let held =
-            |slots: &[Option<Stack>]| -> i32 { slots.iter().flatten().filter(|t| same(t, &s)).map(|t| t.count).sum() };
-        let before = held(&self.slots);
-        match inventory_add(&mut self.slots, &self.life.items, selected, s.clone(), creative) {
-            Some(rest) if rest.count == count => Some(rest),
-            _ => {
-                let placed = if creative { count } else { held(&self.slots) - before };
                 (placed < count).then(|| Stack { count: count - placed, ..s })
             }
         }
@@ -1716,7 +1822,7 @@ impl Server {
         if burn_step(&mut o.fire, false, lava) {
             self.orb_hurt_ent(o, "minecraft:on_fire", 1.0);
         }
-        self.fire_flag(o.id, o.fire, &mut o.fire_flag);
+        self.send_ground_flags(o.id, o.kept.shared_flags(o.fire), &mut o.flags_sent);
         if o.pos[1] < f64::from(self.dim.height.min_y) - 64.0 {
             o.removed = true;
         }
@@ -1761,7 +1867,10 @@ impl Server {
         let (mv, below, support) = self.orb_physics(o, &players);
         self.walk.orb_followers = players;
         if self.fall_step(&mut o.body.fall, from, mv, wet, o.on_ground) {
-            self.landing_effects(o.pos, below, support, Src::Other);
+            self.landing_effects(o.pos, below, support, Src::Other, o.kept.silent);
+        }
+        if std::mem::take(&mut o.body.bounced) {
+            self.bounced_off(o.pos, support, self.get(below), true, Src::Other);
         }
         if o.on_ground {
             o.body.fall = 0.0;
@@ -1869,26 +1978,7 @@ impl Server {
                     }
                     continue;
                 }
-                let Some(stack) = e.get("Item").and_then(Stack::from_nbt) else { continue };
-                let pos = crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-                let vel = crate::nbtio::motion(e.get("Motion")).unwrap_or_default();
-                let delay = crate::nbtio::int(&e, "PickupDelay").unwrap_or(0) as i32;
-                // W8c: thrower re-read (only the player is recognized).
-                let thrown_by = crate::nbtio::uuid(e.get("Thrower"));
-                let thrower = thrown_by == Some(self.uuid);
-                let before = self.life.drops.len();
-                self.spawn_item(pos, vel, stack, delay);
-                if self.life.drops.len() > before {
-                    self.item_read_nbt(before, &e);
-                    let d = &mut self.life.drops[before];
-                    if let Some([yaw, _]) = crate::nbtio::f32s::<2>(e.get("Rotation")) {
-                        d.yaw = yaw;
-                    }
-                    d.thrown_by = thrown_by.map(Box::new);
-                    if thrower {
-                        d.thrower = Some(crate::mobs::mob::Ent::Player);
-                    }
-                    let id = d.id;
+                if let Some(id) = self.load_item(crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(), &e) {
                     self.passengers_to_read(id, crate::nbtio::list(e.get("Passengers")));
                 }
             }
@@ -1923,7 +2013,7 @@ impl Server {
         let now: std::collections::BTreeSet<(i32, i32)> = by_chunk.keys().copied().collect();
         let mut all = now.clone();
         all.extend(self.life.drop_chunks.iter().copied());
-        // An entity file too old to convert is never written over (its entities were not read).
+        // A chunk too old to convert or damaged is never written over (its entities were not read).
         all.retain(|c| !self.too_old_entity_chunks.contains(c));
         for c in all {
             let fresh = by_chunk.remove(&c).unwrap_or_default();
@@ -1984,15 +2074,78 @@ impl Server {
         self.send_entity_meta_after(id, e, None);
     }
 
-    /// [`Server::send_entity_meta`] after a modification of the compound `old` (`/data`): the own
-    /// data of displays and interactions are sent when they changed.
+    /// [`Server::send_entity_meta`] after a modification of the compound `old` (`/data`): only what
+    /// changed, a data or an equipment slot gone from the compound with its default.
     pub(crate) fn send_entity_meta_after(&self, id: i32, e: &rc_proto::nbt::Nbt, old: Option<&rc_proto::nbt::Nbt>) {
-        use crate::nbtio::int;
-        use rc_proto::nbt::Nbt;
         // Never announced (marker): no data either.
         if !crate::decoration::client_visible(e) {
             return;
         }
+        let mut values = self.kept_data(id, e);
+        let mut slots = self.kept_equipment(e);
+        if let Some(old) = old {
+            let before = self.kept_data(id, old);
+            let back: Vec<(u8, Meta)> = before
+                .iter()
+                .filter(|(i, _)| values.iter().all(|(j, _)| j != i))
+                .map(|&(i, _)| (i, self.kept_data_default(e, i)))
+                .collect();
+            // A frame puts its item in place again at each reading: always sent.
+            let frame = crate::decoration::kind_of(e).is_some_and(|k| k.frame());
+            values.retain(|v| frame && v.0 == 9 || !before.contains(v));
+            values.extend(back);
+            values.sort_by_key(|v| v.0);
+            let worn = self.kept_equipment(old);
+            let bare: Vec<_> =
+                worn.iter().filter(|(s, _)| slots.iter().all(|(t, _)| t != s)).map(|&(s, _)| (s, None)).collect();
+            slots.retain(|s| !worn.contains(s));
+            slots.extend(bare);
+        }
+        self.display_meta(e, old, &mut values); // G5-F05: displays, interaction
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
+        }
+        if !slots.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Equipment { id, slots }));
+        }
+    }
+
+    /// Default of the entity data `i` of kept entity `e`: what a client holds for an absent one.
+    fn kept_data_default(&self, e: &rc_proto::nbt::Nbt, i: u8) -> Meta {
+        use crate::decoration::DKind;
+        let kind = crate::decoration::kind_of(e);
+        match (i, kind) {
+            (0, _) => Meta::Byte(0),
+            (1, _) => Meta::Int(300),
+            (2, _) => Meta::Text(None),
+            (3..=5, _) => Meta::Bool(false),
+            (6, _) => Meta::Pose(0),
+            (7, _) => Meta::Int(0),
+            (8 | 9, Some(DKind::Painting | DKind::Frame | DKind::GlowFrame | DKind::Cushion)) => match (i, kind) {
+                (8, Some(DKind::Cushion)) => Meta::Variant(0, 43),
+                (8, _) => Meta::Direction(crate::blocks::Dir::South as i32),
+                (_, Some(DKind::Painting)) => Meta::Variant(0, 34),
+                _ => Meta::Item(None),
+            },
+            (8, _) => Meta::Item(None),
+            // Health absent from the compound: the maximum.
+            (9, _) => {
+                let ty = e.get("id").and_then(rc_proto::nbt::Nbt::as_str).unwrap_or("");
+                Meta::Float(self.nbt_attribute(e, ty, "minecraft:max_health").unwrap_or(20.0) as f32)
+            }
+            (10, _) => Meta::Int(0),
+            (15, Some(DKind::Mannequin)) => Meta::Variant(1, 42),
+            (15, _) => Meta::Byte(0),
+            (16.., Some(DKind::Stand)) => crate::decoration::stand::stand_pose_default(i),
+            (19, Some(DKind::Mannequin)) => Meta::Text(Some(crate::decoration::default_description())),
+            _ => Meta::Bool(false),
+        }
+    }
+
+    /// Entity data of kept entity `id` that differ from their default (its displays' own aside).
+    fn kept_data(&self, id: i32, e: &rc_proto::nbt::Nbt) -> Vec<(u8, Meta)> {
+        use crate::nbtio::int;
+        use rc_proto::nbt::Nbt;
         let flag = |k: &str| int(e, k).is_some_and(|v| v != 0);
         let mut values: Vec<(u8, Meta)> = Vec::new();
         // A living decoration's fire can outlast what its saved short holds.
@@ -2016,6 +2169,9 @@ impl Server {
         }
         if flag("NoGravity") {
             values.push((5, Meta::Bool(true)));
+        }
+        if let Some(t) = int(e, "TicksFrozen").filter(|&t| t != 0) {
+            values.push((7, Meta::Int(t as i32)));
         }
         let kind = e.get("id").and_then(Nbt::as_str).unwrap_or("");
         if kind == "minecraft:item" {
@@ -2049,29 +2205,24 @@ impl Server {
             }
         }
         self.deco_meta(e, &mut values); // paintings, frames, stands, cushions, mannequins
-        self.display_meta(e, old, &mut values); // G5-F05: displays, interaction
-        if !values.is_empty() {
-            let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
-        }
-        // Equipment (`equipment`: hand, armor).
-        if let Some(Nbt::Compound(eq)) = e.get("equipment") {
-            let slot_of = |k: &str| match k {
-                "mainhand" => Some(0u8),
-                "offhand" => Some(1),
-                "feet" => Some(2),
-                "legs" => Some(3),
-                "chest" => Some(4),
-                "head" => Some(5),
-                "body" => Some(6),
-                "saddle" => Some(7),
-                _ => None,
-            };
-            let slots: rc_proto_v777::entity::Equipment =
-                eq.iter().filter_map(|(k, v)| Some((slot_of(k)?, self.net(Some(&Stack::from_nbt(v)?))))).collect();
-            if !slots.is_empty() {
-                let _ = self.send(Event::Entity(EntityEvent::Equipment { id, slots }));
-            }
-        }
+        values
+    }
+
+    /// Equipment of a kept entity (`equipment`: hands, armor), by network slot.
+    fn kept_equipment(&self, e: &rc_proto::nbt::Nbt) -> rc_proto_v777::entity::Equipment {
+        let slot_of = |k: &str| match k {
+            "mainhand" => Some(0u8),
+            "offhand" => Some(1),
+            "feet" => Some(2),
+            "legs" => Some(3),
+            "chest" => Some(4),
+            "head" => Some(5),
+            "body" => Some(6),
+            "saddle" => Some(7),
+            _ => None,
+        };
+        let Some(rc_proto::nbt::Nbt::Compound(eq)) = e.get("equipment") else { return Default::default() };
+        eq.iter().filter_map(|(k, v)| Some((slot_of(k)?, self.net(Some(&Stack::from_nbt(v)?))))).collect()
     }
 
     /// Block broken by the player, just before its removal: contents thrown,
@@ -2079,8 +2230,11 @@ impl Server {
     pub(crate) fn on_block_broken(&mut self, p: [i32; 3], state: u32) {
         self.piglin_block_destroyed(p); // F13: block guarded by the piglins
         // Contents before the loot of the block, like the game (which throws them at the removal,
-        // before that loot); consumed here, the removal then finds nothing.
-        self.container_broken(p);
+        // before that loot); consumed here, the removal then finds nothing. In the debug world the
+        // block stays, with its contents.
+        if !self.debug_world {
+            self.container_broken(p);
+        }
         if self.game_mode == 1 {
             return;
         }
@@ -2104,6 +2258,10 @@ impl Server {
             self.hurt_item(held, per_block);
         }
         self.s9_tool_used(tool.as_ref()); // S9: tool wear after mining
+        // The debug world refuses the removal: the tool wears, a block that stays gives nothing.
+        if self.debug_world {
+            return;
+        }
         // Right tool (or block with no requirement): loot, exhaustion, experience.
         let needs = self.data.needs_tool.get(state as usize).copied().unwrap_or(false);
         let correct = !needs || self.tool_correct(tool.as_ref(), state);
@@ -2184,25 +2342,7 @@ impl Server {
         }
     }
 
-    /// Wear of an item of menu 0: Unbreaking, breaking.
-    /// Remaining wear after Unbreaking: each point is avoided with the chance of the enchantment
-    /// (armor: 2n / (5n + 5), other: n / (n + 1)), world's random draw.
-    pub(crate) fn unbreaking_kept(&mut self, s: &Stack, n: i32, armor: bool) -> i32 {
-        let unbreaking = self.life.items.enchantment(s, "minecraft:unbreaking");
-        if unbreaking <= 0 {
-            return n;
-        }
-        let u = unbreaking as f32;
-        let p = if armor { 2.0 * u / (5.0 * u + 5.0) } else { u / (u + 1.0) };
-        let mut removed = 0;
-        for _ in 0..n {
-            if self.life.rng.next_float() < p {
-                removed += 1;
-            }
-        }
-        n - removed
-    }
-
+    /// Wear of the item in one of the player's slots, body and saddle included: Unbreaking, breaking.
     pub(crate) fn hurt_item(&mut self, slot: usize, n: i32) {
         if self.game_mode == 1 {
             return;
@@ -2212,10 +2352,7 @@ impl Server {
         if !items.damageable(&s) {
             return;
         }
-        // Formula chosen by the item (enchantable armor tag), not by the slot: an armor piece held
-        // in hand wears like armor, elytra worn on the chest like an ordinary item.
-        let armor = items.has_tag("minecraft:enchantable/armor", &s.id);
-        let n2 = self.unbreaking_kept(&s, n, armor);
+        let n2 = self.ench_item_count(Some(&s), "minecraft:item_damage", n);
         if n2 <= 0 {
             return;
         }
@@ -2231,16 +2368,9 @@ impl Server {
             crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(max));
             self.slots[slot] = (s.count > 0).then_some(s);
             self.use_stack_emptied(slot); // bow, brush, shield broken mid-use
-            // W8c: break event specific to the slot (47 main hand, 48 off hand, 49-52
-            // head, chest, legs, feet), like the equipment slot.
-            let event = match slot {
-                45 => 48,
-                5 => 49,
-                6 => 50,
-                7 => 51,
-                8 => 52,
-                _ => 47,
-            };
+            // W8c: break event of the equipment slot; any slot of the bag is the main hand's.
+            let k = (1..8).find(|&k| crate::player::equipment_slot(self.held, k) == slot).unwrap_or(0);
+            let event = crate::mobs::gear::BREAK_EVENTS[k];
             let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event }));
         } else {
             crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(dmg));
@@ -2269,7 +2399,7 @@ impl Orb {
         self.removed
     }
 
-    /// Removed from the world (`kill` during the entity walk): leaves with the walk's removals.
+    /// It leaves the world at the end of the walk.
     pub(crate) fn mark_removed(&mut self) {
         self.removed = true;
     }
@@ -2386,21 +2516,20 @@ impl Server {
     /// Damage to a ground item: refused if a mob causes it without `mob_griefing` or if the
     /// stack resists it; otherwise health points removed (the game's integer truncation), item destroyed at 0
     /// with its contents (box, bag) spilled in its place. True if they landed.
-    pub(crate) fn item_hurt(&mut self, id: i32, ty: &str, amount: f32, by_mob: bool) -> bool {
+    pub(crate) fn item_hurt(&mut self, id: i32, ty: &str, amount: f32, by: Option<Ent>) -> bool {
         let Some(k) = self.life.drops.iter().position(|d| d.id == id && !d.removed) else { return false };
-        self.item_hurt_at(k, ty, amount, by_mob)
+        self.item_hurt_at(k, ty, amount, by)
     }
 
     /// [`Server::item_hurt`] on the item of slot `k` of the list (nothing if it is removed).
-    pub(crate) fn item_hurt_at(&mut self, k: usize, ty: &str, amount: f32, by_mob: bool) -> bool {
-        if self.life.drops.get(k).is_none_or(|d| d.removed) {
+    pub(crate) fn item_hurt_at(&mut self, k: usize, ty: &str, amount: f32, by: Option<Ent>) -> bool {
+        let Some(d) = self.life.drops.get(k).filter(|d| !d.removed) else { return false };
+        if self.invulnerable_to(d.common, ty, by) || !self.item_may_hurt(&d.stack, ty, by) {
             return false;
         }
-        if self.invulnerable_to(self.life.drops[k].common, ty) || !self.item_may_hurt(&self.life.drops[k].stack, ty, by_mob) {
-            return false;
-        }
+        let pos = d.pos;
         let spill = item_take_damage(&mut self.life.drops[k], amount);
-        let pos = self.life.drops[k].pos;
+        self.game_event_src("minecraft:entity_damage", pos, by.map(Src::Living), None);
         for s in spill {
             self.spawn_item_random(pos, s, 0);
         }
@@ -2408,33 +2537,35 @@ impl Server {
     }
 
     /// [`Server::item_hurt`] on an item taken out of the list (its own tick).
-    pub(crate) fn item_hurt_ent(&mut self, d: &mut ItemEnt, ty: &str, amount: f32, by_mob: bool) -> bool {
-        if d.removed || self.invulnerable_to(d.common, ty) || !self.item_may_hurt(&d.stack, ty, by_mob) {
+    pub(crate) fn item_hurt_ent(&mut self, d: &mut ItemEnt, ty: &str, amount: f32) -> bool {
+        if d.removed || self.invulnerable_to(d.common, ty, None) || !self.item_may_hurt(&d.stack, ty, None) {
             return false;
         }
-        for s in item_take_damage(d, amount) {
+        let spill = item_take_damage(d, amount);
+        self.game_event_src("minecraft:entity_damage", d.pos, None, None);
+        for s in spill {
             self.spawn_item_random(d.pos, s, 0);
         }
         true
     }
 
     /// Damage refused: caused by a mob without `mob_griefing`, or resisted by the stack.
-    fn item_may_hurt(&self, s: &Stack, ty: &str, by_mob: bool) -> bool {
-        !(by_mob && !self.rule("minecraft:mob_griefing", true)) && !self.item_resists(s, ty)
+    fn item_may_hurt(&self, s: &Stack, ty: &str, by: Option<Ent>) -> bool {
+        !(matches!(by, Some(Ent::Mob(_))) && !self.rule("minecraft:mob_griefing", true)) && !self.item_resists(s, ty)
     }
 
     /// Damage to an experience orb: health points removed, orb removed at 0.
-    pub(crate) fn orb_hurt(&mut self, id: i32, ty: &str, amount: f32) -> bool {
+    pub(crate) fn orb_hurt(&mut self, id: i32, ty: &str, amount: f32, by: Option<Ent>) -> bool {
         let Some(k) = self.life.orbs.iter().position(|o| o.id == id && !o.removed) else { return false };
-        self.orb_hurt_at(k, ty, amount)
+        self.orb_hurt_at(k, ty, amount, by)
     }
 
     /// [`Server::orb_hurt`] on the orb of slot `k` of the list (nothing if it is removed).
-    pub(crate) fn orb_hurt_at(&mut self, k: usize, ty: &str, amount: f32) -> bool {
+    pub(crate) fn orb_hurt_at(&mut self, k: usize, ty: &str, amount: f32, by: Option<Ent>) -> bool {
         if self.life.orbs.get(k).is_none_or(|o| o.removed) {
             return false;
         }
-        if self.invulnerable_to(self.life.orbs[k].common, ty) {
+        if self.invulnerable_to(self.life.orbs[k].common, ty, by) {
             return false;
         }
         orb_take_damage(&mut self.life.orbs[k], amount);
@@ -2443,18 +2574,19 @@ impl Server {
 
     /// [`Server::orb_hurt`] on an orb taken out of the list (its own tick, the blocks it touches).
     pub(crate) fn orb_hurt_ent(&self, o: &mut Orb, ty: &str, amount: f32) -> bool {
-        if self.invulnerable_to(o.common, ty) {
+        if self.invulnerable_to(o.common, ty, None) {
             return false;
         }
         orb_take_damage(o, amount);
         true
     }
 
-    /// `Invulnerable` item or orb: only damage of the `bypasses_invulnerability` tag gets
-    /// through. The game also lets a creative player's damage through; the callers here never
-    /// carry that source (residue noted in `docs/gaps-protocol.md` § G).
-    fn invulnerable_to(&self, c: Common, ty: &str) -> bool {
-        (c.invulnerable || c.invulnerable_time > 0) && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability")
+    /// `Invulnerable` item, orb or falling block: only damage of the `bypasses_invulnerability` tag,
+    /// or caused by a creative player, gets through.
+    pub(crate) fn invulnerable_to(&self, c: Common, ty: &str, by: Option<Ent>) -> bool {
+        c.protected()
+            && !(by == Some(Ent::Player) && self.game_mode == 1)
+            && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability")
     }
 }
 

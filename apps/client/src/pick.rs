@@ -154,6 +154,12 @@ fn box_face(b: &Aabb, from: [f64; 3], s: &mut f64, mut face: Option<u8>, d: [f64
     face
 }
 
+/// The box (its two corners) is nearer to `eye` than `range`, without margin.
+pub fn box_within(eye: [f64; 3], (min, max): ([f64; 3], [f64; 3]), range: f64) -> bool {
+    let nearest = std::array::from_fn(|a| eye[a].clamp(min[a], max[a]));
+    dist2(eye, nearest) < range * range
+}
+
 fn contains(b: &Aabb, p: [f64; 3]) -> bool {
     (0..3).all(|i| p[i] >= b.min[i] && p[i] < b.max[i])
 }
@@ -627,6 +633,11 @@ pub fn pick_along<'a>(
         (None, Some(h)) => h,
         (None, None) => Hit::Miss,
     }
+}
+
+/// The box of one of these entities, inflated by its selection radius, holds the eyes `eye`.
+pub fn holds_eyes(eye: [f64; 3], mut entities: impl Iterator<Item = Candidate>) -> bool {
+    entities.any(|c| contains(&inflate(&c.bb, c.radius), eye))
 }
 
 /// Block returned by attack targeting: missed beyond the block range.

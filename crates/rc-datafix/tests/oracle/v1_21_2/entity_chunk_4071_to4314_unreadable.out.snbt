@@ -1,0 +1,33 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {
+            equipment: {mainhand: {count: 1, components: "x", id: "minecraft:stone"}},
+            id: "minecraft:zombie",
+            CustomName: 5,
+            Passengers: [{id: "othermod:creature"}, {id: "salmon"}],
+            HandItems: [
+                {components: "x", count: 1, id: "stone"},
+                {components: {"minecraft:custom_model_data": 1}, id: 5}
+            ]
+        },
+        {Item: 5, id: "minecraft:item"},
+        {
+            id: "minecraft:villager",
+            Offers: {Recipes: [{buy: 5, sell: {count: 1, id: "minecraft:stone"}}]}
+        },
+        {id: "minecraft:villager", Offers: {Recipes: [{sell: {count: 1, id: "stone"}}, 5]}},
+        {
+            SpawnData: {entity: {id: "othermod:creature"}},
+            id: "minecraft:spawner_minecart",
+            SpawnPotentials: [{data: {entity: {id: "salmon"}}}, {weight: 1}]
+        },
+        {
+            BlockState: "x",
+            id: "minecraft:falling_block",
+            TileEntityData: {lock: {components: {"minecraft:custom_name": "\"\""}}, id: "othermod:machine"}
+        },
+        {Particle: "flame", potion_duration_scale: 0.25f, id: "minecraft:area_effect_cloud"},
+        {id: "minecraft:text_display", text: {text: "already"}}
+    ]
+}

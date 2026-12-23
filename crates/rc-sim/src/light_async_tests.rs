@@ -75,6 +75,7 @@ fn side(tag: &str, threaded: bool) -> Side {
     p.s.turn_without_sleep = true;
     p.s.autosave = u64::MAX;
     for c in [
+        // The two sides draw different numbers: no block may change by chance on one of them only.
         "gamerule minecraft:random_tick_speed 0",
         "gamerule minecraft:spawn_mobs false",
         "fill 20 -58 -12 63 -58 28 minecraft:stone",
@@ -268,8 +269,16 @@ fn play(a: &mut Side, b: &mut Side) -> Result<(), String> {
             if pa != pb {
                 return Err(format!("step {k} ({step:?}), attempt {attempt}: packets differ"));
             }
+            // At once: a save whose join is skipped never counts as met, the end is not reached.
+            if a.p.s.light_async.saves != b.p.s.light_async.saves {
+                return Err(format!("step {k} ({step:?}), attempt {attempt}: the light written by a save differs"));
+            }
             if open_a != open_b {
                 return Err(format!("step {k} ({step:?}): one side closed"));
+            }
+            // At once: a save whose join is skipped shows in nothing else.
+            if a.p.s.light_async.saves != b.p.s.light_async.saves {
+                return Err(format!("step {k} ({step:?}), attempt {attempt}: the light written by a save differs"));
             }
             let new = &b.p.s.light_async.joins[joins..];
             met = wanted.is_none_or(|(site, _)| new.contains(&site));
@@ -421,7 +430,10 @@ pub(crate) fn left_out<R>(f: impl FnOnce() -> R) -> R {
 /// emptied before their copy: 1 260 allocations caught; layers shared with the server's at the
 /// launch: one per layer written, caught). The piston clock launches a lot every few ticks: 20
 /// lots let the buffers grow, the next 70 are counted (more than two blocks of an unbounded
-/// channel, 31 messages each), and they must write layers.
+/// channel, 31 messages each), and they must write layers. The first join that really waits
+/// allocates once and for all: its place in the channel's queue and, if this thread never waited on
+/// a channel before, its waiting record. The machine's load alone decides which join that is: if
+/// it falls in the 70 counted, the next 70 must have none.
 #[test]
 fn a_lot_allocates_nothing_once_its_buffers_have_grown() {
     // The count sees an allocation.
@@ -436,16 +448,23 @@ fn a_lot_allocates_nothing_once_its_buffers_have_grown() {
     // The proof is of the copy's reuse, whatever the environment says.
     s.p.s.light_async.reuse = true;
     run_until_lots(&mut s, 20);
-    let (server, light) = (own_allocations(), s.p.s.light_async.light_own);
-    let written = s.p.s.light_async.layers_written;
-    run_until_lots(&mut s, 20 + 70);
-    let (server, light) = (own_allocations() - server, s.p.s.light_async.light_own - light);
-    let written = s.p.s.light_async.layers_written - written;
-    assert!(written >= 70, "70 lots wrote only {written} layers: the written layers are not covered");
-    assert!(
-        server == 0 && light == 0,
-        "70 lots allocated {server} times on the server thread, {light} times on the light thread"
-    );
+    // Allocations of the 70 lots up to the `until`th, on the server thread.
+    let mut count = |until: usize| {
+        let (server, light) = (own_allocations(), s.p.s.light_async.light_own);
+        let written = s.p.s.light_async.layers_written;
+        run_until_lots(&mut s, until);
+        let (server, light) = (own_allocations() - server, s.p.s.light_async.light_own - light);
+        let written = s.p.s.light_async.layers_written - written;
+        assert!(written >= 70, "70 lots wrote only {written} layers: the written layers are not covered");
+        assert!(light == 0, "70 lots allocated {light} times on the light thread");
+        server
+    };
+    let first = count(20 + 70);
+    assert!(first <= 2, "70 lots allocated {first} times on the server thread");
+    if first > 0 {
+        let next = count(20 + 2 * 70);
+        assert!(next == 0, "70 more lots allocated {next} times on the server thread");
+    }
 }
 
 /// The lists of changes a lot was launched from stay with the server, emptied: their capacity
@@ -510,7 +529,7 @@ fn bench_light_async() {
         // The server thread, then the light thread with the copy as before and with its reuse.
         for (threaded, reuse) in [(false, true), (true, false), (true, true)] {
             let tag = format!("lightasync-{name}-{}{}", u8::from(threaded), u8::from(reuse));
-            let dir = crate::tests::fresh_copy(&model, &tag);
+            let dir = crate::tests::plain_copy(&model, &tag);
             let (mut s, session) = crate::portal_tests::open_world_session(&dir, data.clone());
             crate::tests_opt::setup(&mut s);
             s.sim_dist = 6;

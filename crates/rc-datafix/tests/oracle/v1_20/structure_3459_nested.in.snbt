@@ -1,0 +1,8 @@
+{DataVersion: 3459, size: [1, 1, 1],
+    palette: [{Name: "minecraft:grass"}, {Name: "stone"}],
+    palettes: [[{Name: "minecraft:grass"}], [{Name: "chain", Properties: {axis: "y"}}]],
+    blocks: [
+        {pos: [0, 0, 0], state: 0, nbt: {id: "minecraft:chest", Items: [{Slot: 0b, id: "scute", Count: 1b}]}},
+        {pos: [0, 0, 0], state: 0, nbt: {id: "minecraft:jigsaw", final_state: "minecraft:grass"}},
+        {pos: [0, 0, 0], state: 1}],
+    entities: [{pos: [0.0d, 0.0d, 0.0d], blockPos: [0, 0, 0], nbt: {id: "item", Item: {id: "scute", Count: 1b}, Passengers: [{id: "minecraft:arrow", Potion: "minecraft:poison", Color: 5}]}}]}

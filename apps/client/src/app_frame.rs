@@ -2,7 +2,9 @@
 
 use std::time::Instant;
 
-use crate::app_entity_sets::{fill_ghost_set, fill_glow_colors, fill_team_colors, name_tags, refresh_player_sets};
+use crate::app_entity_sets::{
+    add_player_outlines, fill_ghost_set, fill_glow_colors, fill_team_colors, name_tags, refresh_player_sets,
+};
 use crate::grid_world::{draws_local_player, hides_followed};
 use crate::{
     App, FIRST_DRAWN, alloc_trace, camera, capseq, debug_render, debug_switcher, entity_render, environ, first_frame,
@@ -113,6 +115,12 @@ impl App {
             self.deliver(ev);
         }
         perf_log::received(t_recv.elapsed(), n_recv);
+        if self.solo.as_ref().is_some_and(rc_sim::Handle::died) {
+            // Its report is written and named by the panic hook; like the game, the client stops
+            // with it rather than going on in a world that nothing moves nor saves.
+            eprintln!("the integrated server crashed: closing the game");
+            std::process::exit(255);
+        }
         profiler::pop_push("scheduledExecutables");
         // Out of the world: title screen, servers, connection (`flow.rs`).
         if !self.front.in_world {
@@ -232,6 +240,9 @@ impl App {
         self.reload_tick();
         let (m5_hide_hand, assets) = (self.m5_hide_hand(), self.assets.clone());
         let followed_shake = self.followed_shake(self.partial() as f32);
+        // Outline of the glowing text (signs).
+        let viewer = self.camera_entity().map_or(self.player.pos, |e| e.pos);
+        let scoped_view = self.scoping_first_person();
         // Top screen (deferred subtitles or not, `pause.rs`).
         let (top, partial) = (self.pause_top(), self.partial() as f32);
         // Hands of the local player for the frame's item models (cast rod, selected slot).
@@ -388,7 +399,7 @@ impl App {
             let entity = |uuid: u128| {
                 let e = self.entities.map.values().find(|e| e.uuid == uuid)?;
                 let feet = e.render_pos(pt);
-                Some((feet, [feet[0], feet[1] + f64::from(e.dims(dims)[1]), feet[2]]))
+                Some((feet, [feet[0], feet[1] + f64::from(e.size(dims).eye), feet[2]]))
             };
             self.hud.more.locate(&hud_more::LocateIn {
                 cam: shot.pos,
@@ -426,13 +437,18 @@ impl App {
             // HUD effects hidden when the inventory screen shows them (`inv_effects.rs`).
             if !self.hud.hidden {
                 if inv_effects::screen_column(&r.gui, self.creative_ui.open, &self.screens, &self.inventory).is_none() {
-                    self.hud_extra.draw_effects(&mut r.gui);
+                    self.hud_extra.draw_effects(&mut r.gui, rc_sim::demo::launch_demo());
                 }
                 self.hud_extra.draw_bosses(&mut r.gui, &q);
             }
             // Sleep fade (even with the HUD hidden), under the sidebar and the titles.
             self.hud.more.draw_sleep(&mut r.gui);
             if !self.hud.hidden {
+                if rc_sim::demo::launch_demo() {
+                    let bg = hud::background_color(self.hud.text_background, 0);
+                    let time = self.env.env.clocks.game_time;
+                    crate::hud_extra::draw_demo(&mut r.gui, &q, time, self.exact.rate.rate, bg);
+                }
                 self.scores.draw_sidebar(&mut r.gui, &q, &self.local_name, self.hud.text_background);
                 // Action bar then title (the title covers it), text background outside the chat.
                 let bg = hud::background_color(self.hud.text_background, 0);
@@ -491,7 +507,6 @@ impl App {
             if subs_at == pause::Subs::Before {
                 self.misc.subtitles.draw(&mut r.gui, &q, shot.pos, shot.yaw, shot.pitch, &subs_style);
             }
-            self.misc.draw_toast(&mut r.gui, &q, self.options.f("notificationDisplayTime"));
             // A server dialog (`dialog.rs`) takes the place of the screen that was shown.
             let dialog_open = self.exact.dialog.is_some();
             if self.screens.open && !dialog_open {
@@ -545,7 +560,13 @@ impl App {
                 d.draw(&mut r.gui, &q, mouse, tips, backdrop);
             }
             if self.menus.is_open() && self.packs.screen.is_none() && self.progress.screen.is_none() {
-                self.menus.draw(&mut r.gui, &q, &self.options, screen_mouse, self.started.elapsed().as_secs_f64());
+                let (faces, tab_list) = (&self.spectator, &mut self.tab_list);
+                let mut heads = |gui: &mut gui::Gui, q: &wgpu::Queue, row: (usize, u128), (x, y): (i32, i32)| {
+                    let default = |u| spectator::default_face(&assets, u);
+                    tab_list.social_head(gui, q, row, faces.face(row.1), &default, (x, y, 24));
+                };
+                let time = self.started.elapsed().as_secs_f64();
+                self.menus.draw(&mut r.gui, &q, &self.options, screen_mouse, time, &mut heads);
                 let audible = self.options.f("soundCategory_master") * self.options.f("soundCategory_music") > 0.0;
                 if self.menus.top() == Some(menus::Id::Pause) && self.options.s("musicToast") != "never" && audible {
                     self.fx.music.draw_pause(&mut r.gui, &q, self.started.elapsed().as_secs_f64() * 1000.0);
@@ -573,6 +594,7 @@ impl App {
             let (now, mult) =
                 (self.started.elapsed().as_secs_f64() * 1000.0, self.options.f("notificationDisplayTime"));
             self.toasts.periodic_tick(&r.gui, now);
+            self.storage.show(&mut self.toasts, &r.gui);
             self.toasts.update(now, mult);
             self.fx.music.follow(self.audio.peek(), self.world_sounds.music(), &self.options, now);
             for s in self.toasts.sounds.drain(..) {
@@ -730,6 +752,7 @@ impl App {
                 er.set_variants(&name, &entries);
             }
             er.set_camera(shot.yaw, shot.pitch);
+            er.kinetic_hits.clone_from(&self.ev.kinetic);
             // Skins of the placed player heads.
             let mut patched = Vec::new();
             for (key, value) in self
@@ -775,6 +798,17 @@ impl App {
                 }
                 er.set_skin(uuid, s.skin, s.cape, s.elytra);
             }
+            entity_render::podium_track(&mut self.entities, &|| {
+                let w = crate::particles::TickWorld {
+                    grid: &self.world.grid,
+                    min_y: self.world.min_y,
+                    height: self.world.height,
+                    phys: &self.phys,
+                    player: None,
+                    scope: None,
+                };
+                self.block_anim.no_leaves_height(&w, &self.data, 0, 0)
+            });
             let items = r.gui.items.as_ref().map(|a| &a.models);
             // Local player only in third person (no name above oneself).
             // Camera on another entity: the local player is not drawn, nor the followed
@@ -792,6 +826,9 @@ impl App {
             });
             let local_spectator = self.env.game_mode == 3;
             fill_glow_colors(&mut er.glow, &self.entities, &self.players, &self.scores);
+            if self.binds.outlines_players(self.env.game_mode) {
+                add_player_outlines(&mut er.glow, &self.entities, &self.players, &self.scores);
+            }
             if items.is_some_and(rc_assets::item::ItemModels::uses_team_tint) {
                 fill_team_colors(&mut er.team_rgb, &self.entities, &self.players, &self.scores);
             } else {
@@ -799,6 +836,11 @@ impl App {
             }
             fill_ghost_set(&mut er.ghosts, &self.entities, &self.players, (&self.scores, local_spectator));
             assign_env(&mut er.world, &env);
+            er.terrain_look = entity_render::TerrainLook {
+                shade: self.shade,
+                smooth: self.video.mesh.ao,
+                cutout_leaves: self.video.mesh.cutout_leaves,
+            };
             er.camera = self.exact.camera;
             refresh_player_sets(
                 [&mut er.spectators, &mut er.upside_down, &mut er.extra_ears],
@@ -861,7 +903,9 @@ impl App {
                     render_distance: self.options.i("renderDistance").min(self.env.server_view.max(2)),
                     top: self.world.min_y + self.world.height,
                     state: &|x, y, z| view.state(x, y, z),
+                    viewer,
                     scoping: self.hud.more.scoping,
+                    scoped_view,
                     biome_tints: &biome_tints,
                     cracked: &self.act.cracked_block_entities,
                 },
@@ -876,6 +920,7 @@ impl App {
             }
             let ctx = leash::Ctx {
                 pt,
+                game_time: self.env.env.clocks.game_time,
                 table: &er.dims,
                 local: self.player_id,
                 local_left: self.options.s("mainHand") == "left",
@@ -1030,12 +1075,15 @@ impl App {
             &self.entities,
             &self.players,
             &self.world,
+            &self.misc.leashes,
             shot.pos,
             (shot.yaw, shot.pitch),
             pt,
             self.hud.hidden,
             target,
+            (self.exact.camera, self.camera.view.detached()),
             (&self.scores, &self.local_name, self.env.game_mode == 3),
+            &in_view,
             &self.component_ids,
             &mut self.below_line_keys,
         );
@@ -1122,7 +1170,7 @@ impl App {
         // Title like the official one ("<name> <version>", plus " - <mode>" in a world), name
         // Rustcraft (decided on 12/10/2026); the readings stay in the log above.
         let title = if in_world {
-            let mode = front::title_mode_key(self.solo.is_some(), open_to_lan);
+            let mode = front::title_mode_key(self.solo.is_some(), open_to_lan, self.front.lan_guest);
             let mode = r.gui.lang.map.get(mode).map_or(mode, String::as_str);
             format!("Rustcraft {} - {mode}", front::VERSION_NAME)
         } else {

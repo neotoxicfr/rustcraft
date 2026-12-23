@@ -388,12 +388,19 @@ impl Server {
     }
 
     /// The bar's players refreshed from the fight zone: a newcomer gets the bar, a leaver loses
-    /// it (each alone, while the bar is visible).
+    /// it (each alone, while the bar is visible). The arena ticket starts with the first of them and
+    /// ends with the last: the arena no longer waits for the view that asked for it at the arrival.
     pub(crate) fn fbar_update_players(&mut self) {
         let wanted = self.fight_players_in_range();
         let Some(f) = self.fight() else { return };
+        let had_players = f.has_players();
         let (added, removed) = f.viewers.replace_with(&wanted);
-        let (visible, bar) = (f.bar_visible, f.bar);
+        let (visible, bar, has_players) = (f.bar_visible, f.bar, f.has_players());
+        match (had_players, has_players) {
+            (false, true) => self.generation_follows_tickets(),
+            (true, false) => self.generation_follows_players(),
+            _ => {}
+        }
         if !visible {
             return;
         }
@@ -946,7 +953,7 @@ impl Server {
     }
 
     /// Tick of a respawn stage.
-    fn respawn_stage_tick(&mut self, stage: Stage, crystals: &[i32], time: i32) {
+    pub(crate) fn respawn_stage_tick(&mut self, stage: Stage, crystals: &[i32], time: i32) {
         let beam_all = |s: &mut Server, b: Option<[i32; 3]>| {
             for id in crystals {
                 if let Some(c) = s.mobs.end.crystals.iter_mut().find(|c| c.id == *id) {
@@ -1032,6 +1039,7 @@ impl Server {
                             super::super::explode::Blast::None(false),
                         );
                         self.mobs.end.crystals[i].removed = true;
+                        self.entity_scores_removed(self.mobs.end.crystals[i].uuid);
                     }
                 } else if time >= 80 {
                     self.level_event(3001, top, 0);

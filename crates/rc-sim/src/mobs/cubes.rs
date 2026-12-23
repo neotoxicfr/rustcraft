@@ -830,6 +830,7 @@ impl Server {
             // The common conversion (the "on fire" flag of a burning slime included), the age in
             // the cube's own fields.
             Self::copy_conversion_common(m, &mut c, false);
+            self.copy_portal_cooldown(m.id, c.id);
             if m.kind == Kind::SulfurCube {
                 c.cube_set_age(m.age);
                 c.cube.forced_age = m.cube.forced_age;
@@ -1052,6 +1053,14 @@ impl Server {
         for (ty, amount, attr) in m.cube.contacts.clone() {
             let a = crate::ench_fx::sample(&amount, &mut m.rng);
             self.cart_hurt(c, &ty, a, attr.then_some(Ent::Mob(m.id)));
+        }
+    }
+
+    /// The same on mannequin `id`.
+    pub(crate) fn sulfur_contact_mannequin(&mut self, m: &mut Mob, id: i32) {
+        for (ty, amount, attr) in m.cube.contacts.clone() {
+            let a = crate::ench_fx::sample(&amount, &mut m.rng);
+            self.mannequin_hurt(id, &ty, a, attr.then_some(Ent::Mob(m.id)), Some(m.pos()));
         }
     }
 
@@ -1499,7 +1508,9 @@ impl Server {
             m.cube.age_locked = int(&data, "age_locked").is_some_and(|v| v != 0);
         }
         m.cube.from_bucket = true;
-        self.world_sound("minecraft:item.bucket.empty_sulfur_cube", 6, at.map(|v| f64::from(v) + 0.5), 1.0, 1.0);
+        // The player who empties it hears it from its own client.
+        let centre = at.map(|v| f64::from(v) + 0.5);
+        self.play_sound_for_others("minecraft:item.bucket.empty_sulfur_cube", 6, centre, 1.0, 1.0);
         self.add_mob(m);
         // The mob placed is heard, the item counts as used (a bucket with no fluid places no block).
         self.game_event_block("minecraft:entity_place", at, Some(Ent::Player), None);

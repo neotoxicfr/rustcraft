@@ -1,0 +1,19 @@
+{
+    DataVersion: 1910,
+    Level: {
+        Status: "finalized",
+        Structures: {
+            Other: 1,
+            Starts: {
+                Village: {id: "Village", ChunkX: 1},
+                New_Village: {id: "new_village", ChunkX: 3, Children: [{id: "New_Village"}]},
+                Mineshaft: {id: "Mineshaft"},
+                Fortress: {id: "New_Village"},
+                Stronghold: {id: "minecraft:new_village"},
+                Temple: {id: 5},
+                Monument: 5
+            },
+            References: {Village: [L; 1], New_Village: [L; 2], Mineshaft: [L; 3]}
+        }
+    }
+}

@@ -25,8 +25,16 @@ pub struct Fangs {
     pub removed: bool,
     /// Rank in the entity walk (`walk::next_rank`).
     pub rank: u64,
+    pub(crate) kept: crate::common_fields::Kept,
     /// Clients holding them.
     pub(crate) observers: crate::mobs::track::Observers,
+}
+
+impl Fangs {
+    /// Made from their identifier: these fangs are never saved.
+    pub(crate) fn uuid(&self) -> u128 {
+        (self.id as u128) << 64 | 0x4600_0000_0000_0000
+    }
 }
 
 impl Server {
@@ -204,6 +212,7 @@ impl Server {
             owner: Some(m.id),
             removed: false,
             rank: crate::walk::next_rank(),
+            kept: Default::default(),
             observers: Default::default(),
         };
         self.fangs_show(&mut f);
@@ -224,7 +233,7 @@ impl Server {
     fn fangs_pair(&self, f: &Fangs) {
         let add = AddEntity {
             id: f.id,
-            uuid: (f.id as u128) << 64 | 0x4600_0000_0000_0000,
+            uuid: f.uuid(),
             kind: self.entity_kind_id("minecraft:evoker_fangs"),
             pos: f.pos,
             velocity: [0.0; 3],
@@ -234,6 +243,10 @@ impl Server {
             data: 0,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
+        let values = f.kept.announced_data(f.kept.shared_flags(0));
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id: f.id, values }));
+        }
     }
 
     /// Full top face: approximated by a collision box
@@ -293,6 +306,7 @@ impl Server {
             return;
         }
         let gone: Vec<Fangs> = self.mobs.ill.fangs.extract_if(.., |f| f.removed).collect();
+        gone.iter().for_each(|f| self.entity_scores_removed(f.uuid()));
         self.tell_gone(&gone.iter().map(|f| (f.id, f.observers)).collect::<Vec<_>>());
     }
 
@@ -329,7 +343,7 @@ impl Server {
                     {
                         // G5-F04: thorns of the struck mob on the caster.
                         self.mobs.list.put(i, o);
-                        self.post_attack_by(Ent::Mob(id), Some(Ent::Mob(ow.id)), "minecraft:indirect_magic");
+                        self.post_attack_by(Ent::Mob(id), Some(Ent::Mob(ow.id)), "minecraft:indirect_magic", None);
                         continue;
                     }
                 }

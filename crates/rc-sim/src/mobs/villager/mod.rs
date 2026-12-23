@@ -375,9 +375,11 @@ impl Server {
         })
     }
 
-    /// Nutritional value for a villager (default component `villager_food`, unless the stack's
-    /// patch removes it).
+    /// Nutritional value for a villager (`villager_food` component of the stack).
     pub(crate) fn villager_food(&self, s: &Stack) -> Option<i32> {
+        if let Some(own) = crate::items::component(s, "minecraft:villager_food") {
+            return Some(food_value(&crate::commands::cmds_s9b::nbt_to_json(own)));
+        }
         if !switches::food_cache() {
             let v = self.life.items.default_component(s, "minecraft:villager_food")?;
             return Some(food_value(&v));
@@ -605,11 +607,8 @@ impl Server {
         let menu = crate::menus::Menu::merchant(window, trade);
         let title = match &m.custom_name {
             Some(n) => rc_text::from_nbt(n),
-            None if m.kind == Kind::Villager => {
-                let prof = super::variants::PROFESSIONS.get(m.villager[1] as usize).copied().unwrap_or("none");
-                Some(rc_text::Component::translate(format!("entity.minecraft.villager.{prof}"), Vec::new()))
-            }
-            None => Some(rc_text::Component::translate("entity.minecraft.wandering_trader", Vec::new())),
+            None => crate::commands::ents::villager_name(m)
+                .or_else(|| Some(rc_text::Component::translate("entity.minecraft.wandering_trader", Vec::new()))),
         };
         self.open_menu(menu, title);
         self.merchant_resend(m);
@@ -791,12 +790,15 @@ impl Server {
             && let Some(m) = self.mobs.list.get_mut(i)
             && let Some(n) = m.npc.as_mut()
         {
-            n.trading = false;
-            if let Some(o) = &mut n.offers {
-                for x in o.iter_mut() {
-                    x.special = 0;
-                }
-            }
+            Self::trade_over(n);
+        }
+    }
+
+    /// The trader no longer trades: the prices made for that customer go.
+    fn trade_over(n: &mut Npc) {
+        n.trading = false;
+        for x in n.offers.iter_mut().flatten() {
+            x.special = 0;
         }
     }
 
@@ -1491,8 +1493,8 @@ impl Server {
     }
 
     pub(crate) fn npc_stop_trading(&mut self, m: &mut Mob) {
-        if let Some(n) = m.npc.as_mut() {
-            n.trading = false;
+        if let Some(n) = m.npc.as_mut().filter(|n| n.trading) {
+            Self::trade_over(n);
         }
         if self.life.menu.as_ref().and_then(|mm| mm.merchant.as_ref()).is_some_and(|t| t.mob == m.id) {
             self.close_menu(true);
@@ -1695,11 +1697,8 @@ pub fn load(m: &mut Mob, e: &Nbt) {
     }
     let mut n = Npc { inv: vec![None; 8], ..Npc::default() };
     n.offers = e.get("Offers").map(super::trades::offers_from_nbt);
-    for it in nbtio::list(e.get("Inventory")) {
-        if let Some(s) = Stack::from_nbt(it) {
-            let _ = n.inv.iter_mut().find(|x| x.is_none()).map(|x| *x = Some(s));
-        }
-    }
+    // Every entry: `bag_settle` gathers the stacks, then keeps the slots of the bag.
+    n.inv.splice(0..0, nbtio::list(e.get("Inventory")).iter().filter_map(Stack::from_nbt).map(Some));
     if m.kind == Kind::Villager {
         n.food = nbtio::int(e, "FoodLevel").unwrap_or(0) as i32;
         n.gossips = Gossips::from_nbt(e.get("Gossips"));

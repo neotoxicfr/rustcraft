@@ -28,8 +28,13 @@ pub(crate) struct PackEntry {
     pub compat: Compat,
     /// File or folder of the pack; `vanilla`: version jar (icon only).
     pub path: PathBuf,
-    /// Required (never removed from the selected ones): `vanilla`.
+    /// Required (never removed from the selected ones): the resources' `vanilla`.
     pub required: bool,
+    /// Key of the source written after the description (`None`: a pack of the folder of resource
+    /// packs, whose description stays alone).
+    pub source: Option<&'static str>,
+    /// Joins a list at its end (the `vanilla` packs) instead of its head.
+    pub bottom: bool,
 }
 
 /// Known packs, player's choice, server packs.
@@ -129,6 +134,10 @@ impl FolderWatch {
         FolderWatch { state: folder_state(&dir), dir, looked: now, reread_at: None, blind: false }
     }
 
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// Called every frame; true when the packs are to be read again.
     pub fn due(&mut self, now: Instant) -> bool {
         let wait = if self.blind { Self::SECOND } else { Self::LOOK };
@@ -169,6 +178,8 @@ pub(crate) fn scan() -> Vec<PackEntry> {
             compat: Compat::Compatible,
             path: install.client_jar,
             required: true,
+            source: Some("pack.source.builtin"),
+            bottom: true,
         });
     }
     for (name, path) in built_in {
@@ -184,6 +195,8 @@ pub(crate) fn scan() -> Vec<PackEntry> {
             compat: meta.compat,
             path,
             required: false,
+            source: Some("pack.source.builtin"),
+            bottom: false,
         });
     }
     let dir = pack_dir();
@@ -196,6 +209,8 @@ pub(crate) fn scan() -> Vec<PackEntry> {
             compat: p.meta.compat,
             path: p.path,
             required: false,
+            source: None,
+            bottom: false,
         });
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -312,10 +327,13 @@ impl PackStack {
         }
     }
 
-    /// Rereads the folder (screen open, folder modified): choices kept if they still exist.
+    /// Rereads the folder (screen open, folder modified, resources reloaded): choices kept if they
+    /// still exist.
     pub fn rescan(&mut self) {
-        self.known = scan();
-        let known = std::mem::take(&mut self.known);
+        self.set_known(scan());
+    }
+
+    fn set_known(&mut self, known: Vec<PackEntry>) {
         self.selected.retain(|id| known.iter().any(|p| p.id == *id));
         self.known = known;
     }
@@ -333,6 +351,8 @@ mod tests {
             compat: Compat::Compatible,
             path: PathBuf::from(id),
             required: id == VANILLA,
+            source: None,
+            bottom: id == VANILLA,
         }
     }
 
@@ -346,6 +366,21 @@ mod tests {
         };
         let p: Vec<String> = s.paths().iter().map(|p| p.display().to_string()).collect();
         assert_eq!(p, ["s2", "s1", "file/b", "file/a"]);
+    }
+
+    /// Folder read again when the resources reload (F3+T): a pack gone from it leaves the chosen ones and
+    /// the paths to load, a new one is only known.
+    #[test]
+    fn a_pack_gone_from_the_folder_is_no_longer_loaded() {
+        let mut s = PackStack {
+            known: vec![entry("file/a"), entry("file/b"), entry(VANILLA)],
+            selected: vec![VANILLA.into(), "file/a".into(), "file/b".into()],
+            ..Default::default()
+        };
+        s.set_known(vec![entry("file/b"), entry("file/c"), entry(VANILLA)]);
+        assert_eq!(s.selected, [VANILLA, "file/b"]);
+        assert_eq!(s.paths(), [PathBuf::from("file/b")]);
+        assert!(s.get("file/c").is_some());
     }
 
     #[test]

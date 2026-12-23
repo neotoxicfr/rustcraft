@@ -11,7 +11,6 @@
 //! class are disjoint, so the result only depends on the order of the classes.
 
 use hashbrown::{HashMap, HashSet};
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,7 +52,11 @@ pub(crate) use mushroom_light::MushroomLightCounts;
 mod returned_chunks;
 use returned_chunks::ReturnedChunks;
 
-/// Chunks targeted per batch (close to one another: the server sorts them by distance).
+#[path = "generation_requests.rs"]
+mod requests;
+use requests::{Rank, RequestPaths, Requests};
+
+/// Chunks targeted per batch (close to one another: taken by distance to the players).
 const BATCH: usize = 24;
 /// Proto-chunks kept in the table at most (≈ 400 KB each); the evicted ones whose write
 /// is not yet acknowledged stay apart (`Parked`).
@@ -255,7 +258,8 @@ pub fn reports_dir(data: &VersionData) -> PathBuf {
 }
 
 enum Msg {
-    Want(Vec<(i32, i32)>),
+    /// Chunks were added to the request list (`generation_requests.rs`).
+    Requested,
     /// Numbered block changes of the server, for the thread's copies (`generation_block_changes.rs`).
     Blocks(u64, Vec<BlockChange>),
     /// Save: proto-chunks not yet written are returned (followed by an `Out::Batch`), then an
@@ -281,8 +285,12 @@ pub(crate) enum Out {
     /// Generation impossible (data missing): nothing more will be returned.
     Disabled(String),
     /// Chunk asked for but not made: its generation would read or write a chunk older than the
-    /// conversion covers (left as it is on the disk). It stays empty.
-    Refused((i32, i32)),
+    /// conversion covers, or one that cannot be read here though it may be sound (left as it is on
+    /// the disk). It stays empty; whether a later request may be granted: only the disk failed.
+    Refused((i32, i32), bool),
+    /// Saved chunk that could not be read, and why, for the host. Sent at each reading: the server
+    /// may never read it itself (made again, or farther than it loads).
+    FailedRead((i32, i32), String),
     /// End of the numbered batch: all its outputs precede this message.
     Batch(u64),
 }
@@ -293,6 +301,14 @@ pub(crate) struct Gen {
     pub(crate) rx: Receiver<Out>,
     /// Chunks requested and not yet returned.
     pub(crate) pending: HashSet<(i32, i32)>,
+    /// Those of them not started yet, shared with the thread.
+    requests: Requests,
+    pub(crate) paths: RequestPaths,
+    /// The requests made now pass ahead of the others (`Server::request_ahead`).
+    requesting_awaited: bool,
+    /// Chunks whose request was withdrawn before it started: read from disk once already
+    /// (`Server::chunks_to_read`).
+    given_up: HashSet<(i32, i32)>,
     thread: Option<JoinHandle<()>>,
     /// World seed (decoration seed of the animals placed at generation).
     pub(crate) seed: i64,
@@ -358,6 +374,8 @@ impl Gen {
         let published = thread_generator.clone();
         let block_changes = ChangesForGenerator::default();
         let block_changes_saved = block_changes.saved.clone();
+        let (requests, paths) = (Requests::default(), RequestPaths::from_switches());
+        let list = requests.clone();
         // Taken on the server's thread (the tests force their switches there).
         let new_world = command_generators::take_new_world(&s.world, &s.dimension, &s.spec, s.seed);
         let thread = std::thread::Builder::new()
@@ -375,7 +393,7 @@ impl Gen {
                         w.lazy = lazy;
                         (w.written, w.saved) = acks;
                         w.server_changes.saved = block_changes_saved;
-                        w.run(rx_in)
+                        w.run(&rx_in, &list, paths)
                     }
                     Err(e) => {
                         let _ = tx_out.send(Out::Disabled(e));
@@ -387,6 +405,10 @@ impl Gen {
             tx: Some(tx),
             rx,
             pending: HashSet::new(),
+            requests,
+            paths,
+            requesting_awaited: false,
+            given_up: HashSet::new(),
             thread: Some(thread),
             seed,
             mob_gen,
@@ -406,10 +428,15 @@ impl Gen {
     /// setting. Waits while the thread is still building it: building another one meanwhile
     /// would cost as much, on the tick.
     pub(crate) fn thread_generator(&self, dimension: &str, structures: bool) -> Option<Arc<DimGen>> {
-        if self.dimension != dimension {
-            return None;
+        if self.dimension == dimension {
+            self.thread_generator.wait();
         }
-        let built = self.thread_generator.wait().as_ref()?;
+        self.thread_generator_if_built(dimension, structures)
+    }
+
+    /// [`Gen::thread_generator`] without waiting: `None` too while the thread is still building it.
+    pub(crate) fn thread_generator_if_built(&self, dimension: &str, structures: bool) -> Option<Arc<DimGen>> {
+        let built = self.thread_generator.get().filter(|_| self.dimension == dimension)?.as_ref()?;
         (built.structures == structures).then(|| built.dg.clone())
     }
 
@@ -430,18 +457,26 @@ impl Gen {
         }
     }
 
-    /// Request for full chunks (in priority order).
+    /// Request for full chunks (in priority order; see `generation_requests.rs` for what changes it
+    /// afterwards).
     pub(crate) fn want(&mut self, list: Vec<(i32, i32)>) {
+        self.want_ranked(list, if self.requesting_awaited { Rank::Awaited } else { Rank::View });
+    }
+
+    fn want_ranked(&mut self, list: Vec<(i32, i32)>, rank: Rank) {
         let list: Vec<(i32, i32)> = list.into_iter().filter(|p| self.pending.insert(*p)).collect();
         if list.is_empty() {
             return;
         }
+        self.requests.add(list, rank);
         if let Some(tx) = &self.tx {
-            let _ = tx.send(Msg::Want(list));
+            let _ = tx.send(Msg::Requested);
         }
     }
 
-    /// Stop: the current batch finishes, its outputs stay readable in `rx`.
+    /// Stop: the thread finishes every request left in the list (none after
+    /// `Server::abandon_generation`), hands over its unfinished chunks and ends; its outputs stay
+    /// readable in `rx`.
     pub(crate) fn stop(&mut self) {
         self.tx = None;
         if let Some(t) = self.thread.take() {
@@ -541,9 +576,11 @@ pub(crate) struct Worker {
     /// Structure starts read from a "structure_starts" proto-chunk on disk (map
     /// references included), carried over as is when this chunk is generated.
     saved_structures: HashMap<(i32, i32), Nbt>,
-    /// Chunks on disk older than the conversion covers: never generated over nor written, and
-    /// no chunk whose generation would read or write one is made (`refuse_next_to_too_old`).
-    too_old: HashSet<(i32, i32)>,
+    /// Chunks on disk older than the conversion covers, or that cannot be read here though they may
+    /// be sound (unknown compression, newer version, disk failure): never generated over nor
+    /// written, and no chunk whose generation would read or write one is made
+    /// (`refuse_next_to_too_old`). Whether a later read may give it: only the disk failed.
+    too_old: HashMap<(i32, i32), bool>,
     /// Cap of chunks kept in memory (`KEEP`; lowered by the tests).
     keep: usize,
     /// Name of the dimension (memory pickup).
@@ -700,7 +737,7 @@ impl Worker {
             order: DecorOrder::Classes,
             missing: Default::default(),
             saved_structures: HashMap::new(),
-            too_old: HashSet::new(),
+            too_old: HashMap::new(),
             keep: KEEP,
             dim_name: s.dimension,
             parked: HashMap::new(),
@@ -736,11 +773,11 @@ impl Worker {
         }
     }
 
-    /// Message received: requests queued, server changes and flush done on the spot (between two
-    /// batches).
-    fn take(&mut self, m: Msg, queue: &mut VecDeque<(i32, i32)>) {
+    /// Message received: server changes and flush done on the spot (between two batches).
+    fn take(&mut self, m: Msg) {
         match m {
-            Msg::Want(l) => queue.extend(l),
+            // It only wakes the thread, which reads the list itself.
+            Msg::Requested => {}
             Msg::Blocks(number, changes) => self.apply_server_changes(number, changes),
             Msg::Flush(done) => {
                 self.flush();
@@ -749,40 +786,53 @@ impl Worker {
         }
     }
 
-    fn run(&mut self, rx: Receiver<Msg>) {
-        let mut queue: VecDeque<(i32, i32)> = VecDeque::new();
+    fn run(&mut self, rx: &Receiver<Msg>, requests: &Requests, paths: RequestPaths) {
         // Full rings to compute at the first idle time after a batch.
         let mut rings_pending = rings_bg();
         let mut batches = 0usize;
         loop {
-            if queue.is_empty() && rings_pending && batches > 0 && rx.is_empty() {
-                rings_pending = false;
-                let t = std::time::Instant::now();
-                self.dg.warm_rings();
-                if rc_data::env_flag!("RUSTCRAFT_GENLOG") {
-                    eprintln!("singleplayer: stronghold rings computed in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
-                }
-            }
-            // Blocking wait only without work.
-            if queue.is_empty() {
-                match rx.recv() {
-                    Ok(m) => self.take(m, &mut queue),
-                    // Closing (queue finished): remaining proto-chunks returned before the save.
-                    Err(_) => {
-                        self.flush();
-                        return;
+            // The batch first, the messages after it: the block changes its light must show were sent
+            // before its request, so they are among the messages applied here.
+            let batch = requests.next_batch(BATCH, paths);
+            let mut received = false;
+            let closed = loop {
+                match rx.try_recv() {
+                    Ok(m) => {
+                        self.take(m);
+                        received = true;
                     }
+                    Err(crossbeam_channel::TryRecvError::Empty) => break false,
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => break true,
                 }
-            }
-            while let Ok(m) = rx.try_recv() {
-                self.take(m, &mut queue);
-            }
-            if queue.is_empty() {
+            };
+            if batch.is_empty() {
+                if received {
+                    // Chunks may have been requested since the list was read.
+                    continue;
+                }
+                if closed {
+                    // Closing (no request left): remaining proto-chunks returned before the save.
+                    self.flush();
+                    return;
+                }
                 // Idle: the server may forget the changes just applied (no batch reports them).
                 self.report_server_changes_seen();
+                if rings_pending && batches > 0 {
+                    rings_pending = false;
+                    let t = std::time::Instant::now();
+                    self.dg.warm_rings();
+                    if rc_data::env_flag!("RUSTCRAFT_GENLOG") {
+                        let ms = t.elapsed().as_secs_f64() * 1e3;
+                        eprintln!("singleplayer: stronghold rings computed in {ms:.1} ms");
+                    }
+                    continue;
+                }
+                // Blocking wait only without work; an error is the closing, seen at the next turn.
+                if let Ok(m) = rx.recv() {
+                    self.take(m);
+                }
                 continue;
             }
-            let batch: Vec<(i32, i32)> = queue.drain(..queue.len().min(BATCH)).collect();
             let t = std::time::Instant::now();
             let n = self.process(&batch);
             batches += 1;
@@ -828,21 +878,23 @@ impl Worker {
             return false;
         }
         let near = |(x, z): (i32, i32)| (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| (x + dx, z + dz)));
-        let needs_too_old = |t: (i32, i32)| {
-            near(t).any(|p| {
-                self.too_old.contains(&p)
-                    || (self.stage(p).is_none_or(|s| s == Stage::Terrain) && near(p).any(|q| self.too_old.contains(&q)))
-            })
+        // Those the generation of `t` would touch: whether a later read may give them all.
+        let in_reach = |t: (i32, i32)| {
+            let touched = near(t).flat_map(|p| {
+                let to_decorate = self.stage(p).is_none_or(|s| s == Stage::Terrain);
+                std::iter::once(p).chain(near(p).filter(move |_| to_decorate))
+            });
+            touched.filter_map(|q| self.too_old.get(&q).copied()).reduce(|a, b| a && b)
         };
-        let (kept, refused): (Vec<_>, Vec<_>) = targets.iter().partition(|&&t| !needs_too_old(t));
-        if refused.is_empty() {
-            return false;
-        }
-        for p in refused {
-            let _ = self.out.send(Out::Refused(p));
-        }
-        *targets = kept;
-        true
+        let asked = targets.len();
+        targets.retain(|&t| match in_reach(t) {
+            None => true,
+            Some(later) => {
+                let _ = self.out.send(Out::Refused(t, later));
+                false
+            }
+        });
+        targets.len() < asked
     }
 
     fn conv(&self) -> Conv<'_> {
@@ -1215,7 +1267,7 @@ impl Worker {
                 s.dirty |= s.stage < Stage::Full && self.dg.refresh_placement_state(&mut s.c);
                 continue;
             }
-            if self.too_old.contains(&q) {
+            if self.too_old.contains_key(&q) {
                 continue;
             }
             if let Some(s) = self.saved_structures.get_mut(&q) {
@@ -1224,7 +1276,7 @@ impl Worker {
                 }
             } else {
                 // Something is on disk that is not ours to write over (empty status, unreadable).
-                if self.dim.load_raw("region", &[q]).iter().any(|(_, root)| root.is_some()) {
+                if self.dim.read_raw("region", &[q]).iter().any(|(_, root)| !matches!(root, Ok(None))) {
                     continue;
                 }
                 self.saved_structures.insert(q, self.dg.structures_nbt(q.0, q.1));
@@ -1439,16 +1491,25 @@ impl Worker {
         self.restore(list);
         let terrain: Vec<(i32, i32)> = list.iter().copied().filter(|p| !self.map.contains_key(p)).collect();
         {
-            let loaded = self.dim.load_raw("region", &terrain);
+            let loaded = self.dim.read_raw("region", &terrain);
             let conv = self.conv();
             let dimension = self.dim.name.as_str();
-            let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, nbt)| read_for_generation(&conv, dimension, p, nbt)).collect();
+            let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, raw)| read_for_generation(&conv, dimension, p, raw)).collect();
             drop(conv);
-            for DiskRead { pos: p, usable, saved_starts, converted, too_old } in read {
-                if too_old {
-                    self.too_old.insert(p);
+            for DiskRead { pos: p, usable, saved_starts, converted, too_old, failed } in read {
+                if let Some(why) = failed {
+                    let _ = self.out.send(Out::FailedRead(p, why));
+                }
+                if let Some(later) = too_old {
+                    if later {
+                        // A file kept open on a drive that went away stays dead once the drive is back.
+                        self.dim.region_files.forget(&self.dim.region_path("region", p));
+                    }
+                    self.too_old.insert(p, later);
                     continue;
                 }
+                // The disk gave it this time.
+                self.too_old.remove(&p);
                 let Some((mut c, rank, bes)) = usable else {
                     if let Some(s) = saved_starts {
                         self.saved_structures.insert(p, s);
@@ -1727,7 +1788,7 @@ pub fn generate_now(
                 }
             }
             Out::Disabled(e) => return Err(e),
-            Out::Batch(_) | Out::ChangesApplied(_) | Out::Refused(_) => {}
+            Out::Batch(_) | Out::ChangesApplied(_) | Out::Refused(..) | Out::FailedRead(..) => {}
         }
     }
     Ok((full, protos))
@@ -1816,6 +1877,8 @@ impl crate::server::Server {
         let mut disabled = None;
         let mut arrived: Vec<((i32, i32), Vec<Nbt>)> = Vec::new();
         let mut relit: Vec<Relit> = Vec::new();
+        // Chunks that fill a place left empty because the disk had failed.
+        let mut late: Vec<(i32, i32)> = Vec::new();
         // Changes the light taken below lacks: they reached the thread after it computed it.
         let mut missed_changes: Vec<[i32; 3]> = Vec::new();
         // The channel is read again only after that join: an output that arrives once the first
@@ -1827,6 +1890,9 @@ impl crate::server::Server {
                     g.block_changes.sent_not_applied_around(p, &mut missed_changes);
                     g.pending.remove(&p);
                     self.chunks.insert(p, Some(c));
+                    if self.unread.settled(p, self.tick) {
+                        late.push(p);
+                    }
                     arrived.push((p, ents));
                 }
                 Out::Relight(p, sky, block) => {
@@ -1842,9 +1908,18 @@ impl crate::server::Server {
                     }
                 }
                 Out::Disabled(e) => disabled = Some(e),
-                Out::Refused(p) => {
-                    eprintln!("singleplayer: chunk {p:?} not generated: next to a chunk older than the conversion covers");
+                Out::Refused(p, later) => {
                     g.pending.remove(&p);
+                    let told = later && self.unread.generation_refused(p, self.tick);
+                    if !later {
+                        self.unread.refused.remove(&p);
+                    }
+                    if !told {
+                        eprintln!("singleplayer: chunk {p:?} not generated: next to a chunk that cannot be read here");
+                    }
+                }
+                Out::FailedRead(p, why) => {
+                    self.dim.failed_reads.note_read(self.dim.region_path("region", p), p, why, true);
                 }
                 Out::Batch(s) => g.seen = g.seen.max(s),
             }
@@ -1864,6 +1939,7 @@ impl crate::server::Server {
             arrived.iter().for_each(|(p, _)| crate::mem_stats::full_arrived(*p));
         }
         self.gen_arrived(arrived, relit, missed_changes);
+        self.send_again(&late);
         if !protos.is_empty() || ack.is_some() {
             let dir = self.dim.region_dir();
             let jobs = protos
@@ -1880,10 +1956,7 @@ impl crate::server::Server {
         }
         if let Some(e) = disabled {
             eprintln!("singleplayer: generation impossible: {e}");
-            self.generator = None;
-            if crate::mem_stats::enabled() {
-                crate::mem_stats::forget_gen(&self.dim.name);
-            }
+            self.forget_generator();
         }
     }
 
@@ -1946,7 +2019,8 @@ impl crate::server::Server {
             }
             let list: Vec<(i32, Nbt)> = ents
                 .into_iter()
-                .map(|e| {
+                .map(|mut e| {
+                    self.join_teams_of_compound(&mut e);
                     self.next_entity += 1;
                     (self.next_entity, e)
                 })
@@ -1957,6 +2031,7 @@ impl crate::server::Server {
             if self.deco.adopted.contains(&p) {
                 for (id, e) in &list {
                     self.deco_register(*id, e);
+                    self.structure_frame_sound(e);
                 }
             }
             self.entities.entry(p).or_default().extend(list);
@@ -2012,16 +2087,13 @@ impl crate::server::Server {
         }
     }
 
-    /// Closing: the current batch finishes, its outputs are taken before the final save.
+    /// Closing: the thread ends (`Gen::stop`), its outputs are taken before the final save.
     pub(crate) fn stop_gen(&mut self) {
         if let Some(g) = &mut self.generator {
             g.stop();
         }
         self.poll_gen();
-        self.generator = None;
-        if crate::mem_stats::enabled() {
-            crate::mem_stats::forget_gen(&self.dim.name);
-        }
+        self.forget_generator();
     }
 }
 
@@ -2034,23 +2106,46 @@ struct DiskRead {
     saved_starts: Option<Nbt>,
     /// Converted from an older data version: to be written back.
     converted: bool,
-    /// Older than the conversion covers: never generated over nor written.
-    too_old: bool,
+    /// Older than the conversion covers, newer than this program and not readable by it, or not
+    /// given though it may be sound: never generated over nor written. Whether a later read may
+    /// give it.
+    too_old: Option<bool>,
+    /// Why it could not be read, when that is told to the host: also when it is made again.
+    failed: Option<String>,
 }
 
-/// Reads disk chunk `pos` (`nbt`, absent: `None`) of `dimension`, converted first when older.
-fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), nbt: Option<Nbt>) -> DiskRead {
-    let mut read = DiskRead { pos, usable: None, saved_starts: None, converted: false, too_old: false };
-    let Some(mut root) = nbt else { return read };
+/// Reads disk chunk `pos` of `dimension`, converted first when older.
+fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), raw: crate::world::RawRead) -> DiskRead {
+    let mut read = DiskRead { pos, usable: None, saved_starts: None, converted: false, too_old: None, failed: None };
+    let mut root = match raw {
+        Ok(Some(root)) => root,
+        Ok(None) => return read,
+        Err(why) => {
+            read.too_old = why.may_be_sound().then(|| why.may_pass());
+            read.failed = (!why.counts_as_absent()).then(|| why.to_string());
+            return read;
+        }
+    };
     match crate::chunk::upgrade(&mut root, dimension) {
-        Ok(converted) => read.converted = converted,
+        Ok(converted) => {
+            read.converted = converted;
+            read.saved_starts = saved_starts_proto(&root);
+            read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
+            if read.usable.is_none() && crate::generation_nbt::holds_terrain(&root) {
+                read.failed = Some("damaged section".into());
+            }
+        }
+        Err(crate::chunk::Skip::Corrupt(why)) => read.failed = Some(why),
         Err(_) => {
-            read.too_old = true;
+            read.too_old = Some(false);
             return read;
         }
     }
-    read.saved_starts = saved_starts_proto(&root);
-    read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
+    // Not usable: made again, unless a newer version wrote it and there is more to it than an
+    // unfinished generation.
+    let newer = || crate::nbtio::int(&root, "DataVersion").is_some_and(|v| v > i64::from(crate::chunk::DATA_VERSION));
+    let kept = read.usable.is_none() && newer() && !crate::generation_nbt::before_terrain(&root);
+    read.too_old = kept.then_some(false);
     read
 }
 
@@ -2079,6 +2174,10 @@ mod inflight_tests;
 #[cfg(test)]
 #[path = "generation_old_chunks_tests.rs"]
 mod old_chunks_tests;
+
+#[cfg(test)]
+#[path = "generation_unknown_chunks_tests.rs"]
+mod unknown_chunks_tests;
 
 #[cfg(test)]
 #[path = "generation_server_changes_tests.rs"]

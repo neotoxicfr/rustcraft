@@ -88,6 +88,8 @@ impl App {
                     eprintln!("unknown feature ignored: {x}");
                 }
                 self.exact.features = f.into_iter().filter(|x| KNOWN_FEATURES.contains(&x.as_str())).collect();
+                let improved = self.exact.features.iter().any(|f| f == "minecraft:minecart_improvements");
+                (self.entities.improved_minecarts, self.menus.improved_minecarts) = (improved, improved);
             }
             // Chat carried over from the previous session discarded (§ 11): messages only, settings kept.
             Event::ResetChat => self.chat.clear_session(),
@@ -143,8 +145,11 @@ impl App {
         let cookies = self.session.link.cookies.clone();
         eprintln!("transfer to {host}:{port}");
         self.disconnect_quietly();
-        let ip = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
-        self.connect_to(crate::servers::ServerEntry::new(ip.clone(), ip), Some(cookies));
+        self.front.ensure_parent(&self.options);
+        let address = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
+        let transfer = crate::flow::Transfer { address, cookies };
+        let entry = crate::flow::transfer_entry(self.misc.server.as_ref(), &transfer);
+        self.connect_to(entry, Some(transfer));
         self.front.set_status("connect.transferring");
     }
 

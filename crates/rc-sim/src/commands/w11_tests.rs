@@ -83,6 +83,7 @@ pub(super) fn open(tag: &str) -> Option<(Server, rc_client::Session, std::path::
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     let s = match Server::open(opts, uuid, Arc::new(data), peer, Arc::new(AtomicBool::new(false))) {
         Ok(s) => s,
@@ -519,7 +520,7 @@ fn clear_and_give_like_the_game() {
     assert_eq!(s.slots[9].as_ref().map(|x| x.count), Some(64));
     let d = s.life.drops.iter().skip(before).find(|d| d.stack.id == "minecraft:diamond").expect("surplus");
     assert_eq!((d.pickup_delay, d.stack.count), (0, 1));
-    assert_eq!(d.thrower, None);
+    assert_eq!(d.kept.thrown_by, None);
 }
 
 /// Small differences in the "commands" batch: `gamerule` compared by value with the short name,

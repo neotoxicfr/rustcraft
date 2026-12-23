@@ -21,11 +21,9 @@ screen), features, biomes, simulation distance, difficulty, game rules, brand
   `open_sign_editor` (special screens).
 - DONE (`miscellaneous.md`, `rc-client/src/misc.rs`): `set_entity_link` (leashes),
   `take_item_entity`, `player_combat_enter`/`end` (ignored), `post_effects`, `projectile_power`,
-  `add_transient_block`, `move_minecart_along_track` (not tested: experimental mode; the steps move
-  the minecart on each tick, but the experiment's own drawing is missing: orientation without the
-  rail probe, position by steps between two ticks for the minecart, its passengers and the camera,
-  `entities-objects.md` "new behaviour" and `miscellaneous.md` § 5.6; to do with
-  `rotateWithMinecart`).
+  `add_transient_block`, `move_minecart_along_track` (improved minecarts experiment: the minecart,
+  its passengers and the camera follow the steps between two ticks, `Entities::way_offset`; the
+  integrated server sends them, `rc-sim/src/minecart/improved.rs`).
 
 ## C. Screens and comfort
 
@@ -121,8 +119,7 @@ pushed entity, the damage only those that ride nothing, like the game (L10-ENT).
 projectiles, dropped items and experience orbs. Items and orbs carry the game's common entity part
 (`fall_distance`, `Fire`, `Air`, `OnGround`, `Invulnerable`, `PortalCooldown`), in its order, in the
 save and in `/data` alike (one writer), read back at load, summon and `/data` (one reader); an
-`Invulnerable` one only takes the damage of `bypasses_invulnerability` (L10-ENT). Still missing for
-them: their UUID (derived from the identifier, never the world's), the optional fields
-(`CustomName`, `Tags`, `data`, `Silent`, `NoGravity`, `Glowing`, `TicksFrozen`, `HasVisualFire`,
-`invulnerable_time`, the item's `Owner`), the orb's random yaw, and a creative player's damage
-through the invulnerability (no source carried down to them).
+`Invulnerable` one only takes the damage of `bypasses_invulnerability` (L10-ENT) or of a player in
+creative mode. Their UUID, name, tags, `data`, silence, weightlessness, glow, freezing and visual
+fire, the item's `Thrower` and `Owner` are kept, saved and changed by `/data` too
+(`common_fields.rs`). Still missing for them: the orb's random yaw.
