@@ -1169,16 +1169,17 @@ impl Server {
 }
 
 impl Server {
-    /// Does another player (host included, LAN) ride the same root vehicle (or the
-    /// same minecart) as the current player?
+    /// The mob, minecart or boat at the bottom of what the current player rides.
+    fn player_root_vehicle(&self) -> Option<i32> {
+        self.player_vehicle_id().map(|v| self.root_of(-1, Some(v)))
+    }
+
+    /// Does another player (host included, LAN) ride the same root vehicle as the current player?
     pub(crate) fn vehicle_shared(&self) -> bool {
-        let root = self.mobs.mounts.riding.vehicle.map(|v| self.root_of(-1, Some(v)));
-        let cart = self.pcart.vehicle;
+        let Some(root) = self.player_root_vehicle() else { return false };
         self.lan.as_ref().is_some_and(|l| {
-            l.guests.iter().filter_map(|g| g.ctx.as_ref()).any(|c| {
-                c.ride.vehicle.is_some_and(|v| Some(self.root_of(-1, Some(v))) == root)
-                    || (cart.is_some() && c.pcart.vehicle == cart)
-            })
+            let states = l.guests.iter().filter_map(|g| g.ctx.as_ref());
+            states.filter_map(|c| c.vehicle_id()).any(|v| self.root_of(-1, Some(v)) == root)
         })
     }
 
@@ -1191,24 +1192,26 @@ impl Server {
             crate::nbtio::remove(root, "RootVehicle");
             return;
         }
-        let found = self.mobs.mounts.riding.vehicle.and_then(|vid| {
-            let v = self.mob_ref(vid)?;
-            let r = self.root_of(vid, v.mount.vehicle);
-            Some((v.uuid, self.mob_ref(r)?))
+        // Directly on a mob, itself on another one or in a minecart or a boat; or on a minecart or
+        // a boat, always at the bottom.
+        let ridden = self.player_vehicle_id().and_then(|direct| {
+            let attach = match self.mob_ref(direct) {
+                Some(m) => m.uuid,
+                None => self.cart_ref(direct)?.uuid,
+            };
+            let bottom = self.root_of(-1, Some(direct));
+            let entity = match self.mob_ref(bottom) {
+                Some(m) => self.save_with_passengers(m),
+                None => self.cart_to_nbt(self.cart_ref(bottom)?),
+            };
+            Some((attach, entity))
         });
-        // G5-F06: mounted minecart (always root here).
-        let cart = self.pcart.vehicle.and_then(|id| self.cart_ref(id)).map(|c| (c.uuid, self.cart_to_nbt(c)));
-        match (found, cart) {
-            (Some((attach, r)), _) => {
-                let e = self.save_with_passengers(r);
+        match ridden {
+            Some((attach, e)) => {
                 let rv = Nbt::Compound(vec![("Attach".into(), crate::nbtio::uuid_nbt(attach)), ("Entity".into(), e)]);
                 crate::nbtio::set(root, "RootVehicle", rv);
             }
-            (None, Some((attach, e))) => {
-                let rv = Nbt::Compound(vec![("Attach".into(), crate::nbtio::uuid_nbt(attach)), ("Entity".into(), e)]);
-                crate::nbtio::set(root, "RootVehicle", rv);
-            }
-            (None, None) => crate::nbtio::remove(root, "RootVehicle"),
+            None => crate::nbtio::remove(root, "RootVehicle"),
         }
     }
 
@@ -1228,16 +1231,17 @@ impl Server {
             self.cart_add(c);
             if u == attach {
                 self.cart_ride_forced(id, crate::commands::ents::E::Player);
+                return;
             }
-            return;
-        }
-        if self.mobs.index_of_uuid(u).is_some() {
-            return;
-        }
-        self.next_entity += 1;
-        let id = self.next_entity;
-        if self.adopt_with_passengers(id, e, None).is_none() {
-            return;
+        } else {
+            if self.mobs.index_of_uuid(u).is_some() {
+                return;
+            }
+            self.next_entity += 1;
+            let id = self.next_entity;
+            if self.adopt_with_passengers(id, e, None).is_none() {
+                return;
+            }
         }
         let Some(i) = self.mobs.index_of_uuid(attach) else { return };
         let Some(mut v) = self.mobs.list.take(i) else { return };
@@ -1256,34 +1260,31 @@ impl Server {
     /// without dropping anything if they are its only player, and their flying ender pearls (all
     /// dimensions) too; tracking erases them for the others.
     pub(crate) fn unload_with_leaving_player(&mut self) {
-        let root = self.mobs.mounts.riding.vehicle.map(|v| self.root_of(-1, Some(v)));
-        let cart = self.pcart.vehicle;
-        if self.vehicle_shared() {
-            // The vehicle stays with the other player: only the departing one's entry goes.
-            let me = self.player_passenger();
-            if let Some(v) = self.mobs.mounts.riding.vehicle.take()
-                && let Some(m) = self.mobs.get_mut(v)
-            {
-                m.mount.passengers.retain(|p| *p != me);
-            }
-            if let Some(c) = self.pcart.vehicle.take().and_then(|id| self.cart_mut(id)) {
-                c.passengers.retain(|p| *p != me);
-            }
-        } else {
-            if let Some(r) = root {
-                let mut stack = vec![r];
-                while let Some(id) = stack.pop() {
-                    let Some(m) = self.mobs.get_mut(id) else { continue };
-                    m.removed = true;
-                    stack.extend(m.mount.passengers.iter().filter_map(|p| match p {
-                        Passenger::Mob(i) => Some(*i),
-                        Passenger::Player(_) => None,
-                    }));
-                }
-            }
-            if let Some(c) = cart.and_then(|id| self.cart_mut(id)) {
+        // Shared, the vehicle stays with the other player: only the departing one's entry goes.
+        let mut leaving = if self.vehicle_shared() { Vec::new() } else { Vec::from_iter(self.player_root_vehicle()) };
+        let me = self.player_passenger();
+        if let Some(v) = self.mobs.mounts.riding.vehicle.take()
+            && let Some(m) = self.mobs.get_mut(v)
+        {
+            m.mount.passengers.retain(|p| *p != me);
+        }
+        if let Some(c) = self.pcart.vehicle.take().and_then(|id| self.cart_mut(id)) {
+            c.passengers.retain(|p| *p != me);
+        }
+        while let Some(id) = leaving.pop() {
+            let carried = if let Some(m) = self.mobs.get_mut(id) {
+                m.removed = true;
+                &m.mount.passengers
+            } else if let Some(c) = self.cart_mut(id) {
                 c.removed = true;
-            }
+                &c.passengers
+            } else {
+                continue;
+            };
+            leaving.extend(carried.iter().filter_map(|p| match p {
+                Passenger::Mob(i) => Some(*i),
+                Passenger::Player(_) => None,
+            }));
         }
         let me = Some(self.uuid);
         let mine = |p: &crate::projectiles::Proj| p.kind == crate::projectiles::PKind::EnderPearl && p.owner == me;
@@ -1299,17 +1300,17 @@ impl Server {
 
     /// World closing: the player's vehicle leaves with them (absent from the chunks).
     pub(crate) fn mount_unload_with_player(&mut self) {
-        self.mobs.mounts.riding.unloading = self.mobs.mounts.riding.vehicle.is_some();
-        self.pcart.unloading = self.pcart.vehicle.is_some(); // G5-F06
+        self.mobs.mounts.riding.unloading = self.player_vehicle_id().is_some();
     }
 
     /// Mob excluded from the chunks: the player's vehicle (or passenger) at closing.
     pub(crate) fn leaves_with_player(&self, m: &Mob) -> bool {
-        if !self.mobs.mounts.riding.unloading {
-            return false;
-        }
-        let Some(pv) = self.mobs.mounts.riding.vehicle else { return false };
-        self.root_of(-1, Some(pv)) == self.root_of(m.id, m.mount.vehicle)
+        self.leaves_under_player(self.root_of(m.id, m.mount.vehicle))
+    }
+
+    /// The world is closing and `id` is at the bottom of what the player rides.
+    pub(crate) fn leaves_under_player(&self, id: i32) -> bool {
+        self.mobs.mounts.riding.unloading && self.player_root_vehicle() == Some(id)
     }
 }
 

@@ -690,3 +690,33 @@ fn a_departure_is_told_first() {
     let unlisted = first(&events, |e| matches!(e, Event::PlayersRemoved(_))).expect("unlisted");
     assert!(told < gone && gone < unlisted, "{told} {gone} {unlisted}");
 }
+
+/// What a leaving guest rides leaves with it whole, the animals it carries included, and comes back
+/// with it. Before: the animal of its boat stayed where the boat was, and was there twice at the
+/// return; a boat under the animal the guest rode was not saved with it.
+#[test]
+fn the_animals_of_a_guests_boat_leave_and_return_with_it() {
+    // The guest in the boat beside a pig; the guest on the pig in the boat.
+    for (tag, on_the_pig) in [("m10-boat-pig", false), ("m10-pig-boat", true)] {
+        let (mut t, g) = with_guests(tag, &[NEAR]);
+        assert!(command(&mut t, "summon minecraft:oak_boat 4 ~ 4 {Passengers:[{id:\"minecraft:pig\",NoAI:1b}]}").0);
+        let on = if on_the_pig { "pig" } else { "oak_boat" };
+        assert!(command(&mut t, &format!("ride Guest0 mount @e[type=minecraft:{on},limit=1]")).0);
+        let living = |t: &T| {
+            let boats = t.s.carts.list.iter().flatten().filter(|c| !c.removed).count();
+            let pigs = t.s.mobs.list.iter().filter(|m| !m.removed && m.kind == crate::mobs::species::Kind::Pig).count();
+            (boats, pigs)
+        };
+        assert_eq!(living(&t), (1, 1), "setup");
+        drop(g);
+        t.s.lan_leave(0);
+        assert_eq!(living(&t), (0, 0), "{on}: all of it left");
+        t.s.game_tick();
+        let _g = join(&mut t, "Guest0", 2);
+        assert_eq!(living(&t), (1, 1), "{on}: back, once");
+        let direct = t.s.as_guest(0, |s| s.player_vehicle_id().expect("riding again"));
+        assert_eq!(t.s.mob_ref(direct).is_some(), on_the_pig, "{on}");
+        let boat = t.s.carts.list.iter().flatten().find(|c| !c.removed).unwrap();
+        assert_eq!(boat.passengers.len(), if on_the_pig { 1 } else { 2 }, "{on}");
+    }
+}
