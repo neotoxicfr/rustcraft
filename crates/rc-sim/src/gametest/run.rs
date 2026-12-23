@@ -1204,6 +1204,7 @@ impl Server {
         if !self.cmd.forced.is_empty() {
             self.cmd.forced.clear();
             self.cmd.forced_dirty = true;
+            self.generation_follows_players();
         }
     }
 
