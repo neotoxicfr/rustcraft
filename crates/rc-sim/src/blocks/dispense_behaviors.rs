@@ -586,7 +586,7 @@ impl Server {
         }
         let cell = cell_box(front);
         // Each entity in the cell: its leads (its own and those it holds) first.
-        // Walk order: mobs, knot, players (the game follows the order of its entity list).
+        // Walk order: mobs, boats, knot, players (the game follows the order of its entity list).
         let shorn = self.first_mob_in(
             &cell,
             |_| true,
@@ -603,6 +603,16 @@ impl Server {
         );
         if shorn {
             return true;
+        }
+        let boats = self.carts.list.iter().flatten().filter(|c| c.kind.is_boat() && !c.removed);
+        let boats: Vec<i32> = boats.filter(|c| c.bbox().intersects(&cell)).map(|c| c.id).collect();
+        for id in boats {
+            let Some((i, mut c)) = self.cart_take(id) else { continue };
+            let cut = self.boat_shear_off_all(&mut c, false);
+            self.cart_put(i, c);
+            if cut {
+                return true;
+            }
         }
         if let Some(k) = self.knot_at(front)
             && self.shear_off_all(crate::mobs::leash::Holder::Knot(k), None, false)

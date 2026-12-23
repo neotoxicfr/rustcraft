@@ -5,6 +5,8 @@
 
 use super::super::spawn::{Group, Reason};
 use super::super::species::Kind;
+use crate::dims::EntPortal;
+use crate::portal::ENTITY_COOLDOWN;
 use crate::server::Server;
 
 const KEY: &str = "minecraft:gameplay/nether_portal_spawns_piglin";
@@ -57,7 +59,7 @@ impl Server {
     }
 
     /// "Structure" spawn of a type at a block position, without ground search: block center,
-    /// drawn orientation (world random), finalization, addition, ambient sound.
+    /// drawn orientation (world random), finalization, portal return delay, addition, ambient sound.
     pub(crate) fn pig_spawn_structure(&mut self, kind: Kind, p: [i32; 3]) {
         let yaw = super::super::mth::wrap(self.mobs.rng.next_float() * 360.0);
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
@@ -66,8 +68,11 @@ impl Server {
         m.body_yaw = m.yaw;
         let mut g = Group::default();
         self.finalize_spawn(&mut m, Reason::Structure, &mut g);
-        // The portal delay set on the mob (and its mount) has no effect: mobs
-        // do not cross portals yet in singleplayer.
+        // Born in the portal: like something that has just come out of it, it stays on this side as
+        // long as it stands there, and so does the chicken a baby rides.
+        for id in std::iter::once(m.id).chain(m.mount.vehicle) {
+            self.dims.ents.insert(id, EntPortal { cooldown: ENTITY_COOLDOWN, proc: None });
+        }
         if let Some(a) = kind.info().ambient {
             let a = a.to_owned();
             self.make_sound(&mut m, &a);

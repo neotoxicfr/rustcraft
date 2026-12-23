@@ -872,13 +872,14 @@ impl Server {
         p
     }
 
-    /// Rocket used while gliding: attached to the player.
+    /// Rocket used while gliding: attached to the player, whose leads all break.
     fn firework_use(&mut self, hand: i32) -> bool {
         if !self.proj_player.fall_flying {
             return false;
         }
         let slot = self.hand_slot(hand);
         let Some(s) = self.slots[slot].clone() else { return false };
+        self.break_leads_held_by_player();
         let mut one = s.clone();
         one.count = 1;
         let mut p = self.new_firework(self.pos, one, Some(self.uuid), false);

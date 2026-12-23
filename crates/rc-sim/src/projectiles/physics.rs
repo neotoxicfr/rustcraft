@@ -610,7 +610,7 @@ impl Server {
         let Some(pr) = self.entity_portal_process(p.id, crate::portal::PROJECTILE_COOLDOWN) else { return };
         let (w, h) = p.kind.size();
         let pearl = p.kind == PKind::EnderPearl;
-        let Some(t) = self.entity_destination(pr, p.pos, w, h, pearl) else { return };
+        let Some(t) = self.entity_destination(pr, p.pos, w, h, pearl, false) else { return };
         if pearl
             && p.owner == Some(self.uuid)
             && self.dim.name == crate::dims::END
