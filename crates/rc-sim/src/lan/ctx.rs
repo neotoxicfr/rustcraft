@@ -86,6 +86,7 @@ pub struct PlayerCtx {
     pub swimming: bool,
     /// Steps (distance walked, next step) and feet water at the last movement.
     pub steps: (f32, f32, bool),
+    pub chime: crate::player_footsteps::Chime,
     pub stingers: (i32, i32),
     pub ride: crate::mobs::mounts::riding::PlayerRide,
     pub cube_last: Option<[f64; 3]>,
@@ -194,6 +195,7 @@ impl Server {
         swap(&mut m.rec.player_move_dist, &mut c.steps.0);
         swap(&mut m.rec.player_next_step, &mut c.steps.1);
         swap(&mut m.rec.player_in_water, &mut c.steps.2);
+        swap(&mut m.rec.player_chime, &mut c.chime);
         swap(&mut m.wild.player_stingers, &mut c.stingers.0);
         swap(&mut m.wild.remove_stinger_time, &mut c.stingers.1);
         swap(&mut m.mounts.riding, &mut c.ride);
@@ -317,6 +319,7 @@ impl Server {
             shoulder_loaded: false,
             swimming: false,
             steps: (0.0, 0.0, false),
+            chime: Default::default(),
             stingers: (0, 0),
             ride: Default::default(),
             cube_last: None,

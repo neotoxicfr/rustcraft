@@ -8,6 +8,7 @@
 
 mod blocks;
 mod fluid_use;
+mod player_footsteps; // footsteps of a player as the others hear them
 mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
 mod chunk_disk;
