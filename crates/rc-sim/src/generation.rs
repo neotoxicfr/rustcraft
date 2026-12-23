@@ -281,7 +281,8 @@ pub(crate) enum Out {
     /// Generation impossible (data missing): nothing more will be returned.
     Disabled(String),
     /// Chunk asked for but not made: its generation would read or write a chunk older than the
-    /// conversion covers, or in an unknown compression (left as it is on the disk). It stays empty.
+    /// conversion covers, or one that cannot be read here though it may be sound (left as it is on
+    /// the disk). It stays empty.
     Refused((i32, i32)),
     /// End of the numbered batch: all its outputs precede this message.
     Batch(u64),
@@ -541,8 +542,9 @@ pub(crate) struct Worker {
     /// Structure starts read from a "structure_starts" proto-chunk on disk (map
     /// references included), carried over as is when this chunk is generated.
     saved_structures: HashMap<(i32, i32), Nbt>,
-    /// Chunks on disk older than the conversion covers, or in a compression not known here: never
-    /// generated over nor written, and no chunk whose generation would read or write one is made
+    /// Chunks on disk older than the conversion covers, or that cannot be read here though they may
+    /// be sound (unknown compression, newer version, disk failure): never generated over nor
+    /// written, and no chunk whose generation would read or write one is made
     /// (`refuse_next_to_too_old`).
     too_old: HashSet<(i32, i32)>,
     /// Cap of chunks kept in memory (`KEEP`; lowered by the tests).
@@ -1446,11 +1448,13 @@ impl Worker {
             let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, nbt)| read_for_generation(&conv, dimension, p, nbt)).collect();
             drop(conv);
             for DiskRead { pos: p, usable, saved_starts, converted, too_old } in read {
-                // In a compression not known here, it was read as absent: left alone all the same.
-                if too_old || (usable.is_none() && self.dim.failed_reads.is_unknown(p)) {
+                // What may be sound was read as absent: left alone all the same.
+                if too_old || (usable.is_none() && self.dim.failed_reads.take_maybe_sound(p)) {
                     self.too_old.insert(p);
                     continue;
                 }
+                // The disk gave it this time.
+                self.too_old.remove(&p);
                 let Some((mut c, rank, bes)) = usable else {
                     if let Some(s) = saved_starts {
                         self.saved_structures.insert(p, s);
@@ -2034,7 +2038,8 @@ struct DiskRead {
     saved_starts: Option<Nbt>,
     /// Converted from an older data version: to be written back.
     converted: bool,
-    /// Older than the conversion covers: never generated over nor written.
+    /// Older than the conversion covers, or newer than this program and not readable by it: never
+    /// generated over nor written.
     too_old: bool,
 }
 
@@ -2051,6 +2056,10 @@ fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), nbt: O
     }
     read.saved_starts = saved_starts_proto(&root);
     read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
+    // Not usable: made again, unless a newer version wrote it and there is more to it than an
+    // unfinished generation.
+    let newer = || crate::nbtio::int(&root, "DataVersion").is_some_and(|v| v > i64::from(crate::chunk::DATA_VERSION));
+    read.too_old = read.usable.is_none() && newer() && !crate::generation_nbt::before_terrain(&root);
     read
 }
 

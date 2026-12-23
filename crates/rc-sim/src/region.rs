@@ -50,6 +50,23 @@ impl Unreadable {
     pub(crate) fn counts_as_absent(&self) -> bool {
         matches!(self, Unreadable::Truncated | Unreadable::NoExternal | Unreadable::Compression(_))
     }
+
+    /// The data itself is not known to be damaged: the disk failed, or a server with its own
+    /// compression wrote it.
+    pub(crate) fn may_be_sound(&self) -> bool {
+        matches!(self, Unreadable::Io(_) | Unreadable::Compression(_))
+    }
+}
+
+/// A region file just opened: `None` when nothing is saved there (no file, or a folder in its place,
+/// like the game). A file that is there but does not open (held by another program, too many files
+/// open) says nothing of its chunks.
+pub(crate) fn if_there<T>(path: &Path, opened: std::io::Result<T>) -> Result<Option<T>, Unreadable> {
+    match opened {
+        Ok(file) => Ok(Some(file)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || path.is_dir() => Ok(None),
+        Err(e) => Err(io_error(e)),
+    }
 }
 
 /// How chunks are read (`RUSTCRAFT_OPT_REGION_*`, each read once; tests build their own).
@@ -352,7 +369,7 @@ fn io_error(e: std::io::Error) -> Unreadable {
     Unreadable::Io(e.to_string())
 }
 
-/// Failed read of the 5 bytes a chunk starts with.
+/// Failed read of a chunk's bytes: the end of the file, or the disk.
 fn head_error(e: std::io::Error) -> Unreadable {
     if e.kind() == std::io::ErrorKind::UnexpectedEof { Unreadable::Truncated } else { io_error(e) }
 }
@@ -403,7 +420,7 @@ fn fetch_sequential(
         return Err(Unreadable::Truncated);
     }
     let mut buf = vec![0u8; (length - 1) as usize];
-    file.read_exact(&mut buf).map_err(|_| Unreadable::Truncated)?;
+    file.read_exact(&mut buf).map_err(head_error)?;
     Ok(Some(Compressed::whole(kind, buf)))
 }
 
@@ -929,18 +946,18 @@ impl SharedRegions {
     }
 
     /// The region file at `path`, opened if needed. A missing file is not remembered: the write
-    /// thread may create it later.
-    pub(crate) fn get(&self, path: &Path) -> Option<Arc<SharedRegion>> {
+    /// thread may create it later. One that does not open is an error ([`if_there`]).
+    pub(crate) fn get(&self, path: &Path) -> Result<Option<Arc<SharedRegion>>, Unreadable> {
         if let Some(r) = self.files().get(path) {
-            return Some(r.clone());
+            return Ok(Some(r.clone()));
         }
         // Opened outside the table lock: other folders and regions keep being served meanwhile.
-        let opened = Arc::new(SharedRegion::open(path).ok()?);
+        let Some(opened) = if_there(path, SharedRegion::open(path))?.map(Arc::new) else { return Ok(None) };
         let mut files = self.files();
         if files.len() >= MAX_OPEN_REGIONS {
             files.clear();
         }
-        Some(files.entry(path.to_owned()).or_insert(opened).clone())
+        Ok(Some(files.entry(path.to_owned()).or_insert(opened).clone()))
     }
 
     /// Closes every kept file (the ones a load still reads close when it ends).

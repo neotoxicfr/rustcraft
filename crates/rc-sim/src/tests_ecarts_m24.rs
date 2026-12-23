@@ -49,6 +49,38 @@ pub(crate) fn raw_region(path: &Path, chunks: &[(usize, u8, &[u8], Option<u32>)]
     std::fs::write(path, file).expect("region file");
 }
 
+/// Keeps a file from being opened as long as the result lives, like a backup program at work on it.
+pub(crate) struct Held {
+    #[cfg(windows)]
+    _file: std::fs::File,
+    #[cfg(unix)]
+    path: PathBuf,
+}
+
+/// `None` where nothing keeps us from opening it (superuser).
+pub(crate) fn hold(path: &Path) -> Option<Held> {
+    #[cfg(windows)]
+    let held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        Held { _file: std::fs::OpenOptions::new().read(true).share_mode(0).open(path).expect("file to hold") }
+    };
+    #[cfg(unix)]
+    let held = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0)).expect("file to hold");
+        Held { path: path.to_owned() }
+    };
+    std::fs::File::open(path).is_err().then_some(held)
+}
+
+#[cfg(unix)]
+impl Drop for Held {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o644));
+    }
+}
+
 // Streams made by the library the game uses (its own compressor, not ours).
 const LZ4_NBT: &str = "4c5a34426c6f636b160c0000000c0000008090560d0a00000300017600000007004c5a34426c6f636b16000000000000000000000000";
 const LZ4_TEXT: &str = "4c5a34426c6f636b261b0000004e000000d534a0096f68656c6c6f200600167f2c2073746f6e650600005073746f6e654c5a34426c6f636b16000000000000000000000000";
@@ -404,6 +436,54 @@ fn an_unreadable_chunk_tells_the_host() {
     p.s.spawn_item([f64::from(FAR.0 * 16) + 0.5, 64.0, 0.5], [0.0; 3], stone, 0);
     p.s.save(true);
     assert_eq!(std::fs::read(far_region(&dir, "entities")).expect("entities"), before);
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// A region file that is there but does not open (held by a backup program, too many files open): the
+/// host is told, nothing is generated in its place, and it is as it was once the world is left. It
+/// was taken as absent, new terrain made and saved over the player's.
+#[test]
+fn a_region_file_that_does_not_open_is_not_made_again() {
+    let (mut p, dir) = crate::tests_g3f13::open("m24-held");
+    for folder in ["region", "entities"] {
+        raw_region(&far_region(&dir, folder), &[(local_index(FAR.0, FAR.1), 9, b"sound", None)]);
+    }
+    let read = |folder| std::fs::read(far_region(&dir, folder)).expect("region file");
+    let before = ["region", "entities"].map(read);
+    let held = ["region", "entities"].map(|folder| hold(&far_region(&dir, folder)));
+    if held.iter().all(Option::is_some) {
+        p.s.load_now(&[FAR]);
+        let mut told = failures(&mut p);
+        told.sort();
+        assert_eq!(told, ["chunk", "entities"].map(|storage| (true, "minecraft:overworld".to_owned(), storage, FAR)));
+        let stone = stone();
+        p.s.spawn_item([f64::from(FAR.0 * 16) + 0.5, 64.0, 0.5], [0.0; 3], stone, 0);
+    }
+    drop(held);
+    assert!(p.s.chunks.get(&FAR).is_none_or(Option::is_none), "new terrain made over a file that may be sound");
+    p.s.save(true);
+    assert!(["region", "entities"].map(read) == before, "region files written over");
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// Every way of reading a region file that does not open gives the same error.
+#[test]
+fn a_region_file_that_does_not_open_reads_the_same_for_every_plan() {
+    use crate::world::{Load, LoadPlan};
+    let (p, dir) = crate::tests_g3f13::open("m24-held-plans");
+    raw_region(&far_region(&dir, "region"), &[(local_index(FAR.0, FAR.1), 9, b"sound", None)]);
+    if let Some(_held) = hold(&far_region(&dir, "region")) {
+        let now = LoadPlan::from_switches();
+        let own_files = LoadPlan { handle_cache: false, ..now };
+        for plan in [LoadPlan::OLD, own_files, LoadPlan { off_pool: false, ..now }, now] {
+            let read = p.s.dim.load_split_with(&[FAR], &p.s.data, &p.s.states, usize::MAX, plan);
+            assert!(matches!(&read[..], [(FAR, Load::Unreadable(Unreadable::Io(_)))]), "{plan:?}: {read:?}");
+            assert_eq!(p.s.dim.load_raw_split_with("region", &[FAR], usize::MAX, plan), [(FAR, None)]);
+            assert!(p.s.dim.failed_reads.take_maybe_sound(FAR), "{plan:?}: not protected from the generation");
+        }
+        let one = p.s.dim.load_one(FAR, &p.s.data, &p.s.states);
+        assert!(matches!(one, Load::Unreadable(Unreadable::Io(_))), "{one:?}");
+    }
     crate::tests_g3f13::finish(p, dir);
 }
 

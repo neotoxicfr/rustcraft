@@ -447,8 +447,12 @@ failure replacing the one shown. Its details go to
 - Only logged, the chunk being taken as absent: header cut, length beyond the sectors, unknown
   compression, external stream missing. The `.dat` files are only logged too.
 - An entity chunk that could not be read is never written over.
-- Rust singleplayer: a block chunk in an unknown compression is never written over either (the game
-  makes new terrain there), and the chunks whose generation reaches it are not made.
+- Rust singleplayer: a block chunk that may be sound is never written over either (the game makes new
+  terrain there), and the chunks whose generation reaches it are not made: unknown compression,
+  input/output error, region file that is there but does not open (its chunks count as absent only
+  when there is no such file, or a folder in its place), chunk of a newer version not readable here.
+- An unknown block is read as air and an unknown biome as the default one, by the generation of the
+  neighbours too: the rest of the chunk is kept.
 - Less than 64 MiB left under the world: "low disk space" notification (`miscellaneous.md` § 5.7)
   when the world opens, after each save of a running world (not the closing one) and after each
   failure. The free space is unknown (never low) outside Windows and 64-bit Linux.
