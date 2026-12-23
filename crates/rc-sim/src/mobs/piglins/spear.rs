@@ -322,9 +322,9 @@ impl Server {
                 Ent::Mob(id) => {
                     let Some(i) = self.mob_index(id) else { return false };
                     let mut o = self.mobs.list.take(i).expect("mob");
-                    self.mobs.killer = Some((m.rng, m.kind, m.id, m.block_pos()));
+                    self.mobs.killer = Some(crate::mobs::Killer::of(m));
                     let r = self.mob_hurt_by(&mut o, m, &ty, dmg);
-                    if let Some((rng, _, _, _)) = self.mobs.killer.take() {
+                    if let Some(crate::mobs::Killer { rng, .. }) = self.mobs.killer.take() {
                         m.rng = rng;
                     }
                     self.mobs.list.put(i, o);

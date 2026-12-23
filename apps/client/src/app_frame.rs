@@ -886,6 +886,7 @@ impl App {
                     brightness: &|x, y, z| view.raw_brightness(x, y, z, has_sky, darken),
                     ambient,
                     biome_tints: &biome_tints,
+                    piglins_zombify: &|p| self.env.piglins_zombify_at(&view, p),
                 },
             );
             er.push_guardian_beams(&self.entities, &obj_frame);

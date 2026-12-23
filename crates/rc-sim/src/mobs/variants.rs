@@ -848,7 +848,7 @@ impl Server {
             let (_, special) = self.local_difficulty(n.block_pos());
             zombie_attributes(&mut n, special, true);
         }
-        let _ = self.send(rc_client::Event::LevelEvent { kind: event, pos: n.block_pos(), data: 0, global: false });
+        self.mob_level_event(&n, event, n.block_pos(), 0);
         self.add_mob(n);
         m.removed = true;
     }
@@ -931,7 +931,7 @@ impl Server {
             });
         }
         self.give_mob_effect(&mut v, "minecraft:nausea", 200, 0);
-        let _ = self.send(rc_client::Event::LevelEvent { kind: 1027, pos: m.block_pos(), data: 0, global: false });
+        self.mob_level_event(m, 1027, m.block_pos(), 0);
         self.add_mob(v);
         m.removed = true;
     }
@@ -943,10 +943,10 @@ impl Server {
             return false;
         }
         let Some(Ent::Mob(kid)) = by else { return false };
-        let Some((mut rng, kkind, id, kpos)) = self.mobs.killer.take() else { return false };
+        let Some(mut k) = self.mobs.killer.take() else { return false };
         let diff = self.level.difficulty_id();
         let mut converted = false;
-        if id == kid && kkind.zombie_like() && (diff == 2 || diff == 3) && (diff == 3 || !rng.next_bool()) {
+        if k.id == kid && k.kind.zombie_like() && (diff == 2 || diff == 3) && (diff == 3 || !k.rng.next_bool()) {
             let mut z = self.converted(v, Kind::ZombieVillager, true, true);
             let mut g = Group::default();
             z.x.vdata_final = v.x.vdata_final;
@@ -954,13 +954,14 @@ impl Server {
             z.villager = v.villager;
             Self::copy_trade_data(v, &mut z);
             z.x.vdata_final = true;
-            let at = kpos;
-            let _ = self.send(rc_client::Event::LevelEvent { kind: 1026, pos: at, data: 0, global: false });
+            if !k.silent {
+                self.level_event(1026, k.at, 0);
+            }
             self.add_mob(z);
             v.removed = true;
             converted = true;
         }
-        self.mobs.killer = Some((rng, kkind, id, kpos));
+        self.mobs.killer = Some(k);
         converted
     }
 

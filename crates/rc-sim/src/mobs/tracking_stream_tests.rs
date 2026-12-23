@@ -501,16 +501,18 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // profile of the feeder; each set alone fitted in the padding. ECART-M04: -16, the
         // announced item of the wild family gone. ECART-M09: -272, the vibrations heard (few mobs
         // listen) boxed in `recent::Rec`, now that they also name their player.
-        // ECART-M12: +16, the identity of the player the death is credited to.
-        // ECART-M20: +16, the boxed equipment modifiers of the attributes (+8, `Attrs` below) and the
-        // padding to the alignment.
-        ("Mob", size_of::<Mob>(), 6672),
+        // ECART-M12: +16, the identity of the player the death is credited to. ECART-M20: +8, the boxed
+        // equipment modifiers of the attributes. ECART-M15: +24, the size multiplier: a boxed slot in
+        // the attributes (+8), one more fingerprint in the tracker (+8), the multiplier in force (+8).
+        // Both together leave no padding.
+        ("Mob", size_of::<Mob>(), 6688),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
-        // +8: the boxed equipment modifiers of the attributes kept without being simulated.
-        ("Attrs", size_of::<super::mob::Attrs>(), 1648),
+        // +8 each: the boxed equipment modifiers of the attributes kept without being simulated, the
+        // boxed size multiplier.
+        ("Attrs", size_of::<super::mob::Attrs>(), 1656),
         ("Attr", size_of::<Attr>(), 80),
-        ("Tracker", size_of::<super::track::Tracker>(), 192),
+        ("Tracker", size_of::<super::track::Tracker>(), 200),
         ("Nav", size_of::<super::nav::Nav>(), 224),
         ("goal Selector", size_of::<super::goals::Selector>(), 96),
         ("variants::Extra", size_of::<super::variants::Extra>(), 208),

@@ -815,7 +815,7 @@ impl Server {
     /// Environment attribute "eyeblossom open": the day timeline opens them from 12,600 to
     /// 23,400; where it does not apply, no opinion (`None`: the flower keeps its state).
     pub(crate) fn eyeblossom_should_open(&self) -> Option<bool> {
-        self.day_cycle().follows_day.then(|| (12_600..23_401).contains(&self.day_time()))
+        self.dim_kind().day.then(|| (12_600..23_401).contains(&self.day_time()))
     }
 
     /// Trail particle of an eyeblossom turned `open` (or closed): from the block's centre towards

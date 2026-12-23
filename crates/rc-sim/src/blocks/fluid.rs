@@ -68,8 +68,10 @@ impl Server {
         self.tag_u32(name, u32::from(block), crate::tag_bits::mode())
     }
 
+    /// Whether lava flows and pushes fast here: the rule of the dimension's type, the one its
+    /// players receive (kept with the dimension, like its other flags).
     pub(crate) fn fast_lava(&self) -> bool {
-        self.dim.name == "minecraft:the_nether"
+        self.dim_kind().fast_lava
     }
 
     fn drop_off(&self, kind: u8) -> u8 {

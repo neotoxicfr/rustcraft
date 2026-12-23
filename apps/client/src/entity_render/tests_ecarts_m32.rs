@@ -820,7 +820,8 @@ fn dragon_beam_without_its_crystal(k: &mut Kit) {
         let state = |_: i32, _: i32, _: i32| 0u32;
         let bright = |_: i32, _: i32, _: i32| 15i32;
         let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
-        let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints };
+        let world =
+            ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints, piglins_zombify: &|_| true };
         k.r.prepare(
             [dragon, &crystal].into_iter(),
             0.0,

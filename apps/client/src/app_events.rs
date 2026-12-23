@@ -44,6 +44,7 @@ impl App {
     fn world_entry<'a>(&'a mut self, biomes: &'a [String]) -> WorldEntry<'a> {
         WorldEntry {
             data: &self.data,
+            types: &self.world_types,
             biomes,
             dimension: &mut self.dimension,
             last_death: &mut self.last_death,
@@ -62,10 +63,11 @@ impl App {
     }
 
     /// The rest of the client world starts empty: no block entity nor mesh of the one left.
-    fn empty_world(&mut self, height: DimensionHeight, sea_level: i32) {
+    fn empty_world(&mut self, height: DimensionHeight, spawn: &SpawnInfo) {
+        self.block_anim.enter_world(&self.world_types, spawn.dimension_type);
         self.block_entities.clear();
         self.tech.clear();
-        self.weather.join(&self.data, &self.biome_names, sea_level, height.min_y, height.height);
+        self.weather.join(&self.world_types, &self.biome_names, spawn.sea_level, height.min_y, height.height);
         self.set_shade(height.nether_light);
         if let Some(r) = &self.renderer
             && let Some(e) = &r.entities
@@ -78,7 +80,7 @@ impl App {
     }
 
     /// Respawn packet: a new local player, in a new client world only if the world's name changes.
-    fn respawn(&mut self, spawn: &SpawnInfo, height: DimensionHeight, dimension: &str, keep: u8) {
+    fn respawn(&mut self, spawn: &SpawnInfo, height: DimensionHeight, keep: u8) {
         let keep_data = keep & 2 != 0;
         self.hud.respawn(keep_data);
         // New player: no effect until the server sends some back.
@@ -87,10 +89,10 @@ impl App {
         // data (flag 2), attribute modifiers dropped except their retention (flag 1).
         self.player.respawn(keep);
         let names = std::mem::take(&mut self.biome_names);
-        let changed = self.world_entry(&names).respawn(spawn, dimension, height);
+        let changed = self.world_entry(&names).respawn(spawn, height);
         self.biome_names = names;
         if changed {
-            self.empty_world(height, spawn.sea_level);
+            self.empty_world(height, spawn);
         }
         self.reset_riding_world();
         self.entities.respawn_me(keep_data, self.player.pos, self.yaw);
@@ -119,14 +121,15 @@ impl App {
     pub(crate) fn apply(&mut self, ev: Event) {
         let air = |s: u32, t: &Tables| t.is_air(s);
         match ev {
-            Event::Joined { login, height, biomes, dimension, .. } => {
+            Event::Joined { login, height, biomes, types, .. } => {
                 self.player_id = login.player_id;
                 self.debug.logs.subscribed = false; // F3+2 subscriptions sent back to the server
                 self.unsecure_toast(login.enforces_secure_chat);
                 self.cmd.data.dimensions = login.dimensions.clone();
                 self.entities.local = login.player_id;
                 self.env.server_view = login.view_distance;
-                self.world_entry(&biomes).join(&login.spawn, &dimension, height);
+                self.world_types = types;
+                self.world_entry(&biomes).join(&login.spawn, height);
                 self.reset_riding_world();
                 self.progress.join();
                 // Local player, drawn in third person (`hand-camera.md` § 3.3).
@@ -134,7 +137,7 @@ impl App {
                     self.entities.type_names.iter().position(|n| n == "minecraft:player").map_or(-1, |i| i as i32);
                 self.entities.spawn_me(self.local_uuid, kind, self.player.pos, self.yaw);
                 self.ev.totem.reset();
-                self.palette = Arc::new(blocks::biome_palette(&self.data, &self.colormaps, &biomes));
+                self.palette = Arc::new(blocks::biome_palette(&self.world_types, &self.colormaps, &biomes));
                 // Quick play log (`--quickPlayPath`), at each entry into the game.
                 let lang = self.renderer.as_ref().map(|r| &r.gui.lang);
                 self.quick_log.log(login.spawn.game_mode, || {
@@ -158,11 +161,10 @@ impl App {
                 self.show_death_screen = login.show_death_screen;
                 self.death = None;
                 (self.win, self.world_sounds.screen_music) = (None, None);
-                self.block_anim.set_biomes(&biomes);
                 self.biome_names = biomes;
-                self.empty_world(height, login.spawn.sea_level);
+                self.empty_world(height, &login.spawn);
             }
-            Event::Respawn { spawn, height, dimension, keep } => self.respawn(&spawn, height, &dimension, keep),
+            Event::Respawn { spawn, height, keep, .. } => self.respawn(&spawn, height, keep),
             Event::ChunkCenter { x, z } => {
                 for (x, z) in self.world.set_center(x, z) {
                     self.forget_column(x, z);

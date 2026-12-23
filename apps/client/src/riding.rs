@@ -161,7 +161,17 @@ fn declared_point(kind: &str) -> Option<[f64; 3]> {
 /// "Vehicle" attachment of a passenger `r` (height removed from the seat's attachment point), following
 /// its scale attribute `scale`. Riding offset r of the types that declare one: attachment =
 /// (0, −r, 0); baby zombie, drowned, husk, piglin and zombified piglin have their own
-/// value (0.1875), the zombie villager too (0.125).
+/// value (0.1875), the zombie villager too (0.125). A spider sits lower on a vehicle `v` no wider
+/// than itself (`table`: dimensions by type).
+pub(crate) fn rider_attach_on(r: &Entity, scale: f64, v: &Entity, table: &[[f32; 4]]) -> f64 {
+    match r.kind.as_str() {
+        "spider" if v.size(table).w <= r.size(table).w => 0.3125 * scale,
+        "cave_spider" if v.size(table).w <= r.size(table).w => 0.21875 * scale,
+        _ => rider_attach(r, scale),
+    }
+}
+
+/// [`rider_attach_on`] whatever the vehicle.
 pub(crate) fn rider_attach(r: &Entity, scale: f64) -> f64 {
     if matches!(r.kind.as_str(), "player" | "mannequin") {
         return 0.6 * scale;
@@ -468,9 +478,9 @@ impl Riding {
         }
     }
 
-    /// The piloted vehicle `id` was pushed by a piston: its physics keeps the speed and ground
+    /// The piloted vehicle `id` was pushed by a piston or a shulker: its physics keeps the speed and ground
     /// flag the push left (its position is read back from the entity at its next tick).
-    pub fn pushed_by_piston(&mut self, id: i32, vel: [f64; 3], on_ground: bool) {
+    pub fn pushed_here(&mut self, id: i32, vel: [f64; 3], on_ground: bool) {
         if let Some((root, m)) = &mut self.sim
             && *root == id
         {
@@ -854,6 +864,9 @@ impl App {
             let a = f64::from(v.extra[3]);
             p[1] += 0.15 * a * s;
             p[2] += -0.7 * a * s;
+        } else if matches!(k, "slime" | "magma_cube" | "sulfur_cube") {
+            // A cube's rider sits a little into it.
+            p[1] -= 0.015_625 * f64::from(v.meta_int(18).unwrap_or(1).clamp(1, 127)) * s;
         }
         p
     }
@@ -872,7 +885,7 @@ impl App {
         let attach = if pid == self.player_id {
             0.6 * self.player.attribute("minecraft:scale").unwrap_or(1.0)
         } else {
-            rider.map_or(0.0, |r| rider_attach(r, f64::from(self.entity_scale(pid))))
+            rider.map_or(0.0, |r| rider_attach_on(r, f64::from(self.entity_scale(pid)), v, self.dims_table()))
         };
         Some([v.pos[0] + rot[0], v.pos[1] + rot[1] - attach, v.pos[2] + rot[2]])
     }

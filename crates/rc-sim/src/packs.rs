@@ -6,7 +6,7 @@
 //! a tag is added to it (except `replace`). Everything that reads the jar afterwards (registries and
 //! tags, recipes and loot, functions, advancements) therefore sees the stack.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -246,8 +246,9 @@ fn parse_meta(bytes: &[u8]) -> Option<Meta> {
     Some(Meta { description: description.clone(), compat, features, overlays, filter })
 }
 
-/// Id completed with the `minecraft` namespace.
-fn id_of(s: &str) -> String {
+/// Id completed with the `minecraft` namespace, left out or empty.
+pub(crate) fn id_of(s: &str) -> String {
+    let s = s.strip_prefix(':').unwrap_or(s);
     if s.contains(':') { s.to_owned() } else { format!("minecraft:{s}") }
 }
 
@@ -433,6 +434,20 @@ pub(crate) fn open(jar: &mut Jar, world: &Path, data: Option<&Nbt>, rules: OpenR
     (builtin, sel)
 }
 
+/// The packs of a world being created, chosen by the packs enabled, disabled and the feature flags
+/// given; its folder holds no link (the creation screen copies what they lead to).
+pub(crate) fn open_configured(
+    jar: &mut Jar,
+    world: &Path,
+    (enabled, disabled, flags): (Vec<String>, Vec<String>, Vec<String>),
+) -> (Vec<Pack>, Selection) {
+    let builtin = builtin(jar);
+    let avail = with_world(&builtin, world, OpenRules::default().links());
+    let sel = select(&avail, &enabled, &disabled, &flags);
+    stack(jar, &avail, &sel);
+    (builtin, sel)
+}
+
 /// Packs of a world and the choice its opening makes among them.
 fn opening_choice(builtin: &[Pack], world: &Path, data: Option<&Nbt>, rules: OpenRules) -> (Vec<Pack>, Selection) {
     let (enabled, disabled, flags) = config_of(data);
@@ -456,12 +471,22 @@ pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) 
 /// load on one unreadable registry, recipe, loot table or advancement file, and on a registry
 /// left empty: other packs without the base pack never load. No pack at all is not a choice the load
 /// sees: `vanilla` takes its place first ([`new_world_choice`], [`select`]). Our reading stops at the
-/// JSON and at the files that can only be an object; a value wrong inside a well-formed file is not
-/// seen.
+/// JSON and at the files that can only be an object; a value wrong inside a well-formed file is only
+/// seen when `pack_types` checks it (tags, clocks and timelines) or `world_presets` does (world types).
 pub fn check(data: &rc_data::VersionData, avail: &[Pack], enabled: &[String], new_world: bool) -> Result<(), String> {
+    checked_stack(data, avail, enabled, new_world).map(|_| ())
+}
+
+/// The pack stack [`check`] accepted; `None`: the game's own packs alone, nothing to read.
+pub(crate) fn checked_stack(
+    data: &rc_data::VersionData,
+    avail: &[Pack],
+    enabled: &[String],
+    new_world: bool,
+) -> Result<Option<Jar>, String> {
     if world_packs(avail, enabled).next().is_none() {
         let base = enabled.iter().any(|id| id == VANILLA);
-        return if base { Ok(()) } else { Err("no pack fills the registries".into()) };
+        return if base { Ok(None) } else { Err("no pack fills the registries".into()) };
     }
     let mut jar = crate::registries::client_jar(data)
         .ok_or_else(|| "game jar not found".to_owned())
@@ -470,11 +495,12 @@ pub fn check(data: &rc_data::VersionData, avail: &[Pack], enabled: &[String], ne
     if let Some(bad) = unloadable_file(&jar, false) {
         return Err(format!("{bad} unreadable"));
     }
+    crate::pack_types::check(&jar, data).map_err(|e| e.to_string())?;
     let filled = |dir: &str| jar.files.keys().any(|k| registry_file(k).is_some_and(|d| d == dir));
     let needed = NEVER_EMPTY.iter().chain(if new_world { &NEW_WORLD_NEVER_EMPTY[..] } else { &[] });
     match needed.into_iter().find(|d| !filled(d)) {
         Some(dir) => Err(format!("registry {dir} empty")),
-        None => Ok(()),
+        None => Ok(Some(jar)),
     }
 }
 
@@ -552,6 +578,8 @@ pub(crate) fn stack(jar: &mut Jar, avail: &[Pack], sel: &Selection) {
     // The pack of every file the base pack did not place (registry entries tell the clients
     // whether they may know it); a file placed again by the base pack is the base pack's.
     let mut origins: hashbrown::HashMap<String, StackedFrom> = hashbrown::HashMap::new();
+    let mut generation = rc_worldgen::PackOverlay::default();
+    let mut generation_files: BTreeSet<String> = BTreeSet::new();
     for id in &sel.enabled {
         let Some(p) = avail.iter().find(|p| p.id == *id) else { continue };
         let files: Vec<(String, Arc<[u8]>)> = match &p.loc {
@@ -573,9 +601,15 @@ pub(crate) fn stack(jar: &mut Jar, avail: &[Pack], sel: &Selection) {
         if let Some(f) = p.filter.as_ref().and_then(rc_data::pack_filter::filter) {
             out.retain(|k, _| !f.hides_file(k));
             origins.retain(|k, _| out.contains_key(k));
+            if base.is_none() {
+                generation.filters.push(f);
+            }
         }
         let from = stacked_from(p);
         for (k, v) in files {
+            if from.is_some() && rc_worldgen::PackOverlay::concerns(&k) {
+                generation_files.insert(k.clone());
+            }
             match &from {
                 Some(from) if !is_tag(&k) => {
                     origins.insert(k.clone(), from.clone());
@@ -587,8 +621,12 @@ pub(crate) fn stack(jar: &mut Jar, avail: &[Pack], sel: &Selection) {
             put(&mut out, k, v);
         }
     }
+    generation.files = generation_files.into_iter().filter_map(|k| Some((k.clone(), out.get(&k)?.clone()))).collect();
+    out.retain(|k, _| !k.ends_with(".nbt"));
+    origins.retain(|k, _| !k.ends_with(".nbt"));
     jar.files = out;
     jar.origins = origins;
+    jar.generation = Arc::new(generation);
 }
 
 /// The pack behind the files `p` places, unless it is the game's base pack.
@@ -637,19 +675,31 @@ fn layered(p: &Pack, files: impl Iterator<Item = (String, Arc<[u8]>)>) -> Vec<(S
     merged.into_iter().filter(|(k, _)| keep(k)).collect()
 }
 
-/// File kept in the stack: `data/<namespace>/<path>.json|.mcfunction`, valid id.
+/// File of a pack worth reading: JSON, functions and structure templates.
+fn read_in_packs(name: &str) -> bool {
+    name.ends_with(".json") || name.ends_with(".mcfunction") || (name.ends_with(".nbt") && name.contains("/structure/"))
+}
+
+/// File kept in the stack: `data/<namespace>/<path>.json|.mcfunction`, or a structure template,
+/// valid id.
 fn keep(key: &str) -> bool {
     let Some(rest) = key.strip_prefix("data/") else { return false };
     let Some((ns, path)) = rest.split_once('/') else { return false };
-    let ns_ok = !ns.is_empty() && ns.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-".contains(&c));
-    let path_ok = path.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-/".contains(&c));
-    ns_ok && path_ok && (path.ends_with(".json") || path.ends_with(".mcfunction"))
+    let ns_ok = !ns.is_empty() && id_characters(ns, "_.-");
+    let path_ok = id_characters(path, "_.-/");
+    let template = path.starts_with("structure/") && path.ends_with(".nbt");
+    ns_ok && path_ok && (path.ends_with(".json") || path.ends_with(".mcfunction") || template)
+}
+
+/// Only characters of an identifier: lower case letters, digits and `signs`.
+fn id_characters(s: &str, signs: &str) -> bool {
+    s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || signs.as_bytes().contains(&c))
 }
 
 /// Content of a valid tag file: `values` list of valid entries, `replace`
 /// boolean if written. Otherwise `None` (file rejected).
 pub(crate) fn tag_values(v: &Value) -> Option<&Vec<Value>> {
-    if v.get("replace").is_some_and(|r| !r.is_boolean()) {
+    if v.get("replace").is_some_and(|r| !r.is_boolean() && !r.is_null()) {
         return None;
     }
     v.get("values").and_then(Value::as_array).filter(|a| a.iter().all(|x| entry_of(x).is_some()))
@@ -712,8 +762,12 @@ fn above_listed(rel: &str, overlays: &[String]) -> bool {
 }
 
 /// Content of a pack's file as the game decodes it, so that every reader of the stack takes the files
-/// the game takes: bytes that are not UTF-8 replaced, and a JSON file without its byte order mark.
+/// the game takes: bytes that are not UTF-8 replaced, and a JSON file without its byte order mark. A
+/// structure template is no text: its bytes as they are.
 fn decoded(name: &str, bytes: &[u8]) -> Arc<[u8]> {
+    if name.ends_with(".nbt") {
+        return Arc::from(bytes);
+    }
     let text = if name.ends_with(".json") { pack_format::json_text(bytes) } else { String::from_utf8_lossy(bytes) };
     Arc::from(text.as_bytes())
 }
@@ -736,7 +790,7 @@ fn dir_files(root: &Path, overlays: &[String]) -> std::vec::IntoIter<(String, Ar
             if kind.is_dir() || (kind.is_symlink() && above_listed(&r, overlays) && path.is_dir()) {
                 stack.push((path, format!("{r}/")));
             } else if kind.is_file()
-                && (r.ends_with(".json") || r.ends_with(".mcfunction"))
+                && read_in_packs(&r)
                 && let Ok(b) = std::fs::read(&path)
             {
                 let b = decoded(&r, &b);
@@ -753,7 +807,7 @@ fn zip_files(path: &Path) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
     let Ok(mut z) = zip::ZipArchive::new(f) else { return out.into_iter() };
     for i in 0..z.len() {
         let Some(Ok(name)) = z.name_for_index(i).map(|n| n.map(|n| n.into_owned())) else { continue };
-        if !(name.ends_with(".json") || name.ends_with(".mcfunction")) {
+        if !read_in_packs(&name) {
             continue;
         }
         if let Some(v) = rc_data::pack_zip::read_entry(&mut z, i) {
@@ -818,14 +872,26 @@ struct Entry {
 fn entry_of(v: &Value) -> Option<Entry> {
     let (s, required) = match v {
         Value::String(s) => (s.as_str(), true),
-        Value::Object(o) => (o.get("id")?.as_str()?, o.get("required").and_then(Value::as_bool).unwrap_or(true)),
+        Value::Object(o) => {
+            let required = o.get("required").filter(|r| !r.is_null());
+            (o.get("id")?.as_str()?, required.map_or(Some(true), Value::as_bool)?)
+        }
         _ => return None,
     };
     let (tag, id) = match s.strip_prefix('#') {
         Some(t) => (true, t),
         None => (false, s),
     };
-    Some(Entry { id: id_of(id), tag, required })
+    let (ns, path) = id.split_once(':').unwrap_or_default();
+    let path = if id.contains(':') { path } else { id };
+    (id_characters(ns, "_.-") && id_characters(path, "_.-/")).then(|| Entry { id: id_of(id), tag, required })
+}
+
+/// Entries of other registries a tag file cannot do without: the optional ones and the other tags
+/// left aside.
+pub(crate) fn required_elements(tag: &Value) -> impl Iterator<Item = String> {
+    let entries = tag_values(tag).into_iter().flatten().filter_map(entry_of);
+    entries.filter(|e| e.required && !e.tag).map(|e| e.id)
 }
 
 /// Tags resolved like the game: each tag flattened (references followed, duplicates
@@ -1074,17 +1140,18 @@ pub fn backup_question(world: &Path, rules: OpenRules) -> Option<Unstable> {
     }
     let level = crate::storage::read_level(world, false).ok();
     let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
-    // A dimension of the settings is judged unless a chosen pack replaces it; one of the game's
-    // brought by neither makes the settings unstable.
-    let dims_unstable = match settings.and_then(|d| d.get("dimensions")) {
-        Some(Nbt::Compound(dims)) => {
-            let replaced = |k: &str| pack_dimension(&avail, &sel.enabled, k).is_some();
-            dims.iter().any(|(k, d)| !vanilla_like(k, d) && !(BUILTIN_DIMS.contains(&k.as_str()) && replaced(k)))
-                || BUILTIN_DIMS.iter().any(|b| !dims.iter().any(|(k, _)| k == b) && !replaced(b))
-        }
-        _ => false,
-    };
-    (dims_unstable || unstable_data(&avail, &sel.enabled)).then_some(Unstable::Experimental)
+    let dimensions = settings.and_then(|d| d.get("dimensions"));
+    (dimensions.is_some_and(|d| unstable_dimensions(d, &avail, &sel.enabled)) || unstable_data(&avail, &sel.enabled))
+        .then_some(Unstable::Experimental)
+}
+
+/// Do the `dimensions` of a world's settings make them experimental? Each one is judged unless a
+/// chosen pack replaces it; one of the game's brought by neither makes the settings unstable.
+pub fn unstable_dimensions(dimensions: &Nbt, avail: &[Pack], enabled: &[String]) -> bool {
+    let Nbt::Compound(dims) = dimensions else { return false };
+    let replaced = |k: &str| pack_dimension(avail, enabled, k).is_some();
+    dims.iter().any(|(k, d)| !vanilla_like(k, d) && !(BUILTIN_DIMS.contains(&k.as_str()) && replaced(k)))
+        || BUILTIN_DIMS.iter().any(|b| !dims.iter().any(|(k, _)| k == b) && !replaced(b))
 }
 
 /// Do the packs `enabled` of `avail` make a world's settings experimental on their own: registry
@@ -1416,6 +1483,7 @@ mod tests {
             .map(|(k, v)| ((*k).to_owned(), Arc::from(v.as_bytes())))
             .collect(),
             origins: Default::default(),
+            generation: Default::default(),
         };
         let mut tr = pack("trade_rebalance", Source::Feature, &["minecraft:trade_rebalance"]);
         tr.loc = Loc::Jar(format!("{BUILTIN_DIR}trade_rebalance/"));
@@ -1436,7 +1504,7 @@ mod tests {
         assert_eq!(jar.origins.get("data/minecraft/tags/block/t.json"), None);
         assert_eq!(jar.origins.len(), 2, "only the files the feature pack placed: {:?}", jar.origins);
         // Reverse order: the base pack goes on top, and the file is the base pack's again.
-        let mut jar2 = Jar { files: [("data/minecraft/datapacks/trade_rebalance/data/minecraft/recipe/a.json".to_owned(), Arc::from(&br#"{"v":1}"#[..])), ("data/minecraft/recipe/a.json".to_owned(), Arc::from(&br#"{"v":0}"#[..]))].into_iter().collect(), origins: Default::default() };
+        let mut jar2 = Jar { files: [("data/minecraft/datapacks/trade_rebalance/data/minecraft/recipe/a.json".to_owned(), Arc::from(&br#"{"v":1}"#[..])), ("data/minecraft/recipe/a.json".to_owned(), Arc::from(&br#"{"v":0}"#[..]))].into_iter().collect(), origins: Default::default(), generation: Default::default() };
         let sel = Selection { enabled: s(&["trade_rebalance", "vanilla"]), disabled: Vec::new(), features: Vec::new() };
         stack(&mut jar2, &avail, &sel);
         assert_eq!(serde_json::from_slice::<Value>(&jar2.files["data/minecraft/recipe/a.json"]).unwrap()["v"], 0);

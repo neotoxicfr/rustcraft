@@ -66,17 +66,17 @@ fn inline_feature(text: &str) -> Result<rc_worldgen::json::Json, String> {
 }
 
 /// Check of the features written inline, done while a command is read. The generation data are
-/// asked for at the first one (shared with the generators) and kept: a pack may hold many.
-pub(super) fn feature_check(data: &Arc<rc_data::VersionData>) -> rc_commands::data::FeatureCheck {
-    let data = Arc::clone(data);
+/// asked for at the first one (shared with the generators) and kept: a pack may hold many. `packs`:
+/// what the packs of the world change of them.
+pub(super) fn feature_check(
+    data: &Arc<rc_data::VersionData>,
+    packs: &Arc<rc_worldgen::PackOverlay>,
+) -> rc_commands::data::FeatureCheck {
+    let (data, packs) = (Arc::clone(data), Arc::clone(packs));
     let world_data: std::sync::OnceLock<Option<Arc<WorldData>>> = std::sync::OnceLock::new();
     rc_commands::data::FeatureCheck(Arc::new(move |text| {
         let definition = inline_feature(text)?;
-        let known = world_data.get_or_init(|| {
-            let jar = crate::registries::client_jar(&data)?;
-            let reports = crate::generation::reports_dir(&data);
-            WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &data).ok()
-        });
+        let known = world_data.get_or_init(|| crate::generation::world_data(&data, &packs).ok());
         let Some(wd) = known else { return Ok(()) };
         rc_worldgen::decor::check_feature(&wd.decor, &wd.blocks, &definition).map_err(|e| e.to_string())
     }))
@@ -95,10 +95,8 @@ impl Server {
         {
             return Some((p.wd.clone(), p.dg.clone()));
         }
-        let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
-        let jar = crate::registries::client_jar(&self.data)?;
-        let reports = crate::generation::reports_dir(&self.data);
-        let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &self.data).ok()?;
+        let (spec, seed) = self.wgs.spec(&self.dim.name)?;
+        let wd = crate::generation::world_data(&self.data, &self.wgs.packs).ok()?;
         let height = self.dim.height.bottom_and_blocks();
         let dg = Arc::new(DimGen::with_height(&wd, &spec, &self.dim.name, height, seed).ok()?);
         self.prog.place =
@@ -116,7 +114,7 @@ impl Server {
         if let Some(g) = self.prog.place.as_ref().and_then(|p| p.structured.clone()) {
             return Some((wd, g));
         }
-        let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
+        let (spec, seed) = self.wgs.spec(&self.dim.name)?;
         let height = self.dim.height.bottom_and_blocks();
         let mut dg = DimGen::with_height(&wd, &spec, &self.dim.name, height, seed).ok()?;
         dg.enable_structures(&wd).ok()?;

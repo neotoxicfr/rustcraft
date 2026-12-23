@@ -170,11 +170,14 @@ fn wither_fall_and_undead_melee() {
     let health = m.health;
     assert!(!p.s.mob_hurt(&mut m, "minecraft:fall", 5.0, None, None));
     assert_eq!((m.health, m.wither.destroy_blocks_tick, m.wither.idle_head_updates), (health, 0, [0, 0]));
-    let rng = super::super::jrand::JRand::new(1);
-    p.s.mobs.killer = Some((rng, Kind::Zombie, 9999, [216, -59, 213]));
+    let killer = |kind| {
+        let rng = super::super::jrand::JRand::new(1);
+        Some(crate::mobs::Killer { rng, kind, id: 9999, at: [216, -59, 213], silent: false })
+    };
+    p.s.mobs.killer = killer(Kind::Zombie);
     assert!(!p.s.mob_hurt(&mut m, "minecraft:mob_attack", 5.0, Some(Ent::Mob(9999)), None));
     assert_eq!((m.health, m.wither.destroy_blocks_tick), (health, 0));
-    p.s.mobs.killer = Some((rng, Kind::Creeper, 9999, [216, -59, 213]));
+    p.s.mobs.killer = killer(Kind::Creeper);
     assert!(p.s.mob_hurt(&mut m, "minecraft:mob_attack", 5.0, Some(Ent::Mob(9999)), None));
     p.s.mobs.killer = None;
     drop(p);

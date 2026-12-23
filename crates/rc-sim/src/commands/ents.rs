@@ -247,8 +247,8 @@ impl Server {
                 [w as f32, h as f32, eye as f32]
             }
             E::Mob(i) => self.mobs.mob_ref_any(i).map_or([0.6, 1.8, 1.62], |m| {
-                let (w, h, eye) = crate::mobs::species::dims(m.kind, m.is_baby());
-                [w, h, eye]
+                let (w, h) = m.dims_wh();
+                [w, h, m.eye_height() as f32]
             }),
             _ => {
                 // Armor stand, mannequin: marker, small stand, pose and scale (L10-COMBAT).
@@ -693,14 +693,17 @@ impl Server {
             }
             E::Mob(i) => {
                 if let Some(m) = self.mobs.get_mut(i) {
-                    m.set_pos(pos);
-                    m.old = pos;
+                    m.place(pos);
+                    m.old = m.pos();
                     m.inside.clear(); // like the game: nothing is swept until arrival
                     if let Some([y, p]) = rot {
                         m.yaw = y;
                         m.pitch = p;
                         m.head_yaw = y;
-                        m.body_yaw = y;
+                        // The body follows by itself, except a shulker's: it never turns.
+                        if m.kind != crate::mobs::species::Kind::Shulker {
+                            m.body_yaw = y;
+                        }
                     }
                     m.needs_sync = true;
                 }

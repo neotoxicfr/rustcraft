@@ -535,6 +535,9 @@ impl Server {
         if ty == "minecraft:area_effect_cloud" {
             return Some(self.cloud_load(&e));
         }
+        if ty == "minecraft:evoker_fangs" {
+            return Some(self.fangs_summon(&e));
+        }
         if ty != "minecraft:end_crystal" {
             return None;
         }

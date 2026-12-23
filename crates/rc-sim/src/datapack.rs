@@ -373,6 +373,12 @@ impl DataPack {
 
     /// All files of a folder: (identifier, contents), in identifier order.
     pub fn all(&self, dir: &str) -> Vec<(String, Value)> {
+        let read = |(id, b): (String, &Arc<[u8]>)| Some((id, serde_json::from_slice(b).ok()?));
+        self.texts(dir).into_iter().filter_map(read).collect()
+    }
+
+    /// All files of a folder, unread: (identifier, bytes), in identifier order.
+    pub(crate) fn texts(&self, dir: &str) -> Vec<(String, &Arc<[u8]>)> {
         let prefix = format!("{dir}/");
         let mut out = Vec::new();
         for (k, b) in &self.files {
@@ -381,9 +387,7 @@ impl DataPack {
                 None => ("minecraft", k.as_str()),
             };
             let Some(id) = path.strip_prefix(&prefix) else { continue };
-            if let Ok(v) = serde_json::from_slice::<Value>(b) {
-                out.push((format!("{ns}:{id}"), v));
-            }
+            out.push((format!("{ns}:{id}"), b));
         }
         out.sort_by(|a, b| {
             let (an, ap) = a.0.split_once(':').unwrap_or(("", &a.0));

@@ -81,7 +81,7 @@ fn frame(env: &mut Env, probe: &mut Probe, rain_fog: &mut f32, pt: f32) -> f32 {
 fn setup(opts: EnvOpts) -> Option<(Env, Probe)> {
     let d = rc_testdata::version_data()?;
     let biomes = vec!["minecraft:plains".to_owned(), "minecraft:desert".to_owned()];
-    let mut env = Env::new(&d, "minecraft:overworld", "minecraft:overworld", &biomes);
+    let mut env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &biomes);
     env.opts = opts;
     env.clocks.set_time(0, &[("minecraft:overworld".into(), 6000, 0.0, 1.0)]);
     let mut probe = Probe::default();
@@ -128,7 +128,7 @@ fn new_path_allocates_nothing_per_frame() {
 fn audio_attributes_borrowed_allocate_nothing() {
     let Some(d) = rc_testdata::version_data() else { return };
     let biomes = vec!["minecraft:crimson_forest".to_owned(), "minecraft:plains".to_owned()];
-    let env = Env::new(&d, "minecraft:overworld", "minecraft:overworld", &biomes);
+    let env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &biomes);
     let mut sink = 0usize;
     let before = allocs();
     for i in 0..1000u32 {

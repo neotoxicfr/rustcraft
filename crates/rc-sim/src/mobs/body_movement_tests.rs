@@ -262,7 +262,7 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 
 /// Expected crowd fingerprint (1,000 mobs, 400 ticks) and number of sounds, recorded on the new
 /// paths and identical with `RUSTCRAFT_OPT_SUPPORTSHARE`, `SIMWORLDCURSOR`, `MOBSTATES`,
-/// `FREEZESHARE`, `FREEZE_SKIP_UNFROZEN`, `DIMFLAGS` and `STEPSOUNDREF` all at 0. Replaced on purpose
+/// `FREEZESHARE`, `FREEZE_SKIP_UNFROZEN`, `DIMFLAGS` (removed since) and `STEPSOUNDREF` all at 0. Replaced on purpose
 /// by L15-ENTITES: the crowd killed the player, who now leaves the world 20 ticks after its death
 /// (nothing simulated around it, the rest of the run frozen: "d2fe1e38…6724", 11,504 sounds), so
 /// the player takes no damage now; the value is the same with the removal neutralised (checked),

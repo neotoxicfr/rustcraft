@@ -520,6 +520,32 @@ fn structure_mobs_are_finalized() {
     finish(p, dir);
 }
 
+/// The follow bonus and the hand drawn with the terrain are the mob's: nothing is drawn again.
+#[test]
+fn structure_mobs_keep_what_the_generation_drew() {
+    let Some((mut p, dir)) = probe("structure-draws") else { return };
+    for (bonus, left) in [(0.05, true), (-0.03, false), (0.01, true)] {
+        let drawn = vec![("bonus".into(), Nbt::Double(bonus)), ("left".into(), Nbt::Byte(i8::from(left)))];
+        let e = Nbt::Compound(vec![
+            ("id".into(), Nbt::String("minecraft:evoker".into())),
+            ("Pos".into(), Nbt::List(vec![Nbt::Double(210.5), Nbt::Double(-59.0), Nbt::Double(210.5)])),
+            ("PersistenceRequired".into(), Nbt::Byte(1)),
+            ("rc_finalize_structure".into(), Nbt::Compound(drawn)),
+        ]);
+        p.s.next_entity += 1;
+        let id = p.s.next_entity;
+        let id = p.s.adopt_with_passengers(id, &e, None).expect("adopted");
+        let i = p.s.mob_index(id).expect("indexed");
+        let m = p.s.mobs.list.get(i).expect("mob");
+        assert_eq!(m.left_handed, left);
+        let mods = &m.attrs.follow.mods;
+        let applied = mods.iter().find(|m| m.0 == "minecraft:random_spawn_bonus").map(|m| m.1);
+        assert_eq!(applied, Some(bonus));
+        assert!(m.save().get("rc_finalize_structure").is_none());
+    }
+    finish(p, dir);
+}
+
 /// Mansion illager read back with the generation marker: iron axe, no patrol leader.
 #[test]
 fn mansion_vindicator_is_finalized() {

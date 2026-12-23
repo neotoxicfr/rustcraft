@@ -1182,7 +1182,7 @@ impl Server {
             .iter()
             .filter_map(|u| self.mobs.get_uuid(*u))
             .filter(|m| m.alive() && dist2(m.pos(), c) <= r2)
-            .map(|m| (m.pos(), f64::from(m.kind.info().height)))
+            .map(|m| (m.pos(), f64::from(m.height())))
             .collect();
         let use_mobs = self.mobs.rng.next_bool();
         let pool: Vec<([f64; 3], f64)> = if use_mobs { mobs } else { near.iter().map(|s| (s.pos, s.height)).collect() };

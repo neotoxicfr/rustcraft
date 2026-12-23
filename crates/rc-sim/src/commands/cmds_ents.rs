@@ -328,7 +328,7 @@ impl Server {
         self.load_mob(&mut m, &full);
         self.load_portal_cooldown(m.id, &full);
         m.set_pos(pos);
-        m.old = pos;
+        m.old = m.pos();
         if facing == LoadedFacing::Drawn {
             m.yaw = self.mobs.rng.next_float() * 360.0;
             m.pitch = 0.0;
@@ -346,6 +346,7 @@ impl Server {
             }
             let mut its_riders = Vec::new();
             let mut rider = self.loaded_mob(passenger_kind, &passenger_type, pos, &p, facing, &mut its_riders);
+            crate::mobs::end::shulker::asked_to_ride(&mut rider);
             rider.mount.vehicle = Some(m.id);
             m.mount.passengers.push(crate::mobs::mob::Passenger::Mob(rider.id));
             if passenger_kind.non_controlling_rider() {

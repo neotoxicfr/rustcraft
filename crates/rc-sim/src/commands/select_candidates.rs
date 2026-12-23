@@ -550,8 +550,8 @@ impl Server {
                 [w as f32, h as f32, eye as f32]
             }
             Record::Mob(m) => {
-                let (w, h, eye) = crate::mobs::species::dims(m.kind, m.is_baby());
-                [w, h, eye]
+                let (w, h) = m.dims_wh();
+                [w, h, m.eye_height() as f32]
             }
             _ => {
                 if let Some(n) = self.record_compound(r)

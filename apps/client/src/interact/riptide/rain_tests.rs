@@ -15,7 +15,7 @@ fn rain_wets_the_player_where_the_world_has_weather() {
     assert!(nether.has_ceiling);
     nether.has_skylight = true;
     let wet = |dimension: &str, world: &str, rain: f32| {
-        let mut env = Env::new(&d, dimension, world, &[]);
+        let mut env = Env::new(&d.world_types(), dimension, world, &[]);
         env.weather.rain = rain;
         rained_on(&env, FEET, TOP, |_| true)
     };
@@ -30,7 +30,7 @@ fn rain_wets_the_player_where_the_world_has_weather() {
 #[test]
 fn rain_wets_the_feet_or_the_top_of_the_box() {
     let Some(d) = rc_testdata::version_data() else { return };
-    let mut env = Env::new(&d, "minecraft:overworld", "minecraft:overworld", &[]);
+    let mut env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &[]);
     env.weather.rain = 1.0;
     let reached = |block: [i32; 3]| rained_on(&env, FEET, TOP, |p| p == block);
     assert!(reached([-1, 70, 3]) && reached([-1, 72, 3]));

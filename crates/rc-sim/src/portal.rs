@@ -1803,8 +1803,8 @@ impl Server {
             self.unpair(&mut m);
             self.leash_leave_world(&mut m);
         }
-        m.set_pos(t.pos);
-        m.old = t.pos;
+        m.place(t.pos);
+        m.old = m.pos();
         m.inside.clear();
         let (vel, yaw, pitch) = transition_motion(t, m.vel, m.yaw, m.pitch);
         if t.relative & rel::Y_ROT != 0 {
@@ -1817,6 +1817,9 @@ impl Server {
                 let rank = riders.iter().position(|r| r.id() == p.id).unwrap_or(0);
                 p.to.pos = self.seat_of(&m, rank, None);
             }
+        }
+        if leaves {
+            m.made_again();
         }
         m
     }

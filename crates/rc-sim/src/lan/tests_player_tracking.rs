@@ -325,7 +325,9 @@ fn a_player_asleep_under_glass_stays_asleep() {
 #[test]
 fn a_shulker_overhead_forces_a_crouch() {
     let mut t = open("shulker-ceiling");
-    let shulker = t.s.new_mob(crate::mobs::species::Kind::Shulker, [0.5, f64::from(FLOOR) + 2.5, 0.5], 0.0);
+    let mut shulker = t.s.new_mob(crate::mobs::species::Kind::Shulker, [0.5, f64::from(FLOOR) + 3.0, 0.5], 0.0);
+    shulker.mount.vehicle = Some(i32::MAX); // riding, the only time a shulker is off the grid
+    shulker.set_pos([0.5, f64::from(FLOOR) + 2.5, 0.5]);
     t.s.add_mob(shulker);
     t.s.update_player_pose();
     assert_eq!(t.s.player_pose(), PlayerPose::Crouching, "the shulker's box is the ceiling");

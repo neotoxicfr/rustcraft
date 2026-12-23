@@ -110,31 +110,14 @@ pub struct Dimension {
     /// Flags of the dimension type (data extracted from the game, immutable), read at first
     /// use instead of a name lookup at each call (`RUSTCRAFT_OPT_SIMLIGHTMISC`).
     pub(crate) kind: std::sync::OnceLock<DimKind>,
+    /// Sea level of its generator, read at first use (`mobs::surface::sea_level`).
+    pub(crate) sea_level: std::sync::OnceLock<i32>,
     /// Region files kept open for reading between loads (`RUSTCRAFT_OPT_REGION_HANDLE_CACHE`),
     /// shared by the clones; closed with the last clone or by [`Dimension::close_region_files`].
     pub(crate) region_files: std::sync::Arc<SharedRegions>,
     /// Chunks that could not be read, or found in the wrong place, shared by the clones until the
     /// server tells the player.
     pub(crate) failed_reads: std::sync::Arc<FailedChunks>,
-    /// What its type says of its time, read once at first use (`RUSTCRAFT_OPT_DIMFLAGS`).
-    pub(crate) day_cycle: std::sync::OnceLock<DayCycle>,
-}
-
-/// `RUSTCRAFT_OPT_DIMFLAGS` (default on): the day cycle of the open dimension, asked by the hot
-/// mob paths, is read from its type once instead of at every call.
-pub(crate) fn dimension_flags() -> bool {
-    rc_data::opt_switch!("RUSTCRAFT_OPT_DIMFLAGS")
-}
-
-/// What the type of a dimension says of its time (`Server::day_cycle`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct DayCycle {
-    /// Time stands still there (Nether, End): neither day nor night.
-    pub fixed_time: bool,
-    /// The day timeline applies: the sky darkens at night, the undead burn by day, bees go home…
-    pub follows_day: bool,
-    /// Rain and thunder darken its sky.
-    pub weather: bool,
 }
 
 /// Flags of a dimension type, same rules as the lookups they replace: unknown type
@@ -145,11 +128,21 @@ pub(crate) struct DimKind {
     pub sky: bool,
     /// Ceiling (first type of that name; absent: false).
     pub ceiling: bool,
-    /// Sky without "nether" lighting (first type of that name; absent: true): weather exists.
+    /// Sky without a ceiling (first type of that name; absent: true): weather exists.
     pub weather: bool,
     /// Ambient light (first type of that name; absent: 0): how far the mobs' brightness curve
     /// is raised towards full light.
     pub ambient_light: f32,
+    /// Lava flows and pushes fast (`gameplay/fast_lava` of the type's file; absent: false).
+    pub fast_lava: bool,
+    /// The type applies the game's day timeline (night, what sleeps, burns or wakes with it).
+    pub day: bool,
+    /// The type applies the game's moon timeline.
+    pub moon: bool,
+    /// `has_fixed_time` of the type's file (absent: false): neither bright nor dark outside.
+    pub fixed_time: bool,
+    /// Sky light level the type gives by itself, before the day and the weather (full: 15).
+    pub sky_level: f32,
 }
 
 impl DimKind {
@@ -158,8 +151,17 @@ impl DimKind {
         DimKind {
             sky: t.is_none_or(|t| t.has_skylight),
             ceiling: t.is_some_and(|t| t.has_ceiling),
-            weather: t.is_none_or(|t| t.has_skylight && !t.nether_light),
+            weather: t.is_none_or(|t| t.has_skylight && !t.has_ceiling),
             ambient_light: t.map_or(0.0, |t| t.ambient_light),
+            // Read from the pack stack by `Server::dim_kind`.
+            fast_lava: false,
+            day: false,
+            moon: false,
+            fixed_time: false,
+            sky_level: t.map_or(15.0, |t| {
+                let own = t.attributes.iter().filter(|e| e.attr == "gameplay/sky_light_level");
+                own.fold(15.0, |level, e| rc_env::apply(rc_env::Kind::Float, e.op, [level, 0.0, 0.0, 0.0], e.arg)[0])
+            }),
         }
     }
 }
@@ -177,9 +179,9 @@ impl Dimension {
             dir: dimension_dir(world, name),
             height,
             kind: std::sync::OnceLock::new(),
+            sea_level: std::sync::OnceLock::new(),
             region_files: Default::default(),
             failed_reads: Default::default(),
-            day_cycle: std::sync::OnceLock::new(),
         }
     }
 
@@ -213,11 +215,12 @@ impl Dimension {
         }
     }
 
-    /// Renames the dimension in a test (its day cycle is read again).
+    /// Renames the dimension in a test (its flags follow).
     #[cfg(test)]
     pub(crate) fn rename(&mut self, name: &str) {
         self.name = name.to_owned();
-        self.day_cycle = std::sync::OnceLock::new();
+        self.sea_level = std::sync::OnceLock::new();
+        self.kind = std::sync::OnceLock::new();
     }
 
     /// Closes the region files kept for reading (world closed: its folder may be deleted, renamed

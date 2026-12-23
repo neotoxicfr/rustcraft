@@ -26,7 +26,7 @@ pub(crate) fn boat_seat(c: &Cart, t: BoatType, who: Passenger, rider: Option<&Mo
     }
     let angle = -c.yaw * mth::DEG;
     let (sin, cos) = (f64::from(mth::sin(angle)), f64::from(mth::cos(angle)));
-    let attach = who.attach(rider);
+    let attach = who.attach(rider, c.width() as f32);
     let offset = f64::from(offset);
     [c.pos[0] + offset * sin, c.pos[1] + t.ride_height() - attach, c.pos[2] + offset * cos]
 }

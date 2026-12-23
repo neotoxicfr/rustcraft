@@ -93,9 +93,10 @@ The push of an opening shulker (G4-F08) moves the same entities, with an ordinar
 (slowdown of the tick applied, no caution at the edge), minecarts included (their own move, block
 effects after it; never the one the shulker rides, L10-ENT), and the decorations: what hangs falls
 with its item (fixed frame excepted), armor stands and mannequins move with their collisions
-(markers and weightless stands have no physics), projectiles, bobbers and End crystals. Same missing
-cases (player on the server side, interpolated entities on the client side). The server does not model the scale
-attribute of the shulker (size 1 there; the client scales its push). Every armor stand and mannequin
+(markers and weightless stands have no physics), projectiles and fishing bobbers (not a shulker's
+bullet nor a returning trident, which have no physics) and End crystals; a client pushes what it
+shows by itself as well. Same missing case (player on the server side). The scale attribute
+multiplies the zone and the push (3 at most for a shulker). Every armor stand and mannequin
 runs its tracking at each tick, still ones included (L10-ENT): a pushed immovable mannequin reaches
 the client.
 

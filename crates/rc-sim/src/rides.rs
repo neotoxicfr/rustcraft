@@ -18,6 +18,7 @@ use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 
 use crate::commands::ents::E;
+use crate::commands::loose_ents::Loose;
 use crate::decoration::DKind;
 use crate::lan::Audience;
 use crate::minecart::{Cart, KeptPassenger};
@@ -130,13 +131,6 @@ fn doubles(v: [f64; 3]) -> Nbt {
     Nbt::List(v.iter().map(|&x| Nbt::Double(x)).collect())
 }
 
-/// A shulker that starts riding holds on to the floor.
-pub(crate) fn shulker_lets_go(m: &mut Mob) {
-    if m.kind == Kind::Shulker {
-        m.end.attach = 0;
-    }
-}
-
 impl Server {
     // ---------- The entities, whatever their family ----------
 
@@ -153,6 +147,7 @@ impl Server {
             .or_else(|| slot(Fam::Proj, self.proj.list.iter().position(|p| p.id == id && !p.removed)))
             .or_else(|| slot(Fam::Crystal, self.mobs.end.crystals.iter().position(|c| c.id == id && !c.removed)))
             .or_else(|| slot(Fam::Cloud, self.proj.clouds.iter().position(|c| c.id == id && !c.removed)))
+            .or_else(|| slot(Fam::Fang, self.mobs.ill.fangs.iter().position(|f| f.id == id && !f.removed)))
     }
 
     /// Entity `id` (a player apart) is in this world.
@@ -184,6 +179,7 @@ impl Server {
             Place::Slot(Fam::Proj, i) => self.proj.list[i].pos,
             Place::Slot(Fam::Crystal, i) => self.mobs.end.crystals[i].pos,
             Place::Slot(Fam::Cloud, i) => self.proj.clouds[i].pos,
+            Place::Slot(Fam::Fang, i) => self.mobs.ill.fangs[i].pos,
             Place::Slot(..) => return None,
         })
     }
@@ -208,6 +204,7 @@ impl Server {
                 Fam::Proj => self.proj.list[i].pos = pos,
                 Fam::Crystal => self.mobs.end.crystals[i].pos = pos,
                 Fam::Cloud => self.proj.clouds[i].pos = pos,
+                Fam::Fang => self.mobs.ill.fangs[i].pos = pos,
                 _ => {}
             },
             None => {}
@@ -252,6 +249,7 @@ impl Server {
             Place::Slot(Fam::Proj, i) => self.proj.list[i].kind.name().to_owned(),
             Place::Slot(Fam::Crystal, _) => "minecraft:end_crystal".to_owned(),
             Place::Slot(Fam::Cloud, _) => "minecraft:area_effect_cloud".to_owned(),
+            Place::Slot(Fam::Fang, _) => "minecraft:evoker_fangs".to_owned(),
             Place::Slot(..) => return None,
         })
     }
@@ -264,6 +262,15 @@ impl Server {
         let kind = crate::decoration::kind_of(n).filter(|k| matches!(k, DKind::Stand | DKind::Mannequin))?;
         let (w, h, _) = self.living_size(n, kind == DKind::Stand);
         Some((w as f32, h as f32))
+    }
+
+    /// Width of vehicle `id` (a spider sits lower on a narrow one).
+    fn width_of_vehicle(&self, id: i32) -> f32 {
+        match (self.mob_ref(id), self.standing_size(id)) {
+            (Some(v), _) => v.width(),
+            (None, Some((w, _))) => w,
+            _ => self.other_type(id).and_then(|t| self.type_dims(&t)).map_or(0.0, |d| d[0]),
+        }
     }
 
     /// Height at which `id` carries its riders: the top of its box, that of its type for what hangs.
@@ -286,13 +293,13 @@ impl Server {
         if crate::decoration::kind_of(&self.entities[&c][k].1) != Some(DKind::Mannequin) {
             return 0.0;
         }
-        crate::mobs::mounts::riding::vehicle_attach(None) * self.deco_attribute(id, "minecraft:scale").unwrap_or(1.0)
+        crate::mobs::mounts::riding::vehicle_attach(None, 0.0) * self.deco_attribute(id, "minecraft:scale").unwrap_or(1.0)
     }
 
     /// Tracking range (chunks) of `id`, neither a mob nor a player, on its own, and its riders.
     pub(crate) fn other_rider_range(&self, id: i32) -> (i32, &[Passenger]) {
         let range = match self.place_of(id) {
-            Some(Place::Slot(Fam::Item | Fam::Orb, _)) => 6,
+            Some(Place::Slot(Fam::Item | Fam::Orb | Fam::Fang, _)) => 6,
             Some(Place::Slot(Fam::Crystal, _)) => 16,
             Some(Place::Slot(Fam::Cart, i)) if !self.carts.list[i].as_ref().is_some_and(|c| c.kind.is_boat()) => 8,
             Some(Place::Slot(Fam::Proj, i)) => self.proj.list[i].kind.range(),
@@ -309,6 +316,7 @@ impl Server {
             Place::Slot(Fam::Proj, i) => Some(Audience::of(self.proj.list[i].track.observers)),
             Place::Slot(Fam::Crystal, i) => Some(Audience::of(self.mobs.end.crystals[i].observers)),
             Place::Slot(Fam::Cloud, i) => Some(Audience::of(self.proj.clouds[i].observers)),
+            Place::Slot(Fam::Fang, i) => Some(Audience::of(self.mobs.ill.fangs[i].observers)),
             Place::Slot(Fam::Sim, i) => Some(Audience::of(self.bs.entities.list[i].observers)),
             _ => None,
         }
@@ -342,7 +350,7 @@ impl Server {
     fn seat_point(&self, vid: i32, p: Passenger, rider: Option<&Mob>) -> Option<[f64; 3]> {
         let attach = match p {
             Passenger::Other(id) => self.rider_attach(id),
-            _ => crate::mobs::mounts::riding::vehicle_attach(rider),
+            _ => crate::mobs::mounts::riding::vehicle_attach(rider, self.width_of_vehicle(vid)),
         };
         if let Some(v) = self.mob_ref(vid) {
             let rank = v.mount.passengers.iter().position(|q| *q == p).unwrap_or(0);
@@ -445,7 +453,7 @@ impl Server {
             && let Some(mut m) = self.mobs.list.take(i)
         {
             m.mount.vehicle = Some(vid);
-            shulker_lets_go(&mut m);
+            crate::mobs::end::shulker::asked_to_ride(&mut m);
             if crate::mobs::leash::is_leashed(&m) {
                 self.leash_drop(&mut m, true, true);
             }
@@ -583,13 +591,14 @@ impl Server {
         let Some(vid) = self.unlink(m.id) else { return false };
         m.mount.vehicle = None;
         m.mount.boarding_cooldown = 60;
+        crate::mobs::end::shulker::got_off(m);
         let at = self.other_pos(vid);
         let src = Src::Living(Ent::Mob(m.id));
         self.game_event_src("minecraft:entity_dismount", at.unwrap_or_else(|| m.pos()), Some(src), None);
         if !m.removed
             && let Some(at) = at
         {
-            m.set_pos([at[0], at[1] + self.seat_height(vid), at[2]]);
+            m.place([at[0], at[1] + self.seat_height(vid), at[2]]);
         }
         m.old = m.pos();
         m.needs_sync = true;
@@ -778,6 +787,7 @@ impl Server {
             Fam::Proj => self.proj.list.get(i).map(|p| p.id),
             Fam::Crystal => self.mobs.end.crystals.get(i).map(|c| c.id),
             Fam::Cloud => self.proj.clouds.get(i).map(|c| c.id),
+            Fam::Fang => self.mobs.ill.fangs.get(i).map(|f| f.id),
             Fam::Deco => self.deco_live_id(i),
             _ => None,
         };
@@ -1189,6 +1199,7 @@ impl Server {
             Place::Slot(Fam::Proj, i) => self.proj_to_nbt(&self.proj.list[i]),
             Place::Slot(Fam::Crystal, i) => self.mobs.end.crystals[i].save(),
             Place::Slot(Fam::Cloud, i) => self.proj.clouds[i].to_nbt(self.portal_cooldown(id)),
+            Place::Slot(Fam::Fang, i) => self.loose_nbt(Loose::Fang(&self.mobs.ill.fangs[i])),
             Place::Slot(..) => return None,
         };
         Some(self.with_passengers(id, n))
@@ -1313,6 +1324,7 @@ impl Server {
                 Fam::Proj => self.proj.list[i].removed = true,
                 Fam::Crystal => self.mobs.end.crystals[i].removed = true,
                 Fam::Cloud => self.proj.clouds[i].removed = true,
+                Fam::Fang => self.mobs.ill.fangs[i].removed = true,
                 _ => {}
             },
             None => {}

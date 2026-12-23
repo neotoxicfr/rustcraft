@@ -397,3 +397,30 @@ fn a_guest_pearl_saved_twice_flies_once() {
     t.s.adopt_projectiles(&[(0, 0)]);
     assert_eq!(pearls_here(&t.s), vec![(Some(visitor), at)], "chunk read after the file");
 }
+
+/// Evoker fangs a command gave to a guest (`Owner`) are the guest's: they spare it, and the host
+/// they bite remembers the guest as its attacker; a host of the guest's team is spared. Before:
+/// plain magic, from nobody, on both.
+#[test]
+fn fangs_of_a_guest_bite_the_host_in_its_name() {
+    for teammates in [false, true] {
+        let tag = if teammates { "guest-fangs-team" } else { "guest-fangs" };
+        let (mut t, _g) = host_and_guest(tag, feet([3, FLOOR + 1, 3]), feet([3, FLOOR + 1, 3]));
+        let (visitor, visitor_id) = (guest(&t).uuid, guest(&t).player_id);
+        if teammates {
+            let join = |name: &str| format!("team join friends {name}");
+            for c in ["team add friends".to_owned(), join(&t.s.name), join(&guest(&t).name)] {
+                let src = t.s.server_source();
+                assert!(t.s.perform(src, &c).0, "command refused: {c}");
+            }
+        }
+        let at = t.s.pos;
+        let id = t.s.proj_new_id();
+        t.s.mobs.ill.fangs.push(crate::mobs::illagers::spells::Fangs::new(id, 1, at, 0.0, 0, Some(visitor)));
+        let bitten = ticks_until(&mut t, 12, |t| t.s.life.vit.health < 20.0);
+        assert_eq!(bitten, !teammates, "host bitten");
+        assert_eq!(guest(&t).vit.health, 20.0, "the fangs bit their owner");
+        let attacker = t.s.mobs.player_hurt_by_player.map(|a| a.0);
+        assert_eq!(attacker, (!teammates).then_some(visitor_id), "attacker of the host");
+    }
+}

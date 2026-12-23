@@ -23,7 +23,7 @@ fn events_of(data: &VersionData, id: impl FnOnce(&Ids) -> i32, body: impl FnOnce
     conn.phase = Phase::Play;
     let height = |min_y, height| Some(DimensionHeight { min_y, height, nether_light: false });
     conn.dims = vec![height(-64, 384), height(0, 256)];
-    conn.dim_names = vec!["minecraft:overworld".into(), "minecraft:the_nether".into()];
+    conn.received.dimension_types = ["minecraft:overworld", "minecraft:the_nether"].map(|n| (n.into(), None)).into();
     let mut out = Emit::new(&seq);
     let flow = conn.handle(&packet, &mut out, &mut FrameDecoder::new(), &mut None).expect("packet read");
     assert_eq!(flow, Flow::Next);

@@ -211,7 +211,11 @@ fn others(p: &Probe, ty: &str) -> Vec<i32> {
             .iter()
             .filter(|e| !e.removed && ty == "minecraft:tnt" && matches!(e.kind, EntKind::Tnt(_)));
     let items = p.s.life.drops.iter().filter(|d| !d.is_removed() && ty == "minecraft:item").map(|d| d.id);
-    let mut ids: Vec<i32> = kept.chain(carts).chain(sims.map(|e| e.id)).chain(items).collect();
+    let fangs = p.s.mobs.ill.fangs.iter().filter(|f| !f.removed && ty == "minecraft:evoker_fangs").map(|f| f.id);
+    let crystals = &p.s.mobs.end.crystals;
+    let crystals = crystals.iter().filter(|c| !c.removed && ty == "minecraft:end_crystal").map(|c| c.id);
+    let mut ids: Vec<i32> =
+        kept.chain(carts).chain(sims.map(|e| e.id)).chain(items).chain(fangs).chain(crystals).collect();
     ids.sort_unstable();
     ids
 }
@@ -332,7 +336,7 @@ fn a_zombie_rides_an_armor_stand() {
     assert_eq!(riders(&p, stand), [zombie]);
     let m = p.s.mob_ref(zombie).expect("zombie");
     let top = f64::from(1.975f32);
-    let sat = [10.5, -60.0 + top - crate::mobs::mounts::riding::vehicle_attach(Some(m)), 0.5];
+    let sat = [10.5, -60.0 + top - crate::mobs::mounts::riding::vehicle_attach(Some(m), 0.5), 0.5];
     assert_at(Some(m.pos()), sat, "zombie seated");
     assert!(m.tick_count >= 18, "ticked by its vehicle: {}", m.tick_count);
     cmd(&mut p, "ride @e[type=zombie,limit=1] dismount");
@@ -381,6 +385,7 @@ fn riders_of_every_kind_come_back_with_their_vehicle() {
         "summon minecraft:armor_stand 12.5 -60 0.5 {Passengers:[{id:\"minecraft:zombie\",PersistenceRequired:1b}]}",
     );
     cmd(&mut p, "summon minecraft:text_display 14.5 -60 0.5 {text:\"a\",Passengers:[{id:\"minecraft:interaction\"}]}");
+    cmd(&mut p, "summon minecraft:evoker_fangs 16.5 -60 0.5 {Warmup:400,Passengers:[{id:\"minecraft:end_crystal\"}]}");
     game_ticks(&mut p, 2);
     for _ in 0..2 {
         p.s.save(true);
@@ -394,6 +399,7 @@ fn riders_of_every_kind_come_back_with_their_vehicle() {
         assert_eq!(mobs(&p, Kind::Zombie).len(), 1, "zombies");
         assert_eq!(riders(&p, only(&p, "armor_stand")), [mobs(&p, Kind::Zombie)[0].id]);
         assert_eq!(riders(&p, only(&p, "text_display")), [only(&p, "interaction")]);
+        assert_eq!(riders(&p, only(&p, "evoker_fangs")), [only(&p, "end_crystal")]);
     }
     finish(p, dir);
 }

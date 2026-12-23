@@ -471,19 +471,10 @@ fn make(p: &mut Probe, ty: &str) {
         "llama_spit" => {
             p.s.put_spit(-1, pos, [0.0; 3], 0, true);
         }
-        "evoker_fangs" => p.s.mobs.ill.fangs.push(crate::mobs::illagers::spells::Fangs {
-            id,
-            pos,
-            yaw: 0.0,
-            warmup: 4,
-            life: 22,
-            sent_spike: false,
-            owner: None,
-            removed: false,
-            rank: crate::walk::next_rank(),
-            kept: Default::default(),
-            observers: Default::default(),
-        }),
+        "evoker_fangs" => {
+            let fangs = crate::mobs::illagers::spells::Fangs::new(id, id as u128, pos, 0.0, 4, None);
+            p.s.mobs.ill.fangs.push(fangs);
+        }
         "ominous_item_spawner" => p.s.ominous_item_add(pos, stone(1)),
         _ => {
             run(p, &format!("summon {ty} 8.5 -50 8.5"));

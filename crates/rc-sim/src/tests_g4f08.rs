@@ -658,7 +658,7 @@ fn bench_g4f08_shulker_push_scan() {
         p.s.summon_orb([f64::from(i) + 20.5, -60.0, 60.5], None);
     }
     let sh = p.s.new_mob(Kind::Shulker, [200.5, -60.0, 0.5], 0.0);
-    let area = crate::mobs::end::shulker::progress_delta_box(1, 0.1, 0.2, sh.pos());
+    let area = crate::mobs::end::shulker::progress_delta_box(1.0, 1, 0.1, 0.2, sh.pos());
     for _ in 0..2 {
         let t0 = std::time::Instant::now();
         let mut n = 0;

@@ -896,7 +896,7 @@ impl Server {
 
     /// Surface slime chance: moon track (world clock, 8-day period).
     fn surface_slime_chance(&self) -> f32 {
-        if self.dim.name != "minecraft:overworld" {
+        if !self.dim_kind().moon {
             return 0.0;
         }
         let t = self.clocks.iter().find(|(n, _)| n == "minecraft:overworld").map_or(self.time, |c| c.1);

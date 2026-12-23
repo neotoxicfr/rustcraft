@@ -10832,10 +10832,11 @@ every landing also compares the shared support with the walk (`body.rs`, off in 
   when the mob is in snow or frozen; `RUSTCRAFT_OPT_FREEZESHARE`: the cell 0.2 under the feet of
   this tick's movement reused for the same position and support. The removal of the modifier
   stays (it has to run before the new one).
-- Dimension flags (`RUSTCRAFT_OPT_DIMFLAGS`): the day cycle of the dimension (time standing still,
-  day timeline, weather) read from its type once, at first use (sky darkening; for C6-M08: goals and
-  brains). It was the name of the overworld, decided at the creation. Tests rename a dimension
-  through `Dimension::rename`, which reads it again.
+- Dimension flags (`RUSTCRAFT_OPT_DIMFLAGS`, removed since): the day cycle of the dimension (time
+  standing still, day timeline, weather) read from its type once, at first use (sky darkening; for
+  C6-M08: goals and brains). It is now read with the other flags of the type (`DimKind`,
+  `RUSTCRAFT_OPT_SIMLIGHTMISC`). Tests rename a dimension through `Dimension::rename`, which reads
+  it again.
 - Step sound (`RUSTCRAFT_OPT_STEPSOUNDREF`): a fixed own step sound borrowed instead of copied;
   the sound variants (pig, cow, chicken, wolf) still build their name.
 - Dead work removed: a yaw difference of 0 and 0 computed and dropped at every body rotation.
@@ -12645,7 +12646,8 @@ exists, and compared block names. Switches, default = new, `=0` = old path (read
 - `RUSTCRAFT_OPT_BLOCKIDS` (existing): grass block (walk value of animals, grazing), water, turtle
   egg, powder snow, bedrock compared by identifier (`GoalBlock`).
 - `RUSTCRAFT_OPT_DIMFLAGS` (existing): `bright_outside`, sun burning, cat gift chance read the
-  kept day cycle.
+  overworld flag. Removed since: these rules follow the timelines of the dimension's type, read once
+  with its other flags (`DimKind`), and no longer the dimension's name.
 
 Faithful difference (A3), `RUSTCRAFT_OPT_RIDING_SEAT_DIRECT`: in a LAN game, a mounted guest is
 written as "the player" among the passengers of its mount (the player state is swapped per human).
@@ -17109,7 +17111,7 @@ it may not know (`lan/conn.rs`). Micro-bench `registries::tag_bench::synced_regi
   comes back): `TRACKED_CROWD_STREAM` and `CROWD_ON_COURSE` (snowflake draws on the course's
   powder snow), `SERVER_TRACE_FINGERPRINT` (chest recount signals).
 - Differences from the game left (A3): portal tickets not saved with the world; data pack
-  dimensions not written back to `world_gen_settings.dat` and generated only with FORMATS-09; a
+  dimensions not written back to `world_gen_settings.dat`; a
   LAN guest's container reach taken as its game mode's base (4.5, 5 in creative) for the golem
   search box; the spin attack's touch search (box before and after the move, every living
   entity) left to the living-entity slice.

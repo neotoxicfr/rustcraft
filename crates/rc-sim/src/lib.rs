@@ -78,6 +78,8 @@ pub mod book;
 pub mod containers;
 pub mod datapack;
 pub mod packs;
+mod world_presets; // world types, flat presets and biomes offered by the creation screen, data packs included
+mod pack_types; // dimension types, biomes and timelines in force, data packs included
 pub mod drops;
 mod block_loot;
 mod display; // G5-F05: display and interaction entities
@@ -152,6 +154,8 @@ mod tests_ecarts_m03; // clicks on a block foreseen by the client, shapes around
 mod tests_ecarts_m04; // hoppers on double chests and shelves, dispensers on mobs, stands and rails
 #[cfg(test)]
 mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
+#[cfg(test)]
+mod tests_ecarts_m15; // vex, shulker, silent mobs, warden, fangs, structure starts on disk
 #[cfg(test)]
 mod tests_ecarts_m17; // projectiles in blocks, everything they hit, bobber, dragon's breath, lightning
 mod thorns; // G5-F02d: player thorns
@@ -378,6 +382,8 @@ mod bench_tnt_heap; // mass explosion: 1,728 TNT blocks set off at once, visible
 mod bench_visible_part; // visible part of 1 to 1,000 explosion targets, per call and together
 #[cfg(test)]
 mod bench_player_effect_data; // player effect data: sync of the particle list and ambient flag, spectator tick
+#[cfg(test)]
+mod tests_pack_worlds; // worlds under data packs: terrain, dimensions, types, creation, reload
 #[cfg(test)]
 mod tests_perf_pack; // the scene bench's `perf` data pack compiles with our command parser
 #[cfg(test)]
