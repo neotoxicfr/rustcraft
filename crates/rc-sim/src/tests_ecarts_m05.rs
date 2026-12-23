@@ -1,6 +1,6 @@
 //! Portals and leads: a vehicle passes with everything it carries, a rider never passes alone;
 //! boats on a lead; the lead of an animal that boards a vehicle or changes world; the portal delay
-//! of a mob that changes form; what the end credits count for. Fresh flat worlds: the 26.3 data
+//! of a mob that changes form or is born in a portal; what the end credits count for. Fresh flat worlds: the 26.3 data
 //! cache and the client jar are required (absent: FAILURE).
 
 use std::collections::BTreeMap;
@@ -769,6 +769,36 @@ fn the_credits_let_go_of_the_animals_held() {
         assert_eq!(m.leash, None, "let go");
     });
     assert_eq!(leads_dropped(&p.s), 1);
+}
+
+// ---------- Portal delay of a mob born in a portal ----------
+
+/// A zombified piglin born in a Nether portal stays on this side: it waits 300 ticks out of the
+/// portal before it can take one, like something that has just come through. So does the chicken a
+/// baby rides. Before: the portal it was born in took it to the Nether at once, mount included.
+#[test]
+fn a_piglin_born_in_a_portal_stays_there() {
+    let mut p = world("m05-portal-born");
+    run(&mut p, "fill 3 -61 3 6 -57 3 minecraft:obsidian");
+    run(&mut p, "fill 4 -60 3 5 -58 3 minecraft:nether_portal[axis=x]");
+    p.s.mobs.rng = crate::mobs::jrand::JRand::new(5);
+    // Until a baby comes on a chicken (one birth in some 400).
+    let mounted = |s: &Server| s.mobs.list.iter().find_map(|m| Some((m.id, m.mount.vehicle?)));
+    let mut births = 0;
+    while mounted(&p.s).is_none() {
+        births += 1;
+        assert!(births < 10_000, "setup: no rider");
+        p.s.pig_spawn_structure(Kind::ZombifiedPiglin, [4, -60, 3]);
+    }
+    let (rider, chicken) = mounted(&p.s).expect("rider");
+    assert_eq!(p.s.mob_ref(chicken).map(|m| m.kind), Some(Kind::Chicken), "setup: on a chicken");
+    let born: Vec<i32> = p.s.mobs.list.iter().map(|m| m.id).collect();
+    assert_eq!(born.len(), births + 1);
+    assert!(born.iter().all(|&id| p.s.portal_cooldown(id) == 300), "delay at birth");
+    p.s.mobs_portal_tick();
+    assert!(born.iter().all(|&id| p.s.mob_ref(id).is_some()), "all still here");
+    assert_eq!(p.s.portal_cooldown(chicken), 299, "delay started again by the portal, then counted");
+    assert_eq!(p.s.mob_ref(rider).and_then(|m| m.mount.vehicle), Some(chicken), "still on it");
 }
 
 // ---------- Portal delay of a mob that changes form ----------
