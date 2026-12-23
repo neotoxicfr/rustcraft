@@ -63,32 +63,6 @@ fn vehicle_like(e: &crate::entities::Entity) -> bool {
     k.ends_with("boat") || k.ends_with("raft") || k.ends_with("minecart")
 }
 
-/// Entity that blocks the placement of a boat: vehicles (boats, rafts, minecarts) and every
-/// living pushable creature (hence happy ghast, shulker, remote players), except bats,
-/// armor stands and mounts already ridden.
-fn blocks_boat(e: &crate::entities::Entity) -> bool {
-    let k = e.kind.as_str();
-    if vehicle_like(e) {
-        return true;
-    }
-    if e.class == crate::entities::Kind::Other || matches!(k, "bat" | "armor_stand") {
-        return false;
-    }
-    let horse_like = matches!(
-        k,
-        "horse"
-            | "donkey"
-            | "mule"
-            | "skeleton_horse"
-            | "zombie_horse"
-            | "camel"
-            | "camel_husk"
-            | "llama"
-            | "trader_llama"
-    );
-    !(horse_like && !e.passengers.is_empty())
-}
-
 /// Client world as seen by the items' ray.
 struct ClientRay<'a> {
     app: &'a crate::App,
@@ -177,7 +151,7 @@ impl crate::App {
         let hi = [hit.at[0] + hw, hit.at[1] + h, hit.at[2] + hw];
         let overlaps = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| a[i] < hi[i] && b[i] > lo[i]);
         let solid = self.entities.map.iter().any(|(&id, e)| {
-            if id == local || !blocks_boat(e) {
+            if id == local || !self.stops_vehicle(e) {
                 return false;
             }
             let (a, b) = boxed(e);

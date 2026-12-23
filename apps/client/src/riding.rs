@@ -640,8 +640,8 @@ impl App {
             controls: self.riding.controls,
             sprinting: self.player.sprinting,
         };
-        // Solid entities, except the vehicle itself.
-        let colliders = crate::entity_motion::colliders(&self.entities, Some(root), None);
+        // Solid entities, except the vehicle itself; for a boat, everything that can be pushed.
+        let colliders = self.mount_colliders(root, true);
         let world = crate::GridWorld {
             grid: &self.world.grid,
             min_y: self.world.min_y,

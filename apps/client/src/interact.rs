@@ -666,7 +666,7 @@ impl crate::App {
         self.redstone_ore_touched(pos, state);
     }
 
-    fn act_state(&self, p: [i32; 3]) -> u32 {
+    pub(crate) fn act_state(&self, p: [i32; 3]) -> u32 {
         let view =
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         view.state(p[0], p[1], p[2])

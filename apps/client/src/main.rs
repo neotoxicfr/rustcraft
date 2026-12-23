@@ -138,6 +138,7 @@ mod tooltips_items;
 mod tooltips_more;
 mod weather;
 mod weather_render;
+mod vehicle_obstacles;
 mod video;
 mod gpu_backend;
 mod gpu_time;
