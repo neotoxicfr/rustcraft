@@ -43,7 +43,8 @@ fn on_card(
     let (packs, left_out) = PackShaders::new(device, shaders, format, &[Family::Entities]);
     let mut packs = packs.expect("entities");
     let settings = atlas::settings(&crate::options::Options::default(), 8192);
-    let without_atlas = packs.load_atlases((device, queue), &shaders.replaced, assets, settings);
+    let read = atlas::read(assets, atlas::read_by(Family::Entities), settings).expect("atlases");
+    let without_atlas = packs.load_atlases((device, queue), &shaders.replaced, read, settings);
     assert_eq!((left_out, without_atlas), (BTreeSet::new(), BTreeSet::new()));
     packs
 }
@@ -57,7 +58,7 @@ fn view() -> View<'static> {
         [0.0, 0.0, 0.05, 0.0],
     ]);
     let lights = world_lights(false).map(|[x, y, z, _]| [x, y, z]);
-    View { projection, rotation: Mat4::IDENTITY, eye: Vec3::new(0.5, 65.0, 5.5), fog: None, lights, flat: false }
+    View { projection, rotation: Mat4::IDENTITY, eye: Vec3::new(0.5, 65.0, 5.5), fog: None, lights, flat: false, rows: None }
 }
 
 /// What is drawn of a frame.
@@ -569,6 +570,47 @@ fn shaders_read_the_images_of_the_game() {
     sizes(&mut k, &trimmed, &[[512, 512]]);
 }
 
+/// The models of a screen that the packs draw go to an image of their own: a program that asks where it draws is told of
+/// the rows of that image, and what is recorded next of those of the frame.
+#[test]
+fn rows_are_those_of_the_image_drawn_in() {
+    if installed().is_none() {
+        return;
+    }
+    let pack = rc_testdata::scratch(std::env::temp_dir().join("rc-pack-shaders-entity-rows"));
+    let shader = "#version 330\n#extension GL_ARB_separate_shader_objects : require\n\
+                  layout(location = 0) out vec4 fragColor;\n\
+                  void main() { fragColor = vec4(vec3(floor(gl_FragCoord.y) / 255.0), 1.0); }\n";
+    write(&pack, &[("assets/minecraft/shaders/core/entity.fsh", shader)]);
+    let Some(loaded) = accepted(&pack) else { return };
+    let Some(mut k) = kit() else { return };
+    let format = wgpu::TextureFormat::Bgra8Unorm;
+    let mut packs = on_card(&k, &loaded, format);
+    let zombie = spawn(&k, "zombie", 7, |_| {});
+    k.draw(&zombie);
+    let (device, queue) = k.gpu.clone();
+    for rows in [None, Some(100)] {
+        k.r.hand_over(true);
+        let image = pass_drawn_by(&mut k, &[255; 64 * 64 * 4], format, |k, lightmap| {
+            packs.begin(&FrameValues { size: (64, 64), ..Default::default() }, false);
+            let views = [Some(View { rows, ..view() }), None, None, None];
+            k.r.record_for_packs((&device, &queue), &mut packs, lightmap, views);
+            packs.draws.upload(&queue, &mut crate::render::upload::Uploader::new(&device, false));
+            let (r, packs) = (&k.r, &packs);
+            move |camera: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| r.draw_with_packs(packs, 0, camera, pass)
+        });
+        let drawn = image.as_chunks::<4>().0.iter().enumerate().filter(|(_, texel)| **texel != [255; 4]);
+        let mut count = 0;
+        for (i, texel) in drawn {
+            let from_the_bottom = rows.unwrap_or(64) - 1 - i as u32 / 64;
+            assert_eq!(u32::from(texel[0]), from_the_bottom, "{rows:?}, pixel {i}");
+            count += 1;
+        }
+        assert!(count > 40, "{rows:?}: {count} pixels");
+        k.draw(&zombie);
+    }
+}
+
 /// The atlases are made again when the player changes what they are made with, and the entities read the new ones; those
 /// that cannot be made give the entities back to ours.
 #[test]
@@ -606,7 +648,8 @@ fn the_atlases_follow_the_choices_of_the_player() {
 
     // Too small for what goes in them.
     let small = rc_pack_shaders::AtlasSettings { max_size: 16, ..settings };
-    let left_out = packs.load_atlases((&device, &queue), &loaded.0.replaced, &loaded.1, small);
+    assert!(atlas::read(&loaded.1, atlas::read_by(Family::Entities), small).is_err());
+    let left_out = packs.load_atlases((&device, &queue), &loaded.0.replaced, Default::default(), small);
     assert!(packs.families.is_empty() && left_out.contains("minecraft:core/entity"), "{left_out:?}");
 }
 

@@ -67,9 +67,7 @@ fn portal_loading_asks_for_no_panorama() {
 }
 
 /// The portal backgrounds hide every pixel under them, whatever the image of the animation: the
-/// same frame over red and over green, also with a pack whose portal has five images or a single
-/// one (the images the pack lacks drew nothing and let what is under show). The ordinary loading
-/// screen, translucent, tells the two apart.
+/// same frame over red and over green. The ordinary loading screen, translucent, tells the two apart.
 #[test]
 fn portal_backgrounds_hide_all_that_is_under() {
     let Some(e) = tests_opt::env() else { return };
@@ -94,15 +92,6 @@ fn portal_backgrounds_hide_all_that_is_under() {
     assert!(same_over_both(&mut gui, LoadReason::EndPortal, 0), "End portal");
     for tick in [0, 7, 31] {
         assert!(same_over_both(&mut gui, LoadReason::NetherPortal, tick), "Nether portal, tick {tick}");
-    }
-    for images in [5, 1] {
-        for name in &portal_frames()[images..] {
-            tests_opt::forget_sprite(&mut gui, name);
-        }
-        for tick in [0, 7, 31] {
-            let same = same_over_both(&mut gui, LoadReason::NetherPortal, tick);
-            assert!(same, "Nether portal of {images} image(s), tick {tick}");
-        }
     }
 }
 

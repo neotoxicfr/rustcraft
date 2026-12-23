@@ -11,7 +11,7 @@ use rc_assets::texture::{Animation, Image};
 use crate::stitch::{Piece, Placement, stitch};
 
 /// The choices of the player that change the atlases.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AtlasSettings {
     /// Reductions wanted, 0 to 4.
     pub levels: u32,

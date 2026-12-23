@@ -1082,10 +1082,13 @@ impl Renderer {
     }
 
     /// Vertices of the frame's overlays (current layers of the animated block textures).
-    pub fn prepare_overlays(&mut self, f: &crate::overlays::Frame<'_>) {
+    pub fn prepare_overlays(&mut self, mut f: crate::overlays::Frame<'_>) {
+        if self.gui.records_game_faces() {
+            self.gui.game_overlays(&self.queue, crate::sprite_anim::ticks(), &std::mem::take(&mut f.gui));
+        }
         let (frames, size, scale) = (&self.frames, (self.config.width, self.config.height), self.gui.scale);
         if let Some(o) = &mut self.overlays {
-            o.prepare(&self.queue, &mut self.up, f, size, scale, |t| {
+            o.prepare(&self.queue, &mut self.up, &f, size, scale, |t| {
                 frames.get(t as usize).map(|v| v[0] & 0xffff)
             });
         }
@@ -1220,6 +1223,11 @@ impl Renderer {
         if let Some(colors) = &self.lightmap_colors {
             self.queue.write_buffer(colors, 0, rgba);
         }
+    }
+
+    /// Longest side of an image on this card.
+    pub fn largest_image(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
     }
 
     /// Command queue (for sending the glyphs from the app).

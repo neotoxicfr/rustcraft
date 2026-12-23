@@ -59,7 +59,7 @@ Call order of an in-game frame (no world loading screen; "HUD hidden" = F1 key):
 - Scaling (`gui.scaling` section of the `.mcmeta`, default **stretch**):
   - **stretch**: the whole sprite is stretched over the requested rectangle.
   - **tile** `{width, height}`: the sprite is repeated in tiles of `width×height` GUI pixels from the top-left corner; the last tile is cropped **[not verified: proportional cropping of the UVs]**.
-  - **nine_slice** `{width, height, border, stretch_inner?}`: `border` = an integer (4 sides) or `{left, top, right, bottom}`; borders clamped to half the requested size. Requested size = nominal size → direct drawing. Otherwise: corners drawn at fixed size, edges and centre filled with **tiles** (or stretched if `stretch_inner = true`). If only the height (resp. width) equals the nominal, split in 3 only.
+  - **nine_slice** `{width, height, border, stretch_inner?}`: `border` = an integer (4 sides) or `{left, top, right, bottom}`; borders clamped to half the requested size, rounded down. Requested size = nominal size → direct drawing. Otherwise: corners drawn at fixed size, edges and centre filled with **tiles** (or stretched if `stretch_inner = true`). If only the height (resp. width) equals the nominal, split in 3 only.
 - Drawing a **portion** of a sprite (progress bars): for a stretch sprite, sub-rectangle `(u, v, w, h)` of a sprite of nominal size `(Sw, Sh)` → UVs interpolated between the sprite's edges in the atlas at fractions `u/Sw … (u+w)/Sw`, `v/Sh … (v+h)/Sh`. For a tile/nine-slice sprite: whole drawing under scissor.
 - Sprite shader: `colour = texture × vertex_colour`; **fragment discarded if resulting alpha = 0**; then × colour modulator (1 by default). **Translucent** blend unless stated otherwise.
 - Tint: most sprites have opaque white colour; an alpha `a ∈ [0,1]` translates to the colour `(255·a, 255, 255, 255)` in ARGB.
@@ -221,6 +221,7 @@ Background `hud/locator_bar_background` (nine-slice 12×5, borders 5/1). Waypoin
     `a = clamp(d/10.0/5.0·0.5, 0, 0.5) + cos(d·π/5)·clamp(u/10.0·0.25, 0, 0.25)` with real divisions, clamped to [0, 1] (accelerating blinking).
 
 ### 5.5 Camera overlays (brief reminder)
+- Part of the HUD (§ 1.3, step 1): none on a world loading screen or while a server sends a new configuration; the end screen covers them.
 - Carved pumpkin / equipped items with a camera overlay: opaque white full-screen texture (first person, outside spyglass).
 - Spyglass: `textures/misc/spyglass_scope.png` square of side `min(L, H)·k` centred (k smoothed toward 1.125, start 0.5), black bands around.
 - Powder snow: `textures/misc/powder_snow_outline.png` full screen, alpha = freeze fraction.

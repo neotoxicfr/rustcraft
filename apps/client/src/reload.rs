@@ -13,6 +13,7 @@ use winit::event::{Ime, WindowEvent};
 use crate::gpu_backend::GpuContext;
 use crate::gui::Gui;
 use crate::pack_shaders::PackShaderSources;
+use crate::pack_shaders::gui::PackImages;
 use crate::pack_shaders::post_chain::PackEffects;
 use crate::resources::Loaded;
 use crate::{App, audio_slot, pack_stack, particles, resources, skins};
@@ -129,6 +130,8 @@ pub(crate) struct Packs {
     recovering: bool,
     /// Shaders and screen effects the packs of the resources in use replace.
     pub shaders: Option<Arc<PackShaderSources>>,
+    /// What these shaders read, for the next renderer.
+    pub images: Option<PackImages>,
     /// The player was not told of them since they were loaded (`pack_shaders/warning.rs`).
     pub shaders_untold: bool,
     /// Those that improved transparency leaves to ours, while it is on.
@@ -356,6 +359,8 @@ impl App {
         let (data, (server, player), lang) =
             (self.data.clone(), self.packs.stack.split_paths(), self.options.s("lang").to_owned());
         let in_use = self.server_packs_in_use();
+        let largest_image = self.renderer.as_ref().map_or(u32::MAX, crate::Renderer::largest_image);
+        let atlases = crate::pack_shaders::atlas::settings(&self.options, largest_image);
         // Kept if the new translations fail, like the game.
         let lang_in_use = self.renderer.as_ref().map(|r| r.gui.lang.clone());
         eprintln!("resource reload: {} pack(s)", server.len() + player.len());
@@ -372,8 +377,9 @@ impl App {
             // next stack if this one is abandoned; on the retained stack only with `=0`.
             let make = rc_audio::AudioEngine::with_device;
             let lang = resources::LanguageToLoad { code: &lang, in_use: lang_in_use.as_ref() };
+            let options = resources::LoadOptions { lang, atlases };
             let _ = tx.send(audio_slot::load_with_engine(audio, make, |hook| {
-                resources::load_recovering(&data, &server, &player, &in_use, &lang, &steps, hook)
+                resources::load_recovering(&data, &server, &player, &in_use, &options, &steps, hook)
             }));
         });
         if let Err(e) = spawned {
@@ -514,6 +520,7 @@ impl App {
         crate::sprite_anim::restart_clock();
         self.assets = l.assets;
         self.packs.set_shaders(l.pack_shaders);
+        self.packs.images = l.pack_images;
         self.cmd.set_post_effects(self.packs.shaders.as_deref());
         self.palette = Arc::new(rc_mesh::blocks::biome_palette(&self.world_types, &self.colormaps, &self.biome_names));
         // Sounds: new engine on the new stack (running sounds stop). Built by
@@ -612,7 +619,7 @@ impl App {
         }
         r.enable_overlays(self.assets.clone(), self.models.clone(), self.data.clone());
         r.load_block_fx(&self.assets);
-        let left_out = r.load_pack_shaders(self.packs.shaders.as_deref(), &self.assets, &self.options);
+        let left_out = r.load_pack_shaders(self.packs.shaders.as_deref(), self.packs.images.take());
         self.packs.leave_out(left_out);
         let shaders = self.packs.shaders.clone();
         r.pack_effects = shaders.and_then(|s| PackEffects::new(s, self.assets.clone()));

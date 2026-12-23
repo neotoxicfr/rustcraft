@@ -74,7 +74,7 @@ pub struct Overlays {
 
 /// "Misc" textures loaded at startup: screen effects, overlays, and the overlays of the
 /// game's equippable items.
-fn misc_ids(data: &rc_data::VersionData) -> Vec<String> {
+pub(crate) fn misc_ids(data: &rc_data::VersionData) -> Vec<String> {
     let mut ids: Vec<String> = [
         "minecraft:misc/underwater",
         "minecraft:misc/powder_snow_outline",
@@ -91,7 +91,7 @@ fn misc_ids(data: &rc_data::VersionData) -> Vec<String> {
     ids
 }
 
-fn norm(id: &str) -> String {
+pub(crate) fn norm(id: &str) -> String {
     let (ns, path) = rc_assets::source::split_id(id);
     format!("{ns}:{path}")
 }
@@ -101,6 +101,25 @@ fn norm(id: &str) -> String {
 /// frame; only an id without namespace goes through [`norm`].
 fn misc_entry<'a>(misc: &'a HashMap<String, (u32, bool)>, id: &str) -> Option<&'a (u32, bool)> {
     misc.get(id).or_else(|| if id.contains(':') { None } else { misc.get(&norm(id)) })
+}
+
+/// Where the image of the nausea goes on a screen of `w` by `h`: scale 2 to 1 around the center.
+pub(crate) fn nausea_rect(strength: f32, (w, h): (f32, f32)) -> [f32; 4] {
+    let k = 2.0 + (1.0 - 2.0) * strength;
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    [cx - cx * k, cy - cy * k, cx + (w - cx) * k, cy + (h - cy) * k]
+}
+
+/// Where the mask of the spyglass goes on a screen of `w` by `h`, and the black bands around it, which may be empty.
+pub(crate) fn scope_rects(scale: f32, (w, h): (f32, f32)) -> ([f32; 4], [[f32; 4]; 4]) {
+    // Integer side floor(min(W, H) × scale), centered (the game's integer divisions).
+    let (iw, ih) = (w as i32, h as i32);
+    let side = iw.min(ih) as f32;
+    let size = (side * (iw as f32 / side).min(ih as f32 / side) * scale).floor() as i32;
+    let (left, top) = ((iw - size) / 2, (ih - size) / 2);
+    let [left, top, right, bottom] = [left, top, left + size, top + size].map(|v| v as f32);
+    let bands = [[0.0, bottom, w, h], [0.0, 0.0, w, top], [0.0, top, left, bottom], [right, top, w, bottom]];
+    ([left, top, right, bottom], bands)
 }
 
 impl Overlays {
@@ -363,30 +382,15 @@ impl Overlays {
                 }
                 GuiOverlay::Nausea(strength) => {
                     let Some(&(l, blur)) = self.misc.get("minecraft:misc/nausea") else { continue };
-                    // Scale lerp(strength, 2, 1) around the center, color (0.2; 0.4; 0.2) × strength.
-                    let k = 2.0 + (1.0 - 2.0) * strength;
-                    let (cx, cy) = (gw / 2.0, gh / 2.0);
-                    let r = [cx - cx * k, cy - cy * k, cx + (gw - cx) * k, cy + (gh - cy) * k];
                     let c = [0.2 * strength, 0.4 * strength, 0.2 * strength, 1.0];
-                    push_gui(&mut v, 1, r, c, [u32::from(blur), l]);
+                    push_gui(&mut v, 1, nausea_rect(strength, (gw, gh)), c, [u32::from(blur), l]);
                 }
                 GuiOverlay::Scope(scale) => {
                     let Some(&(l, blur)) = self.misc.get("minecraft:misc/spyglass_scope") else { continue };
-                    // Integer side floor(min(W, H) × scale), centered (the game's integer divisions).
-                    let (iw, ih) = (gw as i32, gh as i32);
-                    let side = iw.min(ih) as f32;
-                    let size = (side * (iw as f32 / side).min(ih as f32 / side) * scale).floor() as i32;
-                    let (left, top) = ((iw - size) / 2, (ih - size) / 2);
-                    let (right, bottom) = (left + size, top + size);
-                    let f = |x: i32| x as f32;
-                    push_gui(&mut v, 0, [f(left), f(top), f(right), f(bottom)], [1.0; 4], [u32::from(blur), l]);
+                    let (scope, bands) = scope_rects(scale, (gw, gh));
+                    push_gui(&mut v, 0, scope, [1.0; 4], [u32::from(blur), l]);
                     let black = [0.0, 0.0, 0.0, 1.0];
-                    for r in [
-                        [0.0, f(bottom), gw, gh],
-                        [0.0, 0.0, gw, f(top)],
-                        [0.0, f(top), f(left), f(bottom)],
-                        [f(right), f(top), gw, f(bottom)],
-                    ] {
+                    for r in bands {
                         if r[2] > r[0] && r[3] > r[1] {
                             push_gui(&mut v, 0, r, black, [4, 0]);
                         }

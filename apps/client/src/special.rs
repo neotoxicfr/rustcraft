@@ -74,7 +74,8 @@ fn give_storage_back(queue: &Mutex<Vec<ModelReq>>, mut handled: Vec<ModelReq>) {
 
 /// Request for a 3D model at this place of the interface (above what precedes).
 pub fn request_model(gui: &mut Gui, req: ModelReq) {
-    gui.models_here();
+    let (ModelReq::Entity { rect, .. } | ModelReq::Book { rect, .. } | ModelReq::Stand { rect, .. }) = &req;
+    gui.models_in(*rect);
     let mut m = MODELS.lock().unwrap_or_else(|p| p.into_inner());
     // Without an entity renderer, the requests are never consumed: bound.
     if m.len() < 8 {
