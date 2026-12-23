@@ -20,8 +20,8 @@ fn tickets_path(dim_dir: &Path) -> std::path::PathBuf {
 
 /// Tickets of kind `kind` in the `chunk_tickets.dat` of a dimension: chunk, purges left.
 fn read_tickets(dim_dir: &Path, kind: &str) -> Vec<((i32, i32), i32)> {
-    let Ok(root) = crate::nbtio::read_dat(&tickets_path(dim_dir)) else { return Vec::new() };
-    crate::nbtio::list(root.get("data").and_then(|d| d.get("tickets")))
+    let root = crate::saved_data::read(&tickets_path(dim_dir), rc_datafix::SavedData::Tickets);
+    crate::nbtio::list(root.as_ref().and_then(|r| r.get("data")?.get("tickets")))
         .iter()
         .filter(|t| t.get("type").and_then(Nbt::as_str) == Some(kind))
         .filter_map(|t| match t.get("chunk_pos") {

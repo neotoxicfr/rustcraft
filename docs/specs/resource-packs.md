@@ -247,8 +247,8 @@ the server packs being loaded are told **6**, those in use stay and are told **0
 depend on the video settings: a fault that only improved transparency would show is refused with the option off too.
 Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
-ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use, but nothing draws
-with them yet.
+ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
+effects are drawn with them yet.
 
 **Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
 loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
@@ -258,9 +258,13 @@ options, end screen, terrain loading), nor during a connection or the preparatio
 loading screen. The most serious case, of the highest pack:
 
 1. compiler of the game not found: repeated at every load, since the player can repair it;
-2. some of the shaders are not drawn with (all of them for now);
+2. some of the shaders are not drawn with: for now every program of `shaders/core/`, and the effects told apart below;
 3. the terrain is drawn the way of the pack: fewer frames, more memory;
 4. another costly family is (interface, text, entities, items...).
+
+Effects not drawn from their files: `entity_outline` and `blur` (the outlines and the menus keep our own drawing), those
+that read the depth of the frame, those with a program we cannot translate (their passes are compiled while the
+resources load, to know). One the game itself ignores, or gives up the packs for, is not counted.
 
 Nothing for what costs nothing (screen effects, light, sky), nor for shaders the game does not draw with either: left
 from another version, or an effect that cannot be read. A pack is spoken of once per case: the fingerprint of its shaders
@@ -294,6 +298,38 @@ writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot d
 - The output of the compiler is kept in `pack_shaders`, next to the prepared data, by fingerprint of the texts, of their
   includes and of the constants: 64 MiB, then the oldest files go. A damaged file is made again. naga checks the module
   at each start.
+
+**Screen effects, applied** (`pack_shaders/post_chain.rs`): one whose file or one of whose programs is not the game's is drawn
+from its files; the others stay hard-wired (`post_fx.rs`). The order of a frame is in `miscellaneous.md` § 6.2. Everything is made on
+the first use of the effect, once per load of the resources.
+
+- Images: the only one of the game that an effect of the frame may name is `minecraft:main`; one that names another (the outlines
+  of glowing entities) or that does not exist is ignored until the next load. An image of the effect takes its own size or that
+  of the screen, RGBA of 8 bits, and is filled with `clear_color` on every frame; a `persistent` one only when it is made,
+  that is when its size changes or when the effect was not asked for on the frame before. Its depth reads 0 everywhere. An
+  effect that declares `minecraft:main` itself no longer sees the frame.
+- File of an input: `textures/effect/<path>.png` of its namespace, at its real size whatever `width` and `height` say; missing: the
+  missing texture. Every image is read clamped to its edges, bilinear or not.
+- Pass: three vertices without data, back faces left out, no blending, no depth. Only the passes that the frame or a persistent image
+  depends on are run, but all of them are compiled.
+- Blocks (std140): `SamplerInfo`, size of the output then of each input in the order of the file; `Globals`, 48 bytes: block of the
+  camera, strength of the glint, camera to its block (negative), part of the day gone by, size of the screen, menu blur
+  radius, RGSS; then those of the file. One resource per name: a block of the file goes over the one of the game, with its
+  values, or with those of the game if its list is empty. Declared that way, three more blocks have values of the game:
+  `Projection` (texels of the frame from its bottom left corner, near 0.1, far 1000), `Fog` (none: no colour, distances at
+  the largest float) and `Lighting` (the lights of the dimension, those of the 3D items under the totem animation). A block
+  named like the image of an input (`InSampler`) hides it: a program that reads the image does not compile, one that reads
+  the block makes the effect ignored, one that reads neither is drawn. Ignored too: an effect one of whose passes reads any
+  other block declared with an empty list, or one with an image too large for the card. The part of the day counts
+  the fraction of the current tick, 1 in a frozen world (`/tick freeze`): the hour stands still.
+- A program that does not compile: the pass is built with the files of the game alone. If this fails too, the packs are
+  given up, once per load: the player's packs are taken away as in a failed load, the resources loaded again behind an opaque screen, and
+  the notification has a second line, `resourcePack.runtime_failure`. If only packs of the server or of the world are left,
+  the session ends on the title screen with `resourcePack.load_fail` alone.
+- Ours: the frame is turned over into an image laid out like the game's and back after the last pass; a pass that reads the image it
+  draws into reads it as it was before the pass. When the game draws an effect and we cannot (program not translated,
+  depth of the frame), the hard-wired one stands in if there is one, with a line in the log.
+- `/posteffect` offers the effects of the stack, those of the game alone without a compiler: they are the ones drawn.
 
 ### 6.2 Atlases of two dimensions
 
@@ -341,8 +377,8 @@ of the twelve atlases, under every setting, are those of our tests, along with 3
 - Reload: the rendering engine is recreated on the same window (all GPU resources
   re-sent); skins are requested again from the disk cache, placed player heads come back on
   their next update.
-- No reload failure other than
-  an unreadable server pack meta (loading falls back to default values).
+- An unreadable server pack meta is no reload failure (loading falls back to default values).
+- An effect of a pack that reads the depth of the frame is not drawn.
 - Bench: `crates/rc-client/examples/pack_mock.rs` (fake server that pushes packs in
   configuration), demonstrations `RUSTCRAFT_RELOADTEST`, `RUSTCRAFT_PACKPROMPT`,
   `RUSTCRAFT_PACKSCREEN`.

@@ -176,6 +176,21 @@ pub fn scan(assets: &Assets) -> Option<Replaced> {
     })
 }
 
+/// Shaders of the game alone, whatever the packs of the stack: the game goes back to them for the pass of an effect that
+/// does not compile with theirs.
+pub fn game_sources(assets: &Assets) -> Sources {
+    let mut sources = Sources::default();
+    for layer in assets.sources().iter().filter(|s| !s.is_pack()).rev() {
+        for (path, file) in files(layer) {
+            let added = read(layer, &path).map_or(Ok(()), |text| add(&mut sources, &path, file, text));
+            if let Err(why) = added {
+                eprintln!("shaders of the game: {why}");
+            }
+        }
+    }
+    sources
+}
+
 /// Adds a file under its identifier; `Err`: the reason why the game refuses the whole stack.
 fn add(sources: &mut Sources, path: &str, file: File, text: String) -> Result<(), String> {
     match file {

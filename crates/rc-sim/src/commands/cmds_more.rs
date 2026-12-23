@@ -119,7 +119,8 @@ pub(crate) fn load_bars(world: &std::path::Path) -> (Vec<Bar>, usize) {
 /// Bars read from `data/minecraft/custom_boss_events.dat`.
 fn read_bars(world: &std::path::Path) -> Vec<Bar> {
     let p = world.join("data").join("minecraft").join("custom_boss_events.dat");
-    let Some(Nbt::Compound(f)) = crate::nbtio::read_dat(&p).ok().and_then(|r| r.get("data").cloned()) else {
+    let root = crate::saved_data::read(&p, rc_datafix::SavedData::CustomBossEvents);
+    let Some(Nbt::Compound(f)) = root.as_ref().and_then(|r| r.get("data")) else {
         return Vec::new();
     };
     let mut rng = crate::rng::Rng::from_time();

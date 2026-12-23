@@ -1,5 +1,9 @@
 //! Shaders and screen effects of the packs (`docs/specs/resource-packs.md` § 6.1), judged while the resources load:
-//! like in the game, one refused shader fails the whole load. Nothing runs for packs without any.
+//! like in the game, one refused shader fails the whole load. Nothing runs for packs without any. The screen effects
+//! are drawn by `post_chain.rs`.
+
+pub(crate) mod post_chain;
+pub(crate) mod uniforms;
 
 #[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
 pub(crate) mod atlas;
@@ -18,6 +22,8 @@ pub(crate) struct PackShaderSources {
     pub replaced: Replaced,
     /// Why the game's verdict is not known: the packs are kept, but these shaders cannot be used.
     pub unjudged: Option<Unjudged>,
+    /// Effects the game draws from these files and we do not ([`post_chain::left_out`]).
+    pub left_out: BTreeSet<String>,
 }
 
 /// Why nothing says whether the game accepts the shaders of the packs.
@@ -34,7 +40,7 @@ impl std::fmt::Display for PackShaderSources {
         let Replaced { programs, chains, by_pack, .. } = &self.replaced;
         let packs: Vec<_> = by_pack.iter().map(|p| p.path.file_name().unwrap_or_default().to_string_lossy()).collect();
         write!(f, "shaders of packs: {} programs and {} screen effects", programs.len(), chains.len())?;
-        write!(f, " replaced by {}, not drawn yet", packs.join(", "))?;
+        write!(f, " replaced by {}, only the effects are drawn yet", packs.join(", "))?;
         f.write_str(if self.unjudged.is_none() { "" } else { " (not judged)" })
     }
 }
@@ -87,7 +93,8 @@ fn accepted(
             eprintln!("shaders of packs: the game does without {}", listed(optional_refused));
         }
     }
-    Ok(Some(Arc::new(PackShaderSources { replaced, unjudged: verdict.err() })))
+    let left_out = if verdict.is_ok() { post_chain::left_out(&replaced) } else { BTreeSet::new() };
+    Ok(Some(Arc::new(PackShaderSources { replaced, unjudged: verdict.err(), left_out })))
 }
 
 /// Names of the pipelines, then each reason once: those that use the same program mostly share it.
@@ -110,5 +117,7 @@ pub(crate) fn verdict_of_the_game(install: &rc_data::Install, replaced: &Replace
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod tests_ecarts_sh07;
 #[cfg(test)]
 mod tests_ecarts_sh13;

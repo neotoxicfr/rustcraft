@@ -42,7 +42,7 @@ impl SmallGame {
         root
     }
 
-    fn assets(&self, packs: &[PathBuf]) -> Assets {
+    pub(crate) fn assets(&self, packs: &[PathBuf]) -> Assets {
         let packs = packs.iter().map(|p| Source::dir(p).as_pack());
         Assets::new(packs.chain([Source::dir(&self.0.join("game"))]).collect())
     }
@@ -113,7 +113,7 @@ fn a_missing_compiler_or_an_optional_shader_keeps_the_packs() {
     assert_eq!(shaders.unjudged, Some(Unjudged::NoCompiler));
     assert_eq!(
         shaders.to_string(),
-        "shaders of packs: 1 programs and 0 screen effects replaced by bad, not drawn yet (not judged)"
+        "shaders of packs: 1 programs and 0 screen effects replaced by bad, only the effects are drawn yet (not judged)"
     );
 
     let optional = |_: &Replaced| {
@@ -141,13 +141,13 @@ fn packs_without_shaders_are_not_judged() {
 }
 
 /// The installed game, if its compiler is there too.
-fn installed() -> Option<Install> {
+pub(crate) fn installed() -> Option<Install> {
     let install = need(rc_data::locate(VERSION).ok(), "26.3 installation")?;
     need(Judge::open(&install), "compiler of the installed game")?;
     Some(install)
 }
 
-fn over(install: &Install, pack: &Path) -> Assets {
+pub(crate) fn over(install: &Install, pack: &Path) -> Assets {
     Assets::for_install(&install.client_jar, &[pack.to_owned()], None).expect("game and pack")
 }
 

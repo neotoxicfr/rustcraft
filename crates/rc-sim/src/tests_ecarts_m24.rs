@@ -209,6 +209,18 @@ fn data_of(world: &Path) -> Nbt {
     root.get("Data").expect("Data").clone()
 }
 
+/// The generation settings of `world`: its overworld, and `others`.
+fn write_settings(world: &Path, others: &str) {
+    let flat = r#"{type: "minecraft:overworld", generator: {type: "minecraft:flat", settings: {}}}"#;
+    let settings = crate::old_world_tests::snbt(&format!(
+        r#"{{data: {{seed: 1L, dimensions: {{"minecraft:overworld": {flat}{}}}}}}}"#,
+        others.replace("FLAT", flat)
+    ));
+    let file = world.join("data").join("minecraft").join("world_gen_settings.dat");
+    std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+    std::fs::write(&file, nbtio::gzip(&nbtio::encode_root(&settings))).expect("settings");
+}
+
 /// An optimised world has its `level.dat` brought to this version first: without it, the world
 /// list went on asking to optimise it (and to back it up before playing) forever.
 #[test]
@@ -225,6 +237,7 @@ fn an_optimisation_brings_level_dat_up_to_date() {
         ("CustomThing", Nbt::Int(3)),
     ]);
     std::fs::write(world.join("level.dat"), &old).expect("level.dat");
+    write_settings(&world, "");
     let (name, p) = storage::refresh_level(&world, None, Default::default()).expect("brought up to date");
     assert_eq!(name, "Mine");
     assert_eq!(p.dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]);
@@ -263,10 +276,7 @@ fn a_world_that_cannot_be_optimised_is_left_alone() {
 fn every_dimension_of_the_world_is_optimised() {
     let world = scratch("optimize-dimensions");
     std::fs::write(world.join("level.dat"), level(&[("DataVersion", Nbt::Int(DATA_VERSION))])).expect("level.dat");
-    let settings = compound(&[("data", compound(&[("dimensions", compound(&[("t:void", compound(&[]))]))]))]);
-    let file = world.join("data").join("minecraft").join("world_gen_settings.dat");
-    std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
-    std::fs::write(&file, nbtio::gzip(&nbtio::encode_root(&settings))).expect("settings");
+    write_settings(&world, r#", "t:void": FLAT"#);
     let good = chunk_with_heights();
     for dimension in ["minecraft:the_nether", "t:void"] {
         raw_region(&dimension_folder(&world, dimension, "region").join("r.0.0.mca"), &[(0, 2, &good, None)]);

@@ -890,15 +890,18 @@ pub fn refresh_level(
             "world with data version {version}: open it first with the official game 26.3"
         )));
     }
-    let mut settings = crate::dims::GenSettings::read(world);
     let jar = data.and_then(crate::registries::client_jar).and_then(|j| crate::registries::Jar::read(&j).ok());
-    if let Some(mut jar) = jar {
+    let settings = if let Some((mut jar, data)) = jar.zip(data) {
         let (_, packs) = crate::packs::open(&mut jar, world, level.root.get("Data"), rules);
         if let Some(d) = nbtio::get_mut(&mut level.root, "Data") {
             crate::packs::write_config(d, &packs);
         }
-        settings = settings.with_pack_dimensions(&crate::datapack::DataPack::dimensions_from_jar(&jar));
-    }
+        let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&jar);
+        crate::dims::GenSettings::read_under(world, &jar, data).with_pack_dimensions(&dimension_pack)
+    } else {
+        crate::dims::GenSettings::read(world)
+    };
+    settings.check()?;
     crate::save::refresh_level_root(&mut level.root, None);
     // A failed write only reaches the log, like the game: the chunks are optimised all the same.
     if let Err(e) = write_level(world, &level.root) {

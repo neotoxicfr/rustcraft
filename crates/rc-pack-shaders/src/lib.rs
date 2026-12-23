@@ -12,6 +12,7 @@ mod include;
 mod judge;
 mod library;
 mod link;
+mod pass;
 mod reflect;
 mod rewrite;
 mod scan;
@@ -23,6 +24,8 @@ mod tests_ecarts_sh03;
 #[cfg(test)]
 mod tests_ecarts_sh05;
 #[cfg(test)]
+mod tests_ecarts_sh07;
+#[cfg(test)]
 mod tests_ecarts_sh13;
 mod translate;
 
@@ -31,8 +34,9 @@ use std::collections::BTreeMap;
 pub use atlas::{Atlas, AtlasSettings, Placed, SPRITE_BLOCK};
 pub use chain::{Chain, Input, InputSource, Pass, Target, Uniform};
 pub use judge::{Judge, Verdict};
+pub use pass::{FRAME, FRAME_BLOCK, SIZES_BLOCK, resource_of};
 pub use rewrite::TEXELS_PER_ROW;
-pub use scan::{PackShaders, Replaced, may_replace, scan};
+pub use scan::{PackShaders, Replaced, game_sources, may_replace, scan};
 pub use stitch::{Piece, Placement, stitch};
 pub use translate::{Content, Orientation, Slot, SlotKind, Translated, VertexInput};
 

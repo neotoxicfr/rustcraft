@@ -323,8 +323,12 @@ fn on_files<T: Send, R: Send>(parallel: bool, items: Vec<T>, f: impl Fn(T) -> R 
     }
 }
 
-/// A `.dat` or a raw file replaced; any other job does nothing.
+/// A `.dat` or a raw file replaced, unless it is one to keep ([`crate::saved_data::is_kept`]); any
+/// other job does nothing.
 fn replace_file(job: Job) -> io::Result<()> {
+    if job.replaced_file().is_some_and(crate::saved_data::is_kept) {
+        return Ok(());
+    }
     match job {
         Job::Dat { path, nbt, backup } => replace(&path, &nbtio::gzip(&nbt), backup),
         Job::Raw { path, bytes } => replace(&path, &bytes, false),

@@ -182,15 +182,35 @@ pub(crate) fn upgrade(
     root: &mut Nbt,
     context: &rc_datafix::Context<'_>,
 ) -> rc_datafix::Outcome {
+    let from = rc_datafix::data_version(root, kind);
     #[cfg(test)]
-    if let Some(wanted) = root.get(CONVERTS_FOR).and_then(Nbt::as_str)
-        && context.generator != Some(wanted)
-    {
-        let (from, version) = (rc_datafix::data_version(root, kind), rc_datafix::CURRENT_VERSION);
-        let reason = "made to fail by a test";
-        return rc_datafix::Outcome::Failed(rc_datafix::Failure { from, version, step: 0, reason });
+    if let Some(failure) = made_to_fail(root, from, context) {
+        return rc_datafix::Outcome::Failed(failure);
     }
-    rc_datafix::upgrade(kind, root, context)
+    rc_datafix::upgrade_from(kind, root, from, context)
+}
+
+/// [`upgrade`] of data the game leaves at the version they were last changed in, `from`
+/// ([`rc_datafix::upgrade_from_or_unchanged`]).
+#[must_use]
+pub(crate) fn upgrade_or_unchanged(
+    kind: rc_datafix::FileKind,
+    root: &mut Nbt,
+    from: i32,
+    context: &rc_datafix::Context<'_>,
+) -> rc_datafix::Outcome {
+    #[cfg(test)]
+    if let Some(failure) = made_to_fail(root, from, context) {
+        return rc_datafix::Outcome::Failed(failure);
+    }
+    rc_datafix::upgrade_from_or_unchanged(kind, root, from, context)
+}
+
+#[cfg(test)]
+fn made_to_fail(root: &Nbt, from: i32, context: &rc_datafix::Context<'_>) -> Option<rc_datafix::Failure> {
+    let wanted = root.get(CONVERTS_FOR)?.as_str()?;
+    let (version, reason) = (rc_datafix::CURRENT_VERSION, "made to fail by a test");
+    (context.generator != Some(wanted)).then_some(rc_datafix::Failure { from, version, step: 0, reason })
 }
 
 /// Tests: data with this field convert only for a generator of the type it holds, and stop the

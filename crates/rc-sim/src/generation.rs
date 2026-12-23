@@ -193,8 +193,7 @@ pub fn read_spec(world: &Path, dimension: &str) -> Option<(GenSpec, i64)> {
 /// Generator settings, seed and type (the dimension's name when none is declared) of a
 /// dimension of the world's generation settings.
 fn read_dimension(world: &Path, dimension: &str) -> Option<(GenSpec, i64, String)> {
-    let root = nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok()?;
-    let data = root.get("data")?;
+    let data = crate::saved_data::world_gen_settings(world).ok()?;
     let seed = data.get("seed")?.as_i64()?;
     let d = data.get("dimensions")?.get(dimension)?;
     let ty = d.get("type").and_then(Nbt::as_str).unwrap_or(dimension).to_owned();
@@ -203,10 +202,7 @@ fn read_dimension(world: &Path, dimension: &str) -> Option<(GenSpec, i64, String
 
 /// `generate_structures` setting of the world.
 pub fn structures_enabled(world: &Path) -> bool {
-    nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat"))
-        .ok()
-        .and_then(|r| r.get("data")?.get("generate_structures")?.as_i64())
-        .is_some_and(|v| v != 0)
+    crate::saved_data::world_gen_settings(world).is_ok_and(|s| crate::saved_data::generates_structures(&s))
 }
 
 /// Settings written in place in the world's file, back to what a pack's file holds: a boolean is

@@ -831,7 +831,8 @@ pub fn read_storage(world: &Path) -> BTreeMap<String, Nbt> {
     let Ok(rd) = std::fs::read_dir(world.join("data")) else { return out };
     for e in rd.flatten() {
         let ns = e.file_name().to_string_lossy().into_owned();
-        let Ok(root) = crate::nbtio::read_dat(&e.path().join("command_storage.dat")) else { continue };
+        let path = e.path().join("command_storage.dat");
+        let Some(root) = crate::saved_data::read(&path, rc_datafix::SavedData::CommandStorage) else { continue };
         if let Some(Nbt::Compound(f)) = root.get("data").and_then(|d| d.get("contents")) {
             for (k, v) in f {
                 out.insert(format!("{ns}:{k}"), v.clone());

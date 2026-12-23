@@ -485,8 +485,7 @@ impl Server {
         if !regions.contains(&(cx >> 5, cz >> 5)) {
             return None;
         }
-        let root = self.dim.load_raw("region", &[(cx, cz)]).pop().and_then(|(_, n)| n)?;
-        recorded_start_ids(&root)
+        recorded_start_ids(&self.dim.stored_starts((cx, cz))?)
     }
 
     /// Current references of a start: session, loaded chunk, otherwise disk (0 if nothing).
@@ -497,12 +496,7 @@ impl Server {
         }
         match self.chunks.get(&(cx, cz)) {
             Some(Some(c)) => saved_references(&c.root, id),
-            _ => self
-                .dim
-                .load_raw("region", &[(cx, cz)])
-                .pop()
-                .and_then(|(_, n)| n)
-                .and_then(|r| saved_references(&r, id)),
+            _ => self.dim.stored_starts((cx, cz)).and_then(|r| saved_references(&r, id)),
         }
         .unwrap_or(0)
     }
@@ -524,11 +518,18 @@ impl Server {
             return true;
         }
         use rc_proto::nbt::Nbt;
-        let Some((_, Ok(disk))) = self.dim.read_raw("region", &[(cx, cz)]).pop() else {
+        let Some((_, Ok(mut disk))) = self.dim.read_raw("region", &[(cx, cz)]).pop() else {
             // Something is saved there that could not be read: never written over, the reference
             // holds for the session.
             return true;
         };
+        // Written back whole: it is brought to this version first. Not converted: as above.
+        let (dimension, generator) = (&self.dim.name, self.dim.generator.as_deref());
+        if let Some(root) = &mut disk
+            && crate::chunk::upgrade(root, dimension, generator).is_err()
+        {
+            return true;
+        }
         let status = disk.as_ref().and_then(|r| r.get("Status")).and_then(Nbt::as_str).map(str::to_owned);
         let root = match disk {
             Some(mut r) if saved_references(&r, id).is_some() => {

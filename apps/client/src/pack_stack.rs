@@ -312,6 +312,11 @@ impl PackStack {
         opts.set("incompatibleResourcePacks", Val::L(Vec::new()));
     }
 
+    /// The player chose packs that a failure can take away: without any, only the session can be given up.
+    pub fn can_drop_any(&self) -> bool {
+        self.selected.iter().any(|id| id != VANILLA)
+    }
+
     /// "High Contrast" option switched: its pack goes on top of the chosen ones, or leaves them,
     /// like the game. True if the choice changed (an absent pack is never added).
     pub fn set_high_contrast(&mut self, on: bool) -> bool {

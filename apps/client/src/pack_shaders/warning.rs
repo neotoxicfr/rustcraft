@@ -29,10 +29,12 @@ pub(crate) enum Case {
     NoCompiler,
 }
 
-/// Programs (names in `shaders/core/`) and [`EFFECTS`] that are drawn the way of the packs: none yet.
-const DRAWN: &[&str] = &[];
+/// Programs (names in `shaders/core/`) and [`EFFECTS`] that are drawn the way of the packs.
+const DRAWN: &[&str] = &[EFFECTS];
 /// Stands for the screen effects in [`DRAWN`].
 const EFFECTS: &str = "post_effect";
+/// Effects with a moment of their own, always drawn our way: outlines of the glowing entities, blur behind the menus.
+const ALWAYS_OURS: [&str; 2] = ["minecraft:blur", "minecraft:entity_outline"];
 const EFFECTS_OF_THE_GAME: [&str; 5] =
     ["minecraft:blur", "minecraft:creeper", "minecraft:entity_outline", "minecraft:invert", "minecraft:spider"];
 
@@ -77,13 +79,16 @@ fn case_of(name: &str, drawn: &[&str]) -> Option<Case> {
 
 /// What to say of `pack`, one of those of `shaders`; `None`: nothing.
 fn case(shaders: &PackShaderSources, pack: &PackShaders, drawn: &[&str]) -> Option<Case> {
-    let PackShaderSources { replaced, unjudged } = shaders;
+    let PackShaderSources { replaced, unjudged, left_out } = shaders;
     let programs = pack.programs.iter().filter_map(|p| p.id.strip_prefix("minecraft:core/"));
     // One that cannot be read does not exist for the game: it only matters in place of the game's.
     let exists = |id: &String| replaced.sources.chains.contains_key(id) || EFFECTS_OF_THE_GAME.contains(&id.as_str());
-    let effects = pack.chains.iter().any(exists).then_some(EFFECTS);
     let drawn = if unjudged.is_none() { drawn } else { &[] };
-    let worst = programs.chain(effects).filter_map(|name| case_of(name, drawn)).max()?;
+    let effects = pack.chains.iter().filter(|id| exists(id)).filter_map(|id| {
+        let ours = ALWAYS_OURS.contains(&id.as_str()) || left_out.contains(id);
+        case_of(EFFECTS, if ours { &[] } else { drawn })
+    });
+    let worst = programs.filter_map(|name| case_of(name, drawn)).chain(effects).max()?;
     Some(if *unjudged == Some(Unjudged::NoCompiler) { Case::NoCompiler } else { worst })
 }
 

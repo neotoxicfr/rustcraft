@@ -341,11 +341,10 @@ impl Board {
     }
 
     pub fn read(world: &Path) -> Board {
-        let d = crate::nbtio::read_dat(&world.join("data").join("minecraft").join("scoreboard.dat"))
-            .ok()
-            .and_then(|r| r.get("data").cloned());
+        let path = world.join("data").join("minecraft").join("scoreboard.dat");
+        let root = crate::saved_data::read(&path, rc_datafix::SavedData::Scoreboard);
         let mut b = Board::default();
-        let Some(d) = d else { return b };
+        let Some(d) = root.as_ref().and_then(|r| r.get("data")) else { return b };
         for o in list(d.get("Objectives")) {
             let Some(name) = str_field(o, "Name") else { continue };
             b.obj_order.insert(&name);

@@ -218,20 +218,13 @@ pub fn create_world_with_packs(
         }
     }
     let wgs = Nbt::Compound(vec![
-        ("DataVersion".into(), Nbt::Int(DATA_VERSION)),
-        (
-            "data".into(),
-            Nbt::Compound(vec![
-                ("seed".into(), Nbt::Long(w.seed)),
-                ("generate_structures".into(), Nbt::Byte(i8::from(w.generate_structures))),
-                ("bonus_chest".into(), Nbt::Byte(i8::from(w.bonus_chest))),
-                ("dimensions".into(), dims.clone()),
-            ]),
-        ),
+        ("seed".into(), Nbt::Long(w.seed)),
+        ("generate_structures".into(), Nbt::Byte(i8::from(w.generate_structures))),
+        ("bonus_chest".into(), Nbt::Byte(i8::from(w.bonus_chest))),
+        ("dimensions".into(), dims.clone()),
     ]);
+    write_generation_settings(dir, wgs)?;
     let data_dir = dir.join("data").join("minecraft");
-    std::fs::create_dir_all(&data_dir).map_err(|e| Error::io(&data_dir, e))?;
-    write_dat(&data_dir.join("world_gen_settings.dat"), &wgs)?;
     let overworld = "minecraft:overworld";
     let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&stacked);
     let mut settings = crate::dims::GenSettings::read(dir).with_pack_dimensions(&dimension_pack);
@@ -324,6 +317,14 @@ fn time_marker(jar: &Path, clock: &str, marker: &str) -> Option<i64> {
         return Some(if occurs { 0 } else { ticks });
     }
     None
+}
+
+/// Writes `settings` as the generation settings of the world `dir`.
+pub(crate) fn write_generation_settings(dir: &Path, settings: Nbt) -> Result<(), Error> {
+    let folder = dir.join("data").join("minecraft");
+    std::fs::create_dir_all(&folder).map_err(|e| Error::io(&folder, e))?;
+    let root = Nbt::Compound(vec![("DataVersion".into(), Nbt::Int(DATA_VERSION)), ("data".into(), settings)]);
+    write_dat(&folder.join("world_gen_settings.dat"), &root)
 }
 
 fn write_dat(path: &Path, v: &Nbt) -> Result<(), Error> {

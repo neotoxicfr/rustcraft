@@ -467,6 +467,9 @@ mod tests_ecarts_m07; // item data: predicates on absent components, canonical v
 mod tests_ecarts_am3; // old worlds: light computed on reading, portals of unfinished chunks, points of interest rebuilt
 #[cfg(test)]
 mod tests_ecarts_am1; // old data left unconverted: player, level.dat, optimisation, points of interest; generator's type
+#[cfg(test)]
+mod tests_ecarts_am2; // saved data, statistics, advancements, templates and structure starts of older versions
+pub mod saved_data; // the one reading of the files kept beside the chunks, the players' data and level.dat
 pub mod world_upgrade; // files of an old world moved to today's places ("upgrade and play")
 #[cfg_attr(not(test), expect(dead_code, reason = "called once worlds of 1.17.1 and older are converted"))]
 mod upgrade_data; // blocks a converted old chunk marked for a shape update
@@ -484,6 +487,9 @@ pub enum Error {
     /// A player's file whose conversion failed: the player is turned away, the file stays as it is.
     #[error("player file {path}: {failure}")]
     PlayerNotConverted { path: PathBuf, failure: Box<rc_datafix::Failure> },
+    /// The same for a player's statistics or advancements, which the game reads later.
+    #[error("player file {path}: {failure}")]
+    PlayerProgressNotConverted { path: PathBuf, failure: Box<rc_datafix::Failure> },
 }
 
 impl Error {
@@ -492,6 +498,9 @@ impl Error {
         match self {
             Error::PlayerNotConverted { .. } => {
                 rc_text::Component::translate("multiplayer.disconnect.configuration_error", Vec::new())
+            }
+            Error::PlayerProgressNotConverted { .. } => {
+                rc_text::Component::translate("multiplayer.disconnect.invalid_player_data", Vec::new())
             }
             e => rc_text::Component::text(e.to_string()),
         }

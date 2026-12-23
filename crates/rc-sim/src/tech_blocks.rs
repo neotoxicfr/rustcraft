@@ -902,18 +902,26 @@ impl Server {
     /// base pack last.
     fn template_load(&mut self, id: &str) -> Option<Tpl> {
         let wd = self.template_data()?;
-        let world = template_file(&self.world, id)
-            .and_then(|f| crate::nbtio::read_dat(&f).ok())
-            .and_then(|root| Template::parse(&root, &wd.blocks).ok())
-            .map(Arc::new);
+        // Brought to this version like the game's; one the conversion does not cover yet is read as it
+        // is, nothing being written over it.
+        let parse = |mut root: Nbt| {
+            let kind = rc_datafix::FileKind::Structure;
+            let from = rc_datafix::data_version(&root, kind);
+            let outcome = crate::nbtio::upgrade_or_unchanged(kind, &mut root, from, &Default::default());
+            if let rc_datafix::Outcome::Failed(failure) = outcome {
+                eprintln!("singleplayer: template {id}: {failure}");
+                return None;
+            }
+            Template::parse(&root, &wd.blocks).ok().map(Arc::new)
+        };
+        let world = template_file(&self.world, id).and_then(|f| crate::nbtio::read_dat(&f).ok()).and_then(parse);
         let t = match world {
             Some(t) => t,
             None => match self.pack_template_file(id)? {
                 crate::packs::StackFile::Base => wd.templates.get(id, &wd.blocks)?,
                 crate::packs::StackFile::Bytes(b) => {
                     let raw = crate::nbtio::decompress_auto(&b).ok()?;
-                    let root = crate::nbtio::parse_root(&raw).ok()?;
-                    Arc::new(Template::parse(&root, &wd.blocks).ok()?)
+                    parse(crate::nbtio::parse_root(&raw).ok()?)?
                 }
             },
         };
