@@ -13,8 +13,8 @@ first brings it to its own version, then reads it as current data. Rustcraft doe
   advancements and the world's saved data; 500 for a structure template; 0 for the options; 4649
   for the debug screen profile. Any integer width is read, cut to 32 bits.
 - Data of a newer version is read as it is (the world list offers a backup first).
-- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 4899 for now)
-  is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
+- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 4773 for now:
+  26.1) is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
   what the world list says of a `level.dat`, converted from any version.
 
 ## World list and file moves
@@ -53,8 +53,9 @@ it was (`Outcome::Failed`).
 The registry has 416 rules up to 4899 and 16 above. Of the first, 335 change data in a world and are
 all written, in one file per range of versions and subject (`src/ranges`); 63 only add identifiers,
 which is the map's business; 18 concern the client's options and are not written, since nothing
-imports the official client's options file. They are not in use: `OLDEST_CONVERTIBLE` goes down one
-range at a time, once its rules give the game's results on the reference conversions.
+imports the official client's options file. Those from `OLDEST_CONVERTIBLE` on are in use: it goes down
+one range at a time, once its rules give the game's results on the reference conversions and a whole
+world of that range becomes what the game makes of it (`crates/rc-sim/tests/oracle`).
 
 The rules from before 1.13 need three tables taken out of the player's installed game (old block
 states, old items by damage value, item numbers: `src/tables.rs`,

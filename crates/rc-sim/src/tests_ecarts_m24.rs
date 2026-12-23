@@ -510,7 +510,7 @@ fn a_damaged_chunk_is_generated_again() {
         ];
         nbtio::zlib(&nbtio::encode_root(&compound(&fields)))
     };
-    let (newer_stream, old_stream) = (version(newer, DATA_VERSION + 1), version(old, 3700));
+    let (newer_stream, old_stream) = (version(newer, DATA_VERSION + 1), version(old, 2586));
     let chunks = [
         (slot(FAR), 2, &b"not a stream"[..], None),
         (slot(cut), 2, b"cut", Some(9000)),

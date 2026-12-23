@@ -20,7 +20,7 @@ use crate::storage;
 use crate::world::{Dimension, Load};
 
 /// A version the conversion does not cover, and one it does.
-pub(crate) const TOO_OLD: i32 = 3700;
+pub(crate) const TOO_OLD: i32 = 2586;
 pub(crate) const OLD: i32 = 4950;
 
 pub(crate) fn scratch(tag: &str) -> PathBuf {
@@ -61,7 +61,7 @@ fn unconverted_players() -> [(&'static str, Nbt, &'static str); 2] {
     let player = snbt("{XpLevel: 30, Inventory: [{Slot: 0b, id: \"minecraft:elytra\", count: 1}]}");
     [
         ("failing", failing(with_version(player.clone(), OLD)), "multiplayer.disconnect.configuration_error"),
-        ("too-old", with_version(player, TOO_OLD), "data version 3700"),
+        ("too-old", with_version(player, TOO_OLD), "data version 2586"),
     ]
 }
 
