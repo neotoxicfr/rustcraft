@@ -195,6 +195,96 @@ fn an_ominous_item_spawner_goes_through_a_save() {
     finish(p, dir);
 }
 
+/// An ominous item spawner holding `data` (`item`), released within the tick.
+fn release(p: &mut Probe, item: &str) {
+    cmd(p, &format!("summon minecraft:ominous_item_spawner 4.5 -58 0.5 {{item:{item}}}"));
+    game_ticks(p, 1);
+}
+
+/// An arrow or a trident shot by an ominous item spawner is never picked up, in creative no more
+/// than in survival. Before: the player got it.
+#[test]
+fn nobody_picks_up_what_an_ominous_item_spawner_shot() {
+    let (mut p, dir) = open("cp02r-ominous-pickup");
+    for id in ["minecraft:arrow", "minecraft:spectral_arrow", "minecraft:trident"] {
+        p.s.pos = [0.5, -60.0, 0.5];
+        release(&mut p, &format!("{{id:\"{id}\",count:1}}"));
+        game_ticks(&mut p, 40);
+        let shot = &p.s.proj.list[0];
+        assert!(shot.in_ground && shot.shake == 0, "{id}: stuck in the ground");
+        p.s.pos = [shot.pos[0], -60.0, shot.pos[2]];
+        let held = |p: &Probe| p.s.slots.iter().flatten().filter(|s| s.id == id).count();
+        for mode in [0, 1] {
+            p.s.game_mode = mode;
+            game_ticks(&mut p, 2);
+            assert_eq!((p.s.proj.list.len(), held(&p)), (1, 0), "{id} in game mode {mode}");
+        }
+        p.s.game_mode = 0;
+        // The player does stand on it: one shot by a dispenser would be theirs.
+        (p.s.proj.list[0].owner, p.s.proj.list[0].pickup) = (None, crate::projectiles::Pickup::Allowed);
+        game_ticks(&mut p, 1);
+        assert_eq!((p.s.proj.list.len(), held(&p)), (0, 1), "{id}, ordinary");
+    }
+    finish(p, dir);
+}
+
+/// Everything a dispenser shoots, and the trident, leaves an ominous item spawner as one projectile
+/// whatever the size of the stack; anything else is dropped with its whole stack. Before: the blue
+/// and brown eggs and the rockets were dropped, the projectile carried the whole stack, a wind
+/// charge was given an item data it does not have, a trident neither shone nor knew its Loyalty.
+#[test]
+fn an_ominous_item_spawner_shoots_one_of_each_projectile() {
+    use crate::projectiles::PKind;
+    let (mut p, dir) = open("cp02r-ominous-shot");
+    for (id, kind, event) in [
+        ("arrow", PKind::Arrow, None),
+        ("tipped_arrow", PKind::Arrow, None),
+        ("spectral_arrow", PKind::SpectralArrow, None),
+        ("snowball", PKind::Snowball, None),
+        ("egg", PKind::Egg, None),
+        ("blue_egg", PKind::Egg, None),
+        ("brown_egg", PKind::Egg, None),
+        ("splash_potion", PKind::SplashPotion, None),
+        ("lingering_potion", PKind::LingeringPotion, None),
+        ("experience_bottle", PKind::XpBottle, None),
+        ("trident", PKind::Trident, None),
+        ("firework_rocket", PKind::Firework, Some(1004)),
+        ("fire_charge", PKind::SmallFireball, Some(1018)),
+        ("wind_charge", PKind::WindCharge, Some(1051)),
+    ] {
+        let _ = p.take_events();
+        let count = if ["trident", "splash_potion", "lingering_potion"].contains(&id) { 1 } else { 5 };
+        release(&mut p, &format!("{{id:\"minecraft:{id}\",count:{count}}}"));
+        let sounds: Vec<i32> = p
+            .take_events()
+            .into_iter()
+            .filter_map(|e| if let Event::LevelEvent { kind, .. } = e { Some(kind) } else { None })
+            .filter(|k| (1000..1100).contains(k))
+            .collect();
+        assert_eq!(sounds, Vec::from_iter(event), "{id}: events");
+        assert!(p.s.life.drops.is_empty(), "{id}: dropped");
+        let [shot] = &p.s.proj.list[..] else { panic!("{id}: {} projectiles", p.s.proj.list.len()) };
+        assert_eq!((shot.kind, shot.item.count), (kind, 1), "{id}");
+        assert_eq!(shot.item.id, format!("minecraft:{id}"));
+        assert!(shot.vel[1] < -0.4, "{id}: shot down, not {:?}", shot.vel);
+        match shot.shown(8) {
+            None => assert_eq!(kind, PKind::WindCharge, "{id}: no item data"),
+            Some((Meta::Item(shown), _)) => assert_eq!(shown.map(|s| s.count), Some(1), "{id}: item shown"),
+            Some(_) => assert!(kind.arrow_like(), "{id}"),
+        }
+        p.s.proj.list.clear();
+    }
+    release(&mut p, "{id:\"minecraft:trident\",count:1,components:{\"minecraft:enchantments\":{\"minecraft:loyalty\":2}}}");
+    let trident = p.s.proj.list.last().expect("trident");
+    assert_eq!(trident.shown(11).expect("loyalty").0, Meta::Byte(2));
+    assert_eq!(trident.shown(12).expect("glint").0, Meta::Bool(true));
+    p.s.proj.list.clear();
+    release(&mut p, "{id:\"minecraft:bread\",count:5}");
+    assert!(p.s.proj.list.is_empty());
+    assert_eq!(p.s.life.drops.iter().map(|d| d.stack.count).collect::<Vec<_>>(), [5], "the bread, whole");
+    finish(p, dir);
+}
+
 /// A guardian that swims, or aims its beam, tells it once. Before: its two values were written
 /// twice a tick, first as those of a young animal, and sent again on every tick.
 #[test]

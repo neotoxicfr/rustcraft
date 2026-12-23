@@ -1390,69 +1390,57 @@ impl Server {
         let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Remove(gone)));
     }
 
-    /// Item dropped (item entity) or shot downward (arrows, lingering potions, charges).
-    fn ominous_item_release(&mut self, o: &OminousItem, one: Stack) {
-        let short = one.id.trim_start_matches("minecraft:").to_owned();
+    /// Whole stack dropped (item entity), or one item of it shot downward (arrows, potions, charges,
+    /// rockets, trident).
+    fn ominous_item_release(&mut self, o: &OminousItem, stack: Stack) {
         let bp = block_of(o.pos);
-        let projectile = matches!(
-            short.as_str(),
-            "arrow"
-                | "tipped_arrow"
-                | "spectral_arrow"
-                | "snowball"
-                | "egg"
-                | "splash_potion"
-                | "lingering_potion"
-                | "experience_bottle"
-                | "trident"
-                | "fire_charge"
-                | "wind_charge"
-        );
-        if !projectile {
-            self.spawn_item(o.pos, [0.0; 3], one, 0);
-        } else {
-            let (kind, pow, unc, ev) = match short.as_str() {
-                "arrow" | "tipped_arrow" => (PKind::Arrow, 1.1f32, 6.0f32, None),
-                "spectral_arrow" => (PKind::SpectralArrow, 1.1, 6.0, None),
-                "snowball" => (PKind::Snowball, 1.1, 6.0, None),
-                "egg" => (PKind::Egg, 1.1, 6.0, None),
-                "splash_potion" => (PKind::SplashPotion, 1.1 * 1.25, 6.0 * 0.5, None),
-                "lingering_potion" => (PKind::LingeringPotion, 1.1 * 1.25, 6.0 * 0.5, None),
-                "experience_bottle" => (PKind::XpBottle, 1.1 * 1.25, 6.0 * 0.5, None),
-                "trident" => (PKind::Trident, 1.1, 6.0, None),
-                "fire_charge" => (PKind::SmallFireball, 1.0, 6.666_666_5, Some(1018)),
-                _ => (PKind::WindCharge, 1.0, 6.666_666_5, Some(1051)),
-            };
+        let shot = match stack.id.trim_start_matches("minecraft:") {
+            "arrow" | "tipped_arrow" => Some((PKind::Arrow, 1.1f32, 6.0f32, None)),
+            "spectral_arrow" => Some((PKind::SpectralArrow, 1.1, 6.0, None)),
+            "snowball" => Some((PKind::Snowball, 1.1, 6.0, None)),
+            "egg" | "blue_egg" | "brown_egg" => Some((PKind::Egg, 1.1, 6.0, None)),
+            "splash_potion" => Some((PKind::SplashPotion, 1.1 * 1.25, 6.0 * 0.5, None)),
+            "lingering_potion" => Some((PKind::LingeringPotion, 1.1 * 1.25, 6.0 * 0.5, None)),
+            "experience_bottle" => Some((PKind::XpBottle, 1.1 * 1.25, 6.0 * 0.5, None)),
+            "trident" => Some((PKind::Trident, 1.1, 6.0, None)),
+            "firework_rocket" => Some((PKind::Firework, 0.5, 1.0, Some(1004))),
+            "fire_charge" => Some((PKind::SmallFireball, 1.0, 6.666_666_5, Some(1018))),
+            "wind_charge" => Some((PKind::WindCharge, 1.0, 6.666_666_5, Some(1051))),
+            _ => None,
+        };
+        if let Some((kind, pow, unc, ev)) = shot {
             if let Some(e) = ev {
                 self.level_event(e, bp, 0);
             }
-            let id = self.proj_new_id();
-            let mut pr = Proj::new(kind, id, o.pos, one.clone());
+            let one = Stack { count: 1, ..stack };
+            let mut pr = match kind {
+                PKind::Arrow | PKind::SpectralArrow => self.new_arrow(o.pos, &one, None),
+                PKind::Trident => self.new_trident(o.pos, &one),
+                PKind::Firework => self.new_firework(o.pos, one.clone(), None, true),
+                _ => {
+                    let id = self.proj_new_id();
+                    Proj::new(kind, id, o.pos, one.clone())
+                }
+            };
             pr.owner = Some(o.uuid);
+            // An arrow or a trident whose author is an ominous item spawner is never picked up,
+            // not even in creative.
+            pr.pickup = Pickup::Disallowed;
             if matches!(kind, PKind::SmallFireball | PKind::WindCharge) {
                 // Noisy direction (triangular 0.11485) before the shot.
                 let r = &mut self.mobs.rng;
                 let _ = (r.triangle(0.0, 0.114_85), r.triangle(-1.0, 0.114_85), r.triangle(0.0, 0.114_85));
-                if kind == PKind::WindCharge {
-                    pr.accel = 0.0;
-                }
             }
-            if kind.arrow_like() {
-                pr.pickup = Pickup::Allowed;
-                if kind == PKind::Arrow {
-                    let color = if crate::items::component(&one, "minecraft:potion_contents").is_some() {
-                        crate::projectiles::hits::potion_color(&one)
-                    } else {
-                        -1
-                    };
-                    pr.set_meta(11, Meta::Int(color));
-                }
-            } else {
+            if kind == PKind::WindCharge {
+                pr.accel = 0.0; // and it has no item data
+            } else if !kind.arrow_like() {
                 let net = self.net(Some(&one));
                 pr.set_meta(8, Meta::Item(net));
             }
             pr.shoot([0.0, -1.0, 0.0], pow, unc);
-            self.proj_add(pr);
+            self.proj_spawn(pr, &one);
+        } else {
+            self.spawn_item(o.pos, [0.0; 3], stack, 0);
         }
         self.level_event(3021, bp, 1);
         self.game_event_src("minecraft:entity_place", o.pos, None, None);
