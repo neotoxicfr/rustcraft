@@ -256,6 +256,8 @@ impl Server {
         self.explosion_projectiles(center, radius, uuid, kb_mult, false);
         self.blast_push_still(center, radius, kb_mult);
         // 3. Triggered blocks (shuffled order on the world random).
+        #[cfg(test)]
+        crate::compare_probe::order_as_the_game(&mut blast_cells);
         self.mobs.rng.shuffle(&mut blast_cells);
         for p in blast_cells.iter().copied() {
             self.wind_trigger_block(p);

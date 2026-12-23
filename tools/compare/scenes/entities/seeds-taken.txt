@@ -1,0 +1,56 @@
+# What takes a seed of the counter and what does not: after each step, a pig whose generator tells how many were
+# taken since `seed N`. Same `--before` as `scenarios-blocks`; compare the lines of the pigs.
+region 4000 -60 4000 4000 -60 4000
+
+# A template saved, then placed without a seed: none.
+setblock 4004 -60 4005 minecraft:stone
+setblock 4004 -60 4004 minecraft:structure_block[mode=save]{mode:"SAVE",name:"minecraft:one",posX:0,posY:0,posZ:1,sizeX:1,sizeY:1,sizeZ:1}
+setblock 4004 -60 4003 minecraft:redstone_block
+settle 2
+seed 100
+place template minecraft:one 4008 -60 4008 none none 1.0 0
+place template minecraft:one 4008 -60 4010 none none 0.5 0
+summon minecraft:pig 4012.5 -60 4002.5 {Rotation:[0f,0f]}
+tick 1
+
+# An armour stand out of a dispenser: one.
+setblock 4010 -60 4014 minecraft:dispenser[facing=up]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:1}]}
+seed 200
+setblock 4010 -60 4013 minecraft:redstone_block
+settle 6
+summon minecraft:pig 4012.5 -60 4004.5 {Rotation:[0f,0f]}
+tick 1
+
+# A cow tied to a fence, and the knot made for it: two.
+setblock 4004 -60 4020 minecraft:oak_fence
+seed 300
+summon minecraft:cow 4006.5 -60 4020.5 {leash:[I;4004,-60,4020],Rotation:[0f,0f]}
+settle 2
+summon minecraft:pig 4012.5 -60 4006.5 {Rotation:[0f,0f]}
+tick 1
+
+# A crystal and fangs with their identifier: one each.
+seed 400
+summon minecraft:end_crystal 4004.5 -60 4024.5 {UUID:[I;1,2,3,4]}
+summon minecraft:evoker_fangs 4008.5 -60 4024.5 {UUID:[I;1,2,3,5]}
+summon minecraft:pig 4012.5 -60 4008.5 {Rotation:[0f,0f]}
+tick 1
+
+# A block broken while `block_drops` is off draws the spot of its item: the next block drops where the game says.
+setblock 4004 -60 4028 minecraft:stone
+setblock 4006 -60 4028 minecraft:stone
+gamerule block_drops false
+setblock 4004 -60 4028 minecraft:air destroy
+gamerule block_drops true
+setblock 4006 -60 4028 minecraft:air destroy
+tick 1
+
+# A villager shut in at night, who looks for a way under its roof: none.
+time set 14000
+fill 4020 -60 4020 4027 -56 4027 minecraft:stone hollow
+summon minecraft:villager 4024.5 -59 4024.5 {Rotation:[0f,0f]}
+settle 1
+seed 500
+settle 300
+summon minecraft:pig 4012.5 -60 4010.5 {Rotation:[0f,0f]}
+tick 1

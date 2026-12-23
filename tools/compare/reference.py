@@ -27,6 +27,11 @@ client only accepts teleports: it stays where it was put, even in the air, and o
                               A scene without it fails, unless --keep keeps its world
     seed N                    seed of the next generator created (the following ones: N + 1, N + 2...)
     nextid N                  number of the next entity
+    random min (or mid, max)  every draw of the levels and of the player gives its lowest value, the middle
+                              or the highest, until `random drawn`: 0, N/2 or N-1 for an integer below N;
+                              0, 1/2 or just under 1; false, true or true; -2, 0 or 2 for a Gaussian. The
+                              entities keep drawing from their own generators. Two sides which do not draw
+                              in the same order then only differ by their rules
     settle N                  N ticks, not recorded
     tick N (or wait N)        N ticks, recorded
 

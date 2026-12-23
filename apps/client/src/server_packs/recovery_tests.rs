@@ -9,13 +9,13 @@ const DISCARDED: i32 = status::DISCARDED;
 
 /// Packs whose files are `<id>` in a folder of the test, with a readable description, downloaded and
 /// accepted.
-struct Server {
-    packs: ServerPacks,
+pub(super) struct Server {
+    pub(super) packs: ServerPacks,
     dir: PathBuf,
 }
 
 impl Server {
-    fn new(tag: &str) -> Server {
+    pub(super) fn new(tag: &str) -> Server {
         let name = format!("rc-pack-recovery-{tag}-{}", std::process::id());
         Server { packs: ServerPacks::default(), dir: rc_testdata::scratch(std::env::temp_dir().join(name)) }
     }
@@ -41,7 +41,7 @@ impl Server {
         sp.packs.last_mut().expect("pack")
     }
 
-    fn good(&mut self, id: u128) {
+    pub(super) fn good(&mut self, id: u128) {
         self.push(id, r#"{"pack":{"description":"x","min_format":97,"max_format":97}}"#);
     }
 
@@ -50,7 +50,7 @@ impl Server {
     }
 
     /// End of the awaited reload: `(id, reply)` in the order sent.
-    fn end(&mut self) -> Vec<(u128, i32)> {
+    pub(super) fn end(&mut self) -> Vec<(u128, i32)> {
         let mut replies: Vec<(u128, i32)> = self.packs.loaded().into_iter().map(|id| (id, LOADED)).collect();
         replies.extend(self.packs.forget_removed());
         replies
@@ -61,7 +61,7 @@ impl Server {
     }
 }
 
-fn names(paths: Vec<PathBuf>) -> Vec<String> {
+pub(super) fn names(paths: Vec<PathBuf>) -> Vec<String> {
     paths.iter().map(|p| p.file_name().expect("name").to_string_lossy().into_owned()).collect()
 }
 

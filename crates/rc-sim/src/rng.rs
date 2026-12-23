@@ -18,16 +18,46 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// First line of a draw of a level's generator: while the comparison probe plays a scene, the
+/// generators a level has here draw from a single one, as in the game (`compare_probe.rs`). Empty
+/// outside the tests.
+macro_rules! level_draw {
+    ($rng:expr, $draw:ident($($arg:expr),*)) => {
+        #[cfg(test)]
+        if let Some(l) = $rng.level() {
+            return l.$draw($($arg),*);
+        }
+    };
+}
+pub(crate) use level_draw;
+
 /// Xoroshiro128++ generator and its draws (same formulas as the game).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), derive(Debug))]
 pub struct Rng {
     lo: u64,
     hi: u64,
+    #[cfg(test)]
+    level: Option<crate::compare_probe::LevelRandom>,
+}
+
+/// The text of the program delivered, which recorded fingerprints hold: nothing about the probe.
+#[cfg(test)]
+impl std::fmt::Debug for Rng {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rng").field("lo", &self.lo).field("hi", &self.hi).finish()
+    }
 }
 
 impl Rng {
     pub fn from_parts(lo: u64, hi: u64) -> Rng {
-        if lo | hi == 0 { Rng { lo: GOLDEN, hi: SILVER } } else { Rng { lo, hi } }
+        let (lo, hi) = if lo | hi == 0 { (GOLDEN, SILVER) } else { (lo, hi) };
+        Rng {
+            lo,
+            hi,
+            #[cfg(test)]
+            level: None,
+        }
     }
 
     /// 64-bit seed expanded then mixed.
@@ -47,8 +77,26 @@ impl Rng {
         Rng::new(n ^ 0x0123_4567_89AB_CDEFi64)
     }
 
+    /// The level whose shared generator it draws from, during a scene of the comparison probe.
+    #[cfg(test)]
+    pub(crate) fn level(&self) -> Option<crate::compare_probe::LevelRandom> {
+        self.level
+    }
+
+    #[cfg(test)]
+    pub(crate) fn follow(&mut self, level: Option<crate::compare_probe::LevelRandom>) {
+        self.level = level;
+    }
+
     pub fn parts(&self) -> (u64, u64) {
         (self.lo, self.hi)
+    }
+
+    /// A long the game draws on its level's generator (the seed of `/playsound`). Those of
+    /// [`Rng::next_long`] are parts of identifiers, which each entity draws on its own there.
+    pub(crate) fn next_level_long(&mut self) -> i64 {
+        level_draw!(self, next_long());
+        self.next_long()
     }
 
     pub fn next_long(&mut self) -> i64 {
@@ -61,6 +109,7 @@ impl Rng {
     }
 
     pub fn next_int(&mut self) -> i32 {
+        level_draw!(self, next_int());
         self.next_long() as i32
     }
 
@@ -69,6 +118,7 @@ impl Rng {
         if bound <= 0 {
             return 0;
         }
+        level_draw!(self, next_int_bound(bound));
         let b = bound as u64;
         let mut m = u64::from(self.next_int() as u32) * b;
         let mut frac = m & 0xFFFF_FFFF;
@@ -92,19 +142,23 @@ impl Rng {
     }
 
     pub fn next_float(&mut self) -> f32 {
+        level_draw!(self, next_float());
         self.bits(24) as f32 * 5.960_464_5e-8
     }
 
     pub fn next_double(&mut self) -> f64 {
+        level_draw!(self, next_double());
         self.bits(53) as f64 * f64::from(1.110_223e-16f32)
     }
 
     pub fn next_bool(&mut self) -> bool {
+        level_draw!(self, next_bool());
         self.next_long() & 1 != 0
     }
 
     /// Gaussian draw (Marsaglia polar method, no reserve kept between calls).
     pub fn next_gaussian(&mut self) -> f64 {
+        level_draw!(self, next_gaussian());
         loop {
             let a = 2.0 * self.next_double() - 1.0;
             let b = 2.0 * self.next_double() - 1.0;

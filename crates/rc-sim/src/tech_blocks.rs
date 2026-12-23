@@ -17,7 +17,7 @@ use rc_worldgen::template::{Mirror, Rot, StateTransforms, Template, transform, t
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, Kind, P, flag};
 use crate::commands::ents::E;
-use crate::mobs::jrand::JRand;
+use crate::mobs::jrand::{JRand, NO_SEED};
 use crate::nbtio::{int, set};
 use crate::server::Server;
 use crate::tr;
@@ -86,7 +86,7 @@ pub(crate) fn template_file(world: &std::path::Path, id: &str) -> Option<std::pa
 
 /// Randomness of a structure block or of `place template`: the given seed, or the clock for 0.
 fn create_random(seed: i64) -> JRand {
-    if seed == 0 { JRand::from_time(0x7e57) } else { JRand::new(seed) }
+    if seed == 0 { JRand::from_time(NO_SEED | 0x7e57) } else { JRand::new(seed) }
 }
 
 /// Settings of a placement into the live world (`place template`, structure block).
