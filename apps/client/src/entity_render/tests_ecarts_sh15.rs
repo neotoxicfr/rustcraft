@@ -435,16 +435,34 @@ fn shaders_read_the_images_of_the_game() {
         [size.width, size.height]
     };
     let (paintings, shields) = (size("minecraft:paintings"), size("minecraft:shield_patterns"));
-    let mut sizes = |k: &mut Kit, entity: &Entity, expected: &[[u32; 2]]| {
-        k.draw(entity);
-        let (image, _) = by_the_packs(k, &mut packs, format, Part::World);
+    let blocks = size("minecraft:blocks");
+    let mut shown = |k: &mut Kit, part: Part, expected: &[[u32; 2]]| {
+        let (image, _) = by_the_packs(k, &mut packs, format, part);
         let colors: BTreeSet<[u8; 4]> = image.as_chunks::<4>().0.iter().copied().filter(|p| *p != [255; 4]).collect();
-        let shown = |side: u32| (side as f32 / 1024.0 * 255.0).min(255.0);
+        let level = |side: u32| (side as f32 / 1024.0 * 255.0).min(255.0);
         let near = |color: &[u8; 4], [width, height]: &[u32; 2]| {
-            (f32::from(color[2]) - shown(*width)).abs() < 1.0 && (f32::from(color[1]) - shown(*height)).abs() < 1.0
+            (f32::from(color[2]) - level(*width)).abs() < 1.0 && (f32::from(color[1]) - level(*height)).abs() < 1.0
         };
         let all = colors.len() == expected.len() && colors.iter().zip(expected).all(|(c, size)| near(c, size));
         assert!(all, "{colors:?} instead of {expected:?}");
+    };
+
+    // The book of an enchanting table is in the atlas of the blocks, that of its screen in a file: in the same frame,
+    // the first one met does not give its image to the other.
+    let nothing = spawn(&k, "marker", 6, |_| {});
+    let root = Mat4::from_translation(Vec3::new(0.5, 65.0, 3.0)) * Mat4::from_rotation_y(0.4);
+    k.draw(&nothing);
+    assert!(k.r.push_book(root, 0xf0f0, 0.0, 0.1, 0.9, 1.0));
+    // In the world, like what the placed blocks have.
+    k.r.hand_from = std::array::from_fn(|i| k.r.instances[i].len());
+    k.r.begin_gui();
+    k.r.push_gui_book(root, 1.0, 0.1, 0.9);
+    shown(&mut k, Part::World, &[blocks]);
+    shown(&mut k, Part::Screen, &[[64, 32]]);
+
+    let mut sizes = |k: &mut Kit, entity: &Entity, expected: &[[u32; 2]]| {
+        k.draw(entity);
+        shown(k, Part::World, expected);
     };
 
     let bat = spawn(&k, "bat", 1, |_| {});

@@ -8,7 +8,8 @@ use super::*;
 use crate::pack_shaders::atlas::Atlases;
 use crate::pack_shaders::draws::{Layer, Phase, Sampling};
 use crate::pack_shaders::entities::{
-    self as materials, Image, Images, Look, Material, Stage, View, file_of, glint_matrix, sampling_of, sprite_of,
+    self as materials, Image, Images, Look, Material, Reader, Stage, View, file_of, glint_matrix, sampling_of,
+    sprite_of,
 };
 use crate::pack_shaders::pipelines::{Family, PackShaders};
 use crate::pack_shaders::vertices::Vertex;
@@ -30,9 +31,9 @@ pub(super) struct Handover {
     silhouettes: bool,
     /// How far the glint went, in images.
     pub glint: [f32; 2],
-    /// Images met so far, and those found under a pixel of the sheet, in an atlas of the boxes or not.
+    /// Images met so far, and those found under a pixel of the sheet by what reads it.
     images: Vec<Known>,
-    under: HashMap<([u32; 2], bool), Option<usize>>,
+    under: HashMap<([u32; 2], Reader), Option<usize>>,
     on_card: Option<Images>,
     lightmap: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// Atlases that the images were looked up in.
@@ -48,7 +49,7 @@ struct Known {
     name: String,
     /// In the sheet.
     rect: [f32; 4],
-    boxed: bool,
+    reader: Reader,
     made: Option<Image>,
 }
 
@@ -186,19 +187,23 @@ impl Handover {
         const QUAD: u32 = 0;
         const PAINTING: std::ops::Range<u32> = 6..42;
         let (src, rank) = (src & 15, src >> 4);
-        let (material, placed, boxed);
+        let (material, placed, reader);
         let mut inside_out = false;
         if src == 0 {
             let Some(model) = self.model(known.layers, first) else { return false };
             let layer = &known.layers[model];
             inside_out = layer.name.starts_with("minecraft:sulfur_cube");
-            boxed = layer.name.contains("shulker_box");
-            let image = self.find(known.atlas, middle(inst.rect), boxed);
+            reader = match layer.name.as_str() {
+                "minecraft:book#main" if part == SCREEN => Reader::ScreenBook,
+                name if name.contains("shulker_box") => Reader::ShulkerBox,
+                _ => Reader::Other,
+            };
+            let image = self.find(known.atlas, middle(inst.rect), reader);
             let name = image.map_or("", |image| self.images[image].name.as_str());
             let Some(found) = of_model(&layer.name, layer.equipment, pass, inst.light, name) else { return false };
             (material, placed) = found;
         } else if first == QUAD {
-            boxed = false;
+            reader = Reader::Other;
             placed = false;
             material = match pass {
                 0 => Material::Cutout,
@@ -207,17 +212,17 @@ impl Handover {
                 _ => return false,
             };
         } else if PAINTING.contains(&first) || known.frames.contains(&first) {
-            (material, placed, boxed) = (Material::SolidBehind, true, false);
+            (material, placed, reader) = (Material::SolidBehind, true, Reader::Other);
         } else if let Some(kind) = self.special(known.specials, first) {
-            boxed = kind == 6;
+            reader = if kind == 6 { Reader::ShulkerBox } else { Reader::Other };
             placed = false;
-            let image = self.find(known.atlas, middle(inst.rect), boxed);
+            let image = self.find(known.atlas, middle(inst.rect), reader);
             let name = image.map_or("", |image| self.images[image].name.as_str());
             material = of_special(kind, pass, inst.light, name);
         } else {
             return false;
         }
-        let image = if inst.rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(inst.rect), boxed) };
+        let image = if inst.rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(inst.rect), reader) };
         // What blends is drawn by its order in the game, the bodies then what they wear or what shines on them; the
         // inside of a sulfur cube comes before the bodies. What does not blend follows what lies at the same place.
         let last = self.taken[part].last();
@@ -251,7 +256,7 @@ impl Handover {
         let material = if silhouette_is_culled(pass) { Material::ShapeCulled } else { Material::Shape };
         // A face of a moving block has the light of its corners there, and its vertices their place in the sheet.
         let rect = if inst.light & LIGHT_CORNERS != 0 { PLACED_BY_FACE } else { inst.rect };
-        let image = if rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(rect), false) };
+        let image = if rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(rect), Reader::Other) };
         let inst = Instance { rect, light: 0xf0f0, overlay: 10 << 16, ..inst };
         self.silhouettes = true;
         self.taken[SILHOUETTES].push(Taken { src, first, count, inst, material, image, order: 0, placed: false });
@@ -279,15 +284,15 @@ impl Handover {
     }
 
     /// Image under a pixel of the sheet.
-    fn find(&mut self, atlas: &crate::entity_atlas::EntityAtlas, pixel: [f32; 2], boxed: bool) -> Option<usize> {
-        let key = (pixel.map(|c| c.max(0.0) as u32), boxed);
+    fn find(&mut self, atlas: &crate::entity_atlas::EntityAtlas, pixel: [f32; 2], reader: Reader) -> Option<usize> {
+        let key = (pixel.map(|c| c.max(0.0) as u32), reader);
         if let Some(found) = self.under.get(&key) {
             return *found;
         }
         let found = atlas.at(pixel).map(|(name, rect)| {
-            let same = |known: &Known| known.rect == rect && known.boxed == boxed;
+            let same = |known: &Known| known.rect == rect && known.reader == reader;
             self.images.iter().position(same).unwrap_or_else(|| {
-                self.images.push(Known { name: name.to_owned(), rect, boxed, made: None });
+                self.images.push(Known { name: name.to_owned(), rect, reader, made: None });
                 self.images.len() - 1
             })
         });
@@ -317,7 +322,7 @@ impl Handover {
         if known.made.is_some() {
             return;
         }
-        let of_atlas = sprite_of(&known.name, known.boxed).and_then(|(atlas, sprite)| {
+        let of_atlas = sprite_of(&known.name, known.reader).and_then(|(atlas, sprite)| {
             let (atlas, view) = from.atlases?.get(atlas)?;
             let place = atlas.uv(atlas.sprite(&sprite));
             Some(Image { view: view.clone(), sampling: Sampling::default(), place })
@@ -390,7 +395,7 @@ impl EntityRenderer {
         // The glints, first of all: they go with other images.
         let glints = ["#glint", "#glint_armor"].map(|name| {
             let rect = self.atlas.placed(name)?;
-            kept.find(&self.atlas, middle(rect), false)
+            kept.find(&self.atlas, middle(rect), Reader::Other)
         });
         kept.on_card.get_or_insert_with(|| Images::new(device, queue));
         let seen = || (lightmap.clone(), lightmap.create_view(&Default::default()));
@@ -477,7 +482,7 @@ impl EntityRenderer {
             let moved = if moves { [u, v].map(|c| c as f32 / 65535.0) } else { [0.0; 2] };
             let mask = eaten.then(|| {
                 let [x, y] = halves(inst.overlay).map(f32::from);
-                kept.find(from.atlas, [inst.rect[0] + x + 0.5, inst.rect[1] + y + 0.5], false)
+                kept.find(from.atlas, [inst.rect[0] + x + 0.5, inst.rect[1] + y + 0.5], Reader::Other)
             });
             let look = Vertex {
                 color: inst.color.to_le_bytes(),
@@ -503,7 +508,7 @@ impl EntityRenderer {
                 let pixels = corners.map(|(_, uv)| [x + uv[0] * w, y + uv[1] * h]);
                 let of_face = |kept: &mut Handover| {
                     let across = |i: usize| (pixels[0][i] + pixels[2][i]) / 2.0;
-                    kept.find(from.atlas, [across(0), across(1)], false)
+                    kept.find(from.atlas, [across(0), across(1)], Reader::Other)
                 };
                 let Some(image) = image.or_else(|| of_face(kept)) else { return };
                 kept.make(image, from);
@@ -547,7 +552,7 @@ impl EntityRenderer {
     /// Shadows on the ground: a face over each block.
     fn place_shadows(&self, kept: &mut Handover, from: &mut Source<'_>, view: &View<'_>, faces: &mut Faces) {
         let rect = self.atlas.placed("misc/shadow").filter(|_| !self.shadow_verts.is_empty());
-        let Some(image) = rect.and_then(|rect| kept.find(&self.atlas, middle(rect), false)) else { return };
+        let Some(image) = rect.and_then(|rect| kept.find(&self.atlas, middle(rect), Reader::Other)) else { return };
         kept.make(image, from);
         let Some(made) = &kept.images[image].made else { return };
         let key = Key { material: Material::Shadow, image, mask: None, moved: [0.0; 2] };
@@ -572,7 +577,7 @@ impl EntityRenderer {
     fn place_beams(&self, kept: &mut Handover, from: &mut Source<'_>, view: &View<'_>, faces: &mut Faces) {
         for (list, material) in [(FREE_BEAM, Material::CrystalBeam), (FREE_GBEAM, Material::Cutout)] {
             for six in self.free_verts[list].as_chunks::<6>().0 {
-                let Some(image) = kept.find(&self.atlas, middle(six[0].rect), false) else { continue };
+                let Some(image) = kept.find(&self.atlas, middle(six[0].rect), Reader::Other) else { continue };
                 kept.make(image, from);
                 let Some(made) = &kept.images[image].made else { continue };
                 let corner = |i: usize| {

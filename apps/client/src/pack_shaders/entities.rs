@@ -321,9 +321,19 @@ fn far_to_near(vertices: &[Vertex], flat: bool) -> Vec<u32> {
     order
 }
 
-/// Atlas of the game that holds the image `name` of our sheet, and its name there; `None`: a file of its own. `boxed`:
-/// for a shulker box, which shares its images with the shulkers but reads them there.
-pub(crate) fn sprite_of(name: &str, boxed: bool) -> Option<(&'static str, String)> {
+/// What reads an image that the game does not always read from the same place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Reader {
+    /// Shares its images with the shulkers, but reads them in an atlas.
+    ShulkerBox,
+    /// The book of the enchanting screen: the file, where the books of the world read an atlas.
+    ScreenBook,
+    Other,
+}
+
+/// Atlas of the game that holds the image `name` of our sheet for `reader`, and its name there; `None`: a file of its
+/// own.
+pub(crate) fn sprite_of(name: &str, reader: Reader) -> Option<(&'static str, String)> {
     match name {
         "#fire_0" => return Some(("minecraft:blocks", "minecraft:block/fire_0".into())),
         "#fire_1" => return Some(("minecraft:blocks", "minecraft:block/fire_1".into())),
@@ -340,10 +350,11 @@ pub(crate) fn sprite_of(name: &str, boxed: bool) -> Option<(&'static str, String
     let (namespace, path) = name.split_once(':').unwrap_or(("minecraft", name));
     let atlas = match path.strip_prefix("entity/")?.split_once('/')? {
         ("chest", _) => "minecraft:chests",
-        ("shulker", _) if boxed => "minecraft:shulker_boxes",
+        ("shulker", _) if reader == Reader::ShulkerBox => "minecraft:shulker_boxes",
         ("banner", _) => "minecraft:banner_patterns",
         ("shield", _) => "minecraft:shield_patterns",
         ("decorated_pot", _) => "minecraft:decorated_pot",
+        ("enchantment", "enchanting_table_book") if reader == Reader::ScreenBook => return None,
         ("conduit", _) | ("bell", "bell_body") | ("enchantment", "enchanting_table_book") => "minecraft:blocks",
         _ => return None,
     };
@@ -394,7 +405,7 @@ mod tests {
 
     #[test]
     fn images_are_read_where_the_game_keeps_them() {
-        let sprite = |name, boxed| sprite_of(name, boxed).map(|(atlas, sprite)| format!("{atlas} {sprite}"));
+        let sprite = |name, reader| sprite_of(name, reader).map(|(atlas, sprite)| format!("{atlas} {sprite}"));
         for (name, expected) in [
             ("entity/chest/normal", Some("minecraft:chests minecraft:entity/chest/normal")),
             ("mine:entity/chest/x", Some("minecraft:chests mine:entity/chest/x")),
@@ -406,10 +417,17 @@ mod tests {
             ("entity/shulker/shulker_red", None),
             ("#skin", None),
         ] {
-            assert_eq!(sprite(name, false).as_deref(), expected, "{name}");
+            assert_eq!(sprite(name, Reader::Other).as_deref(), expected, "{name}");
         }
-        let boxed = sprite("entity/shulker/shulker_red", true);
+        let boxed = sprite("entity/shulker/shulker_red", Reader::ShulkerBox);
         assert_eq!(boxed.as_deref(), Some("minecraft:shulker_boxes minecraft:entity/shulker/shulker_red"));
+        let book = "entity/enchantment/enchanting_table_book";
+        let in_the_world = sprite(book, Reader::Other);
+        assert_eq!(
+            in_the_world.as_deref(),
+            Some("minecraft:blocks minecraft:entity/enchantment/enchanting_table_book")
+        );
+        assert_eq!(sprite(book, Reader::ScreenBook), None);
 
         for (name, expected) in [
             ("entity/zombie/zombie", Some("assets/minecraft/textures/entity/zombie/zombie.png")),
