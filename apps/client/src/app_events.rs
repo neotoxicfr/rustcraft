@@ -461,7 +461,7 @@ impl App {
                 let view =
                     environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
                 self.block_entities.load_chunk(x, z, &c.block_entities, |x, y, z| view.state(x, y, z));
-                self.tech.load_chunk(x, z, &c.block_entities);
+                self.tech.load_chunk(x, z, c.block_entities);
                 self.world.touch_with_neighbors(x, z);
                 if let Some(col) = self.world.grid.get(x, z) {
                     let b = weather::Blocking { data: &self.data, phys: &self.phys };

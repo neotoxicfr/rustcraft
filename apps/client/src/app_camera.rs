@@ -230,7 +230,9 @@ impl App {
             (None, 3) => self.hud.spectator_aim,
             _ => self.inventory.hotbar(self.hud.selected).is_some_and(|s| {
                 let v = item_use::ItemView::new(s, &self.data, &self.act.ids);
-                v.can_break(&self.data, &self.act.tags, state) || v.can_place_on(&self.data, &self.act.tags, state)
+                let block_data = |p: [i32; 3]| self.known_block_data(p);
+                let block = item_use::TestedBlock { state, pos, block_data: &block_data, memory: &self.act.adventure };
+                v.can_break(&self.data, &self.act.tags, &block) || v.can_place_on(&self.data, &self.act.tags, &block)
             }),
         };
         // Air has an empty shape: discarded with it.

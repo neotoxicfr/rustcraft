@@ -164,6 +164,8 @@ pub(crate) mod brush;
 pub mod minecart;
 pub mod boat; // boats and rafts, a kind of the minecarts' vehicle structure
 
+pub use blocks::adventure::value_rank;
+pub use blocks::entities::block_entity_id;
 pub use blocks::fluid::shape_face_full;
 pub use blocks::piston_plan::{MovingBlock, PistonReplay, PistonWorld, ReplayOp, ReplayWorld};
 pub use blocks::redstone::{button_sound, openable_sound_name};

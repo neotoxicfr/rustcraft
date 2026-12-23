@@ -276,7 +276,7 @@ pub(crate) struct Entities {
 }
 
 /// Block-entity id of a block (those the behaviours create).
-pub(crate) fn block_entity_id(block: &str) -> Option<&'static str> {
+pub fn block_entity_id(block: &str) -> Option<&'static str> {
     let n = block.strip_prefix("minecraft:").unwrap_or(block);
     Some(match n {
         "comparator" => "minecraft:comparator",
