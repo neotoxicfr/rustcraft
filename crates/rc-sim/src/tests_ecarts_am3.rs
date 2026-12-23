@@ -232,6 +232,57 @@ fn the_saved_light_of_a_neighbour_leaves_a_dark_seam_until_a_block_changes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What a block adds to a neighbour read with its light, while the chunk still waits for another
+/// one, stays in the chunk when that one comes; the light the neighbour was read with stays out,
+/// but for the cells where it went down in between.
+#[test]
+fn light_added_next_to_an_incomplete_chunk_is_kept_when_it_is_completed() {
+    let (mut s, dir) = flat_world("added-light");
+    build_hall(&mut s);
+    // Torches of the west neighbour at the border: the one of the hall, and one to be put out for a
+    // while. In between, a wall keeps the lights apart.
+    let read = [63 * 16 - 1, -60, 62 * 16 + 8];
+    let put_out = [63 * 16 - 1, -60, 63 * 16 + 8];
+    let added = [63 * 16 - 1, -60, 63 * 16 - 1];
+    put(&mut s, put_out, "minecraft:glowstone");
+    for z in [63 * 16 - 4, 63 * 16 + 3] {
+        for (x, y) in (-16..16).flat_map(|x| (-60..-50).map(move |y| (x, y))) {
+            put(&mut s, [63 * 16 + x, y, z], "minecraft:stone");
+        }
+    }
+    let ticks = |s: &mut Server| {
+        for _ in 0..3 {
+            s.game_tick();
+            s.tick += 1;
+        }
+    };
+    ticks(&mut s);
+    let mut s = reopened(s, &dir, |dir| {
+        for z in [62, 63] {
+            rewrite(dir, (63, z), |root| nbtio::remove(root, "isLightOn"));
+        }
+    });
+    // Every neighbour of the two unlit chunks but those of the east.
+    let east = [(64, 61), (64, 62), (64, 63), (64, 64)];
+    let there: Vec<_> = square((60, 60), (67, 65)).into_iter().filter(|c| !east.contains(c)).collect();
+    s.load_now(&there);
+    let beside = |s: &Server, at: P| s.light_at([at[0] + 1, at[1], at[2]], false);
+    assert!(!is_marked_lit(&s, (63, 62)) && !is_marked_lit(&s, (63, 63)), "final light without a neighbour");
+    assert_eq!([read, put_out].map(|at| beside(&s, at)), [0, 0], "saved light crossed the border");
+    put(&mut s, added, "minecraft:glowstone");
+    put(&mut s, put_out, "minecraft:stone");
+    ticks(&mut s);
+    put(&mut s, put_out, "minecraft:glowstone");
+    ticks(&mut s);
+    assert_eq!([added, put_out].map(|at| beside(&s, at)), [14, 14], "light of the changed blocks");
+    s.load_now(&east);
+    assert!(is_marked_lit(&s, (63, 62)) && is_marked_lit(&s, (63, 63)), "not lit");
+    assert_eq!([added, put_out].map(|at| beside(&s, at)), [14, 14], "lost when the last neighbour came");
+    assert_eq!(beside(&s, read), 0, "the light it was read with came in");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The surface of a world of before 1.18 is left at the first step of the generation, its blocks
 /// kept: a player who comes back from the Nether finds the old portal, no second one is built.
 #[test]

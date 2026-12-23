@@ -12,12 +12,15 @@
 //! now comes from the chunk (`docs/specs/anvil-world.md`, § 4.4).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use hashbrown::{HashMap, HashSet};
 use rayon::prelude::*;
 use rc_proto::nbt::Nbt;
+use rc_world::LightLayer;
 
 use crate::chunk::Chunk;
+use crate::play::implied_sky;
 use crate::server::Server;
 
 type Pos = (i32, i32);
@@ -100,6 +103,40 @@ impl Server {
         brightened
     }
 
+    /// Before a relight around `changes` (world coordinates): the light of the chunks it may change
+    /// that were read with theirs and have a neighbour absent or still to be completed. Shared, not
+    /// copied; [`Server::keep_light_read`] takes it back afterwards.
+    pub(crate) fn light_next_to_unlit(&self, changes: &[[i32; 3]]) -> Vec<(Pos, Sheets)> {
+        let mut columns: Vec<Pos> = changes.iter().map(|p| (p[0] >> 4, p[2] >> 4)).collect();
+        columns.sort_unstable();
+        columns.dedup();
+        let mut reached: Vec<Pos> = around(&columns).collect();
+        reached.sort_unstable();
+        reached.dedup();
+        let unlit = |p: Pos| around(&[p]).any(|q| self.loaded(q).is_none_or(|c| !c.light_on));
+        reached
+            .into_iter()
+            .filter_map(|p| Some((p, self.loaded(p).filter(|c| c.light_read)?)))
+            .filter(|&(p, _)| unlit(p))
+            .map(|(p, c)| (p, (c.sky.clone(), c.block.clone())))
+            .collect()
+    }
+
+    /// After that relight: what it added in these chunks is to enter the neighbour once it is lit
+    /// again, so the light they were read with is set apart. Where the light went down, the game
+    /// clears the cell and lets light in again: nothing there counts as read any more.
+    pub(crate) fn keep_light_read(&mut self, before: &[(Pos, Sheets)]) {
+        for (p, before) in before {
+            let Some(Some(c)) = self.chunks.get_mut(p) else { continue };
+            if same_sheets(&before.0, &c.sky) && same_sheets(&before.1, &c.block) {
+                continue;
+            }
+            let read = c.light_before.get_or_insert_with(|| Box::new(before.clone()));
+            forget_lowered(&mut read.0, &before.0, &c.sky, true);
+            forget_lowered(&mut read.1, &before.1, &c.block, false);
+        }
+    }
+
     fn loaded(&self, p: Pos) -> Option<&Chunk> {
         self.chunks.get(&p).and_then(Option::as_deref)
     }
@@ -139,6 +176,43 @@ impl Server {
         self.to_audience(holders, || {
             let _ = self.send(rc_client::Event::LightUpdate { x: p.0, z: p.1, light });
         });
+    }
+}
+
+fn same_sheets(a: &[LightLayer], b: &[LightLayer]) -> bool {
+    a.iter().zip(b).all(|(a, b)| match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    })
+}
+
+/// Darkens in `read` the cells whose light is lower `now` than `before`.
+fn forget_lowered(read: &mut [LightLayer], before: &[LightLayer], now: &[LightLayer], sky: bool) {
+    // A missing sheet as the game reads it.
+    let sheet = |sheets: &[LightLayer], i: usize| match &sheets[i] {
+        Some(s) => s.clone(),
+        None if sky => implied_sky(sheets, i),
+        None => rc_world::zero_layer(),
+    };
+    for i in 0..now.len() {
+        let (was, is) = (sheet(before, i), sheet(now, i));
+        if was == is {
+            continue;
+        }
+        let mut kept = sheet(read, i);
+        let bytes = Arc::make_mut(&mut kept);
+        for ((kept, was), is) in bytes.iter_mut().zip(&was[..]).zip(&is[..]) {
+            for half in [0x0f, 0xf0] {
+                if is & half < was & half {
+                    *kept &= !half;
+                }
+            }
+        }
+        // The missing sheets under this one go on reading what they did.
+        if sky && i > 0 && read[i - 1].is_none() {
+            read[i - 1] = Some(implied_sky(read, i - 1));
+        }
+        read[i] = Some(kept);
     }
 }
 

@@ -104,7 +104,8 @@ pub struct Chunk {
     /// Its light is the one it was saved with: it does not enter a neighbour saved without light
     /// (`relight_on_load.rs`).
     pub light_read: bool,
-    /// With `light_read`: the light as read, once a neighbour has brightened it.
+    /// With `light_read`: what is left of the light as read, once a neighbour has brightened it or a
+    /// block changed next to a chunk still to be lit.
     pub light_before: Option<Box<rc_light::LightSheets>>,
     /// Network identifier and longs (disk format = network format).
     pub heightmaps: Vec<(i32, Box<[i64]>)>,

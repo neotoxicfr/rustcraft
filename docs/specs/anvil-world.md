@@ -256,7 +256,10 @@ game waits for the 8 first.
   its own sources spread into it and into its neighbours, stopping at a cell that already has as much
   light. The light a neighbour was read with does not come in: next to its torch, or under a roof open on
   its side, the chunk keeps a **dark seam**, sent to the players and saved like that. Light a neighbour
-  received or computed since then does come in, and so does that of a neighbour just generated.
+  received or computed since then does come in, and so does that of a neighbour just generated: a furnace
+  lit in the neighbour while the chunk still waits for its other neighbours keeps lighting it. Where the
+  light of the neighbour goes down, the game clears the cells and lets light in again; what they hold
+  afterwards comes in too, even if it was there before.
 - **How long the seam stays**: in the game, until a block whose light properties change next to it pulls
   the light in, and only where that light reaches. Here the relight after a change computes its whole
   zone (15 blocks around) again, so a change nearby is enough and the zone is complete.

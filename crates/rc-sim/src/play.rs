@@ -335,6 +335,8 @@ pub(crate) struct RelightInput {
     pub sky_local: Option<Vec<[i32; 3]>>,
     /// Layers created: (column x, column z, layer position, sky).
     pub created: Vec<(i32, i32, i32, bool)>,
+    /// Light of the chunks next to one to be lit again ([`Server::light_next_to_unlit`]).
+    pub next_to_unlit: Vec<((i32, i32), rc_light::LightSheets)>,
 }
 
 /// What the engine computed: the columns whose light changed (old path, `sky_list` and
@@ -1413,6 +1415,7 @@ impl Server {
         let height = self.dim.height.sections as i32 * 16;
         let n = self.dim.height.sections + 2;
         let has_sky = self.dim_kind().sky;
+        let next_to_unlit = self.light_next_to_unlit(relight);
         // Missing layers around the changes: those the game would read in their place. Created:
         // (column, layer position, sky), signaled like the game (section and 26 neighbors). A world
         // without sky gets no sky layer: the game has no sky light engine there, so none is sent
@@ -1461,7 +1464,7 @@ impl Server {
         let local: Vec<[i32; 3]> = relight.iter().map(|p| [p[0], p[1] - min_y, p[2]]).collect();
         light_trace(&self.chunks, &self.dim.name, height, has_sky, self.data.state_bits() as u8, self.tick, &local);
         let sky_local: Option<Vec<[i32; 3]>> = o.sky_list.then(|| sky.iter().map(|p| [p[0], p[1] - min_y, p[2]]).collect());
-        RelightInput { o, height, has_sky, n, local, sky_local, created }
+        RelightInput { o, height, has_sky, n, local, sky_local, created, next_to_unlit }
     }
 
     /// Last part of a relight, once its layers are in the server's chunks: touched columns marked
@@ -1473,6 +1476,7 @@ impl Server {
         relit: Relit,
         frozen: Option<&crate::light_async::Frozen>,
     ) {
+        self.keep_light_read(&input.next_to_unlit);
         let keeps = |s: &Self, x: i32, z: i32| match frozen {
             None => !s.holders_of_chunk((x, z)).is_empty(),
             Some(f) => f.keeps(x, z),
