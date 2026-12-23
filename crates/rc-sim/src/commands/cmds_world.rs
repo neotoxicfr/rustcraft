@@ -608,7 +608,7 @@ impl Server {
         let r = match w.get(1).copied() {
             Some("get") => {
                 let size = b.size;
-                self.ok_with(s, |_| tr!("commands.worldborder.get", format!("{size:.0}")));
+                self.ok_with(s, |_| tr!("commands.worldborder.get", super::text::fixed(size, 0)));
                 return Ok((size + 0.5).floor() as i32);
             }
             Some("center") => {
@@ -632,13 +632,13 @@ impl Server {
                         return Err(Fail(tr!("commands.worldborder.damage.amount.failed")));
                     }
                     b.damage = v;
-                    self.ok_with(s, |_| tr!("commands.worldborder.damage.amount.success", format!("{v:.2}")));
+                    self.ok_with(s, |_| tr!("commands.worldborder.damage.amount.success", f2(f64::from(v))));
                 } else {
                     if b.buffer == v {
                         return Err(Fail(tr!("commands.worldborder.damage.buffer.failed")));
                     }
                     b.buffer = v;
-                    self.ok_with(s, |_| tr!("commands.worldborder.damage.buffer.success", format!("{v:.2}")));
+                    self.ok_with(s, |_| tr!("commands.worldborder.damage.buffer.success", f2(f64::from(v))));
                 }
                 v as i32
             }
@@ -689,7 +689,7 @@ impl Server {
                     b.lerp = None;
                     b.size = target;
                 }
-                let dist = format!("{target:.1}");
+                let dist = super::text::fixed(target, 1);
                 if t > 0 {
                     let _ = self.send(Event::Border(rc_proto_v777::border::BorderPacket::Lerp {
                         old_size: old,
@@ -713,7 +713,7 @@ impl Server {
 }
 
 fn secs(t: i32) -> String {
-    format!("{:.2}", f64::from(t) / 20.0)
+    f2(f64::from(t) / 20.0)
 }
 
 impl Server {
