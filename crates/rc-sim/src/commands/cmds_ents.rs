@@ -1175,6 +1175,7 @@ mod debug_tests {
             uuid,
             info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         let s = match Server::open(opts, uuid, Arc::new(data), peer, Arc::new(AtomicBool::new(false))) {
             Ok(s) => s,

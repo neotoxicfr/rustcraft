@@ -140,7 +140,7 @@ fn opening_steps_go_on_without_a_menu_tick() {
         std::thread::yield_now();
         actions = front.poll(&gui);
     }
-    assert_eq!(actions, [Action::OpenWorld(dir, false)]);
+    assert_eq!(actions, [Action::OpenWorld(dir, crate::world_list::Opening::Normal)]);
     assert!(front.poll(&gui).is_empty(), "handed over once");
 }
 
