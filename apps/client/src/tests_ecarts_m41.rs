@@ -487,6 +487,8 @@ fn without_a_voice_the_button_is_off() {
     menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
     menus.key(&s.gui, &mut o, KeyCode::Enter, NONE);
     assert_eq!(o.i("narrator"), 0);
+    let heard = Ears::new().hear(&s.gui.lang, KEYBOARD, |out| menus.narrate(&s.gui, &o, false, out));
+    assert!(!heard.contains(&s.t("options.narrator")), "Tab goes past it: {heard}");
     let label = crate::menus::narrator_label(&s.gui.lang, &o, false);
     assert_eq!(label, s.value("options.narrator", "options.narrator.notavailable"));
 }
@@ -932,6 +934,79 @@ fn a_message_is_said_when_it_is_shown() {
     chat.settings.visibility = 2;
     chat.add(text("Welcome"), ChatTag::System);
     assert_eq!(told(&mut chat), []);
+    // Those of the client's own local network are shown and said whatever the visibility.
+    let before = chat.visible_messages();
+    for key in ["menu.multiplayerOptions.publish.stopped", "commands.publish.failed"] {
+        chat.add(Component::translate(key, Vec::new()), ChatTag::System);
+        assert_eq!(told(&mut chat)[0].0, Some(Source::System));
+    }
+    assert_eq!(chat.visible_messages(), before + 2);
+}
+
+/// Ctrl+B in the creative inventory: the tab of the search makes the field take what is typed, but only
+/// a click makes it the component of the screen with the focus.
+#[test]
+fn the_search_of_the_creative_screen_holds_the_shortcut_once_clicked() {
+    use rc_data::CreativeKind::{Category, Search};
+    let mut data = rc_data::VersionData::default();
+    for kind in [Search, Category] {
+        data.creative.tabs.push(rc_data::CreativeTab { kind, ..Default::default() });
+    }
+    let mut c = crate::creative_screen::CreativeScreen::default();
+    let click = |c: &mut crate::creative_screen::CreativeScreen, x: f32| c.search_press((0, 0), (x, 10.0), false, false);
+    assert_eq!(c.kind(&data), Search);
+    assert!(!c.typing(&data), "tab shown");
+    assert!(!click(&mut c, 10.0) && !c.typing(&data), "beside the field");
+    assert!(click(&mut c, 100.0) && c.typing(&data));
+    // Another tab hides it, coming back shows it with its focus.
+    c.select(&data, 1, &[]);
+    assert!(!c.typing(&data));
+    c.select(&data, 0, &[]);
+    assert!(c.typing(&data));
+    // Laid out again, or opened again: a new field.
+    c.laid_out_again(&data, &[]);
+    assert!(!c.typing(&data));
+    click(&mut c, 100.0);
+    let params = crate::creative::Params { features: Vec::new(), permission: false, generation: 0 };
+    c.open_remembered_tab(&data, &Default::default(), params, &[]);
+    c.tab = 0;
+    assert!(!c.typing(&data), "opened again");
+}
+
+/// Social interactions, a search nobody matches: the action of a tab clicked comes before the focus
+/// leaves the field, so "nobody found" is only said when the tab already had the focus.
+#[test]
+fn a_tab_clicked_while_searching_does_not_say_that_nobody_was_found() {
+    let Some(s) = Stage::new() else { return };
+    // Identifier of this test only: the hidden players are shared by the whole process.
+    let uuid = 0x4d34_3100_0000_4000_8000_0000_0000_0001;
+    rc_client::chat::set_hidden(uuid, true);
+    let mut o = options(1);
+    let searching = |o: &mut Options| {
+        let mut menus = Menus::new(Vec::new());
+        menus.world.set_players(vec![crate::world_options::Player { uuid, name: "Amy".into() }]);
+        menus.open(Id::Social, false);
+        menus.typed(&s.gui, o, "zzz");
+        menus
+    };
+    let said = |actions: Vec<crate::menus::Action>| -> Vec<String> {
+        let text = |a| if let crate::menus::Action::Say(t) = a { Some(t) } else { None };
+        actions.into_iter().filter_map(text).collect()
+    };
+    let nobody = s.t("gui.socialInteractions.search_empty");
+    const HIDDEN: (f32, f32) = (140.0, 55.0);
+    const BLOCKED: (f32, f32) = (210.0, 55.0);
+    let click = |menus: &mut Menus, o: &mut Options, m| said(menus.press(&s.gui, o, m, 0, false));
+    let mut menus = searching(&mut o);
+    assert_eq!(click(&mut menus, &mut o, HIDDEN), [""; 0], "someone is hidden");
+    assert_eq!(click(&mut menus, &mut o, HIDDEN), [nobody.as_str()], "the tab had the focus");
+    let mut menus = searching(&mut o);
+    assert_eq!(click(&mut menus, &mut o, BLOCKED), [s.t("gui.socialInteractions.empty_blocked")]);
+    // By the keyboard: from the field back to the tab before it.
+    let mut menus = searching(&mut o);
+    assert_eq!(said(menus.key(&s.gui, &mut o, KeyCode::Tab, ModifiersState::SHIFT)), [""; 0]);
+    assert_eq!(said(menus.key(&s.gui, &mut o, KeyCode::Enter, NONE)), [nobody]);
+    rc_client::chat::set_hidden(uuid, false);
 }
 
 #[test]

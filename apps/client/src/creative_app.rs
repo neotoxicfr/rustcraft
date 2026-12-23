@@ -318,6 +318,9 @@ impl App {
                     return true;
                 }
                 if !search {
+                    if k == KeyCode::Tab {
+                        self.creative_ui.lose_focus();
+                    }
                     // Game keys (close, chat, drop, digits): physical code, even
                     // with Ctrl (Ctrl + Drop drops the whole stack).
                     let Some(k) = crate::widgets::physical_key(event) else { return true };

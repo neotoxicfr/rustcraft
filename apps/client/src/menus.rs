@@ -1334,6 +1334,7 @@ impl Menus {
         }
         let mut ev = Vec::new();
         if let Some(s) = self.stack.last_mut() {
+            self.world.searching = s.panel.typing();
             s.panel.press(m, button, shift, &mut ev);
         }
         self.handle(gui, o, ev)
@@ -1405,7 +1406,10 @@ impl Menus {
         }
         let mut ev = Vec::new();
         let used = match self.stack.last_mut() {
-            Some(s) => s.panel.key(k, mods, &mut ev),
+            Some(s) => {
+                self.world.searching = s.panel.typing();
+                s.panel.key(k, mods, &mut ev)
+            }
             None => return Vec::new(),
         };
         let mut out = self.handle(gui, o, ev);

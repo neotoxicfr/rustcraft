@@ -140,7 +140,7 @@ impl App {
                 Some(Overlay::Op(op)) => op.edits_directly(),
                 _ => false,
             },
-            Some(On::Creative) => self.creative_ui.kind(&self.data) == rc_data::CreativeKind::Search,
+            Some(On::Creative) => self.creative_ui.typing(&self.data),
             Some(On::Container) => crate::screens_work::names_an_item(&self.inventory),
             _ => false,
         }

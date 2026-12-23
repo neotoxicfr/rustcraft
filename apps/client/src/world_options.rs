@@ -104,6 +104,9 @@ pub struct World {
     pub(crate) edits: Vec<(String, String)>,
     // Social interactions: tab (0 all, 1 hidden, 2 blocked), players shown.
     social_page: u8,
+    /// The search field had the focus before the last input: the action of a button clicked comes
+    /// before the focus leaves the field.
+    pub(crate) searching: bool,
     shown: Vec<u128>,
     /// Tab and lower-case search the players shown were chosen for; `None`: to choose.
     shown_for: Option<(u8, String)>,
@@ -1455,7 +1458,7 @@ pub(crate) fn handle(
         }
         (Id::Social, Event::Press(b)) if (S_TAB..S_TAB + 3).contains(b) => {
             w.social_page = (b - S_TAB) as u8;
-            out.extend(narration::empty_page(gui, w, search, false).map(Action::Say));
+            out.extend(narration::empty_page(gui, w, search, w.searching).map(Action::Say));
             w.shown_for = None;
             Step::Rebuild
         }
@@ -1753,6 +1756,7 @@ impl crate::App {
             && self.session.link.names.phase() == rc_data::Phase::Configuration
         {
             self.narrator.clear(&self.options);
+            self.chat.told.clear(); // received before: cut with the rest
             self.menus.close_all();
             if crate::dialog::leaves_with_the_world(self.exact.dialog.as_ref()) {
                 self.leave_screen();

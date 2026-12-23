@@ -48,6 +48,9 @@ Without a voice the buttons of the option are inactive and read `options.narrato
 - Needs a voice, `narratorHotkey`, and no one-line field being typed in. Only a field that belongs to the
   screen itself counts: inside a list (number of a game rule) the shortcut works while typing, and so it
   does in a book or a field of several lines.
+- Creative inventory: the search tab makes its field take what is typed without giving it the focus of the
+  screen. The shortcut works there until the field is clicked, then no more in that tab until the screen is
+  laid out or opened again, or Tab is pressed in another tab.
 - Next value, saved, shown by the button of the open screen. The key then goes on to the screen or the game.
 - Turning the narrator on over an open screen says the value, not the screen: what has been said is
   remembered even while the option is off (§ 5).
@@ -118,6 +121,9 @@ counts the components of the row, inactive ones included. Each row remembers the
 Lists of choices: the row under the mouse, otherwise the chosen one: `narrator.position.list`, the text of
 the row (`narrator.select`), and `narration.selection.usage` if the list is focused.
 
+A flat world layer whose block has no item (air; water and lava have their bucket) has an empty text: only its
+rank is read.
+
 ## 7. Screens that add to their title
 
 - Title and message: alerts, confirmations, disconnection, warnings, experiments, backups.
@@ -145,10 +151,15 @@ At once:
 | Jukebox song | `record.nowPlaying` |
 | Creative toolbar saved | `inventory.hotbarSaved` |
 | Player hidden or shown in the chat | the line written in the chat |
+| Social interactions, tab chosen or search changed | `gui.socialInteractions.search_empty` if nobody matches the search and its field has not the focus, else `.empty_hidden` or `.empty_blocked` |
 
-Queued: F3 feedback, screenshots, opening, failure and closing of the local network (written in our chat by
-the integrated server), demo help, server found on the local network (`multiplayer.lan.server_found`, if its
-row is in view); `block.minecraft.spawn.not_valid`, with the rights of a system message of the chat.
+A tab of the social interactions acts before a click takes the focus from the search field, which has it from the
+opening: "nobody found" is then not said. With the keyboard, or a second click, it is.
+
+Queued: F3 feedback, screenshots, opening, failure and closing of the local network (sent to our chat by the
+integrated server, but messages of the client: shown and said whatever the chat visibility), demo help, server
+found on the local network (`multiplayer.lan.server_found`, if its row is in view);
+`block.minecraft.spawn.not_valid`, with the rights of a system message of the chat.
 
 A text the client writes itself above the hotbar goes through `Chat::action_bar` and one it writes in the
 chat through `Chat::add_client`: both are said without anything more to do.

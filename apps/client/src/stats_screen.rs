@@ -98,7 +98,7 @@ fn block_of_item(item: &str, is_block: impl Fn(&str) -> bool) -> Option<&str> {
 
 /// Item of a block (name without namespace): same name, item that places it under another name,
 /// or wall variant of the item (torch, sign, banner, head, coral); `None` otherwise (air).
-fn item_of_block(block: &str, is_item: impl Fn(&str) -> bool) -> Option<String> {
+pub(crate) fn item_of_block(block: &str, is_item: impl Fn(&str) -> bool) -> Option<String> {
     if let Some((i, _)) = ITEM_BLOCKS.iter().find(|(_, b)| *b == block) {
         return Some((*i).to_owned());
     }

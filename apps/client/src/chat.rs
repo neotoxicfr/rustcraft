@@ -116,14 +116,11 @@ fn spoken_by(tag: ChatTag) -> crate::narrator::Source {
     if tag == ChatTag::Error { SystemChat } else { Chat }
 }
 
-/// Who the narrator hears in a message of the game: the integrated server writes in the chat what the
-/// game's client says itself when the world options open or close the local network.
-fn spoken_as(c: &Component) -> crate::narrator::Source {
+/// The integrated server sends what the game's client writes itself when the world options open or
+/// close the local network: a message of the client, shown and said whatever the visibility.
+fn is_of_the_client(c: &Component) -> bool {
     let own = |k: &str| k.starts_with("menu.multiplayerOptions.publish.") || k == "commands.publish.failed";
-    match &c.content {
-        rc_text::Content::Translate { key, .. } if own(key) => crate::narrator::Source::System,
-        _ => crate::narrator::Source::SystemChat,
-    }
+    matches!(&c.content, rc_text::Content::Translate { key, .. } if own(key))
 }
 
 /// Chat settings (`options.txt`), applied by [`Chat::apply_options`].
@@ -608,11 +605,14 @@ impl Chat {
             self.last_was_queued = true;
             return;
         }
+        if tag == ChatTag::System && is_of_the_client(&component) {
+            return self.add_client(component);
+        }
         // A message of the game is said as it is written.
         let told = (tag == ChatTag::System && Source::Server.visible(self.settings.visibility)).then(|| component.clone());
         self.last_shown = self.show(component, tag, Source::of(tag), None, None);
         if let Some(c) = told {
-            self.told.push((Some(spoken_as(&c)), c));
+            self.told.push((Some(crate::narrator::Source::SystemChat), c));
         }
     }
 
@@ -840,6 +840,12 @@ impl Chat {
     #[cfg(test)]
     pub(crate) fn queue_state(&self) -> (usize, usize, Option<Instant>) {
         (self.messages.len(), self.queue.len(), self.last_player_message)
+    }
+
+    /// Messages the visibility lets through.
+    #[cfg(test)]
+    pub(crate) fn visible_messages(&self) -> usize {
+        self.messages.iter().filter(|m| m.source.visible(self.settings.visibility)).count()
     }
 
     /// Queue of delayed messages ("chat delay" setting).

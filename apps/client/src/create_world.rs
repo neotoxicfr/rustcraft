@@ -466,6 +466,11 @@ impl ItemIcons {
         }
     }
 
+    /// There is an item of this name (without namespace).
+    fn has(&self, name: &str) -> bool {
+        self.by_name.contains_key(&format!("minecraft:{name}"))
+    }
+
     /// Icon of the item `name` at (x, y), nothing for an unknown item or air (an empty stack).
     fn draw(&self, gui: &mut Gui, name: &str, x: i32, y: i32) {
         let Some(&item) = self.by_name.get(name).filter(|_| name != "minecraft:air") else { return };
@@ -2493,6 +2498,8 @@ impl Buffet {
 
 #[cfg(test)]
 mod ecarts_m31_tests;
+#[cfg(test)]
+mod ecarts_m41_tests;
 #[cfg(test)]
 mod pack_folder_tests;
 

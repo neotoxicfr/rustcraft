@@ -143,14 +143,26 @@ impl ExpConfirm {
     }
 }
 
+/// Item of the block of a layer, water and lava having their bucket; `None` for a block without one.
+fn spoken_item(block: &str, is_item: impl Fn(&str) -> bool) -> Option<String> {
+    let item = layer_item(block);
+    let short = item.strip_prefix("minecraft:").unwrap_or(&item);
+    crate::stats_screen::item_of_block(short, is_item).filter(|i| i != "air").map(|i| format!("minecraft:{i}"))
+}
+
 impl FlatEdit {
-    fn narrate(&mut self, gui: &Gui, out: &mut Reader<'_>) {
+    pub(super) fn narrate(&mut self, gui: &Gui, out: &mut Reader<'_>) {
         self.layout(gui);
         out.title(&[&t(gui, "createWorld.customize.flat.title")]);
         let height = t(gui, "createWorld.customize.flat.height");
-        let row = |(block, h): &(String, i32)| {
-            let block = tr(&gui.lang, "narrator.select", &[block_name(&gui.lang, block)]);
-            format!("{block}. {height}. {h}")
+        let icons = list_icons(&mut self.icons);
+        // A layer whose block has no item (air) says nothing: only its rank is read.
+        let row = |(block, h): &(String, i32)| match spoken_item(block, |i| icons.is_none_or(|x| x.has(i))) {
+            Some(item) => {
+                let name = tr(&gui.lang, "narrator.select", &[block_name(&gui.lang, &item)]);
+                format!("{name}. {height}. {h}")
+            }
+            None => String::new(),
         };
         // The titles of the columns are the first row of the list.
         let titles = format!("{}. {height}", t(gui, "createWorld.customize.flat.tile"));
