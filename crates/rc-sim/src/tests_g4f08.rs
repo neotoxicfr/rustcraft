@@ -80,6 +80,7 @@ fn data_shows(events: &[Event], index: u8, want: &Meta) -> bool {
 #[test]
 fn primed_tnt_keeps_power_and_block_through_a_save() {
     let (mut p, dir) = open("tntnbt");
+    p.s.sent.extend((0..=5).map(|x| (x, 0)));
     p.take_events();
     cmd(&mut p, "summon minecraft:tnt 30.5 -60 0.5 {fuse:5,explosion_power:0.0f,block_state:{Name:\"minecraft:stone\"}}");
     let stone = p.s.default_state("minecraft:stone");

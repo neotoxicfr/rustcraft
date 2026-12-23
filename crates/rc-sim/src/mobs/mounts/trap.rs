@@ -40,6 +40,8 @@ pub struct Bolt {
     /// Rank in the entity walk (`walk::next_rank`); spent (removed after the walk).
     pub(crate) rank: u64,
     removed: bool,
+    /// Clients holding it.
+    pub(crate) observers: crate::mobs::track::Observers,
 }
 
 impl Bolt {
@@ -202,19 +204,7 @@ impl Server {
         let _seed = rng.next_long();
         let flashes = rng.next_int_bound(3) + 1;
         let uuid = (id as u128) << 64 | 0x4200_0000_0000_0000;
-        let add = AddEntity {
-            id,
-            uuid,
-            kind: self.entity_kind_id("minecraft:lightning_bolt"),
-            pos,
-            velocity: [0.0; 3],
-            pitch: 0.0,
-            yaw: 0.0,
-            head_yaw: 0.0,
-            data: 0,
-        };
-        let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        self.mobs.mounts.bolts.push(Bolt {
+        let mut b = Bolt {
             id,
             uuid,
             life: 2,
@@ -229,8 +219,30 @@ impl Server {
             hit: Vec::new(),
             rank: crate::walk::next_rank(),
             removed: false,
-        });
+            observers: Default::default(),
+        };
+        self.bolt_show(&mut b);
+        self.mobs.mounts.bolts.push(b);
         id
+    }
+
+    /// The clients that now see lightning bolt `b` are given it, those that no longer do lose it.
+    pub(crate) fn bolt_show(&self, b: &mut Bolt) {
+        let at = (!b.removed).then(|| self.shown_from(b.pos, 16));
+        let add = || AddEntity {
+            id: b.id,
+            uuid: b.uuid,
+            kind: self.entity_kind_id("minecraft:lightning_bolt"),
+            pos: b.pos,
+            velocity: [0.0; 3],
+            pitch: b.rot[1],
+            yaw: b.rot[0],
+            head_yaw: 0.0,
+            data: 0,
+        };
+        b.observers = self.update_shown(b.observers, b.id, at, |s| {
+            let _ = s.send(Event::Entity(EntityEvent::Add(Box::new(add()))));
+        });
     }
 
     /// The lightning bolts as their own walk (tests).
@@ -298,7 +310,7 @@ impl Server {
         for b in &gone {
             self.entity_scores_removed(b.uuid);
         }
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|b| b.id).collect())));
+        self.tell_gone(&gone.iter().map(|b| (b.id, b.observers)).collect::<Vec<_>>());
     }
 
     /// Fire on the lightning's cell then `extra` neighboring cells drawn (±1), if

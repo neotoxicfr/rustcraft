@@ -1848,7 +1848,7 @@ impl Server {
             e.old = t.pos;
             e.vel = vel;
             e.used_portal |= tnt;
-            let _ = self.send(Event::Entity(EntityEvent::Teleport(rc_proto_v777::entity::TeleportEntity {
+            let moved = rc_proto_v777::entity::TeleportEntity {
                 id: e.id,
                 pos: e.pos,
                 velocity: e.vel,
@@ -1856,7 +1856,8 @@ impl Server {
                 pitch: 0.0,
                 relative: 0,
                 on_ground: e.on_ground,
-            })));
+            };
+            self.tell_holders(e.observers, Event::Entity(EntityEvent::Teleport(moved)));
             return None;
         }
         let dupe = !tnt && (from == END || t.dim == END);
@@ -1865,7 +1866,7 @@ impl Server {
         copy.old = t.pos;
         copy.vel = vel;
         copy.used_portal |= tnt;
-        copy.track = Default::default();
+        (copy.track, copy.observers) = Default::default();
         e.removed = true;
         let cooldown = self.dims.ents.remove(&e.id).unwrap_or_default();
         let dim = t.dim.clone();
@@ -1876,13 +1877,7 @@ impl Server {
             s.dims.ents.insert(copy.id, EntPortal { cooldown: cooldown.cooldown, proc: cooldown.proc });
             if to_player {
                 let muted = std::mem::replace(&mut s.muted, false);
-                match copy.kind {
-                    EntKind::Falling(st) => s.add_entity_packet(&copy, "minecraft:falling_block", st as i32),
-                    EntKind::Tnt(fuse) => {
-                        s.add_entity_packet(&copy, "minecraft:tnt", 0);
-                        let _ = s.send(Event::Entity(EntityEvent::Data { id: copy.id, values: copy.tnt_data(fuse) }));
-                    }
-                }
+                s.sim_show(&mut copy);
                 s.muted = muted;
             }
             copy.rank = crate::walk::next_rank();

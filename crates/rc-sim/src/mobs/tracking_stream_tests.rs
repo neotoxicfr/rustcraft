@@ -299,9 +299,11 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// Then ECART-M04: a mob shows the change of any slot at its next tick, not of its main hand alone
 /// at the end of the same one; with the former comparison put back a8af2fac…a50f, 337,238 comes
 /// back (measured).
+/// Then ECART-M16: an item stopped by a block is sent at its full place when the encoded step would
+/// not land there; with that rule alone turned off 28d57d48…eb81, 337,239 comes back (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("28d57d48c800134be86200ef6e00b34f6fdf0229a7e0ce6ddba63fee9aa2eb81", 337_239);
+    ("4f05a2f1e30209e5135e35fbd35eeb29697faad416fc885177589372f3829444", 337_239);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

@@ -756,9 +756,8 @@ impl Server {
             if crate::mobs::track::velocity_changed(c.sent_vel, c.vel) {
                 c.sent_vel = c.vel;
                 let (id, velocity) = (c.id, crate::mobs::track::lp_quantize(c.vel));
-                if c.seen {
-                    let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity }));
-                }
+                let push = rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity });
+                self.tell_holders(self.proj.clouds[i].observers, push);
             }
         }
     }

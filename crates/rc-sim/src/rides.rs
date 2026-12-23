@@ -313,6 +313,8 @@ impl Server {
             Place::Still(c, _) | Place::Deco(c, _) => Some(self.holders_of_chunk(c)),
             Place::Slot(Fam::Proj, i) => Some(Audience::of(self.proj.list[i].track.observers)),
             Place::Slot(Fam::Crystal, i) => Some(Audience::of(self.mobs.end.crystals[i].observers)),
+            Place::Slot(Fam::Cloud, i) => Some(Audience::of(self.proj.clouds[i].observers)),
+            Place::Slot(Fam::Sim, i) => Some(Audience::of(self.bs.entities.list[i].observers)),
             _ => None,
         }
     }

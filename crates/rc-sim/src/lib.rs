@@ -96,6 +96,7 @@ pub mod mobs;
 mod zone_loading; // chunks loaded around the players without being sent to them
 mod walk; // L10-ORDER: one entity walk for every family, in list order
 mod rides; // riders and vehicles of every kind of entity
+mod loose_tracking; // who sees the entities that are only shown and hidden (clouds, fangs, primed TNT…)
 pub(crate) mod decoration;
 // Dimensions and portals (S6).
 pub(crate) mod dims;

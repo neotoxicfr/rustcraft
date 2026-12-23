@@ -309,9 +309,11 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// item written as a number again 0xa1af_8455_fc60_9c95 comes back (measured).
 /// ECART-M11: player boxes in single precision, like the game's; with the former double sizes
 /// 0xb010_e274_4262_70a5 comes back, the value of the code before (measured).
+/// ECART-M16: an item stopped by a block is sent at its full place when the encoded step would not
+/// land there; with that rule alone turned off 0x9da6_54c1_1343_e3bb comes back (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x9da6_54c1_1343_e3bb);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x437a_0899_0550_ad61);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
@@ -690,6 +692,8 @@ fn chorus_destinations_are_the_same_on_every_path() {
 /// A 9 × 9 pond two blocks deep: open water for 1,000 ticks, then roofed with stone one block
 /// above the water for 1,000 more; the player reels in when a fish bites and casts again.
 fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
+    // The probe streams no chunk: the bobber's counts as sent, so that it is paired.
+    p.s.sent.insert((0, 0));
     cmd(p, "fill 2 -62 -4 10 -61 4 minecraft:water");
     p.s.slots[36 + p.s.held as usize] = Some(Stack { id: "minecraft:fishing_rod".into(), count: 1, components: None });
     (p.s.yaw, p.s.pitch) = (-90.0, 20.0);
@@ -723,10 +727,12 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
 /// comes back, 0x87e4_fc29_7704_5ace (measured).
 /// ECART-M11: player boxes in single precision, like the game's; with the former double sizes
 /// 0xb47d_6464_d92f_c9ea comes back, the value of the code before (measured).
+/// ECART-M16: a bobber is only told to those who hold its chunk, which the scene now sends; without
+/// the light and the blocks of the roof told with it 0x500b_34f8_48a8_c7e5 comes back (measured).
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x500b_34f8_48a8_c7e5);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x570a_f290_9895_21d9);
 }
 
 // ---------- Mace smash of a mob ----------

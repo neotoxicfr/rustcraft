@@ -185,6 +185,7 @@ impl Server {
             let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Remove(gone)));
         }
         self.track_mobs();
+        self.track_loose_entities();
     }
 
     /// Tick of a mob taken out of the list; marked "ticking" for the duration of the tick.

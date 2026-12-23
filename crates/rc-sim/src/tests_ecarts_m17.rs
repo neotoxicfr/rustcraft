@@ -224,6 +224,7 @@ fn a_bobber_presses_a_wooden_plate() {
 #[test]
 fn lava_lights_a_bobber() {
     let (mut p, _dir) = new_world("m17-bobber-lava");
+    p.s.sent.insert((0, 0));
     run(&mut p, "setblock 3 -61 0 minecraft:lava");
     bobber(&mut p, [3.5, -60.05, 0.5], [0.0, -0.1, 0.0]);
     let id = p.s.own_hook().expect("bobber").p.id;

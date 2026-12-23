@@ -56,6 +56,29 @@ impl Observers {
     }
 }
 
+/// When the moves of an object are sent as full positions instead of steps of 1/4096 of a block.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Exact {
+    /// As any entity: on a change of ground, and every 400 sends.
+    Never,
+    /// Its last move hit something (primed TNT, falling block).
+    Hit,
+    /// The last move of an item hit something on these axes: a full position if the step would not
+    /// land where the block holds it.
+    HitItem { horizontal: bool, vertical: bool },
+}
+
+impl Exact {
+    /// An item stopped by a block, moving to `pos` by the encoded step `e`: the step is not enough.
+    fn step_too_coarse(self, pos: [f64; 3], e: [i64; 3]) -> bool {
+        let Exact::HitItem { horizontal, vertical } = self else { return false };
+        let lossy = |v: f64| enc(v) as f64 / 4096.0 != v;
+        let (dx, dz) = (e[0] != 0, e[2] != 0);
+        (vertical && (dx && lossy(pos[0]) || dz && lossy(pos[2])))
+            || (horizontal && (dx && lossy(pos[2]) || dz && lossy(pos[0])))
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Tracker {
     /// Clients given the entity. An object not tracked per player (item, orb, decoration) only
@@ -120,6 +143,19 @@ impl Tracker {
     pub(crate) fn sent_to_nobody(&mut self, pos: [f64; 3], vel: [f64; 3]) {
         (self.base, self.last_vel, self.needs_sync) = (pos, vel, false);
         self.tick += 1;
+    }
+
+    /// A tick of a moving object no client holds, sent every `interval` ticks and on demand: no
+    /// packet, but a newcomer is then given what the others would have been sent.
+    pub(crate) fn unseen(&mut self, pos: [f64; 3], vel: [f64; 3], on_ground: bool, interval: i32) {
+        self.begin(pos, vel, on_ground);
+        self.sync_velocity = false;
+        if self.needs_sync || self.tick % interval == 0 {
+            self.was_on_ground = on_ground;
+            self.sent_to_nobody(pos, vel);
+        } else {
+            self.skip_tick();
+        }
     }
 
     /// The host's client holds the entity (an object not tracked per player: every client).
@@ -320,7 +356,7 @@ impl Server {
         }
     }
 
-    /// The entities tracked by distance (mobs, vehicles, projectiles, crystals) of this world no
+    /// The entities tracked by distance (mobs, and those of [`held_by_distance`]) of this world no
     /// longer count the installed player among those holding them; the other players' pairings are
     /// kept. Gives the entities and the wither bars that player's client held.
     pub(crate) fn untrack_installed_player(&mut self) -> (Vec<i32>, Vec<u128>) {
@@ -331,10 +367,7 @@ impl Server {
             m.track.forget_player(seat);
             held.push(m.id);
         }
-        let carts = self.carts.list.iter_mut().flatten().map(|c| (c.id, &mut c.track.observers));
-        let projectiles = self.proj.list.iter_mut().map(|p| (p.id, &mut p.track.observers));
-        let crystals = self.mobs.end.crystals.iter_mut().map(|c| (c.id, &mut c.observers));
-        for (id, observers) in carts.chain(projectiles).chain(crystals).filter(|(_, o)| o.has(seat)) {
+        for (id, observers) in self.held_by_distance().filter(|(_, o)| o.has(seat)) {
             observers.set(seat, false);
             held.push(id);
         }
@@ -830,11 +863,11 @@ impl Server {
         on_ground: bool,
         interval: i32,
     ) {
-        self.track_turned(t, id, pos, vel, on_ground, interval, [0.0; 2]);
+        self.track_turned(t, id, pos, vel, on_ground, interval, [0.0; 2], Exact::Never);
     }
 
-    /// Same tracking for an object rotated once and for all (armour stand, mannequin):
-    /// the full sync carries its rotation (`rot`: yaw, pitch).
+    /// Same tracking for an object rotated once and for all (armour stand, mannequin): the full
+    /// sync carries its rotation (`rot`: yaw, pitch); or for one stopped by blocks (`exact`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn track_turned(
         &self,
@@ -845,6 +878,7 @@ impl Server {
         on_ground: bool,
         interval: i32,
         rot: [f32; 2],
+        exact: Exact,
     ) {
         t.begin(pos, vel, on_ground);
         if self.rides.carried(id) {
@@ -859,7 +893,7 @@ impl Server {
             let d = [pos[0] - t.base[0], pos[1] - t.base[1], pos[2] - t.base[2]];
             let changed = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= f64::from(7.629_394_5e-6f32);
             let send_pos = changed || tick % 60 == 0;
-            let full = t.teleport_delay > 400 || t.was_on_ground != on_ground;
+            let full = t.teleport_delay > 400 || t.was_on_ground != on_ground || matches!(exact, Exact::Hit);
             let sync = |s: &Server| {
                 let p = PositionSync {
                     id,
@@ -877,7 +911,7 @@ impl Server {
                 t.base = pos;
             } else if send_pos {
                 let e = [enc(pos[0]) - enc(t.base[0]), enc(pos[1]) - enc(t.base[1]), enc(pos[2]) - enc(t.base[2])];
-                if e.iter().any(|v| !(-32768..=32767).contains(v)) {
+                if e.iter().any(|v| !(-32768..=32767).contains(v)) || exact.step_too_coarse(pos, e) {
                     sync(self);
                 } else {
                     let mv = Move {

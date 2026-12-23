@@ -25,8 +25,8 @@ pub struct Fangs {
     pub removed: bool,
     /// Rank in the entity walk (`walk::next_rank`).
     pub rank: u64,
-    /// Announced to the client (L9-TICK: false again once the player has left their world).
-    pub seen: bool,
+    /// Clients holding them.
+    pub(crate) observers: crate::mobs::track::Observers,
 }
 
 impl Server {
@@ -204,18 +204,24 @@ impl Server {
             owner: Some(m.id),
             removed: false,
             rank: crate::walk::next_rank(),
-            seen: false,
+            observers: Default::default(),
         };
-        self.fangs_pair(&mut f);
+        self.fangs_show(&mut f);
         self.mobs.ill.fangs.push(f);
         let src = Some(crate::mobs::recent::vibration::Src::Living(Ent::Mob(m.id)));
         self.game_event_src("minecraft:entity_place", pos, src, None);
     }
 
+    /// The clients that now see fangs `f` are given them, those that no longer do lose them.
+    pub(crate) fn fangs_show(&self, f: &mut Fangs) {
+        let at = (!f.removed).then(|| self.shown_from(f.pos, 6));
+        f.observers = self.update_shown(f.observers, f.id, at, |s| s.fangs_pair(f));
+    }
+
     /// Announces the fangs to the client. Only the entity itself: the bite event is never sent
     /// again, so fangs paired after it stay invisible on the client (game behaviour: the client
     /// draws them only once it has received that event).
-    fn fangs_pair(&mut self, f: &mut Fangs) {
+    fn fangs_pair(&self, f: &Fangs) {
         let add = AddEntity {
             id: f.id,
             uuid: (f.id as u128) << 64 | 0x4600_0000_0000_0000,
@@ -228,7 +234,6 @@ impl Server {
             data: 0,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        f.seen = true;
     }
 
     /// Full top face: approximated by a collision box
@@ -255,10 +260,6 @@ impl Server {
     }
 
     fn fang_tick(&mut self, f: &mut Fangs) {
-        // L9-TICK: back in their world, the client has forgotten them (cleared at respawn).
-        if !f.seen {
-            self.fangs_pair(f);
-        }
         // G3-F13: outside a "ticking entities" chunk, it waits.
         let ticking = self.entity_ticks_at(f.pos);
         if self.meet(&mut f.rank, ticking, crate::walk::Fam::Fang) != crate::walk::Meet::Tick {
@@ -277,7 +278,7 @@ impl Server {
             self.fangs_damage(f, &bb);
         }
         if !f.sent_spike {
-            let _ = self.send(Event::Entity(EntityEvent::Event { id: f.id, event: 4 }));
+            self.tell_holders(f.observers, Event::Entity(EntityEvent::Event { id: f.id, event: 4 }));
             f.sent_spike = true;
         }
         f.life -= 1;
@@ -291,9 +292,8 @@ impl Server {
         if !self.mobs.ill.fangs.iter().any(|f| f.removed) {
             return;
         }
-        let gone: Vec<i32> = self.mobs.ill.fangs.iter().filter(|f| f.removed).map(|f| f.id).collect();
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
-        self.mobs.ill.fangs.retain(|f| !f.removed);
+        let gone: Vec<Fangs> = self.mobs.ill.fangs.extract_if(.., |f| f.removed).collect();
+        self.tell_gone(&gone.iter().map(|f| (f.id, f.observers)).collect::<Vec<_>>());
     }
 
     /// 6 magic (indirect if the caster lives), the caster's allies and invulnerable mobs spared;

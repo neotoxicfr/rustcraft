@@ -59,6 +59,8 @@ struct OminousItem {
     /// Rank in the entity walk (`walk::next_rank`); released (removed after the walk).
     rank: u64,
     removed: bool,
+    /// Clients holding it.
+    observers: super::track::Observers,
 }
 
 /// Loot tables ejected by a configuration that names none (weight 1 each).
@@ -299,6 +301,13 @@ fn same_stack(a: &Stack, b: &Stack) -> bool {
         _ => None,
     };
     a.id == b.id && comps(a) == comps(b)
+}
+
+impl SpawnerBlocks {
+    /// The clients holding each ominous item spawner, with its id.
+    pub(crate) fn held_items(&mut self) -> impl Iterator<Item = (i32, &mut super::track::Observers)> {
+        self.items.iter_mut().map(|o| (o.id, &mut o.observers))
+    }
 }
 
 impl Server {
@@ -1211,11 +1220,34 @@ impl Server {
         let id = self.next_entity;
         let mut rng = super::jrand::JRand::from_time(i64::from(id));
         let uuid = (rng.next_long() as u128) << 64 | rng.next_long() as u64 as u128;
+        let rank = crate::walk::next_rank();
+        let observers = Default::default();
+        let mut o = OminousItem { id, uuid, pos, item, after, age: 0, rank, removed: false, observers };
+        self.ominous_item_show(&mut o);
+        self.mobs.spawners.blocks.items.push(o);
+    }
+
+    /// The clients that now see ominous item spawner `o` are given it, those that no longer do lose
+    /// it.
+    fn ominous_item_show(&self, o: &mut OminousItem) {
+        let at = (!o.removed).then(|| self.shown_from(o.pos, 8));
+        o.observers = self.update_shown(o.observers, o.id, at, |s| s.ominous_item_pair(o));
+    }
+
+    /// Network tracking of the ominous item spawners: they never move.
+    pub(crate) fn track_ominous_items(&mut self) {
+        let mut list = std::mem::take(&mut self.mobs.spawners.blocks.items);
+        list.iter_mut().for_each(|o| self.ominous_item_show(o));
+        self.mobs.spawners.blocks.items = list;
+    }
+
+    fn ominous_item_pair(&self, o: &OminousItem) {
+        let id = o.id;
         let add = AddEntity {
             id,
-            uuid,
+            uuid: o.uuid,
             kind: self.entity_kind_id("minecraft:ominous_item_spawner"),
-            pos,
+            pos: o.pos,
             velocity: [0.0; 3],
             pitch: 0.0,
             yaw: 0.0,
@@ -1223,11 +1255,9 @@ impl Server {
             data: 0,
         };
         let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Add(Box::new(add))));
-        let net = self.net(Some(&item));
+        let net = self.net(Some(&o.item));
         let _ = self
             .send(rc_client::Event::Entity(rc_client::EntityEvent::Data { id, values: vec![(8, Meta::Item(net))] }));
-        let rank = crate::walk::next_rank();
-        self.mobs.spawners.blocks.items.push(OminousItem { id, uuid, pos, item, after, age: 0, rank, removed: false });
     }
 
     /// The ominous item spawners as their own walk (tests).
@@ -1284,11 +1314,8 @@ impl Server {
         if !self.mobs.spawners.blocks.items.iter().any(|o| o.removed) {
             return;
         }
-        let gone: Vec<i32> = self.mobs.spawners.blocks.items.iter().filter(|o| o.removed).map(|o| o.id).collect();
-        self.mobs.spawners.blocks.items.retain(|o| !o.removed);
-        {
-            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Remove(gone)));
-        }
+        let gone: Vec<OminousItem> = self.mobs.spawners.blocks.items.extract_if(.., |o| o.removed).collect();
+        self.tell_gone(&gone.iter().map(|o| (o.id, o.observers)).collect::<Vec<_>>());
     }
 
     /// Item dropped (item entity) or shot downward (arrows, lingering potions, charges).
@@ -1857,6 +1884,7 @@ mod tests {
             age: 0,
             rank: crate::walk::next_rank(),
             removed: false,
+            observers: Default::default(),
         };
         p.s.mobs.spawners.blocks.items.push(o);
         p.s.game_tick();

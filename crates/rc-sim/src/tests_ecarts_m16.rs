@@ -461,3 +461,116 @@ fn riders_take_the_fall_of_their_vehicle() {
     assert_eq!(20.0 - f64::from(health), f64::from(taken));
     finish(p, dir);
 }
+
+// ---------- Who is shown the clouds, primed TNT, falling blocks… ----------
+
+use crate::lan::tests_ecarts_m09::{Told, add_guest, guest_told, host_told, open as open_lan, step};
+use rc_client::{EntityEvent, Event};
+use rc_proto_v777::entity::Meta;
+
+/// Summons `text` at a server command: its id.
+fn summoned(p: &mut Probe, text: &str) -> i32 {
+    cmd(p, &format!("summon minecraft:{text}"));
+    let block = ["tnt", "falling_block"].iter().any(|kind| text.starts_with(kind));
+    if block { p.s.bs.entities.list.last().expect("block entity").id } else { p.s.next_entity }
+}
+
+fn added(told: &[Told]) -> Vec<i32> {
+    told.iter().filter_map(|t| if let Told::Added(id, _) = t { Some(*id) } else { None }).collect()
+}
+
+/// Lingering cloud, primed TNT and falling block of the tests, five blocks from the player.
+const LOOSE: [&str; 3] = [
+    "area_effect_cloud 5.5 -60 0.5 {Duration:2000,Radius:1f}",
+    "tnt 5.5 -60 2.5 {fuse:2000}",
+    "falling_block 5.5 -50 4.5 {NoGravity:1b,Time:1,BlockState:{Name:\"minecraft:sand\"}}",
+];
+
+/// A guest that joins is shown the cloud, the primed TNT and the falling block already there, and
+/// the host nothing more. Before: told once to the players of the moment, so never to that guest.
+#[test]
+fn a_guest_who_joins_is_shown_the_clouds_and_the_tnt_already_there() {
+    let (mut p, _dir) = open_lan("m16-join");
+    let loose = LOOSE.map(|text| summoned(&mut p, text));
+    step(&mut p, 2);
+    assert_eq!(added(&host_told(&p)), loose, "the host sees them");
+    let g = add_guest(&mut p, "Guest", [1.5, -60.0, 1.5]);
+    step(&mut p, 2);
+    let mut told = added(&guest_told(&p, &g));
+    told.retain(|id| loose.contains(id));
+    told.sort_unstable();
+    assert_eq!(told, loose, "once each");
+    assert_eq!(host_told(&p).iter().filter(|t| matches!(t, Told::Added(id, _) if loose.contains(id))).count(), 0);
+}
+
+/// The player dies next to a cloud, a primed TNT and a falling block: its client forgets them with
+/// the body, and is given them back at the respawn. Before: gone from its screen until they ended,
+/// the TNT then exploding out of nowhere.
+#[test]
+fn a_respawned_player_is_shown_the_clouds_and_the_tnt_again() {
+    let (mut p, _dir) = open_lan("m16-respawn");
+    let g = add_guest(&mut p, "Guest", [1.5, -60.0, 1.5]);
+    let loose = LOOSE.map(|text| summoned(&mut p, text));
+    step(&mut p, 2);
+    let _ = (host_told(&p), guest_told(&p, &g));
+    assert!(p.s.hurt("minecraft:generic_kill", 1000.0) && p.s.life.vit.dead, "the host died");
+    step(&mut p, 25);
+    let told = host_told(&p);
+    assert!(loose.iter().all(|id| told.contains(&Told::Removed(*id))), "{told:?}");
+    p.s.perform_respawn();
+    p.s.loaded = true;
+    let _ = host_told(&p);
+    let sight = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z)));
+    p.s.sent.extend(sight);
+    step(&mut p, 2);
+    let mut told = added(&host_told(&p));
+    told.retain(|id| loose.contains(id));
+    told.sort_unstable();
+    assert_eq!(told, loose, "once each");
+    let of_loose = |t: &Told| matches!(t, Told::Added(id, _) | Told::Removed(id) if loose.contains(id));
+    assert!(!guest_told(&p, &g).iter().any(of_loose), "nothing changed for the guest");
+}
+
+/// Primed TNT is shown up to 160 blocks away, a cloud as well, lightning up to 256. Before: at any
+/// distance.
+#[test]
+fn far_tnt_and_clouds_are_not_shown() {
+    let (mut p, _dir) = open_lan("m16-far");
+    p.s.view = 20;
+    let row: Vec<(i32, i32)> = (3..=17).map(|x| (x, 0)).collect();
+    p.s.load_now(&row);
+    p.s.sent.extend(row);
+    let shown = |p: &mut Probe, text: &str| {
+        let id = summoned(p, text);
+        step(p, 1);
+        added(&host_told(p)).contains(&id)
+    };
+    assert!(shown(&mut p, "tnt 158.5 -60 0.5 {fuse:2000}"), "TNT at 158 blocks");
+    assert!(!shown(&mut p, "tnt 163.5 -60 0.5 {fuse:2000}"), "TNT at 163 blocks");
+    assert!(shown(&mut p, "area_effect_cloud 158.5 -60 0.5 {Duration:2000}"), "cloud at 158 blocks");
+    assert!(!shown(&mut p, "area_effect_cloud 163.5 -60 0.5 {Duration:2000}"), "cloud at 163 blocks");
+    assert!(shown(&mut p, "lightning_bolt 250.5 -60 0.5"), "lightning at 250 blocks");
+    assert!(!shown(&mut p, "lightning_bolt 260.5 -60 0.5"), "lightning at 260 blocks");
+}
+
+/// The fuse of a primed TNT is sent on every tick it burns, with its place: whole once it has hit
+/// the ground. Before: its place every 10 ticks as a step, its fuse never again.
+#[test]
+fn primed_tnt_sends_its_fuse_and_its_place_every_tick() {
+    let (mut p, _dir) = open_lan("m16-fuse");
+    let tnt = summoned(&mut p, "tnt 5.3 -60 0.3 {fuse:60}");
+    step(&mut p, 3);
+    let _ = p.take_events();
+    step(&mut p, 5);
+    let (mut fuses, mut places) = (Vec::new(), Vec::new());
+    for e in p.take_events() {
+        match e {
+            Event::Entity(EntityEvent::Data { id, values }) if id == tnt => fuses.extend(values),
+            Event::Entity(EntityEvent::Sync(at)) if at.id == tnt => places.extend(at.path.steps),
+            _ => {}
+        }
+    }
+    let burnt: Vec<(u8, Meta)> = (53..58).rev().map(|fuse| (8, Meta::Int(fuse))).collect();
+    assert_eq!(fuses, burnt);
+    assert_eq!(places, [([5.3, -60.0, 0.3], 0); 5]);
+}

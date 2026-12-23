@@ -10,6 +10,7 @@ use rc_proto_v777::entity::{AddEntity, Meta, Particle};
 
 use crate::effects::Inst;
 use crate::mobs::mob::Ent;
+use crate::mobs::track::Observers;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -43,7 +44,8 @@ pub struct Cloud {
     pub victims: Vec<(i32, i32)>,
     pub waiting: bool,
     pub removed: bool,
-    pub seen: bool,
+    /// Clients holding it.
+    pub(crate) observers: Observers,
     /// Rank in the entity walk (`walk::next_rank`), stamped when it enters the list.
     pub rank: u64,
     sent_radius: f32,
@@ -77,7 +79,7 @@ impl Cloud {
             victims: Vec::new(),
             waiting: false,
             removed: false,
-            seen: false,
+            observers: Observers::default(),
             rank: 0,
             sent_radius: 3.0,
             sent_waiting: false,
@@ -194,11 +196,18 @@ impl Cloud {
 impl Server {
     pub(crate) fn cloud_add(&mut self, mut c: Cloud) {
         c.rank = crate::walk::next_rank();
-        self.cloud_pair(&mut c);
+        (c.sent_radius, c.sent_waiting, c.sent_vel) = (c.radius, c.waiting, c.vel);
+        self.cloud_show(&mut c);
         self.proj.clouds.push(c);
     }
 
-    fn cloud_pair(&self, c: &mut Cloud) {
+    /// The clients that now see cloud `c` are given it, those that no longer do lose it.
+    pub(crate) fn cloud_show(&self, c: &mut Cloud) {
+        let at = (!c.removed).then(|| self.shown_from(c.pos, 10));
+        c.observers = self.update_shown(c.observers, c.id, at, |s| s.cloud_pair(c));
+    }
+
+    fn cloud_pair(&self, c: &Cloud) {
         let add = AddEntity {
             id: c.id,
             uuid: c.uuid,
@@ -215,10 +224,6 @@ impl Server {
         // Particle alone (serializer 16), not a list.
         let values = vec![(8, Meta::Float(c.radius)), (9, Meta::Bool(c.waiting)), (10, Meta::Particle(particle))];
         let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
-        c.seen = true;
-        c.sent_radius = c.radius;
-        c.sent_waiting = c.waiting;
-        c.sent_vel = c.vel;
     }
 
     fn cloud_particle(&self, c: &Cloud) -> Particle {
@@ -295,9 +300,6 @@ impl Server {
         if self.meet(&mut c.rank, ticking, crate::walk::Fam::Cloud) != crate::walk::Meet::Tick {
             return;
         }
-        if !c.seen {
-            self.cloud_pair(c);
-        }
         c.age += 1;
         self.cloud_tick(c);
         if c.removed {
@@ -313,7 +315,7 @@ impl Server {
             values.push((9, Meta::Bool(c.waiting)));
         }
         if !values.is_empty() {
-            let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
+            self.tell_holders(c.observers, Event::Entity(EntityEvent::Data { id: c.id, values }));
         }
     }
 
@@ -322,9 +324,8 @@ impl Server {
         if !self.proj.clouds.iter().any(|c| c.removed) {
             return;
         }
-        let gone: Vec<i32> = self.proj.clouds.iter().filter(|c| c.removed).map(|c| c.id).collect();
-        self.proj.clouds.retain(|c| !c.removed);
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
+        let gone: Vec<Cloud> = self.proj.clouds.extract_if(.., |c| c.removed).collect();
+        self.tell_gone(&gone.iter().map(|c| (c.id, c.observers)).collect::<Vec<_>>());
     }
 
     fn cloud_tick(&mut self, c: &mut Cloud) {

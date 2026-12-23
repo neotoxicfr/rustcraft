@@ -1332,11 +1332,8 @@ impl Server {
         self.proj_player.moved_this_tick = false;
     }
 
-    /// Dimension change of the installed player: clouds announced again, own bobber gone.
+    /// Dimension change of the installed player: own bobber gone.
     pub(crate) fn proj_forget_tracking(&mut self) {
-        for c in &mut self.proj.clouds {
-            c.seen = false;
-        }
         self.drop_own_hook();
     }
 

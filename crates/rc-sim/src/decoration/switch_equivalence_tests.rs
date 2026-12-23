@@ -192,8 +192,10 @@ fn explosion_scene(p: &mut Probe, trace: &mut Vec<String>) {
 }
 
 // L18-P2-29: the far stands lifted by the wind bursts count their fall in single precision. The
-// fixed frames in reach of the two ordinary blasts stay, with their items.
-const EXPLOSION_FINGERPRINT: u64 = 0x7c9e_3a76_34a0_e140;
+// fixed frames in reach of the two ordinary blasts stay, with their items. ECART-M16: an item
+// stopped by a block is sent at its full place when the encoded step would not land there; with that
+// rule alone turned off 0x7c9e_3a76_34a0_e140 comes back (measured).
+const EXPLOSION_FINGERPRINT: u64 = 0x1af4_430e_2137_ebfb;
 
 /// The explosion reads the compounds in place: same events, drops and compounds as the former
 /// copy of every compound, and the wind bursts (sharing its reach reckoning) keep their stored
@@ -261,7 +263,9 @@ fn tick_scene(p: &mut Probe, trace: &mut Vec<String>) {
 // `item: None` in the trace instead of `item: -1`; written the old way the value stored before comes
 // back, 0xb797_6c76_64b9_c739 (measured). ECART-M09: particles more than 32 blocks from the player
 // no longer sent (particle lines left out, the fingerprint is the same with and without the distance).
-const TICK_FINGERPRINT: u64 = 0xc098_bfe4_4283_9927;
+// ECART-M16: the full place of an item stopped by a block, as for the explosion scene below; with
+// that rule alone turned off 0xc098_bfe4_4283_9927 comes back (measured).
+const TICK_FINGERPRINT: u64 = 0xc8fd_7d56_7665_b466;
 
 /// The lookups by registry index and by remembered slot find the same compounds as the walks by
 /// identifier: same packets and same entity lists over 400 ticks, each lead alone and together.

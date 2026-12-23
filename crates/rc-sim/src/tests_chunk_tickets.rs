@@ -144,7 +144,7 @@ fn dimension_state_stays_with_its_world() {
         owner: None,
         removed: false,
         rank: 0,
-        seen: true,
+        observers: Default::default(),
     };
     p.s.mobs.ill.fangs.push(fangs(9001, 5, false));
     // Already bitten (its bite event went out before the player left).
@@ -175,7 +175,8 @@ fn dimension_state_stays_with_its_world() {
     assert!(p.s.own_hook().is_none());
     // The client cleared its entities at respawn: both fangs are announced again at their next
     // tick, without the bite event of the one that had already bitten (the game sends only the
-    // entity: on the client those fangs stay invisible).
+    // entity: on the client those fangs stay invisible), once their chunk has reached it.
+    p.s.sent.insert((0, 0));
     let _ = p.take_events();
     game_ticks(&mut p, 1);
     let ev = p.take_events();

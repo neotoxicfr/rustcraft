@@ -447,12 +447,20 @@ impl Transition {
 }
 
 impl World {
-    /// Who holds each vehicle, projectile and crystal of this parked world (the mobs' own tracking
-    /// keeps theirs).
+    /// Who holds each entity of this parked world tracked by distance (the mobs' own tracking keeps
+    /// theirs).
     pub(crate) fn observers_by_distance(&mut self) -> impl Iterator<Item = &mut crate::mobs::track::Observers> {
-        let carts = self.carts.list.iter_mut().flatten().map(|c| &mut c.track.observers);
-        let projectiles = self.proj.list.iter_mut().map(|p| &mut p.track.observers);
-        carts.chain(projectiles).chain(self.mobs.end.crystals.iter_mut().map(|c| &mut c.observers))
+        let mobs = &mut *self.mobs;
+        crate::loose_tracking::held_by_distance(
+            &mut self.carts,
+            &mut self.proj,
+            &mut mobs.end,
+            &mut mobs.mounts,
+            &mut mobs.spawners.blocks,
+            &mut self.fangs,
+            &mut self.bs.entities,
+        )
+        .map(|(_, observers)| observers)
     }
 }
 
@@ -462,16 +470,8 @@ fn forget_parked_world_tracking(w: &mut World) {
     for m in w.mobs.list.iter_mut() {
         m.track.forget_observers();
     }
-    // Vehicles, projectiles, crystals.
     for held in w.observers_by_distance() {
         *held = Default::default();
-    }
-    // S8: clouds; L9-TICK: fangs (`enter_world` already swapped them out).
-    for c in &mut w.proj.clouds {
-        c.seen = false;
-    }
-    for f in &mut w.fangs {
-        f.seen = false;
     }
     // L10-ORDER.
     w.swept = 0;
@@ -1454,11 +1454,13 @@ impl Server {
         let mine = Some(self.uuid);
         // F16: the wither bars the player moving holds go with their withers, for that player alone.
         let mut bars = Vec::new();
+        let mut bobber = None;
         if let Some(w) = self.dims.parked.iter_mut().find(|w| w.dim.name == name) {
             // L9-TICK: the bobber left behind no longer finds its player in its world: the game
             // discards it at its next tick, before the rod can be used again. The other players'
             // bobbers stay with the world.
-            w.proj.hooks.retain(|h| h.as_ref().is_some_and(|h| h.p.owner != mine));
+            bobber = w.proj.hooks.iter_mut().find(|h| h.as_ref().is_some_and(|h| h.p.owner == mine)).and_then(Option::take);
+            w.proj.hooks.retain(Option::is_some);
             bars.extend(w.mobs.list.iter().filter_map(|m| crate::mobs::wither::boss::bar_held_by(m, seat)));
             if others_stay {
                 for m in w.mobs.list.iter_mut() {
@@ -1470,6 +1472,10 @@ impl Server {
             } else {
                 forget_parked_world_tracking(w);
             }
+        }
+        if let Some(mut h) = bobber {
+            h.p.track.observers.set(seat, false);
+            self.tell_gone(&[(h.p.id, h.p.track.observers)]);
         }
         bars.extend(self.untrack_installed_player().1);
         for bar in bars {

@@ -139,7 +139,7 @@ fn bite(p: &mut Probe, owner: Option<i32>, pos: [f64; 3]) {
         owner,
         removed: false,
         rank: crate::walk::next_rank(),
-        seen: true,
+        observers: Default::default(),
     });
     let last = p.s.mobs.ill.fangs.len() - 1;
     p.s.fang_visit(last);

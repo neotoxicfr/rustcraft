@@ -1067,7 +1067,9 @@ impl Server {
         for d in drops.iter_mut() {
             d.ticked = false;
             if !d.removed {
-                self.track_object(&mut d.track, d.id, d.pos, d.vel, d.on_ground, 20);
+                let (horizontal, vertical) = (d.body.horizontal_collision, d.body.vertical_collision);
+                let hit = crate::mobs::track::Exact::HitItem { horizontal, vertical };
+                self.track_turned(&mut d.track, d.id, d.pos, d.vel, d.on_ground, 20, [0.0; 2], hit);
             }
         }
         drops.append(&mut self.life.drops);

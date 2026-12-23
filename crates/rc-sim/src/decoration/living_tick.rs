@@ -739,7 +739,7 @@ impl Server {
         let interval = if stand { 3 } else { 2 };
         let id = self.deco.live[i].id;
         let mut t = std::mem::take(&mut self.deco.live[i].track);
-        self.track_turned(&mut t, id, pos, vel, on_ground, interval, rot);
+        self.track_turned(&mut t, id, pos, vel, on_ground, interval, rot, crate::mobs::track::Exact::Never);
         self.deco.live[i].track = t;
     }
 
