@@ -742,7 +742,6 @@ impl Server {
         }
         // Armor.
         if !self.damage_tag(ty, "bypasses_armor") {
-            let (armor, tough) = self.armor_values();
             // Wear: nothing for a zero hit; feet first, equippable piece that wears on
             // hurt (not the elytra) and that does not resist the type (netherite and fire).
             if d > 0.0 {
@@ -753,6 +752,8 @@ impl Server {
                     }
                 }
             }
+            // Read after the wear: a piece this very hit broke no longer protects.
+            let (armor, tough) = self.armor_values();
             let t = 2.0 + tough / 4.0;
             let a = (armor - d / t).clamp(armor * 0.2, 20.0);
             let mut frac = a / 25.0;

@@ -585,6 +585,13 @@ impl Server {
         [of_mode.filter(|_| !self.life.attrs.mode_removed.iter().any(|a| a == name)), None]
     }
 
+    /// The modifiers of `s`, no longer worn in `slot` or just broken there, stop counting.
+    pub(crate) fn drop_stack_mods(&mut self, s: &Stack, slot: &str) {
+        for m in self.stack_mods(s, slot) {
+            self.life.attrs.remove(&m.attr, &m.id);
+        }
+    }
+
     /// Player tick: equipment changes spotted, modifiers updated.
     pub(crate) fn equipment_tick(&mut self) {
         self.life.attrs.mode_removed.clear();
@@ -597,9 +604,7 @@ impl Server {
             let cur = cur.cloned();
             changed.push(k);
             if let Some(p) = std::mem::replace(&mut self.life.attrs.last[k], cur) {
-                for m in self.stack_mods(&p, slot) {
-                    self.life.attrs.remove(&m.attr, &m.id);
-                }
+                self.drop_stack_mods(&p, slot);
             }
         }
         for k in changed {

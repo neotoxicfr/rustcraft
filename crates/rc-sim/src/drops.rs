@@ -2367,10 +2367,12 @@ impl Server {
             // durability (so it is broken too).
             s.count -= 1;
             crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(max));
-            self.slots[slot] = (s.count > 0).then_some(s);
-            self.use_stack_emptied(slot); // bow, brush, shield broken mid-use
             // W8c: break event of the equipment slot; any slot of the bag is the main hand's.
             let k = (1..8).find(|&k| crate::player::equipment_slot(self.held, k) == slot).unwrap_or(0);
+            // What it gave its wearer stops at once, before the equipment is looked at again.
+            self.drop_stack_mods(&s, crate::attrs::SLOTS[k]);
+            self.slots[slot] = (s.count > 0).then_some(s);
+            self.use_stack_emptied(slot); // bow, brush, shield broken mid-use
             let event = crate::mobs::gear::BREAK_EVENTS[k];
             let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event }));
         } else {

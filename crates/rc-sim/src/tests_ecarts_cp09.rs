@@ -218,6 +218,20 @@ fn a_fall_remembers_the_ladder_of_the_last_tick() {
     assert_eq!(died_of(&p.take_events()).as_deref(), Some("death.fell.accident.ladder(S3)"));
 }
 
+/// A broken piece of armour protects no more from the very next hit, before the tick which looks
+/// at the equipment again.
+#[test]
+fn a_broken_armour_stops_protecting_at_once() {
+    let (mut p, _dir) = new_world("cp09-armour");
+    p.s.slots[6] = stack("minecraft:iron_chestplate");
+    p.s.equipment_tick();
+    let armor = |p: &Probe| p.s.player_attribute("minecraft:armor");
+    assert_eq!(armor(&p), 6.0, "setup: worn");
+    p.s.hurt_item(6, 10_000);
+    assert!(p.s.slots[6].is_none(), "setup: broken");
+    assert_eq!(armor(&p), 0.0);
+}
+
 /// A teleport takes away the velocity the server holds for the player, but for what the client last
 /// moved by on the axes it keeps.
 #[test]
