@@ -134,9 +134,10 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// change (without that key ec04ebcb…f8b7, 708 comes back, measured).
 /// Then ECART-M08, two causes: the water and lava the generation marked flow once the neighbours of
 /// their chunk are there (alone 47cdf42c…915f, 712), and the delay of a saved
-/// tick runs from that moment too (alone d03ca652…dc9f, 708): the value
-/// below; both taken out ec04ebcb…f8b7, 708 comes back (measured).
-const EXPECTED_NEW: (&str, usize) = ("eed28b32b5aa3841be81e64c99b2e18e489bdd66efa5e70ad32c9445a52b3373", 712);
+/// tick runs from that moment too (alone d03ca652…dc9f, 708);
+/// both taken out ec04ebcb…f8b7, 708 comes back (measured). Those figures are without the
+/// `SleepTimer` of ECART-M11 (eed28b32…3373, 712 for ECART-M08 whole); with it, the value below.
+const EXPECTED_NEW: (&str, usize) = ("8fc67c5cf2461a169a36d810fa1c106e368bba9b6422b1234306651707acfb44", 712);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -337,8 +338,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// change (without it dc8003eb…5729, 373 comes back, measured).
 /// Then ECART-M08, the marked fluids and the delay of the saved ticks (see `EXPECTED_NEW`): alone
 /// 328a48e0…89c0 and bc8fdfcf…a955; both taken out dc8003eb…5729 comes back, 373 files each
-/// (measured).
-const EXPECTED_MECH: (&str, usize) = ("e5b4546ed57b40af26847a829bfeccd7ce9ead5827f1ca174dd1d51b9b716c02", 373);
+/// (measured, without the `SleepTimer` of ECART-M11: e5b4546e…6c02 for ECART-M08 whole; with it, the
+/// value below).
+const EXPECTED_MECH: (&str, usize) = ("bbf937cd77d2a43e596bbacab8c12ac359ef5839e680028fc43a01e136389a53", 373);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
