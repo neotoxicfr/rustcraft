@@ -145,9 +145,18 @@ impl Server {
         })
     }
 
-    /// Test instance blocks (their points of interest) within `r` of `at`, in the game's order.
+    /// Test instance blocks (their points of interest) within `r` of `at`, in the game's order,
+    /// those of an earlier session included. Their chunks are loaded: every caller reads the data
+    /// of the blocks it is given, which loads the chunk in the game.
     fn test_blocks_around(&mut self, at: P, r: i32) -> Vec<P> {
-        self.poi_in_range(|t| t == PoiType::TestInstance, at, r, Occupancy::Any).into_iter().map(|rec| rec.pos).collect()
+        self.poi_read_unloaded(at, r);
+        let found = self.poi_in_range(|t| t == PoiType::TestInstance, at, r, Occupancy::Any);
+        let list: Vec<P> = found.into_iter().map(|rec| rec.pos).collect();
+        let mut chunks: Vec<(i32, i32)> = list.iter().map(|q| (q[0] >> 4, q[2] >> 4)).collect();
+        chunks.sort_unstable();
+        chunks.dedup();
+        self.load_now(&chunks);
+        list
     }
 
     /// Does a test's structure exist (its template)? Otherwise the failure is reported.
@@ -295,10 +304,14 @@ impl Server {
         self.tell_source(s, tr!("commands.test.locate.started"));
         let at = s.pos.map(|v| v.floor() as i32);
         let wanted: Vec<String> = tests.iter().map(|t| t.id.clone()).collect();
-        // Every world the server holds, in its order (the others hold no loaded block).
+        // Every world of the save, in its order. One not opened yet in this session is only opened
+        // if it has points of interest on the disk: without any it holds no test block.
         let mut levels: Vec<String> = Vec::new();
         for d in self.world_dimensions() {
-            if d == self.dim.name || self.dims.parked.iter().any(|w| w.dim.name == d) {
+            if d == self.dim.name
+                || self.dims.parked.iter().any(|w| w.dim.name == d)
+                || crate::world::dimension_dir(&self.world, &d).join("poi").is_dir()
+            {
                 levels.push(d);
             }
         }

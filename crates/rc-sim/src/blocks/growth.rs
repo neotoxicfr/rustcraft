@@ -37,6 +37,16 @@ pub(crate) fn transform_particle_event(particle: Option<&str>) -> i32 {
     }
 }
 
+/// Generator feature to place in the live world: a feature or a placed feature the dimension's
+/// generator holds, by name, or a feature read for one command into its own copy of the
+/// decorator (`Decorator::with_feature`).
+#[derive(Clone, Copy)]
+pub(crate) enum LiveFeature<'a> {
+    Named(&'a str),
+    Placed(&'a str),
+    Read(&'a rc_worldgen::decor::Decorator, rc_worldgen::feature::FeatureId),
+}
+
 /// Trees of a sapling: simple trees (weight), 2×2 trees, "flowering" trees (weight).
 struct Grower {
     trees: &'static [(&'static str, i32)],
@@ -618,18 +628,22 @@ impl Server {
     /// feature's own flags (neighbour updates of the trees and of the "set and update" writes,
     /// silent ore writes, breaks), followed by its ticks and block entity data.
     pub(crate) fn place_world_feature(&mut self, id: &str, pos: P) -> bool {
-        self.place_world(id, pos, false)
+        self.place_world(LiveFeature::Named(id), pos)
     }
 
     /// Placed feature (placement rules included) at `pos`.
     pub(crate) fn place_world_placed(&mut self, id: &str, pos: P) -> bool {
-        self.place_world(id, pos, true)
+        self.place_world(LiveFeature::Placed(id), pos)
     }
 
-    fn place_world(&mut self, id: &str, pos: P, placed: bool) -> bool {
+    pub(crate) fn place_world(&mut self, what: LiveFeature<'_>, pos: P) -> bool {
         use rc_worldgen::decor_region::{DecoChunk, Region};
         let Some((wd, dg)) = self.place_data() else { return false };
-        let Some(deco) = dg.deco.clone() else { return false };
+        let deco = match what {
+            LiveFeature::Read(deco, _) => Some(deco),
+            _ => dg.deco.as_deref(),
+        };
+        let Some(deco) = deco else { return false };
         let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
         let mut chunks: Vec<DecoChunk> = Vec::with_capacity(9);
         for dz in -1..=1 {
@@ -645,18 +659,20 @@ impl Server {
             let refs: [&mut DecoChunk; 9] = std::array::from_fn(|_| it.next().expect("9 chunks"));
             let mut r = Region::new(refs, &wd.blocks, dg.sea_level, dg.seed);
             r.live_log = Some(Vec::new());
-            let mut ctx = rc_worldgen::decor::Ctx::new(&mut r, &deco);
+            let mut ctx = rc_worldgen::decor::Ctx::new(&mut r, deco);
             let mut rng = rc_worldgen::decor_rng::DecoRng::legacy(seed);
-            let ok = if placed {
-                match deco.reg.placed_id(id) {
-                    Some(pid) => rc_worldgen::placement::place(&mut ctx, pid, &mut rng, pos, None),
-                    None => false,
-                }
-            } else {
-                match deco.reg.feature_id(id) {
-                    Some(fid) => rc_worldgen::feature::place_feature(&mut ctx, fid, &mut rng, pos),
-                    None => false,
-                }
+            let fid = match what {
+                LiveFeature::Placed(_) => None,
+                LiveFeature::Named(id) => deco.reg.feature_id(id),
+                LiveFeature::Read(_, fid) => Some(fid),
+            };
+            let ok = match (what, fid) {
+                (LiveFeature::Placed(id), _) => deco
+                    .reg
+                    .placed_id(id)
+                    .is_some_and(|pid| rc_worldgen::placement::place(&mut ctx, pid, &mut rng, pos, None)),
+                (_, Some(fid)) => rc_worldgen::feature::place_feature(&mut ctx, fid, &mut rng, pos),
+                _ => false,
             };
             (ok, r.live_log.take().unwrap_or_default())
         };

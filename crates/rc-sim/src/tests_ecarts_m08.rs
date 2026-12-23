@@ -142,7 +142,10 @@ fn the_debug_world_drops_its_marks() {
     w.preset = crate::newworld::Preset::Debug;
     crate::newworld::create_world(&dir, &data, &w).expect("creation");
     let mut p = crate::other_dimension_send_tests::open_world(&dir);
+    // The liquid is laid as in an ordinary world: this one refuses it.
+    p.s.debug_world = false;
     marked_liquid_arrives(&mut p.s, "minecraft:water", 100);
+    p.s.debug_world = true;
     assert_eq!(marks_left(&p), 1, "setup");
     p.s.wake_chunks();
     assert_eq!(marks_left(&p), 0, "done once");
