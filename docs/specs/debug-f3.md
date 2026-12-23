@@ -530,8 +530,10 @@ keyboard (text field, question, book…) still receives the letter of an F3+… 
 
 F3+F6 closes the current screen, as Escape would, before it opens the options; a screen Escape does
 not close (connection, loading, question, death) stays and nothing opens. Without a world, closing
-the options gives a new title screen. Difference: over a dialog of the server, F3+F6 does nothing,
-even when Escape would close it.
+the options gives a new title screen. The warnings about online play and
+symbolic links and the alerts give way, the code of conduct and the questions do not. Over the end poem or credits, the player respawns first; over a server dialog that
+Escape closes, its cancel action runs first; over the chat in bed, the player asks to get up.
+Difference: over a dialog received during configuration, F3+F6 does nothing.
 
 The chat only consumes its editing keys (arrows, Enter, Escape, Tab in a suggestion list, Ctrl
 shortcuts…): with it open, F3 alone and F3+… act as in game, and the letter pressed is written in
@@ -602,11 +604,19 @@ From the current crosshair target (`targeting.md`); nothing if nothing is target
   copy and message `debug.inspect.server.block` / `.entity` ("Copied server-side … data to
   clipboard").
 - With the permission and Shift: NBT data known to the client (local block entity / locally
-  saved entity), message `debug.inspect.client.*`. Of an entity we write what every entity saves
-  (motion, rotation, air, name, silence, gravity, frost…), then its health, equipment, age and the
-  colour or variant of its type (`tech_blocks/client_entity.rs`). Difference: the other fields of
-  the type, which the game fills with the client's defaults, are left out. The glow never shows
-  there: only the server knows its field.
+  saved entity), message `debug.inspect.client.*`. The game writes the
+  whole save of the entity there: the values received from the server, and the client's defaults
+  for what it never receives. We write (`tech_blocks/client_entity.rs`): what every entity saves
+  (motion, rotation, air, name, silence, gravity, frost…), its passengers with their own identity
+  and position (players left out), health, equipment, `LeftHanded` and `NoAI` of the mobs, the
+  baby side of the age and its lock, the colour or variant of the type, the size of the cubes,
+  shape and pose of the armour stand, item, rotation, side and invisibility of the frames, side
+  of the painting, `powered` and `ignited` of the creeper. The glow never shows there: only the
+  server knows its field. Difference, fields left out although their real value is known: the
+  attributes, the leash, gliding and the sleeping place, the owner of a tamed animal and the state
+  of a few types (horse, fox, bee, panda, goat horns, shulker side and opening, block an enderman
+  carries, phantom size, end crystal, primed TNT, snow golem pumpkin, wolf sounds). The fields the
+  client only knows by their default are left out as well: the command starts from the type's.
 - Without permission: without NBT, message `debug.inspect.client.*`.
 - Block: `/setblock x y z <state>` + NBT appended directly, state in the format
   `minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]` (properties

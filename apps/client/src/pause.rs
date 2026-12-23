@@ -187,7 +187,7 @@ impl App {
         top_of(&Shown { confirm: false, menu, dialog: None, ..self.shown() })
     }
 
-    fn shown(&self) -> Shown {
+    pub(crate) fn shown(&self) -> Shown {
         Shown {
             reload: self.packs.reload.is_some(),
             confirm: self.chat.confirm.is_some(),

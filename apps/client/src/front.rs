@@ -715,6 +715,8 @@ impl Front {
         let gives_way = match self.stack.last() {
             Some(Screen::Title(_)) => !self.title_waits_for_account(),
             Some(Screen::Multiplayer(_) | Screen::Edit(_) | Screen::Direct(_) | Screen::Onboarding(_)) => true,
+            Some(Screen::Symlink(_)) => true,
+            Some(Screen::Notice(n)) => n.kind == crate::notices::NoticeKind::Multiplayer,
             Some(Screen::Solo(s)) => s.gives_way(),
             _ => false,
         };

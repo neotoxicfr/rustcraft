@@ -7,6 +7,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::debug_screen::{DebugScreen, ENTRIES, Profile, Status};
 use crate::gui::Gui;
+use crate::pause::Shown;
 use crate::widgets::{self, Event, Kind, List, Panel, TextField, Widget, chars, tr};
 
 const FIELD: u32 = 5;
@@ -250,17 +251,83 @@ impl DebugScreen {
     }
 }
 
+/// What F3+F6 does of the screen shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Toggle {
+    /// The screen does not give way: question, wait, death.
+    Nothing,
+    CloseOptions,
+    /// The options take the place of the server dialog, closed as by Escape.
+    OverDialog,
+    /// Of a screen outside a world.
+    OverFront,
+    /// Of the end poem or credits: over, as by Escape, the player respawns.
+    OverCredits,
+    /// Of anything else, or of the bare game.
+    Open,
+}
+
+/// `options`: they are open; `dialog`: Escape closes the server dialog shown; `front`: the screen
+/// outside a world, if there is one, gives way.
+pub(crate) fn toggle(shown: &Shown, options: bool, dialog: bool, front: Option<bool>) -> Toggle {
+    if shown.confirm || shown.prompt {
+        Toggle::Nothing
+    } else if shown.dialog.is_some() {
+        // Received during configuration, it hides the wait for the server.
+        if dialog && front.is_none() { Toggle::OverDialog } else { Toggle::Nothing }
+    } else if options {
+        Toggle::CloseOptions
+    } else if let Some(gives_way) = front {
+        if gives_way { Toggle::OverFront } else { Toggle::Nothing }
+    } else if shown.death {
+        Toggle::Nothing
+    } else if shown.win.is_some() {
+        Toggle::OverCredits
+    } else {
+        Toggle::Open
+    }
+}
+
 impl crate::App {
     /// F3+F6: closes the options screen if it is open, otherwise closes the current screen and opens
-    /// it; a screen that Escape does not close (question, wait, death) stays.
+    /// it; a screen that Escape does not close stays.
     pub(crate) fn debug_options_toggle(&mut self) {
-        if self.debug.options_open() {
-            self.debug_options_close();
-            return;
+        let front = (!self.front.in_world || self.front.is_open()).then(|| self.front.gives_way());
+        let closed = self.exact.dialog.as_ref().and_then(crate::dialog::Screen::leave_by_escape);
+        let mut shown = self.shown();
+        shown.confirm |= self.packs.screen.as_ref().is_some_and(|s| s.asks());
+        match toggle(&shown, self.debug.options_open(), closed.is_some(), front) {
+            Toggle::Nothing => return,
+            Toggle::CloseOptions => {
+                self.debug_options_close();
+                return;
+            }
+            Toggle::OverDialog => {
+                if let Some(out) = closed {
+                    self.dialog_outcome(out);
+                }
+            }
+            Toggle::OverFront => self.leave_front(),
+            Toggle::OverCredits => self.close_win_screen(),
+            Toggle::Open => {
+                if std::mem::take(&mut self.bed.in_bed_chat) {
+                    self.wake_up();
+                } else if self.chat.is_open() {
+                    self.cmd.close(&mut self.chat);
+                    self.chat.close_with(crate::chat::Exit::Intentional);
+                }
+                self.close_pack_screen();
+                self.close_progress_screen();
+                self.close_overlay();
+                // The creative inventory is not one of `screens`: closed (container_close) like the others.
+                if self.screens.open || self.creative_ui.open {
+                    self.close_screen();
+                }
+            }
         }
-        if !self.debug_options_make_room() {
-            return;
-        }
+        // Whatever is left goes without a word: menus, chat in bed (its text kept as a draft), and what
+        // the dialog had taken the place of.
+        self.leave_screen();
         self.debug.switcher = None;
         let mut s = OptionsScreen { panel: Panel::default(), built: None, label: None };
         s.panel.keyboard = true;
@@ -275,38 +342,16 @@ impl crate::App {
         self.mouse_to_game();
     }
 
-    /// Closes the current screen for the options screen; false if it does not give way.
-    fn debug_options_make_room(&mut self) -> bool {
-        let question = self.chat.confirm.is_some() || self.packs.server.prompt_open();
-        if question || self.exact.dialog.is_some() || self.death.is_some() {
-            return false;
-        }
-        if !self.front.in_world || self.front.is_open() {
-            // Outside a world: the options, once closed, leave a new title screen.
-            if !self.front.gives_way() {
-                return false;
-            }
-            self.close_pack_screen();
-            self.menus.close_all();
-            if let Some(r) = &self.renderer {
-                let none = winit::keyboard::ModifiersState::empty();
-                let actions = self.front.key(&r.gui, &mut self.options, KeyCode::Escape, none);
-                self.front_actions(actions);
-            }
-            self.front.open_title(&self.options, false);
-            return true;
-        }
+    /// Closes the screen outside a world: the options, once closed, leave a new title screen.
+    fn leave_front(&mut self) {
         self.close_pack_screen();
-        self.close_progress_screen();
-        self.close_overlay();
-        if self.menus.is_open() {
-            self.menus.close_all();
+        self.menus.close_all();
+        if let Some(r) = &self.renderer {
+            let none = winit::keyboard::ModifiersState::empty();
+            let actions = self.front.key(&r.gui, &mut self.options, KeyCode::Escape, none);
+            self.front_actions(actions);
         }
-        // The creative inventory is not one of `screens`: closed (container_close) like the others.
-        if self.screens.open || self.creative_ui.open {
-            self.close_screen();
-        }
-        true
+        self.front.open_title(&self.options, false);
     }
 
     /// Keyboard, mouse and text validated by the IME, for the options screen; true if it takes them.

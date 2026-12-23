@@ -364,16 +364,7 @@ impl crate::App {
             done = true;
         }
         if is(&o, "debugOptions") {
-            // Not over the chat in bed, reopened at every tick until the server wakes us up.
-            if !self.bed.in_bed_chat {
-                // The chat and the creative inventory close first, like the other screens.
-                if self.chat.input.is_some() {
-                    self.cmd.close(&mut self.chat);
-                    self.chat.close_with(crate::chat::Exit::Intentional);
-                }
-                self.close_creative();
-                self.debug_options_toggle();
-            }
+            self.debug_options_toggle();
             done = true;
         }
         if is(&o, "focusPause") {
