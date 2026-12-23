@@ -701,6 +701,20 @@ fn a_reward_function_finds_and_changes_the_arrow_that_earned_it() {
     finish(p, dir);
 }
 
+/// The stack `/item` puts in the arrow from the reward of its hit stays there too.
+#[test]
+fn a_reward_function_changes_the_stack_of_the_arrow_that_earned_it() {
+    let (mut p, dir) = rewarding_world(
+        "m06-reward-item",
+        "minecraft:target_hit",
+        "data merge entity @e[type=arrow,tag=x,limit=1] {item:{id:\"minecraft:arrow\",count:1}}\n\
+         item replace entity @e[type=arrow,tag=x] contents with minecraft:tipped_arrow\n",
+    );
+    shoot_the_target(&mut p);
+    assert_eq!(p.s.proj.list[0].item.id, "minecraft:tipped_arrow", "stack lost");
+    finish(p, dir);
+}
+
 /// `/data` from the reward of a hit does not bring back the arrow that hit spends.
 #[test]
 fn a_reward_function_does_not_revive_a_spent_arrow() {

@@ -188,7 +188,9 @@ pub(crate) struct Place {
 pub(crate) struct Commanded {
     pub kept: Option<Kept>,
     pub place: Option<Place>,
-    /// Keys changed by `/data`, over the two others; no value for a key removed.
+    /// Stack put in the slot of a projectile (`/item`).
+    pub item: Option<crate::player::Stack>,
+    /// Keys changed by `/data`, over the others; no value for a key removed.
     pub data: Vec<(String, Option<Nbt>)>,
 }
 
@@ -201,6 +203,11 @@ impl Commanded {
     pub(crate) fn moved(&mut self, place: Place) {
         self.data.retain(|(k, _)| !matches!(k.as_str(), "Pos" | "Motion" | "Rotation" | "OnGround"));
         self.place = Some(place);
+    }
+
+    pub(crate) fn given(&mut self, item: crate::player::Stack) {
+        self.data.retain(|(k, _)| !matches!(k.as_str(), "item" | "Item"));
+        self.item = Some(item);
     }
 
     /// The compound `before` became `after`.

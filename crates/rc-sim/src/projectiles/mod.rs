@@ -1304,6 +1304,10 @@ impl Server {
             (p.pos, p.old_pos, p.vel, p.on_ground) = (at.pos, at.pos, at.vel, at.on_ground);
             [p.yaw, p.pitch] = at.rot;
         }
+        if let Some(item) = c.item.take() {
+            let (item, shown) = self.proj_item_shown(p.kind, item);
+            p.put_item(item, shown);
+        }
         if !c.data.is_empty() {
             let n = c.over(self.proj_to_nbt(p));
             if let Some(read) = self.proj_reread(p, &n) {

@@ -66,6 +66,13 @@ impl super::Proj {
         let held = self.kind.arrow_like() || matches!(self.kind, PKind::SmallFireball | PKind::LargeFireball);
         held.then_some(&self.item)
     }
+
+    pub(super) fn put_item(&mut self, item: Stack, shown: Option<(u8, Meta)>) {
+        self.item = item;
+        if let Some((i, value)) = shown {
+            self.set_meta(i, value);
+        }
+    }
 }
 
 /// Push of an arrow's punch: horizontal velocity normalized like the game
@@ -105,8 +112,16 @@ impl Server {
         }
         let Some(at) = self.proj.list.iter().position(|p| p.id == id) else { return false };
         let kind = self.proj.list[at].kind;
-        let mut item =
-            v.unwrap_or_else(|| Stack { id: kind.default_item().into(), count: 1, components: None });
+        let item = v.unwrap_or_else(|| Stack { id: kind.default_item().into(), count: 1, components: None });
+        let (item, shown) = self.proj_item_shown(kind, item);
+        let p = &mut self.proj.list[at];
+        p.own_tick.note(|c| c.given(item.clone()));
+        p.put_item(item, shown);
+        true
+    }
+
+    /// The stack a projectile of this kind keeps of `item`, with the data that shows it.
+    pub(super) fn proj_item_shown(&self, kind: PKind, mut item: Stack) -> (Stack, Option<(u8, Meta)>) {
         let shown = match kind {
             PKind::Arrow => Some((11, Meta::Int(arrow_color(&item)))),
             PKind::SmallFireball | PKind::LargeFireball => {
@@ -115,12 +130,7 @@ impl Server {
             }
             _ => None,
         };
-        let p = &mut self.proj.list[at];
-        p.item = item;
-        if let Some((i, value)) = shown {
-            p.set_meta(i, value);
-        }
-        true
+        (item, shown)
     }
 
     /// Damage dealt to the player by the mob `id` (in the list or frozen copy) through a projectile
