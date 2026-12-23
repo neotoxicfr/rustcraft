@@ -618,7 +618,7 @@ fn the_player_file_holds_the_modifiers_of_the_effects() {
     std::fs::create_dir_all(path.parent().expect("folder")).expect("player folder");
     let world = path.ancestors().nth(3).expect("world").to_owned();
     std::fs::write(&path, crate::nbtio::encode_root(&file)).expect("player file");
-    let read = crate::player::PlayerData::read(&world, p.s.uuid);
+    let read = crate::player::PlayerData::read(&world, p.s.uuid).expect("player read");
     assert_eq!(saved(&read.root, "minecraft:movement_speed"), (Some(base), vec![by_command]));
     assert_eq!(saved(&read.root, "minecraft:max_health"), (Some(20.0), vec![]));
     assert_eq!(crate::effects::saved(&read.root).len(), 2, "the effects themselves are kept");
@@ -1115,7 +1115,7 @@ fn a_player_wears_body_armor_and_a_saddle() {
         std::fs::write(&path, crate::nbtio::encode_root(&file)).expect("player file");
         let world = path.ancestors().nth(3).expect("world");
         let uuid = p.s.as_player(who, |s| s.uuid);
-        let read = crate::player::PlayerData::read(world, uuid);
+        let read = crate::player::PlayerData::read(world, uuid).expect("player read");
         let worn = [body, saddle].map(|i| read.slots[i].as_ref().map(|s| s.id.clone()));
         assert_eq!(worn, ["minecraft:wolf_armor", "minecraft:saddle"].map(|id| Some(id.to_owned())), "{name}: file");
     }

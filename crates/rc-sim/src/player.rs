@@ -3,8 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use rc_datafix::Outcome;
 use rc_proto::nbt::Nbt;
 
+use crate::Error;
 use crate::nbtio::{self, f32s, f64s, int, list};
 
 /// Stack from disk: identifier, quantity, components kept as is.
@@ -172,8 +174,10 @@ fn keep_damaged_file(dir: &Path, name: &str) {
 
 impl PlayerData {
     /// The player's file, otherwise its `.dat_old` (the damaged one then kept aside, see
-    /// [`keep_damaged_file`]), otherwise a new player.
-    pub fn read(world: &Path, uuid: u128) -> PlayerData {
+    /// [`keep_damaged_file`]), otherwise a new player. An error: the file is there and could not be
+    /// brought to this version; the player does not enter the world, for the file would be written
+    /// over at the next save.
+    pub fn read(world: &Path, uuid: u128) -> Result<PlayerData, Error> {
         let dir = world.join("players").join("data");
         let name = nbtio::uuid_text(uuid);
         let path = dir.join(format!("{name}.dat"));
@@ -185,10 +189,18 @@ impl PlayerData {
             .ok();
         let exists = root.is_some();
         let mut root = root.unwrap_or(Nbt::Compound(Vec::new()));
-        // Converted when older, like the game (one older than the conversion covers is read as
-        // it is, as before the conversion existed).
+        // Converted when older, like the game, whose older copy is of no help when that fails: it is
+        // for a file the disk does not give.
         if exists {
-            rc_datafix::upgrade(rc_datafix::FileKind::Player, &mut root, &rc_datafix::Context::default());
+            match nbtio::upgrade(rc_datafix::FileKind::Player, &mut root, &rc_datafix::Context::default()) {
+                Outcome::Current | Outcome::Newer(_) | Outcome::Upgraded(_) => {}
+                Outcome::Failed(failure) => return Err(Error::PlayerNotConverted { path, failure: Box::new(failure) }),
+                Outcome::TooOld(version) => {
+                    return Err(Error::Refused(format!(
+                        "player with data version {version}: enter the world first with the official game 26.3"
+                    )));
+                }
+            }
         }
         crate::effects::take_saved_modifiers(&mut root);
         let mut slots = vec![None; PLAYER_SLOTS];
@@ -203,7 +215,7 @@ impl PlayerData {
             }
         }
         let ab = root.get("abilities");
-        PlayerData {
+        Ok(PlayerData {
             path,
             exists,
             dimension: root.get("Dimension").and_then(Nbt::as_str).map(str::to_owned),
@@ -224,6 +236,6 @@ impl PlayerData {
             walk_speed: ab.and_then(|a| nbtio::float(a, "walkSpeed")).unwrap_or(0.1),
             post_effects_dirty: true,
             root,
-        }
+        })
     }
 }

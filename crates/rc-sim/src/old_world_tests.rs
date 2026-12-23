@@ -108,7 +108,7 @@ fn players_are_read_converted() {
             components: {"minecraft:map_decorations": {"+": {type: "minecraft:monument", x: 0.0d, z: 0.0d, rotation: 0.0f}}}}]}"#,
     );
     std::fs::write(dir.join(format!("{}.dat", nbtio::uuid_text(uuid))), nbtio::gzip(&nbtio::encode_root(&player))).unwrap();
-    let read = crate::player::PlayerData::read(&world, uuid);
+    let read = crate::player::PlayerData::read(&world, uuid).expect("player read");
     let first = read.slots.iter().flatten().next().expect("the map");
     assert_eq!(first.id, "minecraft:ocean_monument_map");
 }

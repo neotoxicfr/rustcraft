@@ -236,7 +236,7 @@ pub fn start_in_language(
             }
             Err((peer, e)) => {
                 eprintln!("singleplayer: {e}");
-                let _ = peer.send(Event::Kicked(Box::new(rc_text::Component::text(e.to_string()))));
+                let _ = peer.send(Event::Kicked(Box::new(e.told())));
                 let _ = peer.send(Event::Disconnected(e.to_string()));
             }
         }
@@ -582,7 +582,10 @@ impl Server {
         step("lock, level.dat, jar and packs read");
         // The player's dimension is known from here: its generation thread builds its generator
         // while the registries, tables and survival data load.
-        let pdata = PlayerData::read(&world, uuid);
+        let pdata = match PlayerData::read(&world, uuid) {
+            Ok(p) => p,
+            Err(e) => return fail(peer, e),
+        };
         let dim_name = pdata
             .dimension
             .clone()

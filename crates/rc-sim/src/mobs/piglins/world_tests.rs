@@ -287,7 +287,7 @@ fn ground_case(world: &std::path::Path, data: rc_data::VersionData, tag: &str, t
     s.link.disconnect();
     handle.wait();
     let owner = crate::level::Level::read(&dir).unwrap().singleplayer_uuid;
-    let player = crate::player::PlayerData::read(&dir, owner.expect("player of the world"));
+    let player = crate::player::PlayerData::read(&dir, owner.expect("player of the world")).expect("player read");
     let left = player.slots[36].as_ref().filter(|st| st.id == "minecraft:gold_ingot").map_or(0, |st| st.count);
     eprintln!("ground pickup: ingot in off-hand {held}, {left} left to the player");
     let _ = std::fs::remove_dir_all(&dir);

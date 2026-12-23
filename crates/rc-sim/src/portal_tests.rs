@@ -830,7 +830,7 @@ fn anchor_deplete_sound_goes_to_the_respawning_player_only() {
     crate::lan::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     s.lan_publish(0).expect("opening");
     let uuid = rc_client::offline_uuid("Guest");
-    let mut ctx = s.new_player_ctx("Guest", uuid, 2, 0, Some(0));
+    let mut ctx = s.new_player_ctx("Guest", uuid, 2, 0, Some(0)).expect("player entered");
     ctx.loaded = true;
     let (out, from_server) = crossbeam_channel::unbounded();
     let (_keep, inp) = crossbeam_channel::unbounded();

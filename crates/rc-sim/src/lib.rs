@@ -457,9 +457,22 @@ pub enum Error {
     Refused(String),
 }
 
+    /// A player's file whose conversion failed: the player is turned away, the file stays as it is.
+    #[error("player file {path}: {failure}")]
+    PlayerNotConverted { path: PathBuf, failure: Box<rc_datafix::Failure> },
 impl Error {
     pub(crate) fn io(path: &Path, source: std::io::Error) -> Self {
         Error::Io { path: path.to_owned(), source }
+    /// What a player turned away by this error is told.
+    pub(crate) fn told(&self) -> rc_text::Component {
+        match self {
+            Error::PlayerNotConverted { .. } => {
+                rc_text::Component::translate("multiplayer.disconnect.configuration_error", Vec::new())
+            }
+            e => rc_text::Component::text(e.to_string()),
+        }
+    }
+
     }
 }
 

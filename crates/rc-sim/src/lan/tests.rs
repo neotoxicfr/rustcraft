@@ -182,7 +182,7 @@ fn keep_alive_challenge() {
     let mut s = crate::portal_tests::open_world(&dir, std::sync::Arc::new(data));
     s.lan_publish(0).expect("opening");
     let uuid = rc_client::offline_uuid("Guest");
-    let ctx = s.new_player_ctx("Guest", uuid, 2, 0, Some(0));
+    let ctx = s.new_player_ctx("Guest", uuid, 2, 0, Some(0)).expect("player entered");
     let (out, from_server) = crossbeam_channel::unbounded();
     let (to_server, inp) = crossbeam_channel::unbounded();
     let past = Instant::now() - Duration::from_secs(16);

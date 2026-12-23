@@ -167,6 +167,30 @@ pub fn read_dat(path: &Path) -> Result<Nbt, Error> {
     parse_root(&bytes).map_err(|e| Error::Format(format!("{} : {e}", path.display())))
 }
 
+/// Brings `root`, a file of `kind` just read, to the current data version. What it answers is never
+/// to be ignored: data left unconverted are not to be read as current ones, nor written over.
+#[must_use]
+pub(crate) fn upgrade(
+    kind: rc_datafix::FileKind,
+    root: &mut Nbt,
+    context: &rc_datafix::Context<'_>,
+) -> rc_datafix::Outcome {
+    #[cfg(test)]
+    if let Some(wanted) = root.get(CONVERTS_FOR).and_then(Nbt::as_str)
+        && context.generator != Some(wanted)
+    {
+        let (from, version) = (rc_datafix::data_version(root, kind), rc_datafix::CURRENT_VERSION);
+        let reason = "made to fail by a test";
+        return rc_datafix::Outcome::Failed(rc_datafix::Failure { from, version, step: 0, reason });
+    }
+    rc_datafix::upgrade(kind, root, context)
+}
+
+/// Tests: data with this field convert only for a generator of the type it holds, and stop the
+/// conversion otherwise. No data the conversion covers so far fail by themselves.
+#[cfg(test)]
+pub(crate) const CONVERTS_FOR: &str = "rustcraft_test_converts_for";
+
 /// Field of a compound, modifiable.
 pub fn get_mut<'a>(v: &'a mut Nbt, key: &str) -> Option<&'a mut Nbt> {
     match v {
