@@ -121,39 +121,27 @@ impl Server {
             "minecraft:bone_meal" => self.bone_meal_use(slot, clicked, face),
             "minecraft:honeycomb" => self.wax_use(slot, clicked, &stack),
             "minecraft:potion" => self.water_bottle_on_mud(slot, clicked, face), // G6-F01
-            // G5-F10: item uses on a block, followed by the common trigger
-            // `item_used_on_block` (stack from before the use) when the use succeeds.
-            "minecraft:compass" | "minecraft:brush" | "minecraft:debug_stick" | "minecraft:shears" => {
-                let ok = match stack.id.as_str() {
-                    "minecraft:brush" => {
-                        self.mobs.interaction_swing = InteractSwing::None;
-                        self.brush_use_on(slot)
-                    }
-                    "minecraft:debug_stick" => self.debug_stick_use(slot, clicked, true),
-                    // Compass off lodestone, shears off plant head: common use
-                    // (transformer carried by the stack, if any).
-                    id => {
-                        let own = if id == "minecraft:compass" {
-                            self.compass_use_on(slot, clicked)
-                        } else {
-                            self.shears_trim_head(slot, clicked, &stack)
-                        };
-                        own || self
-                            .transformer_of(&stack)
-                            .is_some_and(|t| self.transform_use(slot, &stack, &t, clicked, face))
-                    }
+            // G5-F10: item uses on a block.
+            "minecraft:brush" => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                self.brush_use_on(slot)
+            }
+            "minecraft:debug_stick" => self.debug_stick_use(slot, clicked, true),
+            // Compass off lodestone, shears off plant head: common use (transformer carried by the
+            // stack, if any).
+            id @ ("minecraft:compass" | "minecraft:shears") => {
+                let own = if id == "minecraft:compass" {
+                    self.compass_use_on(slot, clicked)
+                } else {
+                    self.shears_trim_head(slot, clicked, &stack)
                 };
-                if ok {
-                    self.trig_location("minecraft:item_used_on_block", clicked, Some(&stack));
-                }
-                ok
+                own || self.transformer_of(&stack).is_some_and(|t| self.transform_use(slot, &stack, &t, clicked, face))
             }
             // Minecarts: placed on a rail (G5-F10), the item goes away except in creative.
             id if id.ends_with("minecart") => {
                 let placed = self.place_minecart(&stack, clicked).is_some();
                 if placed {
                     self.consume_held(slot);
-                    self.trig_location("minecraft:item_used_on_block", clicked, Some(&stack));
                 }
                 placed
             }

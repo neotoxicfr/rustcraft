@@ -240,11 +240,7 @@ impl Server {
     fn cooldown_group(&self, s: &Stack) -> Option<(String, i32)> {
         let c = component(s, "minecraft:use_cooldown")
             .map(|n| {
-                let secs = match n.get("seconds") {
-                    Some(Nbt::Float(f)) => f64::from(*f),
-                    Some(Nbt::Double(d)) => *d,
-                    _ => 0.0,
-                };
+                let secs = n.get("seconds").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
                 (secs, n.get("cooldown_group").and_then(Nbt::as_str).map(str::to_owned))
             })
             .or_else(|| {

@@ -1466,8 +1466,8 @@ impl Server {
             m.cube.age_locked = int(&data, "age_locked").is_some_and(|v| v != 0);
         }
         m.cube.from_bucket = true;
+        self.world_sound("minecraft:item.bucket.empty_sulfur_cube", 6, at.map(|v| f64::from(v) + 0.5), 1.0, 1.0);
         self.add_mob(m);
-        self.world_sound("minecraft:item.bucket.empty_sulfur_cube", 6, pos, 1.0, 1.0);
         // The mob placed is heard, the item counts as used (a bucket with no fluid places no block).
         self.game_event_block("minecraft:entity_place", at, Some(Ent::Player), None);
         self.award_stat("minecraft:used", &bucket.id, 1);

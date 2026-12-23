@@ -12,7 +12,7 @@ use rc_data::VersionData;
 use crate::blocks::Table;
 use crate::blocks::placement::{Placer, SecondBlock};
 use crate::blocks::rules::{BlockReader, PlacementRules};
-use crate::blocks::{Dir, P};
+use crate::blocks::{Dir, Kind, P};
 use crate::tag_bits::TagId;
 
 /// The client's world as the placement rules read it.
@@ -119,7 +119,9 @@ impl PlacementPredictor {
         let ctx = reader.placement_target(block, click.item, click.clicked, face, click.at, &placer).ok()?;
         let pos = ctx.pos;
         let state = reader.placement_state(block, &ctx)?;
-        if !reader.placement_holds(block, state, pos) || world.obstructed(state, pos) {
+        // Nobody is in the way of scaffolding: it lets through whoever stands there.
+        let obstructed = reader.view().kind(state) != Kind::Scaffolding && world.obstructed(state, pos);
+        if !reader.placement_holds(block, state, pos) || obstructed {
             return None;
         }
         Some(PredictedPlacement { pos, state })

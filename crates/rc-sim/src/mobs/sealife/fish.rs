@@ -559,8 +559,7 @@ impl Server {
     pub(crate) fn fish_bucket_use(&mut self, slot: usize, clicked: [i32; 3], face: usize) -> bool {
         let Some(bucket) = self.slots[slot].clone() else { return false };
         let Some(kind) = bucket_kind(&bucket.id) else { return false };
-        // Adventure: the use test of an item at a refused place without a placement component.
-        if self.game_mode == 2 || self.game_mode == 3 {
+        if self.game_mode == 3 || !self.may_use_at(&bucket, clicked) {
             return false;
         }
         let dirs = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];

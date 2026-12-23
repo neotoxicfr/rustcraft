@@ -253,8 +253,9 @@ impl Server {
             // The spectator opens the box through its block entity, without a lid test.
             short.ends_with("shulker_box") && self.game_mode != 3 && !self.shulker_can_open(pos)
         };
-        if blocked {
-            return true;
+        // A spectator's click finds no menu there, nor in any Ender chest: nothing happens.
+        if blocked || self.game_mode == 3 && short == "ender_chest" {
+            return self.game_mode != 3;
         }
         let window = {
             self.life.counter = self.life.counter % 100 + 1;

@@ -82,8 +82,9 @@ impl Server {
             return true;
         }
         match s.id.as_str() {
-            "minecraft:bucket" => self.bucket_fill_use(slot),
+            "minecraft:bucket" => self.bucket_fill_use(slot, &s),
             "minecraft:water_bucket" | "minecraft:lava_bucket" => self.bucket_empty_use(slot, &s),
+            "minecraft:sulfur_cube_bucket" => self.cube_bucket_use(slot, &s),
             "minecraft:glass_bottle" => self.bottle_use(slot),
             "minecraft:lily_pad" | "minecraft:frogspawn" => self.on_water_use(slot, &s.id),
             id if id.ends_with("_spawn_egg") => return self.egg_fluid_use(slot, id),
@@ -92,12 +93,29 @@ impl Server {
         true
     }
 
+    /// Whether the player may use `item` against the block at `p`: always, except in adventure mode,
+    /// where the stack's `can_place_on` must accept that block.
+    pub(crate) fn may_use_at(&mut self, item: &Stack, p: P) -> bool {
+        self.game_mode != 2 || self.adventure_can_place_on(Some(item), p)
+    }
+
+    /// Sulfur cube bucket: the cube comes out on the face touched (no liquid does).
+    fn cube_bucket_use(&mut self, slot: usize, held: &Stack) {
+        let hit = self.item_ray(Fluids::None);
+        if hit.miss || !self.may_interact(hit.pos) || !self.may_use_at(held, hit.pos) {
+            return;
+        }
+        if self.sulfur_bucket_use(slot, hit.pos, i32::from(hit.face)) {
+            self.mobs.interaction_swing = InteractSwing::Predicted;
+            self.broadcast_menus();
+        }
+    }
+
     /// Empty bucket: water or lava source, waterlogged block, powder snow.
-    fn bucket_fill_use(&mut self, slot: usize) {
+    fn bucket_fill_use(&mut self, slot: usize, held: &Stack) {
         let hit = self.item_ray(Fluids::SourceOnly);
-        // Adventure: no block allowed (`can_place_on` component not handled in singleplayer).
         // A block beyond the world border is out of reach, like for the other buckets.
-        if hit.miss || self.game_mode == 2 || !self.may_interact(hit.pos) {
+        if hit.miss || !self.may_interact(hit.pos) || !self.may_use_at(held, hit.pos) {
             return;
         }
         let p = hit.pos;
@@ -152,7 +170,7 @@ impl Server {
     /// Water or lava bucket: in the targeted waterloggable block (water), otherwise in front of the face touched.
     fn bucket_empty_use(&mut self, slot: usize, held: &Stack) {
         let hit = self.item_ray(Fluids::None);
-        if hit.miss || self.game_mode == 2 || !self.may_interact(hit.pos) {
+        if hit.miss || !self.may_interact(hit.pos) || !self.may_use_at(held, hit.pos) {
             return;
         }
         let water = held.id == "minecraft:water_bucket";
@@ -296,7 +314,10 @@ impl Server {
             .data
             .block_of(self.get(hit.pos))
             .is_some_and(|b| matches!(b.name.as_str(), "minecraft:water" | "minecraft:lava"));
-        if !liquid || self.game_mode == 2 || !self.may_interact(hit.pos) {
+        // Adventure: the block tested is the one behind the source, on the far side of the face touched.
+        let d = FACES[usize::from(hit.face.min(5))];
+        let behind = [hit.pos[0] - d[0], hit.pos[1] - d[1], hit.pos[2] - d[2]];
+        if !liquid || !self.may_interact(hit.pos) || !self.may_use_at(&egg, behind) {
             return true;
         }
         let p = hit.pos;
