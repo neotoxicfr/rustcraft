@@ -253,6 +253,7 @@ impl Server {
                 boat_moves_aside(c, p.pos);
             }
         }
+        self.vehicle_pushes_mannequins(c, &area);
         // Other boats and minecarts touched.
         for i in 0..self.carts.list.len() {
             let Some(mut o) = self.carts.list[i].take() else { continue };

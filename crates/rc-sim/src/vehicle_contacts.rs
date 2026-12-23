@@ -1,6 +1,7 @@
 //! Boats and minecarts against the others: the players that touch or push a vehicle (every one of
 //! its world, guests of a local network included), and what a moving vehicle bumps into. A vehicle
-//! collides, besides the solid entities, with whatever one can push: mobs, players, vehicles.
+//! collides, besides the solid entities, with whatever one can push: mobs, players,
+//! mannequins (never armor stands), vehicles.
 
 use rc_physics::Aabb;
 
@@ -57,6 +58,8 @@ impl Server {
             }
         }
         out.extend(self.pushable_players().filter(|p| p.root != root).map(|p| p.bbox).filter(|b| b.intersects(zone)));
+        // A decoration rides nothing: no mannequin to leave out.
+        out.extend(self.pushable_mannequins(*zone).map(|m| m.bbox));
         let vehicles = self.carts.list.iter().flatten().filter(|c| !c.removed && c.id != root);
         out.extend(vehicles.map(|c| c.bbox()).filter(|b| b.intersects(zone)));
     }

@@ -17,6 +17,7 @@ use rc_proto_v777::entity::Meta;
 
 use super::{DKind, flag, set_dbl};
 use crate::commands::ents::E;
+use crate::minecart::Cart;
 use crate::mobs::mob::Ent;
 use crate::mobs::recent::vibration::Src;
 use crate::nbtio;
@@ -25,6 +26,15 @@ use crate::progress::pred::Who;
 use crate::server::Server;
 
 const TYPE: &str = "minecraft:mannequin";
+
+/// A living mannequin as what it touches meets it.
+pub(crate) struct MannequinBody {
+    /// Its registry index.
+    index: usize,
+    pub pos: [f64; 3],
+    pub bbox: Aabb,
+    uuid: u128,
+}
 
 /// Float field of a compound (`d` when absent or of another kind).
 fn float(e: &Nbt, k: &str, d: f32) -> f32 {
@@ -80,6 +90,75 @@ impl Server {
     /// plays its death before it goes; an area effect on living things passes over it).
     pub(crate) fn living_deco_alive(&self, id: i32) -> bool {
         self.deco_nbt(id).is_some_and(|e| float(e, "Health", 20.0) > 0.0)
+    }
+
+    /// Mannequin `i` of the registry, unless it is dying.
+    fn mannequin_body(&self, i: usize) -> Option<MannequinBody> {
+        let e = self.live_nbt(i).filter(|e| health(e) > 0.0)?;
+        Some(MannequinBody {
+            index: i,
+            pos: nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(),
+            bbox: self.deco_box_of(DKind::Mannequin, e),
+            uuid: nbtio::uuid(e.get("UUID")).unwrap_or(0),
+        })
+    }
+
+    /// The rule of any living entity: not on a ladder, nor in a chunk whose entities are frozen.
+    fn mannequin_pushable(&self, pos: [f64; 3]) -> bool {
+        self.entities_tick_in(super::chunk_of(pos)) && !self.climbs_at(crate::mobs::mth::block_of(pos))
+    }
+
+    /// The mannequins touching `zone` that can be pushed, the immovable ones included (the armor
+    /// stands never are).
+    pub(crate) fn pushable_mannequins(&self, zone: Aabb) -> impl Iterator<Item = MannequinBody> + '_ {
+        let live = self.deco.live.iter().enumerate();
+        live.filter(|(_, l)| l.kind == DKind::Mannequin && !l.removed)
+            .filter_map(|(i, _)| self.mannequin_body(i))
+            .filter(move |m| m.bbox.intersects(&zone) && self.mannequin_pushable(m.pos))
+    }
+
+    /// Vehicle `c` pushes the mannequins its push box `area` touches, by the general rule between
+    /// two entities: each recoils, the vehicle too when it is empty. A boat leaves alone the one
+    /// whose feet are above its bottom. (The game would take one aboard while a seat is free:
+    /// decorations ride nothing here, the push stands in for it, `docs/gaps-client.md`.)
+    pub(crate) fn vehicle_pushes_mannequins(&mut self, c: &mut Cart, area: &Aabb) {
+        let touched: Vec<_> = self
+            .pushable_mannequins(*area)
+            .filter(|m| !c.kind.is_boat() || m.pos[1] <= c.pos[1])
+            .filter(|m| self.teams_allow_push(Some(c.uuid), Some(m.uuid)))
+            .collect();
+        for m in touched {
+            let Some((xa, za)) = Self::entity_push_amount(c.pos, m.pos) else { continue };
+            self.deco_push_at(m.index, [xa, 0.0, za]);
+            crate::boat::physics::boat_moves_aside(c, m.pos);
+        }
+    }
+
+    /// Mannequin `i` pushes the vehicles it touches at the end of its movement, each by its own
+    /// rule: a minecart moves aside and gives it back a quarter, a boat not under its feet shares
+    /// the push.
+    pub(super) fn mannequin_pushes_vehicles(&mut self, i: usize) {
+        if self.carts.list.is_empty() {
+            return;
+        }
+        let Some(me) = self.mannequin_body(i) else { return };
+        for k in 0..self.carts.list.len() {
+            let touched = self.carts.list[k].as_ref().is_some_and(|c| {
+                !c.removed && c.bbox().intersects(&me.bbox) && self.teams_allow_push(Some(me.uuid), Some(c.uuid))
+            });
+            let Some(c) = self.carts.list[k].as_mut().filter(|_| touched) else { continue };
+            let share = if !c.kind.is_boat() {
+                Self::cart_pushed_by(c, me.pos)
+            } else if me.pos[1] <= c.pos[1] {
+                crate::boat::physics::boat_moves_aside(c, me.pos);
+                Self::entity_push_amount(c.pos, me.pos).filter(|_| self.mannequin_pushable(me.pos))
+            } else {
+                None
+            };
+            if let Some((xa, za)) = share {
+                self.deco_push_at(i, [xa, 0.0, za]);
+            }
+        }
     }
 
     /// Damage `amount` of type `ty` dealt to mannequin `id` (author `by`, source position `src`,

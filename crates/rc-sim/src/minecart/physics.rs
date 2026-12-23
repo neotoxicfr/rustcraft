@@ -952,6 +952,9 @@ impl Server {
                 }
             }
         }
+        if rolling {
+            self.vehicle_pushes_mannequins(c, &hit);
+        }
         // Other vehicles touched, rolling or not.
         for i in 0..self.carts.list.len() {
             let Some(mut o) = self.carts.list[i].take() else { continue };

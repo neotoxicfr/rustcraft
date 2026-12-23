@@ -30,7 +30,7 @@ impl Server {
         let mut c = Cart::new(kind, self.next_entity, hit.at);
         self.apply_stack_to_vehicle(&mut c, item);
         (c.yaw, c.yaw_o) = (self.yaw, self.yaw);
-        if !self.vehicle_has_room(&c) {
+        if !self.room_free(Self::room_for_vehicle(&c), &c.bbox()) {
             return;
         }
         self.cart_add(c);
@@ -88,20 +88,6 @@ impl Server {
         let inside = |b: Aabb| (0..3).all(|k| eye[k] >= b.min[k] && eye[k] < b.max[k]);
         self.mobs.list.iter().any(|m| !m.removed && inside(m.bbox()))
             || self.carts.list.iter().flatten().any(|c| !c.removed && inside(c.bbox()))
-    }
-
-    /// Room for a new vehicle: no block nor solid entity, and none of the entities a vehicle
-    /// collides with (mobs one can push, the player, the other vehicles).
-    fn vehicle_has_room(&self, c: &Cart) -> bool {
-        let b = c.bbox();
-        if !self.room_free(Self::room_for_object(c.id, c.pos), &b) {
-            return false;
-        }
-        let touches = |o: Aabb| o.intersects(&b);
-        let mob = self.mobs.list.iter().any(|m| m.alive() && self.mob_pushable(m) && touches(m.bbox()));
-        let player = self.game_mode != 3 && !self.life.vit.dead && touches(self.player_aabb());
-        let vehicle = self.carts.list.iter().flatten().any(|o| !o.removed && touches(o.bbox()));
-        !(mob || player || vehicle)
     }
 }
 

@@ -199,6 +199,9 @@ impl Server {
         }
         if !self.deco.live[i].removed {
             self.living_freezing(i, stand);
+            if !stand {
+                self.mannequin_pushes_vehicles(i);
+            }
             self.living_track(i, stand);
         }
     }

@@ -205,13 +205,49 @@ fn a_vehicle_sets_off_the_sculk_sensor_and_the_dripleaf_under_it() {
 }
 
 #[test]
-fn an_armor_stand_tilts_the_dripleaf_under_it() {
+fn an_armor_stand_or_a_mannequin_tilts_the_dripleaf_under_it() {
     let (mut p, dir) = world("stand-dripleaf");
     away(&mut p);
-    cmd(&mut p, "setblock 8 -60 0 minecraft:big_dripleaf");
-    cmd(&mut p, "summon armor_stand 8.5 -59 0.5");
-    ticks(&mut p, 6);
-    assert!(!has(&p, [8, -60, 0], "tilt", "none"));
+    for (x, what) in [(8, "armor_stand"), (12, "mannequin")] {
+        cmd(&mut p, &format!("setblock {x} -60 0 minecraft:big_dripleaf"));
+        cmd(&mut p, &format!("summon {what} {x}.5 -59 0.5"));
+        ticks(&mut p, 6);
+        assert!(!has(&p, [x, -60, 0], "tilt", "none"), "{what}");
+    }
+    finish(p, dir);
+}
+
+/// A boat on a shrieker leaves it silent until a player steers it; the shrieker then answers that
+/// player. Before: silent under any vehicle.
+#[test]
+fn a_shrieker_answers_the_player_steering_the_boat_on_it() {
+    let (mut p, dir) = world("shrieker-boat");
+    away(&mut p);
+    cmd(&mut p, "setblock 2 -60 0 minecraft:sculk_shrieker");
+    let boat = vehicle(&mut p, "oak_boat 2.5 -59.5 0.5");
+    ticks(&mut p, 5);
+    assert!(cart(&p, boat).on_ground, "the boat rests on the shrieker");
+    assert!(has(&p, [2, -60, 0], "shrieking", "false"), "nobody steers it");
+    assert!(board(&mut p, boat));
+    ticks(&mut p, 1);
+    assert!(has(&p, [2, -60, 0], "shrieking", "true"), "the player steers it");
+    finish(p, dir);
+}
+
+/// A creature alone in the boat, or a player in a minecart, which nobody steers: no shriek.
+#[test]
+fn a_shrieker_ignores_a_vehicle_no_player_steers() {
+    let (mut p, dir) = world("shrieker-unsteered");
+    away(&mut p);
+    cmd(&mut p, "fill 2 -60 0 8 -60 0 minecraft:sculk_shrieker");
+    vehicle(&mut p, "oak_boat 2.5 -59.5 0.5 {Passengers:[{id:\"minecraft:pig\",NoAI:1b}]}");
+    let ridden = vehicle(&mut p, "minecart 8.5 -59.5 0.5");
+    assert!(board(&mut p, ridden));
+    ticks(&mut p, 5);
+    assert_eq!(cart(&p, ridden).passengers.len(), 1, "the player stays aboard");
+    for x in [2, 8] {
+        assert!(has(&p, [x, -60, 0], "shrieking", "false"), "shrieker at x = {x}");
+    }
     finish(p, dir);
 }
 
@@ -385,6 +421,130 @@ fn a_minecart_stops_against_a_creature_but_not_its_passenger() {
         reached = reached.max(cart(&p, id).pos[0]);
     }
     assert!(reached > start + 1.0, "held by its own passenger at {reached}");
+    finish(p, dir);
+}
+
+/// Position and motion of the only decoration `what`.
+fn body_of(p: &Probe, what: &str) -> ([f64; 3], [f64; 3]) {
+    let id = p.s.deco_living().iter().map(|d| d.id).find(|id| {
+        p.s.deco_nbt(*id).and_then(|e| e.get("id")).and_then(rc_proto::nbt::Nbt::as_str) == Some(what)
+    });
+    let e = id.and_then(|id| p.s.deco_nbt(id)).expect("decoration");
+    let pos = crate::nbtio::f64s::<3>(e.get("Pos")).expect("position");
+    (pos, crate::nbtio::motion(e.get("Motion")).unwrap_or_default())
+}
+
+/// A minecart rolling off rails stops against a mannequin and goes through an armor stand, which
+/// nothing can push. Before: through both.
+#[test]
+fn a_minecart_stops_against_a_mannequin_and_goes_through_an_armor_stand() {
+    for (tag, what, stops) in [
+        ("cart-mannequin", "mannequin 5.5 -60 0.5 {immovable:1b}", true),
+        ("cart-stand", "armor_stand 5.5 -60 0.5", false),
+    ] {
+        let (mut p, dir) = world(tag);
+        away(&mut p);
+        cmd(&mut p, &format!("summon {what}"));
+        let id = vehicle(&mut p, "minecart 2.5 -60 0.5");
+        for _ in 0..12 {
+            with_cart(&mut p, id, |_, c| c.vel[0] = 0.4);
+            ticks(&mut p, 1);
+        }
+        let front = cart(&p, id).bbox().max[0];
+        let face = 5.5 - f64::from(0.6f32) / 2.0;
+        if stops {
+            assert!(front > 4.0 && front <= face + 1.0e-6, "front {front} inside the mannequin {face}");
+        } else {
+            assert!(front > 5.5, "held by the armor stand at {front}");
+        }
+        finish(p, dir);
+    }
+}
+
+/// Mannequins and vehicles push each other: a boat and a rolling minecart the mannequin 0.1 beside
+/// them (within their reach, out of its own), a mannequin the minecart at rest it touches. An armor
+/// stand in the same places neither pushes nor moves.
+#[test]
+fn mannequins_and_vehicles_push_each_other() {
+    for (what, id) in [("mannequin", "minecraft:mannequin"), ("armor_stand", "minecraft:armor_stand")] {
+        let pushed = what == "mannequin";
+        let (mut p, dir) = world(&format!("push-{what}"));
+        away(&mut p);
+        // The boat at rest, the body beside it.
+        cmd(&mut p, &format!("summon {what} 3.6 -60 0.5"));
+        let boat = vehicle(&mut p, "oak_boat 2.5 -60 0.5");
+        ticks(&mut p, 3);
+        assert_eq!(body_of(&p, id).0[0] > 3.6, pushed, "{what} beside a boat: {:?}", body_of(&p, id));
+        assert_eq!(cart(&p, boat).pos[0] < 2.5, pushed, "boat beside {what}: {:?}", cart(&p, boat).pos);
+        cmd(&mut p, &format!("kill @e[type={what}]"));
+        ticks(&mut p, 25);
+        // The minecart rolling past it, then the one at rest.
+        cmd(&mut p, &format!("summon {what} 10.9 -60 1.4"));
+        let rolling = vehicle(&mut p, "minecart 10.5 -60 0.5");
+        with_cart(&mut p, rolling, |_, c| c.vel[0] = 0.4);
+        ticks(&mut p, 1);
+        let along = (body_of(&p, id).1[2] > 0.0 || body_of(&p, id).0[2] > 1.4, cart(&p, rolling).vel[2] < 0.0);
+        assert_eq!(along, (pushed, pushed), "{what} beside a rolling minecart");
+        cmd(&mut p, &format!("kill @e[type={what}]"));
+        ticks(&mut p, 25);
+        cmd(&mut p, &format!("summon {what} 20.5 -60 1.2"));
+        let still = vehicle(&mut p, "minecart 20.5 -60 0.5");
+        ticks(&mut p, 2);
+        assert_eq!(cart(&p, still).pos[2] < 0.5, pushed, "minecart at rest against {what}: {:?}", cart(&p, still).pos);
+        finish(p, dir);
+    }
+}
+
+/// A team that forbids it keeps a vehicle and a mannequin from pushing each other.
+#[test]
+fn team_rules_hold_a_mannequin_and_a_vehicle_apart() {
+    let (mut p, dir) = world("mannequin-team");
+    away(&mut p);
+    cmd(&mut p, "summon mannequin 3.4 -60 0.5");
+    cmd(&mut p, "team add still");
+    cmd(&mut p, "team modify still collisionRule never");
+    cmd(&mut p, "team join still @e[type=mannequin]");
+    let boat = vehicle(&mut p, "oak_boat 2.5 -60 0.5");
+    ticks(&mut p, 3);
+    assert_eq!((body_of(&p, "minecraft:mannequin").0[0], cart(&p, boat).pos[0]), (3.4, 2.5));
+    finish(p, dir);
+}
+
+/// Uses a boat item (two in hand) at `at`, eastward and `pitch` down, every other boat gone:
+/// whether a boat is placed.
+fn places_a_boat(p: &mut Probe, at: [f64; 3], pitch: f32) -> bool {
+    p.s.carts.list.clear();
+    (p.s.pos, p.s.yaw, p.s.pitch, p.s.held, p.s.game_mode) = (at, -90.0, pitch, 0, 0);
+    p.s.slots[36] = Some(p.s.item_input("minecraft:oak_boat", 2).expect("boat"));
+    assert!(!p.s.item_ray(rc_physics::ray::Fluids::Any).miss, "nothing aimed at");
+    assert!(p.s.ray_item_use(0));
+    let placed = p.s.carts.list.iter().flatten().count();
+    let left = p.s.slots[36].as_ref().map_or(0, |s| s.count);
+    assert_eq!(placed as i32, 2 - left, "a boat placed is an item used");
+    placed == 1
+}
+
+/// A boat finds no room over a mannequin; an armor stand does not hold it back. Before: over both.
+#[test]
+fn a_boat_is_not_placed_over_a_mannequin() {
+    let (mut p, dir) = world("boat-room");
+    let ahead = 1.62f32.atan2(2.0).to_degrees();
+    assert!(places_a_boat(&mut p, [2.5, -60.0, 0.5], ahead), "free ground");
+    for (what, placed) in [("armor_stand", true), ("mannequin", false)] {
+        cmd(&mut p, &format!("summon {what} 5.0 -60 0.5"));
+        assert_eq!(places_a_boat(&mut p, [2.5, -60.0, 0.5], ahead), placed, "over: {what}");
+    }
+    finish(p, dir);
+}
+
+/// The player holding on to something it climbs places a boat over itself; on the ground it is in
+/// the way. Before: in the way in both cases.
+#[test]
+fn a_climbing_player_is_no_obstacle_to_its_boat() {
+    let (mut p, dir) = world("boat-climber");
+    assert!(!places_a_boat(&mut p, [12.5, -60.0, 0.5], 90.0), "on the ground");
+    cmd(&mut p, "setblock 12 -60 0 minecraft:twisting_vines");
+    assert!(places_a_boat(&mut p, [12.5, -60.0, 0.5], 90.0), "on the vines");
     finish(p, dir);
 }
 
