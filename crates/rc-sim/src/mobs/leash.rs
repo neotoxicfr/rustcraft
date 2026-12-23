@@ -856,6 +856,26 @@ impl Server {
     /// The leads of the mobs and boats `ids` fall, cut off the holder standing at `pos` (`own_cut`:
     /// its own lead already fell); event and sound if any did.
     fn shear_off_held(&mut self, ids: Vec<i32>, own_cut: bool, pos: [f64; 3], category: i32, by_player: bool) -> bool {
+        if !self.drop_leads_held(ids, own_cut, pos, by_player) {
+            return false;
+        }
+        let bp = super::mth::block_of(pos);
+        let at = [f64::from(bp[0]) + 0.5, f64::from(bp[1]) + 0.5, f64::from(bp[2]) + 0.5];
+        self.world_sound("minecraft:item.shears.snip", category, at, 1.0, 1.0);
+        true
+    }
+
+    /// Rocket used while gliding: the leads the installed player holds all fall, with the sound of
+    /// a lead that snaps; the event is the one of shears, without an author.
+    pub(crate) fn break_leads_held_by_player(&mut self) {
+        let ids = self.leashed_in_area(self.hold_player().center, Holder::Player);
+        if self.drop_leads_held(ids, false, self.pos, false) {
+            self.world_sound(BREAK, NEUTRAL, self.pos, 1.0, 1.0);
+        }
+    }
+
+    /// `shear_off_held`, without the sound.
+    fn drop_leads_held(&mut self, ids: Vec<i32>, own_cut: bool, pos: [f64; 3], by_player: bool) -> bool {
         if ids.is_empty() && !own_cut {
             return false;
         }
@@ -870,9 +890,6 @@ impl Server {
             }
         }
         self.game_event_at("minecraft:shear", pos, by_player.then_some(Ent::Player));
-        let bp = super::mth::block_of(pos);
-        let at = [f64::from(bp[0]) + 0.5, f64::from(bp[1]) + 0.5, f64::from(bp[2]) + 0.5];
-        self.world_sound("minecraft:item.shears.snip", category, at, 1.0, 1.0);
         true
     }
 
