@@ -11,6 +11,8 @@ xp set AgentS6 7 levels
 xp add AgentS6 9 points
 tick 2
 damage AgentS6 100
-tick 70
+tick 15
+kill @e[type=!minecraft:player]
+tick 55
 client respawn
 tick 20

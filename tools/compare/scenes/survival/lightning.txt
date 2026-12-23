@@ -1,4 +1,5 @@
 # Lightning: five points and eight seconds of fire.
 region 4 -61 4 12 -54 12
+random mid
 summon minecraft:lightning_bolt 8.5 -60 8.5
 tick 200

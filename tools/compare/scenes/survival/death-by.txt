@@ -19,4 +19,4 @@ tick 2
 client respawn
 tick 3
 damage AgentS6 100 minecraft:thrown by @e[type=zombie,limit=1]
-tick 30
+tick 15

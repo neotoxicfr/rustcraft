@@ -431,7 +431,7 @@ impl Scene {
                 self.sequence += 1;
                 link.send_player_action(action, at, face as u8, self.sequence)
             }
-            Packet::Release => link.send_player_action(5, [0; 3], 0, 0),
+            Packet::Release => link.send_player_action(6, [0; 3], 0, 0),
             Packet::Command(action) => link.send_player_command(action),
             Packet::Keys(keys) => link.send_input(keys),
             Packet::Respawn => link.send_client_command(0),
@@ -439,18 +439,20 @@ impl Scene {
         sent.expect("client");
     }
 
-    /// Waits, the world standing still, until every chunk of the box ticks its entities; then puts the
-    /// randomness back to its start.
+    /// Waits, the world standing still, until every chunk of the box ticks its entities and has done so
+    /// once with the player in it; then puts the randomness back to its start.
     fn load(&mut self, [x0, z0, x1, z1]: [i32; 4]) -> Result<(), String> {
         let frozen = self.s.cmd.ticking.frozen();
         self.s.cmd.ticking.set_frozen(true);
+        let mut complete = false;
         for turn in 0.. {
             self.step();
             let missing = (z0..=z1)
                 .flat_map(|z| (x0..=x1).map(move |x| (x, z)))
                 .find(|&c| !self.s.chunk_present(c) || !self.s.entities_tick_in(c));
             match missing {
-                None => break,
+                None if complete => break,
+                None => complete = true,
                 Some(c) if turn == 200 => return Err(format!("chunk {c:?} does not tick: is the player near it?")),
                 Some(_) => {}
             }
@@ -643,7 +645,12 @@ struct Row {
 /// A line per entity of the level, players aside, by number.
 fn write_entities(s: &Server, tick: u32, out: &mut String) {
     let mut lines: Vec<(i32, String)> = Vec::new();
+    let centers = s.sim_centers();
     let mut add = |id: i32, kind: &str, r: Row| {
+        // Around a player gone from the world after its death, the game holds no entity any more.
+        if !s.entities_loaded_at(((r.pos[0].floor() as i32) >> 4, (r.pos[2].floor() as i32) >> 4), &centers) {
+            return;
+        }
         let d = |v: f64| format!("{:016x}", v.to_bits());
         let f = |v: f32| format!("{:08x}", v.to_bits());
         let known = |v: Option<String>| v.unwrap_or_else(|| "-".into());

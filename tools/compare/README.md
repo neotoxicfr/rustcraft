@@ -69,6 +69,8 @@ in the folder of its crate.
 
 A scene which says `watch player` records the player as well, and `client ...` makes its client walk, fall,
 eat, sleep or respawn (`scenes/survival`): nothing moves the player by itself, a fall is written tick by tick.
+Twenty ticks after its death the player leaves the world, and the game lets the chunks around it go; the
+respawn reads them again, their entities under other numbers. A scene which goes that far first kills what lies there.
 
 ## What makes two runs identical
 

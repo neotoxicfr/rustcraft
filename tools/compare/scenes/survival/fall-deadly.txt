@@ -96,6 +96,8 @@ tick 1
 client move 8.5 -59.364061397591 8.5 air
 tick 1
 client move 8.5 -60.0 8.5 ground
-tick 60
+tick 15
+kill @e[type=!minecraft:player]
+tick 45
 client respawn
 tick 30

@@ -613,10 +613,12 @@ public class RefServer extends MinecraftServer {
          * it the server keeps the chunks of the place the player left). */
         private void answerAsClient() throws IllegalAccessException {
             if (!client.hasClientLoaded()) client.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
-            if (AWAITED_POSITION.get(client) == null) return;
+            var to = (Vec3) AWAITED_POSITION.get(client);
+            if (to == null) return;
+            // Where it was sent, not where the server still has it: a teleport asked by the player's own tick waits for this answer.
             ServerPlayer p = client.player;
             client.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(
-                AWAITED_TELEPORT.getInt(client), p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot()));
+                AWAITED_TELEPORT.getInt(client), to.x, to.y, to.z, p.getYRot(), p.getXRot()));
         }
 
         /** What the client does next, once it has answered. */

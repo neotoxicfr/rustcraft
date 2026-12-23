@@ -13,8 +13,10 @@ kill AgentS6
 tick 25
 client respawn
 tick 10
+seed 60
 fill 5 -60 5 5 -60 6 minecraft:air
-tick 1
+tick 5
+kill @e[type=!minecraft:player]
 kill AgentS6
 tick 25
 client respawn

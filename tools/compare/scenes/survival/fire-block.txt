@@ -1,5 +1,6 @@
 # Standing in fire, then burning out of it.
 region 4 -61 4 12 -54 12
+random mid
 gamerule fire_spread_radius_around_player 0
 fill 7 -61 7 9 -61 9 minecraft:netherrack
 setblock 8 -60 8 minecraft:fire

@@ -10,4 +10,4 @@ damage AgentS6 100
 tick 60
 item replace entity AgentS6 weapon.mainhand with minecraft:totem_of_undying
 damage AgentS6 1000 minecraft:out_of_world
-tick 30
+tick 15
