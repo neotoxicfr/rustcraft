@@ -186,22 +186,26 @@ type Users = Arc<Mutex<crate::usercache::UserCache>>;
 /// offline identifier), recorded in the name cache, then by identifier.
 fn resolve(services: Services, cache: &Shared, users: &Users, ask: &Ask) -> Option<ProfileResult> {
     let by_id = |id: u128| cached(cache, |c| &mut c.by_id, &id, || (services.profile)(id));
-    let lock = || users.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match ask {
         Ask::Id(id) => by_id(*id),
         Ask::Name(name) if !valid_player_name(name) => None,
-        Ask::Name(name) => cached(cache, |c| &mut c.by_name, name, || {
-            let lower = name.to_ascii_lowercase();
-            let known = lock().id_of(&lower);
-            let id = known.unwrap_or_else(|| {
-                // Network access with the name cache released.
-                let (id, found) = (services.id_by_name)(&lower).unwrap_or_else(|| (rc_client::offline_uuid(&lower), lower.clone()));
-                lock().add(id, &found);
-                id
-            });
-            by_id(id)
-        }),
+        Ask::Name(name) => cached(cache, |c| &mut c.by_name, name, || by_id(id_of_name(services, users, name))),
     }
+}
+
+/// The identifier of a name: from the name cache, otherwise from the profile service, that of a
+/// player without an account for a name it does not know or that no account can have.
+fn id_of_name(services: Services, users: &Users, name: &str) -> u128 {
+    let lock = || users.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lower = name.to_lowercase();
+    let known = lock().id_of(&lower);
+    known.unwrap_or_else(|| {
+        // Network access with the name cache released.
+        let found = valid_player_name(&lower).then(|| (services.id_by_name)(&lower)).flatten();
+        let (id, found) = found.unwrap_or_else(|| (rc_client::offline_uuid(&lower), lower.clone()));
+        lock().add(id, &found);
+        id
+    })
 }
 
 /// Lookup handed to the workers: services to use, name cache, request, where to answer.
@@ -498,6 +502,21 @@ impl Server {
         let u = Arc::new(Mutex::new(crate::usercache::UserCache::load(path)));
         self.cmd.s9.profiles.users = Some(u.clone());
         u
+    }
+
+    /// The owner of an animal tamed before 1.8, which knew it by name. Like the game, the first animal
+    /// of an owner that is not in the name cache waits for the profile service. A text longer than a
+    /// name is an identifier.
+    pub(crate) fn owner_of_name(&mut self, name: &str) -> Option<u128> {
+        if name.is_empty() || name.encode_utf16().count() > 16 {
+            return name.contains('-').then(|| rc_client::auth::parse_uuid(name)).flatten();
+        }
+        // The host plays under the identifier the world gives its owner.
+        if name.eq_ignore_ascii_case(&self.name) {
+            return Some(self.uuid);
+        }
+        let users = self.user_cache();
+        Some(id_of_name(self.cmd.s9.profiles.services, &users, name))
     }
 
     /// Joining player recorded in the name cache; the name it carried there if it differs (any
