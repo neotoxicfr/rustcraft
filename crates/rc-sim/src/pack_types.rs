@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use rc_data::{VersionData, WorldEntries};
+use rc_data::{VersionData, WorldEntries, WorldTypes};
 
 use crate::registries::{Jar, Registries, SYNCED};
 
@@ -32,13 +32,43 @@ const OTHER_FROZEN: [&str; 20] = [
     "worldgen/world_preset",
 ];
 
+/// Fields naming a tag at the top of a registry's entries: folder of the entries, field, registry
+/// of the tag. The timelines of the dimension types are left to [`WorldEntries::resolve`].
+const NAMED_TAGS: [(&str, &str, &str); 11] = [
+    ("dialog", "dialogs", "dialog"),
+    ("dimension_type", "infiniburn", "block"),
+    ("enchantment", "exclusive_set", "enchantment"),
+    ("enchantment", "primary_items", "item"),
+    ("enchantment", "supported_items", "item"),
+    ("enchantment_provider", "enchantments", "enchantment"),
+    ("sulfur_cube_archetype", "items", "item"),
+    ("trade_set", "trades", "villager_trade"),
+    ("villager_trade", "double_trade_price_enchantments", "enchantment"),
+    ("worldgen/biome", "carvers", "worldgen/carver"),
+    ("worldgen/structure", "biomes", "worldgen/biome"),
+];
+
+/// Folders of all the registries frozen at the opening.
+fn frozen_folders() -> Vec<&'static str> {
+    let synced = SYNCED.iter().map(|name| name.strip_prefix("minecraft:").unwrap_or(name));
+    synced.chain(OTHER_FROZEN).collect()
+}
+
+/// Can a world open under the pack stack `jar`? All the checks of this module, for the screens that
+/// ask before anything is loaded.
+pub(crate) fn check(jar: &Jar, data: &VersionData) -> Result<(), crate::Error> {
+    check_files(jar)?;
+    let regs = crate::registries::load_jar(jar, data);
+    check_tags(jar, &regs)?;
+    types_of(&stacked_entries(&regs), data).map(|_| ())
+}
+
 /// Refuses the pack stack `jar` when a pack placed a file that is no JSON in a registry frozen at
 /// the opening: the game does not open a world with one. Files of the reloadable registries
-/// (recipes, loot…) and tags are only left out. A timeline placed by a pack has all the timelines
+/// (recipes, loot…) and unreadable tag files are only left out. A timeline placed by a pack has all the timelines
 /// checked, those of the game with it.
 pub(crate) fn check_files(jar: &Jar) -> Result<(), crate::Error> {
-    let synced = SYNCED.iter().map(|name| name.strip_prefix("minecraft:").unwrap_or(name));
-    let folders: Vec<&str> = synced.chain(OTHER_FROZEN).collect();
+    let folders = frozen_folders();
     let mut placed: Vec<&String> = jar.origins.keys().collect();
     placed.sort_unstable();
     for key in placed {
@@ -47,9 +77,8 @@ pub(crate) fn check_files(jar: &Jar) -> Result<(), crate::Error> {
         let Some(bytes) = jar.files.get(key).filter(|_| path.ends_with(".json") && folders.iter().any(frozen)) else {
             continue;
         };
-        let text = std::str::from_utf8(bytes).map_err(|e| e.to_string());
-        if let Err(e) = text.and_then(rc_worldgen::json::parse) {
-            return Err(crate::Error::Refused(format!("{key}: {e}")));
+        if !rc_data::pack_format::is_json(bytes) {
+            return Err(crate::Error::Refused(format!("{key}: not JSON")));
         }
     }
     let timelines = jar.resources_in("timeline");
@@ -59,6 +88,52 @@ pub(crate) fn check_files(jar: &Jar) -> Result<(), crate::Error> {
         rc_data::check_world_timelines(&timelines).map_err(|e| crate::Error::Refused(e.to_string()))?;
     }
     Ok(())
+}
+
+/// Refuses the pack stack `jar` on a tag the registries frozen at the opening cannot do without, as
+/// the game does: a tag of theirs requires an entry nothing declares, or one of their entries names
+/// a tag that does not exist (left out, for instance, because it asks for a missing tag). A reload
+/// finds the registries frozen already: it only leaves such a tag out ([`crate::packs::resolve_tags`]).
+pub(crate) fn check_tags(jar: &Jar, regs: &Registries) -> Result<(), crate::Error> {
+    let refused = |key: &str, missing: &str| Err(crate::Error::Refused(format!("{key}: {missing} does not exist")));
+    let read = |file: &[u8]| serde_json::from_slice::<serde_json::Value>(file).unwrap_or_default();
+    let folders = frozen_folders();
+    for (key, file) in &jar.files {
+        let path = key.strip_prefix("data/").and_then(|k| k.split_once('/')).map_or("", |(_, path)| path);
+        let Some(tag) = path.strip_prefix("tags/") else { continue };
+        let of = |folder: &&&str| tag.strip_prefix(**folder).is_some_and(|rest| rest.starts_with('/'));
+        let Some(folder) = folders.iter().find(of) else { continue };
+        for id in crate::packs::required_elements(&read(file)) {
+            let declared = id.split_once(':').map(|(ns, name)| format!("data/{ns}/{folder}/{name}.json"));
+            if declared.is_none_or(|entry| !jar.files.contains_key(&entry)) {
+                return refused(key, &id);
+            }
+        }
+    }
+    for (folder, field, registry) in NAMED_TAGS {
+        let known = tags_of(jar, regs, registry);
+        for (_, key, file) in jar.resources_in(folder) {
+            let entry = read(file);
+            let named = entry.get(field).and_then(serde_json::Value::as_str).and_then(|name| name.strip_prefix('#'));
+            let Some(tag) = named.map(crate::packs::id_of) else { continue };
+            if !known.contains(&tag) {
+                return refused(key, &format!("#{tag}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Names of the tags of a registry, those of `regs` or, for a registry the clients are not sent,
+/// those of the stack.
+fn tags_of(jar: &Jar, regs: &Registries, registry: &str) -> std::collections::BTreeSet<String> {
+    if let Some((_, tags)) = regs.tags.iter().find(|(name, _)| name.strip_prefix("minecraft:") == Some(registry)) {
+        return tags.iter().map(|(name, _)| name.clone()).collect();
+    }
+    let raw = crate::packs::raw_tags(jar, registry);
+    let raw = raw.iter().map(|(name, v)| (name.clone(), v.as_array().map_or(&[][..], Vec::as_slice))).collect();
+    // The entries they require were found just before.
+    crate::packs::resolve_tags(&raw, &|_| Some(())).into_keys().collect()
 }
 
 /// The registries the look of a world comes from, as the pack stack gives them: contents only for
@@ -88,13 +163,16 @@ fn stacked_entries(regs: &Registries) -> WorldEntries {
     }
 }
 
+fn types_of(entries: &WorldEntries, data: &VersionData) -> Result<WorldTypes, crate::Error> {
+    entries.resolve(data).map_err(|e| crate::Error::Refused(e.to_string()))
+}
+
 /// Keeps the types in force in `regs` and returns the version data that carry them: the game's
 /// own (`data` itself) unless a pack placed one. An invalid timeline, or the name of a clock no
 /// pack declares, refuses the world.
 pub(crate) fn in_force(data: Arc<VersionData>, regs: &mut Registries) -> Result<Arc<VersionData>, crate::Error> {
     let entries = stacked_entries(regs);
-    let types = entries.resolve(&data).map_err(|e| crate::Error::Refused(e.to_string()))?;
-    regs.types = Arc::new(types);
+    regs.types = Arc::new(types_of(&entries, &data)?);
     let placed = |list: &rc_data::Entries| list.iter().any(|(_, contents)| contents.is_some());
     if ![&entries.dimension_types, &entries.biomes, &entries.timelines].into_iter().any(placed) {
         return Ok(data);

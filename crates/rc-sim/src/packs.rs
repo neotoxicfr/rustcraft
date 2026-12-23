@@ -246,7 +246,7 @@ fn parse_meta(bytes: &[u8]) -> Option<Meta> {
 }
 
 /// Id completed with the `minecraft` namespace.
-fn id_of(s: &str) -> String {
+pub(crate) fn id_of(s: &str) -> String {
     if s.contains(':') { s.to_owned() } else { format!("minecraft:{s}") }
 }
 
@@ -469,8 +469,8 @@ pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) 
 /// load on one unreadable registry, recipe, loot table or advancement file, and on a registry
 /// left empty: other packs without the base pack never load. No pack at all is not a choice the load
 /// sees: `vanilla` takes its place first ([`new_world_choice`], [`select`]). Our reading stops at the
-/// JSON and at the files that can only be an object; a value wrong inside a well-formed file is not
-/// seen.
+/// JSON and at the files that can only be an object; a value wrong inside a well-formed file is only
+/// seen when `pack_types` checks it (tags, clocks and timelines).
 pub fn check(data: &rc_data::VersionData, avail: &[Pack], enabled: &[String], new_world: bool) -> Result<(), String> {
     if world_packs(avail, enabled).next().is_none() {
         let base = enabled.iter().any(|id| id == VANILLA);
@@ -483,6 +483,7 @@ pub fn check(data: &rc_data::VersionData, avail: &[Pack], enabled: &[String], ne
     if let Some(bad) = unloadable_file(&jar, false) {
         return Err(format!("{bad} unreadable"));
     }
+    crate::pack_types::check(&jar, data).map_err(|e| e.to_string())?;
     let filled = |dir: &str| jar.files.keys().any(|k| registry_file(k).is_some_and(|d| d == dir));
     let needed = NEVER_EMPTY.iter().chain(if new_world { &NEW_WORLD_NEVER_EMPTY[..] } else { &[] });
     match needed.into_iter().find(|d| !filled(d)) {
@@ -672,10 +673,15 @@ fn read_in_packs(name: &str) -> bool {
 fn keep(key: &str) -> bool {
     let Some(rest) = key.strip_prefix("data/") else { return false };
     let Some((ns, path)) = rest.split_once('/') else { return false };
-    let ns_ok = !ns.is_empty() && ns.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-".contains(&c));
-    let path_ok = path.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-/".contains(&c));
+    let ns_ok = !ns.is_empty() && id_characters(ns, "_.-");
+    let path_ok = id_characters(path, "_.-/");
     let template = path.starts_with("structure/") && path.ends_with(".nbt");
     ns_ok && path_ok && (path.ends_with(".json") || path.ends_with(".mcfunction") || template)
+}
+
+/// Only characters of an identifier: lower case letters, digits and `signs`.
+fn id_characters(s: &str, signs: &str) -> bool {
+    s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || signs.as_bytes().contains(&c))
 }
 
 /// Content of a valid tag file: `values` list of valid entries, `replace`
@@ -856,14 +862,23 @@ struct Entry {
 fn entry_of(v: &Value) -> Option<Entry> {
     let (s, required) = match v {
         Value::String(s) => (s.as_str(), true),
-        Value::Object(o) => (o.get("id")?.as_str()?, o.get("required").and_then(Value::as_bool).unwrap_or(true)),
+        Value::Object(o) => (o.get("id")?.as_str()?, o.get("required").map_or(Some(true), Value::as_bool)?),
         _ => return None,
     };
     let (tag, id) = match s.strip_prefix('#') {
         Some(t) => (true, t),
         None => (false, s),
     };
-    Some(Entry { id: id_of(id), tag, required })
+    let (ns, path) = id.split_once(':').unwrap_or_default();
+    let path = if id.contains(':') { path } else { id };
+    (id_characters(ns, "_.-") && id_characters(path, "_.-/")).then(|| Entry { id: id_of(id), tag, required })
+}
+
+/// Entries of other registries a tag file cannot do without: the optional ones and the other tags
+/// left aside.
+pub(crate) fn required_elements(tag: &Value) -> impl Iterator<Item = String> {
+    let entries = tag_values(tag).into_iter().flatten().filter_map(entry_of);
+    entries.filter(|e| e.required && !e.tag).map(|e| e.id)
 }
 
 /// Tags resolved like the game: each tag flattened (references followed, duplicates

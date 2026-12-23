@@ -640,3 +640,89 @@ fn time_proposes_what_its_clock_has() {
     assert_eq!(proposed("time of t:clock query ").iter().filter(|s| s.contains(':')).collect::<Vec<_>>(), ["t:pulse"]);
     assert!(!proposed("time query ").iter().any(|s| s == "t:pulse"));
 }
+
+/// Why no world is created under the pack holding the file `path` (the debug world: it generates
+/// nothing), nothing being written then.
+fn creation_refusal(data: &Arc<rc_data::VersionData>, path: &str, text: &str) -> String {
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-worlds-refusal-{}", std::process::id())));
+    let pack = dir.join("datapacks").join("t");
+    let file = pack.join(path);
+    std::fs::create_dir_all(file.parent().expect("folder")).expect("folder made");
+    std::fs::write(pack.join("pack.mcmeta"), PACK_META).expect("file written");
+    std::fs::write(&file, text).expect("file written");
+    let mut debug = NewWorld::new("refused");
+    debug.preset = Preset::Debug;
+    let packs = ChosenPacks { enabled: vec!["vanilla".into(), "file/t".into()], ..Default::default() };
+    let why = create_world_with_packs(&dir, data, &debug, packs).expect_err("created").to_string();
+    assert!(!dir.join("data").exists(), "refused before anything is written");
+    why
+}
+
+/// A tag of a registry frozen at the opening that asks for an entry nothing declares refuses the
+/// world, whether something names the tag or not. A tag left out because it asks for a missing tag
+/// refuses it once an entry names it, the game's own entries included. The screen that offers the
+/// safe mode finds the same faults.
+#[test]
+fn a_tag_without_its_entries_refuses_the_world() {
+    let w = World::new("tags", Preset::Flat, &[]);
+    let check = |w: &World| crate::packs::check_world(&w.data, &w.dir, Default::default());
+    let lost = r#"{"values":["t:lost"]}"#;
+    let lost_tag = r##"{"values":["#t:lost"]}"##;
+    for (path, text, who, missing) in [
+        ("minecraft/tags/timeline/in_overworld.json", lost, "timeline/in_overworld", "t:lost"),
+        ("minecraft/tags/timeline/in_overworld.json", lost_tag, "minecraft:overworld", "minecraft:in_overworld"),
+        ("t/tags/timeline/mine.json", lost, "timeline/mine", "t:lost"),
+        ("t/tags/timeline/mine.json", r##"{"values":["#t:none","lost"]}"##, "timeline/mine", "minecraft:lost"),
+        ("t/tags/worldgen/biome/mine.json", lost, "worldgen/biome/mine", "t:lost"),
+        ("t/tags/worldgen/structure/mine.json", lost, "worldgen/structure/mine", "t:lost"),
+        ("minecraft/tags/damage_type/is_fire.json", lost, "damage_type/is_fire", "t:lost"),
+        ("minecraft/tags/enchantment/curse.json", lost, "enchantment/curse", "t:lost"),
+        ("minecraft/tags/enchantment/exclusive_set/bow.json", lost_tag, "data/minecraft/enchantment/", "#minecraft:exclusive_set/bow"),
+        ("minecraft/tags/worldgen/biome/has_structure/igloo.json", lost_tag, "worldgen/structure/igloo", "has_structure/igloo"),
+        ("minecraft/tags/item/enchantable/mace.json", lost, "data/minecraft/enchantment/", "#minecraft:enchantable/mace"),
+        ("minecraft/tags/block/infiniburn_end.json", lost, "dimension_type/the_end", "#minecraft:infiniburn_end"),
+    ] {
+        let path = &format!("data/{path}");
+        w.write(path, text.as_bytes());
+        for why in [w.refusal(), creation_refusal(&w.data, path, text), check(&w).expect_err("accepted")] {
+            assert!(why.contains(who) && why.contains(missing), "{path} {text}: {why}");
+        }
+        std::fs::remove_file(w.dir.join("datapacks").join("t").join(path)).expect("file removed");
+    }
+    // What the game only leaves out: an optional entry, a file with an invalid identifier or option,
+    // a tag nothing names that asks for a missing tag, a tag of a registry of the game's code.
+    w.write("data/minecraft/tags/timeline/in_overworld.json", br#"{"values":[{"id":"t:lost","required":false}]}"#);
+    w.write("data/minecraft/tags/timeline/in_nether.json", br#"{"values":["T:lost"]}"#);
+    w.write("data/minecraft/tags/timeline/in_end.json", br#"{"values":[{"id":"t:lost","required":"no"}]}"#);
+    w.write("data/t/tags/timeline/mine.json", lost_tag.as_bytes());
+    w.write("data/t/tags/item/mine.json", lost.as_bytes());
+    assert_eq!(check(&w), Ok(()));
+    let p = w.open();
+    assert!(p.s.dim_kind().day, "the timelines of the game kept");
+}
+
+/// The registries are frozen when `/reload` reads the tags again: the same fault only leaves the tag
+/// out, and the world goes on until its next opening.
+#[test]
+fn a_reload_only_leaves_a_wrong_tag_out() {
+    let w = World::new("reload-tags", Preset::Flat, &[]);
+    let mut p = w.open();
+    w.write("data/minecraft/tags/timeline/in_overworld.json", br#"{"values":["t:lost"]}"#);
+    assert!(run(&mut p, "reload"), "reload refused");
+    assert!(p.s.dim_kind().day, "days lost");
+    drop(p);
+    assert!(w.refusal().contains("t:lost"));
+}
+
+/// The game's own packs, all chosen, have every tag they need.
+#[test]
+fn the_games_packs_have_all_their_tags() {
+    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let mut jar = crate::registries::Jar::read(&crate::registries::client_jar(&data).expect("client jar")).expect("jar read");
+    let packs = crate::packs::builtin(&jar);
+    assert!(packs.len() > 1, "no feature pack in the jar");
+    let ids: Vec<String> = packs.iter().map(|p| p.id.clone()).collect();
+    crate::pack_types::check(&jar, &data).expect("the base pack alone");
+    crate::packs::stack(&mut jar, &packs, &crate::packs::explicit(&packs, &ids, &[]));
+    crate::pack_types::check(&jar, &data).expect("every pack of the game");
+}

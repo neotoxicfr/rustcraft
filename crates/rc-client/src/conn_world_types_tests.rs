@@ -65,10 +65,12 @@ fn contents_sent_by_the_server_are_in_force() {
     let mut tags = Vec::new();
     write_varint(&mut tags, 1);
     string(&mut tags, "minecraft:timeline");
-    write_varint(&mut tags, 1);
-    string(&mut tags, "t:mine");
-    write_varint(&mut tags, 1);
-    write_varint(&mut tags, 0);
+    write_varint(&mut tags, 2);
+    for tag in ["t:mine", "minecraft:in_overworld"] {
+        string(&mut tags, tag);
+        write_varint(&mut tags, 1);
+        write_varint(&mut tags, 0);
+    }
     for body in [
         registry("minecraft:dimension_type", &[("minecraft:overworld", None), ("t:void", Some(void))]),
         registry("minecraft:worldgen/biome", &[("minecraft:plains", Some(plains)), ("minecraft:desert", None)]),

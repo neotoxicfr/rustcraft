@@ -123,13 +123,15 @@ fn contents_received_replace_the_games() {
             ),
         ],
         timelines: vec![("t:one".into(), Some(json!({ "clock": "t:clock" }))), ("t:two".into(), Some(json!({ "clock": "t:clock" })))],
-        timeline_tags: vec![("t:mine".into(), vec![1])],
+        timeline_tags: vec![("t:mine".into(), vec![1]), ("minecraft:in_nether".into(), vec![0])],
         clocks: vec!["t:clock".into()],
     };
     let types = entries.resolve(&base).expect("valid registries");
 
-    let nether = own.dimension_types.iter().find(|t| t.name == "minecraft:the_nether");
-    assert_eq!(types.dimension_types.first(), nether);
+    // The game's own type, under the tag received.
+    let mut nether = own.dimension_types.iter().find(|t| t.name == "minecraft:the_nether").unwrap().clone();
+    nether.timelines = vec!["t:one".into()];
+    assert_eq!(types.dimension_types[0], nether);
     let void = &types.dimension_types[1];
     assert_eq!((void.min_y, void.height, void.skybox), (0, 256, 2));
     assert!(!void.has_skylight && void.has_ceiling);
@@ -151,14 +153,28 @@ fn known_entries_alone_give_the_games_own_types() {
     let Some(base) = rc_testdata_version() else { return };
     let own = base.world_types();
     let named = |names: Vec<&String>| names.into_iter().map(|n| (n.clone(), None)).collect();
-    let entries = WorldEntries {
+    let ids = |t: &crate::DimensionType| {
+        t.timelines.iter().map(|id| own.timelines.iter().position(|t| &t.name == id).unwrap() as i32).collect()
+    };
+    let tag = |name: &str, of: &str| {
+        (format!("minecraft:{name}"), ids(own.dimension_types.iter().find(|t| t.name == of).unwrap()))
+    };
+    let mut entries = WorldEntries {
         dimension_types: named(own.dimension_types.iter().map(|t| &t.name).collect()),
         biomes: named(own.biomes.iter().map(|b| &b.name).collect()),
         timelines: named(own.timelines.iter().map(|t| &t.name).collect()),
-        timeline_tags: Vec::new(),
+        timeline_tags: vec![
+            tag("in_overworld", "minecraft:overworld"),
+            tag("in_nether", "minecraft:the_nether"),
+            tag("in_end", "minecraft:the_end"),
+        ],
         clocks: vec!["minecraft:overworld".into(), "minecraft:the_end".into()],
     };
     assert!(entries.resolve(&base).unwrap() == own);
+    // Their tags are looked up like those of any type.
+    entries.timeline_tags.remove(1);
+    let why = entries.resolve(&base).err().expect("accepted").to_string();
+    assert!(why.contains("minecraft:the_nether") && why.contains("minecraft:in_nether"), "{why}");
 }
 
 /// A clock, a timeline or a timeline tag that nothing declares refuses the registries, with the

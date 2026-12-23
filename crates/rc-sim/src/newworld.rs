@@ -165,9 +165,12 @@ pub fn create_world_with_packs(
     }
     let jar = crate::registries::client_jar(data).ok_or_else(|| Error::Refused("game jar not found".into()))?;
     let mut stacked = crate::registries::Jar::read(&jar)?;
-    crate::packs::open_configured(&mut stacked, dir, (packs.enabled, packs.disabled, packs.features));
+    let (_, chosen) = crate::packs::open_configured(&mut stacked, dir, (packs.enabled, packs.disabled, packs.features));
     crate::pack_types::check_files(&stacked)?;
     let mut regs = crate::registries::load_jar(&stacked, data);
+    if !chosen.vanilla_only() {
+        crate::pack_types::check_tags(&stacked, &regs)?;
+    }
     let types_data = crate::pack_types::in_force(data.clone(), &mut regs)?;
     // Held until the server of this world takes them: the spawn search and the server find them again.
     let world_data = kept_world_data(data, &stacked.generation);

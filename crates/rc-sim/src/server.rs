@@ -565,6 +565,11 @@ impl Server {
             .then(|| crate::generation::start_before_registries(&data, &world, &wgs, &dim_name, height));
         let mut regs = crate::registries::load_jar(&jar, &data);
         regs.known_packs = crate::packs::known_pack_ids(&builtin_packs, &packs.enabled);
+        if !packs.vanilla_only()
+            && let Err(e) = crate::pack_types::check_tags(&jar, &regs)
+        {
+            return fail(peer, e);
+        }
         let data = match crate::pack_types::in_force(data, &mut regs) {
             Ok(data) => data,
             Err(e) => return fail(peer, e),

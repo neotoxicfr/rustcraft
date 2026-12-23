@@ -92,7 +92,7 @@ impl WorldEntries {
 
     /// The types these registries describe, the entries without contents taken from the game's
     /// own (`base`). An unreadable timeline refuses the whole registry, like the game, and so does
-    /// the name of a clock, a timeline or a timeline tag that nothing declares.
+    /// the name of a clock, a timeline or a timeline tag that nothing declares, whoever wrote the type.
     pub fn resolve(&self, base: &VersionData) -> Result<WorldTypes> {
         let undeclared = |what: &str, name: &str, missing: &str| {
             Err(Error::Format(format!("{what} {name}: {missing} does not exist")))
@@ -117,8 +117,11 @@ impl WorldEntries {
                         ..DimensionType::default()
                     }));
                     // A data pack may have added a timeline to the tag of the game's own type.
-                    if let Some(timelines) = own_timeline_tag(name).and_then(|tag| self.tagged(tag)) {
-                        own.timelines = timelines;
+                    if let Some(tag) = own_timeline_tag(name) {
+                        match self.tagged(tag) {
+                            Some(timelines) => own.timelines = timelines,
+                            None => unknown_tag = Some((name, format!("timeline tag {tag}"))),
+                        }
                     }
                     Ok(own)
                 }
