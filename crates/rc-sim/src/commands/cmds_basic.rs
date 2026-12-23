@@ -10,7 +10,7 @@ use rc_text::{Component, HoverEvent};
 use super::ents::E;
 use super::src::{Fail, Src};
 use super::text::{self, GRAY, jf, lit};
-use super::{Parsed, R, Seg, args};
+use super::{Parsed, R, Seg, args, told};
 use crate::player::Stack;
 use crate::server::Server;
 use crate::tr;
@@ -235,14 +235,14 @@ impl Server {
             "gamerule" => self.cmd_gamerule(s, p, seg),
             "say" => {
                 let msg = self.arg_message(s, &a("message"));
-                let c = tr!("chat.type.announcement", s.display.clone(), msg);
-                self.chat_broadcast(c);
+                let told = told(s.display.clone(), msg.clone());
+                self.chat_broadcast(tr!("chat.type.announcement", s.display.clone(), msg), told);
                 Ok(1)
             }
             "me" => {
                 let msg = self.arg_message(s, &a("action"));
                 let c = tr!("chat.type.emote", s.display.clone(), msg);
-                self.chat_broadcast(c);
+                self.chat_broadcast(c.clone(), Event::ChatNarration(Box::new(c)));
                 Ok(1)
             }
             "msg" => self.cmd_msg(s, &a("targets"), &a("message")),
@@ -361,9 +361,11 @@ impl Server {
 
     /// A command's chat message broadcast to every player (`say`, `me`), tagged by its sender:
     /// the player who typed the command, or none (disguised as a system message).
-    pub fn chat_broadcast(&self, c: Component) {
+    /// `told`: what the narrator says of it.
+    pub fn chat_broadcast(&self, c: Component, told: Event) {
         let tag = self.chat_tag_from(self.cmd.typed_by_player);
         self.chat_out(Event::Chat { component: Box::new(c), tag });
+        self.chat_out(told);
     }
 
     /// `msg` (`tell`, `w`): to each target, the incoming line; to the source (unless silent, as in
@@ -380,17 +382,24 @@ impl Server {
             line
         };
         let source_player = s.entity.filter(|e| e.is_player());
+        let told = || told(s.display.clone(), msg.clone());
         for &t in &targets {
             let out = whisper("commands.message.display.outgoing", self.ent_display(t));
             match source_player {
                 _ if s.silent => {}
                 Some(me) => {
-                    let _ = self.on_player(me, |sv| sv.send_to_current(Event::Chat { component: Box::new(out), tag }));
+                    let _ = self.on_player(me, |sv| {
+                        sv.send_to_current(Event::Chat { component: Box::new(out), tag });
+                        sv.send_to_current(told())
+                    });
                 }
                 None => self.tell_source(s, out),
             }
             let inc = whisper("commands.message.display.incoming", s.display.clone());
-            let _ = self.on_player(t, |sv| sv.send_to_current(Event::Chat { component: Box::new(inc), tag }));
+            let _ = self.on_player(t, |sv| {
+                sv.send_to_current(Event::Chat { component: Box::new(inc), tag });
+                sv.send_to_current(told())
+            });
         }
         Ok(targets.len() as i32)
     }
@@ -470,7 +479,10 @@ impl Server {
         for &p in &receivers {
             let key = if p == e { "chat.type.team.sent" } else { "chat.type.team.text" };
             let ev = Event::Chat { component: Box::new(line(key)), tag };
-            let _ = self.on_player(p, |sv| sv.send_to_current(ev));
+            let _ = self.on_player(p, |sv| {
+                sv.send_to_current(ev);
+                sv.send_to_current(told(s.display.clone(), msg.clone()))
+            });
         }
         Ok(receivers.len() as i32)
     }
@@ -664,7 +676,7 @@ impl Server {
                     let n = text::to_nbt(&c);
                     match what.as_str() {
                         "subtitle" => Event::Subtitle(Some(n)),
-                        "actionbar" => Event::ActionBar(Box::new(c)),
+                        "actionbar" => Event::SilentActionBar(Box::new(c)),
                         _ => Event::Title(Some(n)),
                     }
                 }

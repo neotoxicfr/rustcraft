@@ -17,9 +17,11 @@ const REFERENCE_CAPTURE_LEN: usize = 53_361_964;
 /// events, their kinds, replies. The capture alone gave 39 374 events and 118 replies.
 const FROZEN: Digests = Digests {
     // Recorded again since an item particle keeps its whole stack: only the `Debug` text of that field
-    // changed (0xc5a9_23ba_bdbf_396e comes back with the item written as its number).
-    events: 0xa2fa_c6c2_70e4_833d,
-    kinds: 0x4a24_44c5_d0c9_389f,
+    // changed (0xc5a9_23ba_bdbf_396e comes back with the item written as its number); and since the
+    // action bar packet has an event of its own (0xa2fa_c6c2_70e4_833d and 0x4a24_44c5_d0c9_389f
+    // come back with it emitted as the overlay of a system message).
+    events: 0x5575_9cd3_ee42_8fbb,
+    kinds: 0x8694_c1f0_e6f4_e8d4,
     replies: 0x2bc8_4ac0_9c65_9150,
     event_count: 39_413,
     reply_count: 128,

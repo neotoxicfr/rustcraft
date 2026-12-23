@@ -309,13 +309,29 @@ struct TabRow {
     score: Option<RowScore>,
 }
 
+/// Own display name (not formatted), otherwise profile name formatted by the team.
+fn display_name(scores: &Scoreboard, p: &PlayerEntry) -> Component {
+    match p.display_name.as_ref().and_then(rc_text::from_nbt) {
+        Some(c) => c,
+        None => scores.decorate(&p.name, Component::text(p.name.as_str())),
+    }
+}
+
+/// What the narrator says when the list shows up: the names in the order of the list.
+pub fn told(players: &PlayerList, scores: &Scoreboard) -> Component {
+    let mut names = Component::text("");
+    for (_, p) in sorted_entries(players, scores, true) {
+        if !names.extra.is_empty() {
+            names.extra.push(Component::text(", "));
+        }
+        names.extra.push(display_name(scores, p));
+    }
+    Component::translate("multiplayer.player.list.narration", vec![rc_text::Arg::Component(names)])
+}
+
 impl TabRow {
     fn build(gui: &Gui, scores: &Scoreboard, uuid: u128, p: &PlayerEntry) -> TabRow {
-        // Own display name (not formatted), otherwise profile name formatted by the team.
-        let display = match p.display_name.as_ref().and_then(rc_text::from_nbt) {
-            Some(c) => c,
-            None => scores.decorate(&p.name, Component::text(p.name.as_str())),
-        };
+        let display = display_name(scores, p);
         let spectator = p.game_mode == 3;
         let mut name = chars(&display, &gui.lang);
         if spectator {
@@ -515,13 +531,16 @@ impl TabList {
         }
     }
 
-    /// Show or hide (each frame): the hearts and the kept rows are forgotten on every change.
-    pub fn set_visible(&mut self, visible: bool) {
-        if self.shown != visible {
+    /// Show or hide (each frame): the hearts and the kept rows are forgotten on every change. Returns
+    /// whether it changed.
+    pub fn set_visible(&mut self, visible: bool) -> bool {
+        let changed = self.shown != visible;
+        if changed {
             self.hearts.clear();
             self.kept = None;
             self.shown = visible;
         }
+        changed
     }
 
     /// 8 × 8 head of a player in slot `slot`, rewritten if its content changes.

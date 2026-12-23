@@ -2074,11 +2074,13 @@ struct FlatEdit {
     size: (i32, i32),
     flat: Nbt,
     icons: Option<ItemIcons>,
+    /// The mouse is on the titles of the columns (narrator).
+    on_titles: bool,
 }
 
 impl FlatEdit {
     fn new(flat: Nbt) -> FlatEdit {
-        FlatEdit { panel: Panel::default(), size: (-1, -1), flat, icons: None }
+        FlatEdit { panel: Panel::default(), size: (-1, -1), flat, icons: None, on_titles: false }
     }
 
     fn set(&mut self, flat: Nbt) {
@@ -2159,6 +2161,7 @@ impl FlatEdit {
 
     fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>, time: f64) {
         self.layout(gui);
+        self.on_titles = mouse.zip(self.panel.list.as_ref()).is_some_and(|(m, l)| l.over_titles(m, 13));
         background(gui, o);
         let w = gui.width as i32;
         widgets::centered(gui, q, &chars(&t(gui, "createWorld.customize.flat.title")), w / 2, 12, 0xffff_ffff);

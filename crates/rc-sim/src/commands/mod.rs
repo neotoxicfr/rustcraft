@@ -696,6 +696,11 @@ fn log_text(e: &rc_commands::CmdError, input: &[char]) -> String {
     format!("{msg} at position {c}: {dots}{before}<--[HERE]")
 }
 
+/// What the narrator says of a message of a player, or of whoever takes its place in a command.
+fn told(sender: Component, message: Component) -> Event {
+    Event::ChatNarration(Box::new(crate::tr!("chat.type.text.narrate", sender, message)))
+}
+
 /// Parse error lines shown to the source: the message, then the context (command offered on
 /// click, rest underlined in red, "<--[HERE]").
 fn chat_lines(e: &rc_commands::CmdError, input: &[char]) -> Vec<Component> {
@@ -845,9 +850,11 @@ impl Server {
             return;
         }
         let name = self.player_display_name();
+        let told = told(name.clone(), lit(text));
         let c = tr("chat.type.text", vec![name.into(), lit(text).into()]);
         let tag = self.chat_tag_from(Some(self.uuid));
         self.chat_out(Event::Chat { component: Box::new(c), tag });
+        self.chat_out(told);
     }
 
     /// Command typed by the player: its message arguments are that player's messages.

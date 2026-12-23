@@ -799,3 +799,107 @@ fn the_search_of_the_debug_options_reads_the_list_again() {
     assert!(debug.options_filtered());
     assert!(!debug.options_filtered(), "asked once");
 }
+
+/// What the chat gives to say since the last time.
+fn told(chat: &mut crate::chat::Chat) -> Vec<(Option<Source>, String)> {
+    let text = |(source, c): (Option<Source>, Component)| (source, rc_text::plain_string(&c, &Lang::default()));
+    std::mem::take(&mut chat.told).into_iter().map(text).collect()
+}
+
+#[test]
+fn a_message_is_said_when_it_is_shown() {
+    use rc_client::ChatTag;
+    let mut chat = crate::chat::Chat::default();
+    let text = Component::text;
+    let say = |chat: &mut crate::chat::Chat, tag| {
+        chat.add(text("<Ann> hello"), tag);
+        chat.attach_narration(text("Ann says hello"));
+    };
+    chat.add(text("Welcome"), ChatTag::System);
+    say(&mut chat, ChatTag::Secure);
+    say(&mut chat, ChatTag::Error);
+    let ann = |source| (Some(source), "Ann says hello".to_owned());
+    let expected = [(Some(Source::SystemChat), "Welcome".to_owned()), ann(Source::Chat), ann(Source::SystemChat)];
+    assert_eq!(told(&mut chat), expected);
+    // The integrated server writes in the chat what the game says itself.
+    chat.add(Component::translate("menu.multiplayerOptions.publish.stopped", Vec::new()), ChatTag::System);
+    assert_eq!(told(&mut chat)[0].0, Some(Source::System));
+    // Delayed: when its turn comes.
+    chat.settings.delay = 60.0;
+    say(&mut chat, ChatTag::Secure);
+    assert_eq!(told(&mut chat), []);
+    chat.accept_next();
+    assert_eq!(told(&mut chat), [ann(Source::Chat)]);
+    // Hidden: nothing.
+    chat.settings.delay = 0.0;
+    chat.settings.only_secure = true;
+    say(&mut chat, ChatTag::NotSecure);
+    chat.settings.visibility = 1;
+    say(&mut chat, ChatTag::Secure);
+    assert_eq!(told(&mut chat), []);
+    chat.add(text("Welcome"), ChatTag::System);
+    assert_eq!(told(&mut chat).len(), 1);
+    chat.settings.visibility = 2;
+    chat.add(text("Welcome"), ChatTag::System);
+    assert_eq!(told(&mut chat), []);
+}
+
+#[test]
+fn messages_of_the_client_are_said() {
+    let mut chat = crate::chat::Chat::default();
+    let said = |chat: &mut crate::chat::Chat| told(chat).into_iter().map(|t| t.0).collect::<Vec<_>>();
+    let text = || Component::text("x");
+    chat.add_client(text());
+    chat.add_client_told(text(), Some(Source::SystemChat));
+    chat.add_client_told(text(), None);
+    assert_eq!(said(&mut chat), [Some(Source::System), Some(Source::SystemChat), None]);
+    chat.settings.visibility = 2;
+    chat.add_client(text());
+    chat.add_client_told(text(), Some(Source::SystemChat));
+    assert_eq!(said(&mut chat), [Some(Source::System)]);
+    // Above the hotbar: a text of the client cuts what is being said, that of a title is not said.
+    chat.action_bar(text());
+    chat.now_playing(text());
+    chat.server_action_bar(text(), true);
+    chat.server_action_bar(text(), false);
+    assert_eq!(said(&mut chat), [None, None, Some(Source::System)]);
+}
+
+#[test]
+fn the_player_list_is_said_in_its_order() {
+    use crate::tablist::told;
+    let mut players = crate::players::PlayerList::default();
+    let lang = Lang::load(br#"{"multiplayer.player.list.narration": "Online: %s"}"#, None, None);
+    let said = |players: &_| rc_text::plain_string(&told(players, &Default::default()), &lang);
+    assert_eq!(said(&players), "Online: ");
+    for (uuid, name, listed) in [(3, "carl", true), (1, "Ann", true), (2, "bob", true), (4, "Dan", false)] {
+        players.map.insert(uuid, crate::players::PlayerEntry { name: name.into(), listed, ..Default::default() });
+    }
+    assert_eq!(said(&players), "Online: Ann, bob, carl");
+}
+
+/// Titles of the columns of the flat world layers.
+#[test]
+fn the_titles_of_a_list_are_its_first_row() {
+    use crate::widgets::{Entry, List};
+    let mut l = List::new(0, 10, 300, 60, 220, 24);
+    l.entries = (0..2).map(|i| Entry { top: 13 + i * 24, h: 24, label: Vec::new() }).collect();
+    l.content = 200;
+    let over = |l: &List, x: f32, y: f32| l.over_titles((x, y), 13);
+    assert_eq!([11.0, 13.0, 24.5, 25.0].map(|y| over(&l, 150.0, y)), [false, true, true, false]);
+    assert!(!over(&l, 20.0, 13.0), "beside the rows");
+    l.set_scroll(10.0);
+    // Scrolled: what is left of them in the list.
+    assert_eq!([9.0, 12.0, 15.5].map(|y| over(&l, 150.0, y)), [false, true, false]);
+
+    let mut p = Panel::new(vec![Widget::button(1, 0, 80, 100, "Remove")]);
+    p.list = Some(l);
+    let lang = words();
+    let mut heard = |on_titles: bool| {
+        let rows = ["Material. Height", "entry(Grass)", "entry(Dirt)"].map(String::from).to_vec();
+        Ears::new().hear(&lang, OPENED, |out| p.narrate_rows(out, 1, rows, on_titles))
+    };
+    let said = heard(true);
+    assert!(said.contains("row 1/3") && said.contains("Material. Height"), "{said}");
+    assert!(!heard(false).contains("row"));
+}

@@ -344,6 +344,8 @@ fn is_world(sv: &Server, e: &Event) -> bool {
             matches!(tag, ChatTag::Secure | ChatTag::NotSecure | ChatTag::Modified | ChatTag::Disguised)
                 || world_key(component)
         }
+        // Always just after its message.
+        Event::ChatNarration(_) => true,
         _ => false,
     }
 }

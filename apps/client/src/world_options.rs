@@ -1773,8 +1773,7 @@ impl crate::App {
                     "gui.socialInteractions.shown_in_chat"
                 };
                 let c = rc_text::Component::translate(key, vec![rc_text::Arg::Text(name)]);
-                self.narrate_now(&c);
-                self.chat.add_client(c);
+                self.chat.add_client_told(c, None);
             }
             Action::ChangeWorld(changes) => {
                 // The integrated server writes the opening message into the chat.

@@ -889,6 +889,13 @@ impl List {
         Some((self.row_left(), self.screen_y(2 + e.top), self.row_width, e.h))
     }
 
+    /// The mouse is on the titles written in the first `h` pixels of the list, above its entries.
+    pub(crate) fn over_titles(&self, m: (f32, f32), h: i32) -> bool {
+        let inside = |v: f32, from: i32, size: i32| (from as f32..(from + size) as f32).contains(&v);
+        let top = self.screen_y(2);
+        inside(m.1, self.y, self.h) && inside(m.1, top, h) && inside(m.0, self.row_left(), self.row_width)
+    }
+
     /// Entry under the mouse (full rectangle of the row).
     pub fn entry_under(&self, m: (f32, f32)) -> Option<usize> {
         self.entry_at(m)

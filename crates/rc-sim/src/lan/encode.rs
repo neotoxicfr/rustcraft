@@ -664,6 +664,7 @@ impl Server {
                 text(w, c);
                 true.encode(w);
             })),
+            Event::SilentActionBar(c) => out.push(pk(ids.action_bar, |w| text(w, c))),
             Event::Commands(_) => {
                 if let Some(body) = crate::lan::commands_body(self, self.cmd.op) {
                     out.push(pk(ids.commands, |w| w.extend_from_slice(&body)));

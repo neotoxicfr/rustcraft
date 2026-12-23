@@ -350,11 +350,12 @@ impl Panel {
         }
     }
 
-    /// [`Self::narrate`], the list being read as `rows`, whose first `heads` are not entries that
-    /// can be chosen (titles). It comes before the component `before`.
-    pub(crate) fn narrate_rows(&mut self, out: &mut Reader<'_>, before: u32, rows: Vec<String>, heads: usize) {
+    /// [`Self::narrate`], the list being read as `rows`, whose first one is its titles, under the
+    /// mouse if `on_titles`. It comes before the component `before`.
+    pub(crate) fn narrate_rows(&mut self, out: &mut Reader<'_>, before: u32, rows: Vec<String>, on_titles: bool) {
         let Some(l) = self.list.take() else { return self.narrate(out, true) };
-        let (hovered, selected) = (self.hover_row.map(|k| k + heads), l.selected.map(|k| k + heads));
+        let hovered = if on_titles { Some(0) } else { self.hover_row.map(|k| k + 1) };
+        let selected = l.selected.map(|k| k + 1);
         let list = Extra::Rows { before, rows, hovered, selected, focused: l.focused };
         self.narrate_among(out, true, &[list], &|_, _| {});
         self.list = Some(l);

@@ -72,6 +72,38 @@ impl Multiplayer {
     }
 }
 
+impl EditServer {
+    pub(crate) fn narrate(&mut self, out: &mut Reader<'_>) {
+        let next = match self.entry.pack_status {
+            PackStatus::Enabled => PackStatus::Disabled,
+            PackStatus::Disabled => PackStatus::Prompt,
+            PackStatus::Prompt => PackStatus::Enabled,
+        };
+        if let Some(w) = self.panel.get_mut(PACK) {
+            w.say(|s| s.next = Some(pack_label(out.lang, next)));
+        }
+        out.title(&[&text_of(&self.title)]);
+        self.panel.narrate(out, true);
+    }
+}
+
+impl DirectJoin {
+    pub(crate) fn narrate(&self, out: &mut Reader<'_>) {
+        out.title(&[&text_of(&self.title)]);
+        self.panel.narrate(out, true);
+    }
+}
+
+impl Column {
+    /// Title and message, then the buttons.
+    pub(crate) fn narrate(&self, out: &mut Reader<'_>) {
+        let (title, message) =
+            (rc_text::plain_string(&self.title, out.lang), rc_text::plain_string(&self.message, out.lang));
+        out.title(&[&title, &message]);
+        self.panel.narrate(out, true);
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests_support {
     use super::*;
@@ -105,37 +137,5 @@ pub(crate) mod tests_support {
             self.lan_worlds.push((motd.to_owned(), address.to_owned()));
             self.found.push(address.to_owned());
         }
-    }
-}
-
-impl EditServer {
-    pub(crate) fn narrate(&mut self, out: &mut Reader<'_>) {
-        let next = match self.entry.pack_status {
-            PackStatus::Enabled => PackStatus::Disabled,
-            PackStatus::Disabled => PackStatus::Prompt,
-            PackStatus::Prompt => PackStatus::Enabled,
-        };
-        if let Some(w) = self.panel.get_mut(PACK) {
-            w.say(|s| s.next = Some(pack_label(out.lang, next)));
-        }
-        out.title(&[&text_of(&self.title)]);
-        self.panel.narrate(out, true);
-    }
-}
-
-impl DirectJoin {
-    pub(crate) fn narrate(&self, out: &mut Reader<'_>) {
-        out.title(&[&text_of(&self.title)]);
-        self.panel.narrate(out, true);
-    }
-}
-
-impl Column {
-    /// Title and message, then the buttons.
-    pub(crate) fn narrate(&self, out: &mut Reader<'_>) {
-        let (title, message) =
-            (rc_text::plain_string(&self.title, out.lang), rc_text::plain_string(&self.message, out.lang));
-        out.title(&[&title, &message]);
-        self.panel.narrate(out, true);
     }
 }

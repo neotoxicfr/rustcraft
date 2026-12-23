@@ -205,6 +205,14 @@ impl App {
 
     /// Once per frame, before the drawing: a component is "under the mouse" since the frame before.
     pub(crate) fn narrator_frame(&mut self) {
+        if self.renderer.is_some() {
+            for (source, text) in std::mem::take(&mut self.chat.told) {
+                match source {
+                    Some(source) => self.narrator.queue(&self.options, source, &self.spoken(&text)),
+                    None => self.narrate_now(&text),
+                }
+            }
+        }
         if let Some(c) = self.cmd.chosen.take() {
             self.narrate_now(&c);
         }

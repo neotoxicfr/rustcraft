@@ -166,6 +166,7 @@ impl App {
                 self.menus.world.chat_line();
                 self.chat.add(*component, tag);
             }
+            Event::ChatNarration(text) => self.chat.attach_narration(*text),
             Event::ChatSignature(sig) => self.chat.attach_signature(sig),
             Event::ChatOriginal(text) => self.chat.attach_original(text),
             Event::ChatSender(uuid) => {
@@ -367,7 +368,8 @@ impl App {
                 crate::screens_work::anvil_watch_first_slot(&mut self.inventory, &naming, &self.session.link);
             }
             Event::Died { entity, message } if entity == self.player_id => self.open_death(message.map(|m| *m)),
-            Event::ActionBar(c) => self.chat.action_bar(*c),
+            Event::ActionBar(c) => self.chat.server_action_bar(*c, true),
+            Event::SilentActionBar(c) => self.chat.server_action_bar(*c, false),
             // Light engine check (`tools/testmap/lighting.sh`): the server's light stays out of the
             // grid, so `RUSTCRAFT_LIGHTDUMP` writes the light our engine computed alone.
             Event::LightUpdate { .. } if rc_data::env_flag!("RUSTCRAFT_LIGHTLOCAL") => {}

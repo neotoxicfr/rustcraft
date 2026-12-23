@@ -52,7 +52,7 @@ function additions at the end of the file: several missions can write there, eas
 | In-game reconfiguration | DONE (M3) | `notices.rs` `Reconfig` screen (button active after 30 s); world not cleared before the new `login` | — |
 | Server code of conduct | DONE (M3) | `notices.rs`: screen, refusal (disconnection), `acceptedCodeOfConduct` memory in `servers.dat` | — |
 | Multiplayer warning (1st time) | DONE (M3) | `notices.rs` `Notice::Multiplayer` | — |
-| Accessibility onboarding (1st launch) | DONE (M3) | `notices.rs` `Onboarding` (narrator inactive) | — |
+| Accessibility onboarding (1st launch) | DONE (M3) | `notices.rs` `Onboarding`; narrator button and welcome sentence (`narrator.md` § 10) | — |
 | Pause menu | DONE (M3) | world options, server button (tag `pause_screen_additions` / links), social interactions; external icons *out of scope* | — |
 | World options (difficulty, lock, personal mode, in-game rules, LAN) | DONE (M3) | `world_options.rs`; singleplayer: difficulty, lock and game rules (read, write, bounds) applied by the integrated server (W8a, `rc-sim/solo_packets.rs`), personal mode sent, local network active (S9: port, guest commands, imposed mode); default mode / commands shown with no effect | — |
 | Options: main screen | DONE (M3) | telemetry inactive with `options.telemetry.disabled` (no telemetry) | — |
@@ -113,13 +113,13 @@ table only lists their **effect** in game.
 | `sprintWindow` | DONE | `rc-physics` `sprint_window` | — |
 | `autoJump` | DONE | `rc-physics` `update_auto_jump` (`movement.md` § 2.6), improved jump included (17/10) | — |
 | `mouseWheelSensitivity`, `discrete_mouse_scroll`, `allowCursorChanges` | PARTIAL | wheel DONE (`keys.rs` `game_scroll`, horizontal axis, spectator flight); cursor shapes DONE (M3, `widgets::request_cursor`) | S |
-| `quitShortcuts`, `narratorHotkey` | PARTIAL | `quitShortcuts` DONE (`keys.rs` `quit_allowed`); narrator absent | S |
+| `quitShortcuts`, `narratorHotkey` | DONE | `keys.rs` `quit_allowed`; `narrator_app.rs` | — |
 | `chatScale`, `chatWidth`, `chatHeightFocused/Unfocused`, `chatLineSpacing`, `chatDelay` | DONE | `chat.rs` `apply_options`, geometry `geo`, `queue` | — |
 | `chatLinks`, `chatLinksPrompt` | DONE | `links.rs` `click_event` | — |
 | `saveChatDrafts`, `onlyShowSecureChat` | DONE | `chat.rs` `close_with`, `show` | — |
 | `hideMatchedNames` | DONE | `Chat::blocked` filter, list filled by social interactions (M3, hiding in `rc-client/chat.rs`) | — |
 | `showAutosaveIndicator` | DONE | "Saving world…" indicator of singleplayer (`world_list.rs`) | — |
-| `narrator` | ABSENT | narrator unavailable (`menus.rs:291`); see Behaviours | L |
+| `narrator` | DONE | `narrator.rs`; see Behaviours | — |
 | `tutorialStep` | DONE (M6) | `tutorial.rs` | — |
 | `forceUnicodeFont`, `japaneseGlyphVariants` | DONE (C3) | see "Font" above | — |
 | `skipMultiplayerWarning`, `onboardAccessibility`, `joinedFirstServer` | DONE (M3, M6) | `notices.rs`, `front.rs`; `joinedFirstServer`: `tutorial.rs` | — |
@@ -150,7 +150,7 @@ table only lists their **effect** in game.
 | Spectator: middle wheel, outlines | PARTIAL | middle button: `spectator.rs`; wheel (menu, flight speed) through the shared wheel `keys.rs` `game_scroll` (sensitivity, discrete mode, accumulation, horizontal axis for the menu); glowing outline of glowing entities DONE (C1, `entity_outline.rs`); "spectator outlines" key has no default, unbound | S |
 | F3 alone and all F3+A/B/C/D/F6/G/H/I/L/N/P/Q/T/F4/1–4… combinations | DONE, except F3+Esc (see Singleplayer) | `debug_keys.rs` `debug_action` (follows the settings); F3+I with server query (`tech_blocks.rs`); Shift+F3+I: client entity data not reconstructed | — |
 | F7 free camera | specific to Rustcraft | only with `RUSTCRAFT_FREECAM=1` (`keys.rs` `game_keyboard`) | — |
-| Narrator Ctrl+B | ABSENT | narrator absent | — |
+| Narrator Ctrl+B | DONE | `narrator_app.rs` | — |
 
 ## Visible behaviours outside the protocol
 
@@ -161,8 +161,8 @@ table only lists their **effect** in game.
 | IME input | DONE | `ime.rs`: input allowed as long as an editable field has focus (fields, book area, multi-line dialog inputs, sign, chat), candidates placed on the cursor, composition in the floating frame `widget/preedit` (targeted block underlined, blinking cursor); committed text handled as a keystroke by each screen | — |
 | Screenshot in `screenshots/` + clickable message | DONE | see F2; the click depends on clickable text (M2) | — |
 | Subtitles | DONE | `subtitles.rs` | — |
-| Toasts | PARTIAL | `toasts.rs`: recipes, advancements, system (insecure server, M6), tutorial (M6, `tutorial.rs`), music (M6); missing: file drop, narrator, world save/access (singleplayer) | S |
-| Narrator | ABSENT | to decide (system speech synthesis) | L |
+| Toasts | PARTIAL | `toasts.rs`: recipes, advancements, system (insecure server, M6), tutorial (M6, `tutorial.rs`), music (M6); narrator (`narrator_app.rs`); missing: file drop, world save/access (singleplayer) | S |
+| Narrator | DONE (Windows, Linux) | `docs/specs/narrator.md`: voice of the system (`rc-audio/src/speech.rs`), screens, chat, announcements; its § 11 lists the differences; macOS with the port | — |
 | Window: game title and icon | PARTIAL | title "Rustcraft" (`main.rs:2303`, `flow.rs:123`); to decide | S |
 | Cursor: capture, release | DONE | `main.rs` `grab`; cursor shapes (M3, `widgets::request_cursor`) | — |
 | Pause on focus loss | DONE | see options | — |

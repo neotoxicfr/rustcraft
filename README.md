@@ -34,7 +34,8 @@ numbers below come from that list.
 | Performance work | **133 of 236** missions of the current optimisation pass done, each one measured |
 | Tests | about **4,500** automated tests, many of them compared bit for bit with the official game |
 | Conversion of older worlds | started: data saved by 26.2 is converted to 26.3 as it is read; a chunk saved by an older version is never overwritten and its area stays empty |
-| Narrator, shader packs | planned, not started |
+| Narrator | done: screens, chat, announcements |
+| Shader packs | planned, not started |
 | Render distance beyond 32 chunks, distant terrain | planned as extra options, off by default; not started |
 | macOS | planned last |
 
@@ -79,7 +80,7 @@ movement and collisions, the damage chain, hunger, generic menu clicks, attribut
 - **macOS** is not supported yet (planned last).
 - **Linux** builds and runs, but has had very little real play. It needs a GPU with a Vulkan driver:
   there is no OpenGL fallback, so older integrated GPUs fall back to software rendering.
-- No **narrator**, no **shader packs**, and resource packs that replace the game's core shaders are
+- No **shader packs**, and resource packs that replace the game's core shaders are
   not supported.
 - Data saved by **versions older than 26.2** is not converted yet: open such a world with 26.3 and
   run "Optimize World" there first (opening it alone converts only the chunks it reads).

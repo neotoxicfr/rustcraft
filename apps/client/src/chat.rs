@@ -107,8 +107,24 @@ fn line_style_in<'a>(m: &dyn rc_text::Metrics, l: &'a Line, order_of: &OrderOf<'
     crate::links::style_in(m, rest, order_of(rest).as_deref(), x - w)
 }
 
-/// Queued message (chat delay): component, tag, signature, original text.
-type Queued = (Component, ChatTag, Option<rc_client::chat::Signature>, Option<Arc<str>>);
+/// Queued message (chat delay): component, tag, signature, original text, what the narrator says.
+type Queued = (Component, ChatTag, Option<rc_client::chat::Signature>, Option<Arc<str>>, Option<Component>);
+
+/// Who the narrator hears in a player message: the line of a refused one is from the game.
+fn spoken_by(tag: ChatTag) -> crate::narrator::Source {
+    use crate::narrator::Source::{Chat, SystemChat};
+    if tag == ChatTag::Error { SystemChat } else { Chat }
+}
+
+/// Who the narrator hears in a message of the game: the integrated server writes in the chat what the
+/// game's client says itself when the world options open or close the local network.
+fn spoken_as(c: &Component) -> crate::narrator::Source {
+    let own = |k: &str| k.starts_with("menu.multiplayerOptions.publish.") || k == "commands.publish.failed";
+    match &c.content {
+        rc_text::Content::Translate { key, .. } if own(key) => crate::narrator::Source::System,
+        _ => crate::narrator::Source::SystemChat,
+    }
+}
 
 /// Chat settings (`options.txt`), applied by [`Chat::apply_options`].
 #[derive(Clone, Debug, PartialEq)]
@@ -468,6 +484,10 @@ pub struct Chat {
     deletions: Vec<rc_client::chat::Signature>,
     /// Queue of delayed player messages (`chatDelay`) and time of the last one displayed.
     queue: VecDeque<Queued>,
+    /// Texts for the narrator, in the order they were shown; those without a source are said at once.
+    pub(crate) told: Vec<(Option<crate::narrator::Source>, Component)>,
+    /// The last message added was shown.
+    last_shown: bool,
     last_player_message: Option<Instant>,
     /// Draft kept on closing (`chat.md` § 4.6).
     draft: Option<String>,
@@ -584,16 +604,54 @@ impl Chat {
     pub fn add(&mut self, component: Component, tag: ChatTag) {
         self.last_was_queued = false;
         if tag.delayed() && self.settings.delay > 0.0 {
-            self.queue.push_back((component, tag, None, None));
+            self.queue.push_back((component, tag, None, None, None));
             self.last_was_queued = true;
             return;
         }
-        self.show(component, tag, Source::of(tag), None, None);
+        // A message of the game is said as it is written.
+        let told = (tag == ChatTag::System && Source::Server.visible(self.settings.visibility)).then(|| component.clone());
+        self.last_shown = self.show(component, tag, Source::of(tag), None, None);
+        if let Some(c) = told {
+            self.told.push((Some(spoken_as(&c)), c));
+        }
+    }
+
+    /// What the narrator says of the player message added just before.
+    pub fn attach_narration(&mut self, text: Component) {
+        if self.last_was_queued {
+            if let Some(q) = self.queue.back_mut() {
+                q.4 = Some(text);
+            }
+        } else if self.last_shown
+            && let Some(m) = self.messages.front()
+            && m.source.visible(self.settings.visibility)
+        {
+            self.told.push((Some(spoken_by(m.tag)), text));
+        }
+    }
+
+    /// Shows a message whose turn has come; false if it is filtered.
+    fn show_queued(&mut self, (component, tag, sig, original, told): Queued) -> bool {
+        let shown = self.show(component, tag, Source::of(tag), sig, original);
+        if let Some(text) = told.filter(|_| shown && Source::of(tag).visible(self.settings.visibility)) {
+            self.told.push((Some(spoken_by(tag)), text));
+        }
+        shown
     }
 
     /// Message from the client itself (bed, captures, debug keys, hidden players…):
-    /// never filtered by the chat visibility.
+    /// never filtered by the chat visibility. The narrator says it after what is waiting.
     pub fn add_client(&mut self, component: Component) {
+        self.add_client_told(component, Some(crate::narrator::Source::System));
+    }
+
+    /// The same, `told` as in [`Chat::told`]: said like a system message of the chat, the line is
+    /// hidden with them.
+    pub(crate) fn add_client_told(&mut self, component: Component, told: Option<crate::narrator::Source>) {
+        if told == Some(crate::narrator::Source::SystemChat) && !Source::Server.visible(self.settings.visibility) {
+            return;
+        }
+        self.told.push((told, component.clone()));
         self.last_was_queued = false;
         self.show(component, ChatTag::System, Source::Client, None, None);
     }
@@ -624,14 +682,14 @@ impl Chat {
 
     /// Next message of the queue (click on the `chat.queue` line).
     pub fn accept_next(&mut self) {
-        if let Some((c, t, s, o)) = self.queue.pop_front() {
-            self.show(c, t, Source::of(t), s, o);
+        if let Some(q) = self.queue.pop_front() {
+            self.show_queued(q);
         }
     }
 
     fn flush_queue(&mut self) {
-        while let Some((c, t, s, o)) = self.queue.pop_front() {
-            self.show(c, t, Source::of(t), s, o);
+        while let Some(q) = self.queue.pop_front() {
+            self.show_queued(q);
         }
         self.last_player_message = None;
     }
@@ -727,13 +785,24 @@ impl Chat {
         self.clear_session();
     }
 
+    /// Text of the client itself above the hotbar (mount, saved toolbar): the narrator says it at once.
     pub fn action_bar(&mut self, c: Component) {
+        self.told.push((None, c.clone()));
+        self.server_action_bar(c, false);
+    }
+
+    /// Text of the server above the hotbar, `told` if it is a message of the game.
+    pub(crate) fn server_action_bar(&mut self, c: Component, told: bool) {
+        if told {
+            self.told.push((Some(crate::narrator::Source::System), c.clone()));
+        }
         self.action_bar = Some((c, 60, false));
     }
 
     /// Jukebox message: same place, colour that cycles around the hue wheel.
     pub fn now_playing(&mut self, description: Component) {
         let c = Component::translate("record.nowPlaying", vec![rc_text::Arg::Component(description)]);
+        self.told.push((None, c.clone()));
         self.action_bar = Some((c, 60, true));
     }
 
@@ -782,8 +851,8 @@ impl Chat {
         } else {
             let delay = Duration::from_millis((self.settings.delay * 1000.0) as u64);
             if self.last_player_message.is_none_or(|t| t.elapsed() >= delay) {
-                while let Some((c, t, s, o)) = self.queue.pop_front() {
-                    if self.show(c, t, Source::of(t), s, o) {
+                while let Some(q) = self.queue.pop_front() {
+                    if self.show_queued(q) {
                         break;
                     }
                 }

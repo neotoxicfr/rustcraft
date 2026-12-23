@@ -182,7 +182,7 @@ impl FlatEdit {
         // The titles of the columns are the first row of the list.
         let titles = format!("{}. {height}", t(gui, "createWorld.customize.flat.tile"));
         let rows = std::iter::once(titles).chain(layers(&self.flat).iter().rev().map(row)).collect();
-        self.panel.narrate_rows(out, F_REMOVE, rows, 1);
+        self.panel.narrate_rows(out, F_REMOVE, rows, self.on_titles);
     }
 }
 

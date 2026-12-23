@@ -432,8 +432,7 @@ impl Narrator {
 
 /// Number of a screen among those of its layer.
 pub(crate) fn kind_of(id: &impl std::hash::Hash) -> u32 {
-    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-    BuildHasherDefault::<DefaultHasher>::default().hash_one(id) as u32
+    crate::cache_key::cache_key(id) as u32
 }
 
 /// What a screen, then the element read in it, gives to say. Each depth has its own four parts; at
