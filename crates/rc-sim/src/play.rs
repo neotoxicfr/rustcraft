@@ -522,7 +522,7 @@ fn trace_columns(changes: &[[i32; 3]]) -> Vec<(i32, i32)> {
 
 /// Missing sky layer: the one the game reads in its place (lowest plane of the first
 /// stored layer above, otherwise 15 everywhere).
-fn implied_sky(layers: &[LightLayer], i: usize) -> std::sync::Arc<[u8; rc_world::LIGHT_BYTES]> {
+pub(crate) fn implied_sky(layers: &[LightLayer], i: usize) -> std::sync::Arc<[u8; rc_world::LIGHT_BYTES]> {
     implied_sky_with(layers, i, rc_light::uniform_light_interned())
 }
 

@@ -12,6 +12,7 @@ mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
 mod chunk_disk;
 mod stored_light; // the game's reading of a chunk's light sheets, shared by every server reader
+mod relight_on_load; // light of the chunks saved without it
 mod light_async; // the end-of-tick relight on its own thread, joined before the first reader of its outputs
 pub mod debug_chunks;
 pub mod debug_report;
@@ -458,6 +459,8 @@ mod living_entity_rules_tests; // equipment reaction, conversion team, enemy tes
 mod execute_across_worlds_tests; // `execute` steps find and read each entity in its own world
 #[cfg(test)]
 mod tests_ecarts_m07; // item data: predicates on absent components, canonical values, every component sent and read
+#[cfg(test)]
+mod tests_ecarts_am3; // old worlds: light computed on reading, portals of unfinished chunks, points of interest rebuilt
 #[cfg(test)]
 mod tests_ecarts_am1; // old data left unconverted: player, level.dat, optimisation, points of interest; generator's type
 pub mod world_upgrade; // files of an old world moved to today's places ("upgrade and play")

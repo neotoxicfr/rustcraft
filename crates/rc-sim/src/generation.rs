@@ -2216,6 +2216,7 @@ impl crate::server::Server {
         relit: Vec<Relit>,
         missed: Vec<[i32; 3]>,
     ) {
+        let positions: Vec<(i32, i32)> = arrived.iter().map(|(p, _)| *p).collect();
         for (p, ents) in arrived {
             self.import_chunk_ticks(p);
             // "Spawns" step of a new chunk: biome animals.
@@ -2253,24 +2254,15 @@ impl crate::server::Server {
             c.sky = sky;
             c.block = block;
             c.dirty = true;
-            // To every player holding the chunk, border or not: this light corrects the one that
-            // left with the chunk, which no client can work out from the blocks.
-            let holders = self.holders_of_chunk(p);
-            if !holders.is_empty() {
-                to_client.push((p, holders));
-            }
+            to_client.push(p);
         }
         // Before the new light leaves: the client never sees the light of blocks that are gone.
         self.relight_changes_the_generator_missed(missed);
-        for (p, holders) in to_client {
-            let Some(Some(c)) = self.chunks.get(&p) else { continue };
-            let light = Box::new(crate::server::light_data(&c.sky, &c.block, self.light_opts.sections));
-            // Sent before the next broadcast: a packet of this column still waiting there is
-            // older and would bring stale sections back over this one.
-            self.drop_pending_light_update(p.0, p.1);
-            self.to_audience(holders, || {
-                let _ = self.send(rc_client::Event::LightUpdate { x: p.0, z: p.1, light });
-            });
+        self.light_unlit_chunks(&positions, true);
+        for p in to_client {
+            // To every player holding the chunk, border or not: this light corrects the one that
+            // left with the chunk, which no client can work out from the blocks.
+            self.send_whole_light(p);
         }
     }
 
