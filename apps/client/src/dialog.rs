@@ -1086,7 +1086,7 @@ struct Warn {
 }
 
 /// Outcome of an input: nothing, button action, close, disconnect.
-enum Outcome {
+pub(crate) enum Outcome {
     Pass,
     Done,
     Run(Option<ClickEvent>, After),
@@ -1177,6 +1177,20 @@ impl Screen {
             && let Some(ui) = &mut self.ui
         {
             ui.panel.focus = None;
+        }
+    }
+
+    /// Closed by Escape without the key, for another screen; `None` for those it does not close (the
+    /// warning is a question).
+    pub(crate) fn leave_by_escape(&self) -> Option<Outcome> {
+        match &self.waiting {
+            _ if self.warning.is_some() => None,
+            Some(wait) => wait.count.active.then_some(Outcome::Close),
+            None if !self.dialog.escape => None,
+            None => {
+                let cancel = self.dialog.cancel.as_ref().map(|a| a.create(&self.values()));
+                Some(Outcome::Run(cancel, After::Close))
+            }
         }
     }
 
@@ -1645,11 +1659,7 @@ impl Screen {
     fn key(&mut self, gui: &Gui, k: KeyCode, text: Option<&str>, mods: ModifiersState, solo: bool) -> Outcome {
         self.by_key = true;
         if k == KeyCode::Escape {
-            if !self.dialog.escape {
-                return Outcome::Done;
-            }
-            let cancel = self.dialog.cancel.as_ref().map(|a| a.create(&self.values()));
-            return Outcome::Run(cancel, After::Close);
+            return self.leave_by_escape().unwrap_or(Outcome::Done);
         }
         let Some(ui) = &mut self.ui else { return Outcome::Done };
         let mut ev = Vec::new();
@@ -2284,6 +2294,11 @@ impl App {
                 a.play(crate::widgets::CLICK_SOUND, rc_audio::Category::Ui, None, 0.25, 1.0, None);
             }
         }
+        self.dialog_outcome(out)
+    }
+
+    /// Effect of an input on the dialog. True: consumed.
+    pub(crate) fn dialog_outcome(&mut self, out: Outcome) -> bool {
         match out {
             Outcome::Pass => false,
             Outcome::Done => true,

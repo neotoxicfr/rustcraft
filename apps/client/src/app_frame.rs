@@ -643,7 +643,7 @@ impl App {
             let (scale, time) = (self.options.i("debugGuiScale"), self.started.elapsed().as_secs_f64());
             self.debug.menu_blur = self.options.i("menuBackgroundBlurriness");
             if !dialog_open {
-                self.debug.draw_options(&mut r.gui, &q, screen_mouse, scale, time);
+                self.debug.draw_options(&mut r.gui, &q, screen_mouse, scale, time, true);
             }
             // IME composition of the focused field: over the interface, under the tooltips (`ime.rs`).
             ime::finish_frame(&mut r.gui, &q);
@@ -963,6 +963,7 @@ impl App {
         let camera_origin = [shot.pos[0].floor() as i32, shot.pos[2].floor() as i32];
         let cracked = crate::crack::Cracked { blocks: &self.act.cracked_blocks, model_faces: &self.cracked_model_faces };
         r.cracks.set_blocks(&self.models, &self.data, cracked, camera_origin);
+        let (view_opt, view_srv) = (self.options.i("renderDistance"), self.env.server_view);
         // F3 traces (boxes, chunk borders, 3D crosshair): nothing if no entry is active.
         let scene = debug_render::Scene {
             debug: &self.debug,
@@ -978,6 +979,8 @@ impl App {
             grid: &self.world.grid,
             min_y: self.world.min_y,
             height: self.world.height,
+            view_distance: if view_srv > 0 { view_opt.min(view_srv) } else { view_opt },
+            server_chunks: self.solo.as_ref().map(|solo| (&*solo.debug_chunks, self.dimension.as_str())),
             phys: &self.phys,
             border: &self.weather.border,
             data: &self.data,
@@ -1078,9 +1081,7 @@ impl App {
         let Some(r) = &mut self.renderer else { return };
         let fps = f64::from(self.fps_frames) / since;
         let stats = perf_log::SecondStats::read(r, fps, self.world.grid.len(), self.in_flight, self.block_entities.len());
-        if in_world {
-            self.debug.set_gpu(stats.gpu_ms);
-        }
+        self.debug.set_gpu(stats.gpu_ms);
         eprintln!("[{:>6.1} s] {}", self.started.elapsed().as_secs_f64(), stats.line());
         alloc_trace::per_second(since, self.fps_frames);
         let mo = |b: u64| b as f64 / 1_048_576.0;

@@ -13,6 +13,7 @@ pub mod chunk;
 mod chunk_disk;
 mod stored_light; // the game's reading of a chunk's light sheets, shared by every server reader
 mod light_async; // the end-of-tick relight on its own thread, joined before the first reader of its outputs
+pub mod debug_chunks;
 pub mod debug_report;
 pub mod demo;
 pub mod gen_debug;
@@ -118,6 +119,8 @@ mod crafter; // G5-F11: crafter menu
 mod tests_beacon_crafter_recipe_book;
 #[cfg(test)]
 mod tests_debug_report; // F3 values answered by the server
+#[cfg(test)]
+mod tests_ecarts_m29; // F3 views and lines of the server's chunks
 #[cfg(test)]
 mod tests_g4f09; // G4-F09: turtle helmet, 1.21 effects, hurt sound, statistics
 #[cfg(test)]

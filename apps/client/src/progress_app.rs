@@ -199,7 +199,7 @@ impl App {
     }
 
     /// Leaving the screen: "screen closed" (advancements), back to the parent (pause menu) or to the game.
-    fn close_progress_screen(&mut self) {
+    pub(crate) fn close_progress_screen(&mut self) {
         let Some(s) = self.progress.screen.take() else { return };
         let parent = match &s {
             Screen::Advancements(a) => {

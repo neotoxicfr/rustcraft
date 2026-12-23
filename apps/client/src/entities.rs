@@ -471,6 +471,12 @@ impl Entity {
         }
     }
 
+    /// Size of a slime, a magma cube or a sulfur cube, as received: after the two data of the types
+    /// that have an age.
+    pub(crate) fn cube_size(&self) -> i32 {
+        self.meta_int(18).unwrap_or(1)
+    }
+
     pub fn meta_int(&self, i: u8) -> Option<i32> {
         match self.meta.get(&i) {
             Some(Meta::Int(v) | Meta::Variant(v, _) | Meta::Pose(v)) => Some(*v),
@@ -504,7 +510,7 @@ impl Entity {
     /// `size_factor` from the rules stored at spawn.
     pub(crate) fn size_factor_by_rules(&self) -> Option<f32> {
         match self.facts.size_rules.class {
-            SizeClass::Cube => Some(self.meta_int(18).unwrap_or(1).clamp(1, 127) as f32),
+            SizeClass::Cube => Some(self.cube_size().clamp(1, 127) as f32),
             SizeClass::Phantom => Some(1.0 + 0.15 * self.meta_int(16).unwrap_or(0).clamp(0, 64) as f32),
             _ => None,
         }

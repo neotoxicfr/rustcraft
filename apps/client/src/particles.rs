@@ -4245,6 +4245,8 @@ pub struct ParticleRenderer {
     axes: FrameBuffer,
     bind: Option<wgpu::BindGroup>,
     pending_atlas: Option<Image>,
+    /// Sheet of the particle sprites, sent with the first frame.
+    atlas: Option<wgpu::Texture>,
     /// Block texture → layer of the main array (`u32::MAX`: absent).
     layers: Vec<u32>,
     opaque: Vec<Inst>,
@@ -4260,6 +4262,11 @@ pub struct ParticleRenderer {
 }
 
 impl ParticleRenderer {
+    /// Sheet of the particle sprites; `None` before the first frame.
+    pub(crate) fn sheet(&self) -> Option<&wgpu::Texture> {
+        self.atlas.as_ref()
+    }
+
     /// Pipelines of the translucent particles for improved transparency (once): culled
     /// back faces, like the game's pipeline.
     pub fn ensure_oit(&mut self, device: &wgpu::Device, layouts: &crate::oit::Layouts) {
@@ -4385,6 +4392,7 @@ impl ParticleRenderer {
             axes,
             bind: None,
             pending_atlas: None,
+            atlas: None,
             layers,
             opaque: Vec::new(),
             trans: Vec::new(),
@@ -4433,6 +4441,7 @@ impl ParticleRenderer {
                     wgpu::BindGroupEntry { binding: 1, resource: self.axes_buffer().as_entire_binding() },
                 ],
             }));
+            self.atlas = Some(tex);
         }
         self.counts = (self.opaque.len() as u32, self.trans.len() as u32);
         if self.counts == (0, 0) {
