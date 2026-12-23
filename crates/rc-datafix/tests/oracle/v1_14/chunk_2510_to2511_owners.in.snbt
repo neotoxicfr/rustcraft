@@ -1,0 +1,33 @@
+{
+    DataVersion: 2510,
+    Level: {
+        Entities: [
+            {id: "minecraft:snowball", owner: {M: 1234567890123L, L: -9876543210987L}},
+            {id: "minecraft:egg", owner: {M: 1L, L: 2L}, OwnerUUID: "old"},
+            {id: "minecraft:ender_pearl", owner: {M: 1, L: 2.9d}},
+            {id: "minecraft:experience_bottle", owner: {M: 1L}, OwnerUUID: "old"},
+            {id: "minecraft:potion", owner: {M: 1L, L: 0L}},
+            {id: "minecraft:snowball", owner: 5},
+            {id: "minecraft:snowball"},
+            {id: "minecraft:arrow", OwnerUUIDMost: 5L, OwnerUUIDLeast: 0L},
+            {
+                id: "minecraft:arrow",
+                OwnerUUIDMost: 5L,
+                OwnerUUIDLeast: 6L,
+                inBlockState: {Name: "minecraft:stone"}
+            },
+            {id: "minecraft:spectral_arrow", OwnerUUIDMost: 5L, OwnerUUIDLeast: 6L},
+            {id: "minecraft:trident", OwnerUUIDMost: 5L, OwnerUUIDLeast: -6L},
+            {id: "minecraft:trident", OwnerUUIDMost: "5", OwnerUUIDLeast: 6L},
+            {id: "minecraft:llama_spit", Owner: {OwnerUUIDMost: -1L, OwnerUUIDLeast: 42L}},
+            {id: "minecraft:llama_spit", Owner: {M: 1L, L: 2L}},
+            {id: "minecraft:arrow", owner: {M: 1L, L: 2L}},
+            {
+                id: "minecraft:firework_rocket",
+                owner: {M: 1L, L: 2L},
+                OwnerUUIDMost: 1L,
+                OwnerUUIDLeast: 2L
+            }
+        ]
+    }
+}

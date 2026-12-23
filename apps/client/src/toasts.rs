@@ -14,7 +14,7 @@ use crate::advancements::Frame;
 use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
 use crate::kept_text::Kept;
-use crate::screens::{Cached, refresh};
+use crate::screens::{Cached, refresh_fake};
 
 const SLOTS: usize = 5;
 const SLIDE_MS: i64 = 600;
@@ -527,7 +527,7 @@ impl Toasts {
                     if let Some(models) = gui.items.as_ref().map(|a| &a.models) {
                         for (c, s) in inst.cache.iter_mut().zip([station, result]) {
                             match s {
-                                Some(s) => refresh(c, s, it, models, 3000),
+                                Some(s) => refresh_fake(c, s, it, models),
                                 None => *c = None,
                             }
                         }
@@ -600,7 +600,7 @@ impl Toasts {
                     }
                     inst.cache.resize_with(1, || None);
                     if let Some(models) = gui.items.as_ref().map(|a| &a.models) {
-                        refresh(&mut inst.cache[0], icon, it, models, 0);
+                        refresh_fake(&mut inst.cache[0], icon, it, models);
                     }
                     if let Some(c) = &inst.cache[0]
                         && !c.layers.is_empty()

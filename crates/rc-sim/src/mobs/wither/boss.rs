@@ -278,7 +278,7 @@ fn destroy_blocks(s: &mut Server, m: &mut Mob) {
             for x in b[0] - w..=b[0] + w {
                 let p = [x, y, z];
                 if can_destroy(s, p) {
-                    destroyed = s.mob_destroy_block(p, true, m.id) || destroyed;
+                    destroyed = s.mob_destroy_block(p, true, m) || destroyed;
                 }
             }
         }
@@ -347,7 +347,7 @@ fn send_bar(s: &Server, m: &Mob, op: BossOp) {
 /// Change of the bar sent to the players holding it, whoever is being sent to at the moment.
 fn send_bar_to_holders(s: &Server, m: &Mob, op: BossOp) {
     if m.track.paired() {
-        s.to_audience(Audience::observers_of(&m.track), || send_bar(s, m, op));
+        s.to_audience(Audience::of(m.track.observers()), || send_bar(s, m, op));
     }
 }
 

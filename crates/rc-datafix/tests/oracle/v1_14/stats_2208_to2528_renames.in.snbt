@@ -1,0 +1,25 @@
+{
+    DataVersion: 2208,
+    stats: {
+        "minecraft:mined": {
+            bee_hive: 1,
+            "minecraft:beehive": 2,
+            "minecraft:warped_fungi": 3,
+            "minecraft:soul_fire_wall_torch": 4,
+            "minecraft:stone": 5.7d
+        },
+        "minecraft:crafted": {"minecraft:beehive": 2, bee_hive: 1, "minecraft:soul_fire_torch": 3},
+        "minecraft:used": {
+            "minecraft:zombie_pigman_spawn_egg": 1,
+            "minecraft:soul_fire_lantern": 2,
+            "minecraft:soul_fire_wall_torch": 3
+        },
+        "minecraft:broken": {"minecraft:crimson_fungi": 1},
+        "minecraft:picked_up": {bee_hive: 1},
+        "minecraft:dropped": {bee_hive: 1, stone: "x"},
+        "minecraft:killed": {"minecraft:zombie_pigman": 4, "minecraft:pig": 1},
+        "minecraft:killed_by": {zombie_pigman: 1},
+        "minecraft:custom": {play_one_minute: 5, "minecraft:bee_hive": 6},
+        "minecraft:other": {bee_hive: 1}
+    }
+}

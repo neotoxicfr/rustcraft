@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use rc_assets::texture::{Animation, Image};
 
-/// Advances of the texture animation since launch (common clock of the game's atlases).
+/// Advances of the texture animation since the resources were loaded (common clock of the game's atlases).
 static TICKS: AtomicU32 = AtomicU32::new(0);
 
 /// One advance of the common clock (called together with the block animation).
@@ -19,10 +19,20 @@ pub fn advance_clock() {
     TICKS.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Reloaded resources: every animation starts again.
+pub fn restart_clock() {
+    TICKS.store(0, Ordering::Relaxed);
+}
+
+/// Advances of the common clock.
+pub fn ticks() -> u32 {
+    TICKS.load(Ordering::Relaxed)
+}
+
 /// Frame of an animated interface sprite with a single duration (`frametime`), strip of `frames` frames,
 /// read on the common clock: index in the strip.
 pub fn gui_frame(frames: u32, frametime: u32) -> u32 {
-    (TICKS.load(Ordering::Relaxed) / frametime.max(1)) % frames.max(1)
+    (ticks() / frametime.max(1)) % frames.max(1)
 }
 
 pub struct SpriteAnim {
@@ -76,6 +86,20 @@ impl SpriteAnim {
             self.ticks_into_step = 0;
         }
         self.interpolate || self.steps[self.step].0 != old
+    }
+
+    /// Goes where `ticks` advances from the start lead; true if the displayed frame has changed.
+    pub fn seek(&mut self, ticks: u32) -> bool {
+        let old = (self.step, self.ticks_into_step);
+        let total: u64 = self.steps.iter().map(|s| u64::from(s.1)).sum();
+        let mut left = (u64::from(ticks) % total) as u32;
+        self.step = 0;
+        while left >= self.steps[self.step].1 {
+            left -= self.steps[self.step].1;
+            self.step += 1;
+        }
+        self.ticks_into_step = left;
+        if self.interpolate { (self.step, left) != old } else { self.steps[self.step].0 != self.steps[old.0].0 }
     }
 
     fn frame_at_width(&self, frame: u32, width: u32) -> Option<&Image> {

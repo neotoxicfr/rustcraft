@@ -1,0 +1,53 @@
+{
+    EnderItems: [
+        {
+            Slot: 0b,
+            id: "minecraft:shulker_box",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {
+                    Items: [
+                        {
+                            Slot: 0b,
+                            id: "minecraft:shulker_box",
+                            Count: 1b,
+                            tag: {
+                                BlockEntityTag: {
+                                    Items: [
+                                        {
+                                            Slot: 0b,
+                                            id: "minecraft:goat_horn",
+                                            Count: 1b,
+                                            tag: {instrument: "minecraft:seek_goat_horn"}
+                                        },
+                                        {
+                                            Slot: 1b,
+                                            id: "minecraft:written_book",
+                                            Count: 1b,
+                                            tag: {pages: []}
+                                        },
+                                        {
+                                            Slot: 2b,
+                                            id: "minecraft:goat_spawn_egg",
+                                            Count: 1b,
+                                            tag: {
+                                                EntityTag: {
+                                                    HasLeftHorn: 1b,
+                                                    HasRightHorn: 1b,
+                                                    id: "minecraft:goat"
+                                                }
+                                            }
+                                        }
+                                    ],
+                                    id: "minecraft:shulker_box"
+                                }
+                            }
+                        }
+                    ],
+                    id: "minecraft:shulker_box"
+                }
+            }
+        }
+    ],
+    DataVersion: 3088
+}

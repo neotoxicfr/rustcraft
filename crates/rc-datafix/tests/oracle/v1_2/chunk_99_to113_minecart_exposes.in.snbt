@@ -1,0 +1,15 @@
+{
+    DataVersion: 99,
+    Level: {
+        Entities: [
+            {
+                id: "Minecart", Type: 1,
+                Items: [{id: 54s, Count: 1b, Damage: 0s, tag: {BlockEntityTag: {Items: [{id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Minecart", Type: 2, UUID: "1-2-3-4-5", Health: 5s}}}]}}}]
+            },
+            {
+                id: "Minecart", Type: 1,
+                Items: [{id: 54s, Count: 1b, Damage: 0s, tag: {BlockEntityTag: {Items: [{id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Cow", UUID: "1-2-3-4-5", Health: 5s}}}]}}}]
+            }
+        ]
+    }
+}

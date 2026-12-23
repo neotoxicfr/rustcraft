@@ -1,0 +1,10 @@
+{
+    DataVersion: 4071,
+    LevelName: "w",
+    CustomBossEvents: {"a:b": {Name: "\"t165\"", Max: 10}},
+    enabled_features: ["minecraft:vanilla", "minecraft:winter_drop"],
+    Player: {
+        Inventory: [{id: "stone", count: 1, components: {"minecraft:custom_model_data": 166}}],
+        FallDistance: 1.0f
+    }
+}

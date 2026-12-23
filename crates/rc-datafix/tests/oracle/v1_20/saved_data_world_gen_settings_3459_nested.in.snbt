@@ -1,0 +1,8 @@
+{DataVersion: 3459, data: {seed: 1L, bonus_chest: 0b, generate_features: 1b, dimensions: {
+    "minecraft:overworld": {type: "minecraft:overworld", generator: {type: "minecraft:flat", settings: {biome: "plains", layers: [{block: "grass", height: 1}]}}},
+    "a:checkerboard": {type: "a", generator: {type: "minecraft:noise", biome_source: {type: "minecraft:checkerboard", biomes: ["plains"]}, settings: {default_block: "grass", default_fluid: "minecraft:grass"}}},
+    "a:fixed": {type: "a", generator: {type: "minecraft:noise", biome_source: {type: "minecraft:fixed", biome: "plains"}, settings: "overworld"}},
+    "a:multi_noise": {type: "a", generator: {type: "minecraft:noise", biome_source: {type: "minecraft:multi_noise", preset: "nether"}, settings: "overworld"}},
+    "a:multi_noise_list": {type: "a", generator: {type: "minecraft:noise", biome_source: {type: "minecraft:multi_noise", biomes: [{biome: "plains", parameters: {}}]}, settings: "overworld"}},
+    "a:the_end": {type: "a", generator: {type: "minecraft:noise", biome_source: {type: "minecraft:the_end"}, settings: "overworld"}},
+    "a:debug": {type: "a", generator: {type: "minecraft:debug"}}}}}

@@ -186,7 +186,7 @@ fn pickup_life() -> u32 {
 
 /// Middle of the body: (x, (y + eye y) / 2, z).
 fn mid_body(e: &Entity, table: &[[f32; 4]]) -> [f64; 3] {
-    let eye = f64::from(e.dims(table)[1]);
+    let eye = f64::from(e.size(table).eye);
     [e.pos[0], e.pos[1] + eye / 2.0, e.pos[2]]
 }
 
@@ -431,7 +431,7 @@ fn lerp_step(f: f32, a: &MinecartStep, b: &MinecartStep) -> MinecartStep {
 /// uses (15 if it is burning, and the kinds that light themselves).
 fn eye_light(e: &Entity, pt: f32, table: &[[f32; 4]], light: &dyn Fn(i32, i32, i32) -> (u8, u8)) -> (u8, u8) {
     let p = e.render_pos(pt);
-    let y = p[1] + f64::from(e.dims(table)[1]);
+    let y = p[1] + f64::from(e.size(table).eye);
     let (b, s) = light(p[0].floor() as i32, y.floor() as i32, p[2].floor() as i32);
     (crate::entity_render::block_light(e, b), s)
 }

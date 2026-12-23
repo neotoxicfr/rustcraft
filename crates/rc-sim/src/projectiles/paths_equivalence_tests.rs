@@ -307,9 +307,11 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// particles also hides its icon, like the game (that value comes back with the icon shown).
 /// ECART-M38: a particle now carries a whole stack, which the trace writes differently; with its
 /// item written as a number again 0xa1af_8455_fc60_9c95 comes back (measured).
+/// ECART-M11: player boxes in single precision, like the game's; with the former double sizes
+/// 0xb010_e274_4262_70a5 comes back, the value of the code before (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xb010_e274_4262_70a5);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x9da6_54c1_1343_e3bb);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
@@ -677,10 +679,12 @@ fn chorus(p: &mut Probe, trace: &mut Vec<String>) {
     }
 }
 
+/// ECART-M17: a fruit keeps the player's momentum (the teleport's flags); with the former flags
+/// 0x227a_5171_27ff_e49a comes back, the value of the code before (measured).
 #[test]
 fn chorus_destinations_are_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x227a_5171_27ff_e49a);
+    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x6f0a_86b5_c01d_7f98);
 }
 
 // ---------- Fishing ----------
@@ -719,10 +723,12 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
 
 /// ECART-M38: with the particles' item written as a number again in the trace, the value stored before
 /// comes back, 0x87e4_fc29_7704_5ace (measured).
+/// ECART-M11: player boxes in single precision, like the game's; with the former double sizes
+/// 0xb47d_6464_d92f_c9ea comes back, the value of the code before (measured).
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0xb47d_6464_d92f_c9ea);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x500b_34f8_48a8_c7e5);
 }
 
 // ---------- Mace smash of a mob ----------

@@ -1,0 +1,26 @@
+{
+    DataVersion: 2230,
+    RandomSeed: 42L,
+    generatorName: "default",
+    generatorVersion: 1,
+    generatorOptions: {},
+    MapFeatures: 1b,
+    LevelName: "a",
+    GameType: 0,
+    WanderingTraderId: "12345678-9abc-4def-8123-456789abcdef",
+    DimensionData: {
+        1: {
+            DragonFight: {
+                DragonUUIDMost: 1L,
+                DragonUUIDLeast: 2L,
+                DragonKilled: 0b,
+                PreviouslyKilled: 0b,
+                Gateways: [1, 2]
+            }
+        }
+    },
+    CustomBossEvents: {"a:b": {Name: "{\"text\":\"a\"}", Players: [{M: 1L, L: 2L}]}},
+    GameRules: {keepInventory: "true"},
+    BorderSize: 60000000.0d,
+    Player: {Dimension: 1, UUIDMost: 1L, UUIDLeast: 2L}
+}

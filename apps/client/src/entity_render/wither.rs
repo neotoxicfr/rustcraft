@@ -141,7 +141,7 @@ pub(super) fn track(ents: &mut Entities) {
                     let hx = e.pos[0] + f64::from(table_cos(a)) * 1.3;
                     let hy = e.pos[1] + 2.2;
                     let hz = e.pos[2] + f64::from(table_sin(a)) * 1.3;
-                    let eye = f64::from(t.dims(&ents.dims)[1]);
+                    let eye = f64::from(t.size(&ents.dims).eye);
                     let (xd, yd, zd) = (t.pos[0] - hx, t.pos[1] + eye - hy, t.pos[2] - hz);
                     let sd = (xd * xd + zd * zd).sqrt();
                     let yaw_d = (zd.atan2(xd) as f32).to_degrees() - 90.0;

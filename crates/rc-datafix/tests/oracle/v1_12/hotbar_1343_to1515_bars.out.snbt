@@ -1,0 +1,16 @@
+{
+    0: [{id: "minecraft:red_wool", Count: 1b}, {}, {id: "minecraft:bow", Count: 1b, tag: {Damage: 0}}],
+    1: [
+        {
+            id: "minecraft:shield",
+            Count: 1b,
+            tag: {
+                Damage: 0,
+                BlockEntityTag: {id: "minecraft:banner", Base: 11},
+                display: {Name: "{\"text\":\"S\"}"}
+            }
+        }
+    ],
+    2: [],
+    DataVersion: 1343
+}

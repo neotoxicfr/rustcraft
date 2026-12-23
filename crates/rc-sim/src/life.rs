@@ -568,7 +568,12 @@ impl Server {
                 m.broadcast(env, inv);
             }
         });
-        if let Some(before) = worn_before {
+        if let Some(mut before) = worn_before {
+            // The swap key over another slot writes the off hand straight into the inventory: only
+            // the slot under the cursor reacts.
+            if mode == crate::menus::mode::SWAP && button == 40 && slot != 45 {
+                before[4] = self.slots[45].clone();
+            }
             self.equip_changed(&before);
         }
         self.after_menu_action();

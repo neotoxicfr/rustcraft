@@ -1,0 +1,71 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [
+        {
+            Health: 6.0f,
+            Attributes: [{Base: 40.0d, Name: ":generic.max_health"}],
+            id: "minecraft:wolf"
+        },
+        {
+            Health: 0.0f,
+            Attributes: [
+                {Base: 40.0d, Name: "generic.max_health"},
+                {Base: 20, Name: "minecraft:generic.jump_strength"},
+                {Base: 20, Name: 5},
+                {Base: 20}
+            ],
+            id: "minecraft:wolf"
+        },
+        {
+            Health: 3.7d,
+            Attributes: [
+                {Base: 20.5d, Name: "minecraft:generic.max_health"},
+                {Base: 20.0d, Name: "Generic.max_health"}
+            ],
+            id: "minecraft:wolf"
+        },
+        {Health: 3.7d, Attributes: [{Name: "minecraft:generic.max_health"}], id: "minecraft:wolf"},
+        {stew_effects: [{duration: "x"}], id: "minecraft:mooshroom"},
+        {stew_effects: [{duration: {a: 1}}], id: "minecraft:mooshroom"},
+        {
+            stew_effects: [{id: "minecraft:speed"}],
+            active_effects: [{hidden_effect: {id: "y"}, id: "minecraft:speed"}],
+            id: "minecraft:mooshroom"
+        },
+        {hive_pos: 5, flower_pos: [I; 1, 2, 3], id: "minecraft:bee", leash: 7},
+        {
+            Item: {
+                id: "minecraft:horse_spawn_egg",
+                tag: {
+                    EntityTag: {
+                        active_effects: [{id: "minecraft:haste"}],
+                        body_armor_item: {id: "minecraft:turtle_scute"},
+                        body_armor_drop_chance: 2.0f,
+                        id: "minecraft:horse",
+                        leash: [I; 1, 2, 3]
+                    }
+                }
+            },
+            id: "minecraft:item"
+        },
+        {
+            Item: {
+                id: "minecraft:short_grass",
+                tag: {
+                    EntityTag: {
+                        Health: 4.0f,
+                        Attributes: [{Base: 40.0d, Name: "generic.max_health"}],
+                        id: "minecraft:wolf"
+                    }
+                }
+            },
+            id: "minecraft:item"
+        },
+        {
+            BlockState: {Name: "minecraft:short_grass"},
+            id: "minecraft:falling_block",
+            TileEntityData: {id: "minecraft:end_gateway", exit_portal: [I; 1, 2, 3]}
+        }
+    ]
+}

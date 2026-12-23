@@ -1,0 +1,1 @@
+{DataVersion: 3202, block_entities: [{id: "minecraft:hanging_sign", FilteredText2: 4, Text1: [1], Text2: "b", Color: 7, GlowingText: 3, back_text: 3}, {id: "minecraft:sign", FilteredText4: "q", Text4: "z", front_text: {messages: ["k"]}}, {id: "minecraft:sign"}]}

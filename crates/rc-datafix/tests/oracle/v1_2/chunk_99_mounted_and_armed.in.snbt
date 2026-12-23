@@ -1,0 +1,27 @@
+{
+    DataVersion: 99,
+    Level: {
+        xPos: 0,
+        zPos: 0,
+        Entities: [
+            {
+                id: "Skeleton",
+                Pos: [1.5d, 64.0d, 1.5d],
+                Health: 20s,
+                Equipment: [{id: 261s, Count: 1b, Damage: 0s}, {}, {}, {}, {id: 298s, Count: 1b, Damage: 3s}],
+                Riding: {
+                    id: "Zombie",
+                    Pos: [1.5d, 64.0d, 1.5d],
+                    Health: 20s,
+                    Equipment: [{id: 267s, Count: 1b, Damage: 0s}, {}, {}, {}, {}],
+                    Riding: {
+                        id: "Chicken",
+                        Pos: [1.5d, 64.0d, 1.5d],
+                        Health: 4s,
+                        Equipment: [{id: "minecraft:stone", Count: 1b, Damage: 0s}]
+                    }
+                }
+            }
+        ]
+    }
+}

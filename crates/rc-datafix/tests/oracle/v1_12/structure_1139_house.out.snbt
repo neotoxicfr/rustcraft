@@ -1,0 +1,44 @@
+{
+    palette: [
+        {properties: {type: "top"}, id: "minecraft:birch_slab"},
+        {properties: {facing: "north", type: "single"}, id: "minecraft:chest"},
+        {id: "minecraft:cobweb"}
+    ],
+    DataVersion: 1139,
+    size: [2, 1, 1],
+    entities: [
+        {
+            blockPos: [0, 0, 0],
+            nbt: {
+                CustomName: {text: "A"},
+                Pos: [0.5d, 0.0d, 0.5d],
+                ArmorItems: [{}, {}, {}, {id: "minecraft:skull", Count: 1b, Damage: 4s}],
+                equipment: {head: {count: 1, id: "minecraft:creeper_head"}},
+                id: "minecraft:armor_stand",
+                UUID: [I; 0, 1, 0, 2],
+                HandItems: [{}, {}]
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        }
+    ],
+    author: "x",
+    blocks: [
+        {pos: [0, 0, 0], state: 0},
+        {
+            nbt: {
+                CustomName: {text: "Loot"},
+                Items: [
+                    {
+                        count: 1,
+                        Slot: 0b,
+                        components: {"minecraft:enchantments": {"minecraft:fortune": 3}, "minecraft:damage": 9},
+                        id: "minecraft:diamond_pickaxe"
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            pos: [1, 0, 0],
+            state: 1
+        }
+    ]
+}

@@ -321,6 +321,24 @@ pub fn split_frames(img: Image, meta: &serde_json::Value, mip: (crate::mip::Stra
         })
         .collect();
     let frames: Vec<Image> = levels.iter().map(|l| l[0].clone()).collect();
+    Loaded { frames, animation: steps(meta, count), levels }
+}
+
+/// The frames of a texture without their mip levels, and its animation (`None`: still, a single
+/// frame); `None` if the file is absent or unreadable.
+pub fn load_frames(assets: &Assets, file: &str) -> Option<(Vec<Image>, Option<Animation>)> {
+    let img = assets.image(file)?;
+    let meta = read_meta(assets, file);
+    let Some(section) = meta.as_ref().and_then(|m| m.get("animation")) else {
+        return Some((vec![img], None));
+    };
+    let frames = animation_frames(img, section);
+    let animation = steps(section, frames.len() as u32);
+    Some((frames, animation))
+}
+
+/// Steps of an `animation` section over `count` frames; `None` with less than two of them.
+fn steps(meta: &serde_json::Value, count: u32) -> Option<Animation> {
     let time = positive(meta, "frametime").unwrap_or(1);
     let steps: Vec<(u32, u32)> = match meta.get("frames").and_then(serde_json::Value::as_array) {
         None => (0..count).map(|i| (i, time)).collect(),
@@ -339,8 +357,7 @@ pub fn split_frames(img: Image, meta: &serde_json::Value, mip: (crate::mip::Stra
             .collect(),
     };
     let interpolate = meta.get("interpolate").and_then(serde_json::Value::as_bool).unwrap_or(false);
-    let animation = (steps.len() > 1).then_some(Animation { frames: steps, interpolate });
-    Loaded { frames, animation, levels }
+    (steps.len() > 1).then_some(Animation { frames: steps, interpolate })
 }
 
 /// Biome colour palettes (`textures/colormap/*.png` of the jar or the packs).

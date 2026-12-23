@@ -346,7 +346,7 @@ impl App {
             frozen: self.entities.me.as_ref().and_then(|e| e.meta_int(7)),
             in_portal: self.positioned
                 && self.env.game_mode != 3
-                && hud_more::in_portal(&self.data, |x, y, z| view.state(x, y, z), self.player.pos),
+                && hud_more::in_portal(&self.data, |x, y, z| view.state(x, y, z), &self.player.bounding_box()),
             // Keyboard-free test: RUSTCRAFT_JUMPTEST holds the mount jump charge.
             jump: (self.grabbed && self.binds.down(keys::JUMP))
                 || rc_data::env_flag!("RUSTCRAFT_JUMPTEST")
@@ -357,7 +357,7 @@ impl App {
             let _ = self.session.link.send_player_command_data(rc_client::link::action::START_RIDING_JUMP, power);
             self.riding.jump = Some(power);
         }
-        self.sun_angle = self.env.sun_angle();
+        (self.sun_angle, self.moon_phase) = (self.env.sun_angle(), self.env.moon_phase());
         let link = self.session.link.clone();
         if !self.positioned {
             self.tick_pistons();

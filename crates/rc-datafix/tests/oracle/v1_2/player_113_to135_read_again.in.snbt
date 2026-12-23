@@ -1,0 +1,18 @@
+{
+    DataVersion: 113,
+    Inventory: [
+        {
+            id: "minecraft:spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "Zombie", Riding: {id: "NoSuchEntity"}}}
+        },
+        {
+            id: "minecraft:spawn_egg",
+            Count: 1b,
+            tag: {EntityTag: {id: "Zombie", Passengers: [{id: "Pig"}]}}
+        }
+    ],
+    Riding: {id: "Pig"},
+    RootVehicle: {Entity: {id: "Pig", Item: {id: "stone"}}},
+    ender_pearls: [{id: "Item", Item: {id: "stone"}}]
+}

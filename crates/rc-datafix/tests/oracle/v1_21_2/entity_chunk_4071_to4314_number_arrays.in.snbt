@@ -1,0 +1,12 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {id: "minecraft:zombie", ArmorDropChances: [B; 1b, -1b], HandDropChances: [L; 3L]},
+        {id: "minecraft:pig", Saddle: 0.0f, drop_chances: {saddle: 1.0f}},
+        {id: "minecraft:pig", Saddle: -0.4d, drop_chances: [1]},
+        {id: "minecraft:zombie", ArmorItems: [I; ], HandItems: [I; 1]},
+        {id: "minecraft:zombie", ArmorItems: [], HandItems: [], body_armor_item: {id: 5}, saddle: "a b"},
+        {id: "minecraft:turtle", TravelPosX: "x", HasEgg: 0, has_egg: 5b, HomePosX: 1b, HomePosY: 2L, HomePosZ: 3.7f, home_pos: 1},
+        {id: "minecraft:salmon", type: "LARGE"}
+    ]
+}

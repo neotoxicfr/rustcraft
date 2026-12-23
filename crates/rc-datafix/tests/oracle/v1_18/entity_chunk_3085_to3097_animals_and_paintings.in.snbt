@@ -1,0 +1,19 @@
+{
+    DataVersion: 3085,
+    Entities: [
+        {id: "minecraft:cat", CatType: 4},
+        {id: "minecraft:cat", variant: "minecraft:british"},
+        {id: "minecraft:cat", variant: "british"},
+        {id: "minecraft:cow", variant: "minecraft:british"},
+        {id: "minecraft:painting", Motive: "minecraft:kebab", Facing: 2b, facing: 1b, TileX: 1},
+        {id: "minecraft:painting", Motive: "aztec", variant: "minecraft:wither"},
+        {id: "minecraft:painting", variant: "minecraft:wither", facing: 3b},
+        {id: "minecraft:item_frame", Facing: 2b},
+        {id: "minecraft:goat"},
+        {id: "goat", HasLeftHorn: 0b, HasRightHorn: "x"},
+        {
+            id: "minecraft:horse",
+            Passengers: [{id: "minecraft:goat", Passengers: [{id: "minecraft:cat", CatType: 1}]}]
+        }
+    ]
+}

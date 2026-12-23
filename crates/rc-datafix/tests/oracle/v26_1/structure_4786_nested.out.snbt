@@ -1,0 +1,28 @@
+{
+    palettes: [[{properties: {a: "b"}, id: "minecraft:sand"}], [{properties: {a: "b"}, id: "minecraft:sand"}]],
+    palette: [{properties: {a: "b"}, id: "minecraft:sand"}],
+    DataVersion: 4786,
+    size: [I; 1, 1, 1],
+    entities: [
+        {
+            blockPos: [I; 0, 0, 0],
+            nbt: {
+                Passengers: [{attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}],
+                id: "minecraft:pig"
+            },
+            pos: [0.0d, 0.0d, 0.0d]
+        }
+    ],
+    blocks: [
+        {
+            nbt: {components: {}, allow_op_features: 1b, id: "minecraft:sign"},
+            pos: [I; 0, 0, 0],
+            state: 0
+        },
+        {
+            nbt: {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:chest"},
+            pos: [I; 0, 0, 0],
+            state: 0
+        }
+    ]
+}

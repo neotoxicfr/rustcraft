@@ -1,0 +1,9 @@
+{
+    DataVersion: 4071,
+    Inventory: [{Slot: 100b, id: "iron_boots", count: 1}, 5],
+    SpawnX: 1.9d,
+    SpawnY: 2L,
+    SpawnZ: -3.9f,
+    equipment: 5,
+    respawn: 7
+}

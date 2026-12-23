@@ -1,0 +1,11 @@
+{
+    DataVersion: 1948,
+    Dimension: 0,
+    RootVehicle: {AttachMost: 1L, AttachLeast: 2L, Entity: {id: "mymod:beast", UUIDMost: 1L, UUIDLeast: 2L}},
+    Inventory: [{id: "bee_hive", Count: 1b}, "bee_hive"],
+    EnderItems: 5,
+    ShoulderEntityLeft: {},
+    ShoulderEntityRight: "x",
+    recipeBook: {recipes: ["sugar", 5], toBeDisplayed: ["sugar"]},
+    Attributes: 5
+}

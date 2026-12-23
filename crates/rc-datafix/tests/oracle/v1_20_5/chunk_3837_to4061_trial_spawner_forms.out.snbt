@@ -1,0 +1,205 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            normal_config: "minecraft:trial_chamber/breeze/normal",
+            x: 0,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/breeze/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/breeze/normal",
+            x: 1,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/breeze/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/small_melee/baby_zombie/normal",
+            x: 2,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/small_melee/baby_zombie/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/small_melee/baby_zombie/normal",
+            x: 3,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/small_melee/baby_zombie/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/small_melee/slime/normal",
+            x: 4,
+            y: 0,
+            z: 0,
+            spawn_data: {entity: {id: "minecraft:slime"}},
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/small_melee/slime/ominous"
+        },
+        {
+            normal_config: {
+                ticks_between_spawn: 20,
+                spawn_potentials: [{data: {entity: {id: "minecraft:breeze"}}, weight: 1}],
+                simultaneous_mobs: 1.0f,
+                simultaneous_mobs_added_per_player: 0.5f,
+                total_mobs_added_per_player: 1.0f,
+                total_mobs: 2.0f
+            },
+            x: 5,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: {
+                loot_tables_to_eject: [
+                    {data: "minecraft:spawners/ominous/trial_chamber/key", weight: 3b},
+                    {data: "minecraft:spawners/ominous/trial_chamber/consumables", weight: 7}
+                ],
+                simultaneous_mobs: 2.0f,
+                total_mobs: 4.0f
+            }
+        },
+        {
+            normal_config: {
+                ticks_between_spawn: 20,
+                spawn_potentials: [{data: {entity: {id: "minecraft:breeze"}}, weight: 1}],
+                simultaneous_mobs: 1.0f,
+                simultaneous_mobs_added_per_player: 0.5f,
+                total_mobs_added_per_player: 1.0f,
+                total_mobs: 2.0f
+            },
+            x: 6,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: {
+                loot_tables_to_eject: [
+                    {data: "minecraft:spawners/ominous/trial_chamber/key", weight: 3},
+                    {data: "minecraft:spawners/ominous/trial_chamber/consumables", weight: 7}
+                ],
+                simultaneous_mobs: 2.0f,
+                spawn_range: 4,
+                total_mobs: 4.0f
+            }
+        },
+        {
+            normal_config: {
+                ticks_between_spawn: 20,
+                spawn_potentials: [{data: {entity: {id: "minecraft:breeze"}}, weight: 1}],
+                simultaneous_mobs: 1.0f,
+                simultaneous_mobs_added_per_player: 0.5f,
+                total_mobs_added_per_player: 1.0f,
+                total_mobs: 2.0f
+            },
+            x: 7,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: {
+                loot_tables_to_eject: [
+                    {data: "minecraft:spawners/ominous/trial_chamber/consumables", weight: 7},
+                    {data: "minecraft:spawners/ominous/trial_chamber/key", weight: 3}
+                ],
+                simultaneous_mobs: 2.0f,
+                total_mobs: 4.0f
+            }
+        },
+        {
+            normal_config: {
+                ticks_between_spawn: 20,
+                spawn_potentials: [{data: {entity: {id: "breeze"}}, weight: 1}],
+                simultaneous_mobs: 1.0f,
+                simultaneous_mobs_added_per_player: 0.5f,
+                total_mobs_added_per_player: 1.0f,
+                total_mobs: 2.0f
+            },
+            x: 8,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: {
+                loot_tables_to_eject: [
+                    {data: "minecraft:spawners/ominous/trial_chamber/key", weight: 3},
+                    {data: "minecraft:spawners/ominous/trial_chamber/consumables", weight: 7}
+                ],
+                simultaneous_mobs: 2.0f,
+                total_mobs: 4.0f
+            }
+        },
+        {
+            normal_config: {
+                ticks_between_spawn: 20,
+                spawn_potentials: [{data: {entity: {id: "minecraft:breeze"}}, weight: 1}],
+                simultaneous_mobs: 1.0f,
+                simultaneous_mobs_added_per_player: 0.5f,
+                total_mobs_added_per_player: 1.0f,
+                total_mobs: 2.0f
+            },
+            x: 9,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner"
+        },
+        {
+            x: 10,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: {
+                loot_tables_to_eject: [
+                    {data: "minecraft:spawners/ominous/trial_chamber/key", weight: 3},
+                    {data: "minecraft:spawners/ominous/trial_chamber/consumables", weight: 7}
+                ],
+                simultaneous_mobs: 2.0f,
+                total_mobs: 4.0f
+            }
+        },
+        {
+            normal_config: "minecraft:trial_chamber/breeze/normal",
+            x: 11,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: {
+                loot_tables_to_eject: [
+                    {data: "minecraft:spawners/ominous/trial_chamber/key", weight: 3},
+                    {data: "minecraft:spawners/ominous/trial_chamber/consumables", weight: 7}
+                ],
+                simultaneous_mobs: 2.0f,
+                total_mobs: 4.0f
+            }
+        },
+        {
+            normal_config: {
+                ticks_between_spawn: 20,
+                spawn_potentials: [
+                    {data: {entity: {Size: 1, id: "minecraft:slime"}}, weight: 3},
+                    {data: {entity: {Size: 2, id: "minecraft:slime"}}, weight: 1}
+                ],
+                simultaneous_mobs: 3.0f,
+                simultaneous_mobs_added_per_player: 0.5f
+            },
+            x: 12,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: {
+                loot_tables_to_eject: [
+                    {data: "minecraft:spawners/ominous/trial_chamber/key", weight: 3},
+                    {data: "minecraft:spawners/ominous/trial_chamber/consumables", weight: 7}
+                ],
+                simultaneous_mobs: 2.0f,
+                total_mobs: 4.0f
+            }
+        }
+    ],
+    yPos: -4,
+    DataVersion: 3837,
+    xPos: 0
+}

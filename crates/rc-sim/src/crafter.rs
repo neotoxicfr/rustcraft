@@ -205,7 +205,10 @@ impl Server {
     fn crafter_fill_container(&mut self, dest: &[P], target: P, mut stack: Stack, face: Dir) -> Option<Stack> {
         let was_empty_hopper = self.hopper_is_empty(target);
         let kind = self.view().kind(self.get(target));
-        let slot_size = if kind == BlockKind::Jukebox { 1 } else { self.life.items.max_stack(&stack) };
+        let slot_size = match kind {
+            BlockKind::Jukebox | BlockKind::ChiseledBookshelf => 1,
+            _ => self.life.items.max_stack(&stack),
+        };
         let rest = if kind == BlockKind::Crafter || stack.count > slot_size {
             let one = Stack { count: 1, ..stack.clone() }.to_nbt(None);
             while stack.count > 0 && self.insert_one(dest, &one, Some(face)) {

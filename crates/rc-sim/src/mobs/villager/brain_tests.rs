@@ -945,3 +945,21 @@ fn refused_stack_allocates_nothing() {
         assert!(inv.iter().flatten().any(|s| s.id == "minecraft:wheat"), "the stack was out of reach: {inv:?}");
     });
 }
+
+/// A villager senses a player whose own box enters its range: four times as large, one a block
+/// beyond the reach of an ordinary player. Before: every player had the ordinary size.
+#[test]
+fn a_villager_senses_a_player_by_its_own_box() {
+    let (mut p, _dir) = crate::other_dimension_send_tests::new_world("villager-senses-scale");
+    let mut m = p.s.new_mob(Kind::Villager, [0.5, -60.0, 0.5], 0.0);
+    let reach = m.bbox().max[0] + m.follow_range();
+    p.s.pos = [reach + 1.0, -60.0, 0.5];
+    let mut b = p.s.make_brain(&mut m, Mem::default());
+    let mut sensed = |p: &mut crate::blocks::probe::Probe| {
+        p.s.sense_living(&mut m, &mut b);
+        b.mem.living.as_ref().is_some_and(|l| l.contains(&Ent::Player))
+    };
+    assert!(!sensed(&mut p), "setup: out of reach at the ordinary size");
+    let _ = crate::other_dimension_send_tests::run(&mut p, "attribute @p minecraft:scale base set 4");
+    assert!(sensed(&mut p));
+}

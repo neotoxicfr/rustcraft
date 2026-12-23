@@ -111,8 +111,7 @@ fn run(t: &mut T, c: &str) -> (bool, i32) {
 }
 
 fn publish(t: &mut T) {
-    let req = super::Publish { open: true, port: 0, guest_commands: false, force_mode: None };
-    t.s.lan_publish(&req).expect("opening");
+    t.s.lan_publish(0).expect("opening");
 }
 
 /// A plugged-in guest: what it is sent, and the sender that keeps its connection open (dropped

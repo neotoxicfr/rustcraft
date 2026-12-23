@@ -1,0 +1,10 @@
+{
+    Status: "minecraft:terrain",
+    zPos: 0,
+    hasLegacyStructureData: 1b,
+    block_ticks: [],
+    DataVersion: 99,
+    xPos: 0,
+    CarvingMasks: {},
+    fluid_ticks: []
+}

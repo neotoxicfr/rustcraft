@@ -1,0 +1,214 @@
+{
+    DataVersion: 1948,
+    Level: {
+        xPos: 0,
+        zPos: 0,
+        Status: "full",
+        Sections: [{Y: 0b, Palette: [{Name: "minecraft:bee_hive", Properties: {facing: "north"}}]}],
+        TileTicks: [{i: "bee_hive", x: 1}],
+        Structures: {Starts: {Village: {id: "Village", references: 0}}},
+        Entities: [
+            {
+                id: "zombie_pigman",
+                ArmorItems: [{}, {id: "bee_hive", Count: 1b}],
+                HandItems: [{id: "bee_hive", Count: 1b}],
+                body_armor_item: {id: "bee_hive", Count: 1b},
+                saddle: {id: "bee_hive", Count: 1b},
+                CustomName: "{\"text\":\"a\"}",
+                Passengers: [
+                    {
+                        id: "horse",
+                        ArmorItem: {id: "bee_hive", Count: 1b},
+                        SaddleItem: {id: "bee_hive", Count: 1b},
+                        Passengers: [{id: "zombie_pigman"}]
+                    }
+                ]
+            },
+            {id: "pig", Passengers: [{id: "minecraft:bee"}, {id: "zombie_pigman"}]},
+            {
+                id: "chest_minecart",
+                DisplayState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}},
+                Items: [{id: "bee_hive", Count: 1b}]
+            },
+            {
+                id: "hopper_minecart",
+                DisplayState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}},
+                Items: [{id: "bee_hive", Count: 1b}]
+            },
+            {
+                id: "minecart",
+                DisplayState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}}
+            },
+            {
+                id: "furnace_minecart",
+                DisplayState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}}
+            },
+            {
+                id: "tnt_minecart",
+                DisplayState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}}
+            },
+            {
+                id: "command_block_minecart",
+                DisplayState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}},
+                LastOutput: "{\"text\":\"a\"}"
+            },
+            {
+                id: "spawner_minecart",
+                DisplayState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}},
+                SpawnPotentials: [{Entity: {id: "zombie_pigman"}, Weight: 1}],
+                SpawnData: {id: "zombie_pigman"}
+            },
+            {
+                id: "donkey",
+                Items: [{id: "bee_hive", Count: 1b}],
+                SaddleItem: {id: "bee_hive", Count: 1b}
+            },
+            {
+                id: "mule",
+                Items: [{id: "bee_hive", Count: 1b}],
+                SaddleItem: {id: "bee_hive", Count: 1b}
+            },
+            {
+                id: "llama",
+                Items: [{id: "bee_hive", Count: 1b}],
+                SaddleItem: {id: "bee_hive", Count: 1b},
+                DecorItem: {id: "bee_hive", Count: 1b}
+            },
+            {
+                id: "trader_llama",
+                Items: [{id: "bee_hive", Count: 1b}],
+                SaddleItem: {id: "bee_hive", Count: 1b},
+                DecorItem: {id: "bee_hive", Count: 1b}
+            },
+            {id: "skeleton_horse", SaddleItem: {id: "bee_hive", Count: 1b}},
+            {id: "zombie_horse", SaddleItem: {id: "bee_hive", Count: 1b}},
+            {
+                id: "enderman",
+                carriedBlockState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}}
+            },
+            {
+                id: "falling_block",
+                BlockState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}},
+                TileEntityData: {id: "chest", Items: [{id: "bee_hive", Count: 1b}]}
+            },
+            {id: "firework_rocket", FireworksItem: {id: "bee_hive", Count: 1b}},
+            {id: "item", Item: {id: "bee_hive", Count: 1b}},
+            {id: "item_frame", Item: {id: "bee_hive", Count: 1b}},
+            {id: "potion", Potion: {id: "bee_hive", Count: 1b}},
+            {
+                id: "villager",
+                Inventory: [{id: "bee_hive", Count: 1b}],
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "bee_hive", Count: 1b},
+                            buyB: {id: "bee_hive", Count: 1b},
+                            sell: {id: "bee_hive", Count: 1b}
+                        }
+                    ]
+                }
+            },
+            {
+                id: "zombie_villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "bee_hive", Count: 1b},
+                            buyB: {id: "bee_hive", Count: 1b},
+                            sell: {id: "bee_hive", Count: 1b}
+                        }
+                    ]
+                }
+            },
+            {
+                id: "wandering_trader",
+                Inventory: [{id: "bee_hive", Count: 1b}],
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "bee_hive", Count: 1b},
+                            buyB: {id: "bee_hive", Count: 1b},
+                            sell: {id: "bee_hive", Count: 1b}
+                        }
+                    ]
+                }
+            },
+            {id: "pillager", Inventory: [{id: "bee_hive", Count: 1b}]},
+            {id: "arrow", inBlockState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}}},
+            {
+                id: "spectral_arrow",
+                inBlockState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}}
+            },
+            {
+                id: "trident",
+                inBlockState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}},
+                Trident: {id: "bee_hive", Count: 1b}
+            },
+            {id: "area_effect_cloud", Particle: "minecraft:flame"}
+        ],
+        TileEntities: [
+            {
+                id: "chest",
+                CustomName: "{\"text\":\"a\"}",
+                Items: [
+                    {
+                        id: "bee_hive",
+                        Count: 1b,
+                        tag: {
+                            EntityTag: {id: "zombie_pigman"},
+                            CanDestroy: ["bee_hive"],
+                            CanPlaceOn: ["bee_hive"],
+                            Items: [{id: "bee_hive", Count: 1b}],
+                            ChargedProjectiles: [{id: "bee_hive", Count: 1b}],
+                            pages: ["{\"text\":\"a\"}"],
+                            display: {Name: "{\"text\":\"a\"}", Lore: ["{\"text\":\"a\"}"]}
+                        }
+                    },
+                    {
+                        id: "chest",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                Items: [
+                                    {
+                                        id: "trapped_chest",
+                                        Count: 1b,
+                                        tag: {BlockEntityTag: {Items: [{id: "bee_hive", Count: 1b}]}}
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        id: "bat_spawn_egg",
+                        Count: 1b,
+                        tag: {EntityTag: {ArmorItems: [{id: "bee_hive", Count: 1b}]}}
+                    }
+                ]
+            },
+            {id: "trapped_chest", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "furnace", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "smoker", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "blast_furnace", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "dispenser", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "dropper", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "brewing_stand", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "hopper", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "shulker_box", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "barrel", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "campfire", Items: [{id: "bee_hive", Count: 1b}]},
+            {id: "lectern", Book: {id: "bee_hive", Count: 1b}},
+            {id: "jukebox", RecordItem: {id: "bee_hive", Count: 1b}},
+            {
+                id: "mob_spawner",
+                SpawnPotentials: [{Entity: {id: "zombie_pigman"}, Weight: 1}],
+                SpawnData: {id: "zombie_pigman"}
+            },
+            {id: "piston", blockState: {Name: "minecraft:bee_hive", Properties: {facing: "north"}}},
+            {id: "jigsaw", final_state: "bee_hive"},
+            {id: "beehive", Bees: [{EntityData: {id: "zombie_pigman"}}]},
+            {id: "mymod:box", Items: [{id: "bee_hive", Count: 1b}]},
+            5
+        ]
+    }
+}

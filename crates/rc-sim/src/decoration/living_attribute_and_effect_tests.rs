@@ -258,7 +258,7 @@ fn a_fire_longer_than_its_saved_short_burns_on() {
     run(&mut p, burning);
     // Announced to a client that comes back in view: burning.
     let e = compound(&p, i).clone();
-    p.s.deco_announce_tracked(id, &e);
+    p.s.deco_announce_to(crate::lan::Audience::HOST, id, &e, false);
     let flags = p.take_events().into_iter().find_map(|e| match e {
         Event::Entity(EntityEvent::Data { id: of, values }) if of == id => {
             values.into_iter().find(|(k, _)| *k == 0).map(|(_, v)| v)

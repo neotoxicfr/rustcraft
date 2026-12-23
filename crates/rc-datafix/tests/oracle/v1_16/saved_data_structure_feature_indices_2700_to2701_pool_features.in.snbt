@@ -1,0 +1,629 @@
+{
+    DataVersion: 2700,
+    data: {
+        Features: {
+            "[0,0]": {
+                id: "Village",
+                Children: [
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:random_patch",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:simple_state_provider",
+                                        state: {Name: "minecraft:sweet_berry_bush"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:random_patch",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:simple_state_provider",
+                                        state: {Name: "minecraft:cactus"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:random_patch",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:simple_state_provider",
+                                        state: {Name: "minecraft:stone"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:random_patch",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:rotated_block_provider",
+                                        state: {Name: "minecraft:cactus"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:random_patch",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:weighted_state_provider",
+                                        entries: [
+                                            {weight: 1, data: {Name: "minecraft:grass"}},
+                                            {weight: 2, data: {Name: "minecraft:hay_block"}}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:random_patch",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:weighted_state_provider",
+                                        entries: [
+                                            {weight: 1, data: {Name: "minecraft:fern"}},
+                                            {weight: 2, data: {Name: "minecraft:hay_block"}}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:random_patch",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:weighted_state_provider",
+                                        entries: [
+                                            {weight: 1, data: {Name: "minecraft:stone"}},
+                                            {weight: 2, data: {Name: "minecraft:hay_block"}}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:simple_state_provider",
+                                        state: {Name: "minecraft:hay_block"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:simple_state_provider",
+                                        state: {Name: "minecraft:melon"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:simple_state_provider",
+                                        state: {Name: "minecraft:snow"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:simple_state_provider",
+                                        state: {Name: "minecraft:stone"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:rotated_block_provider",
+                                        state: {Name: "minecraft:hay_block"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:rotated_block_provider",
+                                        state: {Name: "minecraft:melon"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:rotated_block_provider",
+                                        state: {Name: "minecraft:snow"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:rotated_block_provider",
+                                        state: {Name: "minecraft:stone"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:weighted_state_provider",
+                                        entries: [
+                                            {weight: 1, data: {Name: "minecraft:packed_ice"}},
+                                            {weight: 2, data: {Name: "minecraft:hay_block"}}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:weighted_state_provider",
+                                        entries: [
+                                            {weight: 1, data: {Name: "minecraft:blue_ice"}},
+                                            {weight: 2, data: {Name: "minecraft:hay_block"}}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:weighted_state_provider",
+                                        entries: [
+                                            {weight: 1, data: {Name: "minecraft:jack_o_lantern"}},
+                                            {weight: 2, data: {Name: "minecraft:hay_block"}}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:weighted_state_provider",
+                                        entries: [
+                                            {weight: 1, data: {Name: "minecraft:pumpkin"}},
+                                            {weight: 2, data: {Name: "minecraft:hay_block"}}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:block_pile",
+                                config: {
+                                    state_provider: {
+                                        type: "minecraft:weighted_state_provider",
+                                        entries: [
+                                            {weight: 1, data: {Name: "minecraft:stone"}},
+                                            {weight: 2, data: {Name: "minecraft:hay_block"}}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:flower", config: {}}
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:tree",
+                                config: {
+                                    foliage_placer: {type: "minecraft:acacia_foliage_placer"},
+                                    leaves_provider: {state: {Name: "minecraft:oak_leaves"}}
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:tree",
+                                config: {
+                                    foliage_placer: {type: "minecraft:blob_foliage_placer"},
+                                    leaves_provider: {state: {Name: "minecraft:oak_leaves"}}
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:tree",
+                                config: {
+                                    foliage_placer: {type: "minecraft:blob_foliage_placer"},
+                                    leaves_provider: {state: {Name: "minecraft:birch_leaves"}}
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:tree",
+                                config: {
+                                    foliage_placer: {type: "minecraft:pine_foliage_placer"},
+                                    leaves_provider: {state: {Name: "minecraft:oak_leaves"}}
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:normal_tree",
+                                config: {
+                                    foliage_placer: {type: "minecraft:spruce_foliage_placer"},
+                                    leaves_provider: {state: {Name: "minecraft:oak_leaves"}}
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                type: "minecraft:normal_tree",
+                                config: {
+                                    foliage_placer: {type: "minecraft:spruce_foliage_placer"},
+                                    leaves_provider: {state: {Name: "minecraft:oak_leaves"}}
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:tree",
+                                config: {
+                                    foliage_placer: {type: "minecraft:other"},
+                                    leaves_provider: {state: {Name: "minecraft:oak_leaves"}}
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:ore", config: {}}
+                        }
+                    }
+                ]
+            },
+            "[0,1]": {
+                id: "Village",
+                Children: [
+                    {
+                        id: "minecraft:nvi",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:flower", config: {}}
+                        }
+                    },
+                    {
+                        id: "minecraft:pcp",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:flower", config: {}}
+                        }
+                    },
+                    {
+                        id: "minecraft:bastionremnant",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:flower", config: {}}
+                        }
+                    },
+                    {
+                        id: "minecraft:runtime",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:flower", config: {}}
+                        }
+                    },
+                    {
+                        id: "minecraft:other",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:flower", config: {}}
+                        }
+                    },
+                    {
+                        id: "jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:flower", config: {}}
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:single_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:flower", config: {}}
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:flower", config: {}}
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: "minecraft:flower"
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {type: "minecraft:tree", name: "minecraft:flower", config: {}}
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {type: "minecraft:flower", name: "minecraft:tree"}
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {type: 5, name: "minecraft:flower"}
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "flower"}
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {
+                                name: "minecraft:random_patch",
+                                config: {
+                                    state_provider: {type: "minecraft:weighted_state_provider", entries: []}
+                                }
+                            }
+                        }
+                    },
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {element_type: "minecraft:feature_pool_element"}
+                    },
+                    {id: "minecraft:jigsaw", pool_element: 5},
+                    {id: "minecraft:jigsaw"},
+                    {},
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:list_pool_element",
+                            elements: [
+                                {
+                                    element_type: "minecraft:feature_pool_element",
+                                    feature: {name: "minecraft:flower", config: {}}
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+            "[0,2]": {id: "Village", Children: 5},
+            "[0,3]": {id: "Village"},
+            "[0,4]": {
+                id: "Village",
+                Children: [
+                    5,
+                    {
+                        id: "minecraft:jigsaw",
+                        pool_element: {
+                            element_type: "minecraft:feature_pool_element",
+                            projection: "rigid",
+                            feature: {name: "minecraft:flower", config: {}}
+                        }
+                    }
+                ]
+            },
+            "[0,5]": 5,
+            "[0,6]": {id: "Village", Children: []}
+        }
+    }
+}

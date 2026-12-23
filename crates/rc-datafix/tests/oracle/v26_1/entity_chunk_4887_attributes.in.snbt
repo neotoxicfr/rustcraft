@@ -1,0 +1,84 @@
+{
+    DataVersion: 4887,
+    Entities: [
+        {
+            id: "minecraft:zombie",
+            attributes: [
+                {id: "minecraft:nameplate_distance", base: 32.0d},
+                {id: "minecraft:max_health", base: 20.0d}
+            ],
+            equipment: {
+                mainhand: {
+                    id: "minecraft:stick",
+                    count: 1,
+                    components: {
+                        "minecraft:attribute_modifiers": [
+                            {
+                                type: "minecraft:nameplate_distance",
+                                id: "minecraft:nameplate_distance",
+                                amount: 1.0d,
+                                operation: "add_value",
+                                slot: "hand"
+                            },
+                            {type: "nameplate_distance", id: "a:b"},
+                            {type: 5},
+                            {id: "a:c"}
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            id: "minecraft:zombie",
+            attributes: [
+                {id: "nameplate_distance"},
+                {base: 1.0d},
+                {id: 5},
+                {
+                    id: "minecraft:nameplate_distance",
+                    modifiers: [{id: "minecraft:nameplate_distance"}]
+                }
+            ]
+        },
+        {id: "minecraft:zombie", attributes: [5, "minecraft:nameplate_distance"]},
+        {id: "minecraft:zombie", attributes: [I; 1, 2]},
+        {id: "minecraft:zombie", attributes: []},
+        {id: "minecraft:zombie", attributes: {id: "minecraft:nameplate_distance"}},
+        {
+            id: "minecraft:zombie",
+            Attributes: [
+                {id: "minecraft:nameplate_distance", base: 32.0d},
+                {id: "minecraft:max_health", base: 20.0d}
+            ]
+        },
+        {
+            id: "minecraft:zombie",
+            attributes: [
+                [
+                    {id: "minecraft:nameplate_distance", base: 32.0d},
+                    {id: "minecraft:max_health", base: 20.0d}
+                ]
+            ]
+        },
+        {
+            id: "minecraft:item",
+            Item: {
+                id: "minecraft:stick",
+                components: {
+                    "minecraft:attribute_modifiers": {modifiers: [{type: "minecraft:nameplate_distance"}]}
+                }
+            }
+        },
+        {
+            id: "minecraft:item",
+            Item: {id: "minecraft:stick", components: {"minecraft:attribute_modifiers": [B; 1, 2]}}
+        },
+        {
+            id: "minecraft:item",
+            Item: {
+                id: "minecraft:stick",
+                components: {attribute_modifiers: [{type: "minecraft:nameplate_distance"}]}
+            }
+        }
+    ]
+}

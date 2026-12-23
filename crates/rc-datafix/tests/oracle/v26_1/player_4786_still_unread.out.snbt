@@ -1,0 +1,26 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            components: {
+                "minecraft:bundle_contents": [
+                    {
+                        components: {"minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}]},
+                        count: 1,
+                        id: "minecraft:stick"
+                    },
+                    5
+                ],
+                "minecraft:charged_projectiles": [
+                    {
+                        count: 1,
+                        components: {"minecraft:attribute_modifiers": [{type: "minecraft:name_tag_distance"}]},
+                        id: "minecraft:stick"
+                    }
+                ]
+            },
+            id: "minecraft:red_bed"
+        }
+    ],
+    DataVersion: 4786
+}

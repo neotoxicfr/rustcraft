@@ -103,7 +103,8 @@ fn guest_joins_and_leaves() {
     }
     let data = std::sync::Arc::new(data);
     let (host, handle, _) = crate::tests::start_test(&dir, data.clone());
-    handle.publish(super::Publish { open: true, port: 0, guest_commands: false, force_mode: None });
+    let open = super::rights::WorldOptions { lan: Some(super::rights::Lan::Open(0)), ..Default::default() };
+    handle.change_world_options(open);
     let (e, _) = wait(&host, 10, |e| chat_key(e, "menu.multiplayerOptions.publish.started.lan"));
     let Some(Event::Chat { component, .. }) = e else { panic!("no opening") };
     let port: u16 = click_value(&component).expect("copyable port").parse().unwrap();
@@ -179,8 +180,7 @@ fn keep_alive_challenge() {
     super::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     let dir = crate::tests::fresh_copy(&world, "lan-keepalive");
     let mut s = crate::portal_tests::open_world(&dir, std::sync::Arc::new(data));
-    let req = super::Publish { open: true, port: 0, guest_commands: false, force_mode: Some(0) };
-    s.lan_publish(&req).expect("opening");
+    s.lan_publish(0).expect("opening");
     let uuid = rc_client::offline_uuid("Guest");
     let ctx = s.new_player_ctx("Guest", uuid, 2, 0, Some(0));
     let (out, from_server) = crossbeam_channel::unbounded();

@@ -1,0 +1,15 @@
+{
+    LevelName: "a",
+    WorldGenSettings: {
+        generatorOptions: {biome: "minecraft:plains"},
+        RandomSeed: 42L,
+        generatorName: "flat",
+        BonusChest: 0b,
+        other: 2,
+        generatorVersion: 1,
+        MapFeatures: 1b,
+        legacy_custom_options: ""
+    },
+    DataVersion: 2537,
+    hardcore: 0b
+}

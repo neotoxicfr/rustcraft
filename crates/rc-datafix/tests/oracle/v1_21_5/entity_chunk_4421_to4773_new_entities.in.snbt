@@ -1,0 +1,4 @@
+{DataVersion: 4421, Entities: [
+  {id: "minecraft:pig", Passengers: [{id: "minecraft:happy_ghast", equipment: {body: "minecraft:chain"}}]},
+  {id: "minecraft:pig", Passengers: [{id: "minecraft:copper_golem", equipment: {body: "minecraft:chain"}, weather_state: 1}]}
+]}

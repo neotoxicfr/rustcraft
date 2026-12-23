@@ -30,6 +30,7 @@ impl Hand {
 
     fn press(&mut self, button: u8, slot: Option<usize>, outside: bool) -> Vec<(i16, i8, i32)> {
         self.clock(if button == LEFT { MouseButton::Left } else { MouseButton::Right });
+        let button = ScreenButton { index: button, picks: false, swaps: &[] };
         sent(&self.screens.press_at(&self.inv, button, slot, outside, false, false))
     }
 
@@ -40,6 +41,7 @@ impl Hand {
     }
 
     fn release(&mut self, button: u8, slot: Option<usize>, outside: bool) -> Vec<(i16, i8, i32)> {
+        let button = ScreenButton { index: button, picks: false, swaps: &[] };
         sent(&self.screens.release_at(&self.inv, button, slot, outside, false))
     }
 }

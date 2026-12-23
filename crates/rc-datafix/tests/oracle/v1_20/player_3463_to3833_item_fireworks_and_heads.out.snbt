@@ -1,0 +1,131 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            components: {
+                "minecraft:fireworks": {
+                    explosions: [
+                        {
+                            fade_colors: [I; 3],
+                            has_trail: 1b,
+                            shape: "large_ball",
+                            colors: [I; 1, 2],
+                            Other: 1b,
+                            has_twinkle: 0b
+                        },
+                        {shape: "burst"},
+                        {shape: "small_ball"},
+                        {shape: "small_ball"},
+                        5
+                    ],
+                    flight_duration: 2b
+                },
+                "minecraft:custom_data": {Fireworks: {Extra: 1b}}
+            },
+            id: "minecraft:firework_rocket"
+        },
+        {
+            count: 1,
+            components: {"minecraft:fireworks": {explosions: [], flight_duration: 44b}},
+            id: "minecraft:firework_rocket"
+        },
+        {
+            count: 1,
+            components: {"minecraft:fireworks": {explosions: [], flight_duration: 0b}},
+            id: "minecraft:firework_rocket"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:fireworks": {explosions: [], flight_duration: 0b},
+                "minecraft:custom_data": {Fireworks: 5}
+            },
+            id: "minecraft:firework_rocket"
+        },
+        {
+            count: 1,
+            components: {"minecraft:firework_explosion": {shape: "star", colors: [I; 1]}},
+            id: "minecraft:firework_star"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:firework_explosion": {shape: "creeper", colors: "x", Other: 1b},
+                "minecraft:custom_data": {Explosion: {colors: "x", Other: 1b}}
+            },
+            id: "minecraft:firework_star"
+        },
+        {
+            count: 1,
+            components: {"minecraft:firework_explosion": 5, "minecraft:custom_data": {Explosion: 5}},
+            id: "minecraft:firework_star"
+        },
+        {
+            count: 1,
+            components: {"minecraft:custom_data": {Fireworks: {Flight: 1b}, Explosion: {Type: 2b}}},
+            id: "minecraft:stick"
+        },
+        {count: 1, components: {"minecraft:profile": {name: "Steve"}}, id: "minecraft:player_head"},
+        {count: 1, components: {"minecraft:profile": {name: ""}}, id: "minecraft:player_head"},
+        {count: 1, components: {"minecraft:profile": {}}, id: "minecraft:player_head"},
+        {count: 1, components: {"minecraft:profile": {}}, id: "minecraft:player_head"},
+        {count: 1, components: {"minecraft:profile": {name: ""}}, id: "minecraft:player_head"},
+        {count: 1, components: {"minecraft:profile": {id: "x"}}, id: "minecraft:player_head"},
+        {
+            count: 1,
+            components: {"minecraft:profile": {name: "sixteen_letters!"}},
+            id: "minecraft:player_head"
+        },
+        {
+            count: 1,
+            components: {"minecraft:profile": {name: "a", properties: []}},
+            id: "minecraft:player_head"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:profile": {
+                    name: "a",
+                    properties: [
+                        {name: "a", value: "2"},
+                        {name: "b", value: "1"},
+                        {name: "textures", value: ""},
+                        {name: "textures", value: ""},
+                        {name: "textures", value: ""}
+                    ]
+                }
+            },
+            id: "minecraft:player_head"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:profile": {
+                    name: "a",
+                    properties: [
+                        {name: "zebra", value: "1"},
+                        {name: "nine", value: "12"},
+                        {name: "six", value: "9"},
+                        {name: "textures", value: "0"},
+                        {name: "one", value: "4"},
+                        {name: "seven", value: "10"},
+                        {name: "two", value: "5"},
+                        {name: "three", value: "6"},
+                        {name: "eight", value: "11"},
+                        {name: "four", value: "7"},
+                        {name: "hat", value: "3"},
+                        {name: "cape", value: "2"},
+                        {name: "five", value: "8"}
+                    ]
+                }
+            },
+            id: "minecraft:player_head"
+        },
+        {
+            count: 1,
+            components: {"minecraft:custom_data": {SkullOwner: "Steve"}},
+            id: "minecraft:skeleton_skull"
+        }
+    ],
+    DataVersion: 3463
+}

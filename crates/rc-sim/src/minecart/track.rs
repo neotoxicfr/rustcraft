@@ -6,8 +6,9 @@ use rc_client::{EntityEvent, Event};
 use rc_proto_v777::entity::{AddEntity, Delta, Meta, Move, PositionPath, PositionSync};
 
 use super::Cart;
+use crate::lan::Audience;
 use crate::mobs::mth::pack_degrees;
-use crate::mobs::track::lp_quantize;
+use crate::mobs::track::{Observers, ShownFrom, lp_quantize};
 use crate::server::Server;
 
 /// Tracking interval of minecarts (default).
@@ -17,7 +18,8 @@ const RANGE: i32 = 8;
 
 #[derive(Debug, Clone, Default)]
 pub struct CTrack {
-    pub seen: bool,
+    /// Clients holding it.
+    pub(crate) observers: Observers,
     base: [f64; 3],
     last_yaw: i8,
     last_pitch: i8,
@@ -40,14 +42,36 @@ fn enc(v: f64) -> i64 {
 }
 
 impl Server {
-    pub(crate) fn cart_visible(&self, c: &Cart) -> bool {
+    /// Where it is shown from (`None`: removed).
+    pub(crate) fn cart_shown_from(&self, c: &Cart) -> Option<ShownFrom> {
         let own = if c.kind.is_boat() { crate::boat::TRACKING_RANGE } else { RANGE };
         // Range raised by the passengers (a seated player: 32 chunks).
-        let range = (f64::from(self.tracking_with_passengers(own, &c.passengers)) * 16.0).min(f64::from(self.view) * 16.0);
-        let dx = self.pos[0] - c.pos[0];
-        let dz = self.pos[2] - c.pos[2];
-        let ch = ((c.pos[0].floor() as i32) >> 4, (c.pos[2].floor() as i32) >> 4);
-        dx * dx + dz * dz <= range * range && self.sent.contains(&ch) && !c.removed
+        (!c.removed).then(|| self.shown_from(c.pos, self.tracking_with_passengers(own, &c.passengers)))
+    }
+
+    /// Pairs or unpairs it with each player by that player's own range and chunks.
+    pub(crate) fn cart_update_observers(&self, c: &mut Cart) {
+        let at = self.cart_shown_from(c);
+        c.track.observers = self
+            .update_observers(c.track.observers, at, |to, pair, shared| self.cart_pair_or_unpair(c, to, pair, shared));
+    }
+
+    /// Pairs it with the installed player if they now see it, ahead of the end-of-tick pass.
+    pub(crate) fn pair_cart_with_installed_player(&self, c: &mut Cart) {
+        let Some(at) = self.cart_shown_from(c) else { return };
+        c.track.observers = self.pair_installed_player(c.track.observers, at, |to, pair, shared| {
+            self.cart_pair_or_unpair(c, to, pair, shared);
+        });
+    }
+
+    fn cart_pair_or_unpair(&self, c: &mut Cart, to: Audience, pair: bool, shared: bool) {
+        self.to_audience(to, || {
+            if pair {
+                self.cart_pair(c, shared);
+            } else {
+                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![c.id])));
+            }
+        });
     }
 
     /// Network identifiers of the passengers (each player by its own id).
@@ -99,23 +123,36 @@ impl Server {
         out
     }
 
-    /// Pairing: add, non-default data, passengers.
-    pub(crate) fn cart_pair(&self, c: &mut Cart) {
+    /// Pairing: add, non-default data, passengers. The first player given it starts its shared
+    /// tracking state; a later one (`shared`) is given that state as it stands (the position the
+    /// next moves are coded from), and what the others are still to be sent stays to be sent.
+    fn cart_pair(&self, c: &mut Cart, shared: bool) {
+        if !shared {
+            let t = &mut c.track;
+            t.base = c.pos;
+            t.last_yaw = pack_degrees(c.yaw);
+            t.last_pitch = pack_degrees(c.pitch);
+            t.last_vel = c.vel;
+            t.was_on_ground = c.on_ground;
+        }
+        let t = &c.track;
         let add = AddEntity {
             id: c.id,
             uuid: c.uuid,
             kind: self.entity_kind_id(c.kind.name()),
-            pos: c.pos,
-            velocity: lp_quantize(c.vel),
-            pitch: unpack(pack_degrees(c.pitch)),
-            yaw: unpack(pack_degrees(c.yaw)),
+            pos: t.base,
+            velocity: lp_quantize(t.last_vel),
+            pitch: unpack(t.last_pitch),
+            yaw: unpack(t.last_yaw),
             head_yaw: 0.0,
             data: 0,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
         let values = self.cart_non_default(c);
-        for s in &mut c.meta {
-            s.2 = false;
+        if !shared {
+            for s in &mut c.meta {
+                s.2 = false;
+            }
         }
         if !values.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
@@ -124,31 +161,25 @@ impl Server {
         if !ids.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: c.id, passengers: ids.clone() }));
         }
-        let t = &mut c.track;
-        t.sent_passengers = ids;
-        t.seen = true;
-        t.base = c.pos;
-        t.last_yaw = pack_degrees(c.yaw);
-        t.last_pitch = pack_degrees(c.pitch);
-        t.last_vel = c.vel;
-        t.was_on_ground = c.on_ground;
+        if !shared {
+            c.track.sent_passengers = ids;
+        }
     }
 
     /// End of tick.
     pub(crate) fn cart_send_changes(&self, c: &mut Cart) {
-        let visible = self.cart_visible(c);
-        if visible && !c.track.seen {
-            self.cart_pair(c);
-        } else if !visible && c.track.seen {
-            let _ = self.send(Event::Entity(EntityEvent::Remove(vec![c.id])));
-            c.track.seen = false;
-        }
-        if !c.track.seen {
+        self.cart_update_observers(c);
+        if !c.track.observers.any() {
             c.discard_changes();
             c.track.tick += 1;
             c.track.sync_velocity = false;
             return;
         }
+        self.to_audience(Audience::of(c.track.observers), || self.cart_send_to_observers(c));
+    }
+
+    /// What changed since the last send, to the players being sent to (those holding it).
+    fn cart_send_to_observers(&self, c: &mut Cart) {
         // Compared in place: a vehicle whose riders stay builds no list.
         if !c.passengers.iter().map(|p| p.id()).eq(c.track.sent_passengers.iter().copied()) {
             let ids = self.cart_passenger_ids(c);
@@ -245,8 +276,10 @@ impl Server {
 
     /// Entity event (70: TNT fuse).
     pub(crate) fn cart_event(&self, c: &Cart, ev: i8) {
-        if c.track.seen {
-            let _ = self.send(Event::Entity(EntityEvent::Event { id: c.id, event: ev }));
+        if c.track.observers.any() {
+            self.to_audience(Audience::of(c.track.observers), || {
+                let _ = self.send(Event::Entity(EntityEvent::Event { id: c.id, event: ev }));
+            });
         }
     }
 }

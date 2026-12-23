@@ -1,0 +1,30 @@
+{
+    DataVersion: 1343,
+    Inventory: [
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {id: "minecraft:flower_pot"},
+                Items: [
+                    {
+                        id: "minecraft:stone",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                Items: [
+                                    {
+                                        id: "minecraft:stone",
+                                        Count: 1b,
+                                        tag: {BlockEntityTag: {id: "minecraft:flower_pot"}}
+                                    }
+                                ],
+                                id: "minecraft:trapped_chest"
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

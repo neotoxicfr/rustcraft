@@ -1,0 +1,8 @@
+{
+    RandomSeed: 1L,
+    generatorName: "buffet",
+    generatorOptions: {
+        chunk_generator: {type: "minecraft:floating_islands"},
+        biome_source: {type: "minecraft:fixed", options: {biomes: []}, biome: "minecraft:desert"}
+    }
+}

@@ -430,14 +430,6 @@ impl Server {
 
     // --- Vines (§ 2.10). ---
 
-    pub(crate) fn vine_update_shape(&mut self, s: u32, p: P, dir: Dir) -> u32 {
-        if dir == Dir::Down {
-            return s;
-        }
-        let n = self.vine_updated(s, p);
-        if self.vine_faces(n) == 0 { self.air() } else { n }
-    }
-
     /// At most 4 vines in the 9×3×9 box around (same limit as the mushrooms).
     fn vine_can_spread(&self, p: P) -> bool {
         self.at_most_in_box(p, [-4, -1, -4], [4, 1, 4], self.bs.t.id.vine, 4)
@@ -535,16 +527,6 @@ impl Server {
 
     // --- Multiface blocks (glow lichen, sculk vein, resin clump). ---
 
-    pub(crate) fn multiface_update_shape(&mut self, s: u32, p: P, dir: Dir) -> u32 {
-        let v = self.view();
-        if !v.get_bool(s, dir.key()) || self.multiface_can_attach(p, dir) {
-            return s;
-        }
-        let n = v.set_bool(s, dir.key(), false);
-        // No face left: air (destruction leaves the water of a waterlogged block).
-        if Dir::ALL.iter().any(|d| v.get_bool(n, d.key())) { n } else { self.air() }
-    }
-
     // --- Climbing plants (weeping, twisting and cave vines). ---
 
     pub(crate) fn growing_update_shape(&mut self, s: u32, p: P, dir: Dir, ns: u32, head: bool, up: bool) -> u32 {
@@ -589,12 +571,6 @@ impl Server {
             }
             s
         }
-    }
-
-    fn growing_to_body(&self, head: u32, body: u16, cave: bool) -> u32 {
-        let v = self.view();
-        let b = v.default_state(body);
-        if cave { v.set_bool(b, PropKey::Berries, v.get_bool(head, PropKey::Berries)) } else { b }
     }
 
     pub(crate) fn growing_tick(&mut self, s: u32, p: P, up: bool) {
@@ -739,6 +715,24 @@ impl Server {
 /// Survival and placement rules of the attached families, shared by the server and the
 /// client's placement prediction (one source, read through [`BlockReader`]).
 pub(crate) trait AttachRules: BlockReader {
+    fn vine_update_shape(&self, s: u32, p: P, dir: Dir) -> u32 {
+        if dir == Dir::Down {
+            return s;
+        }
+        let n = self.vine_updated(s, p);
+        if self.vine_faces(n) == 0 { self.air_state() } else { n }
+    }
+
+    fn multiface_update_shape(&self, s: u32, p: P, dir: Dir) -> u32 {
+        let v = self.view();
+        if !v.get_bool(s, dir.key()) || self.multiface_can_attach(p, dir) {
+            return s;
+        }
+        let n = v.set_bool(s, dir.key(), false);
+        // No face left: air (destruction leaves the water of a waterlogged block).
+        if Dir::ALL.iter().any(|d| v.get_bool(n, d.key())) { n } else { self.air_state() }
+    }
+
     fn name_of(&self, s: u32) -> &str {
         self.data().block_of(s).map_or("", |b| b.name.as_str())
     }
@@ -952,6 +946,12 @@ pub(crate) trait AttachRules: BlockReader {
         let n = self.name_of(s);
         let base = n.strip_suffix("_plant").unwrap_or(n);
         (self.table().block_id(base), self.table().block_id(&format!("{base}_plant")))
+    }
+
+    fn growing_to_body(&self, head: u32, body: u16, cave: bool) -> u32 {
+        let v = self.view();
+        let b = v.default_state(body);
+        if cave { v.set_bool(b, PropKey::Berries, v.get_bool(head, PropKey::Berries)) } else { b }
     }
 
     fn growing_survives(&self, s: u32, p: P, up: bool) -> bool {

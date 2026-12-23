@@ -88,8 +88,8 @@ pub(super) fn drain(t: &T) -> Vec<Event> {
 }
 
 pub(super) fn publish(t: &mut T, guest_commands: bool) {
-    let req = super::Publish { open: true, port: 0, guest_commands, force_mode: None };
-    t.s.lan_publish(&req).expect("opening");
+    t.s.set_guest_commands(guest_commands);
+    t.s.lan_publish(0).expect("opening");
 }
 
 /// Plugged-in guest: packets received, sending packets to the server.
@@ -202,7 +202,8 @@ fn guest_rights() {
     let ps = guest_packets(&g);
     assert!(entity_events(&t, &ps).contains(&(g.id, 26)), "level 2 announced: {:?}", entity_events(&t, &ps));
     // Access removed by the world options: sent back to the guest.
-    *t.s.publish_req.lock().unwrap() = Some(super::Publish { open: true, port: 0, guest_commands: false, force_mode: None });
+    let removed = super::rights::WorldOptions { guest_commands: Some(false), ..Default::default() };
+    t.s.world_options_req.lock().unwrap().push(removed);
     t.s.lan_requests();
     let ps = guest_packets(&g);
     assert!(entity_events(&t, &ps).contains(&(g.id, 24)), "level 0 sent back");

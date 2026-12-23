@@ -325,7 +325,7 @@ fn loading_text_top(height: i32, map: bool) -> i32 {
 }
 
 /// Colour of a chunk map cell (opaque; black without status), like the game.
-fn status_color(s: Option<rc_sim::prep::Status>) -> u32 {
+pub(crate) fn status_color(s: Option<rc_sim::prep::Status>) -> u32 {
     use rc_sim::prep::Status;
     0xff00_0000
         | match s {
@@ -728,6 +728,20 @@ impl Front {
 
     pub fn is_open(&self) -> bool {
         !self.stack.is_empty() || self.save.is_some()
+    }
+
+    /// The top screen gives way to one opened over it (F3+F6): the title screen and those Escape
+    /// closes, neither the questions nor the waits.
+    pub fn gives_way(&self) -> bool {
+        let gives_way = match self.stack.last() {
+            Some(Screen::Title(_)) => !self.title_waits_for_account(),
+            Some(Screen::Multiplayer(_) | Screen::Edit(_) | Screen::Direct(_) | Screen::Onboarding(_)) => true,
+            Some(Screen::Symlink(_)) => true,
+            Some(Screen::Notice(n)) => n.kind == crate::notices::NoticeKind::Multiplayer,
+            Some(Screen::Solo(s)) => s.gives_way(),
+            _ => false,
+        };
+        gives_way && self.save.is_none()
     }
 
     /// Whether the panorama shows under the top screen: always, except on a loading screen through

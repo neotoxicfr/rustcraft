@@ -1,0 +1,6 @@
+{
+    DimensionData: {1: {DragonFight: {ExitPortalLocation: {X: 1.9d, Y: 63L, Z: -2s}}}},
+    DragonFight: {ExitPortalLocation: [I; 1, 63, -2]},
+    DataVersion: 3439,
+    enabled_features: []
+}

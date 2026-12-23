@@ -1,0 +1,8 @@
+{
+    zPos: -1,
+    DataVersion: 2842,
+    xPos: 2,
+    fluid_ticks: [{p: 0, t: 0, x: 31.9d, i: "minecraft:stone", y: 5, z: -9L}],
+    UpgradeData: {neighbor_fluid_ticks: [{p: 0, t: 0, x: 31.9d, i: "minecraft:stone", y: 5, z: -9L}]},
+    block_ticks: [{p: 0, x: 33, i: "minecraft:stone", y: 5, z: -9, t: 0}]
+}

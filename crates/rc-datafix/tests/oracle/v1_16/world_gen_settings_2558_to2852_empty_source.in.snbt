@@ -1,0 +1,17 @@
+{
+    seed: 5L,
+    generate_features: 1b,
+    bonus_chest: 0b,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:noise",
+                seed: 5L,
+                settings: "minecraft:overworld",
+                biome_source: {type: "minecraft:fixed"}
+            }
+        },
+        "my:none": {type: "minecraft:overworld", generator: {type: "minecraft:noise", seed: 5L}}
+    }
+}

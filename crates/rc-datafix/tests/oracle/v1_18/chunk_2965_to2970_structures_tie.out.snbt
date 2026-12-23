@@ -1,0 +1,14 @@
+{
+    structures: {
+        starts: {
+            "minecraft:village_savanna": {id: "minecraft:village_savanna"},
+            "minecraft:ruined_portal_desert": {id: "minecraft:ruined_portal_desert"}
+        },
+        References: {"minecraft:village_savanna": [L; 1], "minecraft:ruined_portal_desert": [L; 1]}
+    },
+    sections: [
+        {biomes: {palette: ["minecraft:plains", "minecraft:savanna", "minecraft:desert"]}, Y: 0b},
+        {biomes: {palette: ["minecraft:desert", "minecraft:plains", "minecraft:savanna"]}, Y: 1b}
+    ],
+    DataVersion: 2965
+}

@@ -410,6 +410,8 @@ pub(crate) fn load(
     langs.extend(assets.list("data/minecraft/damage_type/", ".json"));
     // Goat horn instruments (sound, duration, range: `interact/instrument.rs`).
     langs.extend(assets.list("data/minecraft/instrument/", ".json"));
+    // What axes, hoes and shovels make of blocks (`interact/click_blocks.rs`).
+    langs.extend(assets.list("data/minecraft/block_transformer/", ".json"));
     langs.extend(assets.list("data/minecraft/dialog/", ".json"));
     // Sound table (read on the "audio-engine" thread, maybe not there yet): its two lists and
     // the `sounds.json` of every pack put in the snapshot for sure, cold only.

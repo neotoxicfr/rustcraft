@@ -1,0 +1,19 @@
+{
+    DataVersion: 4298,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:painting",
+            count: 1,
+            components: {
+                "minecraft:entity_data": {id: "minecraft:camel", SaddleItem: {id: "minecraft:saddle", count: 1}}
+            }
+        },
+        {
+            Slot: 1b,
+            id: "minecraft:painting",
+            count: 1,
+            components: {"minecraft:entity_data": {id: "minecraft:pig", Saddle: 1b}}
+        }
+    ]
+}

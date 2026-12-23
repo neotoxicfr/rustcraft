@@ -824,8 +824,19 @@ impl Tables {
             .is_some_and(|&b| self.special.glide_through.get(b as usize).copied().unwrap_or(false))
     }
 
-    fn suppresses_bounce(&self, s: u32) -> bool {
+    /// Landing with state `s` under the feet never bounces (carpets and the like on a bouncy block).
+    pub fn suppresses_bounce(&self, s: u32) -> bool {
         self.block.get(s as usize).is_some_and(|&b| self.no_bounce[b as usize])
+    }
+
+    /// Walking on state `s` holds back (slime block).
+    pub fn is_slime(&self, s: u32) -> bool {
+        self.inside(s) == inside::SLIME
+    }
+
+    /// State `s` is a bubble column, going up or down.
+    pub fn is_bubble_column(&self, s: u32) -> bool {
+        self.inside(s) & 0x7F == inside::BUBBLE_COLUMN
     }
 
     fn inside(&self, s: u32) -> u8 {
@@ -2340,7 +2351,6 @@ impl Player {
         zd *= strength / dist;
         self.push([f64::from(xd), f64::from(yd), f64::from(zd)]);
         self.spin_attack_ticks = 20;
-        self.spin_attack = true;
         if self.on_ground {
             let input = Input { shift, ..Default::default() };
             self.descending = shift;

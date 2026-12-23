@@ -1,0 +1,33 @@
+{
+    0: [
+        {id: "minecraft:rose_red", Count: 1b},
+        {
+            id: "minecraft:chest",
+            Count: 1b,
+            Slot: 26b,
+            tag: {
+                EntityTag: {
+                    id: "minecraft:villager",
+                    Profession: 2,
+                    Inventory: [{id: "minecraft:rose_red", Count: 1b}]
+                },
+                BlockEntityTag: {
+                    id: "minecraft:hopper",
+                    Items: [{id: "minecraft:rose_red", Count: 1b}],
+                    CustomName: "{\"text\":\"in\"}",
+                    LootTable: "minecraft:chests/village_blacksmith",
+                    LootTableSeed: 5L
+                },
+                CanDestroy: ["minecraft:sign", "stone_slab"],
+                CanPlaceOn: ["minecraft:wall_sign"],
+                Items: [{id: "sign", Count: 2b}],
+                ChargedProjectiles: [{id: "minecraft:rose_red", Count: 1b}],
+                pages: ["{\"text\":\"p\"}"],
+                filtered_pages: {0: "{\"text\":\"f\"}"},
+                display: {Name: "{\"text\":\"n\"}", Lore: ["one", "two"]}
+            }
+        }
+    ],
+    8: [{}, {id: "sign", Count: 2b}],
+    DataVersion: 1519
+}

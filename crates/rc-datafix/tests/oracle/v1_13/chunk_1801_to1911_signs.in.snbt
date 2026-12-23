@@ -1,0 +1,29 @@
+{
+    DataVersion: 1801,
+    Level: {
+        xPos: 0,
+        zPos: 0,
+        Status: "carved",
+        Sections: [
+            {
+                Y: 0b,
+                Palette: [
+                    {
+                        Name: "minecraft:stone_slab",
+                        Properties: {type: "double", waterlogged: "false"}
+                    },
+                    {Name: "wall_sign", Properties: {facing: "north"}},
+                    {Name: "minecraft:sign", Properties: {rotation: "3"}, Extra: 1},
+                    {Name: "minecraft:cobblestone_slab"},
+                    {Name: "stone"},
+                    {Name: 5},
+                    {Properties: {Name: "minecraft:sign"}},
+                    5
+                ]
+            },
+            {Y: 1b, Palette: "minecraft:sign"}
+        ],
+        TileEntities: [{id: "minecraft:sign", x: 0, y: 0, z: 0, Text1: "{\"text\":\"a\"}"}],
+        TileTicks: [{i: "wall_sign", x: 1}, {i: "stone", x: 2}, {i: "minecraft:oak_sign", x: 3}]
+    }
+}

@@ -1,0 +1,44 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {id: "minecraft:villager", SleepingX: 1, SleepingY: 2, SleepingZ: 3},
+        {
+            id: "minecraft:villager",
+            SleepingX: 1.9d,
+            SleepingY: -2.9f,
+            SleepingZ: 3000000000L,
+            sleeping_pos: 5
+        },
+        {id: "minecraft:villager", SleepingX: 1, SleepingY: "2", SleepingZ: 3},
+        {
+            id: "minecraft:vex",
+            LifeTicks: 20,
+            BoundX: 1,
+            BoundY: 2,
+            BoundZ: 3,
+            SleepingX: 4,
+            SleepingY: 5,
+            SleepingZ: 6
+        },
+        {id: "minecraft:vex", LifeTicks: 20s, life_ticks: 3, BoundX: 1, BoundY: 2},
+        {id: "minecraft:phantom", AX: 1, AY: 2, AZ: 3, Size: 2},
+        {id: "minecraft:phantom", AX: 1, AZ: 3, Size: 2},
+        {
+            id: "minecraft:turtle",
+            HomePosX: 1,
+            HomePosY: 2,
+            HomePosZ: 3,
+            TravelPosX: 0,
+            TravelPosY: 0,
+            TravelPosZ: 0,
+            HasEgg: 1b
+        },
+        {id: "minecraft:turtle", HomePosX: 1, HomePosZ: 3, TravelPosY: 0},
+        {id: "minecraft:item_frame", TileX: -1, TileY: 70, TileZ: 9, facing: 2b},
+        {id: "minecraft:glow_item_frame", TileX: -1, TileY: 70, TileZ: 9, facing: 2b},
+        {id: "minecraft:painting", TileX: -1, TileY: 70, TileZ: 9, facing: 2b},
+        {id: "minecraft:leash_knot", TileX: -1, TileY: 70, TileZ: 9, facing: 2b},
+        {id: "minecraft:shulker", TileX: -1, TileY: 70, TileZ: 9, facing: 2b},
+        {id: "minecraft:painting", TileX: -1, TileZ: 9, variant: "minecraft:kebab"}
+    ]
+}

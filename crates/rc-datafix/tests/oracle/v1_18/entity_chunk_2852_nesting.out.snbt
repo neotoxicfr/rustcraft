@@ -1,0 +1,194 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 2852,
+    Entities: [
+        {
+            body_armor_item: {id: "minecraft:pottery_shard_archer", Count: 1b},
+            CustomName: {text: "x"},
+            saddle: {id: "minecraft:pottery_shard_archer", Count: 1b},
+            Passengers: [
+                {
+                    HasLeftHorn: 1b,
+                    id: "minecraft:goat",
+                    Passengers: [
+                        {
+                            equipment: {mainhand: {count: 1, id: "minecraft:archer_pottery_sherd"}},
+                            id: "minecraft:skeleton",
+                            HandItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}]
+                        }
+                    ],
+                    HasRightHorn: 1b
+                }
+            ],
+            ArmorItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}, {}],
+            equipment: {
+                mainhand: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                feet: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                saddle: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                body: {count: 1, id: "minecraft:archer_pottery_sherd"}
+            },
+            id: "minecraft:zombie",
+            HandItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}]
+        },
+        {
+            Particle: "minecraft:flame",
+            custom_particle: {type: "minecraft:flame"},
+            potion_duration_scale: 0.25f,
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            inBlockState: {id: "minecraft:short_grass"},
+            item: {count: 1, id: "minecraft:arrow"},
+            id: "minecraft:arrow"
+        },
+        {
+            inBlockState: {id: "minecraft:short_grass"},
+            item: {count: 1, id: "minecraft:spectral_arrow"},
+            id: "minecraft:spectral_arrow"
+        },
+        {
+            inBlockState: {id: "minecraft:short_grass"},
+            item: {count: 1, id: "minecraft:archer_pottery_sherd"},
+            Trident: {id: "minecraft:pottery_shard_archer", Count: 1b},
+            id: "minecraft:trident"
+        },
+        {DisplayState: {id: "minecraft:short_grass"}, id: "minecraft:minecart"},
+        {DisplayState: {id: "minecraft:short_grass"}, id: "minecraft:furnace_minecart"},
+        {DisplayState: {id: "minecraft:short_grass"}, id: "minecraft:tnt_minecart"},
+        {
+            DisplayState: {id: "minecraft:short_grass"},
+            Items: [{count: 1, id: "minecraft:archer_pottery_sherd"}],
+            id: "minecraft:chest_minecart"
+        },
+        {
+            DisplayState: {id: "minecraft:short_grass"},
+            Items: [{count: 1, id: "minecraft:archer_pottery_sherd"}],
+            id: "minecraft:hopper_minecart"
+        },
+        {
+            DisplayState: {id: "minecraft:short_grass"},
+            id: "minecraft:command_block_minecart",
+            LastOutput: {text: "x"}
+        },
+        {
+            DisplayState: {id: "minecraft:short_grass"},
+            SpawnData: {entity: {HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}},
+            id: "minecraft:spawner_minecart",
+            SpawnPotentials: [{data: {entity: {HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}}, weight: 1}]
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}},
+            Items: [{count: 1, id: "minecraft:archer_pottery_sherd"}],
+            id: "minecraft:donkey",
+            saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}},
+            Items: [{count: 1, id: "minecraft:archer_pottery_sherd"}],
+            id: "minecraft:mule",
+            saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}
+        },
+        {
+            drop_chances: {body: 2.0f, saddle: 2.0f},
+            equipment: {
+                saddle: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                body: {count: 1, id: "minecraft:archer_pottery_sherd"}
+            },
+            body_armor_item: {count: 1, id: "minecraft:archer_pottery_sherd"},
+            id: "minecraft:horse",
+            saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}},
+            id: "minecraft:skeleton_horse",
+            saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}
+        },
+        {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}},
+            id: "minecraft:zombie_horse",
+            saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}
+        },
+        {
+            drop_chances: {body: 2.0f, saddle: 2.0f},
+            equipment: {
+                saddle: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                body: {count: 1, id: "minecraft:archer_pottery_sherd"}
+            },
+            body_armor_item: {count: 1, id: "minecraft:archer_pottery_sherd"},
+            Items: [{count: 1, id: "minecraft:archer_pottery_sherd"}],
+            id: "minecraft:llama",
+            saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}
+        },
+        {
+            drop_chances: {body: 2.0f, saddle: 2.0f},
+            equipment: {
+                saddle: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                body: {count: 1, id: "minecraft:archer_pottery_sherd"}
+            },
+            body_armor_item: {count: 1, id: "minecraft:archer_pottery_sherd"},
+            Items: [{count: 1, id: "minecraft:archer_pottery_sherd"}],
+            id: "minecraft:trader_llama",
+            saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}
+        },
+        {id: "minecraft:enderman", carriedBlockState: {id: "minecraft:short_grass"}},
+        {
+            BlockState: {id: "minecraft:short_grass"},
+            id: "minecraft:falling_block",
+            TileEntityData: {Items: [{count: 1, id: "minecraft:archer_pottery_sherd"}], id: "minecraft:chest"}
+        },
+        {
+            FireworksItem: {count: 1, id: "minecraft:archer_pottery_sherd"},
+            id: "minecraft:firework_rocket"
+        },
+        {Item: {count: 1, id: "minecraft:archer_pottery_sherd"}, id: "minecraft:item"},
+        {Item: {count: 1, id: "minecraft:archer_pottery_sherd"}, id: "minecraft:item_frame"},
+        {Item: {count: 1, id: "minecraft:archer_pottery_sherd"}, id: "minecraft:glow_item_frame"},
+        {Item: {count: 1, id: "minecraft:archer_pottery_sherd"}, id: "minecraft:splash_potion"},
+        {
+            id: "minecraft:villager",
+            Offers: {
+                Recipes: [
+                    {
+                        maxUses: 1,
+                        buyB: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                        buy: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                        sell: {count: 1, id: "minecraft:archer_pottery_sherd"}
+                    }
+                ]
+            },
+            VillagerDataFinalized: 1b,
+            Inventory: [{count: 1, id: "minecraft:archer_pottery_sherd"}]
+        },
+        {
+            id: "minecraft:zombie_villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buy: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                        sell: {count: 1, id: "minecraft:archer_pottery_sherd"}
+                    }
+                ]
+            },
+            VillagerDataFinalized: 1b
+        },
+        {
+            id: "minecraft:wandering_trader",
+            Offers: {
+                Recipes: [
+                    {
+                        buy: {count: 1, id: "minecraft:archer_pottery_sherd"},
+                        sell: {count: 1, id: "minecraft:archer_pottery_sherd"}
+                    }
+                ]
+            },
+            Inventory: [{count: 1, id: "minecraft:archer_pottery_sherd"}]
+        },
+        {id: "minecraft:piglin", Inventory: [{count: 1, id: "minecraft:archer_pottery_sherd"}]},
+        {id: "minecraft:pillager", Inventory: [{count: 1, id: "minecraft:archer_pottery_sherd"}]},
+        {Item: {id: "minecraft:pottery_shard_archer", Count: 1b}, id: "minecraft:egg"}
+    ]
+}

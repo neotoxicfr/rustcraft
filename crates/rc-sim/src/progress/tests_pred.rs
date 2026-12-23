@@ -112,7 +112,7 @@ fn looking_at_needs_line_of_sight() {
     p.s.yaw = 0.0;
     p.s.pitch = 13.0;
     let pred = json!({"minecraft:type_specific/player": {"looking_at": {"type": "minecraft:pig"}}});
-    assert_eq!(p.s.adv_looking_at(), Some(E::Mob(pig)), "the ray must hit the pig");
+    assert_eq!(p.s.adv_looking_at(E::Player), Some(E::Mob(pig)), "the ray must hit the pig");
     assert!(ent(&p, pred.clone(), E::Player), "clear view");
     p.run("fill 0 -60 3 0 -58 3 minecraft:glass");
     assert!(!ent(&p, pred, E::Player), "behind the glass: no line of sight");

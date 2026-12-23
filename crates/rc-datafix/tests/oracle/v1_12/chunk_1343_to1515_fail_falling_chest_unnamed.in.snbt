@@ -1,0 +1,1 @@
+{DataVersion: 1343, Level: {xPos: 0, zPos: 0, Entities: [{id: "minecraft:falling_block", Block: "minecraft:chest", CustomName: "", TileEntityData: {id: "minecraft:chest"}}]}}

@@ -1,0 +1,17 @@
+{
+    DataVersion: 1948,
+    Dimension: -1,
+    RootVehicle: {
+        Entity: {id: "horse", SaddleItem: {id: "bee_hive", Count: 1b}, Passengers: [{id: "zombie_pigman"}]}
+    },
+    ender_pearls: [{id: "ender_pearl", owner: {M: 1L, L: 2L}}],
+    Inventory: [
+        {id: "bee_hive", Count: 1b},
+        {id: "chest", Count: 1b, tag: {BlockEntityTag: {Items: [{id: "bee_hive", Count: 1b}]}}}
+    ],
+    EnderItems: [{id: "bee_hive", Count: 1b}],
+    ShoulderEntityLeft: {id: "parrot", OwnerUUID: "0-0-0-0-1"},
+    ShoulderEntityRight: {id: "zombie_pigman"},
+    SelectedItem: {id: "bee_hive", Count: 1b},
+    recipeBook: {recipes: ["sugar"], toBeDisplayed: ["sugar"]}
+}
