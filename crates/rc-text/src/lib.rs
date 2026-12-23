@@ -553,6 +553,24 @@ fn object_info(v: &Nbt) -> Option<ObjectInfo> {
     }
 }
 
+/// `text` without the blanks at its ends as the game removes them: the characters up to U+0020
+/// only, a no-break or ideographic space stays.
+pub fn java_trim(text: &str) -> &str {
+    text.trim_matches(|c: char| c <= ' ')
+}
+
+/// Value of a Unicode decimal digit (category Nd) of the basic plane: runs of ten starting at
+/// these characters.
+pub fn decimal_digit(c: char) -> Option<u32> {
+    const ZEROS: [u32; 37] = [
+        0x30, 0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xDE6, 0xE50, 0xED0,
+        0xF20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620,
+        0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
+    ];
+    let c = c as u32;
+    ZEROS.iter().find(|&&zero| (zero..zero + 10).contains(&c)).map(|zero| c - zero)
+}
+
 /// Character allowed in chat (no `§`, no control, no DEL).
 pub fn allowed_chat_char(c: char) -> bool {
     c != '§' && c >= ' ' && c != '\u{7f}'

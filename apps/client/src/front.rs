@@ -48,8 +48,8 @@ pub enum Action {
     SaveOptions,
     /// "Cancel" during the connection.
     CancelConnect,
-    /// Opening a world in singleplayer (folder, world just created).
-    OpenWorld(std::path::PathBuf, bool),
+    /// Opening a world in singleplayer.
+    OpenWorld(std::path::PathBuf, crate::world_list::Opening),
     /// Resource pack of the world to load before opening (`resources.zip`), or to remove.
     WorldPack(std::path::PathBuf),
     DropWorldPack,
@@ -1114,16 +1114,11 @@ impl Front {
                         t.size = (-1, -1);
                     }
                 }
-                crate::world_list::Out::Open(_) | crate::world_list::Out::OpenNew(_) => {
-                    let (dir, new) = match o {
-                        crate::world_list::Out::OpenNew(d) => (d, true),
-                        crate::world_list::Out::Open(d) => (d, false),
-                        _ => continue,
-                    };
+                crate::world_list::Out::Open(dir, opening) => {
                     if matches!(self.stack.last(), Some(Screen::Solo(_))) {
                         self.stack.pop();
                     }
-                    out.push(Action::OpenWorld(dir, new));
+                    out.push(Action::OpenWorld(dir, opening));
                 }
                 crate::world_list::Out::Toast(b) => out.push(Action::Toast(b)),
                 crate::world_list::Out::WorldPack(p) => out.push(Action::WorldPack(p)),
@@ -1137,7 +1132,7 @@ impl Front {
     /// (copy of the experimental settings, world pack, disk space), a cancel goes back to
     /// the title screen like the game.
     pub fn open_solo_world(&mut self, gui: &Gui, data: std::sync::Arc<rc_data::VersionData>, dir: std::path::PathBuf) -> Vec<Action> {
-        let (s, outs) = crate::world_list::Solo::opening(gui, data, dir);
+        let (s, outs) = crate::world_list::Solo::opening(&gui.lang, data, dir);
         self.stack.push(Screen::Solo(Box::new(s)));
         self.solo_outs(outs)
     }

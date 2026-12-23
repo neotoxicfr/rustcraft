@@ -1048,6 +1048,7 @@ mod w9_tests {
             uuid: rc_client::offline_uuid("AgentW9"),
             info: rc_proto_v777::play::ClientInformation { view_distance: 6, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         crate::tests::solo_slot();
         let (session, handle) = crate::start(opts, data.clone()).expect("solo");
