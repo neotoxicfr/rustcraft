@@ -912,7 +912,7 @@ impl Server {
                 crate::nbtio::set(&mut n, k, v.clone());
             }
         }
-        crate::loot::be::settle_stacks(&mut n);
+        crate::loot::be::settle_read(&mut n);
         self.resolve_sign(p, &mut n);
         if let Some(be) = self.be_get_mut(p) {
             *be = n;
