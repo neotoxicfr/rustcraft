@@ -317,7 +317,9 @@ fn sign_written_in_a_loaded_world_is_resolved() {
     assert_eq!(line(&p, at, "front_text", "messages", 0), seven);
     assert_eq!(line(&p, at, "front_text", "messages", 1), Nbt::String("b".into()));
     assert_eq!(line(&p, at, "front_text", "messages", 2), written(many), "a line that fails stays");
-    assert_eq!(line(&p, at, "front_text", "filtered_messages", 1), seven);
+    // The game resolves the plain lines twice: the filtered version written beside them is lost.
+    let filtered = |p: &crate::blocks::probe::Probe, at| p.s.be_get(at)?.get("front_text")?.get("filtered_messages").cloned();
+    assert_eq!(filtered(&p, at), None);
     assert_eq!(line(&p, at, "back_text", "messages", 3), seven);
     // Changed later by another command.
     assert!(run(&mut p, "scoreboard players set #a o 8"));
@@ -327,6 +329,7 @@ fn sign_written_in_a_loaded_world_is_resolved() {
     // Without the right to operator features: kept as written.
     assert!(run(&mut p, &format!("setblock 3 -60 2 minecraft:oak_sign{{{faces}}}")));
     assert_eq!(line(&p, [3, -60, 2], "front_text", "messages", 0), written(score));
+    assert_eq!(filtered(&p, [3, -60, 2]), Some(written(&format!("[\"\",{score},\"\",\"\"]"))));
     // Placed from an item: its texts are components, those of its block data do not stay.
     assert!(run(&mut p, "setblock 4 -60 2 minecraft:oak_sign"));
     p.s.game_mode = 1;
@@ -777,6 +780,81 @@ fn refused_or_absent_sign_faces_are_blank() {
     same(&p, "back_text", &blank, "one line");
 }
 
+/// A sign is read with the registries before its lines are resolved: one line the game cannot read
+/// blanks the whole face, in the filtered lines it only loses them, and an unknown entity, item or
+/// dialog leaves the style alone. Answers of the real game: `sign_text_front` in the table.
+#[test]
+fn a_sign_face_with_an_unreadable_line_is_blank() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-bad-lines");
+    let face = |lines: &str| written(&format!("{{messages:{lines},color:\"black\",has_glowing_text:0b}}"));
+    let blank = face("[\"\",\"\",\"\",\"\"]");
+    let plain = face("[\"a\",\"\",\"\",\"\"]");
+    // Lost alone when it is a child: the line itself still reads.
+    let childless = face("[\"a\",\"b\",\"\",\"\"]");
+    let bad = "{selector:\"@e[bad]\"}";
+    let entity = "hover_event:{action:\"show_entity\",id:\"minecraft:nope\",uuid:\"00000000-0000-0000-0000-000000000001\"}";
+    let cases = [
+        (format!("messages:[\"a\",{bad},\"\",\"\"]"), &blank),
+        (format!("messages:[\"a\",{{text:\"b\",extra:[{bad}]}},\"\",\"\"]"), &childless),
+        (format!("messages:[\"a\",\"\",\"\",\"\"],filtered_messages:[\"f\",{bad},\"\",\"\"]"), &plain),
+        (format!("messages:[{{text:\"a\",{entity}}},\"\",\"\",\"\"]"), &plain),
+        ("messages:[{text:\"a\",hover_event:{action:\"show_item\",id:\"minecraft:nope\"}},\"\",\"\",\"\"]".into(), &plain),
+        ("messages:[{text:\"a\",click_event:{action:\"show_dialog\",dialog:\"minecraft:nope\"}},\"\",\"\",\"\"]".into(), &plain),
+    ];
+    for (text, want) in &cases {
+        for operator in ["", ",allow_op_features:1b"] {
+            for key in ["front_text", "back_text"] {
+                assert!(run(&mut p, "setblock 2 -60 2 minecraft:stone"));
+                assert!(run(&mut p, &format!("setblock 2 -60 2 minecraft:oak_sign{{{key}:{{{text}}}{operator}}}")));
+                let shown = contents(&p, [2, -60, 2], key);
+                assert!(crate::items::nbt_eq(&shown, want), "{key} {text}{operator}: {shown:?}");
+            }
+        }
+    }
+}
+
+/// Right to operator features: the low byte tells (256 is no), and only a sign that has it saves it.
+#[test]
+fn operator_features_of_a_sign_are_a_low_byte() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-operator");
+    for c in ["scoreboard objectives add o dummy", "scoreboard players set #a o 7"] {
+        assert!(run(&mut p, c), "{c}");
+    }
+    let score = "{score:{name:\"#a\",objective:\"o\"}}";
+    for (given, kept) in [("0b", false), ("256", false), ("257", true), ("1b", true)] {
+        assert!(run(&mut p, "setblock 2 -60 2 minecraft:stone"));
+        let faces = format!("front_text:{{messages:[{score},\"\",\"\",\"\"]}}");
+        assert!(run(&mut p, &format!("setblock 2 -60 2 minecraft:oak_sign{{allow_op_features:{given},{faces}}}")));
+        let be = p.s.be_get([2, -60, 2]).expect("sign");
+        assert_eq!(be.get("allow_op_features"), kept.then_some(&Nbt::Byte(1)), "{given}");
+        let line = if kept { Nbt::String("7".into()) } else { written(score) };
+        let lines = be.get("front_text").and_then(|f| f.get("messages")).expect("lines");
+        assert_eq!(crate::nbtio::list(Some(lines))[0], line, "{given}");
+    }
+}
+
+/// Dye and ink change one field of a face, its filtered lines stay; lines rewritten by a hand
+/// replace them.
+#[test]
+fn dye_and_ink_keep_the_filtered_lines() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-filtered");
+    let at = [2, -60, 2];
+    let text = "{messages:[\"a\",\"\",\"\",\"\"],filtered_messages:[\"f\",\"\",\"\",\"\"]}";
+    assert!(run(&mut p, &format!("setblock 2 -60 2 minecraft:oak_sign{{front_text:{text},back_text:{text}}}")));
+    let filtered = written("[\"f\",\"\",\"\",\"\"]");
+    for item in ["red_dye", "glow_ink_sac"] {
+        p.s.slots[36] = Some(stack(item, vec![]));
+        assert!(p.s.sign_use_item(at, 36), "{item}");
+    }
+    let be = p.s.be_get(at).expect("sign");
+    let faces = ["front_text", "back_text"].map(|k| be.get(k).expect("face"));
+    let used = faces.iter().find(|f| f.get("color").and_then(Nbt::as_str) == Some("red")).expect("no face dyed");
+    assert_eq!(used.get("has_glowing_text"), Some(&Nbt::Byte(1)));
+    assert_eq!(used.get("filtered_messages"), Some(&filtered));
+    write_by_hand(&mut p, at);
+    assert_eq!(contents(&p, at, "front_text").get("filtered_messages"), None);
+}
+
 /// Three lines written on the front of the sign at `at` by the player's editor.
 fn write_by_hand(p: &mut crate::blocks::probe::Probe, at: [i32; 3]) {
     p.s.life.sign_editors.insert(at, p.s.uuid);
@@ -933,6 +1011,67 @@ fn inline_functions_read_every_number_type() {
     assert!(run(&mut p, time), "period:1b");
 }
 
+/// Numbers of a table written in a command as bytes: `0b` and `1b` come as flags, and count as the
+/// numbers they are in the weights, chances, places in a list and values by level.
+#[test]
+fn bytes_of_an_inline_table_are_numbers() {
+    use crate::loot::{Ctx, Loot};
+    use serde_json::json;
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-bytes");
+    {
+        let no_tag = |_: &str, _: &str| false;
+        let loot = Loot { pack: &p.s.life.pack, items: &p.s.life.items, block_tag: &no_tag };
+        let tool = stack("diamond_pickaxe", vec![("enchantments", written("{\"minecraft:fortune\":1}"))]);
+        let ctx = Ctx { tool: Some(Some(&tool)), luck: 1.0, ..Default::default() };
+        let rng = &mut crate::mobs::jrand::JRand::new(7);
+        let entry = |name: &str, key: &str, n: serde_json::Value| {
+            json!({"type": "minecraft:item", "name": name, key: n})
+        };
+        let mut drawn = |a, b| {
+            let table = json!({"pools": [{"rolls": 60, "entries": [a, b]}]});
+            loot.run(&table, &ctx, rng).iter().any(|s| s.id == "minecraft:dirt")
+        };
+        assert!(!drawn(entry("minecraft:dirt", "weight", json!(false)), entry("minecraft:stone", "weight", json!(1))));
+        // One of luck: the quality is the whole weight of an entry that has none.
+        let mut lucky = entry("minecraft:dirt", "quality", json!(true));
+        lucky["weight"] = json!(0);
+        assert!(drawn(lucky, entry("minecraft:stone", "weight", json!(1))));
+        let list = json!({"type": "minecraft:weighted_list", "distribution": [
+            {"data": 9, "weight": false}, {"data": 3, "weight": true}]});
+        assert_eq!(loot.int(&list, &ctx, rng), 3);
+        let bonus = |chances| json!({"type": "minecraft:table_bonus", "enchantment": "minecraft:fortune", "chances": chances});
+        assert!(loot.cond(&bonus(json!([false, true, 0.0])), &ctx, rng));
+        assert!(!loot.cond(&bonus(json!([true, false, 1.0])), &ctx, rng));
+        let chance = json!({"type": "minecraft:random_chance_with_enchanted_bonus", "enchantment": "minecraft:looting",
+            "unenchanted_chance": true, "enchanted_chance": 0.0});
+        assert!(loot.cond(&chance, &ctx, rng));
+    }
+    let value = |v| crate::projectiles::ench::level_value(&v, 3);
+    assert_eq!(value(json!(true)), 1.0);
+    assert_eq!(value(json!({"type": "minecraft:linear", "base": true, "per_level_above_first": true})), 3.0);
+    assert_eq!(value(json!({"type": "minecraft:lookup", "values": [5, 5, true], "fallback": 0})), 1.0);
+
+    let held = 36 + p.s.held as usize;
+    let modify = "item modify entity @a weapon.mainhand";
+    p.s.slots[held] = Some(stack("stick", vec![("lore", written("[\"x\",\"y\"]"))]));
+    assert!(run(&mut p, &format!("{modify} {{type:\"minecraft:set_lore\",lore:[\"a\"],mode:\"insert\",offset:1b}}")));
+    let lore = crate::items::effective_component(p.s.slots[held].as_ref().unwrap(), "minecraft:lore");
+    assert_eq!(lore, Some(written("[\"x\",\"a\",\"y\"]")));
+
+    // A lone bound written as a real is cut to an int, like the ends of a range.
+    for c in ["scoreboard objectives add o dummy", "scoreboard players set @a o 5"] {
+        assert!(run(&mut p, c), "{c}");
+    }
+    let scored = |range: &str| {
+        format!("execute as @a if predicate {{type:\"minecraft:entity_scores\",entity:\"this\",scores:{{o:{range}}}}}")
+    };
+    for (range, met) in [("5", true), ("5b", true), ("5.9", true), ("4.9", false), ("{max:5.9}", true)] {
+        assert_eq!(run(&mut p, &scored(range)), met, "{range}");
+    }
+    assert!(run(&mut p, "scoreboard players set @a o 1"));
+    assert!(run(&mut p, &scored("1b")));
+}
+
 /// Bounds and flags of a partial predicate read as the game reads them, whatever the number type:
 /// `{damage:0b}` asks for 0 (it was a boolean, so no bound: `clear` took every tool), an int is a
 /// flag, a real bound is cut to an int.
@@ -989,6 +1128,62 @@ fn partial_predicates_read_every_number_type() {
     assert!(!run(&mut p, &holds("{max:1b}")), "max:1b took a stack of 64");
     assert!(run(&mut p, "item modify entity @a weapon.mainhand {type:\"minecraft:set_count\",count:1b}"));
     assert!(run(&mut p, &holds("1b")), "set_count to 1b");
+}
+
+/// The same item whose components come in another order is the same: not added twice to a creative
+/// inventory, given without a surplus on the ground, still wanted by an allay that carries one.
+#[test]
+fn components_in_another_order_are_the_same_item() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-order");
+    let mut sides = vec![("custom_name", written("\"A\"")), ("lore", written("[\"B\"]"))];
+    let one = stack("potion", sides.clone());
+    sides.reverse();
+    let other = stack("potion", sides);
+    assert_ne!(one.components, other.components, "the two orders are gone, nothing is tested");
+    let clear = |p: &mut crate::blocks::probe::Probe| p.s.slots.iter_mut().for_each(|s| *s = None);
+    let held = |p: &crate::blocks::probe::Probe| p.s.slots.iter().flatten().count();
+    p.s.game_mode = 1;
+    clear(&mut p);
+    p.s.slots[20] = Some(one.clone());
+    p.s.filled_result(36, other.clone(), true);
+    let mut wrong = Vec::new();
+    if held(&p) != 1 {
+        wrong.push("filled by a block");
+    }
+    clear(&mut p);
+    p.s.slots[20] = Some(one.clone());
+    crate::mobs::surface::mooshroom::fill_held(&mut p.s, 36, other.clone(), true);
+    if held(&p) != 1 {
+        wrong.push("filled by an animal");
+    }
+
+    // Whatever order the command gives its components in, one of the two is another one.
+    p.s.game_mode = 0;
+    for kept in [&one, &other] {
+        clear(&mut p);
+        p.s.life.drops.clear();
+        p.s.slots[36] = Some(Stack { id: "minecraft:stick".into(), ..kept.clone() });
+        assert!(run(&mut p, "give @a stick[custom_name=\"A\",lore=[\"B\"]] 3"));
+        assert_eq!(p.s.slots[36].as_ref().map(|s| s.count), Some(4));
+        if p.s.life.drops.iter().any(|d| d.pickup_delay != 32767) {
+            wrong.push("given twice");
+        }
+    }
+
+    assert!(run(&mut p, "summon minecraft:allay 2.5 -60 2.5 {NoAI:1b}"));
+    p.s.life.drops.clear();
+    let sticks = |s: &Stack| Stack { id: "minecraft:stick".into(), ..s.clone() };
+    p.s.spawn_item([3.5, -60.0, 2.5], [0.0; 3], sticks(&other), 0);
+    let carried = sticks(&one);
+    let is_allay = |m: &crate::mobs::mob::Mob| m.kind == crate::mobs::species::Kind::Allay;
+    let m = p.s.mobs.list.iter_mut().find(|m| is_allay(m)).expect("allay");
+    m.equipment[0] = Some(stack("stick", vec![]));
+    m.bm.inventory = Some(carried);
+    let m = p.s.mobs.list.iter().find(|m| is_allay(m)).expect("allay");
+    if crate::mobs::brainy::allay::wanted_item(&p.s, m).is_none() {
+        wrong.push("refused by the allay");
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// A map of a creative packet with very many keys, twice the same one: read in one go, the first

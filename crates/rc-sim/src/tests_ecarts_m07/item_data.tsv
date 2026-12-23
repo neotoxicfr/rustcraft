@@ -537,6 +537,13 @@ component	sign_text_front	{messages:["a"]}	error	List is too short: 1, expected 
 component	sign_text_front	{messages:["a","b","c","d","e"]}	error	List is too long: 5, expected range [4-4]	{color:"black",has_glowing_text:0b,messages:["a","b","c","d"]}
 component	sign_text_front	{messages:["a","b","c",5],color:"x"}	error	Unknown element name:x; List is too short: 3, expected range [4-4]	-
 component	sign_text_front	{messages:["a","b","c","d"],color:"x",has_glowing_text:"y"}	error	Not a number; Unknown element name:x	{color:"black",has_glowing_text:0b,messages:["a","b","c","d"]}
+component	sign_text_front	{messages:["a",{selector:"@e[bad]"},"",""]}	error	List is too short: 3, expected range [4-4]	-
+component	sign_text_front	{messages:["a","","",""],filtered_messages:["f",{selector:"@e[bad]"},"",""]}	ok	{color:"black",has_glowing_text:0b,messages:["a","","",""]}	08000161080000080000080000000f00	-885496075
+component	sign_text_front	{messages:[{text:"a",hover_event:{action:"show_entity",id:"minecraft:nope",uuid:"00000000-0000-0000-0000-000000000001"}},"","",""]}	error	Unknown registry key in ResourceKey[minecraft:root / minecraft:entity_type]: minecraft:nope	{color:"black",has_glowing_text:0b,messages:["a","","",""]}
+component	sign_text_front	{messages:[{text:"a",click_event:{action:"show_dialog",dialog:"minecraft:nope"}},"","",""]}	error	Failed to get element minecraft:nope from registry minecraft:dialog	{color:"black",has_glowing_text:0b,messages:["a","","",""]}
+component	sign_text_front	{messages:[{text:"a",hover_event:{action:"show_item",id:"minecraft:nope"}},"","",""]}	error	Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: minecraft:nope	{color:"black",has_glowing_text:0b,messages:["a","","",""]}
+component	sign_text_front	{messages:[{text:"a",color:"red",hover_event:{action:"show_item",id:"minecraft:nope"}},"b","",""],color:"nope"}	error	Unknown element name:nope; Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: minecraft:nope	{color:"black",has_glowing_text:0b,messages:[{color:"red",text:"a"},"b","",""]}
+component	sign_text_front	{messages:["a",{text:"b",extra:[{selector:"@e[bad]"}]},"",""]}	error	Failed to parse either. First: Failed to parse either. First: Not a string; Second: Not a list: {selector:"@e[bad]"}; Second: No matching codec found; List must have contents	{color:"black",has_glowing_text:0b,messages:["a","b","",""]}
 component	waxed	5	error	Not a map: 5	-
 predicate	damage	5	error	Not a map: 5	-
 predicate	damage	{}	ok	{}	-
