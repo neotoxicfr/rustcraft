@@ -61,6 +61,8 @@ mod tests_waypoints;
 #[cfg(test)]
 mod tests_ecarts_m28; // a guest's tamed animals
 #[cfg(test)]
+mod tests_ecarts_m39; // a respawn at once: what the player no longer sees
+#[cfg(test)]
 mod tests_ecarts_m40;
 #[cfg(test)]
 mod tests_ecarts_m14; // the arm swing of a player as the others see it

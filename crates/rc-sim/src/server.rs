@@ -1012,12 +1012,13 @@ impl Server {
         // Reads under way are left to arrive: they load the chunk but send nothing without the
         // queue.
         self.queue.clear();
+        // Told now, not left to the next tracking pass: a respawn at once comes before that pass and
+        // forgets the pairings, and in the same world the client keeps what it was not told is gone.
+        self.client_forgets_tracked_entities();
         if self.host_view_serves_guests() {
-            self.client_forgets_tracked_entities();
             return;
         }
-        // The mobs, minecarts, projectiles and crystals leave it at their next tracking pass,
-        // through the empty view; no block or light change reaches it any more.
+        // No block or light change reaches it any more.
         self.sent.clear();
         self.center = None;
     }
@@ -1032,17 +1033,41 @@ impl Server {
     }
 
     /// The current player's client alone is told that the entities tracked by distance (mobs,
-    /// minecarts, projectiles, crystals) are gone; their pairing is kept for the guests that
-    /// still see them.
-    fn client_forgets_tracked_entities(&self) {
+    /// minecarts, projectiles, clouds, crystals) are gone. Their pairing goes with it where it is
+    /// this player's own, so that the next tracking pass does not say it again; it is kept where
+    /// the guests depend on it.
+    pub(crate) fn client_forgets_tracked_entities(&mut self) {
+        let mut ids = Vec::new();
         // Mobs are tracked per player: the current client is the host's, or the installed guest's.
-        let active = self.lan.as_ref().and_then(|l| l.active);
-        let held = |t: &crate::mobs::track::Tracker| active.map_or_else(|| t.seen(), |k| t.has_guest(k));
-        let mobs = self.mobs.list.iter().filter(|m| held(&m.track)).map(|m| m.id);
-        let carts = self.carts.list.iter().flatten().filter(|c| c.track.seen).map(|c| c.id);
-        let projectiles = self.proj.list.iter().filter(|p| p.track.seen).map(|p| p.id);
-        let crystals = self.mobs.end.crystals.iter().filter(|c| c.seen).map(|c| c.id);
-        let ids: Vec<i32> = mobs.chain(carts).chain(projectiles).chain(crystals).collect();
+        let seat = self.installed_seat();
+        let keep_mobs = self.host_view_serves_guests();
+        let mut bars = Vec::new();
+        for m in self.mobs.list.iter_mut() {
+            if !seat.map_or_else(|| m.track.seen(), |k| m.track.has_guest(k)) {
+                continue;
+            }
+            ids.push(m.id);
+            if !keep_mobs {
+                bars.extend(crate::mobs::wither::boss::bar_held_by(m, seat));
+                m.track.forget_player(seat);
+            }
+        }
+        // The others have one pairing for every client.
+        let alone = self.lan.is_none();
+        let carts = self.carts.list.iter_mut().flatten().map(|c| (c.id, &mut c.track.seen));
+        let projectiles = self.proj.list.iter_mut().map(|p| (p.id, &mut p.track.seen));
+        let clouds = self.proj.clouds.iter_mut().map(|c| (c.id, &mut c.seen));
+        let crystals = self.mobs.end.crystals.iter_mut().map(|c| (c.id, &mut c.seen));
+        for (id, seen) in carts.chain(projectiles).chain(clouds).chain(crystals) {
+            if *seen {
+                ids.push(id);
+                *seen = !alone;
+            }
+        }
+        for id in bars {
+            let op = rc_proto_v777::play::BossOp::Remove;
+            self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id, op }));
+        }
         if !ids.is_empty() {
             let _ = self.send_to_current(Event::Entity(EntityEvent::Remove(ids)));
         }

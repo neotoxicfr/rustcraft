@@ -1730,6 +1730,9 @@ impl Server {
             self.player_removed_effects();
             self.player_remove_vehicle(); // while its client still knows the vehicle
             self.player_leaves_the_world();
+        } else {
+            // What its client was still shown since, through a view or a pairing kept for guests.
+            self.client_forgets_tracked_entities();
         }
         // The respawned player is new: it no longer rides anything.
         self.player_remove_vehicle();
@@ -1794,7 +1797,8 @@ impl Server {
             });
         }
         self.update_tracking();
-        // Client entities cleared: items and orbs re-announced.
+        // Its client holds no item nor orb any more (told gone at the removal, or cleared with the
+        // world left): announced again.
         self.reannounce_items_to_current_client();
         self.reannounce_orbs();
         self.update_sleeping_list(); // back among the world's players
@@ -1840,8 +1844,8 @@ impl Server {
         }
     }
 
-    /// Every item on the ground announced again to the current player's client, which cleared
-    /// its entities (respawn, dimension change): the other players still see them.
+    /// Every item on the ground announced again to the current player's client, which was
+    /// told they are gone (respawn) or cleared its entities (change of world): the other players still see them.
     pub(crate) fn reannounce_items_to_current_client(&self) {
         for d in &self.life.drops {
             for e in self.item_announcement(d) {

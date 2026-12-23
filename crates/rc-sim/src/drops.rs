@@ -883,8 +883,8 @@ impl Server {
         [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(data)]
     }
 
-    /// Every experience orb announced again to the current player's client, which cleared its
-    /// entities (respawn). Announced at its tracking base and the base left as it is, like the
+    /// Every experience orb announced again to the current player's client, which was
+    /// told they are gone (respawn) or cleared its entities (change of world). Announced at its tracking base and the base left as it is, like the
     /// game: the other players still see the orbs from that base, and the next relative move is
     /// coded from it for every client.
     pub(crate) fn reannounce_orbs(&self) {
