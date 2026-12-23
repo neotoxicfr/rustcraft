@@ -18,10 +18,12 @@ use crate::server::Server;
 pub struct EncState {
     /// Last window opened (`container_close`).
     pub window: i32,
+    /// Number of the next message of a player: a client leaves on a gap.
+    pub next_message: i32,
 }
 
 /// Packet: identifier then body.
-fn pk(id: i32, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+pub(super) fn pk(id: i32, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let mut w = Vec::with_capacity(32);
     write_varint(&mut w, id);
     f(&mut w);

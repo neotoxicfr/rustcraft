@@ -15,7 +15,7 @@ fn key(c: &rc_text::Component) -> Option<&str> {
 
 /// Waits for an event (`secs` seconds of game time, whatever the load; before the session has
 /// any game time, only the anti-hang guard); also returns those seen before.
-fn wait(s: &rc_client::Session, secs: u64, mut f: impl FnMut(&Event) -> bool) -> (Option<Event>, Vec<Event>) {
+pub(super) fn wait(s: &rc_client::Session, secs: u64, mut f: impl FnMut(&Event) -> bool) -> (Option<Event>, Vec<Event>) {
     let mut clock = crate::tests::GameClock::new();
     let mut seen = Vec::new();
     while clock.ticks() < secs as i64 * 20 {
@@ -29,7 +29,7 @@ fn wait(s: &rc_client::Session, secs: u64, mut f: impl FnMut(&Event) -> bool) ->
 }
 
 /// Value of the first click found (copyable argument, between brackets).
-fn click_value(c: &rc_text::Component) -> Option<String> {
+pub(super) fn click_value(c: &rc_text::Component) -> Option<String> {
     if let Some(k) = &c.style.click {
         return Some(k.value.clone());
     }
@@ -45,7 +45,7 @@ fn click_value(c: &rc_text::Component) -> Option<String> {
     c.extra.iter().find_map(click_value)
 }
 
-fn chat_key(e: &Event, k: &str) -> bool {
+pub(super) fn chat_key(e: &Event, k: &str) -> bool {
     matches!(e, Event::Chat { component, .. } if key(component) == Some(k))
 }
 

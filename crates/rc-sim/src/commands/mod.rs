@@ -96,6 +96,7 @@ use rc_proto::{Reader, read_str};
 use rc_proto_v777::commands::{Commands, Kind};
 use rc_text::Component;
 
+use crate::lan::player_message::PlayerMessage;
 use crate::server::Server;
 pub use src::{Fail, Origin, Src};
 use text::{GRAY, RED, colored, lit};
@@ -696,11 +697,6 @@ fn log_text(e: &rc_commands::CmdError, input: &[char]) -> String {
     format!("{msg} at position {c}: {dots}{before}<--[HERE]")
 }
 
-/// What the narrator says of a message of a player, or of whoever takes its place in a command.
-fn told(sender: Component, message: Component) -> Event {
-    Event::ChatNarration(Box::new(crate::tr!("chat.type.text.narrate", sender, message)))
-}
-
 /// Parse error lines shown to the source: the message, then the context (command offered on
 /// click, rest underlined in red, "<--[HERE]").
 fn chat_lines(e: &rc_commands::CmdError, input: &[char]) -> Vec<Component> {
@@ -850,11 +846,15 @@ impl Server {
             return;
         }
         let name = self.player_display_name();
-        let told = told(name.clone(), lit(text));
-        let c = tr("chat.type.text", vec![name.into(), lit(text).into()]);
-        let tag = self.chat_tag_from(Some(self.uuid));
-        self.chat_out(Event::Chat { component: Box::new(c), tag });
-        self.chat_out(told);
+        self.send_message(&PlayerMessage {
+            kind: "minecraft:chat",
+            sender: Some(self.uuid),
+            line: tr("chat.type.text", vec![name.clone().into(), lit(text).into()]),
+            name,
+            target: None,
+            typed: text,
+            content: lit(text),
+        });
     }
 
     /// Command typed by the player: its message arguments are that player's messages.

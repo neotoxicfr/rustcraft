@@ -169,6 +169,7 @@ The integrated server gives the text along with its lines (`Event::ChatNarration
 
 - The welcome sentence of the first launch goes through the only voice, queued; in the game a second voice
   says it, over the first one if need be.
-- Guests of a world open to the local network receive the messages of the players as system messages: their
-  client says the line as it is written, "chat" and "system" alike.
+- No voice at the start, on Linux: a line in the console and the program goes on, without the box of § 10.
+- Screens made of a single message: in the game the message is also a component that takes the focus, so it can
+  be read again as such; here it is only the title.
 - The date of a world is said without its time zone.
