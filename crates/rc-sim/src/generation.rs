@@ -282,8 +282,8 @@ pub(crate) enum Out {
     Disabled(String),
     /// Chunk asked for but not made: its generation would read or write a chunk older than the
     /// conversion covers, or one that cannot be read here though it may be sound (left as it is on
-    /// the disk). It stays empty.
-    Refused((i32, i32)),
+    /// the disk). It stays empty; whether a later request may be granted: only the disk failed.
+    Refused((i32, i32), bool),
     /// End of the numbered batch: all its outputs precede this message.
     Batch(u64),
 }
@@ -545,8 +545,8 @@ pub(crate) struct Worker {
     /// Chunks on disk older than the conversion covers, or that cannot be read here though they may
     /// be sound (unknown compression, newer version, disk failure): never generated over nor
     /// written, and no chunk whose generation would read or write one is made
-    /// (`refuse_next_to_too_old`).
-    too_old: HashSet<(i32, i32)>,
+    /// (`refuse_next_to_too_old`). Whether a later read may give it: only the disk failed.
+    too_old: HashMap<(i32, i32), bool>,
     /// Cap of chunks kept in memory (`KEEP`; lowered by the tests).
     keep: usize,
     /// Name of the dimension (memory pickup).
@@ -703,7 +703,7 @@ impl Worker {
             order: DecorOrder::Classes,
             missing: Default::default(),
             saved_structures: HashMap::new(),
-            too_old: HashSet::new(),
+            too_old: HashMap::new(),
             keep: KEEP,
             dim_name: s.dimension,
             parked: HashMap::new(),
@@ -831,21 +831,23 @@ impl Worker {
             return false;
         }
         let near = |(x, z): (i32, i32)| (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| (x + dx, z + dz)));
-        let needs_too_old = |t: (i32, i32)| {
-            near(t).any(|p| {
-                self.too_old.contains(&p)
-                    || (self.stage(p).is_none_or(|s| s == Stage::Terrain) && near(p).any(|q| self.too_old.contains(&q)))
-            })
+        // Those the generation of `t` would touch: whether a later read may give them all.
+        let in_reach = |t: (i32, i32)| {
+            let touched = near(t).flat_map(|p| {
+                let to_decorate = self.stage(p).is_none_or(|s| s == Stage::Terrain);
+                std::iter::once(p).chain(near(p).filter(move |_| to_decorate))
+            });
+            touched.filter_map(|q| self.too_old.get(&q).copied()).reduce(|a, b| a && b)
         };
-        let (kept, refused): (Vec<_>, Vec<_>) = targets.iter().partition(|&&t| !needs_too_old(t));
-        if refused.is_empty() {
-            return false;
-        }
-        for p in refused {
-            let _ = self.out.send(Out::Refused(p));
-        }
-        *targets = kept;
-        true
+        let asked = targets.len();
+        targets.retain(|&t| match in_reach(t) {
+            None => true,
+            Some(later) => {
+                let _ = self.out.send(Out::Refused(t, later));
+                false
+            }
+        });
+        targets.len() < asked
     }
 
     fn conv(&self) -> Conv<'_> {
@@ -1218,7 +1220,7 @@ impl Worker {
                 s.dirty |= s.stage < Stage::Full && self.dg.refresh_placement_state(&mut s.c);
                 continue;
             }
-            if self.too_old.contains(&q) {
+            if self.too_old.contains_key(&q) {
                 continue;
             }
             if let Some(s) = self.saved_structures.get_mut(&q) {
@@ -1227,7 +1229,7 @@ impl Worker {
                 }
             } else {
                 // Something is on disk that is not ours to write over (empty status, unreadable).
-                if self.dim.load_raw("region", &[q]).iter().any(|(_, root)| root.is_some()) {
+                if self.dim.read_raw("region", &[q]).iter().any(|(_, root)| !matches!(root, Ok(None))) {
                     continue;
                 }
                 self.saved_structures.insert(q, self.dg.structures_nbt(q.0, q.1));
@@ -1442,15 +1444,14 @@ impl Worker {
         self.restore(list);
         let terrain: Vec<(i32, i32)> = list.iter().copied().filter(|p| !self.map.contains_key(p)).collect();
         {
-            let loaded = self.dim.load_raw("region", &terrain);
+            let loaded = self.dim.read_raw("region", &terrain);
             let conv = self.conv();
             let dimension = self.dim.name.as_str();
-            let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, nbt)| read_for_generation(&conv, dimension, p, nbt)).collect();
+            let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, raw)| read_for_generation(&conv, dimension, p, raw)).collect();
             drop(conv);
             for DiskRead { pos: p, usable, saved_starts, converted, too_old } in read {
-                // What may be sound was read as absent: left alone all the same.
-                if too_old || (usable.is_none() && self.dim.failed_reads.take_maybe_sound(p)) {
-                    self.too_old.insert(p);
+                if let Some(later) = too_old {
+                    self.too_old.insert(p, later);
                     continue;
                 }
                 // The disk gave it this time.
@@ -1733,7 +1734,7 @@ pub fn generate_now(
                 }
             }
             Out::Disabled(e) => return Err(e),
-            Out::Batch(_) | Out::ChangesApplied(_) | Out::Refused(_) => {}
+            Out::Batch(_) | Out::ChangesApplied(_) | Out::Refused(..) => {}
         }
     }
     Ok((full, protos))
@@ -1822,6 +1823,8 @@ impl crate::server::Server {
         let mut disabled = None;
         let mut arrived: Vec<((i32, i32), Vec<Nbt>)> = Vec::new();
         let mut relit: Vec<Relit> = Vec::new();
+        // Chunks that fill a place left empty because the disk had failed.
+        let mut late: Vec<(i32, i32)> = Vec::new();
         // Changes the light taken below lacks: they reached the thread after it computed it.
         let mut missed_changes: Vec<[i32; 3]> = Vec::new();
         // The channel is read again only after that join: an output that arrives once the first
@@ -1833,6 +1836,9 @@ impl crate::server::Server {
                     g.block_changes.sent_not_applied_around(p, &mut missed_changes);
                     g.pending.remove(&p);
                     self.chunks.insert(p, Some(c));
+                    if self.unread.chunks.remove(&p) {
+                        late.push(p);
+                    }
                     arrived.push((p, ents));
                 }
                 Out::Relight(p, sky, block) => {
@@ -1848,9 +1854,15 @@ impl crate::server::Server {
                     }
                 }
                 Out::Disabled(e) => disabled = Some(e),
-                Out::Refused(p) => {
-                    eprintln!("singleplayer: chunk {p:?} not generated: next to a chunk that cannot be read here");
+                Out::Refused(p, later) => {
                     g.pending.remove(&p);
+                    let asked_again = self.unread.chunks.remove(&p);
+                    if later {
+                        self.unread.chunks.insert(p);
+                    }
+                    if !(asked_again && later) {
+                        eprintln!("singleplayer: chunk {p:?} not generated: next to a chunk that cannot be read here");
+                    }
                 }
                 Out::Batch(s) => g.seen = g.seen.max(s),
             }
@@ -1870,6 +1882,7 @@ impl crate::server::Server {
             arrived.iter().for_each(|(p, _)| crate::mem_stats::full_arrived(*p));
         }
         self.gen_arrived(arrived, relit, missed_changes);
+        self.send_again(&late);
         if !protos.is_empty() || ack.is_some() {
             let dir = self.dim.region_dir();
             let jobs = protos
@@ -2038,19 +2051,27 @@ struct DiskRead {
     saved_starts: Option<Nbt>,
     /// Converted from an older data version: to be written back.
     converted: bool,
-    /// Older than the conversion covers, or newer than this program and not readable by it: never
-    /// generated over nor written.
-    too_old: bool,
+    /// Older than the conversion covers, newer than this program and not readable by it, or not
+    /// given though it may be sound: never generated over nor written. Whether a later read may
+    /// give it.
+    too_old: Option<bool>,
 }
 
-/// Reads disk chunk `pos` (`nbt`, absent: `None`) of `dimension`, converted first when older.
-fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), nbt: Option<Nbt>) -> DiskRead {
-    let mut read = DiskRead { pos, usable: None, saved_starts: None, converted: false, too_old: false };
-    let Some(mut root) = nbt else { return read };
+/// Reads disk chunk `pos` of `dimension`, converted first when older.
+fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), raw: crate::world::RawRead) -> DiskRead {
+    let mut read = DiskRead { pos, usable: None, saved_starts: None, converted: false, too_old: None };
+    let mut root = match raw {
+        Ok(Some(root)) => root,
+        Ok(None) => return read,
+        Err(why) => {
+            read.too_old = why.may_be_sound().then(|| why.may_pass());
+            return read;
+        }
+    };
     match crate::chunk::upgrade(&mut root, dimension) {
         Ok(converted) => read.converted = converted,
         Err(_) => {
-            read.too_old = true;
+            read.too_old = Some(false);
             return read;
         }
     }
@@ -2059,7 +2080,8 @@ fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), nbt: O
     // Not usable: made again, unless a newer version wrote it and there is more to it than an
     // unfinished generation.
     let newer = || crate::nbtio::int(&root, "DataVersion").is_some_and(|v| v > i64::from(crate::chunk::DATA_VERSION));
-    read.too_old = read.usable.is_none() && newer() && !crate::generation_nbt::before_terrain(&root);
+    let kept = read.usable.is_none() && newer() && !crate::generation_nbt::before_terrain(&root);
+    read.too_old = kept.then_some(false);
     read
 }
 

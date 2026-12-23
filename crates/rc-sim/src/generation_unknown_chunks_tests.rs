@@ -15,8 +15,9 @@ fn region_folder(world: &Path) -> std::path::PathBuf {
     crate::world::dimension_dir(world, "minecraft:overworld").join("region")
 }
 
-/// What the generation makes, refuses and writes for `targets`, in that order.
-type Outcome = [Vec<(i32, i32)>; 3];
+/// What the generation makes, refuses and writes for `targets`, in that order, then what it refuses
+/// for the time being only.
+type Outcome = [Vec<(i32, i32)>; 4];
 
 fn generate(w: &mut super::Worker, rx: &crossbeam_channel::Receiver<Out>, targets: &[(i32, i32)]) -> Outcome {
     w.process(targets);
@@ -25,7 +26,12 @@ fn generate(w: &mut super::Worker, rx: &crossbeam_channel::Receiver<Out>, target
     for out in rx.try_iter() {
         match out {
             Out::Full(c, _) => outcome[0].push((c.x, c.z)),
-            Out::Refused(p) => outcome[1].push(p),
+            Out::Refused(p, later) => {
+                outcome[1].push(p);
+                if later {
+                    outcome[3].push(p);
+                }
+            }
             Out::Proto(p, _) => outcome[2].push(p),
             _ => {}
         }
@@ -43,8 +49,9 @@ fn chunks_in_an_unknown_compression_are_never_generated_over() {
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     let region = region_folder(&dir).join(region_name(1, 0));
     raw_region(&region, &[(local_index(1, 0), 9, b"unknown", None)]);
-    let [made, refused, written] = generate(&mut w, &rx, &[(0, 0), (30, 0)]);
+    let [made, refused, written, later] = generate(&mut w, &rx, &[(0, 0), (30, 0)]);
     assert_eq!(refused, [(0, 0)], "the chunk whose generation reaches the unknown one is refused");
+    assert!(later.is_empty(), "asked again for nothing: {later:?}");
     assert_eq!(made, [(30, 0)], "only the distant chunk is made");
     assert!(!written.contains(&(1, 0)), "the unknown chunk was made again and written");
     drop(w);
@@ -90,12 +97,13 @@ fn chunks_the_disk_failed_to_give_are_never_generated_over() {
     raw_region(&whole, &[(local_index(110, 10), 9, b"unknown", None)]);
     let held = [hold(&external), hold(&whole)];
     if held.iter().all(Option::is_some) {
-        let [made, refused, written] = generate(&mut w, &rx, &[(0, 0), (30, 0), (100, 0)]);
+        let [made, refused, written, later] = generate(&mut w, &rx, &[(0, 0), (30, 0), (100, 0)]);
         assert_eq!(refused, [(0, 0), (100, 0)], "the chunks whose generation reaches what the disk failed to give");
+        assert_eq!(later, refused, "to be asked for again");
         assert_eq!(made, [(30, 0)], "only the distant chunk is made");
         assert!(!written.iter().any(|&(x, _)| x == 1 || x >= 96), "made again and written: {written:?}");
         drop(held);
-        let [made, refused, _] = generate(&mut w, &rx, &[(0, 0), (100, 0)]);
+        let [made, refused, ..] = generate(&mut w, &rx, &[(0, 0), (100, 0)]);
         assert_eq!((made.len(), refused.len()), (2, 0), "the disk gives them now");
     }
     drop(w);
@@ -113,7 +121,7 @@ fn unreadable_chunks_of_a_newer_version_are_never_generated_over() {
     let streams = saved.map(|(p, status)| (local_index(p.0, p.1), stream(&newer(p, status))));
     let chunks: Vec<_> = streams.iter().map(|(i, s)| (*i, 2, &s[..], None)).collect();
     raw_region(&region_folder(&dir).join(region_name(1, 0)), &chunks);
-    let [made, refused, written] = generate(&mut w, &rx, &[(0, 0), (12, 0), (24, 0)]);
+    let [made, refused, written, _] = generate(&mut w, &rx, &[(0, 0), (12, 0), (24, 0)]);
     assert_eq!(refused, [(0, 0), (12, 0)]);
     assert_eq!(made, [(24, 0)]);
     assert!(!written.contains(&(1, 0)) && !written.contains(&(13, 0)), "made again and written: {written:?}");
@@ -167,7 +175,7 @@ fn a_chunk_with_unknown_blocks_or_biomes_is_kept() {
         f.write(local_index(p.0, p.1), p.0, p.1, &crate::nbtio::encode_root(root)).expect("written");
     }
     f.close().expect("closed");
-    let [made, _, written] = generate(&mut w, &rx, &[(0, 0), (12, 0), (24, 0)]);
+    let [made, _, written, _] = generate(&mut w, &rx, &[(0, 0), (12, 0), (24, 0)]);
     assert_eq!(made.len(), 3);
     for (p, _) in &roots {
         assert!(!written.contains(p), "finished chunk {p:?} made again and written");

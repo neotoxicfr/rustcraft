@@ -25,6 +25,8 @@ mod tests_command_relay;
 #[cfg(test)]
 mod tests_dimensions; // players of different worlds: presence, cracks, tracking and world events
 #[cfg(test)]
+mod tests_ecarts_m24; // a chunk read late reaches every player of its world
+#[cfg(test)]
 mod tests_commands_reach_guests; // selectors, player commands, whispers, bars, chat tags, arrival scoreboard
 #[cfg(test)]
 mod tests_shared_vehicles; // host and guest on one camel, in one boat: an entry and a seat each

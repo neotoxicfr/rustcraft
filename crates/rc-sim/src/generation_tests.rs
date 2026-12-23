@@ -175,7 +175,7 @@ fn neighbour_light_leaves_before_the_new_chunks() {
             Out::Disabled(e) => format!("disabled {e}"),
             Out::Batch(s) => format!("batch {s}"),
             Out::ChangesApplied(n) => format!("seen {n}"),
-            Out::Refused(p) => format!("refused {} {}", p.0, p.1),
+            Out::Refused(p, _) => format!("refused {} {}", p.0, p.1),
         })
         .collect();
     let relight = kinds.iter().position(|k| k == "relight 0 0");
@@ -282,7 +282,7 @@ fn run(
                     }
                 }
                 Out::Disabled(e) => panic!("generation: {e}"),
-                Out::ChangesApplied(_) | Out::Refused(_) => {}
+                Out::ChangesApplied(_) | Out::Refused(..) => {}
                 Out::Batch(_) if disk == Disk::Slow => {}
                 // Everything before is written, acknowledged like `poll_gen` (and `chunk_jobs`).
                 Out::Batch(s) => {

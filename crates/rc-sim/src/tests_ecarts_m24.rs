@@ -416,8 +416,9 @@ fn a_failed_chunk_write_tells_the_host() {
 }
 
 /// A chunk whose stream is damaged: the host is told for each folder, and the entities that could
-/// not be read are not written over by the next save. What the game takes as absent (unknown
-/// compression, length beyond the sectors) is not reported.
+/// not be read are not written over by the next save, even when something of this session lies there.
+/// What the game takes as absent (unknown compression, length beyond the sectors) is not reported,
+/// but its entities are kept all the same.
 #[test]
 fn an_unreadable_chunk_tells_the_host() {
     let (mut p, dir) = crate::tests_g3f13::open("m24-read-failure");
@@ -432,10 +433,11 @@ fn an_unreadable_chunk_tells_the_host() {
     told.sort();
     let told_for = |storage| (true, "minecraft:overworld".to_owned(), storage, FAR);
     assert_eq!(told, ["chunk", "entities", "poi"].map(told_for));
-    let stone = stone();
-    p.s.spawn_item([f64::from(FAR.0 * 16) + 0.5, 64.0, 0.5], [0.0; 3], stone, 0);
+    for chunk in [FAR, next] {
+        p.s.spawn_item([f64::from(chunk.0 * 16) + 0.5, 64.0, 0.5], [0.0; 3], stone(), 0);
+    }
     p.s.save(true);
-    assert_eq!(std::fs::read(far_region(&dir, "entities")).expect("entities"), before);
+    assert!(std::fs::read(far_region(&dir, "entities")).expect("entities") == before, "entity file written over");
     crate::tests_g3f13::finish(p, dir);
 }
 
@@ -466,6 +468,168 @@ fn a_region_file_that_does_not_open_is_not_made_again() {
     crate::tests_g3f13::finish(p, dir);
 }
 
+fn turn_at(p: &mut crate::blocks::probe::Probe, tick: u64) {
+    p.s.turn_without_sleep = true;
+    p.s.tick = tick - 1;
+    let now = std::time::Instant::now();
+    assert!(p.s.run_turn(&mut crate::tickrate::Schedule::new(now), &mut now.clone()));
+    assert_eq!(p.s.tick, tick);
+}
+
+/// Chunks sent to the client since the last call.
+fn chunks_sent(p: &mut crate::blocks::probe::Probe) -> Vec<(i32, i32)> {
+    let of = |e| if let rc_client::Event::Chunk(c) = e { Some((c.x, c.z)) } else { None };
+    p.take_events().into_iter().filter_map(of).collect()
+}
+
+/// Region files held for a moment while the player looks at their chunks: a hole, told once, then the
+/// chunk and its entities come back on the player's screen without the world being left, the chunks
+/// refused for being next to it are made, and its entities are saved again with what came there in
+/// the meantime. The hole stayed until the world was opened again, and so did the ban on saving.
+#[test]
+fn chunks_the_disk_failed_to_give_come_back() {
+    use crate::unread_chunks::READ_AGAIN_TICKS;
+    let (mut p, dir) = crate::tests_g3f13::open("m24-held-then-freed");
+    let mut saved = p.s.chunks.get(&(0, 0)).and_then(Option::as_deref).expect("chunk of the spawn").clone();
+    (saved.x, saved.z) = FAR;
+    let x = f64::from(FAR.0 * 16);
+    let chest = [("id", text("minecraft:chest")), ("x", Nbt::Int(FAR.0 * 16 + 5)), ("y", Nbt::Int(-60)), ("z", Nbt::Int(7))];
+    saved.block_entities = vec![compound(&chest)];
+    let mut root = saved.encode(&p.s.data, &p.s.states, p.s.dim.height, p.s.time).expect("encoded");
+    nbtio::set(&mut root, "xPos", Nbt::Int(FAR.0));
+    nbtio::set(&mut root, "zPos", Nbt::Int(FAR.1));
+    let entity = |id: &str, more: (&str, Nbt)| {
+        let pos = [x + 0.5, -60.0, 0.5].map(Nbt::Double).to_vec();
+        compound(&[("id", text(id)), ("Pos", Nbt::List(pos)), more])
+    };
+    let diamond = compound(&[("id", text("minecraft:diamond")), ("count", Nbt::Int(1))]);
+    let display = |tag: &str| entity("minecraft:text_display", ("Tags", Nbt::List(vec![text(tag)])));
+    let cow = entity("minecraft:cow", ("PersistenceRequired", Nbt::Byte(1)));
+    let entities = compound(&[
+        ("DataVersion", Nbt::Int(DATA_VERSION)),
+        ("Position", Nbt::IntArray(vec![FAR.0, FAR.1])),
+        ("Entities", Nbt::List(vec![entity("minecraft:item", ("Item", diamond)), display("old"), cow])),
+    ]);
+    for (folder, root) in [("region", &root), ("entities", &entities)] {
+        let path = far_region(&dir, folder);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        let mut r = RegionFile::open_or_create(&path).expect("region");
+        r.write(local_index(FAR.0, FAR.1), FAR.0, FAR.1, &nbtio::encode_root(root)).expect("written");
+        r.close().expect("closed");
+    }
+    let before = std::fs::read(far_region(&dir, "entities")).expect("entities");
+    let held = ["region", "entities"].map(|folder| hold(&far_region(&dir, folder)));
+    if held.iter().any(Option::is_none) {
+        return crate::tests_g3f13::finish(p, dir);
+    }
+    // Not saved, and next to the held file.
+    let refused = (FAR.0 - 1, FAR.1);
+    let there = |p: &crate::blocks::probe::Probe, at| p.s.chunks.get(&at).is_some_and(Option::is_some);
+    p.s.pos = [x + 8.0, -60.0, 14.0];
+    p.s.view = 2;
+    p.s.update_tracking();
+    let asked = p.s.queue.clone();
+    assert!(asked.contains(&FAR) && asked.contains(&refused));
+    p.s.load_now(&asked);
+    p.s.send_chunks();
+    let sent = chunks_sent(&mut p);
+    assert!(!sent.is_empty() && !sent.contains(&FAR) && !sent.contains(&refused), "{sent:?}");
+    let told = failures(&mut p);
+    for storage in ["chunk", "entities"] {
+        let far = (true, "minecraft:overworld".to_owned(), storage, FAR);
+        assert_eq!(told.iter().filter(|f| **f == far).count(), 1, "{storage}: {told:?}");
+    }
+    // What comes there in the meantime.
+    p.s.spawn_item([x + 0.5, -60.0, 0.5], [0.0; 3], stone(), 0);
+    p.s.entities.entry(FAR).or_default().push((1_000_000, display("new")));
+    // Read again while the files are still held: nothing changes and nothing more is told.
+    turn_at(&mut p, READ_AGAIN_TICKS);
+    p.s.load_now(&asked);
+    assert!(!there(&p, FAR) && !there(&p, refused));
+    // The turn loads a little farther than the view: told for the first time there.
+    assert!(failures(&mut p).iter().all(|(.., chunk)| !asked.contains(chunk)), "told twice");
+    p.s.save(false);
+    drop(held);
+    // Between two attempts, no read.
+    turn_at(&mut p, READ_AGAIN_TICKS + 1);
+    assert!(!there(&p, FAR), "read at every tick");
+    assert!(std::fs::read(far_region(&dir, "entities")).expect("entities") == before, "entity file written over");
+    let _ = p.take_events();
+    turn_at(&mut p, 2 * READ_AGAIN_TICKS);
+    let c = p.s.chunks.get(&FAR).and_then(Option::as_deref).expect("the chunk is back");
+    assert_eq!(c.block_entities.len(), 1, "new terrain made over the saved one");
+    let lives_there = |m: &crate::mobs::mob::Mob| (m.pos()[0].floor() as i32) >> 4 == FAR.0 && (m.pos()[2].floor() as i32) >> 4 == FAR.1;
+    assert!(p.s.mobs.list.iter().any(lives_there), "its animal does not live");
+    p.s.load_now(&asked);
+    p.s.send_chunks();
+    let sent = chunks_sent(&mut p);
+    assert!(there(&p, refused), "chunk next to it still refused");
+    assert!(sent.contains(&FAR) && sent.contains(&refused), "the player still sees a hole: {sent:?}");
+    assert_eq!(failures(&mut p), []);
+    // Farther than the view, the generation may still be at work.
+    let unread = &p.s.unread;
+    assert!(unread.entities.is_empty() && !asked.iter().any(|at| unread.chunks.contains(at)), "{unread:?}");
+    p.s.save(true);
+    let saved = p.s.dim.load_raw("entities", &[FAR]).pop().and_then(|(_, n)| n).expect("entities saved");
+    let name = |e: &Nbt| {
+        let item = e.get("Item").and_then(|i| i.get("id")).and_then(Nbt::as_str);
+        let tag = nbtio::list(e.get("Tags")).first().and_then(Nbt::as_str);
+        item.or(tag).or_else(|| e.get("id").and_then(Nbt::as_str)).unwrap_or_default().to_owned()
+    };
+    let mut names: Vec<String> = nbtio::list(saved.get("Entities")).iter().map(name).collect();
+    names.sort();
+    assert_eq!(names, ["minecraft:cow", "minecraft:diamond", "minecraft:stone", "new", "old"]);
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// The same in a world nobody stands in: its chunks not read stay with it and are read again too.
+#[test]
+fn chunks_of_another_world_are_read_again_too() {
+    use crate::dims::NETHER;
+    let (mut p, dir) = crate::tests_g3f13::open("m24-held-nether");
+    let paths = ["region", "entities"].map(|folder| dimension_folder(&dir, NETHER, folder).join("r.10.0.mca"));
+    for path in &paths {
+        raw_region(path, &[(local_index(FAR.0, FAR.1), 9, b"unknown", None)]);
+    }
+    let held = paths.each_ref().map(|path| hold(path));
+    if held.iter().all(Option::is_some) {
+        p.s.in_world(NETHER, |s| s.load_now(&[FAR]));
+        let unread = |p: &mut crate::blocks::probe::Probe| {
+            p.s.in_world(NETHER, |s| (s.unread.chunks.contains(&FAR), s.unread.entities.contains(&FAR)))
+        };
+        assert_eq!(unread(&mut p), (true, true));
+        assert!(p.s.unread.chunks.is_empty() && p.s.unread.entities.is_empty(), "mixed with those of the overworld");
+        p.s.tick = crate::unread_chunks::READ_AGAIN_TICKS;
+        p.s.read_failed_chunks_again();
+        assert_eq!(unread(&mut p), (true, true));
+        drop(held);
+        p.s.read_failed_chunks_again();
+        // Read, in a compression this program does not know: left alone for good.
+        assert_eq!(unread(&mut p), (false, false));
+        assert!(p.s.in_world(NETHER, |s| s.too_old_entity_chunks.contains(&FAR)));
+    }
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// A treasure map whose structure starts in a chunk that could not be read: the map is made, the chunk
+/// stays as it is on the disk. An unfinished chunk holding the structure alone was written over it.
+#[test]
+fn a_map_never_writes_over_a_chunk_that_cannot_be_read() {
+    let (mut s, dir) = crate::portal_tests::open_new_world("m24-map", 20_261_018).expect("26.3 data");
+    let wanted = vec!["minecraft:buried_treasure".to_owned()];
+    let search = |s: &mut crate::server::Server, mark| s.structure_search_ref(&wanted, [0, 64, 0], 100, mark).expect("treasure").0;
+    let at = search(&mut s, false);
+    let (cx, cz) = (at[0] >> 4, at[2] >> 4);
+    let path = s.dim.region_path("region", (cx, cz));
+    raw_region(&path, &[(local_index(cx, cz), 9, b"unknown", None)]);
+    assert_eq!(search(&mut s, true), at);
+    s.save(true);
+    let read = s.dim.read_raw("region", &[(cx, cz)]);
+    assert_eq!(read, [((cx, cz), Err(Unreadable::Compression(9)))], "written over");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Every way of reading a region file that does not open gives the same error.
 #[test]
 fn a_region_file_that_does_not_open_reads_the_same_for_every_plan() {
@@ -478,8 +642,8 @@ fn a_region_file_that_does_not_open_reads_the_same_for_every_plan() {
         for plan in [LoadPlan::OLD, own_files, LoadPlan { off_pool: false, ..now }, now] {
             let read = p.s.dim.load_split_with(&[FAR], &p.s.data, &p.s.states, usize::MAX, plan);
             assert!(matches!(&read[..], [(FAR, Load::Unreadable(Unreadable::Io(_)))]), "{plan:?}: {read:?}");
-            assert_eq!(p.s.dim.load_raw_split_with("region", &[FAR], usize::MAX, plan), [(FAR, None)]);
-            assert!(p.s.dim.failed_reads.take_maybe_sound(FAR), "{plan:?}: not protected from the generation");
+            let raw = p.s.dim.load_raw_split_with("region", &[FAR], usize::MAX, plan);
+            assert!(matches!(&raw[..], [(FAR, Err(Unreadable::Io(_)))]), "{plan:?}: {raw:?}");
         }
         let one = p.s.dim.load_one(FAR, &p.s.data, &p.s.states);
         assert!(matches!(one, Load::Unreadable(Unreadable::Io(_))), "{one:?}");

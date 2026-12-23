@@ -30,6 +30,8 @@ pub enum Unreadable {
     /// Unknown or unsupported compression (custom).
     Compression(u8),
     Inflate(String),
+    /// The stream is whole, what it holds is not a chunk.
+    Damaged(String),
 }
 
 impl std::fmt::Display for Unreadable {
@@ -40,6 +42,7 @@ impl std::fmt::Display for Unreadable {
             Unreadable::NoExternal => f.write_str("external stream missing"),
             Unreadable::Compression(t) => write!(f, "compression {t} not supported"),
             Unreadable::Inflate(e) => write!(f, "decompression: {e}"),
+            Unreadable::Damaged(e) => f.write_str(e),
         }
     }
 }
@@ -54,7 +57,12 @@ impl Unreadable {
     /// The data itself is not known to be damaged: the disk failed, or a server with its own
     /// compression wrote it.
     pub(crate) fn may_be_sound(&self) -> bool {
-        matches!(self, Unreadable::Io(_) | Unreadable::Compression(_))
+        self.may_pass() || matches!(self, Unreadable::Compression(_))
+    }
+
+    /// The disk failed, or another program holds the file: a later read may give the chunk.
+    pub(crate) fn may_pass(&self) -> bool {
+        matches!(self, Unreadable::Io(_))
     }
 }
 

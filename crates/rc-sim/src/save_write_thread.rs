@@ -187,7 +187,7 @@ impl WriteThread {
                 self.stats.region_writes += t.elapsed();
                 if let Err(e) = &result {
                     let error = e.to_string();
-                    self.failed.note(FailedChunk { region: path, chunk: (cx, cz), load: false, used: false, error });
+                    self.failed.note(FailedChunk { region: path, chunk: (cx, cz), load: false, error });
                 }
                 result
             }

@@ -829,6 +829,7 @@ fn read_entity_ids_do_not_depend_on_batches() {
                 entities: batch.iter().map(|&c| (c, Some(ents(c)))).collect(),
                 poi: Vec::new(),
                 too_old_entities: Vec::new(),
+                unread: Vec::new(),
             };
             p.s.adopt_read(batch, read);
         }

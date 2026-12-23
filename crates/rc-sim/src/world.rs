@@ -81,9 +81,12 @@ pub enum Load {
 /// What a world saves of one chunk, in its three region folders.
 pub(crate) struct Saved {
     pub(crate) chunk: Load,
-    pub(crate) entities: Option<rc_proto::nbt::Nbt>,
-    pub(crate) poi: Option<rc_proto::nbt::Nbt>,
+    pub(crate) entities: RawRead,
+    pub(crate) poi: RawRead,
 }
+
+/// Raw compound of a chunk of one region folder: `None` when nothing is saved there.
+pub(crate) type RawRead = Result<Option<Nbt>, Unreadable>;
 
 #[derive(Clone)]
 pub struct Dimension {
@@ -175,37 +178,27 @@ impl Dimension {
     /// A chunk of the folder `sub` that could not be read, noted for the player.
     pub(crate) fn note_failed_read(&self, sub: &str, chunk: (i32, i32), error: String) {
         let region = self.region_path(sub, chunk);
-        self.failed_reads.note(FailedChunk { region, chunk, load: true, used: false, error });
+        self.failed_reads.note(FailedChunk { region, chunk, load: true, error });
     }
 
-    /// The raw compound a read of the folder `sub` gave: absent, unreadable or damaged, `None`. The
-    /// last two are noted for the player, except for block chunks (their loading does it, the
-    /// generation thread only looks at them).
-    fn raw_chunk(&self, sub: &str, p: (i32, i32), read: Result<Option<ParsedRoot>, Unreadable>) -> Option<Nbt> {
-        let error = match read {
-            Ok(None) => return None,
+    /// The raw compound a read of the folder `sub` gave.
+    fn raw_chunk(&self, sub: &str, p: (i32, i32), read: Result<Option<ParsedRoot>, Unreadable>) -> RawRead {
+        match read {
+            Ok(None) => Ok(None),
             Ok(Some(Ok(mut root))) => {
                 if sub == "region" {
                     chunk::settle_at(&mut root, p);
                 }
-                return Some(root);
+                Ok(Some(root))
             }
-            Ok(Some(Err(e))) => e.to_string(),
+            Ok(Some(Err(e))) => Err(Unreadable::Damaged(e.to_string())),
             Err(e) => {
-                if sub == "region" && e.may_be_sound() {
-                    self.failed_reads.note_maybe_sound(p);
-                }
                 if e.counts_as_absent() {
                     eprintln!("chunk {p:?} of {}: {e}, taken as absent", self.dir.join(sub).display());
-                    return None;
                 }
-                e.to_string()
+                Err(e)
             }
-        };
-        if sub != "region" {
-            self.note_failed_read(sub, p, error);
         }
-        None
     }
 
     /// Renames the dimension in a test (its day cycle is read again).
@@ -368,21 +361,27 @@ impl Dimension {
         tasks.into_par_iter().flat_map_iter(|(r, list)| read_list(r, &list)).collect()
     }
 
-    /// Raw compounds of a region folder (`entities`, `poi`), one task per region. Lists are only
-    /// read here by the generation thread: work of the background, left on the shared pool.
+    /// Raw compounds of a region folder, one task per region; `None`: absent or unreadable. For
+    /// those who write over what they do not find: [`Dimension::read_raw`].
     pub fn load_raw(&self, sub: &str, chunks: &[(i32, i32)]) -> Vec<((i32, i32), Option<rc_proto::nbt::Nbt>)> {
+        self.read_raw(sub, chunks).into_iter().map(|(p, raw)| (p, raw.ok().flatten())).collect()
+    }
+
+    /// Like [`Dimension::load_raw`], with why a chunk could not be read. Lists are only read here by
+    /// the generation thread: work of the background, left on the shared pool.
+    pub(crate) fn read_raw(&self, sub: &str, chunks: &[(i32, i32)]) -> Vec<((i32, i32), RawRead)> {
         let plan = LoadPlan { off_pool: false, ..LoadPlan::from_switches() };
         self.load_raw_split_with(sub, chunks, usize::MAX, plan)
     }
 
-    /// Like [`Dimension::load_raw`], regions split as in [`Dimension::load_split_with`].
+    /// Like [`Dimension::read_raw`], regions split as in [`Dimension::load_split_with`].
     pub(crate) fn load_raw_split_with(
         &self,
         sub: &str,
         chunks: &[(i32, i32)],
         per_task: usize,
         plan: LoadPlan,
-    ) -> Vec<((i32, i32), Option<rc_proto::nbt::Nbt>)> {
+    ) -> Vec<((i32, i32), RawRead)> {
         let dir = self.dir.join(sub);
         let tasks = tasks_by_region(chunks, per_task);
         if !plan.shared_handle {
@@ -395,7 +394,7 @@ impl Dimension {
                         .map(|(x, z)| {
                             let read = match file.as_mut() {
                                 Ok(Some(f)) => f.read(local_index(x, z), x, z),
-                                Ok(None) => return ((x, z), None),
+                                Ok(None) => return ((x, z), Ok(None)),
                                 Err(e) => Err(e.clone()),
                             };
                             let read = read.map(|b| b.map(|b| crate::nbtio::parse_root(&b)));

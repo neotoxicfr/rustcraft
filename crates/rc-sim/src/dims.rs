@@ -64,6 +64,7 @@ pub(crate) struct World {
     pub kept_index: crate::commands::kept_entity_index::KeptEntityIndex,
     /// Entity chunks too old to convert, or damaged, parked with the entities.
     pub too_old_entity_chunks: hashbrown::HashSet<(i32, i32)>,
+    pub(crate) unread: crate::unread_chunks::UnreadChunks,
     pub bs: crate::blocks::level::Sim,
     pub generator: Option<crate::generation::Gen>,
     /// Mobs (only the list, the arrows, the chunks read and the world's random draw are used).
@@ -593,6 +594,7 @@ impl Server {
         swap(&mut self.entities, &mut w.entities);
         swap(&mut self.kept_index, &mut w.kept_index);
         swap(&mut self.too_old_entity_chunks, &mut w.too_old_entity_chunks);
+        swap(&mut self.unread, &mut w.unread);
         swap(&mut self.bs, &mut w.bs);
         swap(&mut self.generator, &mut w.generator);
         swap(&mut self.mobs.list, &mut w.mobs.list);
@@ -733,6 +735,7 @@ impl Server {
             entities: HashMap::new(),
             kept_index: Default::default(),
             too_old_entity_chunks: Default::default(),
+            unread: Default::default(),
             bs: crate::blocks::level::Sim::new(&self.data),
             mobs: Box::default(),
             deco: Box::default(),

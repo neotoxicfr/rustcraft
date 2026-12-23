@@ -375,7 +375,7 @@ impl Server {
 
     /// Full save (§ 8). `wait`: closing, writes awaited and regions closed.
     pub(crate) fn save(&mut self, wait: bool) {
-        // First: the entity chunks that could not be read are not to be written over.
+        // Told now: the closing save is the last chance to.
         self.report_storage_failures();
         // Layers and dirty marks go to disk.
         self.join_light(crate::light_async::Site::Save);

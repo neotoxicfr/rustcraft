@@ -446,11 +446,18 @@ failure replacing the one shown. Its details go to
 - Reported: input/output errors, stream or NBT damaged, chunk in the wrong place.
 - Only logged, the chunk being taken as absent: header cut, length beyond the sectors, unknown
   compression, external stream missing. The `.dat` files are only logged too.
-- An entity chunk that could not be read is never written over.
+- An entity chunk that could not be read is never written over. Rust singleplayer: nor is one only
+  logged as above, which the game writes anew as soon as an entity lies there.
+- Points of interest that could not be read are found again from the blocks and saved, like the game:
+  only the claims of the villagers are lost.
 - Rust singleplayer: a block chunk that may be sound is never written over either (the game makes new
   terrain there), and the chunks whose generation reaches it are not made: unknown compression,
   input/output error, region file that is there but does not open (its chunks count as absent only
   when there is no such file, or a folder in its place), chunk of a newer version not readable here.
+- Rust singleplayer: what an input/output error kept from being read (blocks, entities, and the chunks
+  not made because of it) is read again every 100 ticks, without telling the host again. Once read, it
+  is sent to the players that have the place in view, its entities beside those that came there in the
+  meantime, and saved again like any other. Until then nothing that lies there is saved.
 - An unknown block is read as air and an unknown biome as the default one, by the generation of the
   neighbours too: the rest of the chunk is kept.
 - Less than 64 MiB left under the world: "low disk space" notification (`miscellaneous.md` § 5.7)

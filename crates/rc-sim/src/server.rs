@@ -239,9 +239,11 @@ pub struct Server {
     pub(crate) entities: HashMap<(i32, i32), Vec<(i32, Nbt)>>,
     /// Where each compound of `entities` sits, checked at every read (`kept_entity_index`).
     pub(crate) kept_index: crate::commands::kept_entity_index::KeptEntityIndex,
-    /// Entity chunks on disk older than the conversion covers, or damaged: their entities are not
-    /// read and their file is never written over.
+    /// Entity chunks on disk older than the conversion covers, or that could not be read: their
+    /// entities are not there and their file is never written over.
     pub(crate) too_old_entity_chunks: HashSet<(i32, i32)>,
+    /// Chunks the disk failed to give, read again now and then (`unread_chunks.rs`).
+    pub(crate) unread: crate::unread_chunks::UnreadChunks,
     pub(crate) next_entity: i32,
     pub(crate) paused: Arc<AtomicBool>,
     /// Save in progress (read by the client: indicator), reset to false by the write thread.
@@ -615,6 +617,7 @@ impl Server {
             entities: HashMap::new(),
             kept_index: Default::default(),
             too_old_entity_chunks: HashSet::new(),
+            unread: Default::default(),
             next_entity: 2,
             paused,
             saving: Arc::new(AtomicBool::new(false)),
@@ -1082,8 +1085,11 @@ impl Server {
         self.join_light(crate::light_async::Site::Adopt);
         #[cfg(test)]
         crate::loader::ADOPTED.with(|a| a.borrow_mut().extend_from_slice(missing));
+        // Those that fill a place left empty because the disk had failed.
+        let mut late = Vec::new();
         let mut generate = Vec::new();
         for (p, l) in read.chunks {
+            let settled = self.settle_unread_chunk(p, &l);
             let slot = match l {
                 Load::Loaded(c) => Some(c),
                 Load::Absent | Load::Skipped(crate::chunk::Skip::NotFull(_)) => {
@@ -1101,6 +1107,9 @@ impl Server {
                     None
                 }
             };
+            if settled && slot.is_some() {
+                late.push(p);
+            }
             self.chunks.insert(p, slot);
             self.import_chunk_ticks(p);
         }
@@ -1110,10 +1119,6 @@ impl Server {
         }
         if let Some(g) = &mut self.generator {
             g.want(generate);
-        }
-        for &p in &read.too_old_entities {
-            eprintln!("singleplayer: entities of chunk {p:?} ignored: data version older than the conversion covers");
-            self.too_old_entity_chunks.insert(p);
         }
         self.poi_loaded(read.poi); // F05: points of interest
         // Entities chunk by chunk in the order of the request, each chunk adopted before the next
@@ -1147,13 +1152,27 @@ impl Server {
                     *e = normal;
                 }
             }
+            let come_since = self.settle_unread_entities(p);
             self.entities.insert(p, list);
             if had_bolt {
                 // Written by an older Rustcraft: the chunk is saved again without them.
                 self.life.drop_chunks.insert(p);
             }
             self.adopt_entities_of(p);
+            if let Some(others) = come_since {
+                if self.entities.get(&p).is_some_and(|l| !l.is_empty()) {
+                    late.push(p);
+                }
+                self.keep_beside(p, others);
+            }
         }
+        // After the entities: what an earlier read could not give is settled by then.
+        for &p in &read.too_old_entities {
+            eprintln!("singleplayer: entities of chunk {p:?} ignored: data version older than the conversion covers");
+            self.too_old_entity_chunks.insert(p);
+        }
+        self.note_unread(&read.unread);
+        self.send_again(&late);
     }
 
     /// The entities read with chunk `p` made live (furnaces and brewing stands: with the other
@@ -1652,6 +1671,9 @@ impl Server {
         }
         // (3) chunks.
         self.update_tracking();
+        if !paused {
+            self.read_failed_chunks_again();
+        }
         self.poll_gen();
         self.stage_log.lap(TickStage::Tracking);
         // Batches finished during the tick: adopted right away, sent in this tick rather

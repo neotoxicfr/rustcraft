@@ -51,8 +51,6 @@ pub(crate) struct FailedChunk {
     pub region: PathBuf,
     pub chunk: (i32, i32),
     pub load: bool,
-    /// The chunk is used all the same: it was only stored in the place of another one.
-    pub used: bool,
     pub error: String,
 }
 
@@ -63,9 +61,6 @@ pub(crate) struct FailedChunks {
     /// Region file and position of the chunks known to be in the wrong place: the server may look
     /// at the same one again and again (the biome of a neighbour), it is told once.
     misplaced: Mutex<HashSet<(PathBuf, (i32, i32))>>,
-    /// Block chunks the disk failed to give, or in a compression this program does not know: what
-    /// they hold may be sound, the generation never makes a chunk over them.
-    maybe_sound: Mutex<HashSet<(i32, i32)>>,
 }
 
 impl FailedChunks {
@@ -83,16 +78,7 @@ impl FailedChunks {
             Some((x, z)) => format!("the chunk stored there is [{x}, {z}]"),
             None => "the chunk stored there does not say its position".into(),
         };
-        self.note(FailedChunk { region, chunk, load: true, used: true, error });
-    }
-
-    pub(crate) fn note_maybe_sound(&self, chunk: (i32, i32)) {
-        self.maybe_sound.lock().unwrap_or_else(PoisonError::into_inner).insert(chunk);
-    }
-
-    /// Whether the last read of this chunk noted it so; forgotten, the next read says it again.
-    pub(crate) fn take_maybe_sound(&self, chunk: (i32, i32)) -> bool {
-        self.maybe_sound.lock().unwrap_or_else(PoisonError::into_inner).remove(&chunk)
+        self.note(FailedChunk { region, chunk, load: true, error });
     }
 
     pub(crate) fn take(&self) -> Vec<FailedChunk> {
@@ -115,22 +101,12 @@ fn place_of(world: &Path, region: &Path) -> (String, &'static str) {
     (format!("{namespace}:{}", parts.collect::<Vec<_>>().join("/")), storage)
 }
 
-/// The entity chunks that could not be read are never written over: what they hold may still be
-/// saved by hand, and the game leaves them alone too.
-fn keep_unread_entities(kept: &mut HashSet<(i32, i32)>, failed: &[FailedChunk]) {
-    let unread = failed.iter().filter(|f| f.load && !f.used && f.region.parent().is_some_and(|d| d.ends_with("entities")));
-    kept.extend(unread.map(|f| f.chunk));
-}
-
 impl Server {
     /// Picks up the reads and writes that failed since the last call and tells the host.
     pub(crate) fn report_storage_failures(&mut self) {
         let mut failed = self.dim.failed_reads.take();
-        keep_unread_entities(&mut self.too_old_entity_chunks, &failed);
-        for w in &mut self.dims.parked {
-            let there = w.dim.failed_reads.take();
-            keep_unread_entities(&mut w.too_old_entity_chunks, &there);
-            failed.extend(there);
+        for w in &self.dims.parked {
+            failed.extend(w.dim.failed_reads.take());
         }
         if let Some(w) = &self.writer {
             failed.extend(w.failed.take());
