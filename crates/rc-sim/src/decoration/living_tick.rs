@@ -615,7 +615,8 @@ impl Server {
     pub(crate) fn living_takes_fall(&mut self, e: &Nbt, id: i32, dist: f64, mult: f64, dmg_ty: &str) {
         let stand = e.get("id").and_then(Nbt::as_str) == Some("minecraft:armor_stand");
         let ty = if stand { "minecraft:armor_stand" } else { "minecraft:mannequin" };
-        self.propagate_fall_to(&self.riders_of(id).to_vec(), dist, mult, dmg_ty);
+        let riders = self.riders_of(id).to_vec();
+        self.propagate_fall_to(&riders, dist, mult, dmg_ty);
         let safe = self.living_attribute(e, ty, "minecraft:safe_fall_distance", 3.0);
         let factor = self.living_attribute(e, ty, "minecraft:fall_damage_multiplier", 1.0);
         let dmg = ((dist + 1.0e-6 - safe) * mult * factor).floor() as i32;

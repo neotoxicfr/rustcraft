@@ -585,7 +585,7 @@ impl Server {
         m.mount.boarding_cooldown = 60;
         let at = self.other_pos(vid);
         let src = Src::Living(Ent::Mob(m.id));
-        self.game_event_src("minecraft:entity_dismount", at.unwrap_or(m.pos()), Some(src), None);
+        self.game_event_src("minecraft:entity_dismount", at.unwrap_or_else(|| m.pos()), Some(src), None);
         if !m.removed
             && let Some(at) = at
         {
@@ -631,7 +631,7 @@ impl Server {
 
     fn stand_off_mob(&self, id: i32, v: &Mob, (w, h): (f32, f32)) -> [f64; 3] {
         if v.removed {
-            let p = self.other_pos(id).unwrap_or(v.pos());
+            let p = self.other_pos(id).unwrap_or_else(|| v.pos());
             return [p[0], p[1].max(v.pos()[1]), p[2]];
         }
         self.dismount_location(v, w, &[(w, h)])
@@ -866,7 +866,8 @@ impl Server {
         {
             self.living_takes_fall(&n, id, dist, mult, ty);
         } else {
-            self.propagate_fall_to(&self.riders_of(id).to_vec(), dist, mult, ty);
+            let riders = self.riders_of(id).to_vec();
+            self.propagate_fall_to(&riders, dist, mult, ty);
         }
     }
 

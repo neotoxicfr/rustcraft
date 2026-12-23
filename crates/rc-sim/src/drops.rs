@@ -2031,7 +2031,7 @@ impl Server {
     /// of their list, then back) instead of cloned.
     fn entity_chunk_bytes(&mut self, c: (i32, i32), fresh: Vec<Nbt>) -> Vec<u8> {
         // Nor what rides (saved in its vehicle), nor the seat that leaves the world with its player.
-        let (rides, seat) = (&self.rides, self.deco.seat.and(self.player_root_vehicle()));
+        let (rides, seat) = (&self.rides, self.deco.seat.and_then(|_| self.player_root_vehicle()));
         let seat = seat.filter(|&id| self.leaves_under_player(id));
         let saved = |e: &(i32, Nbt)| {
             e.1.get("id").and_then(Nbt::as_str) != Some("minecraft:leash_knot")
