@@ -347,7 +347,7 @@ impl App {
             frozen: self.entities.me.as_ref().and_then(|e| e.meta_int(7)),
             in_portal: self.positioned
                 && self.env.game_mode != 3
-                && hud_more::in_portal(&self.data, |x, y, z| view.state(x, y, z), self.player.pos),
+                && hud_more::in_portal(&self.data, |x, y, z| view.state(x, y, z), &self.player.bounding_box()),
             // Keyboard-free test: RUSTCRAFT_JUMPTEST holds the mount jump charge.
             jump: (self.grabbed && self.binds.down(keys::JUMP))
                 || rc_data::env_flag!("RUSTCRAFT_JUMPTEST")
