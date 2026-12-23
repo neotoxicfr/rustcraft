@@ -1026,7 +1026,9 @@ impl Server {
             && !self.life.vit.dead
             && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| pb.intersects(&bb))
         {
-            self.hurt(ty, damage);
+            self.life.combat.direct = self.falling_name(crate::commands::loose_ents::Loose::Sim(e));
+            self.player_hurt_kb(ty, damage, Some((e.pos[0] - self.pos[0], e.pos[2] - self.pos[2])));
+            self.life.combat.direct = None;
         }
         if anvil && damage > 0.0 && self.bs.rng.next_float() < 0.05 + n as f32 * 0.05 {
             let next = match block.as_str() {

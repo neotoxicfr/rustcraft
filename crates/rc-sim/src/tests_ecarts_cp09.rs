@@ -270,6 +270,31 @@ fn a_death_names_the_thing_nobody_is_behind() {
     assert_eq!(told, "death.attack.arrow(S3)", "no thing: nothing named");
 }
 
+/// A block fallen on the head pushes the player like any blow, and the death message holds its name.
+/// Before: no push, no name.
+#[test]
+fn a_block_fallen_on_the_head_pushes_and_is_named() {
+    let (mut p, _dir) = new_world("cp09-anvil");
+    let mut falls = |health: f32| {
+        (p.s.life.vit.health, p.s.life.vit.cooldown, p.s.on_ground) = (health, 0, true);
+        p.s.mobs.player_vel = [0.0; 3];
+        let _ = run(
+            &mut p,
+            "summon falling_block 0.7 -57 0.5 {Time:1,BlockState:{Name:\"minecraft:pointed_dripstone\"},HurtEntities:1b,FallHurtAmount:1f,FallHurtMax:5}",
+        );
+        for _ in 0..30 {
+            p.s.tick_sim_entities();
+        }
+        (p.s.life.vit.health < health, p.s.mobs.player_vel, died_of(&p.take_events()))
+    };
+    let (hurt, pushed, _) = falls(20.0);
+    assert!(hurt, "setup: hurt by the fall");
+    assert!(pushed[0] < 0.0 && pushed[1] > 0.3, "away from the block and up: {pushed:?}");
+    let (_, _, told) = falls(1.0);
+    let name = "entity.minecraft.falling_block_type(block.minecraft.pointed_dripstone)";
+    assert_eq!(told, Some(format!("death.attack.fallingStalactite(S3;{name})")));
+}
+
 /// A teleport takes away the velocity the server holds for the player, but for what the client last
 /// moved by on the axes it keeps.
 #[test]
