@@ -336,7 +336,8 @@ Items drawn like item stacks (`items.md`), block light:
     section colour; "opaque beam" pipeline (no blending, depth written).
   - Halo: unrotated square of half-side `0.25 k`; `v` up to `h + (−1 + off)`; same colour with
     alpha 32/255; "translucent beam" pipeline (classic blending, no depth write).
-  - Texture `textures/entity/beacon/beacon_beam.png` repeated; full light; fog applied; no
+  - Texture `textures/entity/beacon/beacon_beam.png` repeated; full light; fog applied, by the
+    depth in front of the camera and not by the distance; no
     diffuse lighting.
 - The beacon block itself: block model.
 
