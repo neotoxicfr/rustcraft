@@ -5,10 +5,12 @@
 //! their sources (emission, sky columns), the neighbouring cells outside the zone keep their value
 //! and serve as seeds, then propagation by decreasing levels.
 
+mod entering;
 mod fast;
 mod full;
 mod received;
 #[doc(hidden)]
+pub use entering::{Lit, light_chunk_among};
 pub use full::FullOpts;
 pub use full::{Columns, LightSheets};
 pub use received::Received;

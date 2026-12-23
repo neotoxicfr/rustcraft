@@ -186,7 +186,7 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
 | `block_entities` | list | § 4.6 |
 | `block_ticks`, `fluid_ticks` | lists | § 4.7 |
 | `PostProcessing` | list of lists of `short` | one list per section (index 0 = lowest section); each `short` = packed local position `x | y << 4 | z << 8` of a block taken up once the chunk and its 8 neighbours are `full` (a fluid flows, another block recomputes its shape), in the list's order, duplicates included. Filled in a `full` chunk whose neighbours were never all there (edge of the explored area), empty lists afterwards |
-| `structures` | compound | `starts` (structure starts, by id) and `References` (by id, long array = packed chunks, `x` low bits / `z` high bits, containing the start) |
+| `structures` | compound | `starts` (structure starts, by id; read back: `generation-terrain.md` § 11.6) and `References` (by id, long array = packed chunks, `x` low bits / `z` high bits, containing the start) |
 | `entities` | list | **only** in non-`full` chunks (entities waiting for generation) |
 | a chunk's upgrade data, `blending_data`, `below_zero_retrogen` | compounds | optional, old worlds or generation blending |
 
@@ -247,9 +247,22 @@ in the low nibble. Absent ⇒ unknown (not "zero"). If `isLightOn` is absent, th
 official game recomputes all of the chunk's light on loading.
 Rust singleplayer: on reading, if `isLightOn` is 1, the stored light is sent as is to the client
 (format identical to `chunks.md` § "Chunk packet with light"); after block changes,
-the light is recomputed by the engine of `lighting.md`, then rewritten with `isLightOn = 1`. Acceptable
-fallback: write without `isLightOn` (the official game will repair it) — to be avoided, Rust singleplayer would
-then reread wrong light.
+the light is recomputed by the engine of `lighting.md`, then rewritten with `isLightOn = 1`.
+Without the mark (converted chunk, cached data erased by "Optimize World"), a finished chunk is lit
+as soon as it is read, with the neighbours that are loaded, and again as each of the others comes
+(`rc-sim/src/relight_on_load.rs`); it is marked, and saved, once its 8 neighbours are there. The
+game waits for the 8 first.
+- **What crosses the borders**: only light computed since the chunks were loaded. The chunk starts dark;
+  its own sources spread into it and into its neighbours, stopping at a cell that already has as much
+  light. The light a neighbour was read with does not come in: next to its torch, or under a roof open on
+  its side, the chunk keeps a **dark seam**, sent to the players and saved like that. Light a neighbour
+  received or computed since then does come in, and so does that of a neighbour just generated: a furnace
+  lit in the neighbour while the chunk still waits for its other neighbours keeps lighting it. Where the
+  light of the neighbour goes down, the game clears the cells and lets light in again; what they hold
+  afterwards comes in too, even if it was there before.
+- **How long the seam stays**: in the game, until a block whose light properties change next to it pulls
+  the light in, and only where that light reaches. Here the relight after a change computes its whole
+  zone (15 blocks around) again, so a change nearby is enough and the zone is complete.
 
 ### 4.5 Heightmaps
 `Heightmaps`: one long array per type. 256 columns, index `x + z · 16`, value = `y_free −
@@ -308,7 +321,8 @@ Root: `DataVersion`, `Sections` (compound indexed by the section Y as text: `"-4
 section `{ Valid: byte, Records: [{ pos: int[3], type: "minecraft:home", free_tickets: int }] }`.
 The official game only rebuilds a section **if `Valid` is 0 or if it is absent** (and the
 block section contains a "point of interest" state: beds, workstations, bell, beehives,
-Nether portal, lodestone…). Rust singleplayer rule: when a block change adds or removes a
+Nether portal, lodestone…). It walks the section along x, then up, then along z, and keeps the whole
+record of a position that still has such a state, even of another type; so does singleplayer. Rust singleplayer rule: when a block change adds or removes a
 point-of-interest state, write the matching `poi` section with `Valid = 0` (keeping its
 `Records`); the official game will fix it.
 

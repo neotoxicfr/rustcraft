@@ -92,7 +92,8 @@ fn pieces_in_a_converted_chunk_only_reach_the_regenerated_band() {
             coded(BBox::new([2, y, 2], [4, y + 2, 6]), corridor),
             coded(BBox::new([8, y, 4], [12, y + 4, 10]), CodedPiece::Stronghold(chest_corridor.clone())),
         ];
-        let start = Start { structure, cx: 1, cz: 0, pieces, bbox: BBox::new([2, y, 2], [12, y + 4, 10]) };
+        let start =
+            Start { structure, cx: 1, cz: 0, pieces, unread: Vec::new(), bbox: BBox::new([2, y, 2], [12, y + 4, 10]) };
         {
             let mut r = region(&dg, &mut chunks);
             let mut cx = Ctx::new(&mut r, &deco);

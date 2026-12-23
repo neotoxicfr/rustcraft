@@ -46,7 +46,7 @@ pub enum CodedPiece {
     Monument(Arc<crate::structure_monument::Monument>),
 }
 
-fn coded(id: &'static str, bbox: BBox, data: CodedPiece) -> Piece {
+pub(crate) fn coded(id: &'static str, bbox: BBox, data: CodedPiece) -> Piece {
     Piece::Coded { id, bbox, data: Arc::new(data) }
 }
 

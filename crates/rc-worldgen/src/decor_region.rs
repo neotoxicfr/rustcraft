@@ -164,7 +164,8 @@ pub struct DecoChunk {
     /// Chunk of an old converted world to regenerate below y = 0 (`below_zero_retrogen`): the
     /// decoration centred on it only writes into the −64..−1 band.
     pub retro: Option<Retro>,
-    /// Keys of the disk compound to keep as they are (`blending_data` of an old chunk).
+    /// Keys of the disk compound to keep as they are (`blending_data`, `UpgradeData` and
+    /// `InhabitedTime` of an old chunk).
     pub keep: Vec<(String, rc_proto::nbt::Nbt)>,
 }
 
@@ -173,6 +174,22 @@ pub struct DecoChunk {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Retro {
     pub missing_bedrock: Vec<u64>,
+    pub reached: OldStep,
+}
+
+/// How far the old version had taken the chunk (`target_status`). The regeneration is over as soon
+/// as the chunk gets back there: what follows is done as for any new chunk, over its whole height.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OldStep {
+    /// No terrain kept: only the biomes above 0 are, the whole terrain is made again.
+    NoTerrain,
+    /// Terrain without decoration: it receives one over its whole height, and its first animals.
+    Terrain,
+    /// Decorated, not finished: it receives its first animals.
+    Decorated,
+    /// Finished: nothing is added outside the band.
+    #[default]
+    Finished,
 }
 
 impl Retro {
@@ -224,6 +241,12 @@ impl DecoChunk {
             retro: None,
             keep: Vec::new(),
         }
+    }
+
+    /// The regeneration below y = 0 is over: what follows treats the chunk like any other.
+    pub fn end_retro(&mut self) {
+        self.retro = None;
+        self.keep.retain(|(k, _)| k != "below_zero_retrogen");
     }
 
     #[inline]

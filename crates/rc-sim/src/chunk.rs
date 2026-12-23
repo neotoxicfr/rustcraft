@@ -101,6 +101,12 @@ pub struct Chunk {
     pub sky: Vec<LightLayer>,
     pub block: Vec<LightLayer>,
     pub light_on: bool,
+    /// Its light is the one it was saved with: it does not enter a neighbour saved without light
+    /// (`relight_on_load.rs`).
+    pub light_read: bool,
+    /// With `light_read`: what is left of the light as read, once a neighbour has brightened it or a
+    /// block changed next to a chunk still to be lit.
+    pub light_before: Option<Box<rc_light::LightSheets>>,
     /// Network identifier and longs (disk format = network format).
     pub heightmaps: Vec<(i32, Box<[i64]>)>,
     pub block_entities: Vec<Nbt>,
@@ -934,6 +940,41 @@ pub fn upgrade(root: &mut Nbt, dimension: &str, generator: Option<&str>) -> Resu
     Ok(converted)
 }
 
+/// First version whose chunks say themselves that their terrain is an older one (`blending_data`):
+/// the conversion marks every chunk made before.
+const OLD_TERRAIN_MARKED: i32 = 4997;
+
+/// Can the chunk with these bytes (NBT) hold the terrain of an older version, or a part still to be
+/// made under it? Decided without parsing it.
+pub(crate) fn may_be_old(bytes: &[u8]) -> bool {
+    let version = find(bytes, b"\x03\x00\x0bDataVersion").and_then(|at| bytes.get(at + 14..at + 18)?.try_into().ok());
+    version.is_none_or(|v| i32::from_be_bytes(v) < OLD_TERRAIN_MARKED)
+        || find(bytes, b"blending_data").is_some()
+        || find(bytes, b"below_zero_retrogen").is_some()
+}
+
+/// Do these bytes (NBT) of a chunk hold a structure start? Decided without parsing them.
+pub(crate) fn holds_starts(bytes: &[u8]) -> bool {
+    find(bytes, b"\x09\x00\x08Children").is_some()
+}
+
+/// Position of `word` in `bytes`, reading about one byte in `word.len()`.
+fn find(bytes: &[u8], word: &[u8]) -> Option<usize> {
+    let last = word.len() - 1;
+    let mut skip = [word.len(); 256];
+    for (i, &b) in word[..last].iter().enumerate() {
+        skip[usize::from(b)] = last - i;
+    }
+    let mut at = 0;
+    while let Some(&end) = bytes.get(at + last) {
+        if bytes[at..=at + last] == *word {
+            return Some(at);
+        }
+        at += skip[usize::from(end)];
+    }
+    None
+}
+
 /// What a chunk read from disk records of its structure starts (`structures.starts`), at the current
 /// data version. Like the game, a chunk of an older version has that part alone converted. `None`:
 /// the conversion fails, and the chunk is as good as absent. One older than the conversion covers
@@ -1070,6 +1111,16 @@ pub(crate) fn saved_biome_cell(
     )
     .ok()?;
     Some(biomes.get(cell))
+}
+
+/// Whether the sections of the chunk `root`, at the current data version, can all be read. One that
+/// cannot costs the whole chunk, what it recorded of its structures included: the game goes on as if
+/// it had never been saved.
+pub(crate) fn sections_are_readable(root: &mut Nbt, h: Height) -> bool {
+    match crate::nbtio::get_mut(root, "sections") {
+        Some(Nbt::List(sections)) => sections.iter_mut().all(|s| section_read_would_succeed(s, h)),
+        _ => true,
+    }
 }
 
 /// Whether the full read accepts this section compound (the checks of `read_section`, in the
@@ -1294,6 +1345,8 @@ pub(crate) fn parse_with(
         sky: read.sky,
         block: read.block,
         light_on,
+        light_read: light_on,
+        light_before: None,
         heightmaps,
         block_entities,
         inhabited_time,
@@ -1498,6 +1551,8 @@ mod heightmap_tests {
             sky: vec![None; H.sections + 2],
             block: vec![None; H.sections + 2],
             light_on: true,
+            light_read: false,
+            light_before: None,
             heightmaps: Vec::new(),
             block_entities: Vec::new(),
             inhabited_time: 0,
