@@ -737,7 +737,9 @@ impl App {
         r.leash.verts.clear();
         // Screen effects (§ 6.2): server list then observed entity, only with a player.
         let cam_kind = self.exact.camera.and_then(|id| self.entities.map.get(&id)).map(|e| e.kind.as_str());
-        self.misc.effects(self.exact.camera, cam_kind, self.camera.view.detached(), &mut r.post_effects);
+        let (packs, detached) = (r.pack_effects.as_ref(), self.camera.view.detached());
+        self.misc.effects(self.exact.camera, cam_kind, detached, packs, &mut r.post_effects);
+        r.post_time = (self.env.env.clocks.game_time, partial);
         r.post_blur = self.options.i("menuBackgroundBlurriness");
         let win_size = r.size();
         // Filled again below by the block entities drawn this frame.

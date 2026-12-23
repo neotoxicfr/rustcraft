@@ -19,6 +19,7 @@ use super::{
     Renderer, VisSnapshot, WalkKey, WalkResult, lists, perspective,
 };
 use crate::gpu_time::Role;
+use crate::pack_shaders::uniforms::FrameValues;
 use crate::perf_log::ListStage;
 use crate::present_watch::Stage;
 use crate::sky::SkyOrder;
@@ -184,11 +185,15 @@ impl Renderer {
         self.gui.encode_items(&self.queue, &mut self.up, &mut enc, self.timer.as_ref());
         // Screen effects of the frame, and the pass that draws the hand and the interface.
         let mut effects = std::mem::take(&mut self.post_effects);
+        if let Some(packs) = self.pack_effects.as_mut().filter(|_| self.can_capture) {
+            packs.prepare(&self.device, &self.queue, (self.config.format, size), &mut effects);
+        }
         let post = !effects.is_empty() && self.can_capture;
         let glow = self.entities.as_ref().is_some_and(|e| e.has_glow());
         // A world icon is copied between the hand and the interface: their own passes then.
-        let world_icon = self.world_icon_request.take();
-        let hand_pass = if world_icon.is_some() {
+        let mut world_icon = self.world_icon_request.take();
+        let world_icon_copied = world_icon.is_some();
+        let hand_pass = if world_icon_copied {
             HandPass::Own
         } else {
             HandPass::of_frame(PassMerges::from_switches(), oit_on, glow, post)
@@ -440,20 +445,28 @@ impl Renderer {
                 self.entity_outline.composite(&mut enc, &view, self.timer.as_ref());
             }
         }
-        // Screen effects (`miscellaneous.md` § 6.2): after the world and the hand, before the
-        // screen overlays and the interface; the hand then has its own pass.
+        // Screen effects (`miscellaneous.md` § 6.2): after the world, the hand and everything drawn over it
+        // (fire, water, totem, 3D crosshair), before the interface; the hand then has its own pass. The world
+        // icon is taken before them.
         let cleared_depth = wgpu::Operations { load: wgpu::LoadOp::Clear(DEPTH_CLEAR), store: wgpu::StoreOp::Discard };
         if post {
-            if self.view.hand
-                && let Some(e) = &self.entities
             {
                 let mut pass = self.begin_frame_pass(&mut enc, &view, "main", cleared_depth, Role::Inner);
-                pass.set_bind_group(0, &self.hand_bind, &[]);
-                e.draw_hand(&mut pass);
-                // Names of the held map's decorations, same camera.
-                self.text_displays.draw_hand(&mut pass);
+                self.encode_hand_and_screen_effects(&mut pass);
+            }
+            if let Some(file) = world_icon.take() {
+                self.encode_world_icon_copy(&mut enc, &frame.texture, file);
             }
             let blur = &mut self.blur;
+            let values = FrameValues {
+                camera: eye,
+                glint_strength: self.entities.as_ref().map_or(0.0, |e| e.glint.1),
+                game_time: self.post_time.0,
+                partial_tick: self.post_time.1,
+                size,
+                menu_blur: self.post_blur,
+                rgss: self.rgss,
+            };
             self.post_fx.run(
                 &self.device,
                 &self.queue,
@@ -464,6 +477,7 @@ impl Renderer {
                 &effects,
                 blur,
                 self.post_blur,
+                self.pack_effects.as_mut().map(|packs| (packs, &values)),
                 self.timer.as_ref(),
             );
         }
@@ -475,7 +489,6 @@ impl Renderer {
         std::mem::swap(&mut effects, &mut self.applied_effects);
         effects.clear();
         self.post_effects = effects;
-        let world_icon_copied = world_icon.is_some();
         if hand_pass == HandPass::Own {
             // First-person hand (`hand-camera.md` § 1.2): depth cleared (the hand is
             // always in front of the world), own projection; then the interface.
@@ -485,7 +498,7 @@ impl Renderer {
                     let mut pass = self.begin_frame_pass(&mut enc, &view, "hand and interface", cleared_depth, role);
                     self.encode_hand_and_interface(&mut pass, post);
                 }
-                Some(file) => self.encode_hand_icon_and_interface(&mut enc, &view, &frame.texture, file, post, role),
+                Some(file) => self.encode_hand_icon_and_interface(&mut enc, &view, &frame.texture, file, role),
             }
         }
         // Menu background: blur of everything that precedes, then the rest of the interface (depth cleared).
@@ -564,7 +577,9 @@ impl Renderer {
     /// crosshair, then the interface. The depth holds nothing of the world in front of them:
     /// cleared, or the world kept in its own share behind theirs ([`HandPass::InWorldPass`]).
     fn encode_hand_and_interface(&self, pass: &mut wgpu::RenderPass<'_>, post: bool) {
-        self.encode_hand_and_screen_effects(pass, post);
+        if !post {
+            self.encode_hand_and_screen_effects(pass);
+        }
         self.encode_interface(pass);
     }
 
@@ -577,13 +592,12 @@ impl Renderer {
         view: &wgpu::TextureView,
         frame_texture: &wgpu::Texture,
         file: std::path::PathBuf,
-        post: bool,
         role: Role,
     ) {
         let kept_depth = wgpu::Operations { load: wgpu::LoadOp::Clear(DEPTH_CLEAR), store: wgpu::StoreOp::Store };
         {
             let mut pass = self.begin_frame_pass(enc, view, "hand", kept_depth, Role::Inner);
-            self.encode_hand_and_screen_effects(&mut pass, post);
+            self.encode_hand_and_screen_effects(&mut pass);
         }
         self.encode_world_icon_copy(enc, frame_texture, file);
         let loaded_depth = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard };
@@ -593,9 +607,8 @@ impl Renderer {
 
     /// The part of [`Self::encode_hand_and_interface`] the world image holds: hand, screen effects,
     /// totem animation, 3D crosshair.
-    fn encode_hand_and_screen_effects(&self, pass: &mut wgpu::RenderPass<'_>, post: bool) {
+    fn encode_hand_and_screen_effects(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.view.hand
-            && !post
             && let Some(e) = &self.entities
         {
             pass.set_bind_group(0, &self.hand_bind, &[]);

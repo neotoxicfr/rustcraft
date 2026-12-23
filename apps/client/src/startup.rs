@@ -399,6 +399,7 @@ pub(crate) fn run() {
         quick_log: quickplay::Log::new(args.launch.quick_play_path.as_deref(), &servers::game_dir()),
     };
     app.packs.set_shaders(pack_shaders);
+    app.cmd.set_post_effects(app.packs.shaders.as_deref());
     // The game's launch screen (Mojang Studios logo), then its exit over the title screen.
     app.packs.reload = Some(reload::Reload::startup());
     app.menus.high_contrast_pack = app.packs.stack.get(pack_stack::HIGH_CONTRAST).is_some();

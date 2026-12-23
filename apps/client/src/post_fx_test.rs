@@ -132,7 +132,7 @@ impl<'a> Rig<'a> {
         let mut enc = self.device.create_command_encoder(&Default::default());
         let (device, queue) = (self.device, self.queue);
         let (texture, view) = (&frame.texture, &frame.view);
-        self.effects.run(device, queue, &mut self.up, &mut enc, texture, view, list, &mut self.blur, BLUR_RADIUS, None);
+        self.effects.run(device, queue, &mut self.up, &mut enc, texture, view, list, &mut self.blur, BLUR_RADIUS, None, None);
         self.up.submit(queue, enc.finish());
     }
 
@@ -425,6 +425,7 @@ fn image_effect_cost() {
                         &mut rig.blur,
                         5,
                         None,
+                        None,
                     );
                     encode += start.elapsed();
                     rig.up.submit(&queue, enc.finish());
@@ -454,7 +455,7 @@ fn image_effect_cost() {
         let mut enc = device.create_command_encoder(&Default::default());
         let start = Instant::now();
         let (texture, view) = (&frame.texture, &frame.view);
-        rig.effects.run(&device, &queue, &mut rig.up, &mut enc, texture, view, &[Spider], &mut rig.blur, 5, None);
+        rig.effects.run(&device, &queue, &mut rig.up, &mut enc, texture, view, &[Spider], &mut rig.blur, 5, None, None);
         micros.push(start.elapsed().as_secs_f64() * 1e6);
         rig.up.submit(&queue, enc.finish());
         wait();

@@ -1,7 +1,8 @@
 //! Full-screen image effects (`docs/specs/miscellaneous.md` § 5.3 and § 6): effects imposed
 //! by the server (`post_effects`) and effect of the entity watched in spectator (creeper, spider,
 //! enderman). Applied after the world and the hand, before the interface. Hard-wired: `invert`,
-//! `creeper`, `spider` and `blur` (menu blur); any other id is ignored.
+//! `creeper`, `spider` and `blur` (menu blur); those a resource pack replaces or adds are drawn from
+//! their files (`pack_shaders/post_chain.rs`); any other id is ignored.
 //!
 //! Switches, read once when the effects are created (`=0`: the path before):
 //! - `RUSTCRAFT_OPT_POST_FX_SKIP_UNCHANGED_CONFIG` (on): the configurations of every pass cross
@@ -26,6 +27,8 @@
 use std::time::Instant;
 
 use crate::blur::{idle_long_enough, work_texture};
+use crate::pack_shaders::post_chain::PackEffects;
+use crate::pack_shaders::uniforms::FrameValues;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
 
@@ -36,9 +39,16 @@ pub enum Effect {
     Creeper,
     Spider,
     Blur,
+    /// Decided by a resource pack: its number in [`PackEffects`].
+    Pack(u16),
 }
 
 impl Effect {
+    /// What draws the effect `id` with these packs, if anything does.
+    pub fn with_packs(id: &str, packs: Option<&PackEffects>) -> Option<Effect> {
+        packs.and_then(|packs| packs.number(id)).map(Effect::Pack).or_else(|| Effect::from_id(id))
+    }
+
     /// Effect of an id `ns:path` (`minecraft:` by default), if it is wired.
     pub fn from_id(id: &str) -> Option<Effect> {
         let path = id.strip_prefix("minecraft:").unwrap_or(id);
@@ -51,13 +61,14 @@ impl Effect {
         })
     }
 
-    /// Full id of the effect.
-    pub fn id(self) -> &'static str {
+    /// Full id of the effect. `packs`: those the effect was found with.
+    pub fn id(self, packs: Option<&PackEffects>) -> &str {
         match self {
             Effect::Invert => "minecraft:invert",
             Effect::Creeper => "minecraft:creeper",
             Effect::Spider => "minecraft:spider",
             Effect::Blur => "minecraft:blur",
+            Effect::Pack(number) => packs.map_or("", |packs| packs.id(number)),
         }
     }
 
@@ -71,14 +82,14 @@ impl Effect {
         }
     }
 
-    /// Place of the effect's passes in [`Plan::chains`]; `None` for the menu blur, which has its
-    /// own passes (`blur.rs`).
+    /// Place of the effect's passes in [`Plan::chains`]; `None` for the menu blur and the effects of
+    /// the packs, which have their own passes (`blur.rs`, `post_chain.rs`).
     fn chain_index(self) -> Option<usize> {
         match self {
             Effect::Invert => Some(0),
             Effect::Creeper => Some(1),
             Effect::Spider => Some(2),
-            Effect::Blur => None,
+            Effect::Blur | Effect::Pack(_) => None,
         }
     }
 }
@@ -649,7 +660,8 @@ impl PostFx {
     }
 
     /// Applies `effects` in order on `frame` (usable as a copy source). `blur`: menu blur
-    /// (radius of the option), for the `blur` effect.
+    /// (radius of the option), for the `blur` effect; `packs`: their effects, ready for this frame, with
+    /// the values of the frame that they read.
     #[allow(clippy::too_many_arguments)]
     pub fn run(
         &mut self,
@@ -662,6 +674,7 @@ impl PostFx {
         effects: &[Effect],
         blur: &mut crate::blur::Blur,
         blur_radius: i32,
+        mut packs: Option<(&mut PackEffects, &FrameValues)>,
         timer: Option<&crate::gpu_time::GpuTimer>,
     ) {
         if effects.is_empty() {
@@ -675,7 +688,13 @@ impl PostFx {
         let mut next_frame_slot = 0;
         for &effect in effects {
             let Some(chain_index) = effect.chain_index() else {
-                blur.run(device, queue, up, enc, frame, frame_view, blur_radius, timer);
+                match (effect, &mut packs) {
+                    (Effect::Pack(n), Some((packs, values))) => {
+                        packs.run(n, queue, up, enc, frame, frame_view, values, timer);
+                    }
+                    (Effect::Pack(_), None) => {}
+                    _ => blur.run(device, queue, up, enc, frame, frame_view, blur_radius, timer),
+                }
                 continue;
             };
             let chain = &plan.chains[chain_index];

@@ -41,7 +41,8 @@ rc-text.workspace = true
 rc-proto.workspace = true
 rc-proto-v777.workspace = true
 serde_json.workspace = true
-wgpu.workspace = true
+# `naga-ir`: takes the modules made of the shaders of packs as they are.
+wgpu = { workspace = true, features = ["naga-ir"] }
 winit.workspace = true
 glam.workspace = true
 bytemuck.workspace = true

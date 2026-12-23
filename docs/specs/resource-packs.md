@@ -247,8 +247,8 @@ the server packs being loaded are told **6**, those in use stay and are told **0
 depend on the video settings: a fault that only improved transparency would show is refused with the option off too.
 Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
-ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use, but nothing draws
-with them yet.
+ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
+effects are drawn with them yet.
 
 **Drawing** (`Judge::translate`): an accepted pipeline is compiled a second time by the same compiler (Vulkan 1.1, optimized
 for speed: every function is merged into `main`), its SPIR-V is changed, then naga reads and checks it before wgpu
@@ -275,6 +275,32 @@ writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot d
   includes and of the constants: 64 MiB, then the oldest files go. A damaged file is made again. naga checks the module
   at each start.
 
+**Screen effects, applied** (`pack_shaders/post_chain.rs`): one whose file or one of whose programs is not the game's is drawn
+from its files; the others stay hard-wired (`post_fx.rs`). The order of a frame is in `miscellaneous.md` § 6.2. Everything is made on
+the first use of the effect, once per load of the resources.
+
+- Images: the only one of the game that an effect of the frame may name is `minecraft:main`; one that names another (the outlines
+  of glowing entities) or that does not exist is ignored until the next load. An image of the effect takes its own size or that
+  of the screen, RGBA of 8 bits, and is filled with `clear_color` on every frame; a `persistent` one only when it is made,
+  that is when its size changes or when the effect was not asked for on the frame before. Its depth reads 0 everywhere. An
+  effect that declares `minecraft:main` itself no longer sees the frame.
+- File of an input: `textures/effect/<path>.png` of its namespace, at its real size whatever `width` and `height` say; missing: the
+  missing texture. Every image is read clamped to its edges, bilinear or not.
+- Pass: three vertices without data, back faces left out, no blending, no depth. Only the passes that the frame or a persistent image
+  depends on are run, but all of them are compiled.
+- Blocks (std140): `SamplerInfo`, size of the output then of each input in the order of the file; `Globals`, 48 bytes: block of the
+  camera, strength of the glint, camera to its block (negative), part of the day gone by, size of the screen, menu blur
+  radius, RGSS; then those of the file. A pass with two resources of one name: effect ignored. So is an effect
+  one of whose passes reads a block declared with an empty list, or one with an image too large for the card.
+- A program that does not compile: the pass is built with the files of the game alone. If this fails too, the packs are
+  given up, once per load: the player's packs are taken away as in a failed load, the resources loaded again behind an opaque screen, and
+  the notification has a second line, `resourcePack.runtime_failure`. If only packs of the server or of the world are left,
+  the session ends on the title screen with `resourcePack.load_fail` alone.
+- Ours: the frame is turned over into an image laid out like the game's and back after the last pass; a pass that reads the image it
+  draws into reads it as it was before the pass. When the game draws an effect and we cannot (program not translated,
+  depth of the frame), the hard-wired one stands in if there is one, with a line in the log.
+- `/posteffect` offers the effects of the stack.
+
 ## 7. Known differences in Rustcraft
 
 - No merging between packs (languages, `sounds.json`, fonts, atlases): the first file found
@@ -284,8 +310,8 @@ writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot d
 - Reload: the rendering engine is recreated on the same window (all GPU resources
   re-sent); skins are requested again from the disk cache, placed player heads come back on
   their next update.
-- No reload failure other than
-  an unreadable server pack meta (loading falls back to default values).
+- An unreadable server pack meta is no reload failure (loading falls back to default values).
+- An effect of a pack that reads the depth of the frame is not drawn.
 - Bench: `crates/rc-client/examples/pack_mock.rs` (fake server that pushes packs in
   configuration), demonstrations `RUSTCRAFT_RELOADTEST`, `RUSTCRAFT_PACKPROMPT`,
   `RUSTCRAFT_PACKSCREEN`.
