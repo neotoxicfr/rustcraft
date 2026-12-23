@@ -158,11 +158,18 @@ impl App {
                     self.fx.music.draw_toast(&mut r.gui, &q);
                 }
             }
-            // Dialog received during configuration (`dialog.rs`): objects of the built-in registry.
-            if let Some(d) = &mut self.exact.dialog {
-                let backdrop =
-                    crate::widgets::MenuBackdrop { blur: self.options.i("menuBackgroundBlurriness"), in_world: false };
-                d.draw(&mut r.gui, &q, mouse, Some(&items), &self.screens.hasher.enchantments, backdrop);
+            // Dialog received during configuration (`dialog.rs`), or the confirmation of its link.
+            let backdrop =
+                crate::widgets::MenuBackdrop { blur: self.options.i("menuBackgroundBlurriness"), in_world: false };
+            if let Some(c) = &mut self.chat.confirm {
+                c.draw(&mut r.gui, &q, mouse, backdrop);
+            } else if let Some(d) = &mut self.exact.dialog {
+                let tips = crate::links::ItemTips {
+                    items: &items,
+                    enchantments: &self.screens.hasher.enchantments,
+                    received: &self.creative_rec,
+                };
+                d.draw(&mut r.gui, &q, mouse, tips, backdrop);
             }
         }
         // Server packs prompt and resource loading screen (`reload.rs`).
@@ -957,7 +964,7 @@ impl App {
         let ready = level_ready(cam[1], height, self.env.game_mode == 3, self.hud.dead(), shown);
         let was_open = self.front.is_open();
         let done = self.front.loading_done(ready);
-        if done && was_open && !self.front.is_open() && !self.front.direct {
+        if done && was_open && !self.front.is_open() && !self.front.direct && !self.chat.is_open() {
             self.grab(true);
         }
         done

@@ -803,6 +803,16 @@ impl Chat {
         self.last_click = Default::default();
     }
 
+    /// The chat is the screen shown again after another one: text kept, cursor at its end.
+    pub fn shown_again(&mut self) {
+        if let Some(i) = &mut self.input {
+            let text = std::mem::take(&mut i.text);
+            i.set(text, usize::MAX);
+        }
+        self.dragging = false;
+        self.last_click = Default::default();
+    }
+
     /// Text inserted at the cursor (Shift + click on an insertion) or replaced (`suggest_command`).
     pub fn insert_text(&mut self, text: &str, replace: bool) -> bool {
         let Some(i) = &mut self.input else { return false };

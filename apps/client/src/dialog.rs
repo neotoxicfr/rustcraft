@@ -3,24 +3,24 @@
 //! editable inputs, button grid of the lists), footer (actions, or exit of the lists),
 //! response-waiting screen and warning disconnect screen.
 //!
-//! Known: the components of a body item are used only for its tooltip (name, description),
-//! like the chat's `show_item` hover; tab order skips the multi-line inputs
-//! (mouse focus).
+//! A dialog is a screen like the others: it takes the place of the one shown (chat, menu, book,
+//! container), which comes back when it closes, and gives way to those the game opens by itself.
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::item::ItemStack;
-use rc_text::{Arg, ClickEvent, Component, HoverEvent, StyledChar};
+use rc_text::{Arg, CharStyle, ClickEvent, Component, HoverEvent, StyledChar};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 use crate::App;
 use crate::book::Area;
 use crate::gui::Gui;
-use crate::hud::HotbarItems;
-use crate::widgets::{Event, Kind, List, Panel, TextField, Widget};
+use crate::links::ItemTips;
+use crate::pause::Top;
+use crate::widgets::{Cursor, Event, Kind, List, Panel, TextField, Widget, request_cursor};
 
 fn get<'a>(n: &'a Nbt, key: &str) -> Option<&'a Nbt> {
     match n {
@@ -852,16 +852,89 @@ struct Multi {
     h: i32,
     scroll: f64,
     focus_at: Instant,
+    /// Left button held since a press in the input: the selection follows the mouse, or the scroll
+    /// bar if it was pressed (`bar`: last ordinate of the mouse).
     dragging: bool,
+    bar: Option<f32>,
 }
+
+/// Width of the scroll bar of a multi-line input, drawn outside its frame, on its right.
+const MULTI_BAR: i32 = 6;
 
 impl Multi {
     fn content(&self) -> i32 {
         9 * self.area.lines.len() as i32 + 8
     }
 
+    fn max_scroll(&self) -> i32 {
+        (self.content() - self.h).max(0)
+    }
+
     fn set_scroll(&mut self, s: f64) {
-        self.scroll = s.clamp(0.0, f64::from((self.content() - self.h).max(0)));
+        self.scroll = s.clamp(0.0, f64::from(self.max_scroll()));
+    }
+
+    /// Handle height: proportional, at least 32, at most the height − 8 (that bound wins).
+    fn bar_height(&self) -> i32 {
+        ((self.h * self.h) / self.content()).max(32).min(self.h - 8).max(0)
+    }
+
+    /// The input at screen place `(x, y)`: mouse on its scroll bar, if there is something to scroll.
+    fn over_bar(&self, (x, y): (i32, i32), m: (f32, f32)) -> bool {
+        let left = (x + self.w) as f32;
+        self.max_scroll() > 0
+            && (left..=left + MULTI_BAR as f32).contains(&m.0)
+            && (y as f32..(y + self.h) as f32).contains(&m.1)
+    }
+
+    /// Left click at `at` (from the corner of the frame): cursor placed, on the scroll bar too;
+    /// Shift extends the selection, a double click selects the word of the cursor.
+    fn press(&mut self, metrics: &dyn rc_text::Metrics, at: (f32, f32), shift: bool, double: bool) {
+        self.dragging = true;
+        self.bar = self.over_bar((0, 0), at).then_some(at.1);
+        if double {
+            self.area.select_word();
+        } else {
+            self.area.selecting = shift;
+            self.area.seek_point(metrics, at.0 - 4.0, at.1 - 4.0 + self.scroll as f32);
+        }
+        self.reveal(metrics);
+    }
+
+    /// Mouse moved to `at` (from the corner of the frame) with the button held since a press here.
+    fn drag(&mut self, metrics: &dyn rc_text::Metrics, at: (f32, f32), shift: bool) {
+        let Some(last) = self.bar else {
+            self.area.drag(metrics, at.0 - 4.0, at.1 - 4.0 + self.scroll as f32, shift);
+            self.reveal(metrics);
+            return;
+        };
+        self.bar = Some(at.1);
+        if at.1 < 0.0 {
+            self.set_scroll(0.0);
+        } else if at.1 > self.h as f32 {
+            self.set_scroll(f64::from(self.max_scroll()));
+        } else {
+            let k = f64::from(self.max_scroll().max(1)) / f64::from(self.h - self.bar_height());
+            self.set_scroll(self.scroll + f64::from(at.1 - last) * k.max(1.0));
+        }
+    }
+
+    /// Key, and the text it types: the cursor is brought back into the visible part when it is
+    /// placed again, not by a key that leaves it alone (Shift, copy).
+    fn key(&mut self, metrics: &dyn rc_text::Metrics, k: KeyCode, text: Option<&str>, mods: ModifiersState) {
+        use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, End, Home, PageDown, PageUp};
+        let changed = self.area.key(metrics, k, mods);
+        if let Some(t) = text.and_then(crate::widgets::chat_typed) {
+            self.typed(metrics, &t);
+        } else if changed || matches!(k, ArrowDown | ArrowLeft | ArrowRight | ArrowUp | End | Home | PageDown | PageUp)
+        {
+            self.reveal(metrics);
+        }
+    }
+
+    fn typed(&mut self, metrics: &dyn rc_text::Metrics, text: &str) {
+        self.area.insert(metrics, text);
+        self.reveal(metrics);
     }
 
     /// Brings the cursor back into the visible part.
@@ -896,14 +969,81 @@ struct Ui {
     texts: Vec<TextEl>,
     items: Vec<ItemEl>,
     multis: Vec<Multi>,
-    multi_focus: Option<usize>,
     /// Chosen option of each choice input (input index).
     choices: Vec<usize>,
     content: (i32, i32),
     /// Screen abscissa of the content.
     origin: i32,
     title_xy: (i32, i32),
-    last_click: Option<(Instant, (f32, f32))>,
+}
+
+impl Ui {
+    /// Multi-line input that has the focus.
+    fn multi_focus(&self) -> Option<usize> {
+        let id = self.panel.widgets.get(self.panel.focus?)?.id;
+        id.checked_sub(MULTI).map(|k| k as usize).filter(|&k| k < self.multis.len())
+    }
+
+    /// Screen place of a place of the content.
+    fn at(&self, x: i32, y: i32) -> (i32, i32) {
+        (self.origin + x, self.panel.list.as_ref().map_or(0, |l| l.y - l.scroll.floor() as i32) + y)
+    }
+
+    /// Style of the body message under the mouse.
+    fn style_at(&self, gui: &Gui, m: (f32, f32)) -> Option<&CharStyle> {
+        if !self.panel.list.as_ref().is_some_and(|l| inside_list(l, Some(m))) {
+            return None;
+        }
+        self.texts.iter().find_map(|t| {
+            let (x, y) = self.at(t.x, t.y);
+            if !crate::special::inside(Some(m), x, y, t.w, t.h) {
+                return None;
+            }
+            let row = ((m.1 - (y + 4) as f32) / 9.0).floor();
+            let line = (row >= 0.0).then(|| t.lines.get(row as usize)).flatten()?;
+            let left = x + t.w / 2 - gui.visual_width(line) / 2;
+            crate::links::style_at(gui, line, m.0 - left as f32)
+        })
+    }
+
+    /// Style of the title under the mouse: only its tooltip shows, the title does not answer clicks.
+    fn title_style_at(&self, gui: &Gui, m: (f32, f32)) -> Option<&CharStyle> {
+        let (x, y) = self.title_xy;
+        crate::special::inside(Some(m), x, y, self.title_w, 9)
+            .then(|| crate::links::style_at(gui, &self.title, m.0 - x as f32))
+            .flatten()
+    }
+
+    /// Shape of the cursor over the body, besides its buttons and fields: the hand on an action of a
+    /// message, the text cursor on a multi-line input.
+    fn cursor_at(&self, gui: &Gui, m: (f32, f32)) -> Option<Cursor> {
+        if let Some(s) = self.style_at(gui, m) {
+            return s.click.is_some().then_some(Cursor::Hand);
+        }
+        if !self.panel.list.as_ref().is_some_and(|l| inside_list(l, Some(m))) {
+            return None;
+        }
+        self.multis.iter().find_map(|mt| {
+            let at = self.at(mt.x, mt.y);
+            crate::special::inside(Some(m), at.0, at.1, mt.w + MULTI_BAR, mt.h).then(|| {
+                match (mt.over_bar(at, m), mt.bar) {
+                    (false, _) => Cursor::IBeam,
+                    (true, None) => Cursor::Hand,
+                    (true, Some(_)) => Cursor::ResizeNs,
+                }
+            })
+        })
+    }
+
+    /// The focus went from `before` to the multi-line input it is on now: its cursor starts blinking.
+    fn focus_moved(&mut self, before: Option<usize>) {
+        let now = self.multi_focus();
+        if now != before
+            && let Some(k) = now
+        {
+            self.multis[k].focus_at = Instant::now();
+        }
+    }
 }
 
 /// Waiting screen: countdown of the back button (visible after 1 s, active after 5 s).
@@ -935,6 +1075,29 @@ impl Wait {
     }
 }
 
+/// Waiting screen: its countdown and its only button.
+struct Waiting {
+    count: Wait,
+    panel: Panel,
+}
+
+impl Waiting {
+    /// `keyboard`: the last input before was Tab or an arrow.
+    fn new(keyboard: bool) -> Waiting {
+        let mut button = Widget::new(GRID, Kind::Button, 0, 0, 200, 20, Vec::new());
+        (button.visible, button.active) = (false, false);
+        let mut panel = Panel::new(vec![button]);
+        panel.keyboard = keyboard;
+        Waiting { count: Wait::default(), panel }
+    }
+
+    fn tick(&mut self) {
+        self.count.tick();
+        let button = &mut self.panel.widgets[0];
+        (button.visible, button.active) = (self.count.visible, self.count.active);
+    }
+}
+
 /// Warning screen (disconnect or back), above the dialog.
 struct Warn {
     panel: Panel,
@@ -953,27 +1116,46 @@ enum Outcome {
 }
 
 const WARN: u32 = 1;
-const INPUT: u32 = 100;
-const LABEL: u32 = 600;
-const GRID: u32 = 1000;
-const FOOT: u32 = 5000;
+/// First component of each kind: inputs, their labels, messages, items and multi-line inputs of the
+/// body, buttons of the grid and of the footer.
+const INPUT: u32 = 1 << 24;
+const LABEL: u32 = 2 << 24;
+const TEXT: u32 = 3 << 24;
+const ITEM: u32 = 4 << 24;
+const MULTI: u32 = 5 << 24;
+const GRID: u32 = 6 << 24;
+const FOOT: u32 = 7 << 24;
 
 /// Open screen: dialog, or waiting for a response (after a `wait_for_response` action).
 pub struct Screen {
     pub dialog: Dialog,
     /// Open during configuration (commands are ignored there).
     pub configuration: bool,
-    waiting: Option<Wait>,
+    waiting: Option<Waiting>,
     warning: Option<Warn>,
     /// Dialog cleared by the server under the warning: "Back" leads to the world.
     back_closes: bool,
+    /// The last input of the screen before was Tab or an arrow: the first component takes the focus.
+    keyboard: bool,
+    /// The last component activated was with a key, not a click ([`Self::shown_again`]).
+    by_key: bool,
     ui: Option<Ui>,
     opened: Instant,
 }
 
 impl Screen {
     pub fn new(dialog: Dialog, configuration: bool) -> Screen {
-        Screen { dialog, configuration, waiting: None, warning: None, back_closes: false, ui: None, opened: Instant::now() }
+        Screen {
+            dialog,
+            configuration,
+            waiting: None,
+            warning: None,
+            back_closes: false,
+            keyboard: false,
+            by_key: false,
+            ui: None,
+            opened: Instant::now(),
+        }
     }
 
     /// Server `clear_dialog`. True: the screen closes. Like the game, the wait for a response
@@ -992,6 +1174,23 @@ impl Screen {
     /// New server dialog: under the warning, it becomes the back screen.
     fn hand_over(&mut self, next: &mut Screen) {
         next.warning = self.warning.take();
+        next.keyboard = self.last_input_is_keyboard();
+    }
+
+    /// The last input of the screen shown was Tab or an arrow.
+    fn last_input_is_keyboard(&self) -> bool {
+        let panel = self.waiting.as_ref().map(|w| &w.panel).or_else(|| self.ui.as_ref().map(|ui| &ui.panel));
+        panel.map_or(self.keyboard, |p| p.keyboard)
+    }
+
+    /// The dialog gives way to a confirmation, or an action shows it anew: the component activated with
+    /// a key loses the focus, the one clicked keeps it (it takes it after its action).
+    fn shown_again(&mut self) {
+        if self.by_key
+            && let Some(ui) = &mut self.ui
+        {
+            ui.panel.focus = None;
+        }
     }
 
     /// "Back" of the warning: dialog, or world if it was cleared.
@@ -1009,7 +1208,7 @@ impl Screen {
     }
 
     fn start_wait(&mut self) {
-        self.waiting = Some(Wait::default());
+        self.waiting = Some(Waiting::new(self.last_input_is_keyboard()));
         self.warning = None;
     }
 
@@ -1061,13 +1260,22 @@ impl Screen {
             &gui.lang,
         )));
         widgets.push(warn);
-        // Body elements: size, then parts to place (relative to the element's corner).
+        // Body elements: size, then parts to place (relative to the element's corner). A message, an
+        // item or a multi-line input has a component of the panel (last index), which takes its
+        // clicks and its focus; the order of the components is the one of Tab.
         enum Part {
             Widget(usize),
-            Text(usize),
-            Item(usize),
-            Multi(usize),
+            Text(usize, usize),
+            Item(usize, usize),
+            Multi(usize, usize),
         }
+        let component = |widgets: &mut Vec<Widget>, id: u32, (w, h): (i32, i32)| {
+            let multi = id >= MULTI;
+            let kind =
+                Kind::Area { sound: !multi && id >= ITEM, outline: !multi, extra: if multi { MULTI_BAR } else { 0 } };
+            widgets.push(Widget::new(id, kind, 0, 0, w, h, Vec::new()));
+            widgets.len() - 1
+        };
         type Elem = ((i32, i32), Vec<(Part, i32, i32)>);
         let mut elems: Vec<Elem> = Vec::new();
         let (mut texts, mut items, mut multis) = (Vec::new(), Vec::new(), Vec::new());
@@ -1080,7 +1288,8 @@ impl Screen {
             match b {
                 Body::Text(m) => {
                     let t = text_el(gui, m);
-                    elems.push(((t.w, t.h), vec![(Part::Text(texts.len()), 0, 0)]));
+                    let k = component(&mut widgets, TEXT + texts.len() as u32, (t.w, t.h));
+                    elems.push(((t.w, t.h), vec![(Part::Text(texts.len(), k), 0, 0)]));
                     texts.push(t);
                 }
                 Body::Item { id, count, components, description, decorations, tooltip, width, height } => {
@@ -1096,13 +1305,16 @@ impl Screen {
                         h: *height,
                         stack: None,
                     });
-                    let item = Part::Item(items.len() - 1);
+                    let k = items.len() - 1;
+                    let item = Part::Item(k, component(&mut widgets, ITEM + k as u32, (*width, *height)));
                     match description {
                         Some(m) => {
                             let t = text_el(gui, m);
                             let h = (*height).max(t.h);
                             let round = |a: i32| ((h - a) as f32 * 0.5).round() as i32;
-                            let parts = vec![(item, 0, round(*height)), (Part::Text(texts.len()), width + 2, round(t.h))];
+                            let k = component(&mut widgets, TEXT + texts.len() as u32, (t.w, t.h));
+                            let text = Part::Text(texts.len(), k);
+                            let parts = vec![(item, 0, round(*height)), (text, width + 2, round(t.h))];
                             elems.push(((width + 2 + t.w, h), parts));
                             texts.push(t);
                         }
@@ -1140,8 +1352,10 @@ impl Screen {
                                 scroll: 0.0,
                                 focus_at: Instant::now(),
                                 dragging: false,
+                                bar: None,
                             });
-                            (Part::Multi(multis.len() - 1), h)
+                            let k = multis.len() - 1;
+                            (Part::Multi(k, component(&mut widgets, MULTI + k as u32, (*width, h))), h)
                         }
                         None => {
                             let mut t = TextField::new(Vec::new());
@@ -1199,16 +1413,24 @@ impl Screen {
         for ((_, parts), (ex, ey)) in elems.into_iter().zip(pos) {
             for (part, dx, dy) in parts {
                 let (x, y) = (ex + dx, ey + dy);
-                match part {
-                    Part::Widget(k) => {
-                        widgets[k].in_list = true;
-                        widgets[k].y = y;
-                        slots.push((k, x));
+                let k = match part {
+                    Part::Widget(k) => k,
+                    Part::Text(t, k) => {
+                        (texts[t].x, texts[t].y) = (x, y);
+                        k
                     }
-                    Part::Text(k) => (texts[k].x, texts[k].y) = (x, y),
-                    Part::Item(k) => (items[k].x, items[k].y) = (x, y),
-                    Part::Multi(k) => (multis[k].x, multis[k].y) = (x, y),
-                }
+                    Part::Item(t, k) => {
+                        (items[t].x, items[t].y) = (x, y);
+                        k
+                    }
+                    Part::Multi(t, k) => {
+                        (multis[t].x, multis[t].y) = (x, y);
+                        k
+                    }
+                };
+                widgets[k].in_list = true;
+                widgets[k].y = y;
+                slots.push((k, x));
             }
         }
         let mut footer = Vec::new();
@@ -1221,9 +1443,11 @@ impl Screen {
         list.separators = false;
         list.custom_rows = true;
         list.row_margin = None;
+        list.keyboard_reveal = Some(list.step);
         list.content = ch;
         let mut panel = Panel::new(widgets);
         panel.list = Some(list);
+        panel.initial_focus(self.keyboard);
         self.ui = Some(Ui {
             size: (-1, -1),
             panel,
@@ -1234,12 +1458,10 @@ impl Screen {
             texts,
             items,
             multis,
-            multi_focus: None,
             choices,
             content: (cw, ch),
             origin: 0,
             title_xy: (0, 0),
-            last_click: None,
         });
     }
 
@@ -1287,8 +1509,7 @@ impl Screen {
         gui: &mut Gui,
         q: &wgpu::Queue,
         mouse: Option<(f32, f32)>,
-        items: Option<&HotbarItems<'_>>,
-        enchantments: &[String],
+        tips: ItemTips<'_>,
         backdrop: crate::widgets::MenuBackdrop,
     ) {
         let (w, h) = (gui.width as i32, gui.height as i32);
@@ -1302,24 +1523,27 @@ impl Screen {
         // waiting screen too.
         gui.next_layer();
         backdrop.draw(gui);
-        if let Some(wait) = self.waiting {
-            draw_wait(gui, q, &wait, mouse);
+        let time = self.opened.elapsed().as_secs_f64();
+        if let Some(wait) = &mut self.waiting {
+            draw_wait(gui, q, wait, mouse, time);
             return;
         }
         if self.ui.is_none() {
             self.build(gui);
         }
         self.place(w, h);
-        let time = self.opened.elapsed().as_secs_f64();
         let Some(ui) = &mut self.ui else { return };
         let (tx, ty) = ui.title_xy;
         gui.text(q, &ui.title, tx as f32, ty as f32, 0xffff_ffff, true, 0);
-        let Ui { panel, texts, items: item_els, multis, multi_focus, origin, .. } = ui;
+        let text_hover = mouse
+            .and_then(|m| ui.style_at(gui, m).or_else(|| ui.title_style_at(gui, m)))
+            .and_then(|s| s.hover.clone());
+        let cursor = mouse.and_then(|m| ui.cursor_at(gui, m));
+        let focus = ui.multi_focus();
+        let Ui { panel, texts, items: item_els, multis, origin, .. } = ui;
         let origin = *origin;
-        let focus = *multi_focus;
-        let mouse_in = mouse;
         let mut hovered_item = None;
-        panel.draw_with(gui, q, mouse_in, time, &mut |gui, q, l| {
+        panel.draw_with(gui, q, mouse, time, &mut |gui, q, l| {
             let top = |y: i32| l.y - l.scroll.floor() as i32 + y;
             for t in texts.iter() {
                 let mid = origin + t.x + t.w / 2;
@@ -1330,16 +1554,14 @@ impl Screen {
             }
             for (k, it) in item_els.iter_mut().enumerate() {
                 let (x, y) = (origin + it.x, top(it.y));
-                if let Some(hb) = items {
-                    let (id, count) = (&it.id, it.count);
-                    if let Some(st) = it.stack.get_or_insert_with(|| resolve(hb, id, count)) {
-                        crate::special::item(gui, hb, st, x as f32, y as f32);
-                        if it.decorations {
-                            crate::special::decorations(gui, q, hb, st, x as f32, y as f32, false);
-                        }
+                let (id, count, components) = (&it.id, it.count, it.components.as_ref());
+                if let Some(st) = it.stack.get_or_insert_with(|| tips.stack(id, count, components)) {
+                    crate::special::item(gui, tips.items, st, x as f32, y as f32);
+                    if it.decorations {
+                        crate::special::decorations(gui, q, tips.items, st, x as f32, y as f32, false);
                     }
                 }
-                if it.tooltip && crate::special::inside(mouse_in, x, y, it.w, it.h) && inside_list(l, mouse_in) {
+                if it.tooltip && crate::special::inside(mouse, x, y, it.w, it.h) && inside_list(l, mouse) {
                     hovered_item = Some(k);
                 }
             }
@@ -1347,13 +1569,20 @@ impl Screen {
                 draw_multi(gui, q, m, origin + m.x, top(m.y), focus == Some(k));
             }
         });
-        if let (Some(k), Some(m), Some(hb)) = (hovered_item, mouse_in, items) {
+        if let Some(c) = cursor {
+            request_cursor(c);
+        }
+        let Some(m) = mouse else { return };
+        if let Some(h) = text_hover {
+            crate::links::draw_hover(gui, q, &h, m, tips);
+        }
+        if let Some(k) = hovered_item {
             let it = &item_els[k];
-            match (&it.components, &it.stack) {
-                (None, Some(Some(st))) => crate::special::item_tooltip(gui, q, hb, enchantments, st, m),
+            match &it.stack {
+                Some(Some(st)) => crate::special::item_tooltip(gui, q, tips.items, tips.enchantments, st, m),
                 _ => {
                     let h = HoverEvent::Item { id: it.id.clone(), count: it.count, components: it.components.clone() };
-                    crate::links::draw_hover(gui, q, &h, m, hb.data, crate::screens::advanced());
+                    crate::links::draw_hover(gui, q, &h, m, tips);
                 }
             }
         }
@@ -1361,196 +1590,150 @@ impl Screen {
 
     /// Window input (GUI units).
     fn input(&mut self, event: &WindowEvent, m: Option<(f32, f32)>, gui: &Gui, mods: ModifiersState, solo: bool) -> Outcome {
-        if let Some(wait) = self.waiting {
-            return match event {
-                WindowEvent::KeyboardInput { event, .. }
-                    if event.state == ElementState::Pressed && crate::widgets::physical_key(event) == Some(KeyCode::Escape) =>
-                {
-                    if wait.active { Outcome::Close } else { Outcome::Done }
-                }
-                WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                    let (x, y) = wait_button(gui.width as i32, gui.height as i32);
-                    if wait.active && crate::special::inside(m, x, y, 200, 20) { Outcome::Close } else { Outcome::Done }
-                }
-                WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {
-                    Outcome::Done
-                }
-                _ => Outcome::Pass,
-            };
+        if let Some(wait) = &mut self.waiting {
+            let Some((ev, escape)) = buttons_input(&mut wait.panel, event, m, mods) else { return Outcome::Pass };
+            let close = !ev.is_empty() || (escape && wait.count.active);
+            return if close { Outcome::Close } else { Outcome::Done };
         }
         if let Some(warn) = &mut self.warning {
-            let mut ev = Vec::new();
-            match event {
-                WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                    match crate::widgets::edit_key(event, mods) {
-                        Some(KeyCode::Escape) => ev.push(Event::Press(1)),
-                        Some(k) => {
-                            warn.panel.key(k, mods, &mut ev);
-                        }
-                        None => {}
-                    }
-                }
-                WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                    if let Some(m) = m {
-                        warn.panel.press(m, 0, mods.shift_key(), &mut ev);
-                    }
-                }
-                WindowEvent::CursorMoved { .. } => {
-                    if let Some(m) = m {
-                        warn.panel.motion(m, &mut ev);
-                    }
-                    return Outcome::Pass;
-                }
-                WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {}
-                _ => return Outcome::Pass,
-            }
+            let Some((ev, escape)) = buttons_input(&mut warn.panel, event, m, mods) else { return Outcome::Pass };
             return match ev.first() {
                 Some(Event::Press(0)) => Outcome::Disconnect,
-                Some(Event::Press(_)) => self.warning_back(),
-                _ => Outcome::Done,
+                None if !escape => Outcome::Done,
+                _ => self.warning_back(),
             };
         }
-        let escape = self.dialog.escape;
-        let cancel = self.dialog.cancel.clone();
         let Some(ui) = &mut self.ui else {
             return if matches!(event, WindowEvent::CursorMoved { .. }) { Outcome::Pass } else { Outcome::Done };
         };
-        let mut ev = Vec::new();
         match event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let Some(k) = crate::widgets::edit_key(event, mods) else { return Outcome::Done };
-                if k == KeyCode::Escape {
-                    return if escape {
-                        Outcome::Run(cancel.map(|a| a.create(&self.values())), After::Close)
-                    } else {
-                        Outcome::Done
-                    };
-                }
-                if let Some(f) = ui.multi_focus
-                    && k != KeyCode::Tab
-                {
-                    let mt = &mut ui.multis[f];
-                    mt.area.key(gui, k, mods);
-                    // Ctrl + letter types nothing, AltGr types its character (`widgets::typed_text`).
-                    if let Some(t) = crate::widgets::typed_text(event, mods).and_then(crate::widgets::chat_typed) {
-                        mt.area.insert(gui, &t);
-                    }
-                    mt.reveal(gui);
-                    return Outcome::Done;
-                }
-                if k == KeyCode::Tab {
-                    ui.multi_focus = None;
-                }
-                ui.panel.key(k, mods, &mut ev);
-                if let Some(t) = crate::widgets::typed_text(event, mods) {
-                    ui.panel.typed(t, &mut ev);
-                }
+                // Ctrl + letter types nothing, AltGr types its character (`widgets::typed_text`).
+                self.key(gui, k, crate::widgets::typed_text(event, mods), mods, solo)
             }
             // Text committed by the IME: like a keystroke in the focused field.
             e @ WindowEvent::Ime(_) => {
                 let Some(t) = crate::ime::commit(e) else { return Outcome::Pass };
-                if let Some(f) = ui.multi_focus {
-                    let mt = &mut ui.multis[f];
-                    if let Some(t) = crate::widgets::chat_typed(t) {
-                        mt.area.insert(gui, &t);
-                    }
-                    mt.reveal(gui);
-                    return Outcome::Done;
-                }
-                ui.panel.typed(t, &mut ev);
-            }
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
-                let Some(m) = m else { return Outcome::Done };
-                if *state == ElementState::Released {
-                    ui.panel.release(&mut ev);
-                    for mt in &mut ui.multis {
-                        mt.dragging = false;
-                    }
-                } else {
-                    let double = ui.last_click.is_some_and(|(t, p)| t.elapsed().as_millis() < 250 && p == m);
-                    ui.last_click = Some((Instant::now(), m));
-                    ui.panel.press(m, 0, mods.shift_key(), &mut ev);
-                    ui.multi_focus = None;
-                    if ui.panel.focus.is_none() {
-                        let in_list = ui.panel.list.as_ref().is_some_and(|l| inside_list(l, Some(m)));
-                        let top = ui.panel.list.as_ref().map_or(0, |l| l.y - l.scroll.floor() as i32);
-                        if in_list {
-                            for (k, mt) in ui.multis.iter_mut().enumerate() {
-                                let (x, y) = (ui.origin + mt.x, top + mt.y);
-                                if crate::special::inside(Some(m), x, y, mt.w, mt.h) {
-                                    ui.multi_focus = Some(k);
-                                    mt.focus_at = Instant::now();
-                                    if double {
-                                        mt.area.select_word();
-                                    } else {
-                                        mt.area.selecting = mods.shift_key();
-                                        mt.area.seek_point(gui, m.0 - (x + 4) as f32, m.1 - (y + 4) as f32 + mt.scroll as f32);
-                                        mt.dragging = true;
-                                    }
-                                    return Outcome::Done;
-                                }
-                            }
-                            // Click in a message: action of the style under the mouse.
-                            for t in &ui.texts {
-                                let (x, y) = (ui.origin + t.x, top + t.y);
-                                if !crate::special::inside(Some(m), x, y, t.w, t.h) {
-                                    continue;
-                                }
-                                let row = ((m.1 - (y + 4) as f32) / 9.0).floor();
-                                let Some(line) = (row >= 0.0).then(|| t.lines.get(row as usize)).flatten() else { continue };
-                                let lx = x + t.w / 2 - gui.visual_width(line) / 2;
-                                if let Some(click) = crate::links::style_at(gui, line, m.0 - lx as f32).and_then(|s| s.click.clone()) {
-                                    return Outcome::Run(Some((*click).clone()), self.dialog.after);
-                                }
-                            }
+                match ui.multi_focus() {
+                    Some(f) => {
+                        if let Some(t) = crate::widgets::chat_typed(t) {
+                            ui.multis[f].typed(gui, &t);
                         }
                     }
+                    None => ui.panel.typed(t, &mut Vec::new()),
                 }
+                Outcome::Done
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                if *state == ElementState::Released {
+                    ui.panel.release(&mut Vec::new());
+                    for mt in &mut ui.multis {
+                        (mt.dragging, mt.bar) = (false, None);
+                    }
+                    return Outcome::Done;
+                }
+                m.map_or(Outcome::Done, |m| self.press_at(gui, m, mods.shift_key(), Instant::now(), solo))
             }
             WindowEvent::CursorMoved { .. } => {
-                if let Some(m) = m {
-                    ui.panel.motion(m, &mut ev);
-                    let top = ui.panel.list.as_ref().map_or(0, |l| l.y - l.scroll.floor() as i32);
-                    for mt in ui.multis.iter_mut().filter(|mt| mt.dragging) {
-                        let (x, y) = (ui.origin + mt.x, top + mt.y);
-                        let shift = mods.shift_key();
-                        mt.area.selecting = true;
-                        mt.area.seek_point(gui, m.0 - (x + 4) as f32, m.1 - (y + 4) as f32 + mt.scroll as f32);
-                        mt.area.selecting = shift;
-                    }
-                }
-                if ev.is_empty() {
-                    return Outcome::Pass;
-                }
+                m.map_or(Outcome::Pass, |m| self.motion(gui, m, mods.shift_key()))
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let dy = crate::keys::wheel_offsets(delta).1;
+                // Anywhere in the body, over a multi-line input too, which only follows its cursor and
+                // its scroll bar.
                 if let Some(m) = m {
-                    let top = ui.panel.list.as_ref().map_or(0, |l| l.y - l.scroll.floor() as i32);
-                    let over = ui.multis.iter_mut().find(|mt| {
-                        let (x, y) = (ui.origin + mt.x, top + mt.y);
-                        crate::special::inside(Some(m), x, y, mt.w + 6, mt.h)
-                    });
-                    match over {
-                        Some(mt) if mt.content() > mt.h => mt.set_scroll(mt.scroll - dy * 4.0),
-                        _ => ui.panel.wheel(m, dy, &mut ev),
-                    }
+                    ui.panel.wheel(m, crate::keys::wheel_offsets(delta).1, &mut Vec::new());
+                }
+                Outcome::Done
+            }
+            WindowEvent::MouseInput { .. } | WindowEvent::KeyboardInput { .. } => Outcome::Done,
+            _ => Outcome::Pass,
+        }
+    }
+
+    /// Key pressed in the dialog, and the text it types.
+    fn key(&mut self, gui: &Gui, k: KeyCode, text: Option<&str>, mods: ModifiersState, solo: bool) -> Outcome {
+        self.by_key = true;
+        if k == KeyCode::Escape {
+            if !self.dialog.escape {
+                return Outcome::Done;
+            }
+            let cancel = self.dialog.cancel.as_ref().map(|a| a.create(&self.values()));
+            return Outcome::Run(cancel, After::Close);
+        }
+        let Some(ui) = &mut self.ui else { return Outcome::Done };
+        let mut ev = Vec::new();
+        let before = ui.multi_focus();
+        match before {
+            // Everything is for the input but Tab, arrows included.
+            Some(f) if k != KeyCode::Tab => {
+                ui.panel.note_key(k);
+                ui.multis[f].key(gui, k, text, mods);
+            }
+            _ => {
+                ui.panel.key(k, mods, &mut ev);
+                if let Some(t) = text {
+                    ui.panel.typed(t, &mut ev);
                 }
             }
-            WindowEvent::MouseInput { .. } | WindowEvent::KeyboardInput { .. } => {}
-            _ => return Outcome::Pass,
         }
-        if ui.panel.focus.is_some() {
-            ui.multi_focus = None;
+        ui.focus_moved(before);
+        self.run(ev, gui, None, solo)
+    }
+
+    /// Left click in the dialog at the instant `now`.
+    fn press_at(&mut self, gui: &Gui, m: (f32, f32), shift: bool, now: Instant, solo: bool) -> Outcome {
+        self.by_key = false;
+        let Some(ui) = &mut self.ui else { return Outcome::Done };
+        let mut ev = Vec::new();
+        let before = ui.multi_focus();
+        let double = ui.panel.last_click.double(now, 0);
+        ui.panel.press_at(m, 0, shift, now, &mut ev);
+        ui.focus_moved(before);
+        if let Some(k) = ui.multi_focus().filter(|_| !ev.is_empty()) {
+            let (x, y) = ui.at(ui.multis[k].x, ui.multis[k].y);
+            ui.multis[k].press(gui, (m.0 - x as f32, m.1 - y as f32), shift, double);
         }
+        self.run(ev, gui, Some(m), solo)
+    }
+
+    /// Mouse moved over the dialog.
+    fn motion(&mut self, gui: &Gui, m: (f32, f32), shift: bool) -> Outcome {
+        let Some(ui) = &mut self.ui else { return Outcome::Pass };
+        let mut ev = Vec::new();
+        ui.panel.motion(m, &mut ev);
+        if let Some(k) = ui.multis.iter().position(|mt| mt.dragging) {
+            let (x, y) = ui.at(ui.multis[k].x, ui.multis[k].y);
+            ui.multis[k].drag(gui, (m.0 - x as f32, m.1 - y as f32), shift);
+        }
+        if ev.is_empty() { Outcome::Pass } else { self.run(ev, gui, Some(m), false) }
+    }
+
+    /// Applies what the components of the dialog return; `m`: place of the click or of the mouse,
+    /// `None` for a key.
+    fn run(&mut self, ev: Vec<Event>, gui: &Gui, m: Option<(f32, f32)>, solo: bool) -> Outcome {
         let mut out = Outcome::Done;
         for e in ev {
             match e {
                 Event::Press(WARN) => {
                     self.warning = Some(warn_screen(gui, solo));
+                    self.shown_again();
                 }
                 Event::Press(id) if id >= FOOT => out = self.press(self.dialog.grid.len() + (id - FOOT) as usize),
                 Event::Press(id) if id >= GRID => out = self.press((id - GRID) as usize),
+                // Message: action of the style under the mouse, of the first that has one with a key.
+                Event::Press(id) if (TEXT..ITEM).contains(&id) => {
+                    let Some(ui) = &self.ui else { break };
+                    let click = match m {
+                        Some(m) => ui.style_at(gui, m).and_then(|s| s.click.as_ref()),
+                        None => {
+                            ui.texts[(id - TEXT) as usize].lines.iter().flatten().find_map(|c| c.style.click.as_ref())
+                        }
+                    };
+                    if let Some(c) = click {
+                        out = Outcome::Run(Some((**c).clone()), self.dialog.after);
+                    }
+                }
                 Event::Cycle(id, d) => {
                     let i = (id - INPUT) as usize;
                     let Some(ui) = &mut self.ui else { break };
@@ -1583,19 +1766,50 @@ impl Screen {
     fn take_clicks(&mut self) -> u32 {
         let a = self.ui.as_mut().map_or(0, |u| std::mem::take(&mut u.panel.clicks));
         let b = self.warning.as_mut().map_or(0, |w| std::mem::take(&mut w.panel.clicks));
-        a + b
+        let c = self.waiting.as_mut().map_or(0, |w| std::mem::take(&mut w.panel.clicks));
+        a + b + c
     }
+}
+
+/// Input of a screen made of buttons only (warning, waiting for a response): what its panel returns
+/// and whether Escape was pressed. `None`: not an input of the screen.
+fn buttons_input(
+    panel: &mut Panel,
+    event: &WindowEvent,
+    m: Option<(f32, f32)>,
+    mods: ModifiersState,
+) -> Option<(Vec<Event>, bool)> {
+    let mut ev = Vec::new();
+    let mut escape = false;
+    match event {
+        WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            match crate::widgets::edit_key(event, mods) {
+                Some(KeyCode::Escape) => escape = true,
+                Some(k) => {
+                    panel.key(k, mods, &mut ev);
+                }
+                None => {}
+            }
+        }
+        WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+            if let Some(m) = m {
+                panel.press(m, 0, mods.shift_key(), &mut ev);
+            }
+        }
+        WindowEvent::CursorMoved { .. } => {
+            if let Some(m) = m {
+                panel.motion(m, &mut ev);
+            }
+            return None;
+        }
+        WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {}
+        _ => return None,
+    }
+    Some((ev, escape))
 }
 
 fn inside_list(l: &List, m: Option<(f32, f32)>) -> bool {
     crate::special::inside(m, l.x, l.y, l.w, l.h)
-}
-
-/// Stack of a body item (without its components), `None` if the item is unknown.
-fn resolve(it: &HotbarItems<'_>, id: &str, count: i32) -> Option<ItemStack> {
-    let full = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
-    let index = it.data.registry("minecraft:item")?.entries.iter().position(|e| *e == full)?;
-    Some(ItemStack { item: index as i32, count, added: Vec::new(), removed: Vec::new() })
 }
 
 /// Label of a choice input: value alone, or "label: value".
@@ -1617,30 +1831,16 @@ fn number_label(gui: &Gui, c: &Control, slider: f32) -> Vec<StyledChar> {
     chars(gui, &Component::translate(format.clone(), vec![Arg::Component(label.clone()), Arg::Text(v)]))
 }
 
-/// Waiting screen button: 200 wide, 30 under the header of 33.
-fn wait_button(w: i32, h: i32) -> (i32, i32) {
-    (center(w, 200), 63.min(h - 20))
-}
-
-fn draw_wait(gui: &mut Gui, q: &wgpu::Queue, wait: &Wait, mouse: Option<(f32, f32)>) {
+/// Waiting screen: title, then the button, 30 under the header of 33.
+fn draw_wait(gui: &mut Gui, q: &wgpu::Queue, wait: &mut Waiting, mouse: Option<(f32, f32)>, time: f64) {
     let (w, h) = (gui.width as i32, gui.height as i32);
     let title = chars(gui, &Component::translate("gui.waitingForResponse.title", vec![]));
     let tw = rc_text::width(gui, &title);
     gui.text(q, &title, center(w, tw) as f32, 12.0, 0xffff_ffff, true, 0);
-    if !wait.visible {
-        return;
-    }
-    let (x, y) = wait_button(w, h);
-    let hovered = crate::special::inside(mouse, x, y, 200, 20);
-    let sprite = match (wait.active, hovered) {
-        (false, _) => "widget/button_disabled",
-        (true, true) => "widget/button_highlighted",
-        (true, false) => "widget/button",
-    };
-    gui.sprite(sprite, x as f32, y as f32, 200.0, 20.0, 0xffff_ffff);
-    let label = chars(gui, &wait.label());
-    let color = if wait.active { 0xffff_ffff } else { 0xffa0_a0a0 };
-    crate::widgets::scrolling_text(gui, q, &label, x + 2, y, x + 198, y + 20, color, 0.0);
+    let button = &mut wait.panel.widgets[0];
+    (button.x, button.y) = (center(w, 200), 63.min(h - 20));
+    button.msg = chars(gui, &wait.count.label());
+    wait.panel.draw(gui, q, mouse, time);
 }
 
 /// Warning: title, text (cut at L − 50, 15 lines), "Disconnect" / "Back".
@@ -1761,9 +1961,13 @@ fn draw_multi(gui: &mut Gui, q: &wgpu::Queue, m: &Multi, x: i32, y: i32, focused
         let bx = (x + m.w) as f32;
         gui.sprite("widget/scroller_background", bx, y as f32, 6.0, m.h as f32, 0xffff_ffff);
         let max = f64::from(content - m.h);
-        let bh = ((m.h * m.h) / content).clamp(32, (m.h - 8).max(32));
+        let bh = m.bar_height();
         let by = ((m.scroll.floor() * f64::from(m.h - bh) / max) as i32 + y).max(y);
         gui.sprite("widget/scroller", bx, by as f32, 6.0, bh as f32, 0xffff_ffff);
+    }
+    // Counter: only if the server set a limit.
+    if m.limit == i32::MAX as usize {
+        return;
     }
     let used = crate::book::u16_len(&a.text);
     let count = Component::translate(
@@ -1775,7 +1979,62 @@ fn draw_multi(gui: &mut Gui, q: &wgpu::Queue, m: &Multi, x: i32, y: i32, focused
     gui.text(q, &count, (x + m.w - tw) as f32, (y + m.h + 4) as f32, 0xffa0_a0a0, true, 0);
 }
 
+/// What a clicked action of a dialog leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Follow {
+    /// The next screen; when it is the dialog itself, it is shown anew (`true`,
+    /// [`Screen::shown_again`]) or simply stays.
+    Next(bool),
+    /// The next screen once the command is sent, at once or from its confirmation; "Back" leaves the
+    /// dialog in place.
+    Command,
+    /// The next screen once the confirmation is answered, whatever the answer. Without one (links
+    /// turned off, or opened without asking) the dialog stays, like the game.
+    Link,
+    /// Another dialog in place of this one.
+    Replace,
+    /// Nothing: the game runs no command before the world.
+    Nothing,
+}
+
+fn follow(action: Option<&str>, configuration: bool) -> Follow {
+    match action {
+        None | Some("custom") => Follow::Next(true),
+        Some("run_command") if configuration => Follow::Nothing,
+        Some("run_command") => Follow::Command,
+        Some("open_url") => Follow::Link,
+        Some("show_dialog") => Follow::Replace,
+        Some(_) => Follow::Next(false),
+    }
+}
+
+/// A command with a signed argument can only be suggested in the chat when nothing else is to be
+/// shown next: the dialog closes on the world, and the player may send commands.
+pub(crate) fn suggest_allowed(after: After, under: Top, commands: bool) -> bool {
+    commands && after == After::Close && under == Top::None
+}
+
+/// Another screen of the game takes the place of whatever is shown: the dialog leaves without its
+/// cancel action, the confirmation without an answer, and the menus it hid do not come back.
+pub(crate) fn leave(dialog: &mut Option<Screen>, chat: &mut crate::chat::Chat, menus: &mut crate::menus::Menus) {
+    *dialog = None;
+    chat.confirm = None;
+    if chat.is_open() {
+        chat.close();
+    }
+    menus.forget_aside();
+}
+
 impl App {
+    /// The game shows a screen by itself (loading of a world, container, book, sign, death, end) or
+    /// closes the one shown: the dialog and the chat leave.
+    pub(crate) fn leave_dialog_and_chat(&mut self) {
+        if self.chat.is_open() {
+            self.cmd.close(&mut self.chat);
+        }
+        leave(&mut self.exact.dialog, &mut self.chat, &mut self.menus);
+    }
+
     /// `show_dialog`: replaces the current dialog screen, if any (the previous screen stays the same).
     pub(crate) fn show_dialog(&mut self, d: rc_client::extra::DialogRef, configuration: bool) {
         let nbt = match d {
@@ -1790,9 +2049,15 @@ impl App {
             eprintln!("dialog: {} button(s), after {:?}", dialog.buttons().count(), dialog.after);
         }
         let mut next = Screen::new(dialog, configuration);
-        if let Some(s) = &mut self.exact.dialog {
-            s.hand_over(&mut next);
+        match &mut self.exact.dialog {
+            Some(s) => s.hand_over(&mut next),
+            // In place of the screen shown, which comes back when the dialog closes.
+            None => {
+                next.keyboard = self.menus.set_aside();
+                self.chat.reset_scroll();
+            }
         }
+        self.chat.confirm = None;
         self.exact.dialog = Some(next);
         self.exact.dialog_ticks = 0;
         self.keys.clear();
@@ -1844,17 +2109,48 @@ impl App {
         }
     }
 
-    /// Server `clear_dialog`: closes the dialog, except the wait and the warning.
+    /// Server `clear_dialog`: closes the dialog, except the wait and the warning, and except under a
+    /// confirmation (the screen shown is no longer the dialog).
     pub(crate) fn clear_dialog(&mut self) {
-        if self.exact.dialog.as_mut().is_some_and(Screen::clear) {
+        if self.chat.confirm.is_none() && self.exact.dialog.as_mut().is_some_and(Screen::clear) {
             self.close_dialog();
         }
     }
 
-    /// Escape or "close" action: back to the previous screen.
+    /// Escape or "close" action: back to the previous screen, or to the game if there was none.
     pub(crate) fn close_dialog(&mut self) {
-        if self.exact.dialog.take().is_some() && self.front.in_world && !self.menus.is_open() && !self.screens.open {
+        if self.exact.dialog.take().is_none() {
+            return;
+        }
+        self.menus.bring_back();
+        if self.chat.is_open() {
+            // The chat is back as at its opening: text kept, cursor at the end, no suggestions until
+            // the next keystroke.
+            self.chat.shown_again();
+            self.commands_refresh();
+            self.cmd.open(&mut self.chat);
+            self.commands_send();
+        }
+        if self.front.in_world && self.pause_top() == Top::None {
             self.grab(true);
+        }
+    }
+
+    /// Screen after an action, according to `after`; `anew`: the dialog, if it is the one, is shown
+    /// again rather than left alone.
+    pub(crate) fn dialog_next(&mut self, after: After, anew: bool) {
+        match (after, &mut self.exact.dialog) {
+            (After::Close, _) => self.close_dialog(),
+            (After::None, Some(s)) if anew => s.shown_again(),
+            (After::Wait, Some(s)) => s.start_wait(),
+            _ => {}
+        }
+    }
+
+    /// A confirmation covers the dialog.
+    pub(crate) fn dialog_covered(&mut self) {
+        if let Some(s) = &mut self.exact.dialog {
+            s.shown_again();
         }
     }
 
@@ -1862,50 +2158,47 @@ impl App {
     fn dialog_run(&mut self, ev: Option<ClickEvent>, after: After) {
         let Some(s) = &self.exact.dialog else { return };
         let config = s.configuration;
+        let action = ev.as_ref().map(|e| e.action.as_str());
         if rc_client::protolog::enabled() {
-            eprintln!("dialog: action {:?}, after {after:?}", ev.as_ref().map(|e| e.action.as_str()));
+            eprintln!("dialog: action {action:?}, after {after:?}");
         }
-        match &ev {
-            // Other dialog: it replaces this one (unreadable: nothing changes).
-            Some(e) if e.action == "show_dialog" => {
-                let next = match &e.nbt {
-                    Some(Nbt::String(id)) => self.dialog_named(id),
-                    other => other.clone(),
-                };
-                if let Some(d) = next.as_ref().and_then(|n| self.parse_dialog(n)) {
-                    self.exact.dialog = Some(Screen::new(d, config));
+        let follow = follow(action, config);
+        if let Some(e) = &ev {
+            match e.action.as_str() {
+                // Other dialog: it replaces this one (unreadable: nothing changes).
+                "show_dialog" => {
+                    let next = match &e.nbt {
+                        Some(Nbt::String(id)) => self.dialog_named(id),
+                        other => other.clone(),
+                    };
+                    if let Some(d) = next.as_ref().and_then(|n| self.parse_dialog(n)) {
+                        let mut next = Screen::new(d, config);
+                        if let Some(s) = &mut self.exact.dialog {
+                            s.hand_over(&mut next);
+                        }
+                        self.exact.dialog = Some(next);
+                    }
                 }
-                return;
-            }
-            // Configuration: command refused, the screen does not change.
-            Some(e) if e.action == "run_command" && config => {
-                eprintln!("dialog: command ignored during configuration: {}", e.value);
-                return;
-            }
-            _ => {}
-        }
-        match after {
-            After::Close => self.close_dialog(),
-            After::None => {}
-            After::Wait => {
-                if let Some(s) = &mut self.exact.dialog {
-                    s.start_wait();
+                "run_command" if follow == Follow::Nothing => {
+                    eprintln!("dialog: command ignored during configuration: {}", e.value);
                 }
+                "run_command" | "open_url" | "copy_to_clipboard" => {
+                    self.click_event(e, crate::links::Origin::Dialog(after));
+                }
+                "custom" => {
+                    let _ = self.session.link.send_custom_click_action(config, &e.value, e.nbt.as_ref());
+                }
+                // Suggestion: only when the next screen is the chat, in place of its text.
+                "suggest_command" => {
+                    if after == After::Close && self.screen_under_dialog() == Top::Chat {
+                        self.chat.insert_text(&e.value, true);
+                    }
+                }
+                other => eprintln!("dialog: action without effect ({other})"),
             }
         }
-        let Some(e) = ev else { return };
-        match e.action.as_str() {
-            "run_command" => {
-                let c = e.value.strip_prefix('/').unwrap_or(&e.value).to_owned();
-                self.run_unattended(&c, crate::links::Origin::Chat);
-            }
-            "custom" => {
-                let _ = self.session.link.send_custom_click_action(config, &e.value, e.nbt.as_ref());
-            }
-            "open_url" | "copy_to_clipboard" => self.click_event(&e, crate::links::Origin::Chat),
-            // Suggestion: inserted in the next screen, which has no input field here.
-            "suggest_command" => {}
-            other => eprintln!("dialog: action without effect ({other})"),
+        if let Follow::Next(anew) = follow {
+            self.dialog_next(after, anew);
         }
     }
 
@@ -1960,6 +2253,10 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/dialog.rs"]
+mod tests_ecarts_m30;
 
 #[cfg(test)]
 mod tests {

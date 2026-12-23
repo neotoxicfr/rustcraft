@@ -535,6 +535,7 @@ impl crate::App {
 
     /// Opens a screen outside a container.
     pub(crate) fn open_overlay(&mut self, o: Overlay) {
+        self.leave_dialog_and_chat();
         self.special.overlay = Some(o);
         self.keys.clear();
         self.grab(false);

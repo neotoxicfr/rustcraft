@@ -626,6 +626,15 @@ pub enum Kind {
         lines: Vec<Vec<StyledChar>>,
     },
     Field(Box<TextField>),
+    /// Something the screen draws itself (text, item, multi-line input of a server dialog) that takes
+    /// the focus and the clicks: [`Event::Press`] on a click, with a sound if `sound`, and on Enter or
+    /// Space, always silent. `outline`: white frame of 1 px with the focus; `extra`: pixels on the
+    /// right that answer the mouse too (scroll bar). The screen chooses the shape of the cursor.
+    Area {
+        sound: bool,
+        outline: bool,
+        extra: i32,
+    },
     /// Section title (bold underlined, focusable).
     Title,
     /// Simple text, not focusable: colour, centred.
@@ -766,6 +775,9 @@ pub struct List {
     /// How far a row reaches above and below its components. `None`: scrolling pane without rows
     /// (dialogs), whose components all keep their tooltip on focus, in view or not, like the game.
     pub row_margin: Option<(i32, i32)>,
+    /// `Some(margin)`: a component that takes the focus scrolls the list only when the keyboard gave
+    /// it and it sticks out, to `margin` px beyond its edge (dialogs). `None`: always, 2 px.
+    pub keyboard_reveal: Option<i32>,
 }
 
 impl List {
@@ -787,6 +799,7 @@ impl List {
             background: true,
             separators: true,
             row_margin: Some((0, 0)),
+            keyboard_reveal: None,
         }
     }
 
@@ -837,6 +850,17 @@ impl List {
             self.set_scroll(f64::from(top - 2));
         } else if bottom + 2 > vb {
             self.set_scroll(f64::from(bottom + 2 - self.h));
+        }
+    }
+
+    /// The keyboard gave the focus to a component at `[top, bottom]` (content): scrolls it into
+    /// view if it sticks out, to `margin` px beyond it.
+    fn reveal_past(&mut self, top: i32, bottom: i32, margin: i32) {
+        let (above, below) = (self.screen_y(top) - self.y, self.screen_y(bottom) - (self.y + self.h));
+        if above < 0 {
+            self.set_scroll(self.scroll + f64::from(above - margin));
+        } else if below > 0 {
+            self.set_scroll(self.scroll + f64::from(below + margin));
         }
     }
 
@@ -892,7 +916,7 @@ pub struct Panel {
     last_select: Option<(Instant, usize)>,
     /// Screen size at the last draw (starting edge of the arrows without focus).
     pub screen: (i32, i32),
-    last_click: ClickTimer,
+    pub(crate) last_click: ClickTimer,
     /// Text field held by the mouse (the selection follows the drag).
     drag_field: Option<usize>,
 }
@@ -942,7 +966,11 @@ impl Panel {
         }
         let (x, y, ww, hh) = self.rect(w);
         // A text area also answers over its bar.
-        let ww = if matches!(w.kind, Kind::TextArea(_)) { ww + 6 } else { ww };
+        let ww = match w.kind {
+            Kind::TextArea(_) => ww + 6,
+            Kind::Area { extra, .. } => ww + extra,
+            _ => ww,
+        };
         let (x, y, ww, hh) = (x as f32, y as f32, ww as f32, hh as f32);
         m.0 >= x && m.0 < x + ww && m.1 >= y && m.1 < y + hh
     }
@@ -976,7 +1004,11 @@ impl Panel {
         if self.widgets[i].in_list {
             let (top, bottom) = (self.widgets[i].y, self.widgets[i].y + self.widgets[i].h);
             if let Some(l) = &mut self.list {
-                l.reveal(top, bottom);
+                match l.keyboard_reveal {
+                    None => l.reveal(top, bottom),
+                    Some(margin) if self.keyboard => l.reveal_past(top, bottom, margin),
+                    Some(_) => {}
+                }
             }
         }
     }
@@ -1117,7 +1149,7 @@ impl Panel {
     }
 
     /// [`Self::press`] at the instant `now`, which decides a double click (the tests give it).
-    fn press_at(&mut self, m: (f32, f32), button: u8, shift: bool, now: Instant, out: &mut Vec<Event>) {
+    pub(crate) fn press_at(&mut self, m: (f32, f32), button: u8, shift: bool, now: Instant, out: &mut Vec<Event>) {
         self.keyboard = false;
         if button != 0 {
             return;
@@ -1186,6 +1218,10 @@ impl Panel {
                 if a.max_scroll(wh) > 0.0 && a.over_bar(r, m) {
                     a.grab = Some(m.1);
                 }
+            }
+            Kind::Area { sound, .. } => {
+                self.clicks += u32::from(*sound);
+                out.push(Event::Press(id));
             }
             Kind::Title | Kind::Label { .. } => {}
         }
@@ -1279,6 +1315,7 @@ impl Panel {
                             out.push(Event::Toggle(id, *checked));
                         }
                         Kind::Slider { adjusting, .. } => *adjusting = !*adjusting,
+                        Kind::Area { .. } => out.push(Event::Press(id)),
                         _ => {}
                     }
                 } else if let Some(e) = self.list.as_ref().and_then(|l| l.selected) {
@@ -1447,7 +1484,7 @@ impl Panel {
         let Some(i) = self.dragging.or(self.hover) else { return };
         let w = &self.widgets[i];
         let c = match &w.kind {
-            Kind::Label { .. } | Kind::Title => return,
+            Kind::Label { .. } | Kind::Title | Kind::Area { .. } => return,
             // Only its bar changes the cursor, when there is something to scroll.
             Kind::TextArea(a) => {
                 let r = self.rect(w);
@@ -1577,6 +1614,15 @@ impl Panel {
                 }
                 gui.text(q, msg, cx as f32, (y + 4) as f32, tint, true, 0);
             }),
+            Kind::Area { outline, .. } => {
+                if *outline && focused {
+                    let (right, bottom) = (xf + wf, yf + hf);
+                    gui.fill(xf, yf, right, yf + 1.0, tint);
+                    gui.fill(xf, bottom - 1.0, right, bottom, tint);
+                    gui.fill(xf, yf + 1.0, xf + 1.0, bottom - 1.0, tint);
+                    gui.fill(right - 1.0, yf + 1.0, right, bottom - 1.0, tint);
+                }
+            }
             Kind::Label { color, centered } => {
                 let tx = if *centered { x + ww / 2 - gui.visual_width(&w.msg) / 2 } else { x };
                 gui.text(q, &w.msg, tx as f32, yf, *color, true, 0);

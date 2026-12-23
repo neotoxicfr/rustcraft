@@ -134,7 +134,17 @@ pub(crate) fn top_of(s: &Shown) -> Top {
 impl App {
     /// Top screen (draw order, from the highest to the lowest).
     pub(crate) fn pause_top(&self) -> Top {
-        top_of(&Shown {
+        top_of(&self.shown())
+    }
+
+    /// Screen that comes back when the server dialog closes.
+    pub(crate) fn screen_under_dialog(&self) -> Top {
+        let menu = self.menus.is_aside().then_some(false);
+        top_of(&Shown { confirm: false, menu, dialog: None, ..self.shown() })
+    }
+
+    fn shown(&self) -> Shown {
+        Shown {
             reload: self.packs.reload.is_some(),
             confirm: self.chat.confirm.is_some(),
             full: self.debug.options_open() || self.progress.screen.is_some() || self.packs.screen.is_some(),
@@ -151,7 +161,7 @@ impl App {
             },
             container: self.screens.open || self.creative_ui.open,
             chat: self.chat.is_open(),
-        })
+        }
     }
 
     /// Once per frame, before the ticks: new pause state, applied to the integrated server,

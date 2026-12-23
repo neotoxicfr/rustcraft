@@ -124,7 +124,7 @@ impl App {
         self.menus.close_all();
         if self.show_death_screen {
             self.death = Some(death::DeathScreen::new(message, self.hud.hardcore, self.hud.score));
-            self.chat.close();
+            self.leave_dialog_and_chat();
             self.keys.clear();
             self.grab(false);
         } else {

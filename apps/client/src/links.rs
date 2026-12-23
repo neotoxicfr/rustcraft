@@ -5,11 +5,13 @@
 
 use std::time::Instant;
 
+use rc_proto_v777::item::ItemStack;
 use rc_text::{Arg, CharStyle, ClickEvent, Component, HoverEvent, StyledChar};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::gui::{Gui, TextContext};
+use crate::hotbars::{Names, shown_stack};
 
 /// Style of the character under the abscissa `x` (line frame, origin at the first character),
 /// looked up like the game in the line as it is drawn (visual order, Arabic forms).
@@ -182,6 +184,8 @@ pub enum Origin {
     Chat,
     Book,
     Death,
+    /// Server dialog, and what its action leads to.
+    Dialog(crate::dialog::After),
 }
 
 /// Accept button of a command to confirm.
@@ -388,16 +392,34 @@ pub fn hover_lines(gui: &Gui, h: &HoverEvent, data: &rc_data::VersionData, advan
     }
 }
 
-/// Hover tooltip drawn near the mouse.
-pub fn draw_hover(
-    gui: &mut Gui,
-    q: &wgpu::Queue,
-    h: &HoverEvent,
-    m: (f32, f32),
-    data: &rc_data::VersionData,
-    advanced: bool,
-) {
-    let lines = hover_lines(gui, h, data, advanced);
+/// What the item shown by a text or by a dialog is drawn and described from.
+#[derive(Clone, Copy)]
+pub struct ItemTips<'a> {
+    pub items: &'a crate::hud::HotbarItems<'a>,
+    /// Names of the enchantments (id order).
+    pub enchantments: &'a [String],
+    /// Registries received from the server, which name the components of the stack.
+    pub received: &'a crate::creative::Received,
+}
+
+impl ItemTips<'_> {
+    /// Stack of an item given in saved form, `None` if the item is unknown.
+    pub fn stack(&self, id: &str, count: i32, components: Option<&rc_proto::nbt::Nbt>) -> Option<ItemStack> {
+        let names = Names::of(self.items.data, self.received, crate::item_ids::indexed_name_lookups());
+        shown_stack(id, count, components, &names)
+    }
+}
+
+/// Hover tooltip drawn near the mouse: an item has the one it would have in an inventory.
+pub fn draw_hover(gui: &mut Gui, q: &wgpu::Queue, h: &HoverEvent, m: (f32, f32), tips: ItemTips<'_>) {
+    if let HoverEvent::Item { id, count, components } = h
+        && let Some(st) = tips.stack(id, *count, components.as_ref())
+    {
+        gui.next_layer();
+        crate::special::item_tooltip(gui, q, tips.items, tips.enchantments, &st, m);
+        return;
+    }
+    let lines = hover_lines(gui, h, tips.items.data, crate::screens::advanced());
     if lines.is_empty() {
         return;
     }
@@ -423,8 +445,7 @@ pub fn draw_overlay(
     book: Option<&mut crate::book::Book>,
     death: Option<&crate::death::DeathScreen>,
     mouse: Option<(f32, f32)>,
-    data: &rc_data::VersionData,
-    advanced: bool,
+    tips: ItemTips<'_>,
     backdrop: crate::widgets::MenuBackdrop,
 ) {
     let mouse = chat.test_mouse.or(mouse);
@@ -439,7 +460,7 @@ pub fn draw_overlay(
         .or_else(|| book.and_then(|b| b.style_at(gui, m)).and_then(|s| s.hover))
         .or_else(|| death.and_then(|d| d.cause_style_at(gui, m)).and_then(|s| s.hover));
     if let Some(h) = hover {
-        draw_hover(gui, q, &h, m, data, advanced);
+        draw_hover(gui, q, &h, m, tips);
     }
 }
 
@@ -461,6 +482,11 @@ pub fn clickable_under(
         .or_else(|| book.and_then(|b| b.style_at(gui, m)))
         .or_else(|| death.and_then(|d| d.cause_style_at(gui, m)));
     style.is_some_and(|s| wants_hand(&s, shift))
+}
+
+/// The mouse is for the open chat: no other screen covers it.
+fn chat_takes_mouse(open: bool, menu: bool, dialog: bool) -> bool {
+    open && !menu && !dialog
 }
 
 /// Style that calls for the hand: action on click, or text to insert with Shift.
@@ -503,7 +529,9 @@ impl crate::App {
             }
         }
         // Death screen: only a link (`open_url`) of the cause is clickable.
+        let dialog = self.exact.dialog.is_some();
         if self.death.is_some()
+            && !dialog
             && let WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } = event
             && let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse())
             && let Some(d) = &self.death
@@ -513,7 +541,7 @@ impl crate::App {
             self.click_event(&ev, Origin::Death);
             return true;
         }
-        if self.chat.input.is_none() || self.menus.is_open() {
+        if !chat_takes_mouse(self.chat.is_open(), self.menus.is_open(), dialog) {
             return false;
         }
         match event {
@@ -603,6 +631,7 @@ impl crate::App {
                     return;
                 }
                 if self.chat.settings.links_prompt {
+                    self.dialog_covered();
                     self.chat.confirm = Some(Confirm::new(Kind::Link(ev.value.clone()), origin));
                 } else {
                     open_url(&ev.value);
@@ -632,10 +661,6 @@ impl crate::App {
                     None => None,
                 };
                 if let Some(d) = d {
-                    if origin == Origin::Chat {
-                        self.cmd.close(&mut self.chat);
-                        self.chat.close();
-                    }
                     self.show_dialog(d, false);
                 }
             }
@@ -666,8 +691,16 @@ impl crate::App {
         let issue = if !full.valid(&input) {
             Some(("multiplayer.confirm_command.parse_errors", Accept::Run))
         } else if !signable(tree, &full, &input).is_empty() {
-            // From the chat: copy; with no screen to reopen (book): suggestion in the chat.
-            let accept = if origin == Origin::Book && self.cmd.allowed.1 { Accept::Suggest } else { Accept::Copy };
+            // From the chat: copy; with no screen to reopen (book, dialog over the world): suggestion
+            // in the chat.
+            let suggest = match origin {
+                Origin::Book => self.cmd.allowed.1,
+                Origin::Dialog(after) => {
+                    crate::dialog::suggest_allowed(after, self.screen_under_dialog(), self.cmd.allowed.1)
+                }
+                Origin::Chat | Origin::Death => false,
+            };
+            let accept = if suggest { Accept::Suggest } else { Accept::Copy };
             Some(("multiplayer.confirm_command.signature_required", accept))
         } else {
             let bare =
@@ -681,15 +714,18 @@ impl crate::App {
             }
             Some((key, accept)) => {
                 let kind = Kind::Command { command: command.to_owned(), key, accept };
+                self.dialog_covered();
                 self.chat.confirm = Some(Confirm::new(kind, origin));
             }
         }
     }
 
-    /// Screen after a sent command: the chat stays open; a book closes.
+    /// Screen after a sent command: the chat stays open; a book closes; a dialog says which.
     fn after_command(&mut self, origin: Origin) {
-        if origin == Origin::Book {
-            self.close_overlay();
+        match origin {
+            Origin::Book => self.close_overlay(),
+            Origin::Dialog(after) => self.dialog_next(after, true),
+            Origin::Chat | Origin::Death => {}
         }
     }
 
@@ -707,8 +743,14 @@ impl crate::App {
                     let _ = self.session.link.send_command(command);
                     self.after_command(c.origin);
                 }
-                Accept::Copy => set_clipboard(&format!("/{command}")),
+                Accept::Copy => {
+                    set_clipboard(&format!("/{command}"));
+                    if let Origin::Dialog(after) = c.origin {
+                        self.dialog_next(after, true);
+                    }
+                }
                 Accept::Suggest => {
+                    self.exact.dialog = None;
                     self.close_overlay();
                     self.chat.open("/");
                     self.chat.insert_text(command, false);
@@ -721,8 +763,17 @@ impl crate::App {
             },
             _ => {}
         }
+        // A link leads to the next screen of the dialog whatever the answer; "Back" of a command
+        // leaves the dialog as it was.
+        if let (Kind::Link(_), Origin::Dialog(after)) = (&c.kind, c.origin) {
+            self.dialog_next(after, true);
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/links.rs"]
+mod tests_ecarts_m30;
 
 #[cfg(test)]
 pub(crate) mod tests {

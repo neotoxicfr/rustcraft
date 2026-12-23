@@ -75,6 +75,7 @@ impl crate::App {
         let Some(e) = self.entities.map.get(&entity) else { return };
         let Some(m) = mount_of(e, columns) else { return };
         let title = display_name(e);
+        self.leave_dialog_and_chat();
         self.inventory.open(window, Kind::Special(Sp::Mount(m)), Some(title));
         if let Some(c) = &mut self.inventory.container {
             c.extra.work.mount_entity = Some(entity);

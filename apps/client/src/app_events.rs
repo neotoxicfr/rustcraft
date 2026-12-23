@@ -221,6 +221,7 @@ impl App {
                 }
             }
             Event::OpenScreen { window, kind, title } => {
+                self.leave_dialog_and_chat();
                 self.inventory.open(window, menu::Kind::from_registry(kind), title.map(|t| *t));
                 self.screens.show();
                 self.keys.clear();
@@ -228,9 +229,14 @@ impl App {
             }
             Event::ContainerClosed => {
                 self.inventory.container = None;
-                if self.screens.open {
+                // Whatever the screen shown is, it closes.
+                let shown = self.screens.open || self.exact.dialog.is_some() || self.chat.is_open();
+                self.leave_dialog_and_chat();
+                if shown {
                     self.screens.hide();
-                    self.grab(true);
+                    if self.pause_top() == crate::pause::Top::None {
+                        self.grab(true);
+                    }
                 }
             }
             ev @ (Event::MerchantOffers(_)

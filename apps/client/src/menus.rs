@@ -859,6 +859,8 @@ const OUTDATED: (i32, i32) = (i32::MAX, i32::MAX);
 #[derive(Default)]
 pub struct Menus {
     stack: Vec<Screen>,
+    /// Screens a server dialog took the place of: back when it closes.
+    aside: Vec<Screen>,
     /// Clicks to sound (`ui.button.click`).
     pub clicks: u32,
     pub languages: Vec<Language>,
@@ -929,6 +931,38 @@ impl Menus {
 
     pub fn close_all(&mut self) {
         self.stack.clear();
+        self.aside.clear();
+    }
+
+    /// A server dialog takes the place of the open screens. True if their last input was Tab or an
+    /// arrow.
+    pub fn set_aside(&mut self) -> bool {
+        let keyboard = self.stack.last().is_some_and(|s| s.panel.keyboard);
+        self.aside = std::mem::take(&mut self.stack);
+        keyboard
+    }
+
+    /// The dialog closed: the screens it took the place of are back.
+    pub fn bring_back(&mut self) {
+        let aside = std::mem::take(&mut self.aside);
+        if self.stack.is_empty() {
+            self.stack = aside;
+            // The window, the texts or the game may have changed since.
+            if let Some(top) = self.stack.last_mut()
+                && top.size.0 >= 0
+            {
+                top.size = OUTDATED;
+            }
+        }
+    }
+
+    pub fn is_aside(&self) -> bool {
+        !self.aside.is_empty()
+    }
+
+    /// Another screen took the place of the dialog: those under it do not come back.
+    pub fn forget_aside(&mut self) {
+        self.aside.clear();
     }
 
     /// Opens a screen over the others; `keyboard`: opened by keyboard (initial focus).

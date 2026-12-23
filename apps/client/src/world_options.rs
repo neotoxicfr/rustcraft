@@ -1560,6 +1560,10 @@ impl crate::App {
             && self.session.link.names.phase() == rc_data::Phase::Configuration
         {
             self.menus.close_all();
+            // The dialog of the world leaves; one already received in configuration stays.
+            if !self.exact.dialog.as_ref().is_some_and(|d| d.configuration) {
+                self.leave_dialog_and_chat();
+            }
             self.front.open_reconfig();
             self.grab(false);
         }
@@ -1653,7 +1657,6 @@ impl crate::App {
             }
             Action::PauseExtra => {
                 if let Some(i) = self.menus.world.pause_dialog {
-                    self.menus.close_all();
                     self.show_dialog(rc_client::extra::DialogRef::Registry(i), false);
                 }
             }

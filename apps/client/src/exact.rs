@@ -38,6 +38,11 @@ impl App {
             self.exact.rate = Default::default();
             // A new world puts the camera back on the player (§ 6).
             self.exact.camera = None;
+            // Its loading screen takes the place of the one shown; the chat alone, if it is this one,
+            // comes back after it with its text.
+            if self.exact.dialog.is_some() || self.chat.confirm.is_some() {
+                self.leave_dialog_and_chat();
+            }
         }
         if let Event::Joined { login, .. } = &ev {
             self.exact.simulation_distance = login.simulation_distance;

@@ -432,9 +432,9 @@ impl App {
                 self.chat.draw_action_bar(&mut r.gui, &q, pt, bg);
                 self.hud_extra.draw_title(&mut r.gui, &q, pt, bg);
             }
-            // Menus over the chat (restrictions screen): chat drawn closed. Closed chat
-            // hidden with the HUD (F1); open, it is a screen and stays drawn.
-            self.chat.covered = self.menus.is_open();
+            // Menus (restrictions screen) or server dialog over the chat: chat drawn closed. Closed
+            // chat hidden with the HUD (F1); open, it is a screen and stays drawn.
+            self.chat.covered = self.menus.is_open() || self.exact.dialog.is_some();
             if pause::chat_drawn(self.hud.hidden, self.chat.is_open()) {
                 self.chat.draw(&mut r.gui, &q, partial, screen_mouse);
             }
@@ -485,7 +485,9 @@ impl App {
                 self.misc.subtitles.draw(&mut r.gui, &q, shot.pos, shot.yaw, shot.pitch, &subs_style);
             }
             self.misc.draw_toast(&mut r.gui, &q, self.options.f("notificationDisplayTime"));
-            if self.screens.open {
+            // A server dialog (`dialog.rs`) takes the place of the screen that was shown.
+            let dialog_open = self.exact.dialog.is_some();
+            if self.screens.open && !dialog_open {
                 let me = self.entities.local;
                 self.screens.player_model = self.entities.me.is_some().then_some(me);
                 self.screens.draw(&mut r.gui, &q, &self.inventory, &items, screen_mouse);
@@ -494,7 +496,7 @@ impl App {
                 let link = &self.session.link;
                 self.recipe_book.draw(&mut r.gui, &q, &self.inventory, &items, ench, &ctx, screen_mouse, link);
             }
-            if self.creative_ui.open {
+            if self.creative_ui.open && !dialog_open {
                 let me = self.entities.local;
                 self.creative_ui.player_model = self.entities.me.is_some().then_some(me);
                 let t = self.started.elapsed().as_secs_f32();
@@ -503,13 +505,18 @@ impl App {
             }
             if let Some((col, top)) =
                 inv_effects::screen_column(&r.gui, self.creative_ui.open, &self.screens, &self.inventory)
+                && !dialog_open
             {
                 let (fx, names, rate) = (&self.hud_extra.effects, &self.hud_extra.effect_names, self.exact.rate.rate);
                 inv_effects::draw(&mut r.gui, &q, fx, names, rate, col, top, screen_mouse);
             }
-            self.special.draw(&mut r.gui, &q, &items, screen_mouse, self.started.elapsed().as_secs_f64());
-            op_screens::draw_suggestions(&mut self.special, &mut self.cmd, &mut r.gui, &q, screen_mouse);
-            if let Some(d) = &mut self.death {
+            if !dialog_open {
+                self.special.draw(&mut r.gui, &q, &items, screen_mouse, self.started.elapsed().as_secs_f64());
+                op_screens::draw_suggestions(&mut self.special, &mut self.cmd, &mut r.gui, &q, screen_mouse);
+            }
+            if let Some(d) = &mut self.death
+                && !dialog_open
+            {
                 let s = f64::from(r.gui.scale);
                 let mouse = self.cursor.map(|(x, y)| ((x / s) as f32, (y / s) as f32));
                 d.draw(&mut r.gui, &q, mouse);
@@ -517,11 +524,18 @@ impl App {
             // Menu background of the screens drawn over the game that are not in-game interfaces.
             let backdrop =
                 widgets::MenuBackdrop { blur: self.options.i("menuBackgroundBlurriness"), in_world: self.front.in_world };
-            // Server dialog (`dialog.rs`).
-            if let Some(d) = &mut self.exact.dialog {
+            // A confirmation takes the place of the dialog.
+            let tips = links::ItemTips {
+                items: &items,
+                enchantments: &self.screens.hasher.enchantments,
+                received: &self.creative_rec,
+            };
+            if let Some(d) = &mut self.exact.dialog
+                && self.chat.confirm.is_none()
+            {
                 let s = f64::from(r.gui.scale);
                 let mouse = self.cursor.map(|(x, y)| ((x / s) as f32, (y / s) as f32));
-                d.draw(&mut r.gui, &q, mouse, Some(&items), &self.screens.hasher.enchantments, backdrop);
+                d.draw(&mut r.gui, &q, mouse, tips, backdrop);
             }
             if self.menus.is_open() && self.packs.screen.is_none() && self.progress.screen.is_none() {
                 self.menus.draw(&mut r.gui, &q, &self.options, screen_mouse, self.started.elapsed().as_secs_f64());
@@ -565,10 +579,11 @@ impl App {
                 }
             }
             // Hover tooltips and link confirmation screen (`links.rs`).
-            let (book, death) = (links::book_of(&mut self.special.overlay), self.death.as_ref());
-            let advanced = self.options.b("advancedItemTooltips");
-            links::draw_overlay(&mut r.gui, &q, &mut self.chat, book, death, screen_mouse, &self.data, advanced, backdrop);
+            let book = links::book_of(&mut self.special.overlay).filter(|_| !dialog_open);
+            let death = self.death.as_ref().filter(|_| !dialog_open);
+            links::draw_overlay(&mut r.gui, &q, &mut self.chat, book, death, screen_mouse, tips, backdrop);
             if !self.menus.is_open()
+                && !dialog_open
                 && let Some(m) = self.chat.test_mouse.or(screen_mouse)
                 && links::clickable_under(
                     &r.gui,

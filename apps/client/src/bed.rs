@@ -190,7 +190,10 @@ impl crate::App {
                 if self.chat.input.as_ref().is_some_and(crate::chat::Input::closes_on_wake) {
                     self.cmd.close(&mut self.chat);
                     self.chat.close();
-                    self.grab(true);
+                    // A server dialog may be over the chat.
+                    if self.pause_top() == crate::pause::Top::None {
+                        self.grab(true);
+                    }
                 }
             }
         } else if pos.is_some() && !self.any_screen() && self.positioned {
@@ -384,10 +387,7 @@ impl crate::App {
     pub(crate) fn open_win_screen(&mut self) {
         let assets = self.assets.clone();
         self.win = Some(crate::win_screen::WinScreen::new(true, &self.local_name, |p| assets.read(p)));
-        if self.chat.input.is_some() {
-            self.cmd.close(&mut self.chat);
-            self.chat.close();
-        }
+        self.leave_dialog_and_chat();
         self.bed.in_bed_chat = false;
         self.keys.clear();
         self.grab(false);
