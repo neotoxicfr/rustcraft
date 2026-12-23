@@ -1066,6 +1066,7 @@ impl Server {
         let _ = self.send(Event::PlayersRemoved(vec![uuid]));
         // One player less in the world it stood in: that world's sleepers list refreshed.
         self.in_world(&world, Server::update_sleeping_list);
+        self.generation_follows_players_left_in(&world);
         eprintln!("lan: {name} left the game");
     }
 
