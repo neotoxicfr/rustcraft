@@ -292,9 +292,12 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// packets are the same: with its item written as a number again 834d2be1…91f7 comes back (measured).
 /// Then ECART-M11: player boxes in single precision, like the game's; with the former double sizes
 /// alone c04463ec…0aee, 335,290 comes back, the value of the code before (measured).
+/// Then ECART-M17: a llama's spit is a projectile like the others, its aim drawn from their random
+/// source and its packets sent by their tracking. With the spit's former seed alone put back every
+/// packet but those of the spits is the one of 25b2b3c1…5dac, 335,290 (compared one by one).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("25b2b3c17fbdaa5a1288136793a803b5d034d2aaa7849503634c6e10a7f15dac", 335_290);
+    ("a8af2fac4e011a81ac3ed1bcc40d14f01eca4e604fce90d6aa011e2869c6a50f", 337_238);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
