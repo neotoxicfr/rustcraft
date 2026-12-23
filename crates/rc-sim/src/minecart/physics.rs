@@ -636,6 +636,11 @@ impl Server {
             }
             _ => {}
         }
+        self.cart_takes_fall(c, dist, mult, ty);
+    }
+
+    /// Fall taken by a minecart, its own or its vehicle's.
+    pub(crate) fn cart_takes_fall(&mut self, c: &mut Cart, dist: f64, mult: f64, ty: &str) {
         if c.kind == CKind::Tnt && dist >= 3.0 {
             let power = dist / 10.0;
             self.tnt_cart_explode_lit(c, power * power);

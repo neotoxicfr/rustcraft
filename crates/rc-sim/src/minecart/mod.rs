@@ -10,7 +10,7 @@
 //! `crate::boat`): the game builds both on one vehicle base and one container base.
 
 mod physics;
-mod save;
+pub(crate) mod save;
 mod track;
 pub(crate) mod use_;
 mod variants;

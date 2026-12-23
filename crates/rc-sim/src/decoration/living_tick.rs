@@ -599,24 +599,36 @@ impl Server {
         // Turtle eggs crack before the damage (a living entity that is no player: the rule).
         self.turtle_egg_crush_by_living(on, 3);
         if let rc_physics::FallRule::Damage(dist, mult, dmg_ty) = self.phys.fall_rule(on_state, landing.fall, false) {
-            let factor = self.living_attribute(&e, ty, "minecraft:fall_damage_multiplier", 1.0);
-            let dmg = ((dist + 1.0e-6 - safe) * mult * factor).floor() as i32;
-            if dmg > 0 {
-                let sound = match (stand, dmg > 4) {
-                    (true, _) => "minecraft:entity.armor_stand.fall",
-                    (false, true) => "minecraft:entity.generic.big_fall",
-                    (false, false) => "minecraft:entity.generic.small_fall",
-                };
-                self.deco_sound(&e, sound, 6, 1.0, 1.0);
-                if let Some((s, v, p)) = self.block_fall_sound_at(pos) {
-                    self.deco_sound(&e, &s, 6, v, p);
-                }
-                self.deco_hurt_by_id(id, stand, dmg_ty, dmg as f32);
-            }
+            self.living_takes_fall(&e, id, dist, mult, dmg_ty);
         }
         let src = Some(crate::mobs::recent::vibration::Src::Other);
         let ground = self.st(support.unwrap_or(on));
         self.game_event_src("minecraft:hit_ground", pos, src, Some(ground));
+    }
+
+    /// Fall of `dist` (factor `mult`, damage type `dmg_ty`) taken by living decoration `id`, of
+    /// compound `e`, its own or its vehicle's: its riders take it first, under their own rules.
+    pub(crate) fn living_takes_fall(&mut self, e: &Nbt, id: i32, dist: f64, mult: f64, dmg_ty: &str) {
+        let stand = e.get("id").and_then(Nbt::as_str) == Some("minecraft:armor_stand");
+        let ty = if stand { "minecraft:armor_stand" } else { "minecraft:mannequin" };
+        self.propagate_fall_to(&self.riders_of(id).to_vec(), dist, mult, dmg_ty);
+        let safe = self.living_attribute(e, ty, "minecraft:safe_fall_distance", 3.0);
+        let factor = self.living_attribute(e, ty, "minecraft:fall_damage_multiplier", 1.0);
+        let dmg = ((dist + 1.0e-6 - safe) * mult * factor).floor() as i32;
+        if dmg <= 0 {
+            return;
+        }
+        let sound = match (stand, dmg > 4) {
+            (true, _) => "minecraft:entity.armor_stand.fall",
+            (false, true) => "minecraft:entity.generic.big_fall",
+            (false, false) => "minecraft:entity.generic.small_fall",
+        };
+        self.deco_sound(e, sound, 6, 1.0, 1.0);
+        let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
+        if let Some((s, v, p)) = self.block_fall_sound_at(pos) {
+            self.deco_sound(e, &s, 6, v, p);
+        }
+        self.deco_hurt_by_id(id, stand, dmg_ty, dmg as f32);
     }
 
     /// An attribute of a living decoration: its type's default unless its data or gear can move

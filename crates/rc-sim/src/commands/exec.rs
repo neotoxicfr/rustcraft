@@ -698,15 +698,7 @@ impl Server {
 
     /// `execute on passengers`: direct passengers, in order.
     fn relation_passengers(&self, e: E) -> Vec<E> {
-        // G5-F06: passengers of a minecart.
-        if let E::Other(i) = e
-            && let Some(c) = self.cart_ref(i)
-        {
-            return c.passengers.iter().map(|&p| self.passenger_entity(p)).collect();
-        }
-        let E::Mob(i) = e else { return Vec::new() };
-        let Some(m) = self.mobs.mob_ref_any(i) else { return Vec::new() };
-        m.mount.passengers.iter().map(|&p| self.passenger_entity(p)).collect()
+        self.riders_of(self.ent_id(e)).iter().map(|&p| self.passenger_entity(p)).collect()
     }
 
     /// `execute on controller`: the passenger that steers (player on a saddled mount, mob

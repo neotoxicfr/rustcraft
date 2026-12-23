@@ -428,6 +428,7 @@ impl Server {
             if m.removed
                 || m.dead
                 || m.mount.vehicle.is_some_and(|v| self.mob_ref(v).is_some() || self.cart_ref(v).is_some())
+                || self.rides.carried(m.id)
                 || self.leaves_with_player(m)
             {
                 continue;
@@ -438,7 +439,8 @@ impl Server {
         self.end_into_chunks(by_chunk); // F15
     }
 
-    /// Mob read (and its simulated passengers, recursively); the others stay as NBT.
+    /// Mob read (and the mobs it carries, recursively); its other passengers are made real by the
+    /// next `rides_settle`.
     pub(crate) fn adopt_with_passengers(&mut self, id: i32, e: &Nbt, vehicle: Option<&mut Mob>) -> Option<i32> {
         let kind = Kind::from_name(e.get("id").and_then(Nbt::as_str).unwrap_or(""))?;
         let id = self.end_adopt_id(kind, id); // F15: dragon parts
@@ -485,7 +487,7 @@ impl Server {
                 let pid = self.next_entity;
                 self.adopt_with_passengers(pid, &p, Some(&mut m));
             } else {
-                m.mount.foreign_passengers.push(p);
+                self.keep_passenger(&mut m, p);
             }
         }
         let mid = m.id;
@@ -497,17 +499,7 @@ impl Server {
     pub(crate) fn save_with_passengers(&self, m: &Mob) -> Nbt {
         let mut e = self.mob_nbt(m);
         self.enderman_save_carried(m, &mut e);
-        let mut list: Vec<Nbt> = Vec::new();
-        for p in &m.mount.passengers {
-            if let mob::Passenger::Mob(pid) = p
-                && let Some(o) = self.mob_ref(*pid)
-                && !o.removed
-                && !o.dead
-            {
-                list.push(self.save_with_passengers(o));
-            }
-        }
-        list.extend(m.mount.foreign_passengers.iter().cloned());
+        let list = self.passengers_nbt(&m.mount.passengers, &m.mount.foreign_passengers);
         if list.is_empty() {
             crate::nbtio::remove(&mut e, "Passengers");
         } else {

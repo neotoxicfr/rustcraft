@@ -1514,7 +1514,7 @@ impl Server {
         while let Some(c) = self.mobs.end.crystals.get(i) {
             let (id, pos) = (c.id, c.pos);
             i += 1;
-            if c.removed || !self.entity_ticks_at(pos) {
+            if c.removed || self.rides.involves(id) || !self.entity_ticks_at(pos) {
                 continue;
             }
             let touched = self.portals_touched(&ent_box(pos, w, h));
@@ -1552,7 +1552,7 @@ impl Server {
                 i += 1;
                 continue;
             };
-            if c.removed || c.passengers.iter().any(|p| matches!(p, Passenger::Mob(_))) {
+            if c.removed || self.rides.carried(c.id) || c.passengers.iter().any(|p| matches!(p, Passenger::Mob(_))) {
                 i += 1;
                 continue;
             }
@@ -1581,6 +1581,7 @@ impl Server {
                 i += 1;
                 continue;
             };
+            self.pack_riders(&mut c.passengers, &mut c.foreign);
             self.tell_gone(&[(c.id, std::mem::take(&mut c.track.observers))]);
             let (vel, yaw, pitch) = transition_motion(&t, c.vel, c.yaw, c.pitch);
             c.pos = t.pos;
@@ -1615,6 +1616,7 @@ impl Server {
                 pt.pos = std::array::from_fn(|k| t.pos[k] + (self.pos[k] - pos[k]));
                 if same {
                     self.carts.list[i] = Some(c);
+                    self.riders_unpacked(id, t.pos);
                     self.teleport_cart_passenger(pt);
                     i += 1;
                     continue;
@@ -1623,15 +1625,20 @@ impl Server {
                 self.carts.list.remove(i);
                 self.teleport_cart_passenger(pt);
                 self.cart_push(c);
+                self.riders_unpacked(id, t.pos);
                 return;
             }
             if same {
                 self.carts.list[i] = Some(c);
+                self.riders_unpacked(id, t.pos);
                 i += 1;
             } else {
                 self.carts.list.remove(i);
-                let dim = t.dim.clone();
-                self.in_world(&dim, move |s| s.cart_push(c));
+                let (dim, at) = (t.dim.clone(), t.pos);
+                self.in_world(&dim, move |s| {
+                    s.cart_push(c);
+                    s.riders_unpacked(id, at);
+                });
                 self.place_transition_ticket(&t);
             }
         }
@@ -1690,7 +1697,7 @@ impl Server {
     pub(crate) fn drops_portal_tick(&mut self) {
         let mut i = 0;
         while i < self.life.drops.len() {
-            if !self.life.drops[i].ticked {
+            if !self.life.drops[i].ticked || self.rides.involves(self.life.drops[i].id) {
                 i += 1;
                 continue;
             }
@@ -1735,9 +1742,10 @@ impl Server {
                 i += 1;
                 continue;
             };
-            // F04: a passenger does not pass alone; a loaded vehicle neither
+            // F04: a passenger does not pass alone; a vehicle carrying a player or a mob neither
             // here (passage of passengers with their mount is not simulated).
-            if m.removed || m.dead || m.mount.vehicle.is_some() || !m.mount.passengers.is_empty() {
+            let carries = |p: &crate::mobs::mob::Passenger| !matches!(p, crate::mobs::mob::Passenger::Other(_));
+            if m.removed || m.dead || m.mount.vehicle.is_some() || m.mount.passengers.iter().any(carries) {
                 i += 1;
                 continue;
             }
@@ -1769,6 +1777,7 @@ impl Server {
                 continue;
             };
             let Some(mut m) = self.mobs.list.take(i) else { continue };
+            self.pack_riders(&mut m.mount.passengers, &mut m.mount.foreign_passengers);
             self.unpair(&mut m);
             m.set_pos(t.pos);
             m.old = t.pos;
@@ -1779,10 +1788,14 @@ impl Server {
             (m.vel, m.yaw, m.head_yaw, m.pitch) = (vel, yaw, yaw, pitch);
             if t.dim == self.dim.name {
                 self.mobs.list.put(i, m);
+                self.riders_unpacked(id, t.pos);
             } else {
                 self.mobs.remove_slot(i);
-                let dim = t.dim.clone();
-                self.in_world(&dim, move |s| s.mobs.push(m));
+                let (dim, at) = (t.dim.clone(), t.pos);
+                self.in_world(&dim, move |s| {
+                    s.mobs.push(m);
+                    s.riders_unpacked(id, at);
+                });
                 self.place_transition_ticket(&t);
                 continue;
             }
@@ -1795,7 +1808,7 @@ impl Server {
     /// tick (duplication of game 26.3).
     pub(crate) fn falling_portal(&mut self, e: &mut crate::blocks::entities::SimEntity) -> Option<bool> {
         self.sim_entity_portal_mark(e);
-        if !self.dims.ents.contains_key(&e.id) {
+        if !self.dims.ents.contains_key(&e.id) || self.rides.involves(e.id) {
             return None;
         }
         let pr = self.entity_portal_process(e.id, ENTITY_COOLDOWN)?;
@@ -1805,7 +1818,7 @@ impl Server {
     /// Primed TNT, at the start of the tick (before movement): true if it
     /// went to another dimension (the old one finishes its tick then disappears).
     pub(crate) fn tnt_portal(&mut self, e: &mut crate::blocks::entities::SimEntity) -> bool {
-        if !self.dims.ents.contains_key(&e.id) {
+        if !self.dims.ents.contains_key(&e.id) || self.rides.involves(e.id) {
             return false;
         }
         let Some(pr) = self.entity_portal_process(e.id, ENTITY_COOLDOWN) else { return false };

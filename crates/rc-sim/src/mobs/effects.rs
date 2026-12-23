@@ -31,7 +31,7 @@ pub fn add(list: &mut Vec<Effect>, n: Effect) -> Option<Effect> {
 fn riding_players(m: &Mob) -> impl Iterator<Item = i32> + '_ {
     m.mount.passengers.iter().filter_map(|p| match *p {
         super::mob::Passenger::Player(id) => Some(id),
-        super::mob::Passenger::Mob(_) => None,
+        super::mob::Passenger::Mob(_) | super::mob::Passenger::Other(_) => None,
     })
 }
 

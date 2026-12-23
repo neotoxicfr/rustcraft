@@ -286,6 +286,13 @@ pub struct PTrack {
     was_on_ground: bool,
 }
 
+impl PTrack {
+    /// It has just got off its vehicle: its next send is a full one.
+    pub(crate) fn got_off(&mut self) {
+        self.teleport_delay = 400;
+    }
+}
+
 /// Live projectile.
 #[derive(Debug, Clone)]
 pub struct Proj {
@@ -923,12 +930,24 @@ impl Server {
             let pitch = pack_degrees(p.pitch);
             let rot = (i32::from(yaw) - i32::from(p.track.last_yaw)).abs() >= 1
                 || (i32::from(pitch) - i32::from(p.track.last_pitch)).abs() >= 1;
+            // Seated on something: its clients place it, only its rotation is sent, and the first
+            // send after it gets off is a full one.
+            let riding = self.rides.carried(p.id);
+            if riding {
+                (p.track.base, p.track.last_vel, p.track.teleport_delay) = (p.pos, p.vel, 400);
+            }
             p.track.teleport_delay += 1;
             let d = [p.pos[0] - p.track.base[0], p.pos[1] - p.track.base[1], p.pos[2] - p.track.base[2]];
             let changed = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= f64::from(7.629_394_5e-6f32);
             let arrow = p.kind.arrow_like();
-            let (send_pos, send_rot) = if arrow { (true, true) } else { (changed || p.track.tick % 60 == 0, rot) };
-            let full = p.track.teleport_delay > 400 || p.track.was_on_ground != p.on_ground;
+            let (send_pos, send_rot) = if riding {
+                (false, rot)
+            } else if arrow {
+                (true, true)
+            } else {
+                (changed || p.track.tick % 60 == 0, rot)
+            };
+            let full = !riding && (p.track.teleport_delay > 400 || p.track.was_on_ground != p.on_ground);
             let sync = |s: &Server, p: &Proj| {
                 let ps = PositionSync {
                     id: p.id,

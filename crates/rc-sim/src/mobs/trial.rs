@@ -1029,6 +1029,7 @@ impl Server {
         for rider in riders {
             self.add_mob(rider);
         }
+        self.rides_settle(Some(pos));
         Some((uuid, Src::Living(Ent::Mob(id))))
     }
 

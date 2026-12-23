@@ -89,6 +89,8 @@ pub(crate) struct World {
     pub proj: Box<crate::projectiles::Projs>,
     /// G5-F06: minecarts of the dimension.
     pub carts: Box<crate::minecart::Carts>,
+    /// Riders and vehicles that are neither mobs nor minecarts.
+    pub(crate) rides: crate::rides::Rides,
     /// L9-TICK: evoker fangs of the dimension (before, they followed the player and bit at the
     /// same coordinates in the arrival dimension).
     pub fangs: Vec<crate::mobs::illagers::spells::Fangs>,
@@ -630,6 +632,7 @@ impl Server {
         swap(&mut self.relight_sky, &mut w.relight_sky);
         swap(&mut self.proj, &mut w.proj); // S8: projectiles
         swap(&mut self.carts, &mut w.carts); // G5-F06: minecarts
+        swap(&mut self.rides, &mut w.rides);
         swap(&mut self.deco, &mut w.deco); // decorations
         swap(&mut self.mobs.ill.fangs, &mut w.fangs); // L9-TICK
         swap(&mut self.life.sign_editors, &mut w.sign_editors); // L9-TICK
@@ -761,6 +764,7 @@ impl Server {
             dim,
             proj: Box::default(),
             carts: Box::default(),
+            rides: Default::default(),
             fangs: Vec::new(),
             sign_editors: HashMap::new(),
             left: Vec::new(),

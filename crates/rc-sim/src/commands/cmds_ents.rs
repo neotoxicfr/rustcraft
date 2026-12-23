@@ -165,6 +165,7 @@ impl Server {
             for rider in riders {
                 self.add_mob(rider);
             }
+            self.rides_settle(Some(pos)); // then those that are not mobs
             let _ = s;
             return Ok(E::Mob(id));
         }
@@ -177,9 +178,33 @@ impl Server {
         if ty == crate::mobs::mounts::trap::LIGHTNING_BOLT {
             return Ok(E::Other(self.spawn_lightning(pos, false)));
         }
+        // The vehicle enters the world first, then its passengers.
+        if let Some(placed) = self.place_simulated(ty, pos, nbt.as_ref()) {
+            self.rides_settle(Some(pos));
+            return placed;
+        }
+        let id = self.place_kept(ty, pos, nbt.unwrap_or(Nbt::Compound(Vec::new())), None);
+        self.rides_settle(Some(pos));
+        Ok(E::Other(id))
+    }
+
+    /// Entity of a simulated family other than the mobs (ground item, crystal, cloud, minecart,
+    /// primed TNT, falling block, orb, projectile) created at `pos` from its compound, its
+    /// passengers to be made real by the next `rides_settle`; `None` for any other type.
+    pub(crate) fn place_simulated(&mut self, ty: &str, pos: [f64; 3], nbt: Option<&Nbt>) -> Option<Result<E, Fail>> {
+        let placed = self.place_of_simulated_family(ty, pos, nbt)?;
+        if let (Ok(e), Some(n)) = (&placed, nbt)
+            && self.cart_of(*e).is_none()
+        {
+            self.passengers_to_read(self.ent_id(*e), crate::nbtio::list(n.get("Passengers")));
+        }
+        Some(placed)
+    }
+
+    fn place_of_simulated_family(&mut self, ty: &str, pos: [f64; 3], nbt: Option<&Nbt>) -> Option<Result<E, Fail>> {
         // Item on the ground with its stack: simulated (pickup, merging, damage) like a dropped item.
         if ty == "minecraft:item"
-            && let Some(n) = &nbt
+            && let Some(n) = nbt
             && let Some(stack) = n.get("Item").and_then(crate::player::Stack::from_nbt)
         {
             let vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
@@ -188,43 +213,50 @@ impl Server {
             self.spawn_item(pos, vel, stack, delay);
             if self.life.drops.len() > before {
                 self.item_read_nbt(before, n); // L10-ENT: the game's load, common part included
-                return Ok(E::Item(self.life.drops[before].id));
+                return Some(Ok(E::Item(self.life.drops[before].id)));
             }
         }
         // F15: crystal, cloud, dragon fireball, shulker bullet simulated.
-        if let Some(id) = self.end_summon(ty, pos, nbt.as_ref()) {
-            return Ok(E::Other(id));
+        if let Some(id) = self.end_summon(ty, pos, nbt) {
+            return Some(Ok(E::Other(id)));
         }
         // G5-F06: minecarts simulated.
-        if let Some(id) = self.cart_summon(ty, pos, nbt.as_ref()) {
-            return Ok(E::Other(id));
+        if let Some(id) = self.cart_summon(ty, pos, nbt) {
+            return Some(Ok(E::Other(id)));
         }
         if ty == "minecraft:item" {
-            return self.summon_item(pos, nbt.as_ref());
+            return Some(self.summon_item(pos, nbt));
         }
         // Primed TNT, falling block, orb, projectiles: simulated, movement NBT included
         // (`Motion`, fuse, state, value…), as the game reads them at summon time.
-        if let Some(id) = self.summon_sim_entity(ty, pos, nbt.as_ref()) {
-            return Ok(E::Other(id));
+        if let Some(id) = self.summon_sim_entity(ty, pos, nbt) {
+            return Some(Ok(E::Other(id)));
         }
         if ty == "minecraft:experience_orb" {
-            return Ok(E::Orb(self.summon_orb(pos, nbt.as_ref())));
+            return Some(Ok(E::Orb(self.summon_orb(pos, nbt))));
         }
         if crate::projectiles::PKind::from_name(ty).is_some() {
-            let mut full = nbt.clone().unwrap_or(Nbt::Compound(Vec::new()));
+            let mut full = nbt.cloned().unwrap_or(Nbt::Compound(Vec::new()));
             crate::nbtio::set(&mut full, "id", Nbt::String(ty.to_owned()));
             crate::nbtio::set(&mut full, "Pos", Nbt::List(pos.iter().map(|&x| Nbt::Double(x)).collect()));
             if let Some(p) = self.proj_from_nbt(&full) {
                 let id = p.id;
                 self.proj_add(p);
-                return Ok(E::Other(id));
+                return Some(Ok(E::Other(id)));
             }
         }
-        // Non-simulated entity: compound kept, spawn announced to the client.
+        None
+    }
+
+    /// Entity of a type that is not simulated, created at `pos`: its compound `n` kept, its spawn
+    /// announced to the clients, its passengers to be made real by the next `rides_settle`.
+    /// `vehicle_chunk`: read as the passenger of an entity of that chunk, where it is filed when its
+    /// own chunk was not read yet, and announced to those who hold its chunk alone.
+    pub(crate) fn place_kept(&mut self, ty: &str, pos: [f64; 3], mut n: Nbt, vehicle_chunk: Option<(i32, i32)>) -> i32 {
         self.next_entity += 1;
         let id = self.next_entity;
         let uuid = (self.life.rng.next_long() as u128) << 64 | self.life.rng.next_long() as u64 as u128;
-        let mut n = nbt.unwrap_or(Nbt::Compound(Vec::new()));
+        let passengers = crate::mobs::mounts::riding::take_passengers(&mut n);
         // The game reads the compound before placing the entity: a text display resolves its
         // text from the position written in the compound (origin if none).
         let load_pos = crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default();
@@ -241,17 +273,26 @@ impl Server {
         {
             n = crate::decoration::summoned(k, pos, crate::nbtio::uuid(n.get("UUID")).unwrap_or(uuid), &n);
         }
-        let chunk = crate::decoration::chunk_of(pos);
+        let own = crate::decoration::chunk_of(pos);
+        let chunk = vehicle_chunk.filter(|_| !self.entities.contains_key(&own)).unwrap_or(own);
         self.entities.entry(chunk).or_default().push((id, n));
         self.life.drop_chunks.insert(chunk);
         self.display_resolve_text(id, load_pos, None); // G5-F05
         // Spawn and metadata; paintings, frames, supports, cushions simulated.
         let n = self.entities.get(&chunk).and_then(|l| l.iter().find(|e| e.0 == id)).map(|e| e.1.clone());
         let n = n.unwrap_or(Nbt::Compound(Vec::new()));
-        self.deco_announce(id, &n);
+        if vehicle_chunk.is_none() {
+            self.deco_announce(id, &n);
+        } else {
+            let holders = self.holders_of_chunk(chunk);
+            if !holders.is_empty() {
+                self.deco_announce_to(holders, id, &n, false);
+            }
+        }
         self.deco_register(id, &n);
         self.drop_interpolation_start(id);
-        Ok(E::Other(id))
+        self.passengers_to_read(id, &passengers);
+        id
     }
 
     /// The game adds a summoned entity only when neither it nor any passenger of its compound
@@ -274,8 +315,8 @@ impl Server {
     /// mobs are read the same way, placed at `pos` too and put on it (the game loads every passenger
     /// with the summon's position, then forces it to ride, without the mount event); they are pushed
     /// to `riders` in the game's order (a passenger, then its own passengers). In peaceful, those it
-    /// does not allow stay out with everything they carry. Other passengers stay in its compound, as
-    /// a chunk load keeps them.
+    /// does not allow stay out with everything they carry. The other passengers are made real once
+    /// the mob is in the world (`rides_settle`).
     pub(crate) fn loaded_mob(
         &mut self,
         kind: Kind,
@@ -306,7 +347,7 @@ impl Server {
         for p in passengers {
             let passenger_type = p.get("id").and_then(Nbt::as_str).unwrap_or_default().to_owned();
             let Some(passenger_kind) = Kind::from_name(&passenger_type) else {
-                m.mount.foreign_passengers.push(p);
+                self.keep_passenger(&mut m, p);
                 continue;
             };
             if peaceful && passenger_kind.info().not_in_peaceful {

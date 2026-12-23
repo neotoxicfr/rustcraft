@@ -785,6 +785,11 @@ impl Server {
         })
     }
 
+    /// Height of an interaction entity; `None` for another kind.
+    pub(crate) fn interaction_height(e: &Nbt) -> Option<f32> {
+        (kind_of(e) == Some(Kind::Interaction)).then(|| get_float(e, "height", 1.0))
+    }
+
     /// Records `{player, timestamp}` (player's UUID, game time) under `key`; chunk to rewrite.
     fn interaction_record(&mut self, c: (i32, i32), i: usize, key: &str) {
         let action = Nbt::Compound(vec![

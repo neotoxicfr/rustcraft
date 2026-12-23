@@ -95,6 +95,7 @@ mod helper_pool; // short parallel jobs of the server, on threads kept apart fro
 pub mod mobs;
 mod zone_loading; // chunks loaded around the players without being sent to them
 mod walk; // L10-ORDER: one entity walk for every family, in list order
+mod rides; // riders and vehicles of every kind of entity
 pub(crate) mod decoration;
 // Dimensions and portals (S6).
 pub(crate) mod dims;

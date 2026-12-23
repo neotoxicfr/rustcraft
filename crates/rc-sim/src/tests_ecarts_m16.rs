@@ -1,5 +1,5 @@
-//! Spawners reading all their data, animals spawning far below a player. Fresh flat world, grass
-//! top at −60 (26.3 version data mandatory).
+//! Spawners reading all their data, animals spawning far below a player, riders and vehicles of
+//! every kind of entity. Fresh flat world, grass top at −60 (26.3 version data mandatory).
 
 use rc_proto::nbt::Nbt;
 
@@ -192,5 +192,272 @@ fn animals_spawn_far_below_the_player() {
     }
     assert!(born(&p, |c| c == Category::Creature) > 0, "no animal");
     assert_eq!(born(&p, |c| c == Category::Monster), 0, "a monster 200 blocks away");
+    finish(p, dir);
+}
+
+// ---------- Riders and vehicles of every kind ----------
+
+/// Identifiers of the entities of type `ty` that are neither mobs nor players.
+fn others(p: &Probe, ty: &str) -> Vec<i32> {
+    use crate::blocks::entities::EntKind;
+    let ty = format!("minecraft:{ty}");
+    let named = |n: &Nbt| n.get("id").and_then(Nbt::as_str) == Some(ty.as_str());
+    let kept = p.s.entities.values().flatten().filter(|(_, n)| named(n)).map(|(id, _)| *id);
+    let carts = p.s.carts.list.iter().flatten().filter(|c| !c.removed && c.kind.name() == ty).map(|c| c.id);
+    let sims =
+        p.s.bs
+            .entities
+            .list
+            .iter()
+            .filter(|e| !e.removed && ty == "minecraft:tnt" && matches!(e.kind, EntKind::Tnt(_)));
+    let items = p.s.life.drops.iter().filter(|d| !d.is_removed() && ty == "minecraft:item").map(|d| d.id);
+    let mut ids: Vec<i32> = kept.chain(carts).chain(sims.map(|e| e.id)).chain(items).collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn only(p: &Probe, ty: &str) -> i32 {
+    let ids = others(p, ty);
+    assert_eq!(ids.len(), 1, "entities of type {ty}");
+    ids[0]
+}
+
+fn riders(p: &Probe, vehicle: i32) -> Vec<i32> {
+    p.s.riders_of(vehicle).iter().map(|r| r.id()).collect()
+}
+
+fn refused(p: &mut Probe, c: &str) {
+    let src = p.s.server_source();
+    assert!(!p.s.perform(src, c).0, "command accepted: {c}");
+}
+
+fn assert_at(got: Option<[f64; 3]>, want: [f64; 3], what: &str) {
+    let got = got.unwrap_or_else(|| panic!("{what}: gone"));
+    let off = (0..3).map(|k| (got[k] - want[k]).abs()).fold(0.0, f64::max);
+    assert!(off < 1.0e-6, "{what}: {got:?} instead of {want:?}");
+}
+
+/// The loaded chunks count as sent to the client: it is told of their entities.
+fn chunks_shown(p: &mut Probe) {
+    let loaded: Vec<(i32, i32)> = p.s.chunks.keys().copied().collect();
+    p.s.sent.extend(loaded);
+}
+
+/// Height of the first seat of a mob.
+fn seat_height(p: &Probe, mob: i32) -> f64 {
+    p.s.passenger_point(p.s.mob_ref(mob).expect("mob"), 0, false)[1]
+}
+
+/// The last passenger list told for `vehicle` among `events`.
+fn told_riders(events: &[rc_client::Event], vehicle: i32) -> Option<Vec<i32>> {
+    events.iter().rev().find_map(|e| match e {
+        rc_client::Event::Entity(rc_client::EntityEvent::Passengers { vehicle: v, passengers }) if *v == vehicle => {
+            Some(passengers.to_vec())
+        }
+        _ => None,
+    })
+}
+
+/// A text display summoned as the passenger of a pig (a name tag of many maps) is in the world, sits
+/// on the pig and follows it; the clients are told so. Before: it stayed in the pig's compound, seen
+/// by nobody.
+#[test]
+fn a_text_display_rides_the_mob_it_is_summoned_on() {
+    let (mut p, dir) = open("m16-display-on-pig");
+    chunks_shown(&mut p);
+    let _ = p.take_events();
+    cmd(
+        &mut p,
+        "summon minecraft:pig 10.5 -60 0.5 {NoAI:1b,Passengers:[{id:\"minecraft:text_display\",text:\"tag\"}]}",
+    );
+    game_ticks(&mut p, 2);
+    let (pig, display) = (mobs(&p, Kind::Pig)[0].id, only(&p, "text_display"));
+    assert_eq!(riders(&p, pig), [display]);
+    assert_eq!(told_riders(&p.take_events(), pig), Some(vec![display]), "told to the client");
+    let top = seat_height(&p, pig);
+    assert_at(p.s.other_pos(display), [10.5, -60.0 + top, 0.5], "on the pig");
+    cmd(&mut p, "tp @e[type=pig] 13.5 -60 2.5");
+    game_ticks(&mut p, 1);
+    assert_at(p.s.other_pos(display), [13.5, -60.0 + top, 2.5], "followed the pig");
+    // The pig gone, the display stays where it sat.
+    p.s.mobs.get_mut(pig).expect("pig").removed = true;
+    game_ticks(&mut p, 2);
+    assert_at(p.s.other_pos(display), [13.5, -60.0 + top, 2.5], "after the pig");
+    assert_eq!(p.s.rides.vehicle_of(display), None);
+    finish(p, dir);
+}
+
+/// `/ride` puts any entity on any other, `execute on` follows the pair, `/ride … dismount` undoes
+/// it. Before: everything but a mob or a player on a mob or a minecart failed.
+#[test]
+fn ride_mounts_a_display_on_a_mob() {
+    let (mut p, dir) = open("m16-ride-command");
+    chunks_shown(&mut p);
+    cmd(&mut p, "summon minecraft:pig 10.5 -60 0.5 {NoAI:1b}");
+    cmd(&mut p, "summon minecraft:block_display 12.5 -60 0.5");
+    cmd(&mut p, "summon minecraft:marker 12.5 -60 0.5");
+    let (pig, display) = (mobs(&p, Kind::Pig)[0].id, only(&p, "block_display"));
+    let one = |ty: &str| format!("@e[type=minecraft:{ty},limit=1]");
+    let mount = format!("ride {} mount {}", one("block_display"), one("pig"));
+    cmd(&mut p, &mount);
+    assert_eq!(riders(&p, pig), [display]);
+    refused(&mut p, &mount);
+    refused(&mut p, &format!("ride {} mount {}", one("pig"), one("block_display"))); // a loop
+    refused(&mut p, &format!("ride {} mount {}", one("pig"), one("marker")));
+    cmd(&mut p, &format!("execute as {} on vehicle run tag @s add below", one("block_display")));
+    cmd(&mut p, &format!("execute as {} on passengers run tag @s add above", one("pig")));
+    cmd(&mut p, "execute if entity @e[type=pig,tag=below]");
+    cmd(&mut p, "execute if entity @e[type=block_display,tag=above]");
+    game_ticks(&mut p, 2);
+    assert_eq!(told_riders(&p.take_events(), pig), Some(vec![display]), "told to the client");
+    cmd(&mut p, &format!("ride {} dismount", one("block_display")));
+    game_ticks(&mut p, 2);
+    assert!(riders(&p, pig).is_empty());
+    assert_eq!(told_riders(&p.take_events(), pig), Some(vec![]), "told to the client");
+    refused(&mut p, &format!("ride {} dismount", one("block_display")));
+    finish(p, dir);
+}
+
+/// A zombie summoned on an armor stand sits on it, ticked by it, and is set down on it when it gets
+/// off. Before: the zombie was dropped from the stand's compound.
+#[test]
+fn a_zombie_rides_an_armor_stand() {
+    let (mut p, dir) = open("m16-zombie-on-stand");
+    cmd(
+        &mut p,
+        "summon minecraft:armor_stand 10.5 -60 0.5 {Passengers:[{id:\"minecraft:zombie\",PersistenceRequired:1b}]}",
+    );
+    game_ticks(&mut p, 20);
+    let (stand, zombie) = (only(&p, "armor_stand"), mobs(&p, Kind::Zombie)[0].id);
+    assert_eq!(riders(&p, stand), [zombie]);
+    let m = p.s.mob_ref(zombie).expect("zombie");
+    let top = f64::from(1.975f32);
+    let sat = [10.5, -60.0 + top - crate::mobs::mounts::riding::vehicle_attach(Some(m)), 0.5];
+    assert_at(Some(m.pos()), sat, "zombie seated");
+    assert!(m.tick_count >= 18, "ticked by its vehicle: {}", m.tick_count);
+    cmd(&mut p, "ride @e[type=zombie,limit=1] dismount");
+    assert_at(p.s.mob_ref(zombie).map(|m| m.pos()), [10.5, -60.0 + top, 0.5], "zombie set down");
+    finish(p, dir);
+}
+
+/// Primed TNT, an item and a minecart ride too: each keeps its own tick on its seat.
+#[test]
+fn tnt_items_and_minecarts_ride() {
+    let (mut p, dir) = open("m16-tnt-item-cart");
+    cmd(&mut p, "summon minecraft:pig 10.5 -60 0.5 {NoAI:1b,Passengers:[{id:\"minecraft:tnt\",fuse:100s}]}");
+    cmd(
+        &mut p,
+        "summon minecraft:armor_stand 12.5 -60 0.5 {Passengers:[{id:\"minecraft:item\",Item:{id:\"minecraft:stone\"}}]}",
+    );
+    cmd(&mut p, "summon minecraft:minecart 14.5 -60 0.5 {Passengers:[{id:\"minecraft:chest_minecart\"}]}");
+    game_ticks(&mut p, 10);
+    let pig = mobs(&p, Kind::Pig)[0].id;
+    let top = seat_height(&p, pig);
+    let (tnt, item, chest) = (only(&p, "tnt"), only(&p, "item"), only(&p, "chest_minecart"));
+    assert_eq!(riders(&p, pig), [tnt]);
+    assert_eq!(riders(&p, only(&p, "armor_stand")), [item]);
+    assert_eq!(riders(&p, only(&p, "minecart")), [chest]);
+    let fuse = p.s.bs.entities.list.iter().find(|e| e.id == tnt).map(|e| e.kind);
+    assert!(matches!(fuse, Some(crate::blocks::entities::EntKind::Tnt(90))), "fuse: {fuse:?}");
+    assert_at(p.s.other_pos(tnt), [10.5, -60.0 + top, 0.5], "primed TNT");
+    assert_at(p.s.other_pos(item), [12.5, -60.0 + f64::from(1.975f32), 0.5], "item");
+    let below = p.s.other_pos(only(&p, "minecart")).expect("minecart");
+    assert_at(p.s.other_pos(chest), [below[0], below[1] + 0.1875, below[2]], "minecart on a minecart");
+    finish(p, dir);
+}
+
+/// Riders of every kind are saved in their vehicle alone and sit on it again once the world is
+/// reopened. Before: those a vehicle was read with stayed out of the world for good.
+#[test]
+fn riders_of_every_kind_come_back_with_their_vehicle() {
+    let (mut p, dir) = open("m16-riders-saved");
+    let displays = "{id:\"minecraft:block_display\",Passengers:[{id:\"minecraft:item_display\"}]}";
+    cmd(
+        &mut p,
+        &format!("summon minecraft:pig 10.5 -60 0.5 {{NoAI:1b,PersistenceRequired:1b,Passengers:[{displays}]}}"),
+    );
+    cmd(
+        &mut p,
+        "summon minecraft:armor_stand 12.5 -60 0.5 {Passengers:[{id:\"minecraft:zombie\",PersistenceRequired:1b}]}",
+    );
+    cmd(&mut p, "summon minecraft:text_display 14.5 -60 0.5 {text:\"a\",Passengers:[{id:\"minecraft:interaction\"}]}");
+    game_ticks(&mut p, 2);
+    for _ in 0..2 {
+        p.s.save(true);
+        let data = p.s.data.clone();
+        drop(p);
+        p = crate::tests_g3f13::reopen(&dir, data);
+        game_ticks(&mut p, 2);
+        let pig = mobs(&p, Kind::Pig)[0].id;
+        let (block, item) = (only(&p, "block_display"), only(&p, "item_display"));
+        assert_eq!((riders(&p, pig), riders(&p, block)), (vec![block], vec![item]));
+        assert_eq!(mobs(&p, Kind::Zombie).len(), 1, "zombies");
+        assert_eq!(riders(&p, only(&p, "armor_stand")), [mobs(&p, Kind::Zombie)[0].id]);
+        assert_eq!(riders(&p, only(&p, "text_display")), [only(&p, "interaction")]);
+    }
+    finish(p, dir);
+}
+
+/// `/tp` of a passenger takes it off its vehicle, whatever they are. Before: it was put back on its
+/// seat at the next tick.
+#[test]
+fn a_teleported_passenger_gets_off() {
+    let (mut p, dir) = open("m16-tp-passenger");
+    cmd(&mut p, "summon minecraft:pig 10.5 -60 0.5 {NoAI:1b,Passengers:[{id:\"minecraft:chicken\",NoAI:1b}]}");
+    cmd(&mut p, "summon minecraft:armor_stand 14.5 -60 0.5 {Passengers:[{id:\"minecraft:item_display\"}]}");
+    game_ticks(&mut p, 1);
+    cmd(&mut p, "tp @e[type=chicken] 20.5 -60 0.5");
+    cmd(&mut p, "tp @e[type=item_display] 22.5 -60 0.5");
+    game_ticks(&mut p, 2);
+    assert_at(Some(mobs(&p, Kind::Chicken)[0].pos()), [20.5, -60.0, 0.5], "chicken");
+    assert_at(p.s.other_pos(only(&p, "item_display")), [22.5, -60.0, 0.5], "display");
+    finish(p, dir);
+}
+
+/// A player rides any entity by command, sneaking takes it off, and it leaves and enters the world
+/// with what it sits on, like on a mount.
+#[test]
+fn a_player_rides_a_display() {
+    let (mut p, dir) = open("m16-player-on-display");
+    cmd(&mut p, "summon minecraft:interaction 10.5 -60 0.5 {height:2f,Passengers:[{id:\"minecraft:item_display\"}]}");
+    cmd(&mut p, "ride @p mount @e[type=interaction,limit=1]");
+    p.s.teleport = None; // confirmed by the client
+    game_ticks(&mut p, 1);
+    let (seat, me) = (only(&p, "interaction"), p.s.player_id);
+    assert_eq!(riders(&p, seat), [me, only(&p, "item_display")], "a player goes in front");
+    assert_at(Some(p.s.pos), [10.5, -58.6, 0.5], "player seated");
+    p.s.mount_unload_with_player(); // the world closes
+    p.s.save(true);
+    let data = p.s.data.clone();
+    drop(p);
+    let mut p = crate::tests_g3f13::reopen(&dir, data);
+    assert!(others(&p, "interaction").is_empty(), "it left the world with the player");
+    p.s.load_root_vehicle(); // the player joins
+    game_ticks(&mut p, 2);
+    let (seat, me) = (only(&p, "interaction"), p.s.player_id);
+    assert_eq!(riders(&p, seat), [me, only(&p, "item_display")], "seated again");
+    p.s.teleport = None;
+    p.s.sneaking = true;
+    game_ticks(&mut p, 1);
+    assert_eq!(riders(&p, seat), [only(&p, "item_display")], "got off");
+    assert_at(Some(p.s.pos), [10.5, -58.0, 0.5], "on top of it");
+    finish(p, dir);
+}
+
+/// The fall of a vehicle is taken by what rides it: a mannequin on a minecart is hurt by six blocks
+/// like the villager next to it, an armor stand is not.
+#[test]
+fn riders_take_the_fall_of_their_vehicle() {
+    let (mut p, dir) = open("m16-rider-fall");
+    cmd(&mut p, "summon minecraft:minecart 10.5 -54 0.5 {Passengers:[{id:\"minecraft:mannequin\"}]}");
+    cmd(&mut p, "summon minecraft:minecart 14.5 -54 0.5 {Passengers:[{id:\"minecraft:villager\",NoAI:1b}]}");
+    game_ticks(&mut p, 40);
+    let villager = mobs(&p, Kind::Villager)[0];
+    let taken = villager.max_health() - villager.health;
+    assert!(taken > 0.0, "setup: the villager is hurt");
+    let id = only(&p, "mannequin");
+    assert_eq!(p.s.rides.vehicle_of(id), others(&p, "minecart").first().copied(), "still seated");
+    let health = p.s.deco_nbt(id).and_then(|n| nbtio::float(n, "Health")).expect("health");
+    assert_eq!(20.0 - f64::from(health), f64::from(taken));
     finish(p, dir);
 }

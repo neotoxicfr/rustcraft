@@ -104,6 +104,17 @@ impl Tracker {
         self.tick += 1;
     }
 
+    /// The entity rides something: its clients seat it themselves, nothing of its place is sent, and
+    /// the first send after it gets off is a full one.
+    pub(crate) fn rides_at(&mut self, pos: [f64; 3], vel: [f64; 3]) {
+        (self.base, self.last_vel, self.teleport_delay) = (pos, vel, 400);
+    }
+
+    /// The entity has just got off its vehicle: its next send is a full one.
+    pub(crate) fn got_off(&mut self) {
+        self.teleport_delay = 400;
+    }
+
     /// A send on demand of an entity no client holds: no packet, but a newcomer is then given it at
     /// `pos` with velocity `vel`, as after a real one.
     pub(crate) fn sent_to_nobody(&mut self, pos: [f64; 3], vel: [f64; 3]) {
@@ -551,6 +562,11 @@ impl Server {
                         self.raise_to_riders_range(&o.mount.passengers, range, left);
                     }
                 }
+                Passenger::Other(id) => {
+                    let (own, riders) = self.other_rider_range(id);
+                    *range = (*range).max(own);
+                    self.raise_to_riders_range(riders, range, left);
+                }
             }
         }
     }
@@ -831,6 +847,11 @@ impl Server {
         rot: [f32; 2],
     ) {
         t.begin(pos, vel, on_ground);
+        if self.rides.carried(id) {
+            t.rides_at(pos, vel);
+            t.tick += 1;
+            return;
+        }
         let tick = t.tick;
         if tick % interval == 0 || t.needs_sync {
             t.needs_sync = false;

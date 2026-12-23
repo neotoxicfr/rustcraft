@@ -159,18 +159,29 @@ pub enum Ent {
 pub enum Passenger {
     Player(i32),
     Mob(i32),
+    /// Any other entity: armor stand, display, item, TNT, minecart… (`rides`).
+    Other(i32),
 }
 
 impl Passenger {
-    /// Network id (players and mobs share the entity id space).
+    /// Network id (all the entities share one id space).
     pub fn id(self) -> i32 {
         match self {
-            Passenger::Player(id) | Passenger::Mob(id) => id,
+            Passenger::Player(id) | Passenger::Mob(id) | Passenger::Other(id) => id,
         }
     }
 
     pub fn is_player(self) -> bool {
         matches!(self, Passenger::Player(_))
+    }
+
+    /// Height of its own seat point above its feet (`rider`: the mob it names, `None` for a
+    /// player); an entity that is neither sits at its feet.
+    pub(crate) fn attach(self, rider: Option<&Mob>) -> f64 {
+        match self {
+            Passenger::Other(_) => 0.0,
+            _ => super::mounts::riding::vehicle_attach(rider),
+        }
     }
 }
 

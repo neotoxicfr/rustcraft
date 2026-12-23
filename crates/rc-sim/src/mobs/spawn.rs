@@ -2146,6 +2146,7 @@ impl Server {
         for rider in riders {
             self.add_mob(rider);
         }
+        self.rides_settle(Some(pos));
         self.level_event(2004, spawn.spawner, 0);
         let src = crate::mobs::recent::vibration::Src::Living(Ent::Mob(id));
         self.game_event_src("minecraft:entity_place", bp.map(|v| f64::from(v) + 0.5), Some(src), None);

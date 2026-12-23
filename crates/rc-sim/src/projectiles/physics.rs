@@ -508,8 +508,8 @@ impl Server {
         self.mobs.mounts.riding.vehicle.or(self.pcart.vehicle)
     }
 
-    /// What the installed player rides, the cushion it sits on included.
-    fn player_seat_or_vehicle(&self) -> Option<i32> {
+    /// What the installed player rides, the cushion (or other entity) it sits on included.
+    pub(crate) fn player_seat_or_vehicle(&self) -> Option<i32> {
         self.player_vehicle_id().or(self.deco.seat)
     }
 
@@ -528,18 +528,20 @@ impl Server {
     }
 
     /// The box of the vehicle `root` or of one of its riders, direct or not, touches `area`
-    /// (`root`: a mob, a minecart, a boat, a cushion, or a player on foot).
+    /// (`root`: any entity, or a player on foot).
     fn family_touches(&self, root: i32, area: &Aabb) -> bool {
         if let Some(c) = self.cart_ref(root) {
             return c.bbox().intersects(area) || c.passengers.iter().any(|&r| self.rider_touches(r, area));
         }
-        if let Some(cushion) = self.deco_nbt(root).and_then(|e| self.deco_box(e)) {
-            let guest = self.kept_players().find(|(_, c)| c.seat == Some(root)).map(|(_, c)| c.player_id);
-            let rider = if self.deco.seat == Some(root) { Some(self.player_id) } else { guest };
-            return cushion.intersects(area) || rider.is_some_and(|r| self.rider_touches(Passenger::Player(r), area));
-        }
         let on_foot = root == self.player_id || self.lan_player(root).is_some();
-        self.rider_touches(if on_foot { Passenger::Player(root) } else { Passenger::Mob(root) }, area)
+        let root = if on_foot {
+            Passenger::Player(root)
+        } else if self.mob_ref(root).is_some() {
+            Passenger::Mob(root)
+        } else {
+            Passenger::Other(root)
+        };
+        self.rider_touches(root, area)
     }
 
     /// The box of `rider` (spectators have none here) or of one of its own riders touches `area`.
@@ -552,6 +554,10 @@ impl Server {
             Passenger::Mob(id) => self.mob_ref(id).is_some_and(|m| {
                 m.bbox().intersects(area) || m.mount.passengers.iter().any(|&r| self.rider_touches(r, area))
             }),
+            Passenger::Other(id) => {
+                self.other_box(id).is_some_and(|b| b.intersects(area))
+                    || self.riders_of(id).iter().any(|&r| self.rider_touches(r, area))
+            }
         }
     }
 
@@ -604,7 +610,7 @@ impl Server {
     /// kept), the old one removed (it no longer touches anything). Ender pearl through a gateway:
     /// stopped dead; from the End to the surface, refused as long as its player has not seen the credits.
     pub(crate) fn proj_portal_tick(&mut self, p: &mut Proj) {
-        if p.removed || !self.dims.ents.contains_key(&p.id) {
+        if p.removed || !self.dims.ents.contains_key(&p.id) || self.rides.involves(p.id) {
             return;
         }
         let Some(pr) = self.entity_portal_process(p.id, crate::portal::PROJECTILE_COOLDOWN) else { return };

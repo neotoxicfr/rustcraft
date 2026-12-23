@@ -423,6 +423,8 @@ pub struct Server {
     pub(crate) adventure: crate::blocks::adventure::AdventureMemory,
     /// Minecarts of the open world and the player's minecart (G5-F06, `minecart/`).
     pub(crate) carts: Box<crate::minecart::Carts>,
+    /// Riders and vehicles that are neither mobs nor minecarts (`rides.rs`).
+    pub(crate) rides: crate::rides::Rides,
     pub(crate) pcart: crate::minecart::PlayerCart,
     /// World maps (S8, `maps.rs`).
     pub(crate) maps: Box<crate::maps::Maps>,
@@ -631,7 +633,8 @@ impl Server {
             proj_player: Box::default(), // S8
             contact: Box::default(),     // G5-F02e
             adventure: Default::default(),
-            carts: Box::default(),       // G5-F06
+            carts: Box::default(), // G5-F06
+            rides: Default::default(),
             pcart: crate::minecart::PlayerCart::default(),
             maps: Box::default(), // S8
             peer,
@@ -753,6 +756,9 @@ impl Server {
     pub(crate) fn send(&self, e: Event) -> bool {
         if self.muted && self.belongs_to_world(&e) {
             return false;
+        }
+        if let Event::Entity(EntityEvent::Add(a)) = &e {
+            self.ride_member_announced(a.id);
         }
         // Particles reach the players near them; a caller that chose its players keeps them.
         if let Event::Particles(p) = &e
@@ -1224,6 +1230,7 @@ impl Server {
         self.adopt_projectiles(&one); // S8: arrows, tridents, clouds
         self.adopt_carts(&one); // G5-F06: minecarts
         self.deco_adopt(&one); // paintings, frames, stands, cushions
+        self.rides_adopt(p); // the passengers of them all
     }
 
     /// Batches of the read thread (`RUSTCRAFT_OPT_ASYNC_LOAD`), picked up at the start of the tick and adopted

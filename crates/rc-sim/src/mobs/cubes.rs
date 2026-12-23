@@ -983,10 +983,9 @@ impl Server {
             let mob = if root == m.id { Some(m) } else { self.mob_ref(root) };
             return mob
                 .map(|v| (v.pos(), f64::from(v.height())))
-                .or_else(|| self.cart_ref(root).map(|c| (c.pos, c.bbox().max[1] - c.pos[1])));
+                .or_else(|| Some((self.other_pos(root)?, self.other_box(root).map(|b| b.max[1] - b.min[1])?)));
         }
-        let at = crate::nbtio::f64s::<3>(self.deco_nbt(self.deco.seat?)?.get("Pos"))?;
-        Some((at, crate::decoration::cushion::cushion_box(at).max[1] - at[1]))
+        None
     }
 
     /// Push of a full sulfur cube by the player: by its vehicle when it rides one, about half as

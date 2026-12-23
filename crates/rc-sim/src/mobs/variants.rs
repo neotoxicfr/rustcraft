@@ -769,6 +769,10 @@ impl Server {
                     from.mount.passengers.remove(0);
                 }
             }
+            Some(Passenger::Other(id)) => {
+                self.other_leaves_mob(id, from);
+                self.rides_new_form(id, n);
+            }
             None => {}
         }
         if let Some(vid) = from.mount.vehicle {
@@ -804,6 +808,8 @@ impl Server {
                 n.mount.vehicle = Some(vid);
             }
             self.cart_put(i, c);
+        } else {
+            self.new_form_sits(n, vid);
         }
     }
 

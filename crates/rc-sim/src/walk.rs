@@ -371,6 +371,8 @@ impl Server {
     /// sent to another dimension by a command run during the walk).
     pub(crate) fn walk_run(&mut self, mask: u16) {
         let world = self.dim.name.as_ptr();
+        // Riders of the pairs kept by `rides` are left out at their own rank.
+        let riding = !self.rides.is_empty() && self.rides.walked();
         // (family, next slot, end of the snapshot, rank of the next slot).
         let mut heads = [(Fam::Sim, 0u32, 0u32, 0u64); FAMS.len()];
         let mut n = 0;
@@ -399,12 +401,16 @@ impl Server {
             let (f, start, end, _) = heads[best];
             // Items and orbs tick a whole run at once (`item_run`); the others one by one.
             let i = match f {
-                Fam::Item => self.item_run(start as usize, end as usize, limit) as u32,
-                Fam::Orb => self.orb_run(start as usize, end as usize, limit) as u32,
+                Fam::Item if !riding => self.item_run(start as usize, end as usize, limit) as u32,
+                Fam::Orb if !riding => self.orb_run(start as usize, end as usize, limit) as u32,
                 _ => {
                     let mut i = start;
                     loop {
-                        self.fam_visit(f, i as usize);
+                        if riding {
+                            self.visit_with_riders(f, i as usize);
+                        } else {
+                            self.fam_visit(f, i as usize);
+                        }
                         i += 1;
                         let ahead = |s: &Server, i: u32| s.fam_rank(f, i as usize).is_some_and(|r| r < limit);
                         if i >= end || self.dim.name.as_ptr() != world || !ahead(self, i) {
@@ -482,7 +488,7 @@ impl Server {
 
     /// Tick of the entity in slot `i` of a family, at its rank.
     #[inline]
-    fn fam_visit(&mut self, f: Fam, i: usize) {
+    pub(crate) fn fam_visit(&mut self, f: Fam, i: usize) {
         #[cfg(test)]
         if f != Fam::Player {
             trace(f);
@@ -620,6 +626,9 @@ impl Server {
         if with_player {
             self.proj_restore_pearls();
         }
+        // Passengers read since the last walk, pairs broken since.
+        self.rides_settle(None);
+        self.rides_tidy();
         let own = self.walk_begin();
         // Before the walk: network tracking (the client receives the state of the previous
         // tick); the player's parts that already came before the mobs (hand, memory, parrots,
@@ -639,6 +648,7 @@ impl Server {
         // After the walk: removals, pickups, the player's own phases (item cooldowns and use
         // in `proj_post`).
         if runs {
+            self.tick_riders_of_still_vehicles();
             self.sim_post();
             self.drops_post();
         }
@@ -652,6 +662,7 @@ impl Server {
         self.carts_post(with_player);
         self.proj_post(runs, with_player);
         self.hooks_retain();
+        self.rides_tell();
         // Last part of the player's own tick, like the game: its pose for the tick to come.
         if with_player {
             self.update_player_pose();

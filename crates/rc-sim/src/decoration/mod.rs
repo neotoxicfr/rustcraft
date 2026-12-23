@@ -597,7 +597,7 @@ impl Server {
     }
 
     /// Edit of a decoration's compound, entry `slot` of chunk `chunk`'s list (just found).
-    fn edit_kept_at(&mut self, id: i32, chunk: (i32, i32), slot: usize, f: impl FnOnce(&mut Nbt)) {
+    pub(crate) fn edit_kept_at(&mut self, id: i32, chunk: (i32, i32), slot: usize, f: impl FnOnce(&mut Nbt)) {
         let Some((_, n)) = self.entities.get_mut(&chunk).and_then(|list| list.get_mut(slot)) else { return };
         f(n);
         let (filed_under, now_in) = (chunk, chunk_of(nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default()));
@@ -855,6 +855,23 @@ impl Server {
 
     pub(crate) fn deco_live_len(&self) -> usize {
         self.deco.live.len()
+    }
+
+    pub(crate) fn deco_live_id(&self, i: usize) -> Option<i32> {
+        self.deco.live.get(i).map(|l| l.id)
+    }
+
+    /// Registry slot of decoration `id`.
+    pub(crate) fn deco_live_slot(&self, id: i32) -> Option<usize> {
+        self.deco.live.iter().position(|l| l.id == id && !l.removed)
+    }
+
+    /// Decoration `id` has just got off its vehicle: its place is sent in full at the next tracking.
+    pub(crate) fn deco_got_off(&mut self, id: i32) {
+        if let Some(l) = self.deco_live(id) {
+            l.track.got_off();
+            l.track.needs_sync = true;
+        }
     }
 
     pub(crate) fn deco_rank(&self, i: usize) -> Option<u64> {

@@ -497,8 +497,8 @@ impl Server {
     /// Entities of the family in the entity chunks to write.
     pub(crate) fn end_into_chunks(&self, by_chunk: &mut std::collections::BTreeMap<(i32, i32), Vec<Nbt>>) {
         let chunk = |p: [f64; 3]| ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
-        for c in self.mobs.end.crystals.iter().filter(|c| !c.removed) {
-            by_chunk.entry(chunk(c.pos)).or_default().push(c.save());
+        for c in self.mobs.end.crystals.iter().filter(|c| !c.removed && !self.rides.carried(c.id)) {
+            by_chunk.entry(chunk(c.pos)).or_default().push(self.with_passengers(c.id, c.save()));
         }
     }
 
@@ -518,6 +518,7 @@ impl Server {
             self.life.drop_chunks.insert(*p);
             for (id, e) in mine {
                 self.mobs.end.crystals.push(crystal::Crystal::load(id, &e));
+                self.passengers_to_read(id, nbtio::list(e.get("Passengers")));
             }
         }
     }

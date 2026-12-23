@@ -1056,9 +1056,9 @@ impl Server {
     /// saves (common part, then fuse, block and power of the TNT, or state, duration and flags of
     /// the falling block). Never saved before: lost on reload.
     pub(crate) fn sim_entities_into_chunks(&self, by_chunk: &mut std::collections::BTreeMap<(i32, i32), Vec<Nbt>>) {
-        for e in self.bs.entities.list.iter().filter(|e| !e.removed) {
+        for e in self.bs.entities.list.iter().filter(|e| !e.removed && !self.rides.carried(e.id)) {
             let c = ((e.pos[0].floor() as i32) >> 4, (e.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(self.sim_entity_nbt(e));
+            by_chunk.entry(c).or_default().push(self.with_passengers(e.id, self.sim_entity_nbt(e)));
         }
     }
 

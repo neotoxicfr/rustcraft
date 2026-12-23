@@ -239,8 +239,9 @@ pub struct Mount {
     // Passengers (all species): ordered list, direct vehicle.
     pub passengers: Vec<Passenger>,
     pub vehicle: Option<i32>,
-    /// Passengers of non-simulated species (NBT kept, rewritten on save).
-    pub foreign_passengers: Vec<Nbt>,
+    /// Passengers read with it and not made real yet (`rides`), or of a type nobody knows: saved as
+    /// read.
+    pub foreign_passengers: Vec<crate::minecart::KeptPassenger>,
     /// Mob passengers of the `non_controlling_rider` tag (cubes): never pilots.
     pub passive_riders: Vec<i32>,
     /// List seen at the last `set_passengers` send.
@@ -794,6 +795,7 @@ impl Server {
                     self.mob_takes_fall(&mut o, dist, mult, ty);
                     self.mobs.list.put(i, o);
                 }
+                Passenger::Other(id) => self.other_takes_fall(id, dist, mult, ty),
             }
         }
     }

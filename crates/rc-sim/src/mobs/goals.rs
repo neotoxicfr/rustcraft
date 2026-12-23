@@ -868,6 +868,7 @@ impl Server {
             Passenger::Mob(id) => self
                 .mob_ref(id)
                 .is_some_and(|o| o.id != vehicle && self.passengers_carry(&o.mount.passengers, o.id, who)),
+            Passenger::Other(id) => id != vehicle && self.passengers_carry(self.riders_of(id), id, who),
         })
     }
 
