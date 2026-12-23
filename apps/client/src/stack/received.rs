@@ -9,9 +9,10 @@ use rc_proto_v777::item::ItemStack;
 use rc_proto_v777::play::Tags;
 use rc_sim::component_test::ComponentTests;
 
-/// What the server sent, and the tests built from it at the first definition that asks for one.
-#[derive(Default)]
-pub struct Received(Mutex<Inner>);
+/// What the server sent, and the tests built from it at the first definition that asks for one. A
+/// clone shares its content: the interface and the world judge an item alike.
+#[derive(Clone, Default)]
+pub struct Received(Arc<Mutex<Inner>>);
 
 #[derive(Default)]
 struct Inner {

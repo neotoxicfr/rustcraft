@@ -1,7 +1,8 @@
 //! Items held by others and shown on blocks: use of the other holders, needles of the local player
 //! seen from outside, team of a holder, components kept on a shelf, special models on a shelf,
-//! needles on blocks, flash over a carried chest, worn looks taken from the stack. 26.3 data and game, windowless GPU; without
-//! them, tests skipped (failure under `RUSTCRAFT_OPT_REQUIRE=1`).
+//! needles on blocks, flash over a carried chest, worn looks taken from the stack, component
+//! conditions of a pack in the world. 26.3 data and game, windowless GPU; without them, tests
+//! skipped (failure under `RUSTCRAFT_OPT_REQUIRE=1`).
 
 use rc_assets::item::EvalEnv;
 use rc_proto::nbt::Nbt;
@@ -108,6 +109,59 @@ fn use_lost_keeps_the_pose_without_ticks() {
         tick_pose(&mut e);
     }
     assert!(e.pose_anim.use_ticks > 0);
+}
+
+/// The item of a pack that tests a component answers in the world as in the interface: in a hand, on
+/// a head, on the ground and on a shelf, once the registries and the tags of the server have come,
+/// after the renderer was made or before (reload).
+#[test]
+fn component_conditions_of_a_pack_answer_in_the_world() {
+    let root = std::env::temp_dir().join(format!("rc-m33-world-{}", std::process::id()));
+    let root = rc_testdata::scratch(root);
+    let dir = root.join("assets/minecraft/items");
+    std::fs::create_dir_all(&dir).expect("folder");
+    let sharp = r#"{"model":{"type":"condition","property":"component","predicate":"enchantments",
+        "value":[{"enchantments":"minecraft:sharpness"}],
+        "on_true":{"type":"model","model":"minecraft:item/stick"},"on_false":{"type":"empty"}}}"#;
+    std::fs::write(dir.join("stick.json"), sharp).expect("write");
+    let app = crate::stack::ComponentIds::default();
+    let made = |app: &crate::stack::ComponentIds| {
+        super::tests_g2f03::kit_with(std::slice::from_ref(&root), app.received.clone())
+    };
+    let Some(mut k) = made(&app) else { return };
+    let id = k.r.ids.of("minecraft:enchantments").expect("component");
+    let sharp = ItemStack { added: vec![(id, [1, 0, 3].into())], ..stack(&k, "minecraft:stick") };
+    // Pieces drawn in each place with the stack, beyond those drawn without it.
+    let drawn = |k: &mut Kit| {
+        let mut places = Vec::new();
+        for slot in [0, 5] {
+            let mut count = |held: Option<ItemStack>| {
+                let e = Kit::entity("zombie", 7, |e| {
+                    e.equipment = std::array::from_fn(|_| None);
+                    e.equipment[slot] = held;
+                });
+                k.draw(&e).1
+            };
+            places.push(count(Some(sharp.clone())) - count(None));
+        }
+        let ground = Kit::entity("item", 7, |e| e.meta.insert(8, Meta::Item(Some(sharp.clone()))));
+        places.push(k.draw(&ground).1);
+        let levels = compound(vec![("minecraft:sharpness", Nbt::Int(3))]);
+        let item = compound(vec![
+            ("id", text("minecraft:stick")),
+            ("components", compound(vec![("minecraft:enchantments", levels)])),
+        ]);
+        let shelf = placed(k, "oak_shelf", "north", &shelf_items(vec![(0, item)]));
+        places.push(draw_blocks(k, &shelf).len());
+        places
+    };
+    assert_eq!(drawn(&mut k), [0; 4], "before the server's registries");
+    app.received.registry("minecraft:enchantment", &[("minecraft:sharpness".to_owned(), ())]);
+    app.received.tags(&k.r.source, &vec![]);
+    assert_eq!(drawn(&mut k), [1; 4], "after them");
+    drop(k);
+    let mut again = made(&app).expect("made once already");
+    assert_eq!(drawn(&mut again), [1; 4], "renderer made again");
 }
 
 /// Seen from outside, the needles of the local player follow where it looks; those of any other

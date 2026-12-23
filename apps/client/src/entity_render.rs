@@ -3166,6 +3166,7 @@ impl EntityRenderer {
         format: wgpu::TextureFormat,
         data: Arc<VersionData>,
         tex: EntityTextures,
+        received: crate::stack::Received,
     ) -> Self {
         use wgpu::util::DeviceExt;
         keyframes::install(&data);
@@ -3628,7 +3629,7 @@ impl EntityRenderer {
             item_dirty: true,
             cam_rot: Mat4::IDENTITY,
             cam_yaw: 0.0,
-            ids: crate::stack::ComponentIds::new(&data),
+            ids: crate::stack::ComponentIds::sharing(&data, received),
             source: data.clone(),
             drawn: 0,
             oit: false,

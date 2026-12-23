@@ -13,6 +13,7 @@ mod component_id_tests;
 mod data_component;
 mod received;
 pub(crate) use data_component::DataComponent;
+pub use received::Received;
 
 /// Registry of the component types.
 const COMPONENT_TYPE_REGISTRY: &str = "minecraft:data_component_type";
@@ -111,7 +112,7 @@ pub struct ComponentIds {
     /// Item id of the rocket (crossbow charge), read once.
     rocket: Option<i32>,
     /// Registries and tags received, for the component conditions of the item definitions.
-    pub received: received::Received,
+    pub received: Received,
 }
 
 const DYES: [&str; 16] = [
@@ -136,6 +137,11 @@ const DYES: [&str; 16] = [
 impl ComponentIds {
     pub fn new(data: &VersionData) -> Self {
         Self::with_lookup(data, ComponentLookup::from_switches())
+    }
+
+    /// [`Self::new`] that answers the component conditions from what another one receives.
+    pub fn sharing(data: &VersionData, received: Received) -> Self {
+        ComponentIds { received, ..Self::new(data) }
     }
 
     /// [`Self::new`] with chosen lookups (equivalence proofs and benches).

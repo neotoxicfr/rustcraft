@@ -450,8 +450,9 @@ impl App {
                 (kept_gpu.unwrap_or_else(|| crate::gpu_backend::pick(&window)), false)
             }
         };
+        let entity_textures = self.entity_textures.take().filter(|_| !self.data.entity_models.is_empty());
         let entity_assets =
-            self.entity_textures.take().filter(|_| !self.data.entity_models.is_empty()).map(|t| (self.data.clone(), t));
+            entity_textures.map(|t| (self.data.clone(), t, self.component_ids.received.clone()));
         // Owned here so that the events applied between the build phases may borrow the app.
         let (models, tables) = (self.models.clone(), self.tables.clone());
         let textures = std::mem::take(&mut self.textures);
