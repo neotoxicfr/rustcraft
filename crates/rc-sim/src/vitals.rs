@@ -1932,6 +1932,11 @@ impl Server {
         // Offset drawn on a thread-local random source in the game (not reproducible): player's random source.
         #[cfg(not(test))]
         let offset = self.life.rng.next_int_bound(n.max(1));
+        #[cfg(test)]
+        let offset = match crate::compare_probe::next_seed() {
+            Some(seed) => crate::mobs::jrand::JRand::new(seed).next_int_bound(n.max(1)),
+            None => self.life.rng.next_int_bound(n.max(1)),
+        };
         for i in 0..n {
             let v = (offset + coprime * i) % n;
             let (cx, cz) = (s[0] + v % (2 * r + 1) - r, s[2] + v / (2 * r + 1) - r);
