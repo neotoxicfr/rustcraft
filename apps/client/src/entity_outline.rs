@@ -1,11 +1,27 @@
 //! Glowing outline of entities ("glowing" effect). The colored silhouettes of the glowing
 //! entities are drawn into a target (`EntityRenderer::draw_glow`), then the game's chain
 //! turns them into an outline: edge detection on the alpha, horizontal and vertical box
-//! blur (radius 2), blend onto the frame before the hand and the interface.
+//! blur (radius 2), blend onto the frame after the hand, before the screen effects and the
+//! interface. The resource packs may replace the chain and the blend (`pack_shaders`).
 
 use wgpu::util::DeviceExt;
 
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// Blend of the outline onto the frame: only its colors, the frame keeps its own alpha.
+pub const OVER_THE_FRAME: wgpu::BlendState = wgpu::BlendState::ALPHA_BLENDING;
+pub const WRITTEN: wgpu::ColorWrites = wgpu::ColorWrites::COLOR;
+
+/// State of a full-screen draw in a pass that has a depth: never tested, written over whatever is there if `write`.
+pub fn depth_ignored(write: bool) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: wgpu::TextureFormat::Depth32Float,
+        depth_write_enabled: Some(write),
+        depth_compare: Some(wgpu::CompareFunction::Always),
+        stencil: Default::default(),
+        bias: Default::default(),
+    }
+}
 
 /// Target of a pass: texture, view and the binding that reads it.
 struct Target {
@@ -24,6 +40,8 @@ pub struct EntityOutline {
     /// Silhouettes (A) and intermediate target (B).
     a: Option<Target>,
     b: Option<Target>,
+    /// The silhouettes are blended as they are, without the chain.
+    bare: bool,
     /// Bindings: sobel reads A, horizontal blur reads B, vertical blur reads A, blend reads B.
     binds: Vec<wgpu::BindGroup>,
 }
@@ -74,7 +92,11 @@ impl EntityOutline {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = |fs: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| {
+        let pipeline = |fs: &str,
+                        format: wgpu::TextureFormat,
+                        blend: Option<wgpu::BlendState>,
+                        write_mask: wgpu::ColorWrites,
+                        depth_stencil: Option<wgpu::DepthStencilState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs),
                 layout: Some(&pl),
@@ -88,10 +110,10 @@ impl EntityOutline {
                     module: &shader,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask })],
                 }),
                 primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
+                depth_stencil,
                 multisample: Default::default(),
                 multiview_mask: None,
                 cache: None,
@@ -107,15 +129,16 @@ impl EntityOutline {
             })
         };
         EntityOutline {
-            sobel: pipeline("fs_sobel", TARGET_FORMAT, None),
-            blur: pipeline("fs_blur", TARGET_FORMAT, None),
-            blit: pipeline("fs_blit", surface, Some(wgpu::BlendState::ALPHA_BLENDING)),
+            sobel: pipeline("fs_sobel", TARGET_FORMAT, None, wgpu::ColorWrites::ALL, None),
+            blur: pipeline("fs_blur", TARGET_FORMAT, None, wgpu::ColorWrites::ALL, None),
+            blit: pipeline("fs_blit", surface, Some(OVER_THE_FRAME), WRITTEN, Some(depth_ignored(false))),
             layout,
             nearest: sampler(wgpu::FilterMode::Nearest),
             linear: sampler(wgpu::FilterMode::Linear),
             size: (0, 0),
             a: None,
             b: None,
+            bare: false,
             binds: Vec::new(),
         }
     }
@@ -165,9 +188,18 @@ impl EntityOutline {
         (self.a, self.b, self.size) = (Some(a), Some(b), size);
     }
 
-    /// Target of the colored silhouettes (to clear to transparent, then fill).
-    pub fn silhouettes(&self) -> Option<&wgpu::TextureView> {
-        self.a.as_ref().map(|t| &t.view)
+    /// Target of the colored silhouettes (to clear to transparent, then fill), and target of the outline.
+    pub fn targets(&self) -> Option<(&wgpu::TextureView, &wgpu::TextureView)> {
+        Some((&self.a.as_ref()?.view, &self.b.as_ref()?.view))
+    }
+
+    /// What [`Self::composite`] blends: the outline, or the silhouettes as they are if `bare`.
+    pub fn show(&mut self, bare: bool) {
+        self.bare = bare;
+    }
+
+    pub fn shown(&self) -> Option<&wgpu::TextureView> {
+        self.targets().map(|(silhouettes, outline)| if self.bare { silhouettes } else { outline })
     }
 
     fn pass(
@@ -176,7 +208,6 @@ impl EntityOutline {
         view: &wgpu::TextureView,
         pl: &wgpu::RenderPipeline,
         bind: usize,
-        clear: bool,
         timer: Option<&crate::gpu_time::GpuTimer>,
     ) {
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -187,7 +218,7 @@ impl EntityOutline {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: if clear { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load },
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -201,18 +232,17 @@ impl EntityOutline {
     /// Edge, horizontal blur, vertical blur: the result is in B.
     pub fn process(&self, enc: &mut wgpu::CommandEncoder, timer: Option<&crate::gpu_time::GpuTimer>) {
         let (Some(a), Some(b)) = (&self.a, &self.b) else { return };
-        self.pass(enc, &b.view, &self.sobel, 0, true, timer);
-        self.pass(enc, &a.view, &self.blur, 1, true, timer);
-        self.pass(enc, &b.view, &self.blur, 2, true, timer);
+        self.pass(enc, &b.view, &self.sobel, 0, timer);
+        self.pass(enc, &a.view, &self.blur, 1, timer);
+        self.pass(enc, &b.view, &self.blur, 2, timer);
     }
 
-    /// Blend of the outline onto the frame.
-    pub fn composite(
-        &self,
-        enc: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        timer: Option<&crate::gpu_time::GpuTimer>,
-    ) {
-        self.pass(enc, target, &self.blit, 3, false, timer);
+    /// Blend of the outline onto the frame, in a pass over the frame and its depth.
+    pub fn composite(&self, pass: &mut wgpu::RenderPass<'_>) {
+        // The first binding reads the silhouettes.
+        let Some(bind) = self.binds.get(if self.bare { 0 } else { 3 }) else { return };
+        pass.set_pipeline(&self.blit);
+        pass.set_bind_group(0, bind, &[]);
+        pass.draw(0..3, 0..1);
     }
 }

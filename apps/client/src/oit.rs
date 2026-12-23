@@ -399,9 +399,36 @@ struct Targets {
     main_depth: wgpu::BindGroup,
 }
 
+/// Full-screen copy drawn with the program of a pack (`pack_shaders::copies`): its pipeline and its bind group 0.
+pub type CopyOfAPack = (wgpu::RenderPipeline, wgpu::BindGroup);
+
+/// The copies the packs replace.
+#[derive(Default)]
+pub struct CopiesOfPacks {
+    /// Unculled bounds, laid out like the game's (`compact_bounds` off).
+    pub bounds: Option<CopyOfAPack>,
+    /// Main depth, for the clouds and for the water mask.
+    pub cloud_depth: Option<CopyOfAPack>,
+    pub water_depth: Option<CopyOfAPack>,
+}
+
+/// One of the copies, with the program of a pack or with `ours` (pipeline and bind group 3).
+fn draw_copy(
+    pass: &mut wgpu::RenderPass<'_>,
+    of_a_pack: Option<&CopyOfAPack>,
+    ours: (&wgpu::RenderPipeline, &wgpu::BindGroup),
+) {
+    let (group, (pipeline, bind)) = of_a_pack.map_or((3, ours), |(pipeline, bind)| (0, (pipeline, bind)));
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(group, bind, &[]);
+    pass.draw(0..3, 0..1);
+}
+
 /// Fullscreen passes and targets of improved transparency.
 pub struct Oit {
     pub layouts: Layouts,
+    /// Set for each frame, on the targets of [`Self::ensure`].
+    pub copies_of_packs: CopiesOfPacks,
     /// Projection coefficients (16 bytes, created with the passes).
     params: FrameBuffer,
     /// Bits of the coefficients last written, `None` before the first write.
@@ -415,6 +442,7 @@ pub struct Oit {
 }
 
 impl Oit {
+    #[cfg(test)]
     pub fn new(device: &wgpu::Device, surface: wgpu::TextureFormat) -> Self {
         Self::with_options(device, surface, Options::from_switches())
     }
@@ -505,6 +533,7 @@ impl Oit {
         );
         Oit {
             layouts,
+            copies_of_packs: CopiesOfPacks::default(),
             params,
             written_projection: None,
             composite,
@@ -611,6 +640,7 @@ impl Oit {
     /// Frees the targets (option off or frame resized).
     pub fn release(&mut self) {
         self.targets = None;
+        self.copies_of_packs = CopiesOfPacks::default();
     }
 
     /// Depth coefficients of the frame's world projection, written through the uploader (its
@@ -722,9 +752,8 @@ impl Oit {
             timestamp_writes,
             ..Default::default()
         });
-        pass.set_pipeline(&self.copy_depth_in_bounds);
-        pass.set_bind_group(3, &t.main_depth, &[]);
-        pass.draw(0..3, 0..1);
+        let ours = (&self.copy_depth_in_bounds, &t.main_depth);
+        draw_copy(&mut pass, self.copies_of_packs.cloud_depth.as_ref(), ours);
         pass
     }
 
@@ -743,10 +772,13 @@ impl Oit {
             timestamp_writes,
             ..Default::default()
         });
-        pass.set_pipeline(&self.copy_depth);
-        pass.set_bind_group(3, &t.main_depth, &[]);
-        pass.draw(0..3, 0..1);
+        draw_copy(&mut pass, self.copies_of_packs.water_depth.as_ref(), (&self.copy_depth, &t.main_depth));
         pass
+    }
+
+    /// Unculled bounds.
+    pub fn bounds(&self) -> &wgpu::TextureView {
+        &self.t().bounds
     }
 
     /// Bounds culling: copy, then opaque translucent fragments written into the main
@@ -765,10 +797,9 @@ impl Oit {
             timestamp_writes,
             ..Default::default()
         });
-        pass.set_bind_group(3, &t.cull, &[]);
-        pass.set_pipeline(&self.copy_bounds);
-        pass.draw(0..3, 0..1);
+        draw_copy(&mut pass, self.copies_of_packs.bounds.as_ref(), (&self.copy_bounds, &t.cull));
         pass.set_pipeline(&self.cull);
+        pass.set_bind_group(3, &t.cull, &[]);
         pass.draw(0..3, 0..1);
     }
 

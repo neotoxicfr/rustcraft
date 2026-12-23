@@ -392,8 +392,11 @@ pub struct Renderer {
     pub(crate) queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     depth: wgpu::TextureView,
-    /// The depth target has the texture usage (improved transparency reads it).
+    /// The depth target has the texture usage (improved transparency or an effect of a pack reads it).
     depth_sampled: bool,
+    /// Depth of the hand and of what is drawn with it, apart from the world's, while an effect of a pack
+    /// reads the depth of the frame.
+    hand_depth: Option<wgpu::TextureView>,
     depth_paths: surface::DepthPaths,
     pipelines: [wgpu::RenderPipeline; 3],
     fluid_pipelines: [wgpu::RenderPipeline; 3],
@@ -929,6 +932,7 @@ impl Renderer {
             // Made for a frame without improved transparency; `keep_depth_usage` follows the option.
             depth: depth_view(&device, config.width, config.height, depth_paths.depth_sampled(false)),
             depth_sampled: depth_paths.depth_sampled(false),
+            hand_depth: None,
             depth_paths,
             window,
             surface: surface::PresentationSurface::new(surface),

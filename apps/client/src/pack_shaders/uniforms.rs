@@ -44,6 +44,8 @@ pub(crate) struct FrameValues {
     pub rgss: bool,
     /// Directions of the two lights of what was drawn last.
     pub lights: [[f32; 3]; 2],
+    /// While the world is drawn: colour, then the distances of its fog in the order of the block.
+    pub fog: Option<[f32; 10]>,
 }
 
 impl FrameValues {
@@ -63,8 +65,11 @@ impl FrameValues {
                 ];
                 block(&[Uniform::Mat4(std::array::from_fn(|i| rows[i / 4][i % 4]))])
             }
-            // The world is drawn: no fog any more.
-            "Fog" => [[0.0; 4].as_slice(), &[f32::MAX; 6]].concat().iter().flat_map(|f| f.to_le_bytes()).collect(),
+            // Once the world is drawn: no fog any more.
+            "Fog" => {
+                let none = std::array::from_fn(|i| if i < 4 { 0.0 } else { f32::MAX });
+                self.fog.unwrap_or(none).iter().flat_map(|f| f.to_le_bytes()).collect()
+            }
             "Lighting" => block(&self.lights.map(Uniform::Vec3)),
             _ => return None,
         })

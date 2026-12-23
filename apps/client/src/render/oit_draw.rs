@@ -6,16 +6,29 @@ use glam::Mat4;
 use super::Renderer;
 use super::pipelines::instance_layout;
 use crate::gpu_time::Role;
+use crate::pack_shaders::copies::FullScreen;
 
 impl Renderer {
     /// Improved transparency: full-screen passes, targets at the frame size, pipelines of the
     /// families (made once), frame projection.
     pub(super) fn prepare_oit(&mut self, proj: Mat4) {
+        let packs = self.pack_effects.as_ref().map(|packs| &packs.copies).filter(|copies| copies.of_transparency());
         let oit = self.oit.get_or_insert_with(|| {
             eprintln!("improved transparency: passes prepared");
-            crate::oit::Oit::new(&self.device, self.config.format)
+            let mut options = crate::oit::Options::from_switches();
+            // The program of a pack that copies the bounds reads them the way the game lays them out.
+            options.compact_bounds &= packs.is_none();
+            crate::oit::Oit::with_options(&self.device, self.config.format, options)
         });
         oit.ensure(&self.device, (self.config.width, self.config.height), &self.depth);
+        if let Some(packs) = packs {
+            let copy = |copy, image: &_| packs.bound(copy, &self.device, image);
+            oit.copies_of_packs = crate::oit::CopiesOfPacks {
+                bounds: copy(FullScreen::Bounds, oit.bounds()),
+                cloud_depth: copy(FullScreen::CloudDepth, &self.depth),
+                water_depth: copy(FullScreen::WaterDepth, &self.depth),
+            };
+        }
         oit.set_projection(&mut self.up, &self.queue, proj);
         if self.terrain_oit.is_none() {
             self.terrain_oit = Some(terrain_oit_sets(
