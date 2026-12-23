@@ -18,7 +18,7 @@ use crate::compiler::Library;
 use crate::reflect::{Base, Interface, Kind, Module, Resource};
 use crate::{Chain, Judge, Pass, Program, Replaced, Sources, Stage, library, reflect, scan};
 
-fn judge() -> Option<Judge> {
+pub(crate) fn judge() -> Option<Judge> {
     need(rc_data::locate(VERSION).ok().and_then(|install| Judge::open(&install)), "compiler of the installed game")
 }
 
@@ -26,7 +26,7 @@ fn program(id: &str, stage: Stage) -> Program {
     Program { id: id.to_owned(), stage }
 }
 
-fn sources(vertex: &str, fragment: &str, includes: &[(&str, &str)]) -> Sources {
+pub(crate) fn sources(vertex: &str, fragment: &str, includes: &[(&str, &str)]) -> Sources {
     let mut sources = Sources::default();
     sources.programs.insert(program("mine:v", Stage::Vertex), vertex.to_owned());
     sources.programs.insert(program("mine:f", Stage::Fragment), fragment.to_owned());
@@ -35,10 +35,11 @@ fn sources(vertex: &str, fragment: &str, includes: &[(&str, &str)]) -> Sources {
 }
 
 /// Name, type and number of components of vertex data.
-type Data<'a> = &'a [(&'a str, Component, u8)];
+pub(crate) type Data<'a> = &'a [(&'a str, Component, u8)];
 
-/// Draws with `mine:v` and `mine:f`. `resources`: `B` block, `T` image or `X` buffer of texels, then the name.
-fn pipeline(data: Data<'_>, resources: &[&str]) -> Pipeline {
+/// Draws with `mine:v` and `mine:f`. `resources`: `B` block, `T` image, `X` or `F` buffer of whole or floating texels,
+/// then the name.
+pub(crate) fn pipeline(data: Data<'_>, resources: &[&str]) -> Pipeline {
     let attributes = data
         .iter()
         .map(|&(name, component, count)| Attribute {
@@ -52,6 +53,7 @@ fn pipeline(data: Data<'_>, resources: &[&str]) -> Pipeline {
         kind: match text.as_bytes()[0] {
             b'B' => ResourceKind::UniformBlock,
             b'T' => ResourceKind::Texture,
+            b'F' => ResourceKind::TexelBuffer(Format { component: Component::Float32, count: 4 }),
             _ => ResourceKind::TexelBuffer(Format { component: Component::Sint8, count: 1 }),
         },
     };
@@ -82,7 +84,7 @@ fn assert_verdict(name: &str, found: Result<(), String>, expected: &str) {
 }
 
 /// The installed game under a pack that has all its shaders, with one comment more in each.
-fn game_under_a_copy(test: &str) -> Option<(ShaderTable, Replaced)> {
+pub(crate) fn game_under_a_copy(test: &str) -> Option<(ShaderTable, Replaced)> {
     let install = need(rc_data::locate(VERSION).ok(), "26.3 installation")?;
     let table = need(rc_data::shader_table(VERSION).ok(), "pipelines of the installed game")?;
     let game = Assets::for_install(&install.client_jar, &[], None).expect("game");
@@ -100,7 +102,7 @@ fn game_under_a_copy(test: &str) -> Option<(ShaderTable, Replaced)> {
 }
 
 /// Passes of a screen effect, with the resources the game gives them.
-fn passes(id: &str, chain: &Chain) -> Vec<Pipeline> {
+pub(crate) fn passes(id: &str, chain: &Chain) -> Vec<Pipeline> {
     let one = |(i, pass): (usize, &Pass)| {
         let block = |name: &str| Given { name: name.to_owned(), kind: ResourceKind::UniformBlock };
         let mut resources = vec![block("Globals"), block("SamplerInfo")];
@@ -181,8 +183,16 @@ fn a_mistake_refuses_the_pipelines_that_use_it() {
 #[test]
 fn constructions_of_packs() {
     let Some(judge) = judge() else { return };
-    let mut judged = 0;
-    for case in include_str!("../testdata/pack-cases.txt").split("=== ").skip(1) {
+    let cases = cases();
+    for (name, expected, pipeline, sources) in &cases {
+        assert_verdict(name, judge.pipeline(pipeline, sources), expected);
+    }
+    assert_eq!(cases.len(), 72);
+}
+
+/// Name, verdict, pipeline and programs of each case.
+pub(crate) fn cases() -> Vec<(&'static str, &'static str, Pipeline, Sources)> {
+    let one = |case: &'static str| {
         let (title, body) = case.split_once('\n').expect("title");
         let (name, expected) = title.split_once(" | ").expect("verdict");
         let (head, main) = body.split_once("---\n").expect("body");
@@ -194,24 +204,24 @@ fn constructions_of_packs() {
         } else {
             // Gives `uv`, and at location 1 what the case may ask for.
             let q = if head.contains("flat in int q") { "flat out int q;" } else { "out vec2 q;" };
-            vertex = format!("{start} vec2 v;\nlayout(location=1) {q}\nvoid main(){{ v=uv; }}\n");
+            vertex =
+                format!("{start} vec2 v;\nlayout(location=1) {q}\nvoid main(){{ v=uv; gl_Position=vec4(uv,0,1); }}\n");
             fragment = format!("{start} vec4 o;\nuniform sampler2D T;\n{head}void main(){{\n{main} }}\n");
         }
-        let s = if head.contains("samplerBuffer") { "XS" } else { "TS" };
+        let s = if head.contains("samplerBuffer") { "FS" } else { "TS" };
         let pipeline = pipeline(&[("uv", Component::Float32, 2)], &["TT", "TC", s, "BB"]);
-        assert_verdict(name, judge.pipeline(&pipeline, &sources(&vertex, &fragment, &[])), expected);
-        judged += 1;
-    }
-    assert_eq!(judged, 72);
+        (name, expected, pipeline, sources(&vertex, &fragment, &[]))
+    };
+    include_str!("../testdata/pack-cases.txt").split("=== ").skip(1).map(one).collect()
 }
 
 const VERSION_LINE: &str = "#version 450\n";
 
-fn vertex(head: &str) -> String {
+pub(crate) fn vertex(head: &str) -> String {
     format!("{VERSION_LINE}{head}\nvoid main() {{ gl_Position = vec4(0); }}\n")
 }
 
-fn fragment(head: &str) -> String {
+pub(crate) fn fragment(head: &str) -> String {
     format!("{VERSION_LINE}{head}\nvoid main() {{}}\n")
 }
 

@@ -57,6 +57,8 @@ rc-physics = { path = "crates/rc-physics" }
 png = "0.18.1"
 # The game's own shader compiler, judge of the shaders of packs (`rc-pack-shaders`); already in the tree through wgpu.
 libloading = "0.8.9"
+# Reads the shaders of packs for our cards (`rc-pack-shaders`). Always the version `wgpu` draws with: it takes the modules.
+naga = { version = "30.0.2", default-features = false, features = ["spv-in"] }
 zip = { version = "9.0.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rc-data = { path = "crates/rc-data" }
 rc-world = { path = "crates/rc-world" }
@@ -91,6 +93,7 @@ debug = "line-tables-only"
 # meant for the shipped file only (fat LTO, `panic = "abort"`: docs/perf.md, C7-M04) goes here, so
 # that tests, clippy and the `prepare` example keep building with `release` and nothing is compiled
 # twice. Same settings as `release` until those leads are measured on a quiet machine
-# (`tools/bench/build_matrix.py`).
+# (`tools/bench/build_matrix.py`). With `abort`, a shader of a pack that makes naga panic would end the
+# game: `rc-pack-shaders` counts on catching it.
 [profile.dist]
 inherits = "release"
