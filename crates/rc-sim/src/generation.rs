@@ -281,7 +281,7 @@ pub(crate) enum Out {
     /// Generation impossible (data missing): nothing more will be returned.
     Disabled(String),
     /// Chunk asked for but not made: its generation would read or write a chunk older than the
-    /// conversion covers (left as it is on the disk). It stays empty.
+    /// conversion covers, or in an unknown compression (left as it is on the disk). It stays empty.
     Refused((i32, i32)),
     /// End of the numbered batch: all its outputs precede this message.
     Batch(u64),
@@ -541,8 +541,9 @@ pub(crate) struct Worker {
     /// Structure starts read from a "structure_starts" proto-chunk on disk (map
     /// references included), carried over as is when this chunk is generated.
     saved_structures: HashMap<(i32, i32), Nbt>,
-    /// Chunks on disk older than the conversion covers: never generated over nor written, and
-    /// no chunk whose generation would read or write one is made (`refuse_next_to_too_old`).
+    /// Chunks on disk older than the conversion covers, or in a compression not known here: never
+    /// generated over nor written, and no chunk whose generation would read or write one is made
+    /// (`refuse_next_to_too_old`).
     too_old: HashSet<(i32, i32)>,
     /// Cap of chunks kept in memory (`KEEP`; lowered by the tests).
     keep: usize,
@@ -1445,7 +1446,8 @@ impl Worker {
             let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, nbt)| read_for_generation(&conv, dimension, p, nbt)).collect();
             drop(conv);
             for DiskRead { pos: p, usable, saved_starts, converted, too_old } in read {
-                if too_old {
+                // In a compression not known here, it was read as absent: left alone all the same.
+                if too_old || (usable.is_none() && self.dim.failed_reads.is_unknown(p)) {
                     self.too_old.insert(p);
                     continue;
                 }
@@ -1843,7 +1845,7 @@ impl crate::server::Server {
                 }
                 Out::Disabled(e) => disabled = Some(e),
                 Out::Refused(p) => {
-                    eprintln!("singleplayer: chunk {p:?} not generated: next to a chunk older than the conversion covers");
+                    eprintln!("singleplayer: chunk {p:?} not generated: next to a chunk that cannot be read here");
                     g.pending.remove(&p);
                 }
                 Out::Batch(s) => g.seen = g.seen.max(s),
@@ -2077,6 +2079,10 @@ mod inflight_tests;
 #[cfg(test)]
 #[path = "generation_old_chunks_tests.rs"]
 mod old_chunks_tests;
+
+#[cfg(test)]
+#[path = "generation_unknown_chunks_tests.rs"]
+mod unknown_chunks_tests;
 
 #[cfg(test)]
 #[path = "generation_server_changes_tests.rs"]

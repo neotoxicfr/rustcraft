@@ -187,6 +187,9 @@ impl Dimension {
             }
             Ok(Some(Err(e))) => e.to_string(),
             Err(e) if e.counts_as_absent() => {
+                if sub == "region" && matches!(e, Unreadable::Compression(_)) {
+                    self.failed_reads.note_unknown(p);
+                }
                 eprintln!("chunk {p:?} of {}: {e}, taken as absent", self.dir.join(sub).display());
                 return None;
             }

@@ -63,6 +63,9 @@ pub(crate) struct FailedChunks {
     /// Region file and position of the chunks known to be in the wrong place: the server may look
     /// at the same one again and again (the biome of a neighbour), it is told once.
     misplaced: Mutex<HashSet<(PathBuf, (i32, i32))>>,
+    /// Block chunks met in a compression this program does not know: what they hold may be sound,
+    /// the generation never makes a chunk over them.
+    unknown: Mutex<HashSet<(i32, i32)>>,
 }
 
 impl FailedChunks {
@@ -81,6 +84,14 @@ impl FailedChunks {
             None => "the chunk stored there does not say its position".into(),
         };
         self.note(FailedChunk { region, chunk, load: true, used: true, error });
+    }
+
+    pub(crate) fn note_unknown(&self, chunk: (i32, i32)) {
+        self.unknown.lock().unwrap_or_else(PoisonError::into_inner).insert(chunk);
+    }
+
+    pub(crate) fn is_unknown(&self, chunk: (i32, i32)) -> bool {
+        self.unknown.lock().unwrap_or_else(PoisonError::into_inner).contains(&chunk)
     }
 
     pub(crate) fn take(&self) -> Vec<FailedChunk> {

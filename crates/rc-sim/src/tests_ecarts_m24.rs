@@ -33,7 +33,7 @@ fn text(s: &str) -> Nbt {
 
 /// A region file whose chunks (local index, compression byte, stream, length written instead of the
 /// true one) take one sector each.
-fn raw_region(path: &Path, chunks: &[(usize, u8, &[u8], Option<u32>)]) {
+pub(crate) fn raw_region(path: &Path, chunks: &[(usize, u8, &[u8], Option<u32>)]) {
     let mut file = vec![0u8; 8192];
     for (k, (index, kind, stream, length)) in chunks.iter().enumerate() {
         let slot = ((k as u32 + 2) << 8) | 1;
