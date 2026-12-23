@@ -713,7 +713,7 @@ void main() {
 
 /// Many packs find the corner of a face from the number of the vertex. In the game the draws of the interface follow each
 /// other in one buffer, each at a multiple of the size of its vertices: the numbers of a face do not always start at a
-/// multiple of four.
+/// multiple of four. Those of the world do the same, batch after batch: the hand starts from 0 whatever the world drew.
 #[test]
 fn vertices_have_the_numbers_of_the_game() {
     let Some(install) = installed() else { return };
@@ -746,12 +746,35 @@ fn vertices_have_the_numbers_of_the_game() {
             draws.push(here, plain, &[], None, Vertices::Own(&column(5.0)));
             draws.push(here, textured, &[], None, Vertices::Own(&column(6.0)));
         });
+        let check = |what: &str, found: &[[u8; 4]], numbers: [u8; 8]| {
+            for (column, first) in numbers.into_iter().enumerate() {
+                // The first triangle of a face holds its bottom left corner, the second its top right one.
+                let shown = [found[15 * 16 + column * 2], found[column * 2 + 1]];
+                let expected = [[first, 0, 153, 255], [first + 2, 0, 153, 255]];
+                assert_eq!(shown, expected, "{backend:?}, {what}, face {column}");
+            }
+        };
         // Interface: 4 x 16 bytes, then 4 x 24 from 72, then 4 x 16 from 176. World: 4 x 24, then 4 x 16 from 96.
-        for (column, first) in [0u8, 3, 11, 0, 6, 0, 0, 0].into_iter().enumerate() {
-            // The first triangle of a face holds its bottom left corner, the second its top right one.
-            let shown = [found[15 * 16 + column * 2], found[column * 2 + 1]];
-            assert_eq!(shown, [[first, 0, 153, 255], [first + 2, 0, 153, 255]], "{backend:?}, face {column}");
-        }
+        check("shared", &found, [0, 3, 11, 0, 6, 0, 0, 0]);
+
+        let found = canvas.show(&[here], |pencils, draws| {
+            draws.set(Block::Transforms(Transforms { offset: [0.2, 0.4, 0.6], ..Default::default() }));
+            let [plain, textured] = ["gui", "gui_textured"].map(|name| pencils.get(Family::Interface, name));
+            let column = |n: f32| face([n * 2.0, 0.0, n * 2.0 + 2.0, 16.0], 0.0, WHITE);
+            draws.push(here, textured, &[], None, Vertices::World(&column(0.0)));
+            draws.push(here, plain, &[], None, Vertices::World(&column(1.0)));
+            // 160 bytes so far, no multiple of 24.
+            draws.new_batch();
+            draws.push(here, textured, &[], None, Vertices::World(&column(2.0)));
+            draws.new_batch();
+            draws.push(here, plain, &[], None, Vertices::World(&column(3.0)));
+            draws.push(here, textured, &[], None, Vertices::World(&column(4.0)));
+            // Like one phase of the moon among eight, or the snow after the columns of rain.
+            draws.push(here, plain, &[], None, Vertices::From(20, &column(5.0)));
+            draws.push(here, textured, &[], None, Vertices::From(4, &column(6.0)));
+            draws.push(here, plain, &[], None, Vertices::Own(&column(7.0)));
+        });
+        check("batches", &found, [0, 6, 0, 0, 3, 20, 4, 0]);
     }
 }
 

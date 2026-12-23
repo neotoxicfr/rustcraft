@@ -382,9 +382,17 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none
   limited to ±1, times 127, cut towards zero, the fourth byte is 0; light and overlay: 2 signed shorts each. A quad gives the
   triangles 0 1 2 and 2 3 0; a line is written twice at each end, 0 1 2 and 3 2 1; a fan starts each triangle with its
   outer corners, `n`, `n + 1`, then 0.
-- **Numbers**: programs tell the corners apart with `gl_VertexID` (`gl_VertexIndex`). The interface has one buffer for the frame, and the things
-  of the world another: each draw starts at the next multiple of the size of its own vertices, so its first number is
-  the bytes before it divided by that size, not always a multiple of 4. Any other draw has a buffer of its own and starts from 0.
+- **Numbers**: programs tell the corners apart with `gl_VertexID` (`gl_VertexIndex`). In a shared buffer, each draw starts at the
+  next multiple of the size of its own vertices: its first number is the bytes before it divided by that size, not always
+  a multiple of 4.
+  - The interface has one such buffer for the frame.
+  - The things of the world (entities, items, blocks out of the terrain, particles, texts, leashes, lines, debug displays) have another,
+    which is emptied after each batch: the world, the hand, what covers the eyes (fire, water, block, totem), each icon redrawn in
+    the sheet of the items, each model shown in a screen. The first draw of a batch starts from 0. In a batch the draws are
+    put kind after kind, in an order of the kinds that the game does not fix (it can change from one launch to another).
+  - The rest has buffers of its own. Most start from 0, but some draw a part of a buffer: the moon from 4 times its phase,
+    the snow from 4 times the number of columns of rain, a side of the world border from 4 times its number (south, west,
+    north, east), the coloured lines of the 3D crosshair from 12, a section of the terrain from its place in a buffer that many share.
 - **Blocks** (`uniforms.rs`, std140): `Globals` 48 bytes, `Projection` 64, `DynamicTransforms` 156, `Fog` 40, `Lighting` 28,
   `TerrainUniform` 72, `ChunkSection` 16, `CloudInfo` 44, `LightmapInfo` 92. Past the end of what the game gives, a program
   reads zeros here. Without fog, the colour is 0 0 0 0 and the six distances are the largest number.

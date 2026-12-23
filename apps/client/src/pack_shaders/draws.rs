@@ -29,9 +29,11 @@ pub(crate) enum Layer {
 pub(crate) enum Vertices<'a> {
     /// In a buffer of their own: from 0.
     Own(&'a [Vertex]),
+    /// In a buffer of their own, of which the game draws only a part: from this number.
+    From(u32, &'a [Vertex]),
     /// In the buffer that everything on the screen shares: after those of the draws before.
     Interface(&'a [Vertex]),
-    /// In the buffer that the things of the world share.
+    /// In the buffer that the things of a batch share: see [`Draws::new_batch`].
     World(&'a [Vertex]),
     /// This many, without data: the program makes them from their numbers.
     Numbered(u32),
@@ -55,6 +57,9 @@ pub(crate) struct Texture<'a> {
     pub sampling: Sampling,
 }
 
+/// Rank of the stream of [`Vertices::World`].
+const WORLD: usize = 2;
+
 pub(crate) struct Draws {
     device: wgpu::Device,
     /// Bytes given to each block that a pipeline reads: the most any of them declares, up to where another can start.
@@ -66,6 +71,8 @@ pub(crate) struct Draws {
     current: BTreeMap<&'static str, u32>,
     /// By kind of [`Vertices`].
     vertices: [Stream; 3],
+    /// Where the batch starts among the vertices of the world.
+    batch: usize,
     /// By rank in [`Order::INDEXED`]: vertices to serve, then those served and their buffer.
     indices: [(u32, Option<(u32, wgpu::Buffer)>); 3],
     samplers: HashMap<Sampling, wgpu::Sampler>,
@@ -133,6 +140,7 @@ impl Draws {
                 vertices("shaders of packs: vertices of the interface"),
                 vertices("shaders of packs: vertices of the world"),
             ],
+            batch: 0,
             indices: Default::default(),
             samplers: HashMap::new(),
             lists: BTreeMap::new(),
@@ -148,9 +156,17 @@ impl Draws {
         self.size = values.size;
         self.lists.values_mut().for_each(Vec::clear);
         self.vertices.iter_mut().chain([&mut self.uniforms]).for_each(|stream| stream.bytes.clear());
+        self.batch = 0;
         self.current.clear();
         self.set(Block::Globals(values));
         self.set(Block::TargetHeight(values.size.1));
+    }
+
+    /// The [`Vertices::World`] that follow are numbered from 0 again. The game empties their buffer several times in a
+    /// frame: the world, the hand, what covers the eyes, each icon of an item, each model in a screen are a batch each.
+    /// To be recorded one after the other: nothing can be added to a batch once another is started.
+    pub fn new_batch(&mut self) {
+        self.batch = self.vertices[WORLD].bytes.len();
     }
 
     /// Values of a block for the draws that follow. Beyond what the game gives, a program reads zeros.
@@ -183,7 +199,7 @@ impl Draws {
             [left, top, w.min(self.size.0 - left), h.min(self.size.1 - top)]
         });
         let count = match vertices {
-            Vertices::Own(v) | Vertices::Interface(v) | Vertices::World(v) => v.len() as u32,
+            Vertices::Own(v) | Vertices::From(_, v) | Vertices::Interface(v) | Vertices::World(v) => v.len() as u32,
             Vertices::Numbered(count) => count,
         };
         if pipeline.order.count(count) == 0 || matches!(scissor, Some([_, _, 0, _] | [_, _, _, 0])) {
@@ -198,23 +214,29 @@ impl Draws {
             self.asked.push((bound.clone(), pipeline.clone()));
             self.asked.len() - 1
         });
-        let (stream, shared, data) = match vertices {
-            Vertices::Own(data) => (0, false, data),
-            Vertices::Interface(data) => (1, true, data),
-            Vertices::World(data) => (2, true, data),
-            Vertices::Numbered(_) => (0, false, [].as_slice()),
+        // Where the buffer of the game starts in the stream, and the first number if it does not follow from the place.
+        let (stream, origin, number, data) = match vertices {
+            Vertices::Own(data) => (0, 0, Some(0), data),
+            Vertices::From(first, data) => (0, 0, Some(first), data),
+            Vertices::Interface(data) => (1, 0, None, data),
+            Vertices::World(data) => (WORLD, self.batch, None, data),
+            Vertices::Numbered(_) => (0, 0, None, [].as_slice()),
         };
         let layout = &pipeline.vertices;
         debug_assert_eq!(layout.stride == 0, data.is_empty(), "{family:?}: vertices for {layout:?}");
         let (mut first, mut place) = (0, None);
         if !data.is_empty() {
             let bytes = &mut self.vertices[stream].bytes;
+            let size = layout.stride.max(4) as usize;
             // In a shared buffer, a draw starts at the next multiple of the size of its own vertices.
-            bytes.resize(bytes.len().next_multiple_of(layout.stride.max(4) as usize), 0);
-            let start = bytes.len();
+            let next = (bytes.len() - origin).next_multiple_of(size);
+            first = number.unwrap_or((next / size) as u32);
+            // The number 0 has a place too, even if nothing is drawn from there.
+            let before = first as usize * size;
+            let start = origin + next.max(before);
+            bytes.resize(start, 0);
             data.iter().for_each(|vertex| layout.write(bytes, vertex));
-            first = if shared { start as u32 / layout.stride.max(4) } else { 0 };
-            place = Some((stream, if shared { 0 } else { start as u64 }));
+            place = Some((stream, (start - before) as u64));
         }
         if let Some(rank) = Order::INDEXED.iter().position(|order| *order == pipeline.order) {
             self.indices[rank].0 = self.indices[rank].0.max(count);

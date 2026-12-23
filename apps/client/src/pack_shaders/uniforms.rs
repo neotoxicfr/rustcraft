@@ -109,7 +109,7 @@ pub(crate) enum Block<'a> {
     /// Sway and nausea included, as in the game: the programs find them here and not in the view.
     Projection(Mat4),
     Transforms(Transforms),
-    /// `None`: no fog (interface, hand).
+    /// `None`: no fog (interface, 3D crosshair). The hand and what covers the eyes keep that of the terrain.
     Fog(Option<&'a rc_env::Fog>),
     Lights([[f32; 3]; 2]),
     Terrain {
