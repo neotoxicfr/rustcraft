@@ -388,7 +388,7 @@ fn a_minecart_stops_against_a_creature_but_not_its_passenger() {
     finish(p, dir);
 }
 
-/// Two minecarts and a boat meet head-on: neither enters the other.
+/// A boat thrown at a minecart stops at its side.
 #[test]
 fn a_boat_stops_against_a_minecart() {
     let (mut p, dir) = world("boat-cart");
@@ -400,6 +400,26 @@ fn a_boat_stops_against_a_minecart() {
         (c.bbox().max[0], s.cart_ref(wall).expect("minecart").bbox().min[0])
     });
     assert!((moved - face).abs() < 1.0e-6, "front {moved}, minecart {face}");
+    finish(p, dir);
+}
+
+/// The boat its player steers into a cow is sent back where it was, like into a wall; beside the
+/// cow it goes where the client says. Before: the server let it through.
+#[test]
+fn a_piloted_boat_is_sent_back_from_a_creature() {
+    let (mut p, dir) = world("pilot-cow");
+    cmd(&mut p, "summon cow 5.5 -60 0.5 {NoAI:1b}");
+    let boat = vehicle(&mut p, "oak_boat 2.5 -60 0.5");
+    assert!(board(&mut p, boat));
+    p.s.mobs.mounts.riding.last_good = cart(&p, boat).pos;
+    let mut steer = |x: f64| {
+        let _ = p.take_events();
+        p.s.boat_moved_by_pilot([x, -60.0, 0.5], 0.0, 0.0, true);
+        let sent_back = p.take_events().iter().any(|e| matches!(e, Event::MoveVehicle { .. }));
+        (cart(&p, boat).pos[0], sent_back)
+    };
+    assert_eq!(steer(3.5), (3.5, false), "free way");
+    assert_eq!(steer(4.6), (3.5, true), "into the cow");
     finish(p, dir);
 }
 
