@@ -224,6 +224,10 @@ fn a_pack_goes_next_to_one_that_could_be_disabled() {
     accepted(&mut p, "datapack enable \"file/b\"");
     accepted(&mut p, "datapack enable \"file/a\" before \"file/b\"");
     assert_eq!(p.s.cmd.packs.selected, ["vanilla", "file/a", "file/b"]);
+    // The base pack goes back under the others.
+    accepted(&mut p, "datapack disable vanilla");
+    accepted(&mut p, "datapack enable vanilla");
+    assert_eq!(p.s.cmd.packs.selected, ["vanilla", "file/a", "file/b"]);
     p.s.features.push("minecraft:trade_rebalance".into());
     p.s.cmd.packs.selected.push("trade_rebalance".into());
     accepted(&mut p, "datapack disable \"file/a\"");
@@ -232,8 +236,54 @@ fn a_pack_goes_next_to_one_that_could_be_disabled() {
         "datapack enable \"file/a\" after trade_rebalance",
         "commands.datapack.disable.failed.feature",
     );
-    // The base pack goes back under the others.
-    accepted(&mut p, "datapack disable vanilla");
-    accepted(&mut p, "datapack enable vanilla");
-    assert_eq!(p.s.cmd.packs.selected, ["vanilla", "file/b", "trade_rebalance"]);
+}
+
+// ---- Refused reloads --------------------------------------------------------------------------
+
+/// One wrong file among the data read again cancels the whole reload: the pack is not enabled and
+/// the recipes and advancements of before stay. Before: the wrong file alone was left out.
+#[test]
+fn one_wrong_file_cancels_the_reload() {
+    let (mut p, dir) = new_world("m19-reload");
+    let failure = "commands.reload.failure";
+    // The item alone for the stack, and ids without their namespace: read too.
+    let recipe = r#"{"type":"stonecutting","ingredient":"stone","result":"stick"}"#;
+    let shown = r#"{"display":{"icon":"stone","title":"t","description":"d"},"criteria":{"c":{"trigger":"impossible"}}}"#;
+    let root = shown.replace(r#""title""#, r#""background":"block/stone","title""#);
+    let known = |p: &Probe, id: &str| p.s.life.recipes.index(id).is_some();
+
+    write_pack(&dir, "a", &[("data/t/recipe/old.json", recipe), ("data/t/advancement/root.json", &root)]);
+    accepted(&mut p, "datapack list");
+    let sent = accepted(&mut p, "datapack enable \"file/a\"");
+    assert!(!sent.contains(failure), "{sent}");
+    let old = &p.s.life.recipes.list[p.s.life.recipes.index("t:old").expect("recipe read")];
+    let stick = |r: &crate::recipes::Template| (r.id.as_str(), r.count) == ("minecraft:stick", 1);
+    assert!(matches!(&old.body, crate::recipes::Body::Stonecut { result, .. } if stick(result)));
+
+    for (file, wrong) in [
+        ("recipe/x", "{"),
+        ("recipe/x", r#"{"type":"stonecutting","ingredient":"stone","result":"stikc"}"#),
+        ("loot_table/x", r#"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"t:x"}]}]}"#),
+        ("advancement/x", shown),
+        ("advancement/x", r#"{"criteria":{"c":{"trigger":"ticks"}}}"#),
+    ] {
+        let file = format!("data/t/{file}.json");
+        write_pack(&dir, "b", &[("data/t/recipe/new.json", recipe), (&file, wrong)]);
+        accepted(&mut p, "datapack list");
+        let sent = accepted(&mut p, "datapack enable \"file/b\"");
+        assert!(sent.contains(failure), "{file}: {wrong}\n{sent}");
+        assert_eq!(p.s.cmd.packs.selected, ["vanilla", "file/a"], "{file}: {wrong}");
+        assert!(known(&p, "t:old") && !known(&p, "t:new"), "{file}: {wrong}");
+        std::fs::remove_dir_all(dir.join("datapacks").join("b")).unwrap();
+    }
+
+    // The same with `/reload`, on a pack already enabled, until the file is put right.
+    let more = [("data/t/recipe/new.json", recipe), ("data/t/advancement/root.json", shown)];
+    write_pack(&dir, "a", &more);
+    assert!(accepted(&mut p, "reload").contains(failure));
+    assert!(!known(&p, "t:new"));
+    accepted(&mut p, "advancement grant @s only t:root");
+    write_pack(&dir, "a", &[("data/t/advancement/root.json", &root)]);
+    assert!(!accepted(&mut p, "reload").contains(failure));
+    assert!(known(&p, "t:old") && known(&p, "t:new"));
 }

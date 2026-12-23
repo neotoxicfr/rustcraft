@@ -67,6 +67,7 @@ pub mod book;
 pub mod containers;
 pub mod datapack;
 pub mod packs;
+mod pack_check;
 pub mod drops;
 mod block_loot;
 mod display; // G5-F05: display and interaction entities

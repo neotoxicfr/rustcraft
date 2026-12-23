@@ -1172,8 +1172,9 @@ impl Server {
     /// Data reload with the `enabled` packs (in order): stack rebuilt, selection rewritten in
     /// level.dat, then tags, functions, recipes and loot data, advancements; every player in game
     /// then gets the tags, the recipes and their recipe book again. `false`: the new stack could
-    /// not be built (game jar unreadable) and, like the game's failed reload, nothing changed
-    /// (selection, templates and data stay); the caller answers `commands.reload.failure`.
+    /// not be built (game jar unreadable) or holds a file the game refuses
+    /// ([`crate::pack_check`]) and, like the game's failed reload, nothing changed (selection,
+    /// templates and data stay); the caller answers `commands.reload.failure`.
     #[must_use]
     fn reload_packs(&mut self, enabled: &[String]) -> bool {
         // The world settings, the dimensions the packs declared included, stay those of the
@@ -1184,17 +1185,25 @@ impl Server {
             eprintln!("singleplayer: reload impossible, game jar unreadable");
             return false;
         };
+        let sel = crate::packs::explicit(&self.cmd.packs.available, enabled, &self.features);
+        crate::packs::stack(&mut jar, &self.cmd.packs.available, &sel);
+        // Registries frozen at opening, like the game: only the tags are rebuilt.
+        let tags = crate::registries::tags_for(&jar, &self.data, &self.regs.synced);
+        // One wrong file refuses the whole reload (the base pack alone holds none).
+        if !sel.vanilla_only()
+            && let Some(why) = crate::pack_check::refusal(&jar, &self.data, &self.regs.synced, &tags)
+        {
+            eprintln!("singleplayer: reload refused, {why}");
+            return false;
+        }
         // G6-F14: the template manager forgets everything, unsaved captures included.
         self.cmd.templates.clear();
-        let sel = crate::packs::explicit(&self.cmd.packs.available, enabled, &self.features);
         if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
             crate::packs::write_config(d, &sel);
         }
-        crate::packs::stack(&mut jar, &self.cmd.packs.available, &sel);
         self.set_known_packs(crate::packs::known_pack_ids(&self.cmd.packs.available, &sel.enabled));
         self.cmd.packs.selected.clone_from(&sel.enabled);
-        // Registries frozen at opening, like the game: only the tags are rebuilt.
-        self.set_registry_tags(crate::registries::tags_for(&jar, &self.data, &self.regs.synced));
+        self.set_registry_tags(tags);
         self.cmd.jar_tags = super::registry_tags(&self.data, &self.regs);
         for (reg, map) in &self.cmd.jar_tags {
             self.cmd.data.set_tags_from(reg, map);
