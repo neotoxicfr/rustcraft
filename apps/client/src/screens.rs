@@ -115,7 +115,8 @@ impl Rules for ItemRules<'_> {
         rc_assets::item::StackView::max_stack_size(&view).clamp(1, 99)
     }
     fn equip_slot(&self, s: &ItemStack) -> u8 {
-        usize::try_from(s.item).ok().and_then(|i| self.infos.get(i)).map_or(0, |i| i.equip_slot)
+        let info = usize::try_from(s.item).ok().and_then(|i| self.infos.get(i));
+        crate::stack::equip_code(s, info, self.ids.equippable)
     }
     /// Fuel: the stack carries `cooking_fuel` (patch, else default not removed).
     fn is_fuel(&self, s: &ItemStack) -> bool {

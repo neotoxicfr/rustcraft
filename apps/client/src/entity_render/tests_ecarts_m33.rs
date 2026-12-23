@@ -1,6 +1,6 @@
 //! Items held by others and shown on blocks: use of the other holders, needles of the local player
 //! seen from outside, team of a holder, components kept on a shelf, special models on a shelf,
-//! needles on blocks, flash over a carried chest. 26.3 data and game, windowless GPU; without
+//! needles on blocks, flash over a carried chest, worn looks taken from the stack. 26.3 data and game, windowless GPU; without
 //! them, tests skipped (failure under `RUSTCRAFT_OPT_REQUIRE=1`).
 
 use rc_assets::item::EvalEnv;
@@ -269,4 +269,107 @@ fn overlay_covers_the_carried_chest() {
         assert!(!special.is_empty(), "{block}: special model");
         assert!(special.iter().all(|&o| (o == flash) == covered), "{block}: {special:x?}");
     }
+}
+
+/// An `equippable` component as the network sends it: slot (network id), look, everyone allowed.
+fn equippable(slot: u8, look: Option<&str>) -> Box<[u8]> {
+    let mut b = vec![slot, 1];
+    match look {
+        Some(look) => {
+            b.extend([1, look.len() as u8]);
+            b.extend(look.as_bytes());
+        }
+        None => b.push(0),
+    }
+    // Overlay, allowed entities, then dispensable, swappable, damaged on hurt, on interact, sheared.
+    b.extend([0, 0, 1, 1, 1, 0, 0]);
+    b.into()
+}
+
+/// Slot and look of a worn stack: its own component, nothing once removed, otherwise its item's.
+#[test]
+fn worn_look_comes_from_the_stack() {
+    use crate::stack::{equip_code, worn_look};
+    const ID: u16 = 30;
+    let info = rc_data::ItemInfo { equip_slot: 5, equip_asset: "minecraft:leather".into(), ..Default::default() };
+    let plain = ItemStack { item: 1, count: 1, added: vec![], removed: vec![] };
+    let own = |b| ItemStack { added: vec![(ID, b)], ..plain.clone() };
+    let look = |s: &ItemStack| worn_look(s, Some(&info), Some(ID)).map(|(slot, look)| (slot, look.into_owned()));
+    let (crown, bare) = (own(equippable(4, Some("x:crown"))), own(equippable(3, None)));
+    assert_eq!(look(&plain), Some((5, "minecraft:leather".to_owned())));
+    assert_eq!(look(&crown), Some((5, "x:crown".to_owned())));
+    assert_eq!(look(&own(equippable(3, Some("gold")))), Some((4, "minecraft:gold".to_owned())));
+    assert_eq!((look(&bare), equip_code(&bare, Some(&info), Some(ID))), (None, 4));
+    let removed = ItemStack { removed: vec![ID], ..plain.clone() };
+    assert_eq!((look(&removed), equip_code(&removed, Some(&info), Some(ID))), (None, 0));
+    assert_eq!(equip_code(&plain, Some(&info), Some(ID)), 5);
+}
+
+/// A leather helmet given the diamond look shows it; a stick made a chestplate or wings shows them;
+/// a piece worn in another slot than its own, or whose component was removed, shows nothing; a
+/// saddle, a horse armor, a carpet and a wolf armor follow their look too.
+#[test]
+fn worn_layers_follow_the_look_of_the_stack() {
+    let Some(mut k) = kit() else { return };
+    let id = k.r.ids.equippable.expect("component");
+    let given = |k: &Kit, item: &str, slot: u8, look: &str| {
+        let mut s = stack(k, item);
+        s.added.push((id, equippable(slot, Some(look))));
+        Some(s)
+    };
+    let bits = |r: [f32; 4]| r.map(f32::to_bits);
+    let drawn = |k: &mut Kit, kind: &str, slot: usize, worn: Option<ItemStack>, texture: &str| {
+        let e = Kit::entity(kind, 7, |e| {
+            e.equipment = std::array::from_fn(|_| None);
+            e.equipment[slot] = worn;
+        });
+        let list = k.draw(&e).0;
+        let rect = bits(k.r.atlas.rect(texture).unwrap_or_else(|| panic!("{texture}")));
+        list.iter().any(|d| d.2 == rect)
+    };
+    let (diamond, leather) = ("entity/equipment/humanoid/diamond", "entity/equipment/humanoid/leather");
+    let helmet = given(&k, "minecraft:leather_helmet", 4, "minecraft:diamond");
+    assert!(drawn(&mut k, "zombie", 5, helmet.clone(), diamond), "diamond look");
+    assert!(!drawn(&mut k, "zombie", 5, helmet, leather), "no longer leather");
+    let plain = Some(stack(&k, "minecraft:diamond_chestplate"));
+    assert!(drawn(&mut k, "zombie", 4, plain.clone(), diamond));
+    assert!(!drawn(&mut k, "zombie", 5, plain.clone(), diamond), "worn on the head");
+    let bare = plain.map(|s| ItemStack { removed: vec![id], ..s });
+    assert!(!drawn(&mut k, "zombie", 4, bare, diamond), "component removed");
+    let stick = given(&k, "minecraft:stick", 3, "minecraft:diamond");
+    assert!(drawn(&mut k, "zombie", 4, stick, diamond), "a stick worn on the chest");
+    let wings = given(&k, "minecraft:stick", 3, "minecraft:elytra");
+    assert!(drawn(&mut k, "zombie", 4, wings, "entity/equipment/wings/elytra"), "a stick with wings");
+    let armor = given(&k, "minecraft:stick", 0, "minecraft:gold");
+    assert!(drawn(&mut k, "horse", 6, armor, "entity/equipment/horse_body/gold"), "horse armor");
+    let carpet = given(&k, "minecraft:stick", 0, "minecraft:red_carpet");
+    assert!(drawn(&mut k, "llama", 6, carpet, "entity/equipment/llama_body/red"), "llama carpet");
+    let saddle = given(&k, "minecraft:stick", 0, "minecraft:saddle");
+    for (kind, ty) in [("horse", "horse"), ("pig", "pig"), ("nautilus", "nautilus")] {
+        let texture = format!("entity/equipment/{ty}_saddle/saddle");
+        assert!(drawn(&mut k, kind, 7, saddle.clone(), &texture), "{kind} saddle");
+        let bare = Some(ItemStack { removed: vec![id], ..stack(&k, "minecraft:saddle") });
+        assert!(!drawn(&mut k, kind, 7, bare, &texture), "{kind}: saddle without a look");
+    }
+    let wolf = given(&k, "minecraft:stick", 6, "minecraft:armadillo_scute");
+    assert!(drawn(&mut k, "wolf", 6, wolf, "entity/equipment/wolf_body/armadillo_scute"), "wolf armor");
+}
+
+/// An item on the head with a head look is not drawn as an item, even if the look has no helmet.
+#[test]
+fn head_look_replaces_the_item_model() {
+    let Some(mut k) = kit() else { return };
+    let id = k.r.ids.equippable.expect("component");
+    let count = |k: &mut Kit, look: Option<&str>| {
+        let mut s = stack(k, "minecraft:stick");
+        s.added.extend(look.map(|look| (id, equippable(4, Some(look)))));
+        let e = Kit::entity("zombie", 7, |e| {
+            e.equipment = std::array::from_fn(|_| None);
+            e.equipment[5] = Some(s);
+        });
+        k.draw(&e).1
+    };
+    let with_item = count(&mut k, None);
+    assert_eq!(count(&mut k, Some("x:unknown")), with_item - 1);
+    assert_eq!(count(&mut k, Some("minecraft:elytra")), with_item - 1);
 }

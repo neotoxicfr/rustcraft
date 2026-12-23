@@ -320,10 +320,38 @@ fn read_effects(r: &mut Reader<'_>) -> Option<Vec<(usize, i32, bool)>> {
         .collect()
 }
 
+/// Slot a stack is worn in (code of `ItemInfo::equip_slot`, 0: none): the `equippable` component of
+/// the stack itself (`id`), nothing if it was removed, otherwise the one of its item.
+pub fn equip_code(stack: &ItemStack, info: Option<&rc_data::ItemInfo>, id: Option<u16>) -> u8 {
+    match id.and_then(|i| stack.component(i)) {
+        Some(b) => equippable_head(&mut Reader::new(b)).map_or(0, |h| h.0),
+        None if id.is_some_and(|i| stack.removed.contains(&i)) => 0,
+        None => info.map_or(0, |i| i.equip_slot),
+    }
+}
+
+/// Slot ([`equip_code`]) and look (equipment definition) of a worn stack; `None` without a look.
+pub fn worn_look<'a>(
+    stack: &'a ItemStack,
+    info: Option<&'a rc_data::ItemInfo>,
+    id: Option<u16>,
+) -> Option<(u8, std::borrow::Cow<'a, str>)> {
+    let (slot, look) = match id.and_then(|i| stack.component(i)) {
+        Some(b) => {
+            let (slot, look, _) = equippable_head(&mut Reader::new(b))?;
+            (slot, look?)
+        }
+        None if id.is_some_and(|i| stack.removed.contains(&i)) => return None,
+        None => info.map(|i| (i.equip_slot, i.equip_asset.as_str())).filter(|l| !l.1.is_empty())?,
+    };
+    // Looks are known by their full identifier.
+    Some((slot, if look.contains(':') { look.into() } else { format!("minecraft:{look}").into() }))
+}
+
 /// `equippable` component in network bytes: slot code (`ItemInfo::equip_slot`,
 /// network id + 1) and camera overlay, without reading the rest of the component.
 pub fn equippable_overlay(b: &[u8]) -> Option<(u8, Option<&str>)> {
-    equippable_head(&mut Reader::new(b))
+    equippable_head(&mut Reader::new(b)).map(|(slot, _, overlay)| (slot, overlay))
 }
 
 /// Entities an `equippable` component allows, as the network sends them.
@@ -342,6 +370,8 @@ pub struct EquippableRules {
     /// Slot code, as `ItemInfo::equip_slot` (network id + 1).
     pub slot_code: u8,
     pub allowed: AllowedEntities,
+    /// A right click in the air wears it, against what the slot holds.
+    pub swappable: bool,
     /// A right click puts it on the mob.
     pub on_interact: bool,
     /// Shears take it off the mob.
@@ -353,7 +383,7 @@ pub struct EquippableRules {
 /// swappable, damaged on hurt, equipped on interact, sheared off.
 pub fn equippable_rules(b: &[u8]) -> Option<EquippableRules> {
     let mut r = Reader::new(b);
-    let (slot_code, _) = equippable_head(&mut r)?;
+    let (slot_code, ..) = equippable_head(&mut r)?;
     let allowed = if r.u8().ok()? == 0 {
         AllowedEntities::Any
     } else {
@@ -364,11 +394,12 @@ pub fn equippable_rules(b: &[u8]) -> Option<EquippableRules> {
         }
     };
     let flags = r.take(5).ok()?;
-    Some(EquippableRules { slot_code, allowed, on_interact: flags[3] != 0, can_be_sheared: flags[4] != 0 })
+    let [_, swappable, _, on_interact, can_be_sheared] = [0, 1, 2, 3, 4].map(|i| flags[i] != 0);
+    Some(EquippableRules { slot_code, allowed, swappable, on_interact, can_be_sheared })
 }
 
-/// Head of an `equippable` component: slot code and camera overlay, the reader left after them.
-fn equippable_head<'a>(r: &mut Reader<'a>) -> Option<(u8, Option<&'a str>)> {
+/// Head of an `equippable` component: slot code, look and camera overlay, the reader left after them.
+fn equippable_head<'a>(r: &mut Reader<'a>) -> Option<(u8, Option<&'a str>, Option<&'a str>)> {
     // Id out of bounds: main hand, like the game.
     let slot = u8::try_from(read_varint(r).ok()?).ok().filter(|&s| s < 8).unwrap_or(0) + 1;
     // Equip sound: 0 = direct sound (id, optional range), otherwise number + 1.
@@ -379,11 +410,9 @@ fn equippable_head<'a>(r: &mut Reader<'a>) -> Option<(u8, Option<&'a str>)> {
         }
     }
     // Worn appearance (optional), then overlay (optional).
-    if r.u8().ok()? != 0 {
-        rc_proto::read_str(r, 32767).ok()?;
-    }
+    let look = if r.u8().ok()? != 0 { Some(rc_proto::read_str(r, 32767).ok()?) } else { None };
     let overlay = if r.u8().ok()? != 0 { Some(rc_proto::read_str(r, 32767).ok()?) } else { None };
-    Some((slot, overlay))
+    Some((slot, look, overlay))
 }
 
 fn varint(b: &[u8]) -> Option<i32> {

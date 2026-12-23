@@ -12,6 +12,7 @@ use crate::scoreboard::Scoreboard;
 
 /// Ids of the components read here (`minecraft:data_component_type` registry).
 struct GearIds {
+    equippable: Option<u16>,
     glider: Option<u16>,
     damage: Option<u16>,
     max_damage: Option<u16>,
@@ -24,6 +25,7 @@ fn gear_ids(data: &VersionData) -> &'static GearIds {
         let names = data.registry("minecraft:data_component_type").map(|r| r.entries.as_slice()).unwrap_or(&[]);
         let id = |n: &str| names.iter().position(|e| e == n).and_then(|i| u16::try_from(i).ok());
         GearIds {
+            equippable: id("minecraft:equippable"),
             glider: id("minecraft:glider"),
             damage: id("minecraft:damage"),
             max_damage: id("minecraft:max_damage"),
@@ -44,7 +46,7 @@ fn varint_of(s: &ItemStack, id: Option<u16>) -> Option<i32> {
 }
 
 /// (usable worn glider, leather boots on the feet), from the armor slots of the
-/// inventory menu (5 head, 6 chest, 7 legs, 8 feet). Glider: `glider` component, item made
+/// inventory menu (5 head, 6 chest, 7 legs, 8 feet). Glider: `glider` component, stack made
 /// for this slot, and the next wear point does not break it.
 pub(crate) fn gear(menu: &[Option<ItemStack>], data: &VersionData, names: &[String]) -> (bool, bool) {
     let ids = gear_ids(data);
@@ -53,7 +55,7 @@ pub(crate) fn gear(menu: &[Option<ItemStack>], data: &VersionData, names: &[Stri
     for (slot, equip) in [(5usize, 5u8), (6, 4), (7, 3), (8, 2)] {
         let Some(Some(s)) = menu.get(slot) else { continue };
         let Some(info) = usize::try_from(s.item).ok().and_then(|i| data.items.get(i)) else { continue };
-        if info.equip_slot != equip || !has(s, &info.components, ids.glider) {
+        if crate::stack::equip_code(s, Some(info), ids.equippable) != equip || !has(s, &info.components, ids.glider) {
             continue;
         }
         let max = varint_of(s, ids.max_damage).unwrap_or(info.max_damage as i32);
@@ -224,6 +226,34 @@ mod kind_tests {
 
     fn data() -> rc_data::VersionData {
         rc_testdata::version_data().expect("version data missing (extraction)")
+    }
+
+    /// The glider follows the components of the stack: a stick the server made a glider worn on the
+    /// chest glides; elytra whose `equippable` was removed, or worn on the head, do not.
+    #[test]
+    fn a_glider_is_what_the_stack_says() {
+        let data = data();
+        let names = data.registry("minecraft:item").expect("items").entries.clone();
+        let id = |n: &str| data.registry("minecraft:data_component_type").and_then(|r| r.id(n)).expect(n) as u16;
+        let (glider, equippable) = (id("minecraft:glider"), id("minecraft:equippable"));
+        let item = |n: &str, added, removed| {
+            let item = names.iter().position(|i| i == n).expect(n) as i32;
+            Some(ItemStack { item, count: 1, added, removed })
+        };
+        let glides = |slot: usize, s: Option<ItemStack>| {
+            let mut menu = vec![None; 46];
+            menu[slot] = s;
+            gear(&menu, &data, &names).0
+        };
+        assert!(glides(6, item("minecraft:elytra", vec![], vec![])));
+        assert!(!glides(5, item("minecraft:elytra", vec![], vec![])));
+        assert!(!glides(6, item("minecraft:elytra", vec![], vec![equippable])));
+        // Slot 3 (chest), registry sound 1, no look, no overlay, everyone, five flags.
+        let chest = [3, 1, 0, 0, 0, 1, 1, 1, 0, 0].into();
+        let made = vec![(glider, Box::default()), (equippable, chest)];
+        assert!(glides(6, item("minecraft:stick", made.clone(), vec![])));
+        assert!(!glides(5, item("minecraft:stick", made, vec![])));
+        assert!(!glides(6, item("minecraft:stick", vec![(glider, Box::default())], vec![])));
     }
 
     /// Push rule of every type of the 26.3 registry: facts and names agree.

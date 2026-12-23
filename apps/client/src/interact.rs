@@ -1596,10 +1596,6 @@ impl crate::App {
             return r;
         }
         let view = ItemView::new(&stack, &self.data, &self.act.ids);
-        if view.blocks_attacks() || view.kinetic() {
-            self.start_using(hand, stack.item, 72000);
-            return UseRes::Success { swing: false };
-        }
         let ammo = || {
             self.world_sounds.instabuild
                 || self.inventory.menu.iter().flatten().any(|s| {
@@ -1661,11 +1657,16 @@ impl crate::App {
             | "minecraft:experience_bottle"
             | "minecraft:wind_charge"
             | "minecraft:fishing_rod" => UseRes::Success { swing: true },
-            _ if self.data.items.get(stack.item as usize).is_some_and(|i| (2..=5).contains(&i.equip_slot)) => {
-                // Swappable equipment (armor): the server does the swap.
-                UseRes::Success { swing: true }
+            _ => {
+                if let Some(worn) = self.wear_held(&stack, &name) {
+                    return worn;
+                }
+                if view.blocks_attacks() || view.kinetic() {
+                    self.start_using(hand, stack.item, 72000);
+                    return UseRes::Success { swing: false };
+                }
+                UseRes::Pass
             }
-            _ => UseRes::Pass,
         }
     }
 
