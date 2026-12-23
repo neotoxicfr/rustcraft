@@ -258,8 +258,11 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 /// hit in the raid bar like the game: 351 ticks of its trace differ, by `bar_progress` alone
 /// (0x36de_1fe0_5c80_79a7 before). Both then followed the player's eyes in single precision, like
 /// the game (27b32dce; 0x3953_bc8c_74ae_bcde and 0x8f79_2c43_813f_2abc before, which come back with
-/// the former sizes put back).
-const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xb7a5_0bea_19eb_b48d, 0x1872_2fe4_8abd_54f1];
+/// the former sizes put back). The last one then followed the vexes and the fangs of the evoker, like
+/// the game: a vex falls during its first tick and pushes nobody during its own, and each fang draws
+/// its own UUID, which shifts the draws of the potions thrown afterwards (0x1872_2fe4_8abd_54f1
+/// before, whose trace comes back line by line with these three undone).
+const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xb7a5_0bea_19eb_b48d, 0xa871_92be_0df8_4cc1];
 
 /// The village of an ongoing raid moves two sections east: with the new bell claimed before the
 /// raid's tick, the same raid goes on, its centre in the closest village section; claimed only
