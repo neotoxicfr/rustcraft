@@ -1111,10 +1111,11 @@ impl rc_physics::ray::RayWorld for OutlineRay<'_> {
 impl Server {
     /// Sheep shearing: sound in the author's category (players 7, blocks 4
     /// for a dispenser), wool dropped unit by unit, sheep sheared.
-    pub(crate) fn sheep_shear(&mut self, m: &mut Mob, category: i32) {
+    pub(crate) fn sheep_shear(&mut self, m: &mut Mob, category: i32, shears: Option<&Stack>) {
         self.entity_sound(m.id, "minecraft:entity.sheep.shear", category, 1.0, 1.0);
         let color = super::combat::DYES[(m.wool & 15) as usize].to_owned();
-        let drops = self.simple_loot("minecraft:shearing/sheep", Some((color, false)));
+        let ctx = crate::loot::Ctx { sheep: Some((color, false)), tool: Some(shears), ..Default::default() };
+        let drops = super::surface::loot(self, "minecraft:shearing/sheep", &ctx);
         // One entity per unit, at +1: starting velocity of a dropped item, then extra
         // drawn from the sheep's random draw.
         for d in drops {

@@ -5,6 +5,7 @@ use super::super::mob::{Ent, Mob};
 use super::super::mth::dist2;
 use super::GolemGoal;
 use crate::blocks::rules::*;
+use crate::player::Stack;
 use crate::server::Server;
 
 /// End of the AI step: melting (attribute `gameplay/snow_golem_melts`), snow trail (rule
@@ -51,10 +52,11 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
 }
 
 /// The pumpkin removed, its loot dropped at eye height.
-pub(in crate::mobs) fn shear(s: &mut Server, m: &mut Mob, category: i32) {
+pub(in crate::mobs) fn shear(s: &mut Server, m: &mut Mob, category: i32, shears: Option<&Stack>) {
     s.entity_sound(m.id, "minecraft:entity.snow_golem.shear", category, 1.0, 1.0);
     m.golem.pumpkin = false;
-    for d in s.simple_loot("minecraft:shearing/snow_golem", None) {
+    let ctx = crate::loot::Ctx { tool: Some(shears), ..Default::default() };
+    for d in super::super::surface::loot(s, "minecraft:shearing/snow_golem", &ctx) {
         let eye = m.eye_height();
         s.drop_at_height(m, d, eye);
     }

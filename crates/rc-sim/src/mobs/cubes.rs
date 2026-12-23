@@ -1007,7 +1007,7 @@ impl Server {
         let kb = (1.0 - m.knockback_resistance()).max(0.0);
         let dir = normalize([c2p[0], 0.0, c2p[2]]).map(|v| v * kb);
         let (sp, scale) =
-            if vehicle.is_some() { (self.player_known_speed(), 0.16f32) } else { (self.mobs.cubes.player_speed, 0.3f32) };
+            (self.player_known_speed(), if vehicle.is_some() { 0.16f32 } else { 0.3f32 });
         let speed = ((sp[0] * sp[0] + sp[1] * sp[1] + sp[2] * sp[2]).sqrt() * 2.0 * f64::from(scale)).clamp(0.0, 0.5);
         let up = if m.on_ground { kb * f64::from(0.3f32) } else { 0.0 };
         let pv = [dir[0] * speed, up * speed, dir[2] * speed];
@@ -1421,14 +1421,19 @@ impl Server {
         if m.is_baby() {
             return false;
         }
-        if let Some(current) = m.equipment[BODY].clone() {
+        let full = m.equipment[BODY].clone();
+        if let Some(current) = &full {
             if current.id == item.id {
                 return false;
             }
-            self.sulfur_eject(m, current);
+            self.sulfur_eject(m, current.clone());
         }
         self.mob_set_item_slot(m, BODY, Some(Stack { count: 1, ..item.clone() }));
         m.drop_chance[BODY] = 2.0;
+        // One item for another counts at once; the first one waits for the cube's next tick.
+        if full.is_some() {
+            self.sulfur_equipment_check(m);
+        }
         self.cube_sound(m, "minecraft:entity.sulfur_cube.absorb", 1.0, 1.0);
         true
     }

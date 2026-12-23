@@ -31,21 +31,22 @@ impl Server {
             return false;
         }
         match m.kind {
-            Kind::Sheep => self.sheep_shear(m, category),
+            Kind::Sheep => self.sheep_shear(m, category, shears),
             Kind::Mooshroom => surface::mooshroom::shear(self, m, category, shears),
-            Kind::SnowGolem => golems::snow::shear(self, m, category),
+            Kind::SnowGolem => golems::snow::shear(self, m, category, shears),
             Kind::CopperGolem => golems::copper::shear(self, m, category),
             // Its item comes out with the cube's own voice, whoever shears it.
             Kind::SulfurCube => self.sulfur_shear(m),
-            _ => self.bogged_shear(m, category),
+            _ => self.bogged_shear(m, category, shears),
         }
         true
     }
 
     /// Mushrooms dropped at the height of the box.
-    fn bogged_shear(&mut self, m: &mut Mob, category: i32) {
+    fn bogged_shear(&mut self, m: &mut Mob, category: i32, shears: Option<&Stack>) {
         self.entity_sound(m.id, "minecraft:entity.bogged.shear", category, 1.0, 1.0);
-        for mushroom in self.simple_loot("minecraft:shearing/bogged", None) {
+        let ctx = crate::loot::Ctx { tool: Some(shears), ..Default::default() };
+        for mushroom in surface::loot(self, "minecraft:shearing/bogged", &ctx) {
             self.drop_at_height(m, mushroom, f64::from(m.height()));
         }
         m.sheared = true;
