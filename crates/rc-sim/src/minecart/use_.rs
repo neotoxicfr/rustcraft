@@ -56,8 +56,13 @@ impl Server {
             }
             return;
         }
+        let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
         match c.kind {
-            CKind::Boat(_) => self.boat_use(c),
+            CKind::Boat(_) => {
+                if !self.boat_leash_interact(c, slot) {
+                    self.boat_use(c);
+                }
+            }
             CKind::Rideable => {
                 if !self.sneaking && !c.is_vehicle() && self.player_start_riding_cart(c) {
                     self.mobs.interaction_swing = InteractSwing::ServerOnly;
@@ -73,7 +78,6 @@ impl Server {
             }
             CKind::Furnace => {
                 self.mobs.interaction_swing = InteractSwing::Predicted;
-                let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
                 let fuel = self.slots[slot].as_ref().is_some_and(|s| self.item_tag(&s.id, "minecraft:furnace_minecart_fuel"));
                 if fuel && c.fuel + 3600 <= 32000 {
                     c.fuel += 3600;
@@ -272,7 +276,7 @@ impl Server {
 
     /// Item dropped at the minecart's position (no offset), default
     /// delay.
-    fn cart_spawn_at_location(&mut self, c: &Cart, s: Stack) {
+    pub(crate) fn cart_spawn_at_location(&mut self, c: &Cart, s: Stack) {
         self.spawn_item_random(c.pos, s, 10);
     }
 
@@ -282,7 +286,8 @@ impl Server {
         self.game_event_src("minecraft:entity_die", c.pos, Some(Src::Other), None);
     }
 
-    /// Removal that destroys (killed or discarded): contents dropped by a container.
+    /// Removal that destroys (killed or discarded): contents dropped by a container, then the lead
+    /// of a held boat.
     pub(crate) fn cart_discard(&mut self, c: &mut Cart) {
         if c.removed {
             return;
@@ -295,6 +300,7 @@ impl Server {
                 self.drop_contents(c.pos, s);
             }
         }
+        self.boat_leash_drop(c, true);
     }
 
     // ---------- Menus and loot ----------
@@ -479,9 +485,11 @@ impl Server {
         }
         m.mount.vehicle = Some(c.id);
         c.passengers.push(Passenger::Mob(m.id));
+        self.game_event_src("minecraft:entity_mount", c.pos, Some(Src::Living(Ent::Mob(m.id))), None);
+        // Its lead falls where it stood.
+        self.leash_drop(m, true, true);
         m.set_pos(Self::cart_seat(c, Passenger::Mob(m.id), Some(m)));
         m.old = m.pos();
-        self.game_event_src("minecraft:entity_mount", c.pos, Some(Src::Living(Ent::Mob(m.id))), None);
         self.tell_players_aboard(c.id, Some(m));
         true
     }
@@ -510,6 +518,7 @@ impl Server {
                 Some((i, mut m)) => {
                     m.mount.vehicle = Some(c.id);
                     c.passengers.push(Passenger::Mob(m.id));
+                    self.leash_drop(&mut m, true, true);
                     m.set_pos(Self::cart_seat(&c, Passenger::Mob(m.id), Some(&m)));
                     m.old = m.pos();
                     m.needs_sync = true;
