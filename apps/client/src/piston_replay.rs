@@ -380,7 +380,7 @@ impl App {
         touched.extend(inside);
         for &id in &touched {
             let piloted_here = self.riding.simulated_root() == Some(id);
-            let colliders = self.mount_colliders(id, piloted_here);
+            let colliders = self.mount_colliders(id);
             let world = GridWorld {
                 grid: &self.world.grid,
                 min_y: self.world.min_y,

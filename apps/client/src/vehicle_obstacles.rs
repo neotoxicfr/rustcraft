@@ -1,6 +1,6 @@
-//! Entities that stop a vehicle on this client: the piloted boat, and the box of a boat about to be
-//! placed. Everything solid stops it, and everything that can be pushed, except what rides it.
-//! A piloted living mount only meets the solid ones, like the player.
+//! Entities that stop a vehicle on this client: a piloted boat, a boat or minecart a piston pushes,
+//! and the box of a boat about to be placed. Everything solid stops it, and everything that can be
+//! pushed, except what rides it. A piloted living mount only meets the solid ones, like the player.
 
 use rc_physics::Aabb;
 use rc_proto_v777::entity::Meta;
@@ -52,21 +52,27 @@ impl crate::App {
         stops_vehicle(e, spectator, || self.phys.climbed(state(feet), || state(feet - 1)))
     }
 
-    /// Entities that `mount` runs into, `steered` when this client simulates it.
-    pub(crate) fn mount_colliders(&self, mount: i32, steered: bool) -> Colliders {
-        let boat = self.entities.map.get(&mount).filter(|e| e.facts.vehicle_like && !e.kind.ends_with("minecart"));
-        let Some(e) = boat.filter(|_| steered) else {
-            return crate::entity_motion::colliders(&self.entities, Some(mount), None);
-        };
-        // Farther than a tick can take it, pushes included.
-        let b = e.bounding_box(&self.entities.dims, &|_| None, false).1;
-        let reach = e.velocity.map(|v| v.abs() + 4.0);
-        let near = Aabb {
-            min: std::array::from_fn(|a| b.min[a] - reach[a]),
-            max: std::array::from_fn(|a| b.max[a] + reach[a]),
-        };
-        boxes(&self.entities, mount, &near, |e| self.stops_vehicle(e))
+    /// Entities that `mount` runs into when this client moves it: steered here, or pushed by a
+    /// piston.
+    pub(crate) fn mount_colliders(&self, mount: i32) -> Colliders {
+        colliders_of(&self.entities, mount, |e| self.stops_vehicle(e))
     }
+}
+
+/// Entities that `mount` runs into: for a boat or a minecart those for which `stops` answers yes,
+/// for anything else the solid ones.
+fn colliders_of(ents: &Entities, mount: i32, stops: impl Fn(&Entity) -> bool) -> Colliders {
+    let Some(e) = ents.map.get(&mount).filter(|e| e.facts.vehicle_like) else {
+        return crate::entity_motion::colliders(ents, Some(mount), None);
+    };
+    // Farther than a tick can take it, pushes included.
+    let b = e.bounding_box(&ents.dims, &|_| None, false).1;
+    let reach = e.velocity.map(|v| v.abs() + 4.0);
+    let near = Aabb {
+        min: std::array::from_fn(|a| b.min[a] - reach[a]),
+        max: std::array::from_fn(|a| b.max[a] + reach[a]),
+    };
+    boxes(ents, mount, &near, stops)
 }
 
 #[cfg(test)]
@@ -149,6 +155,15 @@ mod tests {
         assert!(!of(4, &|e| e.meta.insert(16, Meta::Bool(false))), "creaking under a gaze");
         assert!(of(4, &|e| e.meta.insert(16, Meta::Bool(true))), "free creaking");
         assert!(!of(5, &|e| e.meta.insert(6, Meta::Pose(13))), "emerging warden");
+    }
+
+    /// A cow stops every boat and minecart this client moves, one a piston pushes included, never
+    /// another creature. Before: only the boat the player steers.
+    #[test]
+    fn a_cow_stops_any_vehicle_but_no_creature() {
+        for (kind, met) in [("oak_boat", 1), ("minecart", 1), ("horse", 0)] {
+            assert_eq!(colliders_of(&world(&[kind, "cow"]), 1, stops).len(), met, "{kind}");
+        }
     }
 
     /// Neither the vehicle, nor what rides it, nor what is far away is an obstacle.
