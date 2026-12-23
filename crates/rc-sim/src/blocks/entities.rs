@@ -298,7 +298,7 @@ pub fn block_entity_id(block: &str) -> Option<&'static str> {
         _ if n.ends_with("_sign") => "minecraft:sign",
         _ if n.ends_with("_bed") => "minecraft:bed",
         _ if n.ends_with("_banner") => "minecraft:banner",
-        _ if n.ends_with("_skull") || n.ends_with("_head") => "minecraft:skull",
+        _ if n.ends_with("_skull") || (n.ends_with("_head") && n != "piston_head") => "minecraft:skull",
         "campfire" | "soul_campfire" => "minecraft:campfire",
         "beehive" | "bee_nest" => "minecraft:beehive",
         "spawner" => "minecraft:mob_spawner",
