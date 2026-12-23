@@ -592,6 +592,8 @@ fn a_world_says_its_name_its_date_and_its_details() {
         version_name: Some("26.3".into()),
         series: "main".into(),
         data_version: 0,
+        played_version: 0,
+        before_anvil: false,
         locked: false,
         corrupted: false,
         icon: None,

@@ -20,6 +20,7 @@ impl Solo {
             Some(Scr::Optimize(_)) => kind("optimize"),
             Some(Scr::Backup(_)) => kind("backup"),
             Some(Scr::LoadFailure(_)) => kind("load failure"),
+            Some(Scr::Upgrade(_)) => kind("upgrade"),
             Some(Scr::Recover(_)) => kind("recover"),
             Some(Scr::Ask(c, _) | Scr::Alert(c, _)) => (rank, kind_of(&format!("{:?}", c.title))),
             Some(Scr::Message(m)) => kind(m.key),
@@ -60,6 +61,10 @@ impl Solo {
             Some(Scr::LoadFailure(f)) => {
                 f.layout(gui);
                 titled(&t(gui, "datapackFailure.title"), &f.panel, out);
+            }
+            Some(Scr::Upgrade(u)) => {
+                u.layout(gui);
+                titled(&t(gui, "upgradeWorld.title"), &u.panel, out);
             }
             Some(Scr::Recover(r)) => {
                 r.layout(gui, o.s("lang"));

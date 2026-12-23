@@ -14,7 +14,8 @@ first brings it to its own version, then reads it as current data. Rustcraft doe
   for the debug screen profile. Any integer width is read, cut to 32 bits.
 - Data of a newer version is read as it is (the world list offers a backup first).
 - Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 4899 for now)
-  is left untouched (`Outcome::TooOld`); see "Too old" below.
+  is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
+  what the world list says of a `level.dat`, converted from any version.
 
 ## World list and file moves
 
@@ -22,9 +23,15 @@ The game moved world files around in its versions 4772, 4773 and 4899. A world w
 older than the last move (`requires_file_fixing`: data version below 4899, every version before the
 first move counting as 0) shows "Upgrade and Play", offers a backup and shows its version in
 italics; any newer world shows "Play" and has its data converted as it opens, with editing and
-re-creation available. The upgrade itself is written (`crates/rc-sim/src/world_upgrade`: the eight
-file rules, the new world prepared apart then swapped in) but nothing calls it yet: such a world
-keeps its play, edit and re-create buttons off, with one extra tooltip line.
+re-creation available. The upgrade (`crates/rc-sim/src/world_upgrade`: the eight file rules, the new
+world prepared apart then swapped in) runs behind the screens of `world-screens.md` § 1. A world
+opened without them is upgraded by the server before anything else of it is read, without a question,
+its progress in the log (at the first operation, then at most once a second). Worlds older than
+`OLDEST_CONVERTIBLE` keep their play button off, with one extra tooltip line.
+
+An upgrade cut in the middle of the swap can leave the world's folder without `level.dat` and the
+upgraded world beside it, in `<world> upgraded`. Then nothing is created or opened in the first one
+(our rule: the game would make an empty world there): the player is told of the second.
 
 ## The chain
 

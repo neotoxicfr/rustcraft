@@ -144,7 +144,7 @@ Reception of a `resource_pack_push` (`id`, `url`, `fingerprint`, `required`, `pr
   created (previous frame); a batch finished in the frame where it started (cached packs) therefore leaves it
   its 5 s. An announced size of zero makes the download fail (division by zero in the
   percentage) without changing the displayed message.
-- Singleplayer world pack: `resources.zip` in the world folder (file), loaded on opening like
+- Singleplayer world pack: `resourcepacks/resources.zip` in the world folder (file), loaded on opening like
   an imposed pack (on top of the stack, source "World", no prompt or network response), after the
   copy offered for experimental settings and before the disk space warning; screen
   "Preparing resources…" during loading; failure (unreadable meta, fallback reload):

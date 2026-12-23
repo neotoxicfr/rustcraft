@@ -15,19 +15,44 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
 - Row of 36 by 270: icon 32 (`icon.png` 64 × 64, otherwise the unknown server icon), then at
   x + 35: name (white), "folder (short local date)" gray, gray info line: mode (hardcore
   in pure red), ", Cheats", ", Experimental" (yellow), ", Version: X" (red if more
-  recent, italic if older). Texts that are too long are cut, tooltip with the whole text.
+  recent, italic if its files are to be moved). Texts that are too long are cut, tooltip with the
+  whole text.
+- What `level.dat` says is converted to this version first, whatever its own: difficulty and hardcore
+  of an old world are its own. Missing fields: `LastPlayed` 0, `GameType` 0 (an unknown one too),
+  `allowCommands` on in creative, no `Version` → unknown version; `Version` without `Name` or `Id` →
+  those of this version. `version` is 19133; 19132 (before 1.2) → red line `selectWorld.conversion`,
+  only "Delete" left; anything else, or nothing → unreadable world.
+- Two versions decide: `DataVersion` says whether the files are to be moved ("Upgrade and Play",
+  "Edit" and "Re-Create" inactive), `Version.Id` whether a backup is offered first, and which one.
 - Hover: gray veil on the icon and pictogram (play; error; error + play marked for a
-  more recent version; error + play marked for an unreadable world). Click on the icon or
-  double click: play. Icon tooltips: locked, incompatible, more recent version.
+  more recent version; error + play marked for an unreadable world; play marked for files to move).
+  Click on the icon or double click: play. Icon tooltips: locked, conversion, incompatible, more
+  recent version.
 - Locked world (other process): "Play", "Edit", "Re-Create" inactive. Unreadable
   world (`level.dat`): "Recover" button → recovery screen (state of `level.dat` and
   `level.dat_old`, "Try to restore" if only the old one is readable: zip copy then
   restore, then "Proceed" / "Back").
 - More recent version: screen "backup then play / play without backup / cancel".
+- Every question ("yes" / "no", links, recovered world, packs) is laid out like the game's: 8 between
+  the title, the message and the buttons, these 16 lower still, the whole centred.
 - As soon as "Play" is clicked, before any reading of the world (recovery, offered backup, pack): the
   lock is taken; world open elsewhere or folder unreadable → notification `selectWorld.access_failure`
   with the folder name, and the title screen; a disallowed symbolic link in the folder → symlink
   warning, "Back" (and Escape) to the title screen, nothing loaded.
+- Then `level.dat` is read again, for a quick launch and after a recovery too: unreadable → recovery;
+  other series → alert `selectWorld.incompatible.*` (red title); files to move or more recent version
+  → backup offered (`selectWorld.backupQuestion.*`, red for the more recent one only).
+- Then the files of an old world are moved (`rc_sim::world_upgrade`), its lock held until the answer
+  to the last question. Progress screen, `y` from h/2 − 50: title (white), then in 0xa0a0a0
+  "Scanning…" at +12 until something is counted; after that a bar of 200 × 2 at +12 (file rules begun),
+  operations done at +19, their total at +31, rule number at +43, kind of work at +77, a bar at +89 and
+  its percentage, rounded down, at +96. "Cancel" (200 wide, h/2 + 100) becomes inactive once pressed,
+  and the screen stays until the upgrade has stopped; Escape does nothing. Closing the window cancels
+  and waits.
+- After the upgrade: `upgradeWorld.done` / `upgradeWorld.joinNow`, "Yes" goes on with the opening, "No"
+  and Escape give the list back. Otherwise: canceled ("OK"), symbolic link, new world left beside the
+  old one (its folder named in 0x808080): alerts; name already taken, or any other failure:
+  `upgradeWorld.aborted.*` with "Back" and "Report a Bug".
 - Data packs of the world that stop the loading (`rc_sim::packs::check_world`: a file of a registry
   that is not readable JSON or not an object, a registry left empty) → `datapackFailure.title`, "Safe
   Mode" / "Back" (y = h/6 + 96, 150 wide), without an answer to Escape. Safe mode opens the world with
@@ -39,7 +64,7 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
   dimensions of the game missing from the settings and from an enabled world pack, registry entry of a
   pack from the enabled `datapacks` folder; read on a thread under "Loading resources") →
   same backup screen (uncolored question); world pack
-  `resources.zip` (`resource-packs.md` § 5.2); less than 64 MiB free on the volume →
+  `resourcepacks/resources.zip` (`resource-packs.md` § 5.2); less than 64 MiB free on the volume →
   "Low Disk Space" (red title, "Proceed" / "Back"). An abort removes the world
   pack and goes back to the list (to the title screen for a quick launch).
 - Reading of the list, like the game: in the background (one task per world on the shared pool),
@@ -148,7 +173,14 @@ cannot yet open itself to the network (reason in the tooltip).
 
 ## 6. Known differences
 
-- Conversion of worlds from old versions not done: "Upgrade & Play" inactive.
+- Worlds older than our conversion (`datafix.md`): "Upgrade and Play" inactive with one more tooltip
+  line; reached without the list, the upgrade is refused by an alert in our own words, and the world
+  stays as it was.
+- World from before 1.2 opened by a quick launch: alert `selectWorld.conversion` (the game goes on, and
+  finds no chunk in it).
+- Upgrade stopped by a bug: the screen of the aborted upgrade (the game stops on a crash report).
+- Folder that lost its `level.dat` in the middle of an upgrade: no world is created in it, and the demo
+  world names the folder its upgraded world is in (the game makes a new, empty world there).
 - Flat world lists: a layer block whose item has another name than the block shows no icon (no
   block-to-item table in our data; the layers of the game's presets all have one).
 - Lists of worlds, servers, layers, presets and biomes: neither Tab nor the arrows of the other
@@ -163,4 +195,3 @@ cannot yet open itself to the network (reason in the tooltip).
   file the game reads with more than 127 nested levels, an escaped half character or a number too
   large for a double does not stop the load, but its entry is left out.
 - A failed creation removes the folder it had begun (the game leaves it).
-- "Report Bug" link opened without a confirmation screen.
