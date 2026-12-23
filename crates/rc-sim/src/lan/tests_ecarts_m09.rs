@@ -598,3 +598,35 @@ fn a_warden_blames_the_player_it_heard() {
     assert!(at_guest >= 2 && at_host >= 6, "an anger each: {at_guest} {at_host}");
     assert_eq!(bound, Some(p.s.player_id), "the host is the one it is the angriest at");
 }
+
+/// Particles reach the players whose feet block is within 32 blocks of them, a player removed
+/// after its death aside, who still hears the world. Fails on the code before: they went to every
+/// client that shows the world.
+#[test]
+fn particles_reach_the_players_near_them() {
+    let (mut p, _dir) = open("m09-particles");
+    let g = add_guest(&mut p, "Guest", [40.5, -60.0, 0.5]);
+    let got = |p: &mut Probe, at: [f64; 3]| {
+        p.s.particles("minecraft:poof", at, [0.0; 3], 0.0, 1);
+        p.s.block_sound([3, -60, 0], "minecraft:block.stone.break", 1.0, 1.0);
+        let events = p.take_events();
+        let host = events.iter().any(|e| matches!(e, Event::Particles(_)));
+        assert!(events.iter().any(|e| matches!(e, Event::Sound(_))), "the host hears the world");
+        (host, !bodies(&g, p.s.peer.ids().level_particles).is_empty())
+    };
+    p.s.pos = [0.5, -60.0, 0.5];
+    assert_eq!(got(&mut p, [3.5, -60.0, 0.5]), (true, false), "near the host");
+    assert_eq!(got(&mut p, [20.5, -60.0, 0.5]), (true, true), "near both");
+    assert_eq!(got(&mut p, [60.5, -60.0, 0.5]), (false, true), "near the guest");
+    p.s.life.vit.dead = true;
+    p.s.life.vit.death_time = 25;
+    assert_eq!(got(&mut p, [20.5, -60.0, 0.5]), (false, true), "the host has left the world");
+    p.s.lan_close();
+    p.s.life.vit.dead = false;
+    let alone = |p: &Probe, x: f64| {
+        p.s.particles("minecraft:poof", [x, -60.0, 0.5], [0.0; 3], 0.0, 1);
+        p.take_events().iter().any(|e| matches!(e, Event::Particles(_)))
+    };
+    let _ = p.take_events();
+    assert_eq!((alone(&p, 32.4), alone(&p, 32.6)), (true, false), "a closed world");
+}

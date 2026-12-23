@@ -551,6 +551,11 @@ impl Server {
         r
     }
 
+    /// Whether the events sent now go to players chosen by the caller ([`Server::to_audience`]).
+    pub(crate) fn audience_chosen(&self) -> bool {
+        self.lan.as_ref().is_some_and(|l| l.audience.get().is_some())
+    }
+
     /// Event to the players who see the current player (paired with it at the last tracking
     /// pass), not to the current player itself: what the game sends to the trackers of an entity.
     pub(crate) fn send_to_observers_of_current_player(&self, e: Event) {

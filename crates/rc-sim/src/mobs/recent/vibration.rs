@@ -683,28 +683,8 @@ impl Server {
     /// player of this world (host or LAN guest) whose block centre is within 32 blocks of `at`;
     /// true if one received it.
     fn vib_particle(&self, at: [f64; 3], target: VibDest, ticks: i32) -> bool {
-        // Comparison false for a NaN position (zero initial travel): nobody receives it.
-        let near = |pos: [f64; 3]| {
-            let feet = pos.map(|v| v.floor() + 0.5);
-            let d2: f64 = (0..3).map(|i| (feet[i] - at[i]).powi(2)).sum();
-            d2.partial_cmp(&(32.0 * 32.0)) == Some(std::cmp::Ordering::Less)
-        };
-        let mut to = crate::lan::Audience { host: false, guests: 0 };
-        {
-            let mut add = |seat: Option<usize>| match seat {
-                None => to.host = true,
-                Some(k) => to.guests |= 1u32.checked_shl(k as u32).unwrap_or(0),
-            };
-            if self.player_stands_here() && near(self.pos) {
-                add(self.installed_seat());
-            }
-            for (seat, c) in self.kept_players() {
-                if self.stands_here(&c.client_world) && near(c.pos) {
-                    add(seat);
-                }
-            }
-        }
-        if !to.host && to.guests == 0 {
+        let to = self.players_near_particles(at, false);
+        if to.is_empty() {
             return false;
         }
         let Some(kind) = self

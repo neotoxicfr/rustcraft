@@ -721,7 +721,41 @@ impl Server {
         if self.muted && self.belongs_to_world(&e) {
             return false;
         }
+        // Particles reach the players near them; a caller that chose its players keeps them.
+        if let Event::Particles(p) = &e
+            && !self.audience_chosen()
+        {
+            let near = self.players_near_particles(p.pos, p.force);
+            return !near.is_empty() && self.to_audience(near, || self.send_to_players(e));
+        }
         self.send_to_players(e)
+    }
+
+    /// The players who receive particles spawned at `at`: those of the world the server works in
+    /// (a player dead for 20 ticks has left it) the centre of whose feet block is within 32
+    /// blocks, 512 when `forced`.
+    pub(crate) fn players_near_particles(&self, at: [f64; 3], forced: bool) -> crate::lan::Audience {
+        let reach = if forced { 512.0 } else { 32.0 };
+        // Comparison false for a NaN place: nobody receives it.
+        let near = |pos: [f64; 3]| {
+            let feet = pos.map(|v| v.floor() + 0.5);
+            let d2: f64 = (0..3).map(|i| (feet[i] - at[i]).powi(2)).sum();
+            d2 < reach * reach
+        };
+        let mut to = crate::lan::Audience { host: false, guests: 0 };
+        let mut add = |seat: Option<usize>| match seat {
+            None => to.host = true,
+            Some(k) => to.guests |= 1u32.checked_shl(k as u32).unwrap_or(0),
+        };
+        if self.player_stands_here() && !self.life.vit.removed_after_death() && near(self.pos) {
+            add(self.installed_seat());
+        }
+        for (seat, c) in self.kept_players() {
+            if self.stands_here(&c.client_world) && !c.vit.removed_after_death() && near(c.pos) {
+                add(seat);
+            }
+        }
+        to
     }
 
     /// Event the game addresses to the players themselves although its kind usually belongs
