@@ -2031,10 +2031,10 @@ impl Server {
             }
             self.mobs.list.put(i, o);
         }
-        // Armor stands (markers left out) and mannequins: the stand takes the hit as a stand
+        // Armor stands (markers left out) and mannequins, the struck one left out: the stand takes the hit as a stand
         // (wobble or broken), the mannequin as a living entity.
         for d in self.deco_living() {
-            if d.marker || !d.bbox.intersects(&area) || super::mth::dist2(d.pos, self.pos) >= 9.0 {
+            if Some(d.id) == target || d.marker || !d.bbox.intersects(&area) || super::mth::dist2(d.pos, self.pos) >= 9.0 {
                 continue;
             }
             if ally(self.cmd.scores.team_of_uuid(d.uuid)) {

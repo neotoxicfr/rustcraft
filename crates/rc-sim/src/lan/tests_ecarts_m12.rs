@@ -106,6 +106,19 @@ fn thorns_answer_another_players_hits() {
     until_hurt(&mut t, |t| t.s.life.vit.health);
     let lost = 20.0 - guest(&mut t).vit.health;
     assert!((1.0..=5.0).contains(&lost), "guest's arrow: {lost} points");
+
+    // Swept beside the creature the host strikes.
+    t.s.slots[CHEST] = None;
+    spiky_guest(&mut t);
+    let y = f64::from(FLOOR) + 1.0;
+    guest(&mut t).pos = [1.3, y, 1.5];
+    arm_host(&mut t, Some(Stack { id: "minecraft:iron_sword".into(), count: 1, components: None }));
+    t.s.on_ground = true;
+    t.s.proj_player.known_move = [0.0; 3];
+    let mut zombie = t.s.new_mob(Kind::Zombie, [0.5, y, 1.5], 180.0);
+    (zombie.attrs.max_health.base, zombie.health) = (500.0, 500.0);
+    t.s.player_attack_mob(&mut zombie);
+    hurt_by_thorns(&mut t, "sweep");
 }
 
 /// Ticks the server until the target of the arrow in flight, of health `health`, is hurt.
@@ -171,16 +184,18 @@ fn a_death_counts_for_the_guest_who_hurt_the_creature() {
 #[test]
 fn an_interaction_entity_names_the_guest() {
     let (mut t, _g, id) = host_and_guest("m12-interaction");
-    let uuid = crate::nbtio::uuid_nbt(guest(&mut t).uuid);
-    let action = |who: Nbt| Nbt::Compound(vec![("player".to_owned(), who), ("timestamp".to_owned(), Nbt::Long(1))].into_iter().collect());
-    let e = Nbt::Compound(
-        vec![("id".to_owned(), Nbt::String("minecraft:interaction".into())), ("attack".to_owned(), action(uuid))]
-            .into_iter()
-            .collect(),
-    );
-    assert_eq!(t.s.interaction_player(&e, "attack"), Some(E::OtherPlayer(id)));
-    assert_eq!(t.s.as_guest(0, |s| s.interaction_player(&e, "attack")), Some(E::Player));
-    assert_eq!(t.s.interaction_player(&e, "interaction"), None);
+    let src = t.s.server_source();
+    assert!(t.s.perform(src, &format!("summon minecraft:interaction 0.5 {} 3.5", FLOOR + 1)).0, "summon");
+    let interaction = |e: &(i32, Nbt)| e.1.get("id").and_then(Nbt::as_str) == Some("minecraft:interaction");
+    let who = E::Other(t.s.entities.values().flatten().find(|e| interaction(e)).expect("interaction").0);
+    let E::Other(entity) = who else { unreachable!() };
+    assert_eq!(t.s.relation_attacker(who), None, "nobody yet");
+    assert!(t.s.as_guest(0, |s| s.interaction_attacked(entity)));
+    assert_eq!(t.s.relation_attacker(who), Some(E::OtherPlayer(id)));
+    assert_eq!(t.s.as_guest(0, |s| s.relation_attacker(who)), Some(E::Player));
+    assert_eq!(t.s.relation_target(who), None, "never used");
+    guest(&mut t).client_world = crate::dims::NETHER.to_owned();
+    assert_eq!(t.s.relation_attacker(who), None, "gone to another world");
 }
 
 /// A player's blow sends the victim its velocity at once, raw (0.4 and 0.3608 for a victim standing

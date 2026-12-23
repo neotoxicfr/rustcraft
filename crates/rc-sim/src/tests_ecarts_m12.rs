@@ -210,8 +210,9 @@ fn the_attack_knockback_attribute_pushes_the_target() {
 
 /// The player's hit on an armor stand is a whole hit: the sprint pushes it and stops the sprint, the
 /// sword sweeps around it when the player does not sprint, its fire aspect sets the stand and a
-/// minecart alight, and it tires the player. Fails on the code before: a stand only broke, a
-/// minecart only shook.
+/// minecart alight, and it tires the player. The sweep leaves the struck stand alone: the hit only
+/// makes it wobble, it takes a second one within 5 ticks to break it. Fails on the code before: a
+/// stand only broke, a minecart only shook; then the sweep struck the stand again and broke it.
 #[test]
 fn a_hit_on_a_stand_is_a_whole_hit() {
     let mut p = world("m12-stand");
@@ -232,12 +233,44 @@ fn a_hit_on_a_stand_is_a_whole_hit() {
     assert_eq!(mob(&p, near).health, 500.0, "setup: a sprinting hit does not sweep");
     p.s.time += 10;
     arm(&mut p, Some(sword.clone()));
+    p.take_events();
     assert!(p.s.deco_attacked(stand));
     assert!(mob(&p, near).health < 500.0, "no sweep around the stand");
+    assert!(p.s.deco_nbt(stand).is_some(), "broken by one hit");
+    assert_eq!(entity_events(&p.take_events(), stand), [32], "one wobble");
+    assert!(p.s.life.drops.is_empty(), "something fell");
+    p.s.time += 5;
+    arm(&mut p, Some(sword.clone()));
+    assert!(p.s.deco_attacked(stand));
+    assert!(p.s.deco_nbt(stand).is_none(), "still there after two hits in a row");
+    let dropped: Vec<&str> = p.s.life.drops.iter().map(|d| d.stack.id.as_str()).collect();
+    assert_eq!(dropped, ["minecraft:armor_stand"]);
     let c = add_cart(&mut p, CKind::Rideable, [0.5, G, -1.0]);
     arm(&mut p, Some(sword));
     assert!(p.s.cart_attacked(c));
     assert!(cart(&p, c).fire > 0, "minecart not set alight");
+}
+
+/// A sweeping hit weaker than its own sweep (0.5 against 1) hurts the mannequin it strikes once and
+/// pushes it once. Fails on the code before: the sweep struck it again, for the difference, with a
+/// second push.
+#[test]
+fn a_sweep_leaves_the_struck_mannequin_alone() {
+    let mut p = world("m12-mannequin-sweep");
+    let man = summon(&mut p, "minecraft:mannequin", [0.5, G, 2.0], "{}");
+    let near = sturdy(&mut p, Kind::Pig, [1.4, G, 2.2]);
+    let near = add(&mut p, near);
+    arm(&mut p, Some(stack("minecraft:iron_sword")));
+    let weaker = p.s.player_attribute("minecraft:attack_damage") - 0.5;
+    let name = p.s.name.clone();
+    run(&mut p, &format!("attribute {name} minecraft:attack_damage modifier add m12:weak -{weaker} add_value"));
+    assert_eq!(p.s.player_attribute("minecraft:attack_damage"), 0.5, "setup: damage");
+    p.s.mobs.attack_ticker = 100;
+    assert!(p.s.deco_attacked(man));
+    assert_eq!(mob(&p, near).health, 499.0, "setup: no sweep around the mannequin");
+    assert_eq!(health_of(deco(&p, man)), 19.5, "hurt again by the sweep");
+    let pushed = motion(&p, man)[2];
+    assert!((pushed - 0.4).abs() < 1.0e-6, "one push: {pushed}");
 }
 
 /// A creature and a mannequin holding a totem survive a deadly hit: one point of health, the totem
@@ -400,16 +433,21 @@ fn an_allay_keeps_a_vanishing_item() {
 }
 
 /// The slot an empty hand takes from an armor stand follows its scale: 0.6 above the feet of a stand
-/// three times smaller is its head. Fails on the code before: read as the legs of an ordinary stand.
+/// three times smaller is its head, 0.8 above those of one twice as large its feet. Fails on the
+/// code before: read as the legs of an ordinary stand.
 #[test]
 fn a_scaled_stand_is_undressed_where_it_is_touched() {
     let mut p = world("m12-stand-scale");
-    let worn = "{attributes:[{id:\"minecraft:scale\",base:0.3333}],equipment:{head:{id:\"minecraft:iron_helmet\",count:1},legs:{id:\"minecraft:iron_leggings\",count:1}}}";
-    let id = summon(&mut p, "minecraft:armor_stand", [0.5, G, 2.0], worn);
-    arm(&mut p, None);
-    p.s.deco_interact(id, 0, [0.0, 0.6, 0.0], false);
-    let taken = p.s.slots[36 + p.s.held as usize].as_ref().map(|s| s.id.clone());
-    assert_eq!(taken.as_deref(), Some("minecraft:iron_helmet"));
+    for (scale, slot, piece, height) in [(0.3333, "head", "minecraft:iron_helmet", 0.6), (2.0, "feet", "minecraft:iron_boots", 0.8)] {
+        let worn = format!(
+            "{{attributes:[{{id:\"minecraft:scale\",base:{scale}}}],equipment:{{{slot}:{{id:\"{piece}\",count:1}},legs:{{id:\"minecraft:iron_leggings\",count:1}}}}}}"
+        );
+        let id = summon(&mut p, "minecraft:armor_stand", [0.5, G, 2.0], &worn);
+        arm(&mut p, None);
+        p.s.deco_interact(id, 0, [0.0, height, 0.0], false);
+        let taken = p.s.slots[36 + p.s.held as usize].as_ref().map(|s| s.id.clone());
+        assert_eq!(taken.as_deref(), Some(piece), "scale {scale}");
+    }
 }
 
 /// A player walking into a mannequin pushes it away; an immovable one takes the speed without
