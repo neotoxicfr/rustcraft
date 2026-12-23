@@ -93,11 +93,11 @@ fn by_the_packs(
             }
         }
     });
-    k.r.hand_over(false);
     (image, materials)
 }
 
 fn by_us(k: &mut Kit, format: wgpu::TextureFormat, part: Part) -> Vec<u8> {
+    k.r.hand_over(false);
     pass_drawn_by(k, &[255; 64 * 64 * 4], format, |k, _| {
         let r = &k.r;
         move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
@@ -432,6 +432,47 @@ fn shaders_read_the_images_of_the_game() {
     });
     // This shader hides nothing: the trim is over the whole piece.
     sizes(&mut k, &trimmed, &[[512, 512]]);
+}
+
+/// The atlases are made again when the player changes what they are made with, and the entities read the new ones; those
+/// that cannot be made give the entities back to ours.
+#[test]
+fn the_atlases_follow_the_choices_of_the_player() {
+    let Some(install) = installed() else { return };
+    let Some(loaded) = accepted(&witness_pack(&install, "entities-atlases")) else { return };
+    let Some(mut k) = kit() else { return };
+    let (device, queue) = k.gpu.clone();
+    let mut packs = on_card(&k, &loaded, FORMAT);
+    k.r.set_variants("minecraft:painting_variant", &[("minecraft:kebab".into(), None)]);
+    let painting = spawn(&k, "painting", 3, |e| {
+        e.meta.insert(8, Meta::Direction(3));
+        e.meta.insert(9, Meta::Int(0));
+    });
+    // Twice: the entities stay handed over, and keep the images they met.
+    k.draw(&painting);
+    let first = by_the_packs(&mut k, &mut packs, FORMAT, Part::World).0;
+    assert_eq!(by_the_packs(&mut k, &mut packs, FORMAT, Part::World).0, first);
+
+    let mut options = crate::options::Options::default();
+    let settings = atlas::settings(&options, 8192);
+    let atlases = packs.atlases.as_mut().expect("atlases");
+    let stamp = atlases.stamp;
+    let old = atlases.get("minecraft:blocks").expect("blocks").1.clone();
+    atlases.follow((&device, &queue), &loaded.1, settings).expect("nothing to do");
+    assert_eq!((atlases.stamp, &old), (stamp, atlases.get("minecraft:blocks").expect("blocks").1));
+    options.set("mipmapLevels", crate::options::Val::I(0));
+    let fewer = atlas::settings(&options, 8192);
+    assert_ne!(fewer, settings);
+    atlases.follow((&device, &queue), &loaded.1, fewer).expect("made again");
+    let new = atlases.get("minecraft:blocks").expect("blocks").1;
+    assert_ne!(atlases.stamp, stamp);
+    assert_eq!((old.texture().mip_level_count(), new.texture().mip_level_count()), (5, 1));
+    assert_eq!(by_the_packs(&mut k, &mut packs, FORMAT, Part::World).0, first);
+
+    // Too small for what goes in them.
+    let small = rc_pack_shaders::AtlasSettings { max_size: 16, ..settings };
+    let left_out = packs.load_atlases((&device, &queue), &loaded.0.replaced, &loaded.1, small);
+    assert!(packs.families.is_empty() && left_out.contains("minecraft:core/entity"), "{left_out:?}");
 }
 
 /// Without a pack that replaces their programs, the entities leave nothing to anybody, and nothing is kept; a pack that
