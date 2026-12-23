@@ -16,6 +16,8 @@ use crate::mobs::species::Kind;
 use crate::other_dimension_send_tests::{new_world, run};
 use crate::player::Stack;
 use crate::progress::pred::{Ctx, Who};
+use crate::projectiles::physics::{EntityHit, Target};
+use crate::projectiles::{PKind, Proj};
 
 /// First layer of air of the flat world.
 const G: i32 = -60;
@@ -523,4 +525,158 @@ fn environment_attributes_in_tables_and_predicates() {
     }
     let away = json!({"type": "minecraft:environment_attribute_check", "attribute": "minecraft:gameplay/snow_golem_melts", "value": true});
     assert!(!p.s.p_condition(&away, &Ctx::default()), "without a place: the default value");
+}
+
+/// A creature seated in a floating boat is out of the water, like a player; at the same place
+/// without the boat it is in the water. Its own fluid pass and the predicate agree.
+/// Fails on the code before: the whole box of the creature was measured.
+#[test]
+fn a_creature_in_a_floating_boat_is_dry() {
+    let mut p = world("m22-boat-rider");
+    p.run("fill 5 -61 5 7 -61 7 minecraft:water");
+    let oak = crate::boat::BoatType::from_name("minecraft:oak_boat").expect("a boat type");
+    let mut boat = Cart::new(CKind::Boat(oak), 9000, [6.5, -60.55, 6.5]);
+    boat.boat.float.status = rc_physics::mounts::Status::InWater;
+    p.s.cart_push(Box::new(boat));
+    let zombie = mob(&mut p, Kind::Zombie, |m| m.set_pos([6.5, -60.36, 6.5]));
+    let wet = |p: &mut Probe, vehicle: Option<i32>| {
+        let i = p.s.mob_index(zombie).expect("zombie");
+        let mut m = p.s.mobs.list.take(i).expect("zombie");
+        m.mount.vehicle = vehicle;
+        m.fall_distance = 2.0;
+        p.s.mob_fluids(&mut m);
+        let forgotten = m.fall_distance == 0.0;
+        p.s.mobs.list.put(i, m);
+        let wet = entity_is(p, E::Mob(zombie), json!({"minecraft:flags": {"is_in_water": true}}));
+        assert_eq!(forgotten, wet, "water forgets the fall");
+        wet
+    };
+    assert!(wet(&mut p, None), "swimming at this place");
+    assert!(!wet(&mut p, Some(9000)), "dry in the boat");
+    p.s.cart_mut(9000).expect("boat").boat.float.status = rc_physics::mounts::Status::UnderWater;
+    assert!(wet(&mut p, Some(9000)), "a boat under water keeps nobody dry");
+}
+
+/// A change of the kept state of a guest.
+type Change<'a> = &'a dyn Fn(&mut crate::lan::ctx::PlayerCtx);
+
+/// What a predicate reads of another player of the local network who is not installed: its flags,
+/// effects, movement, fall, slots, vehicle and player data. Fails on the code before: all of them
+/// came from its kept compound, or from nothing.
+#[test]
+fn a_guest_is_read_like_the_player() {
+    let mut p = world("m22-guest");
+    p.run("fill 5 -61 5 7 -61 7 minecraft:water");
+    let _keep = crate::mobs::tests_spawn_paths::add_guest(&mut p.s, "Guest", [2.5, -60.0, 2.5]);
+    let ctx = |p: &mut Probe, f: Change<'_>| {
+        let lan = p.s.lan.as_mut().expect("open world");
+        f(lan.guests[0].ctx.as_mut().expect("guest state"));
+    };
+    let g = E::OtherPlayer(p.s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_ref()).expect("guest state").player_id);
+    let flag = |p: &Probe, f: &str| entity_is(p, g, json!({"minecraft:flags": {f: true}}));
+
+    ctx(&mut p, &|c| {
+        c.on_ground = false;
+        c.vit.pose_room.last = crate::mobs::PlayerPose::Standing;
+    });
+    let flags = ["on_ground", "on_fire", "sneaking", "sprinting", "swimming", "flying", "fall_flying", "in_water"];
+    for f in flags {
+        assert!(!flag(&p, &format!("is_{f}")), "is_{f} at rest");
+    }
+    let set: [(&str, Change<'_>); 8] = [
+        ("is_on_ground", &|c| c.on_ground = true),
+        ("is_on_fire", &|c| c.vit.fire = 20),
+        ("is_sneaking", &|c| c.vit.pose_room.last = crate::mobs::PlayerPose::Crouching),
+        ("is_sprinting", &|c| c.vit.sprinting = true),
+        ("is_swimming", &|c| c.swimming = true),
+        ("is_flying", &|c| c.flying = true),
+        ("is_fall_flying", &|c| c.proj_player.fall_flying = true),
+        ("is_in_water", &|c| c.pos = [6.5, -60.5, 6.5]),
+    ];
+    for (f, change) in set {
+        ctx(&mut p, change);
+        assert!(flag(&p, f), "{f}");
+    }
+
+    ctx(&mut p, &|c| {
+        c.pos = [2.5, -60.0, 2.5];
+        c.vit.fall = 3.0;
+        c.vit.xp_level = 7;
+        c.game_mode = 2;
+        c.proj_player.known_move = [0.0, 0.0, 1.0];
+        c.slots[9] = Some(with("minecraft:bone", "minecraft:max_stack_size", Nbt::Int(1)));
+        c.pcart.vehicle = Some(9000);
+    });
+    p.s.cart_push(Box::new(Cart::new(CKind::Rideable, 9000, [2.5, -60.0, 2.5])));
+    assert!(entity_is(&p, g, json!({"minecraft:vehicle": {"minecraft:entity_type": "minecraft:minecart"}})));
+    ctx(&mut p, &|c| c.pcart.vehicle = None);
+    assert!(entity_is(&p, g, json!({"minecraft:movement": {"fall_distance": {"min": 2.5, "max": 3.5}}})));
+    assert!(entity_is(&p, g, json!({"minecraft:movement": {"horizontal_speed": {"min": 19.0}}})));
+    assert!(entity_is(&p, g, json!({"minecraft:slots": {"container.9": {"items": "minecraft:bone"}}})));
+    assert!(entity_is(&p, g, json!({"minecraft:stepping_on": {"block": {"blocks": "minecraft:grass_block"}}})));
+    let player = |v: Value| json!({"minecraft:type_specific/player": v});
+    assert!(entity_is(&p, g, player(json!({"level": 7, "gamemode": ["adventure"]}))));
+    assert!(!entity_is(&p, g, player(json!({"level": 8}))));
+    assert!(!entity_is(&p, E::Player, player(json!({"level": 7}))), "the installed player keeps its own");
+
+    let slow = json!({"minecraft:effects": {"minecraft:slowness": {"amplitude": 2}}});
+    assert!(!entity_is(&p, g, slow.clone()));
+    p.s.as_guest(0, |s| s.add_effect(crate::effects::Inst::new("minecraft:slowness", 200, 2)));
+    assert!(entity_is(&p, g, slow));
+}
+
+/// A guest hit by the arrow of the host counts for the host's criterion as it stands when hit:
+/// crouching, then sprinting. Fails on the code before: neither flag was ever seen.
+#[test]
+fn a_criterion_sees_how_the_struck_guest_moves() {
+    let (p, dir) = new_world("m22-struck-guest");
+    let data = p.s.data.clone();
+    drop(p);
+    let struck = |flag: &str| {
+        let who = json!([{"condition": "minecraft:entity_properties", "type": "minecraft:entity_properties",
+            "entity": "this", "predicate": {"minecraft:flags": {flag: true}}}]);
+        json!({"trigger": "minecraft:player_hurt_entity", "conditions": {"entity": who}})
+    };
+    let advancement = json!({"criteria": {"crouched": struck("is_sneaking"), "ran": struck("is_sprinting")}});
+    let pack = dir.join("datapacks").join("t");
+    std::fs::create_dir_all(pack.join("data/t/advancement")).expect("pack folder");
+    let meta = r#"{"pack":{"description":"t","pack_format":121,"min_format":121,"max_format":121}}"#;
+    std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack file");
+    std::fs::write(pack.join("data/t/advancement/struck.json"), advancement.to_string()).expect("pack file");
+    let mut p = crate::tests_g3f13::reopen(&dir, data);
+    let _keep = crate::mobs::tests_spawn_paths::add_guest(&mut p.s, "Guest", [3.5, -60.0, 0.5]);
+    let mut hit = |pose: crate::mobs::PlayerPose, sprinting: bool| {
+        let c = p.s.lan.as_mut().expect("open world").guests[0].ctx.as_mut().expect("guest state");
+        (c.vit.pose_room.last, c.vit.sprinting) = (pose, sprinting);
+        (c.vit.health, c.vit.cooldown) = (20.0, 0);
+        let guest = c.player_id;
+        let item = Stack { id: "minecraft:arrow".into(), count: 1, components: None };
+        let mut arrow = Proj::new(PKind::Arrow, 900_951, [2.5, -59.0, 0.5], item);
+        arrow.owner = Some(p.s.uuid);
+        arrow.damage = 2.0;
+        arrow.vel = [1.0, 0.0, 0.0];
+        p.s.proj_hit_entity(&mut arrow, EntityHit { ent: Target::OtherPlayer(guest), loc: [3.5, -59.0, 0.5] });
+        let health = p.s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_ref()).expect("guest state").vit.health;
+        assert!(health < 20.0, "setup: the guest is hurt");
+        let a = *p.s.prog.tree.index.get("t:struck").expect("advancement of the pack");
+        let done = |name: &str| {
+            let c = p.s.prog.tree.list[a].criteria.iter().position(|c| c.name == name).expect("criterion");
+            p.s.prog.crit_done(a, c)
+        };
+        (done("crouched"), done("ran"))
+    };
+    assert_eq!(hit(crate::mobs::PlayerPose::Standing, false), (false, false), "standing still");
+    assert_eq!(hit(crate::mobs::PlayerPose::Crouching, false), (true, false), "crouching");
+    assert_eq!(hit(crate::mobs::PlayerPose::Standing, true), (true, true), "sprinting");
+}
+
+/// A small armor stand counts as a baby.
+#[test]
+fn a_small_armor_stand_is_a_baby() {
+    let mut p = world("m22-small-stand");
+    for (nbt, baby) in [("{Small:1b}", true), ("{}", false)] {
+        run(&mut p, &format!("summon minecraft:armor_stand 5.5 -60 5.5 {nbt}"));
+        let stand = p.s.all_ents().into_iter().rfind(|e| p.s.ent_type(*e) == "minecraft:armor_stand").expect("stand");
+        assert_eq!(entity_is(&p, stand, json!({"minecraft:flags": {"is_baby": true}})), baby, "{nbt}");
+    }
 }

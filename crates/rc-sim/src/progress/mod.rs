@@ -481,6 +481,19 @@ impl Progress {
         self.got[a][c].is_some()
     }
 
+    /// "Advancement" predicate: boolean (done) or criteria → boolean.
+    pub(crate) fn meets(&self, id: &str, want: &Value) -> bool {
+        let Some(a) = self.tree.get(id) else { return false };
+        match want {
+            Value::Bool(b) => self.done(a) == *b,
+            Value::Object(m) => m.iter().all(|(name, b)| {
+                let c = self.tree.list[a].criteria.iter().position(|c| &c.name == name);
+                c.is_some_and(|c| self.crit_done(a, c) == b.as_bool().unwrap_or(true))
+            }),
+            _ => false,
+        }
+    }
+
     /// Requirements satisfied; no requirement: never.
     pub fn done(&self, a: usize) -> bool {
         let adv = &self.tree.list[a];
@@ -991,17 +1004,9 @@ impl Server {
         out
     }
 
-    /// "Advancement" predicate of a player: boolean (done) or criteria → boolean.
+    /// "Advancement" predicate of the installed player.
     pub(crate) fn adv_predicate(&self, id: &str, want: &Value) -> bool {
-        let Some(a) = self.prog.tree.get(id) else { return false };
-        match want {
-            Value::Bool(b) => self.prog.done(a) == *b,
-            Value::Object(m) => m.iter().all(|(name, b)| {
-                let c = self.prog.tree.list[a].criteria.iter().position(|c| &c.name == name);
-                c.is_some_and(|c| self.prog.crit_done(a, c) == b.as_bool().unwrap_or(true))
-            }),
-            _ => false,
-        }
+        self.prog.meets(id, want)
     }
 
     /// Advancements file to write with the save.

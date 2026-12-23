@@ -6,6 +6,7 @@ use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
 use crate::commands::cmds_data::{equipment_index, slot_ids};
+use crate::commands::cmds_s9b::{Slot, player_slot};
 use crate::commands::ents::E;
 use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
@@ -1029,6 +1030,7 @@ impl Server {
     fn w_effects(&self, w: Who<'_>) -> Vec<Inst> {
         match w {
             Who::E(E::Player) => self.life.fx.list.clone(),
+            Who::E(E::OtherPlayer(id)) => self.other_player(id).map(|c| c.fx.list.clone()).unwrap_or_default(),
             _ => match self.w_mob(w) {
                 Some(m) => m.x.effects.clone(),
                 None => self.other(self.w_id(w)).map(crate::effects::saved).unwrap_or_default(),
@@ -1048,9 +1050,21 @@ impl Server {
                 "flying" => self.flying || self.proj_player.fall_flying,
                 "fall_flying" => self.proj_player.fall_flying,
                 "swimming" => self.mobs.sea.player_swimming,
-                "in_water" => self.player_touches_water(),
+                "in_water" => self.player_in_water(),
                 _ => false,
             },
+            // The same for a player of the world who is not installed, from its kept state.
+            Who::E(E::OtherPlayer(id)) => self.other_player(id).is_some_and(|c| match flag {
+                "on_ground" => c.on_ground,
+                "on_fire" => c.vit.fire > 0,
+                "sneaking" => c.vit.pose_room.last == crate::mobs::PlayerPose::Crouching,
+                "sprinting" => c.vit.sprinting,
+                "flying" => c.flying || c.proj_player.fall_flying,
+                "fall_flying" => c.proj_player.fall_flying,
+                "swimming" => c.swimming,
+                "in_water" => self.guest_in_water(c),
+                _ => false,
+            }),
             _ => match self.w_mob(w) {
                 Some(m) => match flag {
                     "on_ground" => m.on_ground,
@@ -1077,7 +1091,11 @@ impl Server {
                             n.get("Fire").and_then(Nbt::as_i64).is_some_and(|v| v > 0)
                                 || self.living_deco_burns(self.w_id(w))
                         }
-                        "baby" => n.get("Age").and_then(Nbt::as_i64).is_some_and(|v| v < 0),
+                        // A small armor stand counts as a baby.
+                        "baby" => {
+                            n.get("Age").and_then(Nbt::as_i64).is_some_and(|v| v < 0)
+                                || n.get("Small").and_then(Nbt::as_i64).is_some_and(|v| v != 0)
+                        }
                         _ => false,
                     }
                 }
@@ -1090,6 +1108,7 @@ impl Server {
     fn w_velocity(&self, w: Who<'_>) -> [f64; 3] {
         match w {
             Who::E(E::Player) => self.player_known_movement(),
+            Who::E(E::OtherPlayer(id)) => self.other_player(id).map_or([0.0; 3], |c| self.other_known_movement(c)),
             Who::Proj(p) => p.vel,
             Who::E(e) if self.cart_of(e).is_some() => {
                 self.cart_of(e).map_or([0.0; 3], |c| self.known_movement_of_cart(c))
@@ -1104,6 +1123,7 @@ impl Server {
     fn w_fall(&self, w: Who<'_>) -> f64 {
         match w {
             Who::E(E::Player) => self.life.vit.fall,
+            Who::E(E::OtherPlayer(id)) => self.other_player(id).map_or(0.0, |c| c.vit.fall),
             _ => self.w_mob(w).map_or(0.0, |m| m.fall_distance),
         }
     }
@@ -1112,6 +1132,7 @@ impl Server {
     fn w_on_pos(&self, w: Who<'_>, off: f32) -> [i32; 3] {
         let support = match w {
             Who::E(E::Player) => self.player_support(),
+            Who::E(E::OtherPlayer(id)) => self.other_player(id).and_then(|c| self.guest_support(c)),
             Who::Mob(m) => m.support,
             Who::E(E::Mob(i)) => self.mobs.mob_ref_any(i).and_then(|m| m.support),
             Who::E(e) => self.cart_of(e).and_then(|c| c.support),
@@ -1238,6 +1259,7 @@ impl Server {
             "minecraft:vehicle" => {
                 let veh = match w {
                     Who::E(E::Player) => self.mobs.mounts.riding.vehicle.or(self.pcart.vehicle),
+                    Who::E(E::OtherPlayer(id)) => self.other_player(id).and_then(|c| c.vehicle_id()),
                     _ => self.w_mob(w).and_then(|m| m.mount.vehicle),
                 };
                 // G5-F06: the vehicle can be a minecart.
@@ -1333,12 +1355,15 @@ impl Server {
             slot_ids(range).into_iter().filter_map(equipment_index).map(|k| m.equipment[k].clone()).collect()
         };
         match w {
-            // Not installed: what it holds and wears, read from its kept state.
-            Who::E(E::OtherPlayer(_)) => slot_ids(range)
-                .into_iter()
-                .filter_map(equipment_index)
-                .map(|k| self.w_equipment(w, crate::mobs::mob::SLOT_NAMES[k]))
-                .collect(),
+            // Not installed: the same slots, read from its kept state.
+            Who::E(E::OtherPlayer(id)) => self.other_player(id).map_or_else(Vec::new, |c| {
+                let held_by = |slot| match slot {
+                    Slot::Player(i) | Slot::PlayerEquipment(i) => c.slots.get(i).cloned().flatten(),
+                    Slot::Ender(i) => c.vit.ender.get(i).cloned().flatten(),
+                    _ => None,
+                };
+                slot_ids(range).into_iter().filter_map(|i| player_slot(i, c.held)).map(held_by).collect()
+            }),
             Who::E(e) => self.entity_slot_range(e, range).into_iter().map(|s| self.slot_get(s)).collect(),
             Who::Mob(m) => of_mob(m),
             Who::Proj(_) => Vec::new(),
@@ -1376,10 +1401,15 @@ impl Server {
 
     /// "Player" sub-predicate.
     fn p_player(&self, v: &Value, w: Who<'_>) -> bool {
-        if !matches!(w, Who::E(E::Player)) {
-            return false;
-        }
-        let vit = &self.life.vit;
+        // Another player than the installed one: the same, from its kept state.
+        let (e, vit, game_mode, known, prog) = match w {
+            Who::E(e @ E::Player) => (e, &self.life.vit, self.game_mode, &self.life.known, &*self.prog),
+            Who::E(e @ E::OtherPlayer(id)) => match self.other_player(id) {
+                Some(c) => (e, &c.vit, c.game_mode, &c.known, &*c.prog),
+                None => return false,
+            },
+            _ => return false,
+        };
         if !ints(v.get("level"), i64::from(vit.xp_level)) {
             return false;
         }
@@ -1390,7 +1420,7 @@ impl Server {
         }
         if let Some(Value::Array(modes)) = v.get("gamemode") {
             let names = ["survival", "creative", "adventure", "spectator"];
-            let cur = names.get(self.game_mode as usize).copied().unwrap_or("survival");
+            let cur = names.get(game_mode as usize).copied().unwrap_or("survival");
             if !modes.iter().any(|m| m.as_str() == Some(cur)) {
                 return false;
             }
@@ -1399,29 +1429,29 @@ impl Server {
             for s in stats {
                 let ty = full_id(s["type"].as_str().unwrap_or(""));
                 let key = full_id(s["stat"].as_str().unwrap_or(""));
-                if !ints(s.get("value"), i64::from(self.stat_value(&ty, &key))) {
+                if !ints(s.get("value"), i64::from(prog.stats.get(&ty, &key))) {
                     return false;
                 }
             }
         }
         if let Some(Value::Object(recipes)) = v.get("recipes") {
             for (id, want) in recipes {
-                if self.life.known.contains(full_id(id).as_ref()) != want.as_bool().unwrap_or(true) {
+                if known.contains(full_id(id).as_ref()) != want.as_bool().unwrap_or(true) {
                     return false;
                 }
             }
         }
         if let Some(Value::Object(advs)) = v.get("advancements") {
             for (id, want) in advs {
-                if !self.adv_predicate(&full_id(id), want) {
+                if !prog.meets(&full_id(id), want) {
                     return false;
                 }
             }
         }
         if let Some(look) = v.get("looking_at") {
-            match self.adv_looking_at() {
-                Some(e) => {
-                    if !self.p_entity(look, Some(Who::E(e)), Some(self.pos)) || !self.player_sees(e) {
+            match self.adv_looking_at(e) {
+                Some(seen) => {
+                    if !self.p_entity(look, Some(Who::E(seen)), Some(self.e_pos(e))) || !self.player_sees(e, seen) {
                         return false;
                     }
                 }
@@ -1429,7 +1459,7 @@ impl Server {
             }
         }
         if let Some(inp) = v.get("input") {
-            let k = self.prog.keys;
+            let k = prog.keys;
             let bits = [
                 ("forward", 1),
                 ("backward", 2),
@@ -1450,16 +1480,24 @@ impl Server {
         true
     }
 
-    /// Entity targeted by the player's gaze at 100 blocks (`looking_at`): nearest entry
+    /// Entity targeted by the gaze of player `by` at 100 blocks (`looking_at`): nearest entry
     /// of the eye segment in a box (no margin; a box that already contains the eyes
-    /// is not hit), spectators excluded (the player themselves, only player in the list).
-    pub(crate) fn adv_looking_at(&self) -> Option<E> {
-        let from = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
-        let d = rc_physics::view_vector(self.pitch, self.yaw);
+    /// is not hit), the player themselves and spectators excluded.
+    pub(crate) fn adv_looking_at(&self, by: E) -> Option<E> {
+        let (pos, [yaw, pitch]) = (self.e_pos(by), self.ent_rot(by));
+        let from = [pos[0], pos[1] + self.ent_eye_height(by), pos[2]];
+        let d = rc_physics::view_vector(pitch, yaw);
         let to = [from[0] + d[0] * 100.0, from[1] + d[1] * 100.0, from[2] + d[2] * 100.0];
         let mut best: Option<(f64, E)> = None;
-        for e in self.all_ents() {
-            if e == E::Player {
+        let here = |c: &&crate::lan::ctx::PlayerCtx| c.client_world == self.dim.name;
+        let others = self.other_players().filter(here).map(|c| E::OtherPlayer(c.player_id));
+        for e in self.all_ents().into_iter().chain(others) {
+            let spectator = match e {
+                E::Player => self.game_mode == 3,
+                E::OtherPlayer(id) => self.other_player(id).is_some_and(|c| c.game_mode == 3),
+                _ => false,
+            };
+            if e == by || spectator {
                 continue;
             }
             if let Some((t, _)) = crate::projectiles::physics::aabb_clip(&self.e_bbox(e), from, to)
@@ -1471,10 +1509,11 @@ impl Server {
         best.map(|(_, e)| e)
     }
 
-    /// Line of sight of the player to `e`: from their eyes to the target's eyes (column of their feet),
+    /// Line of sight of player `by` to `e`: from their eyes to the target's eyes (column of their feet),
     /// "collision" blocks, fluids ignored; beyond 128 blocks, false.
-    fn player_sees(&self, e: E) -> bool {
-        let from = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
+    fn player_sees(&self, by: E, e: E) -> bool {
+        let pos = self.e_pos(by);
+        let from = [pos[0], pos[1] + self.ent_eye_height(by), pos[2]];
         let p = self.e_pos(e);
         let to = [p[0], p[1] + self.ent_eye_height(e), p[2]];
         let d2: f64 = (0..3).map(|k| (to[k] - from[k]) * (to[k] - from[k])).sum();

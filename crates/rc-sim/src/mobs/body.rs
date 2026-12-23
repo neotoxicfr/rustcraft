@@ -453,8 +453,9 @@ impl Server {
         let w = self.world();
         let eye = m.eye_y();
         let mut flow = m.vel;
-        let (water, lava, eyes) =
-            rc_physics::scan_fluids_entity(&w, &self.phys, &m.bbox(), m.pos(), eye, true, self.fast_lava(), &mut flow);
+        let (water, lava, eyes) = self.part_in_fluids(m.bbox(), m.mount.vehicle).map_or((0.0, 0.0, false), |b| {
+            rc_physics::scan_fluids_entity(&w, &self.phys, &b, m.pos(), eye, true, self.fast_lava(), &mut flow)
+        });
         // Aquatic fauna and nautiluses are not pushed by currents.
         if super::surface::pushed_by_fluid(m.kind)
             && super::aquatic::pushed_by_fluid(m)
@@ -472,9 +473,28 @@ impl Server {
         }
     }
 
+    /// The part of box `b` of a rider of `vehicle` that meets the fluids. In a boat that is not under
+    /// water, only what is above the top of the boat (nothing when the boat is as high): seated in
+    /// a floating boat, a rider is out of the water. The whole box otherwise.
+    fn part_in_fluids(&self, mut b: rc_physics::Aabb, vehicle: Option<i32>) -> Option<rc_physics::Aabb> {
+        if let Some(boat) = vehicle.and_then(|id| self.cart_ref(id))
+            && boat.kind.is_boat()
+            && !boat.boat.float.is_under_water()
+        {
+            let top = boat.bbox().max[1];
+            // The scans shrink the box by 0.001.
+            if top >= b.max[1] - 0.001 {
+                return None;
+            }
+            b.min[1] = b.min[1].max(top - 0.001);
+        }
+        Some(b)
+    }
+
     /// The mob touches water where it is now (nothing recorded, no current).
     fn touches_water(&self, m: &Mob) -> bool {
-        let (w, b, pos) = (self.world(), m.bbox(), m.pos());
+        let Some(b) = self.part_in_fluids(m.bbox(), m.mount.vehicle) else { return false };
+        let (w, pos) = (self.world(), m.pos());
         rc_physics::scan_fluids_entity(&w, &self.phys, &b, pos, pos[1], false, false, &mut [0.0; 3]).0 > 0.0
     }
 
@@ -2047,32 +2067,10 @@ impl Server {
         self.player_pose() == PlayerPose::Crouching
     }
 
-    /// Current player in water: its box shrunk by 0.001 touches water. In a boat that is not under
-    /// water, only the part of the box above the top of the boat counts (none of it when the boat
-    /// is as high): seated in a floating boat, a player is out of the water.
-    pub(crate) fn player_touches_water(&self) -> bool {
-        let mut b = self.player_aabb();
-        if let Some(boat) = self.pcart.vehicle.and_then(|id| self.cart_ref(id))
-            && boat.kind.is_boat()
-            && !boat.boat.float.is_under_water()
-        {
-            let top = boat.bbox().max[1];
-            if top >= b.max[1] - 0.001 {
-                return false;
-            }
-            // The scan below shrinks the box by 0.001 again.
-            b.min[1] = b.min[1].max(top - 0.001);
-        }
-        let eye = self.player_eye_y();
-        let (water, _, _) =
-            rc_physics::scan_fluids(&self.world(), &self.phys, &b, self.pos, eye, false, self.fast_lava(), &mut [0.0; 3]);
-        water > 0.0
-    }
-
     /// Current player in water or in the rain (at the feet block, or at the top block of their box
     /// in the same column).
     pub(crate) fn player_in_water_or_rain(&self) -> bool {
-        if self.player_touches_water() {
+        if self.player_in_water() {
             return true;
         }
         let feet = super::mth::block_of(self.pos);
@@ -2081,10 +2079,19 @@ impl Server {
 
     /// Fluids the player's box (shrunk by 0.001) touches: heights of water and of lava above its
     /// feet (0: none), eyes in water. Whatever holds the fluid: kelp, sea grass, a bubble column,
-    /// a waterlogged block.
+    /// a waterlogged block. In a boat: only above it (`part_in_fluids`).
     pub(crate) fn player_fluids(&self) -> (f64, f64, bool) {
-        let (b, eye) = (self.player_aabb(), self.player_eye_y());
-        rc_physics::scan_fluids(&self.world(), &self.phys, &b, self.pos, eye, false, self.fast_lava(), &mut [0.0; 3])
+        self.fluids_around(self.player_aabb(), self.pos, self.player_eye_y(), self.pcart.vehicle)
+    }
+
+    /// Another player in water, from its kept state: same rule as `player_in_water`.
+    pub(crate) fn guest_in_water(&self, c: &crate::lan::ctx::PlayerCtx) -> bool {
+        self.fluids_around(guest_box(c), c.pos, c.pos[1] + guest_dims(c).2, c.pcart.vehicle).0 > 0.0
+    }
+
+    fn fluids_around(&self, b: rc_physics::Aabb, pos: [f64; 3], eye: f64, vehicle: Option<i32>) -> (f64, f64, bool) {
+        let Some(b) = self.part_in_fluids(b, vehicle) else { return (0.0, 0.0, false) };
+        rc_physics::scan_fluids(&self.world(), &self.phys, &b, pos, eye, false, self.fast_lava(), &mut [0.0; 3])
     }
 
     pub(crate) fn player_eye_h(&self) -> f64 {

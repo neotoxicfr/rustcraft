@@ -79,6 +79,21 @@ pub(crate) struct SlotView {
 /// `equipment_index`: main hand, other hand, feet, legs, chest, head, body, saddle).
 const EQUIP_KEYS: [&str; 8] = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"];
 
+/// Player slot for an identifier: inventory 0-35, held hand 98 (hotbar slot `held`), other hand 99,
+/// armor 100-103 (feet to head), Ender chest 200-226, crafting 500-503 (also reached by
+/// `horse.0`-`horse.3`, which share these identifiers in the game).
+pub(crate) fn player_slot(id: i32, held: i32) -> Option<Slot> {
+    Some(match id {
+        0..=35 => Slot::Player(crate::progress::pred::inv_to_menu(id as usize)),
+        98 => Slot::PlayerEquipment(36 + held as usize),
+        99 => Slot::PlayerEquipment(45),
+        100..=103 => Slot::PlayerEquipment((108 - id) as usize),
+        200..=226 => Slot::Ender((id - 200) as usize),
+        500..=503 => Slot::Player((id - 499) as usize),
+        _ => return None,
+    })
+}
+
 impl Server {
     /// Slots of an entity for a slot name: identifiers from the game's slot table
     /// (`slot_ids`), then what each kind of entity stores under each identifier. A slot that
@@ -92,7 +107,7 @@ impl Server {
     pub(crate) fn entity_slots(&self, e: E, ids: impl IntoIterator<Item = i32>) -> Vec<Slot> {
         let ids = ids.into_iter();
         match e {
-            E::Player => ids.filter_map(|id| self.player_slot(id)).collect(),
+            E::Player => ids.filter_map(|id| player_slot(id, self.held)).collect(),
             // Read and written with that player installed (`Server::on_player`) by the commands
             // that reach it; never here.
             E::OtherPlayer(_) => Vec::new(),
@@ -110,21 +125,6 @@ impl Server {
             },
             E::Orb(_) => Vec::new(),
         }
-    }
-
-    /// Player slot for an identifier: inventory 0-35, held hand 98, other hand 99,
-    /// armor 100-103 (feet to head), Ender chest 200-226, crafting 500-503 (also reached
-    /// by `horse.0`-`horse.3`, which share these identifiers in the game).
-    fn player_slot(&self, id: i32) -> Option<Slot> {
-        Some(match id {
-            0..=35 => Slot::Player(crate::progress::pred::inv_to_menu(id as usize)),
-            98 => Slot::PlayerEquipment(36 + self.held as usize),
-            99 => Slot::PlayerEquipment(45),
-            100..=103 => Slot::PlayerEquipment((108 - id) as usize),
-            200..=226 => Slot::Ender((id - 200) as usize),
-            500..=503 => Slot::Player((id - 499) as usize),
-            _ => return None,
-        })
     }
 
     /// Slots of a container: identifiers of the slot table below its size.
