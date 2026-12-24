@@ -13,7 +13,7 @@ supplies the linker flags, and cargo joins both lists.
 The checkout itself needs no rule for panic messages (workspace files are given to rustc as relative
 paths), but it is remapped too so that the debug info of a local build does not name it either.
 
-On Linux the file also renames the same folders for the C code of the dependencies (mimalloc,
+The file also hides the same folders in the C code of the dependencies (aws-lc, mimalloc,
 libdeflate, ring), see `c_remap_flags`.
 """
 import os
@@ -38,6 +38,16 @@ def renames(cargo_home_dir, checkout_dir):
     return sorted([(cargo_home_dir, CARGO_HOME_AS), (checkout_dir, CHECKOUT_AS)], key=lambda rule: len(rule[0]))
 
 
+def short_name(path):
+    """The 8.3 spelling of a Windows path (`C:\\Users\\SOMEON~1\\CARGO~1`), the path itself where there is none."""
+    if os.name != "nt":
+        return path
+    import ctypes
+
+    name = ctypes.create_unicode_buffer(32768)
+    return name.value if ctypes.windll.kernel32.GetShortPathNameW(path, name, len(name)) else path
+
+
 def remap_flags(cargo_home_dir, checkout_dir):
     return [f"--remap-path-prefix={folder}={name}" for folder, name in renames(cargo_home_dir, checkout_dir)]
 
@@ -52,10 +62,14 @@ def c_remap_flags(cargo_home_dir, checkout_dir, os_name=os.name):
     the same renames (the v0.0.7 rehearsal differed by the build id only, through those folders). It goes
     through `-Xassembler`, one whole argument, because gcc cuts what follows `-Wa,` at every comma.
     GNU toolchain only: clang's integrated assembler takes the compiler's map and refuses this one.
-    None on Windows: cl.exe has no such option and writes its debug info to the .pdb, not the executable."""
-    if os_name == "nt":
-        return []
+    On Windows cl.exe writes its debug info to the .pdb, not the executable, but a source that reports its
+    errors by `__FILE__` (aws-lc) leaves its whole path there: `/d1trimfile` cuts the folder off its front.
+    aws-lc-sys gives some of its sources by their 8.3 name, so both spellings are cut.
+    A folder with a space gets none, cc would cut it in two: that build works, and `check` names what stays."""
     rules = renames(cargo_home_dir, checkout_dir)
+    if os_name == "nt":
+        folders = dict.fromkeys(spelling for folder, _ in rules for spelling in (folder, short_name(folder)))
+        return [f"/d1trimfile:{folder}\\" for folder in folders if " " not in folder]
     flags = [f"-ffile-prefix-map={folder}={name}" for folder, name in rules]
     for folder, name in rules:
         flags += ["-Xassembler", f"--debug-prefix-map={folder}={name}"]
@@ -91,8 +105,10 @@ def machine_paths(environ=os.environ):
 
 
 def spellings(path):
-    """The path as written with each kind of separator (rustc keeps the one the system gave it)."""
-    return {path, path.replace("\\", "/"), path.replace("/", "\\")}
+    """The path as written with each kind of separator (rustc keeps the one the system gave it), by its
+    long and its 8.3 name."""
+    names = {path, short_name(path)}
+    return names | {name.replace("\\", "/") for name in names} | {name.replace("/", "\\") for name in names}
 
 
 def find_leaks(data, paths):

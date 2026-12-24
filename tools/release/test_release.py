@@ -249,9 +249,22 @@ class HidePaths(unittest.TestCase):
         self.assertEqual([f for f in flags if f.startswith("-Wa,")], [])
         self.assertEqual(flags[flags.index("--debug-prefix-map=/work/game,copy=/src") - 1], "-Xassembler")
 
-    def test_no_c_flags_on_windows(self):
-        self.assertEqual(hide_paths.c_remap_flags(r"C:\Users\some one\.cargo", r"D:\a", os_name="nt"), [])
+    def test_c_flags_on_windows(self):
+        flags = hide_paths.c_remap_flags(r"C:\Users\someone\.cargo", r"D:\a", os_name="nt")
+        self.assertEqual(flags, ["/d1trimfile:D:\\a\\", "/d1trimfile:C:\\Users\\someone\\.cargo\\"])
+        self.assertEqual(hide_paths.c_remap_flags(r"C:\some one\.cargo", r"D:\a", os_name="nt"), ["/d1trimfile:D:\\a\\"])
         self.assertNotIn("[env]", hide_paths.config_text(hide_paths.remap_flags(r"C:\x", r"D:\a"), []))
+
+    @unittest.skipUnless(os.name == "nt", "8.3 names")
+    def test_the_short_name_is_hidden_and_found_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = os.path.join(folder, ".cargo_home_long")
+            os.mkdir(home)
+            short = hide_paths.short_name(home)
+            if short == home:
+                self.skipTest("no 8.3 names on this disk")
+            self.assertIn(f"/d1trimfile:{short}\\", hide_paths.c_remap_flags(home, r"D:\a", os_name="nt"))
+            self.assertEqual(hide_paths.find_leaks(short.encode() + b"\\registry", [home]), {home: 1})
 
     def test_c_flags_refuse_a_path_with_a_space(self):
         with self.assertRaises(SystemExit):
