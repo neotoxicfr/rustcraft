@@ -882,3 +882,192 @@ fn an_awaited_teleport_is_said_again_to_a_client_that_moves() {
     accept(&mut p);
     assert!(p.s.teleport.is_none());
 }
+
+/// Takes away whatever is not a player, if anything is there.
+fn clear(p: &mut Probe) {
+    let src = p.s.server_source();
+    let _ = p.s.perform(src, "kill @e[type=!player]");
+}
+
+/// Hurts the player with `hit`, then lets it die of a long fall; how that death is told.
+fn hurt_then_falls(p: &mut Probe, hit: impl FnOnce(&mut Probe)) -> String {
+    told(p, |p| {
+        p.s.life.vit.health = 20.0;
+        hit(p);
+        assert!((0.1..20.0).contains(&p.s.life.vit.health), "setup: hurt, {}", p.s.life.vit.health);
+        (p.s.life.vit.health, p.s.life.vit.cooldown, p.s.life.vit.fall) = (1.0, 0, 30.0);
+        let _ = p.s.hurt("minecraft:fall", 27.0);
+    })
+}
+
+/// An arrow, a trident or a fireball nobody shot, a block fallen on the head, the entity of
+/// `damage ... by` are their own authors: the long fall that follows is their doing, by their name.
+/// Before: "doomed to fall", and no name.
+#[test]
+fn a_thing_that_is_its_own_author_dooms_to_fall() {
+    let (mut p, _dir) = new_world("cp09-doomed");
+    let stone = "BlockState:{Name:\"minecraft:anvil\"},HurtEntities:1b,FallHurtAmount:1f,FallHurtMax:5";
+    for (what, name) in [
+        ("arrow 0.5 -56.5 0.5 {Motion:[0.0,-1.0,0.0],damage:2.0d}", "entity.minecraft.arrow"),
+        ("spectral_arrow 0.5 -56.5 0.5 {Motion:[0.0,-1.0,0.0],damage:2.0d}", "entity.minecraft.spectral_arrow"),
+        ("trident 0.5 -56.5 0.5 {Motion:[0.0,-1.0,0.0]}", "entity.minecraft.trident"),
+        ("small_fireball 0.5 -57 0.5 {Motion:[0.0,-0.5,0.0]}", "entity.minecraft.small_fireball"),
+        (
+            &format!("falling_block 0.7 -57 0.5 {{Time:1,{stone}}}"),
+            "entity.minecraft.falling_block_type(block.minecraft.anvil)",
+        ),
+    ] {
+        let said = hurt_then_falls(&mut p, |p| {
+            command(p, &format!("summon {what}"));
+            for _ in 0..40 {
+                if p.s.life.vit.health < 20.0 {
+                    break;
+                }
+                p.s.tick += 1;
+                p.s.game_tick();
+            }
+            clear(p);
+        });
+        assert_eq!(said, format!("death.fell.assist(S3;{name})"), "{what}");
+    }
+    let by_command = hurt_then_falls(&mut p, |p| {
+        let _ = run(p, "summon snowball 12.5 -60 2.5 {NoGravity:1b}");
+        command(p, "damage @p 2 minecraft:thrown by @e[type=snowball,limit=1]");
+    });
+    assert_eq!(by_command, "death.fell.assist(S3;entity.minecraft.snowball)", "its own author, whatever it is");
+    let armed = hurt_then_falls(&mut p, |p| {
+        let _ = run(p, "summon armor_stand 12.5 -60 4.5 {equipment:{mainhand:{id:\"stick\",components:{custom_name:\"Bob\"}}}}");
+        command(p, "damage @p 2 minecraft:mob_attack by @e[type=armor_stand,limit=1]");
+    });
+    assert!(armed.starts_with("death.fell.assist.item(S3;entity.minecraft.armor_stand;"), "{armed}");
+}
+
+/// A potion, a cloud, a snowball, a shulker bullet, a rocket, a TNT nobody is behind have no author:
+/// the fall that follows names nothing.
+#[test]
+fn a_thing_of_nobody_does_not_doom_to_fall() {
+    let (mut p, _dir) = new_world("cp09-not-doomed");
+    let harming = "{id:\"minecraft:splash_potion\",components:{\"minecraft:potion_contents\":\"minecraft:harming\"}}";
+    for what in [
+        format!("splash_potion 0.5 -57 0.5 {{Motion:[0.0,-0.5,0.0],Item:{harming}}}"),
+        "area_effect_cloud 0.5 -60 0.5 {Radius:3f,Duration:40,WaitTime:0,potion_contents:\"minecraft:harming\"}".into(),
+        "tnt 0.5 -60 5.5 {fuse:1s}".into(),
+    ] {
+        let said = hurt_then_falls(&mut p, |p| {
+            command(p, &format!("summon {what}"));
+            for _ in 0..40 {
+                if p.s.life.vit.health < 20.0 {
+                    break;
+                }
+                p.s.tick += 1;
+                p.s.game_tick();
+            }
+            clear(p);
+        });
+        assert_eq!(said, "death.fell.killer(S3)", "{what}");
+    }
+    for (ty, kind) in [
+        ("minecraft:thrown", PKind::Snowball),
+        ("minecraft:mob_projectile", PKind::ShulkerBullet),
+        ("minecraft:fireworks", PKind::Firework),
+    ] {
+        let said = hurt_then_falls(&mut p, |p| {
+            let thing = p.s.test_proj(kind);
+            assert!(p.s.proj_damage(&thing, Ent::Player, ty, 3.0, None, (1.0, 0.0)));
+        });
+        assert_eq!(said, "death.fell.killer(S3)", "{ty}");
+    }
+}
+
+/// The same rule tells the fall of a pet.
+#[test]
+fn a_pet_is_doomed_to_fall_by_an_arrow_not_by_a_snowball() {
+    let (mut p, _dir) = new_world("cp09-pet-doomed");
+    let owner = mine(&p);
+    for (kind, ty, message) in [
+        (PKind::Arrow, "minecraft:arrow", "death.fell.assist(entity.minecraft.wolf;entity.minecraft.arrow)"),
+        (PKind::Snowball, "minecraft:thrown", "death.fell.killer(entity.minecraft.wolf)"),
+    ] {
+        let _ = run(&mut p, &format!("summon wolf 6.5 -60 6.5 {{NoAI:1b,Health:8f,{owner}}}"));
+        let wolf = p.s.mobs.list.iter().find(|m| m.alive()).expect("a wolf").id;
+        let thing = p.s.test_proj(kind);
+        assert!(p.s.proj_damage(&thing, Ent::Mob(wolf), ty, 1.0, None, (1.0, 0.0)));
+        let _ = p.take_events();
+        let k = p.s.mob_index(wolf).expect("still there");
+        let mut m = p.s.mobs.list.take(k).expect("still there");
+        (m.fall_distance, m.damage_cooldown) = (30.0, 0);
+        assert!(p.s.mob_hurt(&mut m, "minecraft:fall", 50.0, None, None));
+        p.s.mobs.list.put(k, m);
+        let said = p.take_events().iter().find_map(|e| match e {
+            Event::Chat { component, .. } => Some(words(component)),
+            _ => None,
+        });
+        assert_eq!(said.as_deref(), Some(message));
+    }
+}
+
+/// A movement sent back leaves what the server knew of the player's movement.
+#[test]
+fn a_refused_movement_is_not_a_known_movement() {
+    let (mut p, _dir) = new_world("cp09-refused-known");
+    let _ = run(&mut p, "fill 2 -60 -3 2 -50 3 stone");
+    (p.s.teleport, p.s.pos, p.s.last_good) = (None, [0.5, G, 0.5], [0.5, G, 0.5]);
+    p.s.proj_player.known_move = [0.1, 0.0, 0.0];
+    moves(&mut p, Some([4.5, G, 0.5]), None, true);
+    assert!(p.s.teleport.is_some(), "setup: refused");
+    assert_eq!(p.s.proj_player.known_move, [0.1, 0.0, 0.0]);
+    p.s.handle(Input::TickEnd);
+    assert_eq!(p.s.proj_player.known_move, [0.0; 3], "nothing moved in that tick of the client");
+}
+
+/// Through a portal which turns the player, the momentum turns as well.
+#[test]
+fn a_portal_that_turns_the_player_turns_its_momentum() {
+    let (mut p, _dir) = new_world("cp09-turned");
+    p.s.yaw = 0.0;
+    p.s.proj_player.known_move = [0.0, -0.2, 0.3];
+    let kept = crate::dims::rel::DELTA | crate::dims::rel::X_ROT;
+    p.s.send_relative_teleport([4.5, G, 0.5], 90.0, 0.0, kept);
+    let v = p.s.mobs.player_vel;
+    assert!((v[0] + 0.3).abs() < 1.0e-6 && v[1] == -0.2 && v[2].abs() < 1.0e-6, "forward still: {v:?}");
+}
+
+/// Each movement told on soul sand slows the velocity the server holds for the player, as walking
+/// there does. Before: only the server's own tick did.
+#[test]
+fn a_told_movement_on_soul_sand_slows() {
+    let (mut p, _dir) = new_world("cp09-told-end");
+    let _ = run(&mut p, "setblock 0 -61 5 soul_sand");
+    let mut left = |from: [f64; 3], to: [f64; 3], vel: [f64; 3]| {
+        (p.s.teleport, p.s.pos, p.s.last_good, p.s.on_ground) = (None, from, from, from[1] == G);
+        p.s.mobs.player_vel = vel;
+        moves(&mut p, Some(to), None, true);
+        assert!(p.s.teleport.is_none(), "setup: accepted");
+        p.s.mobs.player_vel
+    };
+    assert_eq!(left([0.5, G, 0.5], [0.5, G, 0.6], [0.5, 0.0, 0.5]), [0.5, 0.0, 0.5], "grass");
+    let slowed = left([0.5, G, 5.4], [0.5, G, 5.5], [0.5, 0.0, 0.5]);
+    let factor = f64::from(0.4f32);
+    assert_eq!(slowed, [0.5 * factor, 0.0, 0.5 * factor], "soul sand");
+}
+
+/// Its eyes under water, the player gets off its horse during its own tick: it stays on the seat until
+/// its client accepts where it is set down.
+#[test]
+fn a_player_whose_horse_dives_stays_on_the_seat_until_its_client_accepts() {
+    let (mut p, _dir) = new_world("cp09-dive");
+    let _ = run(&mut p, "summon horse 4.5 -60 4.5 {Tame:1b,NoAI:1b}");
+    command(&mut p, "ride @p mount @e[type=horse,limit=1]");
+    p.s.teleport = None;
+    p.s.game_tick();
+    p.s.tick += 1;
+    let seat = p.s.pos;
+    let _ = run(&mut p, "fill 3 -60 3 5 -56 5 water");
+    p.s.riding_player_tick();
+    assert!(!p.s.player_riding_any(), "setup: got off");
+    let (_, down, _) = p.s.teleport.expect("set down");
+    assert_ne!(down, seat, "setup: elsewhere");
+    assert_eq!(p.s.pos, seat);
+    accept(&mut p);
+    assert_eq!(p.s.pos, down);
+}

@@ -1,0 +1,123 @@
+# A long fall just after a blow: told as the doing of what struck when it is its own author (arrow, trident, fireball nobody shot,
+# anvil, entity of a command), of nobody when it has none (potion, cloud, TNT). Nothing falls straight: the push needs a side.
+# Seeds put back each time: the player which respawns takes one in the game, none here.
+region 4 -61 4 12 -54 12
+random mid
+seed 23
+tp AgentS6 8.3 -60 8.5
+summon minecraft:arrow 8.5 -56.5 8.4 {Motion:[0.0,-1.0,0.05],damage:1.0d}
+tick 6
+kill @e[type=!minecraft:player]
+setblock 8 -60 8 minecraft:air
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+kill @e[type=!minecraft:player]
+client respawn
+tick 3
+seed 23
+tp AgentS6 8.3 -60 8.5
+summon minecraft:spectral_arrow 8.5 -56.5 8.4 {Motion:[0.0,-1.0,0.05],damage:1.0d,CustomName:"Bob"}
+tick 6
+kill @e[type=!minecraft:player]
+setblock 8 -60 8 minecraft:air
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+kill @e[type=!minecraft:player]
+client respawn
+tick 3
+seed 23
+tp AgentS6 8.3 -60 8.5
+summon minecraft:trident 8.5 -56.5 8.4 {Motion:[0.0,-1.0,0.05]}
+tick 6
+kill @e[type=!minecraft:player]
+setblock 8 -60 8 minecraft:air
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+kill @e[type=!minecraft:player]
+client respawn
+tick 3
+seed 23
+tp AgentS6 8.3 -60 8.5
+summon minecraft:small_fireball 8.5 -57.0 8.4 {Motion:[0.0,-0.5,0.05]}
+tick 8
+kill @e[type=!minecraft:player]
+setblock 8 -60 8 minecraft:air
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+kill @e[type=!minecraft:player]
+client respawn
+tick 3
+seed 19
+tp AgentS6 8.3 -60 8.5
+setblock 8 -55 8 minecraft:anvil
+tick 25
+kill @e[type=!minecraft:player]
+setblock 8 -60 8 minecraft:air
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+kill @e[type=!minecraft:player]
+client respawn
+tick 3
+seed 23
+tp AgentS6 8.3 -60 8.5
+summon minecraft:splash_potion 8.5 -57.0 8.4 {Motion:[0.0,-0.5,0.05],Item:{id:"minecraft:splash_potion",components:{"minecraft:potion_contents":"minecraft:harming"}}}
+tick 8
+kill @e[type=!minecraft:player]
+setblock 8 -60 8 minecraft:air
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+kill @e[type=!minecraft:player]
+client respawn
+tick 3
+seed 23
+tp AgentS6 8.3 -60 8.5
+summon minecraft:area_effect_cloud 8.5 -60 8.2 {Radius:1f,Duration:12,WaitTime:0,potion_contents:"minecraft:harming"}
+tick 8
+kill @e[type=!minecraft:player]
+setblock 8 -60 8 minecraft:air
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+kill @e[type=!minecraft:player]
+client respawn
+tick 3
+seed 23
+tp AgentS6 8.3 -60 8.5
+summon minecraft:tnt 8.5 -60 13.5 {fuse:1s}
+tick 3
+kill @e[type=!minecraft:player]
+setblock 8 -60 8 minecraft:air
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+kill @e[type=!minecraft:player]
+client respawn
+tick 3
+seed 23
+tp AgentS6 8.3 -60 8.5
+summon minecraft:snowball 5.5 -56 5.5 {NoGravity:1b}
+damage AgentS6 2 minecraft:thrown by @e[type=snowball,limit=1]
+tick 2
+kill @e[type=!minecraft:player]
+setblock 8 -60 8 minecraft:air
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+kill @e[type=!minecraft:player]
+client respawn
+tick 3
