@@ -102,6 +102,7 @@ pub struct Player {
     pitch: f32,
     /// Blocks a tick.
     walk: [f64; 3],
+    on_ground: bool,
     keys: u8,
     keys_sent: u8,
     sprint: bool,
@@ -126,6 +127,7 @@ impl Player {
             yaw: 0.0,
             pitch: 0.0,
             walk: [0.0; 3],
+            on_ground: true,
             keys: 0,
             keys_sent: 0,
             sprint: false,
@@ -224,16 +226,17 @@ impl Player {
                 link.send_player_command(if self.sprint { 1 } else { 2 })?;
                 self.sprint_sent = self.sprint;
             }
-            if let Some(m) = self.sync.tick(self.pos, self.yaw, self.pitch, true, false) {
-                link.send_move(m, true, false)?;
+            if let Some(m) = self.sync.tick(self.pos, self.yaw, self.pitch, self.on_ground, false) {
+                link.send_move(m, self.on_ground, false)?;
             }
         }
         link.send_tick_end()
     }
 
-    /// Takes in what the player does from the next tick on: `walk DX DY DZ` (blocks a tick, on the
-    /// ground; nothing holds the player back), `look YAW PITCH`, `keys N` (`Link::send_input`),
-    /// `sprint 1` or `sprint 0` (told, its walk is not changed).
+    /// Takes in what the player does from the next tick on: `walk DX DY DZ` (blocks a tick; nothing
+    /// holds the player back), `ground 0` or `ground 1` (whether it says it stands on something: going
+    /// up as it stops doing so is a jump), `look YAW PITCH`, `keys N` (`Link::send_input`), `sprint 1`
+    /// or `sprint 0` (told, its walk is not changed).
     pub fn act(&mut self, line: &str) -> Result<(), String> {
         let words: Vec<&str> = line.split_whitespace().collect();
         let numbers: Option<Vec<f64>> = words.iter().skip(1).map(|w| w.parse().ok()).collect();
@@ -242,7 +245,8 @@ impl Player {
             (Some("look"), Some(&[yaw, pitch])) => (self.yaw, self.pitch) = (yaw as f32, pitch as f32),
             (Some("keys"), Some(&[keys])) if (0.0..256.0).contains(&keys) => self.keys = keys as u8,
             (Some("sprint"), Some(&[on])) if on == 0.0 || on == 1.0 => self.sprint = on == 1.0,
-            _ => return Err(format!("{line}: walk DX DY DZ, look YAW PITCH, keys N or sprint 0/1 expected")),
+            (Some("ground"), Some(&[on])) if on == 0.0 || on == 1.0 => self.on_ground = on == 1.0,
+            _ => return Err(format!("{line}: walk DX DY DZ, ground 0/1, look YAW PITCH, keys N or sprint 0/1 expected")),
         }
         Ok(())
     }

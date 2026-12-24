@@ -1,4 +1,4 @@
-# A guest gets effects, attributes and other modes by commands; the first player and another guest see it.
+# A guest gets effects, attributes and other modes by commands, and is hurt; the first player and another guest see it.
 gamerule advance_weather false
 gamerule spawn_mobs false
 gamerule random_tick_speed 0
@@ -28,9 +28,24 @@ attribute Changed minecraft:scale base set 1.5
 tick 4
 attribute Changed minecraft:scale base reset
 tick 5
+damage Changed 3 minecraft:generic
+tick 25
+damage Changed 3 minecraft:generic
+tick 25
+damage Changed 3 minecraft:player_attack by Watcher
+tick 25
 gamemode creative Changed
 tick 5
 gamemode spectator Changed
 tick 5
+# The others stop seeing a spectator, and see the player again, when it moves.
+guest Changed walk 0.1 0 0
+tick 3
+guest Changed walk 0 0 0
+tick 5
 gamemode survival Changed
+tick 5
+guest Changed walk 0.1 0 0
+tick 3
+guest Changed walk 0 0 0
 tick 10

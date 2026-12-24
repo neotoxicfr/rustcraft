@@ -29,11 +29,24 @@ tick 5
 guest Walker walk 0 0 0
 guest Walker keys 32
 tick 10
+# Two jumps nine ticks apart: one on each parity of the tracker.
 guest Walker keys 16
+guest Walker ground 0
 guest Walker walk 0 0.4 0
 tick 3
 guest Walker walk 0 -0.4 0
+tick 2
+guest Walker ground 1
+tick 1
+guest Walker walk 0 0 0
 tick 3
+guest Walker ground 0
+guest Walker walk 0 0.4 0
+tick 3
+guest Walker walk 0 -0.4 0
+tick 2
+guest Walker ground 1
+tick 1
 guest Walker walk 0 0 0
 guest Walker keys 0
 # Longer than a minute of the tracker: a player at rest is told again.

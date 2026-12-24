@@ -35,8 +35,9 @@ client only accepts teleports: it stays where it was put, even in the air, and o
     guest NAME join           a player comes by the network. Its client is Rustcraft's, played step by step
                               (`crates/rc-client/examples/scripted.rs`): both sides of a comparison are asked
                               the same things. It comes into the world with the next tick
-    guest NAME walk DX DY DZ  from the next tick on, it moves by so much a tick, on the ground, whatever stands
-                              in its way; `0 0 0` stops it
+    guest NAME walk DX DY DZ  from the next tick on, it moves by so much a tick, whatever stands in its way;
+                              `0 0 0` stops it
+    guest NAME ground 0       it says it stands on nothing any more (a jump if it goes up), until ground 1
     guest NAME look YAW PITCH, keys N (the bits of the keys held), sprint 1 (or 0)
     guest NAME leave
     settle N                  N ticks, not recorded

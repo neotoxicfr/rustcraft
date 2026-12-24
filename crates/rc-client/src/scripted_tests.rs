@@ -89,7 +89,14 @@ fn in_its_world_it_walks_once_its_chunk_is_there() {
     let turned = ["> play player_input", "> play player_command", "> play move_player_rot", "> play client_tick_end"];
     assert_eq!(names(&mut player), turned);
     assert_eq!(names(&mut player), ["> play client_tick_end"]);
-    for line in ["walk 1 2", "keys 256", "sprint 2", "look a b", "dance"] {
+    // A jump says so, the way up with it; the landing too.
+    for (lines, name, flags) in [(["ground 0", "walk 0 0.4 0"], "move_player_pos", "00"), (["ground 1", "walk 0 0 0"], "move_player_status_only", "01")] {
+        lines.iter().for_each(|line| player.act(line).expect(line));
+        let told = player.tick().expect("tick").0;
+        let said = told.lines().next().expect("a packet");
+        assert!(said.starts_with(&format!("> play {name} ")) && said.ends_with(flags), "{told}");
+    }
+    for line in ["walk 1 2", "keys 256", "ground 2", "sprint 2", "look a b", "dance"] {
         assert!(player.act(line).is_err(), "{line}");
     }
 }
