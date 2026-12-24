@@ -213,6 +213,25 @@ fn one_family_goes_without_the_other() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The frame draws the entities by halves, the cracks of the models between the two: what hides the water in a boat, which
+/// the game draws last, is in the second one. Drawn first here, it hides the inside of the boat.
+#[test]
+fn the_second_half_hides_the_water_in_a_boat() {
+    let Some(mut k) = kit() else { return };
+    let boat = spawn(&k, "oak_boat", 24, close);
+    let mut drawn = |halves: &'static [Half]| {
+        k.draw(&boat);
+        super::tests_frame_rules::pass_drawn_by(&mut k, &[255; 64 * 64 * 4], FORMAT, |k, _| {
+            let r = &k.r;
+            move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| halves.iter().for_each(|&half| r.draw(pass, half))
+        })
+    };
+    let whole = drawn(&[Half::Both]);
+    assert_eq!(compared(&whole, &drawn(&[Half::Solid, Half::Blended])).1, 0);
+    let (pixels, hidden) = compared(&whole, &drawn(&[Half::Blended, Half::Solid]));
+    assert!(pixels > 40 && hidden > 40, "{pixels} pixels, {hidden} hidden");
+}
+
 /// Places of the glint on the needle side of a compass, by hand: the place in the model, divided by what the item is
 /// scaled by in the hand (0.75) or in a screen (0.5), over 128. The middle of the image is in the middle of the block.
 #[test]

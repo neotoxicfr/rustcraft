@@ -109,7 +109,11 @@ pub(super) fn by_the_packs(
         packs.draws.upload(&queue, &mut crate::render::upload::Uploader::new(&device, false));
         let (r, packs) = (&k.r, &*packs);
         move |camera: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
-            Part::World => r.draw_with_packs(packs, (0, Half::Both), camera, pass),
+            // Like the frame, which draws the cracks of the models between the two.
+            Part::World => {
+                r.draw_with_packs(packs, (0, Half::Solid), camera, pass);
+                r.draw_with_packs(packs, (0, Half::Blended), camera, pass);
+            }
             Part::Hand => r.draw_with_packs(packs, (1, Half::Both), camera, pass),
             Part::Screen => r.draw_with_packs(packs, (3, Half::Both), camera, pass),
             Part::Silhouettes => {
