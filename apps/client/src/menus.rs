@@ -577,7 +577,7 @@ fn current_int(key: &str, o: &Options, k: Sk) -> i32 {
         Sk::Mul(_, _, m) => o.i(key) / m,
         Sk::Div(_, _, d) => (o.f(key) * d) as i32,
         Sk::Fov => o.fov(),
-        Sk::Wheel => (o.f(key).log10() * 100.0).floor() as i32,
+        Sk::Wheel => crate::options::wheel_step(o.f(key)),
         Sk::Preset => PRESET_NAMES.iter().position(|p| *p == o.s(key)).unwrap_or(1) as i32,
         Sk::Modes => crate::video::mode_index(o.s(key)),
         Sk::Unit | Sk::Square => 0,

@@ -282,6 +282,22 @@ fn sliders_show_the_step_they_stand_on() {
     }
 }
 
+/// Every step of the wheel, and what lies between two, reads like the game. The C library of Windows
+/// gives its logarithms to the last bit (checked on the 301 steps with its Java runtime).
+#[test]
+fn wheel_steps_read_like_the_game() {
+    let read = |hundredths: f64| crate::options::wheel_step(10f64.powf(hundredths / 100.0));
+    for n in -200..=100 {
+        assert!([n, n - 1].contains(&read(f64::from(n))), "step {n}");
+        assert_eq!(read(f64::from(n) + 0.5), n, "above step {n}");
+        if cfg!(windows) {
+            let v = 10f64.powf(f64::from(n) / 100.0);
+            assert_eq!(read(f64::from(n)), (v.log10() * 100.0).floor() as i32, "step {n}");
+        }
+    }
+    assert_eq!([read(-112.0), read(29.0), read(30.0), read(58.0)], [-113, 28, 30, 57]);
+}
+
 /// Directional audio: the sound engine restarts at each change, never at the first pass, and the
 /// tooltip follows the state.
 #[test]
