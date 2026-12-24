@@ -104,6 +104,8 @@ pub struct Player {
     walk: [f64; 3],
     keys: u8,
     keys_sent: u8,
+    sprint: bool,
+    sprint_sent: bool,
     sync: PositionSync,
 }
 
@@ -126,6 +128,8 @@ impl Player {
             walk: [0.0; 3],
             keys: 0,
             keys_sent: 0,
+            sprint: false,
+            sprint_sent: false,
             sync: PositionSync::default(),
         })
     }
@@ -216,6 +220,10 @@ impl Player {
                 link.send_input(self.keys)?;
                 self.keys_sent = self.keys;
             }
+            if self.sprint != self.sprint_sent {
+                link.send_player_command(if self.sprint { 1 } else { 2 })?;
+                self.sprint_sent = self.sprint;
+            }
             if let Some(m) = self.sync.tick(self.pos, self.yaw, self.pitch, true, false) {
                 link.send_move(m, true, false)?;
             }
@@ -224,7 +232,8 @@ impl Player {
     }
 
     /// Takes in what the player does from the next tick on: `walk DX DY DZ` (blocks a tick, on the
-    /// ground; nothing holds the player back), `look YAW PITCH`, `keys N` (`Link::send_input`).
+    /// ground; nothing holds the player back), `look YAW PITCH`, `keys N` (`Link::send_input`),
+    /// `sprint 1` or `sprint 0` (told, its walk is not changed).
     pub fn act(&mut self, line: &str) -> Result<(), String> {
         let words: Vec<&str> = line.split_whitespace().collect();
         let numbers: Option<Vec<f64>> = words.iter().skip(1).map(|w| w.parse().ok()).collect();
@@ -232,7 +241,8 @@ impl Player {
             (Some("walk"), Some(&[x, y, z])) => self.walk = [x, y, z],
             (Some("look"), Some(&[yaw, pitch])) => (self.yaw, self.pitch) = (yaw as f32, pitch as f32),
             (Some("keys"), Some(&[keys])) if (0.0..256.0).contains(&keys) => self.keys = keys as u8,
-            _ => return Err(format!("{line}: walk DX DY DZ, look YAW PITCH or keys N expected")),
+            (Some("sprint"), Some(&[on])) if on == 0.0 || on == 1.0 => self.sprint = on == 1.0,
+            _ => return Err(format!("{line}: walk DX DY DZ, look YAW PITCH, keys N or sprint 0/1 expected")),
         }
         Ok(())
     }

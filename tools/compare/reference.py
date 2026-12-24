@@ -37,7 +37,7 @@ client only accepts teleports: it stays where it was put, even in the air, and o
                               the same things. It comes into the world with the next tick
     guest NAME walk DX DY DZ  from the next tick on, it moves by so much a tick, on the ground, whatever stands
                               in its way; `0 0 0` stops it
-    guest NAME look YAW PITCH, keys N (the bits of the keys held)
+    guest NAME look YAW PITCH, keys N (the bits of the keys held), sprint 1 (or 0)
     guest NAME leave
     settle N                  N ticks, not recorded
     tick N (or wait N)        N ticks, recorded

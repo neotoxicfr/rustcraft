@@ -182,7 +182,7 @@ class SceneList(InFolder):
 
 class Game(InFolder):
     def test_a_game_which_dies_leaves_no_half_record(self):
-        def dies(log, *args, scenes):
+        def dies(log, *args, scenes, guest):
             for line in scenes.splitlines():
                 Path(line.split("\t")[0]).write_text("0 b 0 0 0 minecraft:air\n")
             yield ["scene", str(self.dir / "out/whole.txt"), "ok", "1", "0.10"]

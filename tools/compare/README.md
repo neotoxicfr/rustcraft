@@ -40,7 +40,7 @@ worlds: every file, blocks and biomes cell by cell.
 
 ## Packets
 
-A scene can call guests (`guest NAME join`, then `walk`, `look`, `keys`, `leave`): players who come by the network
+A scene can call guests (`guest NAME join`, then `walk`, `look`, `keys`, `sprint`, `leave`): players who come by the network
 while the first player stays there. Their packets, from the first of the login to the last, both ways, go to the
 record, whole and decompressed, and are compared to the last byte. Their client is Rustcraft's own on both sides
 (`rc_client::scripted`): the connection of the game delivered, without its socket, its threads and its clock, driven

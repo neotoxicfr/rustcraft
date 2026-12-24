@@ -83,12 +83,13 @@ fn in_its_world_it_walks_once_its_chunk_is_there() {
     let first = ["> play player_loaded", "> play move_player_pos", "> play client_tick_end"];
     assert_eq!(names(&mut player), first);
     assert_eq!(player.pos, [0.5, 0.0, 0.0]);
-    for line in ["look 90 10", "keys 1", "walk 0 0 0"] {
+    for line in ["look 90 10", "keys 1", "sprint 1", "walk 0 0 0"] {
         player.act(line).expect(line);
     }
-    assert_eq!(names(&mut player), ["> play player_input", "> play move_player_rot", "> play client_tick_end"]);
+    let turned = ["> play player_input", "> play player_command", "> play move_player_rot", "> play client_tick_end"];
+    assert_eq!(names(&mut player), turned);
     assert_eq!(names(&mut player), ["> play client_tick_end"]);
-    for line in ["walk 1 2", "keys 256", "look a b", "dance"] {
+    for line in ["walk 1 2", "keys 256", "sprint 2", "look a b", "dance"] {
         assert!(player.act(line).is_err(), "{line}");
     }
 }
