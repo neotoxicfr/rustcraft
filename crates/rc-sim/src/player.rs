@@ -33,18 +33,25 @@ impl Clone for Stack {
 }
 
 impl Stack {
+    /// `None`: no stack there, or one of an item this version does not have, which the game loses.
     pub fn from_nbt(v: &Nbt) -> Option<Stack> {
         let id = v.get("id")?.as_str()?;
         let id = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
         let count = int(v, "count").unwrap_or(1) as i32;
         // Components in the form the game keeps them, one it refuses lost alone; then the patch
         // reduced to the differences from the prototype, like the game on each application of a patch.
-        (count > 0 && id != "minecraft:air").then(|| {
-            let components = v.get("components").and_then(|c| rc_commands::component_value::patch(c, None).value);
+        (count > 0 && crate::items::exists(&id)).then(|| {
+            let known = crate::items::known_items();
+            let components = v.get("components").and_then(|c| rc_commands::component_value::patch(c, known).value);
             let mut s = Stack { id, count, components };
             crate::items::normalize_patch(&mut s);
             s
         })
+    }
+
+    /// Whether `from_nbt(v)` would give a stack, told without building it.
+    pub fn readable(v: &Nbt) -> bool {
+        int(v, "count").unwrap_or(1) as i32 > 0 && v.get("id").and_then(Nbt::as_str).is_some_and(crate::items::exists)
     }
 
     /// Whether `from_nbt(v)` would give exactly `held`, told without building the stack (an open
@@ -52,7 +59,7 @@ impl Stack {
     /// not written like those of `held` (which are in the game's form), only the decoding can tell.
     pub fn decodes_to(v: &Nbt, held: Option<&Stack>) -> Option<bool> {
         let count = int(v, "count").unwrap_or(1) as i32;
-        let id = v.get("id").and_then(Nbt::as_str).filter(|&id| count > 0 && id != "minecraft:air");
+        let id = v.get("id").and_then(Nbt::as_str).filter(|&id| count > 0 && crate::items::exists(id));
         let (Some(id), Some(held)) = (id, held) else { return Some(id.is_none() && held.is_none()) };
         if !id.contains(':') {
             return None;
@@ -178,8 +185,14 @@ impl PlayerData {
     /// brought to this version; the player does not enter the world, for the file would be written
     /// over at the next save.
     pub fn read(world: &Path, uuid: u128) -> Result<PlayerData, Error> {
+        PlayerData::read_as(world, uuid, uuid)
+    }
+
+    /// The file of `owner`, taken over by the player `uuid`, under whose name it is then saved: the host
+    /// of a world that another account played last, or that knows its player by no identifier.
+    pub fn read_as(world: &Path, owner: u128, uuid: u128) -> Result<PlayerData, Error> {
         let dir = world.join("players").join("data");
-        let name = nbtio::uuid_text(uuid);
+        let name = nbtio::uuid_text(owner);
         let path = dir.join(format!("{name}.dat"));
         let root = nbtio::read_dat(&path)
             .or_else(|_| {
@@ -202,6 +215,11 @@ impl PlayerData {
                 }
             }
         }
+        let worn = if let Some(Nbt::Compound(worn)) = root.get("equipment") { &worn[..] } else { &[] };
+        let bags = list(root.get("Inventory")).iter().chain(list(root.get("EnderItems")));
+        for stack in bags.chain(worn.iter().map(|(_, s)| s)) {
+            crate::items::tell_unknown("player", stack);
+        }
         crate::effects::take_saved_modifiers(&mut root);
         let mut slots = vec![None; PLAYER_SLOTS];
         for s in list(root.get("Inventory")) {
@@ -216,7 +234,7 @@ impl PlayerData {
         }
         let ab = root.get("abilities");
         Ok(PlayerData {
-            path,
+            path: dir.join(format!("{}.dat", nbtio::uuid_text(uuid))),
             exists,
             dimension: root.get("Dimension").and_then(Nbt::as_str).map(str::to_owned),
             pos: f64s::<3>(root.get("Pos")),

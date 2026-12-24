@@ -107,10 +107,10 @@ impl Gui {
         }
     }
 
-    /// Height of the image that the models of the frame are drawn in; `None`: they go straight to the screen.
-    pub fn rows_of_models(&self, device: &wgpu::Device) -> Option<u32> {
+    /// Size of the image that the models of the frame are drawn in; `None`: they go straight to the screen.
+    pub fn size_of_models(&self, device: &wgpu::Device) -> Option<(u32, u32)> {
         let shown = self.packs.as_ref()?.asides.shown[Aside::Models as usize].as_ref()?;
-        Some(shown.size(device, self.scale).1)
+        Some(shown.size(device, self.scale))
     }
 
     /// Draws the models with `draw`, up to the edges of their place.
@@ -286,7 +286,7 @@ fn record_slices(slices: &[Slice], size: (u32, u32), scale: f32, shaders: &mut P
     draws.set(Block::Projection(Mat4::from_translation(Vec3::new(-1.0, 1.0, 0.5)) * units));
     draws.set(Block::Transforms(Transforms::default()));
     draws.set(Block::Fog(None));
-    draws.set(Block::TargetHeight(size.1));
+    draws.aim(Some(size));
     draws.new_batch();
     for slice in slices {
         let vertices = |corners: &[[f32; 2]], argb: u32| -> Vec<vertices::Vertex> {

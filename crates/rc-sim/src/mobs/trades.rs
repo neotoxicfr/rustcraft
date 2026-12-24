@@ -49,7 +49,7 @@ impl Cost {
 
     fn from_nbt(v: &Nbt) -> Option<Cost> {
         Some(Cost {
-            id: v.get("id")?.as_str()?.to_owned(),
+            id: v.get("id")?.as_str().filter(|id| crate::items::exists(id))?.to_owned(),
             count: crate::nbtio::int(v, "count").unwrap_or(1) as i32,
             components: v.get("components").and_then(|c| rc_commands::component_value::patch(c, None).value),
         })

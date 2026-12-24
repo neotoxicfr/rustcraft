@@ -95,7 +95,7 @@ on this block; as a spectator only for blocks with a menu.
   surround it, one or three are full, or two diagonally; consecutive aligned edges are
   merged.
 - Black color with alpha 102 (0.4); thickness max(2.5, window width / 1920 × 2.5) pixels.
-  High contrast option: black 7 px pass then color 0xFF57FFE1 (not tracked here).
+  High contrast option: black 7 px pass then color 0xFF57FFE1, both opaque.
 - Line drawn as a quadrilateral in screen space: each end projected, normalized screen
   direction, perpendicular offset of ± thickness / 2 pixels; the view is shrunk towards the
   camera by (1 − 1/256)(1 − 1/4096) to come in front of the faces: the line shader's own

@@ -346,6 +346,7 @@ pub(crate) fn load(
     progress.step("resources: sky, fonts, language, items");
     let t_ent = Instant::now();
     let mut entity_textures = entity_render::EntityTextures::load(&assets, &items.sprites)
+        .with_item_names(&items.sprite_names)
         .with_item_animations(&items.animations, &items.frames)
         .with_blocks(models.clone(), &textures);
     eprintln!(
@@ -421,7 +422,7 @@ pub(crate) fn load(
         [
             "entity/beacon/beacon_beam",
             "entity/end_portal/end_gateway_beam",
-            "entity/end_portal/end_sky",
+            "environment/end_sky",
             "entity/end_portal/end_portal",
         ]
         .map(tex),

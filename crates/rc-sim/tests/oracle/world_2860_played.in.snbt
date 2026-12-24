@@ -220,6 +220,31 @@
         EnderItems: [{Slot: 4b, id: "minecraft:pig_spawn_egg", Count: 1b, tag: {EntityTag: {id: "minecraft:cow", Age: -100}}}]
     },
     "data/idcounts.dat": {DataVersion: 2860, data: {map: 0}},
+    "data/Monument.dat": {
+        data: {
+            Features: {
+                "[0,0]": {
+                    id: "Monument",
+                    ChunkX: 0,
+                    ChunkZ: 0,
+                    Children: [{id: "OMB", BB: [I; -29, 39, -29, 28, 61, 28], O: 0, GD: 0}]
+                }
+            }
+        }
+    },
+    "data/Temple.dat": {
+        data: {
+            Features: {
+                "[9,3]": {
+                    id: "Temple",
+                    ChunkX: 9,
+                    ChunkZ: 3,
+                    Children: [{id: "TeDP", BB: [I; 144, 64, 48, 164, 78, 68], O: 0, GD: 0}]
+                }
+            }
+        }
+    },
+    "data/Mineshaft.dat": {DataVersion: 1343, data: {Features: {}}},
     "data/chunks.dat": {DataVersion: 2860, data: {Forced: [L; 0, 4294967297]}},
     "DIM-1/region/r.0.0.mca": {
         "0 0": {

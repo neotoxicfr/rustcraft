@@ -1,0 +1,334 @@
+//! Small things of the world by the shaders of packs: clouds, border of the world, lines, debug displays, leashes, beams,
+//! portals, cracks and lightning. What each one looks like stays where our own drawing has it; here are the vertices, the
+//! order and the values that the game gives for it.
+
+use std::sync::Arc;
+
+use glam::{Mat4, Vec3};
+use rc_pack_shaders::TEXELS_PER_ROW;
+use wgpu::util::DeviceExt;
+
+use super::draws::{Layer, Sampling, Texture, Vertices};
+use super::images::{BEAMS, CRACKS, END_SKY, FORCE_FIELD, PORTAL};
+use super::pipelines::{Family, PackShaders, Pencils};
+use super::uniforms::{Block, Transforms};
+use super::vertices::Vertex;
+use crate::block_fx::{BeamVertex, FxFrame, PortalVertex};
+use crate::crack::{Cracking, Cracks};
+use crate::debug_render::{DebugLines, Segment};
+use crate::entity_render::EntityRenderer;
+use crate::leash::{ROPE_VERTICES, strip};
+use crate::outline::{Outline, line_width};
+use crate::sky::Sky;
+use crate::sky_mesh::{CloudKey, CloudMap, cloud_bytes};
+use crate::weather_render::Wall;
+
+/// Where the world is seen from.
+#[derive(Clone, Copy)]
+pub(crate) struct View<'a> {
+    /// Of the camera.
+    pub rotation: Mat4,
+    /// Place of the eyes among the things to draw.
+    pub eye: Vec3,
+    pub fog: &'a rc_env::Fog,
+}
+
+/// Images that the frame itself makes for them, kept from one frame to the next.
+#[derive(Default)]
+pub(crate) struct Made {
+    clouds: Option<CloudImage>,
+    /// Of the light levels.
+    levels: Option<wgpu::TextureView>,
+}
+
+/// Faces of the clouds, as the programs read them.
+struct CloudImage {
+    of: (Arc<CloudMap>, CloudKey),
+    faces: u32,
+    view: wgpu::TextureView,
+}
+
+impl CloudImage {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, map: &Arc<CloudMap>, key: CloudKey) -> CloudImage {
+        let mut bytes = cloud_bytes(map, &key);
+        let faces = bytes.len() as u32 / 3;
+        let rows = (bytes.len() as u32).div_ceil(TEXELS_PER_ROW).max(1);
+        bytes.resize((rows * TEXELS_PER_ROW) as usize, 0);
+        let desc = wgpu::TextureDescriptor {
+            label: Some("cloud faces for a pack"),
+            size: wgpu::Extent3d { width: TEXELS_PER_ROW, height: rows, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Sint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        };
+        let texture = device.create_texture_with_data(queue, &desc, Default::default(), bytemuck::cast_slice(&bytes));
+        CloudImage { of: (map.clone(), key), faces, view: texture.create_view(&Default::default()) }
+    }
+}
+
+/// Of a face made of two triangles, one after the other.
+const CORNERS: [usize; 4] = [0, 1, 2, 5];
+const FULL_LIGHT: [i16; 2] = [240; 2];
+
+fn quads<T: Copy>(triangles: &[T]) -> impl Iterator<Item = [T; 4]> {
+    triangles.as_chunks::<6>().0.iter().map(|face| CORNERS.map(|corner| face[corner]))
+}
+
+/// Each end of a line twice, with a way along the line for each end: the program makes it as thick as `line_width`.
+pub(super) fn line(a: Vec3, b: Vec3, along: [Vec3; 2], color: [u8; 4], line_width: f32) -> [Vertex; 4] {
+    let end = |p: Vec3, way: Vec3| Vertex {
+        position: p.to_array(),
+        normal: way.to_array(),
+        color,
+        line_width,
+        ..Default::default()
+    };
+    [end(a, along[0]), end(a, along[0]), end(b, along[1]), end(b, along[1])]
+}
+
+/// Order of the faces that blend, seen from the eyes, which are at the origin.
+fn far_to_near(mut faces: Vec<[Vertex; 4]>) -> Vec<Vertex> {
+    let distance = |face: &[Vertex; 4]| (Vec3::from(face[0].position) + Vec3::from(face[2].position)).length_squared();
+    faces.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+    faces.into_flattened()
+}
+
+impl PackShaders {
+    pub fn record_clouds(&mut self, card: (&wgpu::Device, &wgpu::Queue), view: &View<'_>, sky: &Sky) {
+        let (Some(shown), Some(_)) = (sky.clouds(), self.family(Family::Clouds)) else { return };
+        let (faces, image) = self.keep_clouds(card, shown.map, shown.key);
+        let Some(mut pencils) = self.pencils(Family::Clouds) else { return };
+        pencils.place(view, 0.0);
+        pencils.draws.set(Block::Clouds { color: shown.color, offset: shown.offset });
+        let faces_read = Texture { name: "CloudFaces", view: &image, sampling: Sampling::default() };
+        let pipeline = if shown.key.flat { "flat_clouds" } else { "clouds" };
+        pencils.draw((Family::Clouds, Layer::Translucent), pipeline, &[faces_read], Vertices::Numbered(faces * 4));
+    }
+
+    /// The faces of these clouds, and how many they are; made if they are not those of the last frame.
+    pub(super) fn keep_clouds(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        map: &Arc<CloudMap>,
+        key: CloudKey,
+    ) -> (u32, wgpu::TextureView) {
+        let kept = self.made.clouds.take().filter(|image| Arc::ptr_eq(&image.of.0, map) && image.of.1 == key);
+        let image = self.made.clouds.insert(kept.unwrap_or_else(|| CloudImage::new(device, queue, map, key)));
+        (image.faces, image.view.clone())
+    }
+
+    pub fn record_border(&mut self, view: &View<'_>, wall: &Wall) {
+        let Some(mut pencils) = self.pencils(Family::WorldBorder) else { return };
+        let Some(texture) = pencils.images.file(FORCE_FIELD, "Sampler0") else { return };
+        let ([x, z, scroll, _], eye) = (wall.frame.off, view.eye);
+        pencils.place(view, 0.0);
+        pencils.draws.set(Block::Transforms(Transforms {
+            model_view: view.rotation,
+            texture: Mat4::from_translation(Vec3::new(scroll, scroll, 0.0)),
+            color: wall.frame.color,
+            offset: [x - eye.x, -eye.y, z - eye.z],
+        }));
+        // The four sides are in one buffer.
+        for side in &wall.order {
+            let corners = CORNERS.map(|corner| {
+                let v = &wall.verts[*side as usize * 6 + corner];
+                Vertex { position: v.pos, uv: v.uv, ..Default::default() }
+            });
+            let at = (Family::WorldBorder, Layer::Translucent);
+            pencils.draw(at, "world_border", &[texture], Vertices::From(side * 4, &corners));
+        }
+    }
+
+    /// Outline of the block looked at, traces of the debug displays and fishing lines. `window`: its width.
+    pub fn record_lines(&mut self, view: &View<'_>, outline: &Outline, lines: &DebugLines, window: u32) {
+        let Some(mut pencils) = self.pencils(Family::Lines) else { return };
+        pencils.place(view, 1.0);
+        let at = |p: [f32; 3]| Vec3::from(p) - view.eye;
+
+        let edges = |color: [u8; 4], width: f32| -> Vec<Vertex> {
+            let ends = outline.segments().iter().map(|edge| [at(edge.a), at(edge.b)]);
+            ends.flat_map(|[a, b]| line(a, b, [(b - a).normalize_or_zero(); 2], color, width)).collect()
+        };
+        let layer = (Family::Lines, if outline.is_late() { Layer::Translucent } else { Layer::Solid });
+        if outline.high_contrast {
+            pencils.draw(layer, "secondary_block_outline", &[], Vertices::World(&edges([0, 0, 0, 255], 7.0)));
+            let edges = edges([0x57, 0xff, 0xe1, 255], line_width(window));
+            pencils.draw(layer, "lines_depth_bias", &[], Vertices::World(&edges));
+        } else {
+            let edges = edges([0, 0, 0, 102], line_width(window));
+            pencils.draw(layer, "lines_translucent", &[], Vertices::World(&edges));
+        }
+
+        // The way of a trace is the whole of it, not a direction.
+        let trace = |s: &Segment| {
+            let (a, b) = (at(s.a), at(s.b));
+            line(a, b, [b - a; 2], s.color, s.width)
+        };
+        // Each end of a fishing line looks at the other.
+        let string = |s: &Segment| {
+            let (a, b) = (at(s.a), at(s.b));
+            let way = (b - a).normalize_or_zero();
+            line(a, b, [way, -way], s.color, -s.width)
+        };
+        let traces = lines.traces();
+        let all = |segments: &[Segment]| segments.iter().flat_map(trace).collect::<Vec<_>>();
+        let mut solid: Vec<Vertex> = traces.strings.iter().flat_map(string).collect();
+        solid.extend(all(traces.opaque));
+        solid.extend(lines.cubes().flat_map(|edge| trace(&edge)));
+        let blended = "lines_translucent_no_depth_write";
+        for (layer, pipeline, vertices) in [
+            (Layer::Traces, "lines", solid),
+            (Layer::BlendedTraces, blended, all(traces.translucent)),
+            (Layer::Front, "lines", all(traces.front[0])),
+            (Layer::Front, blended, all(traces.front[1])),
+        ] {
+            pencils.draw((Family::Lines, layer), pipeline, &[], Vertices::World(&vertices));
+        }
+    }
+
+    /// The 3D crosshair, under the `projection` of the hand. After the rest of the world, whose projection this replaces.
+    pub fn record_crosshair(&mut self, projection: Mat4, lines: &DebugLines) {
+        let crosshair = lines.traces().crosshair;
+        let [x, y, z, _, _, _] = crosshair else { return };
+        let Some(mut pencils) = self.pencils(Family::Lines) else { return };
+        // The game turns and scales the axes of the world; ours are placed already.
+        let axis = |s: &Segment| (Vec3::from(s.b) - Vec3::from(s.a)).extend(0.0);
+        pencils.draws.set(Block::Projection(projection));
+        pencils.draws.set(Block::Fog(None));
+        pencils.moved(Mat4::from_cols(axis(x), axis(y), axis(z), Vec3::from(x.a).extend(1.0)), [1.0; 4]);
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let vertices: Vec<Vertex> = std::iter::zip(crosshair, axes.into_iter().cycle())
+            .flat_map(|(s, axis)| line(Vec3::ZERO, axis, [axis; 2], s.color, -s.width))
+            .collect();
+        let (border, colors) = vertices.split_at(vertices.len() / 2);
+        let layer = (Family::Lines, Layer::Crosshair);
+        pencils.draw(layer, "lines", &[], Vertices::Own(border));
+        pencils.draw(layer, "lines_depth_bias", &[], Vertices::From(border.len() as u32, colors));
+    }
+
+    /// Faces and points of the debug displays.
+    pub fn record_debug(&mut self, view: &View<'_>, lines: &DebugLines) {
+        let Some(mut pencils) = self.pencils(Family::Debug) else { return };
+        let traces = lines.traces();
+        let vertex = |p: [f32; 3], color| Vertex {
+            position: (Vec3::from(p) - view.eye).to_array(),
+            color,
+            ..Default::default()
+        };
+        let faces: Vec<Vertex> = traces.faces.iter().flat_map(|f| f.p.map(|p| vertex(p, f.color))).collect();
+        pencils.place(view, 1.0);
+        pencils.draw((Family::Debug, Layer::Solid), "debug_filled_box", &[], Vertices::World(&faces));
+        let points: Vec<Vertex> =
+            traces.points.iter().map(|p| Vertex { line_width: p.width, ..vertex(p.a, p.color) }).collect();
+        pencils.place(view, 0.0);
+        pencils.draw((Family::Debug, Layer::Traces), "debug_points", &[], Vertices::World(&points));
+    }
+
+    /// `levels`: image of the light levels, the same one from one frame to the next.
+    pub fn record_leashes(&mut self, view: &View<'_>, ropes: &[crate::leash::Vertex], levels: &wgpu::Texture) {
+        if ropes.is_empty() || self.family(Family::Leash).is_none() {
+            return;
+        }
+        let levels = self.made.levels.get_or_insert_with(|| levels.create_view(&Default::default())).clone();
+        let Some(mut pencils) = self.pencils(Family::Leash) else { return };
+        pencils.place(view, 0.0);
+        let sampling = Sampling { smooth_when_small: true, smooth_when_large: true, ..Default::default() };
+        let levels = Texture { name: "Sampler2", view: &levels, sampling };
+        for rope in ropes.as_chunks::<ROPE_VERTICES>().0 {
+            let strip: Vec<Vertex> = strip(rope)
+                .map(|v| Vertex {
+                    position: (Vec3::from(v.pos) - view.eye).to_array(),
+                    color: v.color.to_le_bytes(),
+                    light: [(v.light & 0xff) as i16, (v.light >> 8) as i16],
+                    ..Default::default()
+                })
+                .collect();
+            pencils.draw((Family::Leash, Layer::Solid), "leash", &[levels], Vertices::World(&strip));
+        }
+    }
+
+    pub fn record_beams(&mut self, view: &View<'_>, frame: &FxFrame) {
+        let Some(mut pencils) = self.pencils(Family::Beams) else { return };
+        pencils.place(view, 0.0);
+        for (vertices, pipeline) in [(&frame.beams, "beacon_beam_opaque"), (&frame.halos, "beacon_beam_translucent")] {
+            for (rank, file) in BEAMS.iter().enumerate() {
+                let Some(texture) = pencils.images.file(file, "Sampler0") else { return };
+                let vertex = |v: BeamVertex| Vertex {
+                    position: (Vec3::from(v.pos) - view.eye).to_array(),
+                    color: v.color.to_le_bytes(),
+                    uv: v.uv,
+                    light: FULL_LIGHT,
+                    ..Default::default()
+                };
+                let faces = quads(vertices).filter(|face| face[0].tex as usize == rank);
+                let faces = far_to_near(faces.map(|face| face.map(vertex)).collect());
+                pencils.draw((Family::Beams, Layer::Solid), pipeline, &[texture], Vertices::World(&faces));
+            }
+        }
+    }
+
+    pub fn record_portals(&mut self, view: &View<'_>, frame: &FxFrame) {
+        let Some(mut pencils) = self.pencils(Family::Portals) else { return };
+        let images = [(END_SKY, "Sampler0"), (PORTAL, "Sampler1")].map(|(file, name)| pencils.images.file(file, name));
+        let [Some(sky), Some(portal)] = images else { return };
+        pencils.place(view, 0.0);
+        for (layers, pipeline) in [(15, "end_portal"), (16, "end_gateway")] {
+            let faces = quads(&frame.portals).filter(|face| face[0].layers == layers).flatten();
+            let place = |v: PortalVertex| (Vec3::from(v.pos) - view.eye).to_array();
+            let faces: Vec<Vertex> = faces.map(|v| Vertex { position: place(v), ..Default::default() }).collect();
+            pencils.draw((Family::Portals, Layer::Solid), pipeline, &[sky, portal], Vertices::World(&faces));
+        }
+    }
+
+    pub fn record_cracks(&mut self, view: &View<'_>, cracks: &Cracks) {
+        let Some(mut pencils) = self.pencils(Family::Cracks) else { return };
+        pencils.place(view, 0.0);
+        for (layer, which) in [
+            (Layer::Solid, Cracking::Blocks),
+            (Layer::OnModels, Cracking::Models),
+            (Layer::Translucent, Cracking::Blended),
+        ] {
+            for (stage, file) in CRACKS.iter().enumerate() {
+                let Some(texture) = pencils.images.file(file, "Sampler0") else { return };
+                let vertex = |v: crate::crack::Vertex, light: u32| Vertex {
+                    position: (Vec3::from(v.pos) - view.eye).to_array(),
+                    color: [255; 4],
+                    uv: v.uv,
+                    light: [(light & 0xff) as i16, (light >> 8) as i16],
+                    ..Default::default()
+                };
+                let faces = quads(cracks.vertices(which)).zip(cracks.lights(which));
+                let faces = faces.filter(|(face, _)| face[0].stage as usize == stage);
+                let faces = far_to_near(faces.map(|(face, light)| face.map(|v| vertex(v, light))).collect());
+                pencils.draw((Family::Cracks, layer), "crumbling", &[texture], Vertices::World(&faces));
+            }
+        }
+    }
+
+    /// Lightning bolts, and rays of the dragons that die.
+    pub fn record_lightning(&mut self, view: &View<'_>, entities: &EntityRenderer) {
+        let Some(mut pencils) = self.pencils(Family::Lightning) else { return };
+        pencils.place(view, 0.0);
+        let vertex = |p: Vec3, color: u32| Vertex {
+            position: (p - view.eye).to_array(),
+            color: color.to_le_bytes(),
+            ..Default::default()
+        };
+        let bolts = entities.bolts().map(|(corners, color)| corners.map(|p| vertex(p, color)));
+        let layer = (Family::Lightning, Layer::Solid);
+        pencils.draw(layer, "lightning", &[], Vertices::World(&far_to_near(bolts.collect())));
+        let rays: Vec<Vertex> = entities.rays().map(|(p, color)| vertex(p, color)).collect();
+        pencils.draw(layer, "dragon_rays", &[], Vertices::World(&rays));
+    }
+}
+
+impl Pencils<'_> {
+    /// Camera and fog of the world. `nearer`: steps towards the eyes, for a line to show over the face it runs along.
+    fn place(&mut self, view: &View<'_>, nearer: f32) {
+        self.draws.set(Block::Fog(Some(view.fog)));
+        self.moved(view.rotation * Mat4::from_scale(Vec3::splat(1.0 - nearer / 4096.0)), [1.0; 4]);
+    }
+}

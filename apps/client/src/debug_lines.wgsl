@@ -1,7 +1,7 @@
 // Debug lines (docs/specs/debug-f3.md § 8).
 // Segments: one per instance, widened into a quadrilateral of constant thickness in pixels, own
-// color, clipped at the near plane, world fog. Zero-length segment = point: square
-// of `width` pixels. Faces: one solid quadrilateral per instance, no fog.
+// color, world fog. Zero-length segment = point: square
+// of `width` pixels, no fog. Faces: one solid quadrilateral per instance, no fog.
 
 struct Camera {
     view_proj: mat4x4<f32>,
@@ -73,49 +73,48 @@ fn vs(
 
 // Corner `k` (0..3) of the quadrilateral of segment `a`-`b` (shared with tech_cells.wgsl).
 fn segment_vertex(k: u32, a: vec3<f32>, b: vec3<f32>, color: vec4<f32>, width: f32) -> Out {
-    let e = cam.eye.xyz;
     var o: Out;
     o.color = color;
     let size = style.screen.xy;
     if all(a == b) {
-        // Point: square of `width` pixels, without layer offset.
+        // Point: square of `width` pixels, without layer offset nor fog.
         let c = cam.view_proj * vec4<f32>(a, 1.0);
         let sx = select(-1.0, 1.0, k % 2u == 1u);
         let sy = select(-1.0, 1.0, k >= 2u);
         let off = vec2<f32>(sx, sy) * width / size;
         o.pos = vec4<f32>(c.xy + off * c.w, c.z, c.w);
-        o.fogd = fog_dist(a);
+        o.fogd = vec2<f32>(-1e9);
         return o;
     }
-    var ca = cam.view_proj * vec4<f32>(e + (a - e) * LINE_SHRINK, 1.0);
-    var cb = cam.view_proj * vec4<f32>(e + (b - e) * LINE_SHRINK, 1.0);
-    o.fogd = fog_dist(select(a, b, k >= 2u));
-    // Reversed depth [0, 1]: near plane z = w (da, db < 0 behind it).
-    let da = ca.w - ca.z;
-    let db = cb.w - cb.z;
-    if da < 0.0 && db < 0.0 {
+    // What the game gives to the program of the lines: the whole way of the segment, no axis of it past one block, in
+    // 127ths. A long slanted line is not widened square to its way. Under a negative width, a true direction.
+    let along = select(b - a, normalize(b - a), width < 0.0);
+    let way = trunc(clamp(along, vec3<f32>(-1.0), vec3<f32>(1.0)) * 127.0) / 127.0;
+    let p = select(a, b, k >= 2u);
+    let c0 = line_position(p);
+    let c1 = line_position(p + way);
+    let n0 = c0.xyz / c0.w;
+    let d = (c1.xy / c1.w - n0.xy) * size;
+    o.fogd = fog_dist(p);
+    if dot(d, d) == 0.0 {
         o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         return o;
     }
-    if da < 0.0 {
-        ca = mix(ca, cb, da / (da - db) + 1e-5);
-    } else if db < 0.0 {
-        cb = mix(cb, ca, db / (db - da) + 1e-5);
-    }
-    let c0 = select(ca, cb, k >= 2u);
-    let n0 = ca.xy / ca.w;
-    let n1 = cb.xy / cb.w;
-    var d = (n1 - n0) * size;
-    if dot(d, d) < 1e-12 {
-        d = vec2<f32>(1.0, 0.0);
-    }
     let sd = normalize(d);
-    var off = vec2<f32>(-sd.y, sd.x) * width / size;
+    var off = vec2<f32>(-sd.y, sd.x) * abs(width) / size;
+    if off.x < 0.0 {
+        off = -off;
+    }
     if k % 2u == 1u {
         off = -off;
     }
-    o.pos = vec4<f32>(c0.xy + off * c0.w, c0.z, c0.w);
+    o.pos = vec4<f32>((n0 + vec3<f32>(off, 0.0)) * c0.w, c0.w);
     return o;
+}
+
+fn line_position(p: vec3<f32>) -> vec4<f32> {
+    let e = cam.eye.xyz;
+    return cam.view_proj * vec4<f32>(e + (p - e) * LINE_SHRINK, 1.0);
 }
 
 fn linear_fog(d: f32, s: f32, e: f32) -> f32 {

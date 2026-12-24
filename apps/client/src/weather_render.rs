@@ -420,30 +420,10 @@ impl Wall {
         }
     }
 
-    /// `misc/forcefield.png` with 4 mipmap levels (2 × 2 average), linear minification,
+    /// `misc/forcefield.png` with 4 mipmap levels that keep as much of it opaque as the image, linear minification,
     /// nearest magnification, repeat.
     fn set_texture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, img: &Image) {
-        let mut levels = vec![img.clone()];
-        while levels.len() < 5 {
-            let p = levels.last().expect("non-empty");
-            if p.width < 2 || p.height < 2 {
-                break;
-            }
-            let (w, h) = (p.width / 2, p.height / 2);
-            let mut rgba = vec![0u8; (w * h * 4) as usize];
-            for y in 0..h {
-                for x in 0..w {
-                    for c in 0..4 {
-                        let at = |dx: u32, dy: u32| {
-                            u32::from(p.rgba[(((2 * y + dy) * p.width + 2 * x + dx) * 4 + c) as usize])
-                        };
-                        rgba[((y * w + x) * 4 + c) as usize] =
-                            ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8;
-                    }
-                }
-            }
-            levels.push(Image { width: w, height: h, rgba });
-        }
+        let levels = rc_assets::mip::generate(img.clone(), 4, rc_assets::mip::Strategy::Auto, 0.0);
         let size = wgpu::Extent3d { width: img.width, height: img.height, depth_or_array_layers: 1 };
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("border"),

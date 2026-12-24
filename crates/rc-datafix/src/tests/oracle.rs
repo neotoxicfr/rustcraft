@@ -17,7 +17,7 @@ use super::snbt::{difference, nbt, sorted};
 use crate::chain::CHAIN;
 use crate::kind::Kind;
 use crate::ranges::remove;
-use crate::{CURRENT_VERSION, Context, FileKind, Outcome, SavedData, convert, upgrade};
+use crate::{CURRENT_VERSION, Context, FileKind, Outcome, SavedData, upgrade, upgrade_to};
 
 pub(super) struct Case {
     pub(super) name: &'static str,
@@ -416,7 +416,7 @@ fn check(input: &Path) -> Result<Option<String>, ()> {
     }
     let mut ours = original.clone();
     let context = Context { dimension: told("dimension"), generator: told("generator") };
-    let outcome = convert(kind, &mut ours, from, to, &context);
+    let outcome = upgrade_to(kind, &mut ours, from, to, &context);
     let failure_expected = expected.starts_with("#failure");
     Ok(match outcome {
         Outcome::TooOld(_) => return Err(()),

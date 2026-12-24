@@ -744,7 +744,7 @@ fn what_shows_through_walls_comes_after_the_weather() {
     assert!(!source.contains("draw_see_through("), "drawn elsewhere too");
     let texts = "self.pack_draws(Family::WorldText, Layer::Front, ";
     assert!(!source.contains(texts), "those of the packs too");
-    let order = ["fn draw_over_the_world(", texts, ".draw_see_through(", ".draw_front("];
+    let order = ["fn draw_over_the_world(", texts, ".draw_see_through(", ".draw_front_lines("];
     ordered(include_str!("../render/oit_draw.rs"), &order);
 }
 
@@ -861,7 +861,7 @@ fn the_traces_always_in_front_are_in_the_depth_read() {
     let wall = depth_at(0.5);
     for depth_read in [true, false] {
         let world = rig.depth(&[([0, 0, 64, 48], wall)]);
-        let image = debug_lines(&rig, &world, fill, |l, pass| l.draw_front(pass, depth_read));
+        let image = debug_lines(&rig, &world, fill, |l, pass| l.draw_front_lines(pass, depth_read));
         assert_eq!(texel(&image, SIZE, (32, 23)), RED);
         let depths = rig.depths(&world);
         let (trace, beside) = (depths[(23 * SIZE.0 + 32) as usize], depths[(5 * SIZE.0 + 32) as usize]);

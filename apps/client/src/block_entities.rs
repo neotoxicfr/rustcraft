@@ -421,6 +421,12 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Id that the default skin is drawn from: its own, otherwise that of an offline player of that
+    /// name, otherwise the null one.
+    pub fn id(&self) -> u128 {
+        self.uuid.or_else(|| self.name.as_deref().map(rc_client::offline_uuid)).unwrap_or(0)
+    }
+
     /// What the head's skin is asked by, keyed like the item heads (`item_special::head_data`):
     /// a texture imposed by the patch replaces any skin of the profile (`asset:<id>`), otherwise
     /// the `textures` property, fingerprinted: two heads of one player may carry two skins. `None`: the
@@ -2308,6 +2314,7 @@ mod tests {
         assert_eq!(head_key(&plain), Some(plain_key));
         let name_only = skull_profile(&Nbt::String("Steve".into()));
         assert_eq!((name_only.skin_request(), head_key(&name_only)), (None, None));
+        assert_eq!(name_only.id(), rc_client::offline_uuid("Steve"));
     }
 
     #[test]

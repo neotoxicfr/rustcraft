@@ -58,7 +58,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rc_datafix::{CURRENT_VERSION, Context, FileKind, Outcome, SavedData};
+use rc_datafix::{CURRENT_VERSION, FileKind, Outcome, SavedData};
 use rc_proto::Reader;
 use rc_proto::nbt::{self, Nbt};
 
@@ -129,7 +129,8 @@ pub enum UpgradeError {
     /// The game's crash report "Failed to update file structure".
     #[error("failed to update file structure: {0}")]
     Unexpected(String),
-    /// Not in the game: a conversion this version of Rustcraft cannot do yet.
+    /// Not in the game: what the conversion of data from before 1.13 reads in the installed game is
+    /// not to be had.
     #[error("{0}: open the world first with the official game 26.3")]
     Unsupported(String),
 }
@@ -308,9 +309,6 @@ fn upgrade_with(
     // The game counts every version before its first moves of folders as 0.
     let from = if version < 4772 { 0 } else { version };
     let rules: Vec<&FileRule> = rules.iter().filter(|r| r.version > from && r.version <= CURRENT_VERSION).collect();
-    if version < rc_datafix::OLDEST_CONVERTIBLE {
-        return Err(too_old(version));
-    }
     if work.exists() {
         // Without a list, no file of the old world is in there.
         swap::remove_tree(&work).map_err(|e| Error::io(&work, e))?;
@@ -487,7 +485,7 @@ fn level_data(root: Nbt) -> (Nbt, i32) {
 /// Converts `data` from a version to another. Its `DataVersion` stays as it was, like the game's.
 fn convert(kind: FileKind, data: &mut Nbt, from: i32, to: i32) -> Result<(), UpgradeError> {
     let written = data.get("DataVersion").cloned();
-    converted(rc_datafix::upgrade_to(kind, data, from, to, &Context::default()))?;
+    converted(nbtio::upgrade_to(kind, data, from, to))?;
     match written {
         Some(version) => set(data, "DataVersion", version),
         None => nbtio::remove(data, "DataVersion"),
@@ -499,16 +497,14 @@ fn convert(kind: FileKind, data: &mut Nbt, from: i32, to: i32) -> Result<(), Upg
 fn converted(outcome: Outcome) -> Result<(), UpgradeError> {
     match outcome {
         Outcome::Current | Outcome::Newer(_) | Outcome::Upgraded(_) => Ok(()),
-        Outcome::TooOld(version) => Err(too_old(version)),
+        Outcome::TooOld(version) => {
+            Err(UpgradeError::Unsupported(format!("data version {version} needs tables of the installed game")))
+        }
         Outcome::Failed(failure) => Err(UpgradeError::Unexpected(format!(
             "conversion of data version {} stopped at {}.{}: {}",
             failure.from, failure.version, failure.step, failure.reason
         ))),
     }
-}
-
-fn too_old(version: i32) -> UpgradeError {
-    UpgradeError::Unsupported(format!("data version {version} is not converted yet"))
 }
 
 /// Size of a tag as the game counts it when it reads one with a limit.
@@ -564,6 +560,8 @@ fn step() {
 mod tests_ecarts_am4;
 #[cfg(test)]
 mod tests_ecarts_am5;
+#[cfg(test)]
+mod tests_ecarts_am7;
 
 #[cfg(test)]
 mod tests {
@@ -908,7 +906,7 @@ mod tests {
     #[test]
     fn a_world_too_old_is_refused() {
         let world = world("too-old");
-        let version = Nbt::Int(rc_datafix::OLDEST_CONVERTIBLE - 1);
+        let version = Nbt::Int(nbtio::UNCONVERTED);
         write_level(&world, compound(&[("Data", compound(&[("DataVersion", version)]))]));
         let level = std::fs::read(world.join("level.dat")).unwrap();
         let result = upgrade(&world, SessionLock::take(&world).unwrap(), &Progress::default());
