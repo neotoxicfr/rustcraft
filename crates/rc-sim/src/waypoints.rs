@@ -169,6 +169,11 @@ pub(crate) struct Player {
 }
 
 impl Player {
+    /// Where its own tick took it, when that is another block than its own.
+    fn swing_elsewhere(&self) -> Option<[f64; 3]> {
+        self.swing.filter(|&s| crate::mobs::mth::block_of(s) != crate::mobs::mth::block_of(self.body.pos))
+    }
+
     /// Is `chunk` within this player's view (the chunk tracking test)?
     fn sees_chunk(&self, chunk: [i32; 2]) -> bool {
         crate::server::in_view_distance(self.view_center, self.view, (chunk[0], chunk[1]))
@@ -387,7 +392,7 @@ impl Waypoints {
         }
         for id in std::mem::take(&mut self.remake) {
             if self.index.contains_key(&id) {
-                self.connect_to_every_receiver(id, snap, out);
+                self.connect_again(id, snap, out);
             }
         }
         if turned_on {
@@ -491,7 +496,17 @@ impl Waypoints {
             }
             // Joining the receivers already tracked it (once is what a joining player gets).
             if !joined_receivers || p.body.transmit_range <= 0.0 {
-                self.follow_transmit_range(&p.body, snap, out);
+                // Its range changes in its own tick, at the end of its fall (a player who stands up as it
+                // jumps): whoever sees it again learns of that place, then of its own.
+                match p.swing_elsewhere().filter(|_| k.transmit_range <= 0.0 && p.body.transmit_range > 0.0) {
+                    Some(swing) => {
+                        self.mark_tracked(id);
+                        self.connect_to_every_receiver(&Body { pos: swing, ..p.body }, snap, out);
+                        let k = self.known_mut(id);
+                        (k.transmit_range, k.last_pos) = (p.body.transmit_range, Some(p.body.pos));
+                    }
+                    None => self.follow_transmit_range(&p.body, snap, out),
+                }
             } else {
                 self.known_mut(id).transmit_range = p.body.transmit_range;
             }
@@ -532,10 +547,9 @@ impl Waypoints {
             // A stranger's own moves are told in its world only.
             let told = !k.stranger && b.ticked && b.transmit_range > 0.0 && k.tracked.is_some();
             let moved = told && k.last_pos != Some(b.pos);
+            let swing = snap.players.get(i).and_then(Player::swing_elsewhere).filter(|_| told);
             let mut settled = moved && self.update_transmitter(b, snap, out);
-            if let Some(swing) = snap.players.get(i).and_then(|p| p.swing).filter(|_| told)
-                && crate::mobs::mth::block_of(swing) != crate::mobs::mth::block_of(b.pos)
-            {
+            if let Some(swing) = swing {
                 self.update_transmitter(&Body { pos: swing, ..*b }, snap, out);
                 settled = self.update_transmitter(b, snap, out);
             }
@@ -603,12 +617,16 @@ impl Waypoints {
     }
 
     fn track(&mut self, id: i32, snap: &Snapshot, out: &mut Vec<Outgoing>) {
+        self.mark_tracked(id);
+        self.connect_again(id, snap, out);
+    }
+
+    fn mark_tracked(&mut self, id: i32) {
         if !self.is_tracked(id) {
             self.tracking_order += 1;
             let order = self.tracking_order;
             self.known_mut(id).tracked = Some(order);
         }
-        self.connect_to_every_receiver(id, snap, out);
     }
 
     /// Every connection to `id` ended (each receiver told), `id` no longer tracked.
@@ -625,8 +643,13 @@ impl Waypoints {
     }
 
     /// A connection made from scratch for every receiver (tracking, team change).
-    fn connect_to_every_receiver(&mut self, id: i32, snap: &Snapshot, out: &mut Vec<Outgoing>) {
-        let Some(t) = self.body(snap, id) else { return };
+    fn connect_again(&mut self, id: i32, snap: &Snapshot, out: &mut Vec<Outgoing>) {
+        if let Some(t) = self.body(snap, id) {
+            self.connect_to_every_receiver(t, snap, out);
+        }
+    }
+
+    fn connect_to_every_receiver(&mut self, t: &Body, snap: &Snapshot, out: &mut Vec<Outgoing>) {
         for p in &snap.players {
             if self.receives(p.body.id) {
                 self.connect(p, t, snap.locator_bar, out);

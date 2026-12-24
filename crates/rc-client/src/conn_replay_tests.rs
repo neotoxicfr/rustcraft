@@ -23,8 +23,9 @@ const FROZEN: Digests = Digests {
     // 39 413. Then a login carries the types in force: without that field of its `Debug` text, the
     // events come back to 0xe6e8_d0b4_a7f6_c5b6. Last, since the action bar packet has
     // an event of its own (0xe989_58d9_71a1_3691 and 0xc9d6_8428_d554_1509 come back with it emitted
-    // as the overlay of a system message).
-    events: 0x47c2_1018_dd48_c87f,
+    // as the overlay of a system message). And since a damage says who and what dealt it: written with its
+    // entity and its type alone, the events come back to 0x47c2_1018_dd48_c87f.
+    events: 0x5519_bc19_e478_126b,
     kinds: 0x7ab5_07cc_9d02_e5d2,
     replies: 0x2bc8_4ac0_9c65_9150,
     event_count: 39_414,

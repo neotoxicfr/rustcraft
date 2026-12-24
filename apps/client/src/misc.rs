@@ -296,6 +296,8 @@ impl App {
                     way.receive(steps);
                 }
             }
+            // The client does nothing with them (§ 5.1).
+            Packet::CombatEnter | Packet::CombatEnd { .. } => {}
             Packet::LowDiskSpace => {
                 if let Some(r) = &self.renderer {
                     low_disk_toast(&mut self.toasts, &r.gui);

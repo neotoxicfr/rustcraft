@@ -1172,23 +1172,20 @@ fn the_damage_names_what_touched() {
         let src = t.s.server_source();
         assert!(t.s.perform(src, &format!("summon minecraft:{what}")).0, "{what}");
     };
-    // An anvil on a pig, away from the players.
+    // An anvil on a pig, away from the players, then one on the guest.
     let floor = FLOOR + 1;
     summon(&mut t, &format!("pig 0.5 {floor} -3.5 {{NoAI:1b}}"));
     let pig = t.s.mobs.list.iter().next().expect("the pig").id;
-    summon(&mut t, &format!("falling_block 0.5 {} -3.5 {{BlockState:{{Name:\"minecraft:anvil\"}},Time:1,HurtEntities:1b,FallHurtAmount:2.0f,FallHurtMax:40}}", floor + 4));
-    let fallen = t.s.bs.entities.list.last().expect("the anvil").id;
-    let anvil = DamageEvent {
-        id: pig,
-        source: damage_type(&t, "minecraft:falling_anvil"),
-        cause: Some(fallen),
-        direct: Some(fallen),
-        pos: None,
-    };
-    assert_eq!(told(&mut t), [anvil]);
+    let source = damage_type(&t, "minecraft:falling_anvil");
+    for (on, x, z) in [(pig, 0.5, -3.5), (id, 3.5, 0.5)] {
+        summon(&mut t, &format!("falling_block {x} {} {z} {{BlockState:{{Name:\"minecraft:anvil\"}},Time:1,HurtEntities:1b,FallHurtAmount:2.0f,FallHurtMax:40}}", floor + 4));
+        let fallen = Some(t.s.bs.entities.list.last().expect("the anvil").id);
+        assert_eq!(told(&mut t), [DamageEvent { id: on, source, cause: fallen, direct: fallen, pos: None }]);
+    }
 
     // A primed TNT that nobody lit, near a mannequin.
     t.s.perform(t.s.server_source(), "kill @e[type=pig]");
+    t.s.as_guest(0, |s| s.life.vit.cooldown = 0);
     summon(&mut t, &format!("mannequin -1.5 {floor} 3.5"));
     summon(&mut t, &format!("tnt -0.5 {floor} 3.5 {{fuse:1}}"));
     let tnt = t.s.bs.entities.list.last().expect("the TNT").id;
@@ -1221,4 +1218,102 @@ fn the_others_hear_a_player_hurt_and_dying() {
         assert!(!host_sound_ids(&t).contains(&id), "{sound} heard twice by the player");
         assert_eq!(super::tests_g3f05::sounds_in(&t, &guest_packets(&g)), [id], "{sound}");
     }
+}
+
+/// A guest in a fight: told that it begins before the first blow of a living thing, and that it is over, how
+/// long it lasted with it, when it dies. The host hears its voice at its very pitch, and its health waits
+/// for the end of its own tick, which tells it at once. Fails on the code before (no word of the fight, a
+/// pitch drawn, the health sent with the blow).
+#[test]
+fn a_fight_is_told_to_the_guest_who_is_in_it() {
+    let (mut t, g) = beside_the_host("cp06-fight");
+    super::tests_g3f05::guest_ready(&mut t, [0.5, f64::from(FLOOR + 1), 3.5]);
+    server_tick(&mut t);
+    let i = ids(&t);
+    let kinds = |packets: &[Vec<u8>]| {
+        let named = [
+            (i.player_combat_enter, "enter"),
+            (i.player_combat_end, "end"),
+            (i.damage_event, "damage"),
+            (i.set_health, "health"),
+        ];
+        let name = |p: &Vec<u8>| named.iter().find(|(id, _)| *id == id_of(p)).map(|(_, n)| *n);
+        packets.iter().filter_map(name).collect::<Vec<_>>()
+    };
+    let blow = |t: &mut T, damage: i32| {
+        let _ = (guest_packets(&g), drain(t));
+        t.s.as_guest(0, |s| s.life.vit.cooldown = 0);
+        let by = super::tests_g3f05::HOST_NAME;
+        let src = t.s.server_source();
+        assert!(t.s.perform(src, &format!("damage Guest {damage} minecraft:player_attack by {by}")).0);
+        kinds(&guest_packets(&g))
+    };
+    assert_eq!(blow(&mut t, 2), ["enter", "damage"]);
+    let voice = |e: &Event| if let Event::Sound(s) = e { Some(s.pitch) } else { None };
+    assert_eq!(drain(&t).iter().filter_map(voice).collect::<Vec<_>>(), [1.0]);
+    t.s.lan_guests_tick();
+    assert_eq!(kinds(&guest_packets(&g)), ["health"]);
+    assert_eq!(blow(&mut t, 2), ["damage"], "still the same fight");
+    // Hurt within its own tick, by a slime it touches: its health all the same.
+    let run = |t: &mut T, command: &str| {
+        let src = t.s.server_source();
+        assert!(t.s.perform(src, command).0, "{command}");
+    };
+    t.s.lan_guests_tick();
+    let _ = guest_packets(&g);
+    let [x, y, z] = t.s.as_guest(0, |s| {
+        s.life.vit.cooldown = 0;
+        s.pos
+    });
+    run(&mut t, &format!("summon minecraft:slime {x} {y} {z} {{Size:3}}"));
+    t.s.lan_guests_tick();
+    assert_eq!(kinds(&guest_packets(&g)), ["damage", "health"]);
+    run(&mut t, "kill @e[type=minecraft:slime]");
+    for _ in 0..5 {
+        t.s.lan_guests_tick();
+    }
+    let _ = guest_packets(&g);
+    t.s.as_guest(0, |s| {
+        s.life.vit.cooldown = 0;
+        assert!(s.hurt("minecraft:generic", 100.0));
+    });
+    let packets = guest_packets(&g);
+    assert_eq!(kinds(&packets), ["damage", "end"]);
+    let end = packets.iter().find(|p| id_of(p) == i.player_combat_end).expect("the end");
+    assert_eq!(body(end), [8], "ticks since the first blow");
+}
+
+/// The host enters the world long before a guest comes: it is shown without a speed, whatever its weight does
+/// to it on the server. Fails with the velocity of the moment.
+#[test]
+fn the_host_is_first_shown_without_a_speed() {
+    let mut t = open("cp06-host-speed");
+    publish(&mut t, false);
+    t.s.mobs.player_vel = [0.0, -0.5, 0.0];
+    let _g = join(&mut t, "Guest", 2);
+    t.s.lan_broadcast_players();
+    let host = t.s.player_id;
+    assert_eq!(t.s.lan.as_ref().expect("open").trackers[&host].last_told().4, [0.0; 3]);
+}
+
+/// Thrown along the ground, a player walks for its server, although its client has not moved yet: the others
+/// hear it. Fails on the code before (silent until the client's word, and a step too late then).
+#[test]
+fn a_thrown_player_is_heard_walking() {
+    let mut t = open("cp06-thrown-steps");
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    let stone = t.s.default_state("minecraft:stone");
+    for x in -2..8 {
+        t.s.set_block([x, FLOOR, 0], stone, 3);
+    }
+    let start = [0.5, f64::from(FLOOR + 1), 0.5];
+    (t.s.pos, t.s.on_ground, t.s.flying, t.s.sneaking) = (start, true, false, false);
+    t.s.player_velocity_tick();
+    (t.s.mobs.rec.player_move_dist, t.s.mobs.rec.player_next_step) = (0.0, 0.0);
+    let _ = guest_packets(&g);
+    t.s.mobs.player_vel[0] = 2.0;
+    t.s.player_velocity_tick();
+    assert_eq!(t.s.pos, start, "put back");
+    assert_eq!(sound_details(&t, &guest_packets(&g)), [(sound_id(&t, "minecraft:block.stone.step"), 0.15, 1.0)]);
 }

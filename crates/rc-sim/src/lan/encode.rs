@@ -1082,6 +1082,10 @@ impl Server {
                     w.extend_from_slice(i);
                 }
             })),
+            Event::Misc(rc_client::misc::Misc::CombatEnter) => out.push(pk(ids.player_combat_enter, |_| {})),
+            Event::Misc(rc_client::misc::Misc::CombatEnd { duration }) => {
+                out.push(pk(ids.player_combat_end, |w| write_varint(w, *duration)))
+            }
             // Read by the client all in one go.
             Event::Bundle(all) => {
                 out.push(pk(ids.bundle_delimiter, |_| {}));

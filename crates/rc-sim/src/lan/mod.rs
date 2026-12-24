@@ -1587,6 +1587,8 @@ impl Server {
         // Portals, like the host's after the world: through one, it reaches its own world.
         self.dims_read_player();
         self.player_portal_tick();
+        // Whatever changed it in this tick, a change of world included.
+        self.send_health();
         // Its own tick checks the open menu again (changes broadcast by its world part).
         if self.life.menu.is_some() && !self.menu_valid() {
             self.close_menu(true);
@@ -2389,11 +2391,15 @@ impl<'a> Shown<'a> {
 
     /// The tracker of this player in the world it is in; whether it had to be made.
     fn track_in_its_world(&self, trackers: &mut HashMap<i32, PlayerTracker>) -> bool {
-        if trackers.get(&self.id).is_some_and(|t| t.world() == self.world) {
+        let before = trackers.get(&self.id);
+        if before.is_some_and(|t| t.world() == self.world) {
             return false;
         }
+        // The host's is made when the first guest comes, long after it entered the world: like everyone, it
+        // came in with no speed. From another world, a player keeps its own.
+        let vel = if before.is_some() { self.place.vel } else { [0.0; 3] };
         self.entity_data.borrow_mut().start_telling();
-        trackers.insert(self.id, PlayerTracker::new(&self.place, self.world));
+        trackers.insert(self.id, PlayerTracker::new(&PlayerPlace { vel, ..self.place }, self.world));
         true
     }
 

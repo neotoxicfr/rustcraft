@@ -430,6 +430,8 @@ pub struct Combat {
     entries: Vec<CombatEntry>,
     last_damage_time: u64,
     in_combat: bool,
+    /// Age at which the fight began.
+    since: u64,
     taking_damage: bool,
     /// Last climbing block (forgotten on the ground).
     pub climbable: Option<[i32; 3]>,
@@ -440,25 +442,29 @@ pub struct Combat {
 
 impl Combat {
     /// End of a combat (300 ticks without a hit) or of a series of hits (100), or death: list
-    /// emptied. `now`: age of the tracked entity in ticks.
-    pub(crate) fn recheck(&mut self, now: u64, alive: bool) {
+    /// emptied. `now`: age of the tracked entity in ticks. How long a combat that ends lasted.
+    pub(crate) fn recheck(&mut self, now: u64, alive: bool) -> Option<u64> {
         let reset: u64 = if self.in_combat { 300 } else { 100 };
         if self.taking_damage && (!alive || now.saturating_sub(self.last_damage_time) > reset) {
             self.taking_damage = false;
-            self.in_combat = false;
             self.entries.clear();
+            return std::mem::take(&mut self.in_combat).then(|| now - self.since);
         }
+        None
     }
 
-    /// Hit recorded (after a recheck by the caller); a living author starts a combat.
-    fn push(&mut self, entry: CombatEntry, now: u64, alive: bool) {
+    /// Hit recorded (after a recheck by the caller); a living author starts a combat:
+    /// whether it did.
+    fn push(&mut self, entry: CombatEntry, now: u64, alive: bool) -> bool {
         let enter = entry.attacker.as_ref().is_some_and(|a| a.living);
         self.entries.push(entry);
         self.last_damage_time = now;
         self.taking_damage = true;
-        if !self.in_combat && alive && enter {
-            self.in_combat = true;
+        let starts = !self.in_combat && alive && enter;
+        if starts {
+            (self.in_combat, self.since) = (true, now);
         }
+        starts
     }
 }
 
@@ -821,16 +827,14 @@ impl Server {
             if !self.death_protection(ty) {
                 // G5-F04: second sound of a full hit of thorns.
                 if full {
-                    let pitch = self.player_voice_pitch();
-                    self.play_sound_for_others("minecraft:entity.player.death", 7, self.pos, 1.0, pitch);
+                    self.play_sound_for_others("minecraft:entity.player.death", 7, self.pos, 1.0, 1.0);
                     self.thorns_hit_sound(ty, 7, self.pos);
                 }
                 self.die(ty);
             }
         } else if full && !blocked {
             // Its own client plays it on the damage event.
-            let pitch = self.player_voice_pitch();
-            self.play_sound_for_others(info.hurt_sound, 7, self.pos, 1.0, pitch);
+            self.play_sound_for_others(info.hurt_sound, 7, self.pos, 1.0, 1.0);
             self.thorns_hit_sound(ty, 7, self.pos);
         }
         // Effects on injury (infestation): any hit that landed. The silverfish appear in the world
@@ -843,7 +847,12 @@ impl Server {
         }
         self.prog.hurt_parts = Some((received, dealt, blocked));
         self.s9_player_hurt(ty, (received, dealt), d, pre_absorb - d, parried); // S9, W8c: parried part
-        self.send_health();
+        // A guest hears of it at the end of its own tick, like in the game; the host's own tick may be past.
+        if self.lan.as_ref().is_some_and(|l| l.active.is_some()) {
+            self.note_health();
+        } else {
+            self.send_health();
+        }
         !blocked || dealt > 0.0
     }
 
@@ -853,14 +862,11 @@ impl Server {
         let (xd, zd) = self.knockback_once_up(src.push, at, src.along_flight);
         self.player_knockback(0.4, xd, zd);
         if !blocked {
-            let yaw = (crate::mobs::mth::atan2(zd, xd) * 180.0 / f64::from(std::f32::consts::PI) - f64::from(self.yaw)) as f32;
+            // A turn of half a circle falls just short of 180, as measured on the game: one constant.
+            let degrees = crate::mobs::mth::atan2(zd, xd) * f64::from(180.0f32 / std::f32::consts::PI);
+            let yaw = (degrees - f64::from(self.yaw)) as f32;
             let _ = self.send_to_current(Event::Entity(EntityEvent::Hurt { id: self.player_id, yaw }));
         }
-    }
-
-    /// Pitch of the player's voice.
-    fn player_voice_pitch(&mut self) -> f32 {
-        1.0 + (self.life.rng.next_float() - self.life.rng.next_float()) * 0.2
     }
 
     /// Displayed name of a mob: custom name or type, team, "entity"
@@ -892,7 +898,10 @@ impl Server {
     pub(crate) fn combat_recheck(&mut self) {
         let age = self.life.vit.age;
         let alive = !self.life.vit.dead;
-        self.life.combat.recheck(age, alive);
+        if let Some(lasted) = self.life.combat.recheck(age, alive) {
+            let duration = lasted as i32;
+            let _ = self.send_to_current(Event::Misc(rc_client::misc::Misc::CombatEnd { duration }));
+        }
     }
 
     /// Hit received: author taken from the mob responsible for the hit in progress.
@@ -921,7 +930,9 @@ impl Server {
         };
         let age = self.life.vit.age;
         let alive = !self.life.vit.dead;
-        self.life.combat.push(entry, age, alive);
+        if self.life.combat.push(entry, age, alive) {
+            let _ = self.send_to_current(Event::Misc(rc_client::misc::Misc::CombatEnter));
+        }
     }
 
     /// Most significant fall of a hit list.
@@ -1172,11 +1183,18 @@ impl Server {
         self.wither_rose_player(); // F16: killed by a wither
         let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: 3 }));
         self.life.vit.fire = 0;
+        self.combat_recheck(); // the end of its fight, told after its death
         self.life.vit.last_death = Some((
             self.dim.name.clone(),
             [self.pos[0].floor() as i32, self.pos[1].floor() as i32, self.pos[2].floor() as i32],
         ));
         self.broadcast_menus();
+    }
+
+    /// The entity's health (data 9), told at the tracking pass: the other players see a dead player
+    /// fall over, a guest is told its own too. Not the host: its client has the packet of its health.
+    fn note_health(&mut self) {
+        self.note_own_entity_value(9, rc_proto_v777::entity::Meta::Float(self.life.vit.health));
     }
 
     pub(crate) fn send_health(&mut self) {
@@ -1186,9 +1204,7 @@ impl Server {
             let _ = self.send(Event::Health { health: v.health, food: v.food, saturation: v.saturation });
             self.life.vit.sent_health = Some(now);
         }
-        // The entity's health (data 9), told at the tracking pass: the other players see a dead player
-        // fall over, a guest is told its own too. Not the host: its client has the packet above.
-        self.note_own_entity_value(9, rc_proto_v777::entity::Meta::Float(self.life.vit.health));
+        self.note_health();
         let v = &self.life.vit;
         if v.sent_xp != Some(v.xp_total) {
             let _ = self.send(Event::Experience { progress: v.xp_progress, level: v.xp_level, total: v.xp_total });

@@ -239,7 +239,7 @@ fn a_spectator_who_loads_nothing_gets_no_square() {
         p.s.poll_gen();
         p.s.lan_tick();
     });
-    assert!(square((12, 0), 7).all(|c| loaded(&p.s, c)), "square around the guest");
+    assert!(square((11, 0), 7).all(|c| loaded(&p.s, c)), "square around the guest");
     p.s.lan_close();
     finish(p, dir);
 }

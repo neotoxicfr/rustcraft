@@ -321,7 +321,7 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x0356_7480_5478_1462);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xa30d_2cf8_c033_8d3d);
 }
 
 // ---------- Dimension change during a projectile's tick ----------

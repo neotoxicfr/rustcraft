@@ -894,6 +894,11 @@ impl Server {
     /// and the sounds the other players hear.
     pub(crate) fn rec_player_moved(&mut self, before: [f64; 3]) {
         self.update_player_water();
+        self.player_walked(before);
+    }
+
+    /// The installed player's body went from `before` to where it is.
+    fn player_walked(&mut self, before: [f64; 3]) {
         let alone = self.lan.as_ref().is_none_or(|l| l.guests.is_empty());
         if alone && self.mobs.rec.vib.listeners.is_empty() && self.mobs.rec.vib_blocks.is_empty() {
             return;
@@ -930,6 +935,15 @@ impl Server {
                 self.game_event_src("minecraft:swim", pos, Some(vibration::Src::Living(Ent::Player)), None);
             }
         }
+    }
+
+    /// The server's own tick carried the player's body to `to`, before it is put back where its client said:
+    /// a knockback counts as a walk.
+    pub(crate) fn player_body_walked(&mut self, to: [f64; 3], on_ground: bool) {
+        let kept = (self.pos, self.on_ground);
+        (self.pos, self.on_ground) = (to, on_ground);
+        self.player_walked(kept.0);
+        (self.pos, self.on_ground) = kept;
     }
 
     /// Player step on a block: nothing on air; on the ground, climbing or sneaking without

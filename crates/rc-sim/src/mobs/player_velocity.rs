@@ -151,8 +151,12 @@ impl Server {
         let mut b = self.take_player_body();
         b.server_tick(self.sneaking, &self.world_for_room(self.room_for_player()), &self.phys);
         self.mobs.player_vel = b.vel;
-        self.life.attrs.motion.swing = Some(b.pos);
+        let (to, on_ground) = (b.pos, b.on_ground);
+        self.life.attrs.motion.swing = Some(to);
         self.life.attrs.motion.body = Some(b);
+        if to != self.pos {
+            self.player_body_walked(to, on_ground);
+        }
     }
 
     /// The installed player's movement packet left the ground upwards from `from`: a jump for the

@@ -502,3 +502,26 @@ fn departures_and_respawn() {
     // Told as well: it may have left for another world only (the server finds nobody otherwise).
     assert_eq!(told(&out, A, 1001), vec![(WaypointOp::Untrack, WaypointPos::Empty)], "the one who left");
 }
+
+/// A player who stands up while its fall lifts it by a block shows itself at the end of the fall, then at its
+/// place; one already shown is told of its place first. Fails on the code before (three times for both).
+#[test]
+fn a_player_who_stands_up_in_the_air_shows_itself_at_the_end_of_its_fall() {
+    use WaypointOp::{Track, Update};
+    let (low, high) = (WaypointPos::Block([10, 64, 0]), WaypointPos::Block([10, 65, 0]));
+    let mut w = Waypoints::default();
+    let mut snap = world(vec![player(R, [0.5, 64.0, 0.5]), player(M, [9.5, 64.0, 0.5])], vec![]);
+    let _ = sync(&mut w, &snap);
+    let place = [10.5, 64.0, 0.5];
+    snap.players[1].body.pos = place;
+    snap.players[1].swing = Some([10.5, 65.0, 0.5]);
+    assert_eq!(told(&sync(&mut w, &snap), R, M_UUID), [(Update, low), (Update, high), (Update, low)]);
+    // Sneaking.
+    snap.players[1].body.transmit_range = 0.0;
+    snap.players[1].swing = None;
+    let _ = sync(&mut w, &snap);
+    snap.players[1].body.transmit_range = FAR;
+    snap.players[1].body.pos = [10.25, 64.0, 0.5];
+    snap.players[1].swing = Some([10.5, 65.0, 0.5]);
+    assert_eq!(told(&sync(&mut w, &snap), R, M_UUID), [(Track, high), (Update, low)]);
+}
