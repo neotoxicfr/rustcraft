@@ -19,9 +19,9 @@ use super::uniforms::Block;
 use super::vertices::Order;
 use crate::arena::Arena;
 use crate::oit::Stage;
+use crate::render::quad_center;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
-use crate::render::quad_center;
 
 /// A corner of a face, as the programs read it.
 #[repr(C)]
