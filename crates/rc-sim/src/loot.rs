@@ -1195,7 +1195,8 @@ impl Loot<'_> {
                 match ty {
                     "set_count" => {
                         let base = if flag(&f["add"]).unwrap_or(false) { s.count } else { 0 };
-                        s.count = base + self.int(&f["count"], ctx, rng);
+                        // Below zero there is nothing, and nothing is what a later function adds to.
+                        s.count = (base + self.int(&f["count"], ctx, rng)).max(0);
                     }
                     "apply_bonus" => {
                         if let Some(tool) = ctx.tool {
@@ -1308,7 +1309,7 @@ impl Loot<'_> {
                         let level = attacker_level(ctx, &f["enchantment"]);
                         if level > 0 {
                             let k = level as f32 * self.float(&f["count"], ctx, rng);
-                            s.count += (k + 0.5).floor() as i32;
+                            s.count = (s.count + (k + 0.5).floor() as i32).max(0);
                             if let Some(l) = whole(&f["limit"]).filter(|l| *l > 0) {
                                 s.count = s.count.min(l as i32);
                             }

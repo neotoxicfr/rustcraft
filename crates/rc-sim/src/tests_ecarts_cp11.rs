@@ -80,6 +80,22 @@ fn an_enlarged_map_is_finished_by_the_click_that_takes_it() {
     }
 }
 
+/// A count a table draws below zero is nothing, to which Looting adds. Before: Looting first made up
+/// for what was missing, and a magma cube gave less cream.
+#[test]
+fn looting_adds_to_nothing_not_to_less() {
+    let (mut p, _dir) = new_world("cp11-looting");
+    p.s.slots[36] = Some(stack(
+        "diamond_sword",
+        1,
+        &[("enchantments", Nbt::Compound(vec![("minecraft:looting".into(), Nbt::Int(3))]))],
+    ));
+    seeded(&mut p, 2);
+    run(&mut p, "summon magma_cube 2.5 -60 2.5 {Tags:[t],Size:3}");
+    run(&mut p, "damage @e[tag=t,limit=1] 1000 player_attack by @p");
+    assert_eq!(fallen(&mut p), ["magma_cream*1"]);
+}
+
 /// A frog summoned with a variant shows it, and what it kills gives its froglight, a frog without a
 /// variant included. Before: all were shown temperate, and one without a variant gave nothing.
 #[test]
