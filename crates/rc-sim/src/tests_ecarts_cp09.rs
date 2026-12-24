@@ -2,6 +2,7 @@
 //! its tick, its body on the server's side, what its death and its respawn leave.
 
 use rc_client::Event;
+use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 use rc_text::{Arg, Component, Content};
 
@@ -795,4 +796,89 @@ fn a_player_whose_client_loads_still_ticks() {
     p.s.vitals_tick();
     assert_eq!(left(&p), before.map(|t| t - 1));
     assert!(!p.s.hurt("minecraft:generic", 1.0), "but is not hurt");
+}
+
+/// Seated (minecart on a rail, boat), the player stands on nothing, whatever it stood on when it got in:
+/// the magma its feet reach under the vehicle leaves it alone. Before: hurt all along the ride,
+/// its client then sending nothing but its look.
+#[test]
+fn a_seated_player_is_not_on_the_ground() {
+    let (mut p, _dir) = new_world("cp09-seated");
+    command(&mut p, "fill -1 -61 -1 1 -61 1 minecraft:magma_block");
+    command(&mut p, "setblock 0 -60 0 minecraft:rail");
+    for vehicle in ["minecart", "oak_boat"] {
+        command(&mut p, &format!("summon minecraft:{vehicle} 0.5 {G} 0.5"));
+        p.s.pos = [0.5, G, 0.5];
+        p.s.on_ground = true;
+        command(&mut p, &format!("ride @p mount @e[type=minecraft:{vehicle},limit=1]"));
+        accept(&mut p);
+        for _ in 0..15 {
+            moves(&mut p, None, Some((90.0, 0.0)), false);
+            p.s.player_world_rest();
+            p.s.vitals_tick();
+            assert!(!p.s.on_ground, "{vehicle}");
+        }
+        assert_eq!(p.s.life.vit.health, 20.0, "{vehicle}");
+        command(&mut p, "ride @p dismount");
+        command(&mut p, &format!("kill @e[type=minecraft:{vehicle}]"));
+        p.s.teleport = None;
+    }
+}
+
+/// The block under a dead player still feels it until it leaves the world. Before: it no longer
+/// did from the death on.
+#[test]
+fn the_block_under_the_dead_still_feels_them() {
+    let (mut p, _dir) = new_world("cp09-dead-ore");
+    p.s.pos = [0.5, G, 0.5];
+    p.s.on_ground = true;
+    let _ = run(&mut p, "kill @p");
+    command(&mut p, "setblock 0 -61 0 minecraft:redstone_ore");
+    p.s.vitals_tick();
+    assert!(p.s.life.vit.dead && p.s.on_ground, "setup: dead on the ground");
+    assert_eq!(p.s.prop([0, -61, 0], PropKey::Lit), Some("true"));
+}
+
+/// The end credits give a new player too: its client starts from the first slot and nothing tells it
+/// another; a change of world does.
+#[test]
+fn the_end_credits_do_not_send_the_selected_slot() {
+    let (mut p, _dir) = new_world("cp09-credits-slot");
+    let told = |p: &Probe| p.take_events().iter().any(|e| matches!(e, Event::HeldSlot(4)));
+    p.s.held = 4;
+    let _ = run(&mut p, "execute in minecraft:the_end run tp @p 100.5 60 0.5");
+    p.s.held = 4;
+    command(&mut p, "execute in minecraft:the_nether run tp @p 0.5 100 0.5");
+    assert!(told(&p), "setup: told after a change of world");
+    p.s.respawn_after_credits();
+    assert!(!told(&p));
+}
+
+/// A teleport the client has not accepted is said again, under the next number, when a movement of
+/// that client comes more than 20 ticks later; not to a client which loads, nor to one which says nothing.
+#[test]
+fn an_awaited_teleport_is_said_again_to_a_client_that_moves() {
+    let (mut p, _dir) = new_world("cp09-repeat");
+    let _ = run(&mut p, "tp @p 3.5 -60 3.5");
+    let first = p.s.teleport.expect("setup: awaited").0;
+    let said = |p: &Probe| {
+        let of = |e: &Event| if let Event::Teleport(t) = e { Some(t.id) } else { None };
+        p.take_events().iter().filter_map(of).collect::<Vec<_>>()
+    };
+    (p.s.loaded, p.s.joined_tick) = (false, p.s.tick);
+    p.s.tick += 21;
+    moves(&mut p, None, Some((90.0, 45.0)), true);
+    assert!(said(&p).is_empty(), "it loads");
+    p.s.loaded = true;
+    p.s.game_tick();
+    assert!(said(&p).is_empty(), "it says nothing");
+    moves(&mut p, Some([0.5, G, 0.5]), Some((90.0, 45.0)), true);
+    assert_eq!(said(&p), [first + 1]);
+    moves(&mut p, None, Some((80.0, 45.0)), true);
+    assert!(said(&p).is_empty(), "said just now");
+    assert_eq!((p.s.pos, p.s.yaw), ([3.5, G, 3.5], 80.0));
+    p.s.handle(Input::AcceptTeleport { id: first });
+    assert!(p.s.teleport.is_some(), "the old number is worth nothing");
+    accept(&mut p);
+    assert!(p.s.teleport.is_none());
 }

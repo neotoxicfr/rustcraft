@@ -152,7 +152,9 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// seed of the thread's sequence: the creatures drawn and the worlds entered after it get other ones,
 /// and their moves and random ticks change. The only cause of the change (with the mobs alone living at
 /// once 3398a163…7e60, 713 comes back, measured).
-const EXPECTED_NEW: (&str, usize) = ("a05fc6931b664adf26cc969be957dec43d8e59e5327bca0243c7938c0ae0f5fb", 714);
+/// Then ECART-CP-09: the player ticks in the order of the game, with the body the server gives it: its own data
+/// are the only ones to change (two lines of the digests, a05fc693…f5fb, 714 before; every other file the same).
+const EXPECTED_NEW: (&str, usize) = ("f922c1e8c7b6a58f5eeb429c18f6aa27ef18d2984912882721007be1a2108cf4", 714);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
