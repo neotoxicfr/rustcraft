@@ -54,7 +54,6 @@ fn each_family_has_its_case() {
     for (programs, chains) in [
         (&[terrain][..], &[][..]),
         (&free[2..3], &[]),
-        (&[text], &["mine:good"]),
         // Drawn with in part: the composition of improved transparency is ours.
         (&["minecraft:core/screenquad", "minecraft:core/blit_screen"], &[]),
     ] {
@@ -64,6 +63,8 @@ fn each_family_has_its_case() {
             assert_eq!(of(programs, chains, Some(why), EVERYTHING), Some(case), "{programs:?} {chains:?}");
         }
     }
+    // The text is drawn, slower than ours.
+    assert_eq!(of(&[text], &["mine:good"], None, DRAWN), Some(Case::Slower));
     // The effects are drawn, those of the pack and those it hides from the game.
     assert_eq!(of(&["minecraft:post/invert"], &["mine:good", "minecraft:invert"], None, DRAWN), None);
     // One of those drawn, that the card refuses.

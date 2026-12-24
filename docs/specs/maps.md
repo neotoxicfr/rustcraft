@@ -183,7 +183,7 @@ Error (sprite `error` 28×21 at (35, 31)): map already locked with paper or glas
 a non-extendable map (outside the `extendable_maps` tag) or of scale ≥ 4. Coordinates relative
 to the corner of the background `textures/gui/container/cartography_table.png`.
 Drawing the map in the interface = § 6 (pixels over the full 128×128 then decorations filtered "visible
-in a frame", names included), without light.
+in a frame", names included), without light. The dark background of the names is never seen there (`text.md` § 6).
 
 ## Uncertain points
 

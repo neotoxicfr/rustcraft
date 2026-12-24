@@ -641,7 +641,7 @@ static DECORATION_SPRITES: std::sync::LazyLock<Vec<String>> =
     std::sync::LazyLock::new(|| crate::maps::DECORATIONS.iter().map(|d| format!("map_deco/{}", d.0)).collect());
 
 /// Map `id` drawn at `(x, y)` at scale `s`: 128 × 128 pixels then the decorations
-/// visible in a frame (8 × 8 icon rotated in sixteenths of a turn, name reduced on a dark background).
+/// visible in a frame (8 × 8 icon rotated in sixteenths of a turn, its name reduced).
 fn draw_map_preview(cx: &mut Ctx<'_, '_>, id: i32, x: i32, y: i32, s: f32) {
     let store = crate::maps::store();
     let Some(d) = store.get(id) else { return };
@@ -687,7 +687,8 @@ fn draw_map_preview(cx: &mut Ctx<'_, '_>, id: i32, x: i32, y: i32, s: f32) {
             let sc = (25.0 / w).clamp(0.0, 6.0 / 9.0);
             let m = affine_mul(base, affine_mul(affine_translate(px - w * sc / 2.0, py + 4.0), affine_scale(sc)));
             let mark = cx.gui.mark();
-            cx.gui.text(cx.queue, &chars, 0.0, 0.0, 0xffff_ffff, false, 0x8000_0000);
+            // The game asks for a dark background too, but lays it behind the far end of the depth: it is never seen.
+            cx.gui.text(cx.queue, &chars, 0.0, 0.0, 0xffff_ffff, false, 0);
             cx.gui.transform_since(mark, m);
         }
     }

@@ -596,7 +596,7 @@ fn icons_of_a_frame(
         });
         let values = FrameValues { size: (64, 64), glint_strength: atlas.glint.1, ..Default::default() };
         packs.begin(&values, false);
-        k.r.record_for_packs((device, queue), packs, &night, [None; 4]);
+        k.r.record_for_packs((device, queue), packs, &night, [None; 4], |_, _, _| {});
         k.r.record_icons((device, queue), packs, atlas);
         packs.draws.upload(queue, &mut up);
     }

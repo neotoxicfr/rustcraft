@@ -147,6 +147,11 @@ fn apply(mirror: &mut Vec<PooledGlyph>, l: &Lists, send: Option<PoolUpload>) {
     mirror[s.from..s.from + g.len()].copy_from_slice(g);
 }
 
+/// The see-through tags, without any text display.
+fn in_order(l: &Lists) -> Vec<(Through, u32)> {
+    crate::glyph_pool::through_walls(&l.seen, &[], Vec3::ZERO)
+}
+
 const FRAMES: u32 = 300;
 const TAGS: i32 = 200;
 
@@ -184,7 +189,7 @@ fn play(persist: bool, sabotage: bool, unsplit: bool) -> (Vec<Passes>, u32, f64)
                 l.push_with(id, NameRef::Text(&name), anchor, discrete, light, |c| fake(&name, c, discrete, frame));
             }
         }
-        let send = l.finish(oit);
+        let send = l.finish(oit, &in_order(&l));
         if persist {
             apply(&mut mirror, &l, send);
             let (passes, w) = new_passes(&l, &mirror, oit);
@@ -240,7 +245,7 @@ fn bench() {
                 let anchor = Vec3::new(id as f32, frame as f32 * 0.01, -3.0);
                 l.push_with(id as i32, NameRef::Text(name), anchor, false, (0, 15), |c| fake(name, c, false, frame));
             }
-            let send = l.finish(false);
+            let send = l.finish(false, &in_order(&l));
             times.push(t.elapsed().as_secs_f64() * 1e6);
             if frame >= 1000 {
                 for p in [NORMAL, SEE] {
@@ -319,7 +324,8 @@ fn capture(
             tags.lists
                 .push_with(id, NameRef::Text(&name), anchor, discrete, light, |c| fake(&name, c, discrete, frame));
         }
-        tags.upload(device, queue, &mut up, 0, || glyph_sheet_view(&glyph_tex));
+        let through = in_order(&tags.lists);
+        tags.upload(&through, device, queue, &mut up, 0, || glyph_sheet_view(&glyph_tex));
         let mut enc = device.create_command_encoder(&Default::default());
         {
             let mut pass = target.pass(&mut enc, true);
@@ -327,7 +333,7 @@ fn capture(
                 tags.draw_solid(&mut pass);
             } else {
                 tags.draw_normal(&mut pass);
-                tags.draw_see_through(&mut pass);
+                tags.draw_see_through(&mut pass, 0);
             }
         }
         if let Some(chain) = &chain {
@@ -344,7 +350,7 @@ fn capture(
             }
             chain.composite(&mut enc, &target.color_view, &target.depth_view, None);
             let mut pass = target.pass(&mut enc, false);
-            tags.draw_see_through(&mut pass);
+            tags.draw_see_through(&mut pass, 0);
         }
         images.push(target.read(device, queue, &mut up, enc));
     }
@@ -386,7 +392,8 @@ fn tags_over_depth(device: &wgpu::Device, queue: &wgpu::Queue, see_through: bool
         let anchor = Vec3::new((id % 6) as f32 * 1.1 - 2.8, (id / 6) as f32 * 0.6 - 1.0, -4.0 - (id % 3) as f32 * 0.3);
         tags.lists.push_with(id, NameRef::Text(&name), anchor, false, (15, 15), |c| fake(&name, c, false, 0));
     }
-    tags.upload(device, queue, &mut up, 0, || glyph_sheet_view(&glyph_tex));
+    let through = in_order(&tags.lists);
+    tags.upload(&through, device, queue, &mut up, 0, || glyph_sheet_view(&glyph_tex));
     let mut enc = device.create_command_encoder(&Default::default());
     {
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -406,7 +413,7 @@ fn tags_over_depth(device: &wgpu::Device, queue: &wgpu::Queue, see_through: bool
         });
         pass.set_bind_group(0, &target.cam_bind, &[]);
         if see_through {
-            tags.draw_see_through(&mut pass);
+            tags.draw_see_through(&mut pass, 0);
         } else {
             tags.draw_normal(&mut pass);
         }

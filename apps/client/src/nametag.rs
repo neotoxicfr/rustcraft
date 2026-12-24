@@ -19,16 +19,22 @@
 
 use hashbrown::HashMap;
 
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use rc_text::StyledChar;
 
-use crate::glyph_pool::{DrawSplitter, GlyphPool, PoolUpload, PooledRun, RefDraw, draw_refs};
-use crate::gui::Gui;
+use crate::glyph_pool::{
+    DrawSplitter, GlyphPool, PoolUpload, PooledRun, RefDraw, SeenText, Through, draw_refs, turns, turns_of_glyphs,
+};
+use crate::gui::{GREY_PAGE, Gui};
+use crate::pack_shaders::text::{Face, Kept, Mode, Part, is_live};
 use crate::render::upload::Uploader;
 use crate::small_layers::SmallLayerOptions;
 
+/// Light marked "see-through" for the shader (neither lightmap nor fog).
+pub(crate) const SEE_THROUGH: u32 = 0x8000_0000;
+
 /// Glyph or flat fill in font pixels: top-left and top-right edges (x), top and bottom (y),
-/// bottom offset (italic), corner UVs, 8-bit RGBA colour, mode (0 flat, page + 1).
+/// bottom offset (italic), corner UVs, 8-bit RGBA colour, mode (0 flat, page + 1; more with [`marked_glyphs`]).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Glyph {
@@ -188,21 +194,32 @@ struct Out<'a> {
     normal: &'a mut Vec<TagInstance>,
     see: &'a mut Vec<TagInstance>,
     tags: &'a mut Vec<[TagRef; 4]>,
+    seen: &'a mut Vec<SeenText>,
 }
 
 impl Out<'_> {
     /// Instances of a tag: normal pass (light at least 2 if the entity is not
-    /// sneaking), "see-through" pass.
+    /// sneaking), "see-through" pass (never lit).
     fn emit(self, c: &Cached, anchor: Vec3, discrete: bool, light: (u8, u8)) {
         let pack = |b: u8, s: u8| (u32::from(b) * 16) | ((u32::from(s) * 16) << 8);
         let anchor = anchor.to_array();
         let base = pack(light.0, light.1);
         let normal_light = if discrete { base } else { pack(light.0.max(2), light.1.max(2)) };
+        let shown = !c.see.is_empty();
+        let mut seen = |range| {
+            if shown {
+                self.seen.push(SeenText { place: anchor.into(), range });
+            }
+        };
         if self.persist {
-            self.tags.push(c.refs(anchor, normal_light, base));
+            let rank = self.tags.len() as u32;
+            self.tags.push(c.refs(anchor, normal_light, SEE_THROUGH));
+            seen(rank..rank + 1);
         } else {
+            let first = self.see.len() as u32;
+            seen(first..first + c.see.len() as u32);
             self.normal.extend(c.normal.iter().map(|&glyph| TagInstance { anchor, light: normal_light, glyph }));
-            self.see.extend(c.see.iter().map(|&glyph| TagInstance { anchor, light: base, glyph }));
+            self.see.extend(c.see.iter().map(|&glyph| TagInstance { anchor, light: SEE_THROUGH, glyph }));
         }
     }
 }
@@ -226,6 +243,10 @@ struct Lists {
     store: GlyphPool,
     /// New path: tags of the frame, one reference per pass.
     tags: Vec<[TagRef; 4]>,
+    /// Those that are seen through the walls: rank in `tags`, or glyphs of `see_inst`.
+    seen: Vec<SeenText>,
+    /// Draws of the see-through pass at each of its turns ([`turns`]).
+    turns: Vec<std::ops::Range<u32>>,
     /// References sent, passes one after another (new path).
     refs: Vec<TagRef>,
     /// Draws of the frame; a pass is a contiguous range of them (`passes`, start..end),
@@ -252,6 +273,8 @@ impl Lists {
             colors: tag_colors(DEFAULT_OPACITY),
             store: GlyphPool::default(),
             tags: Vec::new(),
+            seen: Vec::new(),
+            turns: Vec::new(),
             refs: Vec::new(),
             segs: Vec::new(),
             passes: [(0, 0); 4],
@@ -266,25 +289,32 @@ impl Lists {
         self.cache.clear();
     }
 
-    fn sync(&mut self, version: u64) {
-        if self.version != version {
+    /// `true`: everything was forgotten.
+    fn sync(&mut self, version: u64) -> bool {
+        let other = self.version != version;
+        if other {
             self.version = version;
             self.forget();
         }
+        other
     }
 
-    fn set_background(&mut self, opacity: f32) {
+    /// The same.
+    fn set_background(&mut self, opacity: f32) -> bool {
         let colors = tag_colors(opacity);
-        if colors != self.colors {
+        let other = colors != self.colors;
+        if other {
             self.colors = colors;
             self.forget();
         }
+        other
     }
 
     fn clear(&mut self) {
         self.normal_inst.clear();
         self.see_inst.clear();
         self.tags.clear();
+        self.seen.clear();
     }
 
     fn begin(&mut self, right: Vec3, up: Vec3) {
@@ -311,8 +341,13 @@ impl Lists {
         layout: impl FnOnce((u32, u32)) -> (Vec<Glyph>, Vec<Glyph>, bool),
     ) {
         let frame = self.frame;
-        let out =
-            Out { persist: self.persist, normal: &mut self.normal_inst, see: &mut self.see_inst, tags: &mut self.tags };
+        let out = Out {
+            persist: self.persist,
+            normal: &mut self.normal_inst,
+            see: &mut self.see_inst,
+            tags: &mut self.tags,
+            seen: &mut self.seen,
+        };
         if let Some(c) = self.cache.get_mut(&id).filter(|c| c.discrete == discrete && c.source.is(source)) {
             c.frame = frame;
             out.emit(c, anchor, discrete, light);
@@ -335,8 +370,9 @@ impl Lists {
     }
 
     /// End of frame: unseen layouts forgotten, passes sorted. New path: upload of
-    /// the pool (none if nothing is drawn).
-    fn finish(&mut self, oit: bool) -> Option<PoolUpload> {
+    /// the pool (none if nothing is drawn). `through`: order of the texts seen through the walls
+    /// ([`crate::glyph_pool::through_walls`]).
+    fn finish(&mut self, oit: bool, through: &[(Through, u32)]) -> Option<PoolUpload> {
         // Entities without a tag this frame: layout forgotten.
         let frame = self.frame;
         let pool = &mut self.store;
@@ -354,17 +390,26 @@ impl Lists {
                 self.normal_inst.sort_unstable_by_key(|t| !t.glyph.solid());
                 self.solid = self.normal_inst.iter().take_while(|t| t.glyph.solid()).count() as u32;
             }
+            let glyphs = turns_of_glyphs(through, Through::Name, &mut self.see_inst, &mut self.seen);
             let (n, s) = (self.normal_inst.len() as u32, self.see_inst.len() as u32);
             self.counts = (n, s);
             let solid = self.solid.min(n);
             // One instance per glyph: one draw per pass.
-            for (p, first, count) in [(NORMAL, 0, n), (SEE, n, s), (SOLID, 0, solid), (REST, solid, n - solid)] {
-                let at = self.segs.len() as u32;
+            let segs = &mut self.segs;
+            let mut lay = |first, count| {
+                let at = segs.len() as u32;
                 if count > 0 {
-                    self.segs.push(RefDraw { first, count, glyphs_each: 1 });
+                    segs.push(RefDraw { first, count, glyphs_each: 1 });
                 }
-                self.passes[p] = (at, self.segs.len() as u32);
+                at..segs.len() as u32
+            };
+            for (p, first, count) in [(NORMAL, 0, n), (SOLID, 0, solid), (REST, solid, n - solid)] {
+                let range = lay(first, count);
+                self.passes[p] = (range.start, range.end);
             }
+            // The same, but one more each time a text display comes in between.
+            self.turns = glyphs.into_iter().map(|of| lay(n + of.start, of.len() as u32)).collect();
+            self.passes[SEE] = (self.passes[REST].1, self.segs.len() as u32);
             return None;
         }
         self.refs.clear();
@@ -372,7 +417,7 @@ impl Lists {
         let split = !self.unsplit;
         #[cfg(not(test))]
         let split = true;
-        let order: &[usize] = if oit { &[SOLID, REST, SEE] } else { &[NORMAL, SEE] };
+        let order: &[usize] = if oit { &[SOLID, REST] } else { &[NORMAL] };
         for &p in order {
             let at = self.segs.len() as u32;
             let mut draws = DrawSplitter::new(self.refs.len() as u32, split);
@@ -383,6 +428,19 @@ impl Lists {
             draws.finish(&mut self.segs);
             self.passes[p] = (at, self.segs.len() as u32);
         }
+        let start = self.segs.len() as u32;
+        self.turns = turns(through, Through::Name, |ranks| {
+            let at = self.segs.len() as u32;
+            let mut draws = DrawSplitter::new(self.refs.len() as u32, split);
+            for rank in ranks {
+                let tag = self.tags[self.seen[rank].range.start as usize][SEE];
+                draws.add(tag.count, &mut self.segs);
+                self.refs.push(tag);
+            }
+            draws.finish(&mut self.segs);
+            at..self.segs.len() as u32
+        });
+        self.passes[SEE] = (start, self.segs.len() as u32);
         if self.refs.is_empty() {
             return None;
         }
@@ -410,7 +468,13 @@ pub struct NameTags {
     oit_set: Option<crate::oit::Set>,
     /// Form of the vertex shader (also that of the improved-transparency pipelines).
     shader_options: SmallLayerOptions,
+    /// Tags for the shaders of the packs, by entity: made of their name and of whether it sneaks; those that something may
+    /// hide, then those that nothing hides.
+    kept: Kept<i32, (NameSource, bool), [Vec<Face>; 2]>,
 }
+
+/// Blocks for a unit of the text of a tag.
+const TAG_SCALE: f32 = 0.025;
 
 pub(crate) fn glyphs(verts: &[crate::gui::Vertex]) -> Vec<Glyph> {
     // Triangles (0, 1, 2, 2, 3, 0): corners 0, 1, 2 then 3 at the fifth vertex.
@@ -427,10 +491,24 @@ pub(crate) fn glyphs(verts: &[crate::gui::Vertex]) -> Vec<Glyph> {
                 skew: c1.pos[0] - c0.pos[0],
                 uv: [c0.uv[0], c0.uv[1], c2.uv[0], c2.uv[1]],
                 color: c(k[0]) | c(k[1]) << 8 | c(k[2]) << 16 | c(k[3]) << 24,
-                mode: if c0.mode[0] == 1 { c0.mode[1] + 1 } else { 0 },
+                mode: if c0.mode[0] == 1 { (c0.mode[1] & 0xffff) + 1 } else { 0 },
             }
         })
         .collect()
+}
+
+/// The same, with what `marks` keeps of what the interface says of each glyph: [`GREY_PAGE`] for the "see-through" mode,
+/// where the game does not blend these glyphs (TrueType fonts: their edges are dark), [`SECOND_STROKE`] and [`LINE`] where
+/// the depth of a glyph shows.
+///
+/// [`SECOND_STROKE`]: crate::gui::SECOND_STROKE
+/// [`LINE`]: crate::gui::LINE
+pub(crate) fn marked_glyphs(verts: &[crate::gui::Vertex], marks: u32) -> Vec<Glyph> {
+    let mut all = glyphs(verts);
+    for (glyph, quad) in all.iter_mut().zip(verts.as_chunks::<6>().0) {
+        glyph.mode |= quad[0].mode[1] & marks;
+    }
+    all
 }
 
 impl NameTags {
@@ -557,6 +635,7 @@ impl NameTags {
             camera_layout: camera_layout.clone(),
             oit_set: None,
             shader_options,
+            kept: Kept::default(),
         }
     }
 
@@ -585,13 +664,9 @@ impl NameTags {
         &self.lists.segs[a as usize..b as usize]
     }
 
-    fn draw_segments(&self, pass: &mut wgpu::RenderPass<'_>, which: usize) {
-        draw_refs(pass, self.segments(which));
-    }
-
     /// Improved transparency: opaque glyphs of the normal pass, with the solids.
     pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw(pass, &self.normal, SOLID);
+        self.draw(pass, &self.normal, self.segments(SOLID));
     }
 
     /// Improved transparency: rest of the normal pass (flat fills, translucent text), stage `f`.
@@ -603,18 +678,22 @@ impl NameTags {
         f.set(pass, set);
         pass.set_bind_group(1, bind, &[]);
         pass.set_vertex_buffer(0, buf.slice(..));
-        self.draw_segments(pass, REST);
+        draw_refs(pass, self.segments(REST));
     }
 
     /// Layouts forgotten if `version` (teams) changed.
     pub fn sync(&mut self, version: u64) {
-        self.lists.sync(version);
+        if self.lists.sync(version) {
+            self.kept.clear();
+        }
     }
 
     /// Background opacity from the options (`backgroundForChatOnly`, `textBackgroundOpacity`); the
     /// kept tags are redone if it changes.
     pub fn set_background(&mut self, opacity: f32) {
-        self.lists.set_background(opacity);
+        if self.lists.set_background(opacity) {
+            self.kept.clear();
+        }
     }
 
     /// No tag this frame.
@@ -625,6 +704,7 @@ impl NameTags {
     /// Start of frame: camera axes (right, up).
     pub fn begin(&mut self, right: Vec3, up: Vec3) {
         self.lists.begin(right, up);
+        self.kept.begin();
     }
 
     /// A tag: entity `id`, name (`source`, `chars` computed only if the layout must be
@@ -642,6 +722,9 @@ impl NameTags {
         discrete: bool,
         light: (u8, u8),
     ) {
+        if gui.world_texts().is_some() {
+            return self.push_to_packs(gui, queue, (id, source, discrete), chars, anchor, light);
+        }
         self.lists.push_with(id, source, anchor, discrete, light, |(text, background)| {
             let chars = chars(&gui.lang);
             let (normal, see) = if discrete {
@@ -649,16 +732,57 @@ impl NameTags {
             } else {
                 (
                     glyphs(&gui.text_quads(queue, &chars, 0xffff_ffff, 0)),
-                    glyphs(&gui.text_quads(queue, &chars, text, background)),
+                    marked_glyphs(&gui.text_quads(queue, &chars, text, background), GREY_PAGE),
                 )
             };
-            (normal, see, chars.iter().any(|c| c.style.obfuscated))
+            (normal, see, is_live(&chars))
         });
     }
 
-    /// Upload of the frame; `glyph_gen` and `view`: generation and view of the glyph sheet.
+    /// [`NameTags::push`] for the shaders of the packs.
+    fn push_to_packs(
+        &mut self,
+        gui: &mut Gui,
+        queue: &wgpu::Queue,
+        (id, source, discrete): (i32, NameRef<'_>, bool),
+        chars: impl FnOnce(&rc_text::Lang) -> Vec<StyledChar>,
+        anchor: Vec3,
+        (block, sky): (u8, u8),
+    ) {
+        let (text, background) = self.lists.colors;
+        let same = |(name, sneaks): &(NameSource, bool)| *sneaks == discrete && name.is(source);
+        let faces = self.kept.laid(gui.sheets_stamp(), id, same, || {
+            let chars = chars(&gui.lang);
+            let blended = gui.centred_faces(queue, &chars, text, background);
+            let faces =
+                if discrete { [blended, Vec::new()] } else { [gui.centred_faces(queue, &chars, u32::MAX, 0), blended] };
+            ((NameSource::new(source), discrete), faces, is_live(&chars))
+        });
+        let [right, up] = self.lists.right_up.map(|[x, y, z, _]| Vec3::new(x, y, z) * TAG_SCALE);
+        let towards_the_reader = right.cross(up) / TAG_SCALE;
+        let pose =
+            Mat4::from_cols(right.extend(0.0), -up.extend(0.0), towards_the_reader.extend(0.0), anchor.extend(1.0));
+        let pack = |least: u8| (u32::from(block.max(least)) * 16) | ((u32::from(sky.max(least)) * 16) << 8);
+        let Some(texts) = gui.world_texts() else { return };
+        if discrete {
+            texts.add(Part::of(text, background, Part::Names), Mode::Normal, (&pose, pack(0)), &faces[0]);
+        } else {
+            texts.add(Part::Opaque, Mode::Normal, (&pose, pack(2)), &faces[0]);
+            texts.add(Part::SeeThrough, Mode::SeeThrough, (&pose, pack(0)), &faces[1]);
+        }
+    }
+
+    /// The tags of the frame that nothing hides.
+    pub fn seen(&self) -> &[SeenText] {
+        &self.lists.seen
+    }
+
+    /// Upload of the frame; `through`: order of the texts that nothing hides; `glyph_gen` and `view`: generation and view
+    /// of the glyph sheet.
+    #[allow(clippy::too_many_arguments)]
     pub fn upload(
         &mut self,
+        through: &[(Through, u32)],
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         up: &mut Uploader,
@@ -666,7 +790,7 @@ impl NameTags {
         view: impl FnOnce() -> wgpu::TextureView,
     ) {
         let persist = self.lists.persist;
-        let send = self.lists.finish(self.oit);
+        let send = self.lists.finish(self.oit, through);
         if persist {
             let Some(send) = send else { return };
             if self.lists.store.upload(send, device, queue, up, &mut self.store_buf, "name tags (glyphs)") {
@@ -730,23 +854,29 @@ impl NameTags {
 
     /// Normal pass (with the entities); group 0 (camera) is already bound.
     pub fn draw_normal(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw(pass, &self.normal, NORMAL);
+        self.draw(pass, &self.normal, self.segments(NORMAL));
     }
 
-    /// "See-through" pass, after the translucent terrain.
-    pub fn draw_see_through(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw(pass, &self.see_through, SEE);
+    /// Turns of the "see-through" pass: as many as that of the text displays, which draw at those where nothing is here.
+    pub fn turns(&self) -> usize {
+        self.lists.turns.len()
     }
 
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, which: usize) {
+    /// A turn of the "see-through" pass, after the translucent terrain.
+    pub fn draw_see_through(&self, pass: &mut wgpu::RenderPass<'_>, turn: usize) {
+        let Some(range) = self.lists.turns.get(turn) else { return };
+        self.draw(pass, &self.see_through, &self.lists.segs[range.start as usize..range.end as usize]);
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, draws: &[RefDraw]) {
         let (Some((bind, _)), Some((buf, _))) = (&self.bind, &self.buf) else { return };
-        if self.segments(which).is_empty() {
+        if draws.is_empty() {
             return;
         }
         pass.set_pipeline(pipeline);
         pass.set_bind_group(1, bind, &[]);
         pass.set_vertex_buffer(0, buf.slice(..));
-        self.draw_segments(pass, which);
+        draw_refs(pass, draws);
     }
 }
 

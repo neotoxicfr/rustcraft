@@ -33,7 +33,9 @@ struct Out {
     @location(4) @interpolate(flat) see: u32,
 };
 
+// Bit of the light: "see-through" mode; bit of the mode: glyph that this mode does not blend.
 const SEE_THROUGH: u32 = 0x80000000u;
+const GREY_PAGE: u32 = 0x10000u;
 
 // One instance per glyph (old path): corners (top-left, bottom-left, bottom-right, top-right) in
 // font pixels in the frame of the layer (y downwards, scale included in the matrix).
@@ -144,13 +146,13 @@ fn linear_fog(d: f32, s: f32, e: f32) -> f32 {
 fn fs(i: Out) -> @location(0) vec4<f32> {
     var c = i.color;
     if i.mode != 0u {
-        c = textureSampleLevel(glyphs, nearest, i.uv, i.mode - 1u, 0.0) * c;
+        c = textureSampleLevel(glyphs, nearest, i.uv, (i.mode & (GREY_PAGE - 1u)) - 1u, 0.0) * c;
     }
     if c.a < 0.1 {
         discard;
     }
     if i.see == 1u {
-        return c;
+        return vec4<f32>(c.rgb, select(c.a, 1.0, (i.mode & GREY_PAGE) != 0u));
     }
     let v = max(linear_fog(i.fogd.x, cam.fog.x, cam.fog.y), linear_fog(i.fogd.y, cam.fog.z, cam.fog.w));
     return vec4<f32>(mix(c.rgb, cam.fog_color.rgb, v * cam.fog_color.a), c.a);
