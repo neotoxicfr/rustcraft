@@ -413,7 +413,7 @@ impl Gui {
         let items = self.items.as_ref().and_then(crate::item_atlas::ItemAtlas::view);
         let Some(packs) = &mut self.packs else { return };
         packs.asides.record((&self.device, self.pipe_src.2), self.scale, shaders);
-        shaders.draws.set(Block::TargetHeight(values.size.1));
+        shaders.draws.aim(None);
         let scale = self.scale as i32;
         let window = [values.size.0 as i32, values.size.1 as i32];
         shaders.draws.set(Block::Projection(projection(self.proj)));
