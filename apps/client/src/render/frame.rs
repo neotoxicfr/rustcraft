@@ -145,9 +145,11 @@ impl Renderer {
             icons.hand_over([entities_by_packs && with_entities, items_by_packs && with_entities]);
         }
         let gui = &self.gui;
-        self.tags.upload(&self.device, &self.queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
+        let through = crate::glyph_pool::through_walls(self.tags.seen(), self.text_displays.seen(), local);
+        self.tags.upload(&through, &self.device, &self.queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
         self.block_text.upload(&self.device, &self.queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
-        self.text_displays.upload(&self.device, &self.queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
+        let (device, queue) = (&self.device, &self.queue);
+        self.text_displays.upload(&through, device, queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
         if let Some(e) = &self.entities {
             self.block_fx.upload(&self.queue, &mut self.up, &e.blocks.fx);
         }

@@ -96,11 +96,13 @@ impl Part {
     }
 }
 
-/// Faces of the same part that a single draw takes.
+/// Faces of the same part that a single draw takes; of the same text too if nothing hides them.
 struct Group {
     part: Part,
     mode: Mode,
     sheet: Sheet,
+    /// Origin of the first text.
+    place: Vec3,
     vertices: Vec<Vertex>,
 }
 
@@ -123,12 +125,17 @@ impl Texts {
     /// next byte.
     pub fn add(&mut self, part: Part, mode: Mode, (pose, light): (&Mat4, u32), faces: &[Face]) {
         let light = [(light & 0xff) as i16, (light >> 8 & 0xff) as i16];
+        let place = pose.w_axis.truncate();
+        // Nothing but their order tells which of the texts seen through the walls is over the other, and what is over what
+        // in each.
+        let ordered = part == Part::SeeThrough;
         let mut last = usize::MAX;
         for face in faces {
             let same = |group: &Group| (group.part, group.mode, group.sheet) == (part, mode, face.sheet);
             if !self.groups.get(last).is_some_and(same) {
-                last = self.groups.iter().position(same).unwrap_or_else(|| {
-                    self.groups.push(Group { part, mode, sheet: face.sheet, vertices: Vec::new() });
+                let known = if ordered { None } else { self.groups.iter().position(same) };
+                last = known.unwrap_or_else(|| {
+                    self.groups.push(Group { part, mode, sheet: face.sheet, place, vertices: Vec::new() });
                     self.groups.len() - 1
                 });
             }
@@ -160,13 +167,19 @@ impl Texts {
         let smooth = Sampling { smooth_when_small: true, smooth_when_large: true, ..Default::default() };
         let repeated = Sampling { repeat: true, ..Default::default() };
         for part in Part::ALL.into_iter().filter(|part| (*part == Part::Hand) == hand) {
-            for Group { mode, sheet, vertices, .. } in self.groups.iter().filter(|group| group.part == part) {
+            let mut groups: Vec<&Group> = self.groups.iter().filter(|group| group.part == part).collect();
+            if part == Part::SeeThrough {
+                let far = |group: &Group| group.place.distance_squared(view.eye);
+                groups.sort_by(|a, b| far(b).total_cmp(&far(a)));
+            }
+            for run in groups.chunk_by(|a, b| (a.mode, a.sheet) == (b.mode, b.sheet)) {
+                let Group { mode, sheet, .. } = run[0];
                 let grey = matches!(sheet, Sheet::Page { grey: true, .. });
                 let pipelines = packs.family(Family::WorldText);
                 let pipeline = pipelines.and_then(|family| family.get(mode.pipeline(grey))).cloned();
                 let (Some(pipeline), Some(texels)) = (pipeline, image(*sheet)) else { continue };
                 let seen = |v: &Vertex| Vertex { position: (Vec3::from(v.position) - view.eye).to_array(), ..*v };
-                let vertices: Vec<Vertex> = vertices.iter().map(seen).collect();
+                let vertices: Vec<Vertex> = run.iter().flat_map(|group| &group.vertices).map(seen).collect();
                 let textures = [
                     Texture { name: "Sampler0", view: texels, sampling: repeated },
                     Texture { name: "Sampler2", view: lightmap, sampling: smooth },

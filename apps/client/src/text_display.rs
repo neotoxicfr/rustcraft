@@ -26,8 +26,8 @@ use glam::{Mat4, Vec3};
 use crate::entities::Entities;
 use crate::entity_render::{DisplaySub, TextDraw};
 use crate::glyph_pool::{
-    BackFaceTest, BufferPlan, DrawSplitter, FrameBuffer, GlyphPool, PoolUpload, PooledRun, RefDraw, draw_refs,
-    skip_unchanged_writes_on, write_growing,
+    BackFaceTest, BufferPlan, DrawSplitter, FrameBuffer, GlyphPool, PoolUpload, PooledRun, RefDraw, SeenText, Through,
+    draw_refs, skip_unchanged_writes_on, turns, turns_of_glyphs, write_growing,
 };
 use crate::gui::{GREY_PAGE, Gui, Vertex};
 use crate::nametag::{Glyph, SEE_THROUGH, marked_glyphs};
@@ -214,6 +214,8 @@ struct FrameOut {
     offset_refs: Vec<OffsetLayer>,
     see_refs: Vec<LayerRef>,
     hand_refs: Vec<LayerRef>,
+    /// Displays of the see-through pass: their part of `see_refs`, or of `see_inst`.
+    seen: Vec<SeenText>,
 }
 
 impl FrameOut {
@@ -225,6 +227,12 @@ impl FrameOut {
         self.offset_refs.clear();
         self.see_refs.clear();
         self.hand_refs.clear();
+        self.seen.clear();
+    }
+
+    /// Length of the list of the see-through pass.
+    fn see_len(&self) -> u32 {
+        if self.use_pool { self.see_refs.len() as u32 } else { self.see_inst.len() as u32 }
     }
 
     /// Layers of a display: background, shadow, text.
@@ -245,6 +253,7 @@ impl FrameOut {
         } else {
             OFFSET
         };
+        let first = self.see_len();
         if background != 0 {
             let f = self.push_layer(base, BACKGROUND_DEPTH);
             self.add_background(pass, f, light, c, rgba(background));
@@ -255,6 +264,9 @@ impl FrameOut {
         }
         let f = self.push_layer(base, if shadowed { SHADOW_FRONT } else { 0.0 });
         self.add_glyphs(pass, f, light, &c.text, c.text_run, opacity);
+        if pass == SEE {
+            self.seen.push(SeenText { place: base.w_axis.truncate(), range: first..self.see_len() });
+        }
     }
 
     /// True when the display (frame `base`) surely turns its back to the camera: the GPU would
@@ -320,7 +332,6 @@ impl FrameOut {
         let at = out.len();
         match pass {
             OFFSET => out.extend(self.offset_refs.iter().map(|o| o.layer)),
-            SEE => out.extend_from_slice(&self.see_refs),
             HAND => out.extend_from_slice(&self.hand_refs),
             SOLID => {
                 out.extend(self.offset_refs.iter().map(|o| LayerRef { first: o.sorted, count: o.solids, ..o.layer }))
@@ -370,6 +381,8 @@ struct DisplayLists {
     refs: Vec<LayerRef>,
     draws: Vec<RefDraw>,
     passes: [(u32, u32); 5],
+    /// The see-through pass at each of its turns ([`turns`]): draws, or instances of the old path.
+    turns: Vec<std::ops::Range<u32>>,
     layer_buffer: FrameBuffer,
     ref_buffer: FrameBuffer,
 }
@@ -396,6 +409,7 @@ impl DisplayLists {
                 offset_refs: Vec::new(),
                 see_refs: Vec::new(),
                 hand_refs: Vec::new(),
+                seen: Vec::new(),
             },
             counts: SentInstances::default(),
             solid: 0,
@@ -403,6 +417,7 @@ impl DisplayLists {
             refs: Vec::new(),
             draws: Vec::new(),
             passes: [(0, 0); 5],
+            turns: Vec::new(),
             layer_buffer: FrameBuffer::default(),
             ref_buffer: FrameBuffer::default(),
         }
@@ -484,8 +499,9 @@ impl DisplayLists {
 
     /// End of the frame: unseen layouts forgotten; old path: opaque polygon-offset instances
     /// first in improved transparency; new path: references and draws of the passes, and what
-    /// to send (nothing if nothing is drawn).
-    fn finish(&mut self, oit: bool) -> Option<DisplayUpload> {
+    /// to send (nothing if nothing is drawn). `through`: order of the texts seen through the walls
+    /// ([`crate::glyph_pool::through_walls`]).
+    fn finish(&mut self, oit: bool, through: &[(Through, u32)]) -> Option<DisplayUpload> {
         let (frame, pool) = (self.frame, &mut self.pool);
         let mut unseen = |c: &DisplayLayout| {
             let keep = c.frame == frame;
@@ -505,12 +521,15 @@ impl DisplayLists {
             let count = |v: &Vec<TextInstance>| v.len() as u32;
             self.counts =
                 SentInstances { offset: count(&o.offset_inst), see: count(&o.see_inst), hand: count(&o.hand_inst) };
+            let first = self.counts.offset;
+            let turns = turns_of_glyphs(through, Through::Display, &mut o.see_inst, &mut o.seen);
+            self.turns = turns.into_iter().map(|of| first + of.start..first + of.end).collect();
             return None;
         }
         self.refs.clear();
         self.draws.clear();
         self.passes = [(0, 0); 5];
-        let order: &[usize] = if oit { &[SOLID, REST, SEE, HAND] } else { &[OFFSET, SEE, HAND] };
+        let order: &[usize] = if oit { &[SOLID, REST, HAND] } else { &[OFFSET, HAND] };
         for &p in order {
             let (at, first) = (self.draws.len() as u32, self.refs.len());
             self.out.collect_pass(p, &mut self.refs);
@@ -521,6 +540,22 @@ impl DisplayLists {
             draws.finish(&mut self.draws);
             self.passes[p] = (at, self.draws.len() as u32);
         }
+        let start = self.draws.len() as u32;
+        self.turns = turns(through, Through::Display, |ranks| {
+            let at = self.draws.len() as u32;
+            let mut draws = DrawSplitter::new(self.refs.len() as u32, true);
+            for rank in ranks {
+                let SeenText { range, .. } = &self.out.seen[rank];
+                let layers = &self.out.see_refs[range.start as usize..range.end as usize];
+                for layer in layers.iter().filter(|layer| layer.count > 0) {
+                    draws.add(layer.count, &mut self.draws);
+                    self.refs.push(*layer);
+                }
+            }
+            draws.finish(&mut self.draws);
+            at..self.draws.len() as u32
+        });
+        self.passes[SEE] = (start, self.draws.len() as u32);
         if self.refs.is_empty() {
             return None;
         }
@@ -751,7 +786,7 @@ impl TextDisplays {
     /// Improved transparency: opaque polygon-offset glyphs, with the solids.
     pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.lists.use_pool {
-            self.draw_refs(pass, &self.offset, SOLID);
+            self.draw_refs(pass, &self.offset, self.lists.pass_draws(SOLID));
             return;
         }
         self.draw(pass, &self.offset, 0..self.lists.solid.min(self.lists.counts.offset));
@@ -875,16 +910,24 @@ impl TextDisplays {
         texts.add(part, mode, place, &laid.faces);
     }
 
-    /// Upload of the frame; `glyph_gen` and `view`: generation and view of the glyph sheet.
+    /// The displays of the frame that nothing hides.
+    pub fn seen(&self) -> &[SeenText] {
+        &self.lists.out.seen
+    }
+
+    /// Upload of the frame; `through`: order of the texts that nothing hides; `glyph_gen` and `view`: generation and view
+    /// of the glyph sheet.
+    #[allow(clippy::too_many_arguments)]
     pub fn upload(
         &mut self,
+        through: &[(Through, u32)],
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         up: &mut Uploader,
         glyph_gen: u32,
         view: impl FnOnce() -> wgpu::TextureView,
     ) {
-        let plan = self.lists.finish(self.oit);
+        let plan = self.lists.finish(self.oit, through);
         if !self.lists.use_pool {
             if self.upload_instances(device, queue) {
                 self.bind_group(device, glyph_gen, view);
@@ -960,26 +1003,26 @@ impl TextDisplays {
     /// "Polygon offset" mode, with the entities (group 0 = camera already bound).
     pub fn draw_offset(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.lists.use_pool {
-            self.draw_refs(pass, &self.offset, OFFSET);
+            self.draw_refs(pass, &self.offset, self.lists.pass_draws(OFFSET));
             return;
         }
         self.draw(pass, &self.offset, 0..self.lists.counts.offset);
     }
 
-    /// "See-through" mode, after the translucent terrain.
-    pub fn draw_see_through(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// A turn of the "see-through" mode, after the translucent terrain: see [`crate::nametag::NameTags::turns`].
+    pub fn draw_see_through(&self, pass: &mut wgpu::RenderPass<'_>, turn: usize) {
+        let Some(range) = self.lists.turns.get(turn).cloned() else { return };
         if self.lists.use_pool {
-            self.draw_refs(pass, &self.see_through, SEE);
+            self.draw_refs(pass, &self.see_through, &self.lists.draws[range.start as usize..range.end as usize]);
             return;
         }
-        let c = self.lists.counts;
-        self.draw(pass, &self.see_through, c.offset..c.offset + c.see);
+        self.draw(pass, &self.see_through, range);
     }
 
     /// Names of the held map, after the hand (group 0 = hand camera already bound).
     pub fn draw_hand(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.lists.use_pool {
-            self.draw_refs(pass, &self.offset, HAND);
+            self.draw_refs(pass, &self.offset, self.lists.pass_draws(HAND));
             return;
         }
         let c = self.lists.counts;
@@ -998,9 +1041,8 @@ impl TextDisplays {
         pass.draw(0..6, range);
     }
 
-    fn draw_refs(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, which: usize) {
+    fn draw_refs(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, draws: &[RefDraw]) {
         let (Some(bind), Some(buf)) = (&self.bind, &self.ref_buf) else { return };
-        let draws = self.lists.pass_draws(which);
         if draws.is_empty() {
             return;
         }
@@ -1103,7 +1145,7 @@ mod font_tests {
                 made[1] += 1;
                 layout()
             });
-            let _ = lists.finish(false);
+            let _ = lists.finish(false, &[]);
         }
         assert_eq!(made, [3, 3], "made at the first frame and at each change of fonts only");
     }

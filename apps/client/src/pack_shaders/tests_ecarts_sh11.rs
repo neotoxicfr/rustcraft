@@ -24,8 +24,8 @@ use crate::block_text::{BlockText, SignDraw};
 use crate::debug_render::DebugLines;
 use crate::entities::Entities;
 use crate::entity_render::TextDraw;
-use crate::glyph_pool::BackFaceTest;
 use crate::glyph_pool::tests::{SIZE, Target, test_projection};
+use crate::glyph_pool::{BackFaceTest, Through, through_walls};
 use crate::gui::tests_opt::{H, W};
 use crate::gui::{Gui, plain};
 use crate::nametag::{NameRef, NameTags};
@@ -411,13 +411,56 @@ impl World {
         self.lines.clear();
         self.lines.text(gui, queue, [-0.3, -0.85, -2.0], "trace", 0xff40_ff80, 0.32);
         self.lines.front_text(gui, queue, [0.3, -0.85, -2.0], "on top", 0xffff_8040, 0.32);
+        self.send(gui, (device, queue), up);
+    }
 
+    fn send(&mut self, gui: &mut Gui, (device, queue): (&wgpu::Device, &wgpu::Queue), up: &mut Uploader) {
+        let through = through_walls(self.names.seen(), self.floating.seen(), Vec3::ZERO);
         let view = || gui.glyph_view();
-        self.names.upload(device, queue, up, gui.glyph_gen, view);
+        self.names.upload(&through, device, queue, up, gui.glyph_gen, view);
         self.signs.upload(device, queue, up, gui.glyph_gen, view);
-        self.floating.upload(device, queue, up, gui.glyph_gen, view);
+        self.floating.upload(&through, device, queue, up, gui.glyph_gen, view);
         self.lines.upload(device, queue, up, (SIZE, SIZE), gui);
         gui.upload(device, queue, up);
+    }
+
+    /// The same with nothing but `name`, or the floating text that nothing hides, at each of these depths, in the middle of
+    /// the image; what is behind them is opaque.
+    fn stack(
+        &mut self,
+        (gui, up): (&mut Gui, &mut Uploader),
+        (_, device, queue): &Card,
+        name: &Nbt,
+        texts: &[(Through, f32)],
+        by_packs: bool,
+    ) {
+        gui.begin(W, H);
+        gui.begin_world_texts(by_packs);
+        self.names.set_background(1.0);
+        self.names.begin(Vec3::X, Vec3::Y);
+        let mut floating = Vec::new();
+        for (id, (kind, z)) in (0..).zip(texts) {
+            if *kind == Through::Name {
+                let line = chars(gui, name);
+                let at = Vec3::new(0.0, 0.1, *z);
+                self.names.push(gui, queue, id, NameRef::Nbt(name), |_| line, at, false, (15, 15));
+                continue;
+            }
+            floating.push(TextDraw {
+                id: 2,
+                m: Mat4::from_translation(Vec3::new(0.0, -0.1, *z)) * Mat4::from_scale(Vec3::new(0.025, -0.025, 0.025)),
+                light: 0xf0f0,
+                opacity: 255,
+                background: 0xff20_4060,
+                flags: 2,
+                label: u32::MAX,
+                hand: false,
+            });
+        }
+        self.signs.prepare(gui, queue, &[], &self.blocks, &FROM_THE_EYE);
+        self.floating.prepare(gui, queue, &floating, &[], &self.entities, 0, &FROM_THE_EYE);
+        self.lines.clear();
+        self.send(gui, (device, queue), up);
     }
 
     /// The image of the last frame prepared, over a wall at this depth (0: none, 1: before everything).
@@ -476,8 +519,10 @@ impl World {
                 self.signs.draw(&mut pass);
                 self.floating.draw_offset(&mut pass);
                 self.lines.draw_in_the_world(&mut pass, &|_, _, _| false);
-                self.names.draw_see_through(&mut pass);
-                self.floating.draw_see_through(&mut pass);
+                for turn in 0..self.names.turns() {
+                    self.names.draw_see_through(&mut pass, turn);
+                    self.floating.draw_see_through(&mut pass, turn);
+                }
                 self.lines.draw_front_texts(&mut pass, false);
                 self.floating.draw_hand(&mut pass);
             }
@@ -513,6 +558,79 @@ fn the_programs_of_the_game_draw_the_same_texts_of_the_world() {
             assert!(drawn > least, "{:?}, wall {wall}: {drawn} pixels drawn", card.0);
             assert!(far * 200 < drawn, "{:?}, wall {wall}: {far} pixels of {drawn} away", card.0);
         }
+    }
+}
+
+/// What the walls do not hide does not test the depth: names and floating texts are drawn together from the farthest to the
+/// nearest, whatever comes first, each as a whole. A nearer text with an opaque background hides all of the one behind it,
+/// its letters of other pages and its images too. By the packs and by us.
+#[test]
+fn of_the_texts_seen_through_the_walls_the_nearest_is_over_the_others() {
+    use Through::{Display, Name};
+    let Some(install) = installed() else { return };
+    let shaders = accepted_pack(&install, &witness_pack(&install, "stacked-texts"));
+    let (near, far, farther) = (-2.0, -3.0, -4.0);
+    for card in cards() {
+        let mut theirs = witness(&install, &card, &shaders);
+        let mut ours = ours_beside(&theirs, &install);
+        let Some(mut world) = World::new(&card) else { return };
+        for by_packs in [false, true] {
+            let mut image = |texts: &[(Through, f32)]| {
+                let gui = if by_packs { &mut theirs.gui } else { &mut ours };
+                world.stack((gui, &mut theirs.up), &card, &everything(), texts, by_packs);
+                world.draw(&mut theirs, by_packs, 1.0)
+            };
+            for front in [Name, Display] {
+                let alone = image(&[(front, near)]);
+                let behind = image(&[(Display, far), (Name, farther)]);
+                assert!(compared(&behind, &alone, 3).1 > 500, "{:?}: a text that shows the difference", card.0);
+                for [a, b] in [[Name, Display], [Display, Name], [Name, Name], [Display, Display]] {
+                    for texts in [
+                        [(front, near), (a, far), (b, farther)],
+                        [(a, far), (front, near), (b, farther)],
+                        [(b, farther), (a, far), (front, near)],
+                    ] {
+                        let (drawn, away) = compared(&image(&texts), &alone, 0);
+                        let case = format!("{:?}, by the packs: {by_packs}, {texts:?}", card.0);
+                        assert!(drawn > 500 && away == 0, "{case}: {away} pixels of {drawn} away");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The line through a text seen through a wall is over its heads, its sprites and its letters of any page, which do not
+/// belong to the page of the line.
+#[test]
+fn a_line_is_over_all_the_text_that_it_strikes_through_a_wall() {
+    let Some(install) = installed() else { return };
+    let shaders = accepted_pack(&install, &witness_pack(&install, "struck-texts"));
+    let struck = |text: Nbt| {
+        let Nbt::Compound(mut fields) = text else { unreachable!() };
+        fields.extend([("strikethrough".into(), Nbt::Byte(1)), ("color".into(), string("red"))]);
+        Nbt::Compound(fields)
+    };
+    let letters = [styled("H", &["strikethrough"], "red"), styled(HALF, &["strikethrough"], "red")];
+    let name = Nbt::List(letters.into_iter().chain([head(true), sprite()].map(struck)).collect());
+    for card in cards() {
+        let mut theirs = witness(&install, &card, &shaders);
+        let mut ours = ours_beside(&theirs, &install);
+        let Some(mut world) = World::new(&card) else { return };
+        let one = [(Through::Name, -1.0)];
+        world.stack((&mut ours, &mut theirs.up), &card, &name, &one, false);
+        let expected = world.draw(&mut theirs, false, 1.0);
+        world.stack((&mut theirs.gui, &mut theirs.up), &card, &name, &one, true);
+        let found = world.draw(&mut theirs, true, 1.0);
+        let (drawn, far) = compared(&found, &expected, 3);
+        // Where two texels of an image meet on the very center of a pixel, either is right.
+        assert!(drawn > 500 && far * 500 < drawn, "{:?}: {far} pixels of {drawn} away", card.0);
+        // From one end to the other, but for the letters of the same page: nothing cuts the line.
+        let red = |row: &&[[u8; 4]]| row.iter().filter(|[r, g, b, _]| *r > 200 && *g < 115 && *b < 115).count();
+        let longest = found.as_chunks::<4>().0.chunks(SIZE as usize).map(|row| red(&row)).max().expect("rows");
+        let width = |row: &[[u8; 4]]| row.iter().filter(|texel| texel[..3] != expected[..3]).count();
+        let whole = expected.as_chunks::<4>().0.chunks(SIZE as usize).map(width).max().expect("rows");
+        assert!(longest * 10 > whole * 9, "{:?}: a line of {longest} pixels under a text of {whole}", card.0);
     }
 }
 

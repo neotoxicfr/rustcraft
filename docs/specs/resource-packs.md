@@ -494,7 +494,7 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
     pack that recognizes one finds it exactly.
   - On the screen a text is cut as a whole: the game records it, all its glyphs, or nothing of it when its scissor hides it.
   - In the world, by batch: the texts without a background nor transparency; the names; the other translucent ones; those seen
-    through the walls; the traces of the debug screen, then those on top; the text of the map in the hand comes with the hand.
+    through the walls, strictly in their order (`text.md` § 6: a draw per change of page or image); the traces of the debug screen, then those on top; the text of the map in the hand comes with the hand.
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
 - **Sky and light** (`sky.rs`): the light levels are drawn once a tick, into the image that everything reads, ours too.

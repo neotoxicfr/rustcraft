@@ -417,4 +417,8 @@ Plain text (creative and recipe book search, copy): the object's fallback text.
   - Sorted from the farthest to the nearest: "polygon offset", and "see-through" of the "grey" pages. By the centre of each quad:
     beside the reader, a shadow may come after its text. That shows only on the soft edges of TTF glyphs; ours keep the
     order of the text, except through the shaders of a pack.
+  - What "see-through" draws is over the world and does not test the depth: only its order counts. Names and text displays are
+    one list, sorted from the farthest origin to the nearest (at the same distance, in the order they came), then drawn
+    glyph after glyph, without gathering those of a page: the background, the glyphs and the images, the lines, then the next
+    text.
 - The objects of the texts of the world are copied into pages of glyphs, 64 by 64 at most.

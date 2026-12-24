@@ -61,8 +61,10 @@ impl Renderer {
     /// an effect of a pack reads it (`depth_read`; the hand then has its own pass).
     pub(super) fn draw_over_the_world(&self, pass: &mut wgpu::RenderPass<'_>, depth_read: bool) {
         if !self.pack_draws(Family::WorldText, Layer::Front, pass) {
-            self.tags.draw_see_through(pass);
-            self.text_displays.draw_see_through(pass);
+            for turn in 0..self.tags.turns() {
+                self.tags.draw_see_through(pass, turn);
+                self.text_displays.draw_see_through(pass, turn);
+            }
         }
         if !self.packs_draw_front_lines(pass) {
             self.debug_lines.draw_front_lines(pass, depth_read);
