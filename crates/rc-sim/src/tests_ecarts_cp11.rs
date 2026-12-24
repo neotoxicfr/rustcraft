@@ -8,7 +8,7 @@ use rc_proto_v777::play::SoundRef;
 
 use crate::blocks::probe::Probe;
 use crate::compare_probe::level_from;
-use crate::items::{component, set_component};
+use crate::items::{component, set_component, unset_component};
 use crate::menus::mode;
 use crate::mobs::jrand::JRand;
 use crate::mobs::species::Kind;
@@ -45,11 +45,6 @@ fn experience(p: &mut Probe) -> i32 {
     p.s.life.orbs.drain(..).map(|o| o.value * o.count).sum()
 }
 
-fn sounds(p: &Probe, events: &[Event], name: &str) -> usize {
-    let id = p.s.sound_id(name).expect("known sound");
-    events.iter().filter(|e| matches!(e, Event::Sound(s) if s.sound == SoundRef::Id(id))).count()
-}
-
 /// An enlarged map has its new number as soon as it is taken, wherever the click leaves it: under
 /// the cursor, then thrown. Before: the old map until the next tick, and for good once put in a
 /// chest or thrown.
@@ -80,8 +75,8 @@ fn an_enlarged_map_is_finished_by_the_click_that_takes_it() {
     }
 }
 
-/// Wear past the durability (a command, a pack, an older version) counts as worn out, no more: two
-/// such swords repaired together give what two broken ones give. Before: less, or nothing.
+/// Wear past the durability (a command, a pack, an older version) is read as worn out, no more, which
+/// is what a repair adds to. Before: read as it is written.
 #[test]
 fn wear_past_the_durability_is_worn_out() {
     let (p, _dir) = new_world("cp11-wear");
@@ -143,16 +138,150 @@ fn scattered_contents_are_cut_like_the_game() {
     }
 }
 
-/// A plain decorated pot picked up says that it has no sherd, as in the game: it does not stack with one just
-/// crafted, which says nothing. Before: the same stack.
+/// A decorated pot which a command or a structure made without a face says so once picked up, as in the game: it
+/// does not stack with one just crafted, which says nothing. Before: the same stack.
 #[test]
-fn a_plain_pot_picked_up_says_it_has_no_sherd() {
+fn a_pot_without_a_face_picked_up_says_it_has_no_sherd() {
     let (mut p, _dir) = new_world("cp11-pot");
     run(&mut p, "setblock 0 -60 2 decorated_pot");
     assert!(p.s.player_destroy_block(AT));
     let pots = ground(&mut p);
     assert_eq!(pots.len(), 1, "{pots:?}");
     assert_eq!(component(&pots[0], "minecraft:pot_decorations"), Some(&Nbt::Compound(Vec::new())));
+}
+
+/// A pot placed by hand has the faces of its item, four bricks when the stack says nothing: it comes
+/// back as it was, by hand or picked in creative, stacks with a new one, and gives its bricks to a
+/// pickaxe. One whose faces were taken off has none. Before: no face for a plain pot, whose item no
+/// longer stacked and which gave no brick.
+#[test]
+fn a_pot_placed_by_hand_has_the_faces_of_its_item() {
+    let (mut p, _dir) = new_world("cp11-pot-placed");
+    let no_face = Nbt::Compound(Vec::new());
+    let one = Nbt::Compound(vec![(
+        "front".into(),
+        Nbt::Compound(vec![("id".into(), Nbt::String("minecraft:angler_pottery_sherd".into()))]),
+    )]);
+    let cases = [
+        ("plain", vec![], None, vec!["brick*1"; 4]),
+        ("bare", vec![("pot_decorations", no_face.clone())], Some(no_face.clone()), vec![]),
+        ("removed", vec![("!pot_decorations", no_face.clone())], Some(no_face), vec![]),
+        ("one", vec![("pot_decorations", one.clone())], Some(one), vec!["angler_pottery_sherd*1"]),
+    ];
+    for (case, components, faces, broken) in cases {
+        let mut pot = stack("decorated_pot", 1, &[]);
+        for (name, value) in components {
+            match name.strip_prefix('!') {
+                Some(name) => unset_component(&mut pot, &format!("minecraft:{name}")),
+                None => set_component(&mut pot, &format!("minecraft:{name}"), value),
+            }
+        }
+        let place = |p: &mut Probe| {
+            p.s.slots[36] = Some(pot.clone());
+            p.s.on_use_item_on(0, [0, -61, 2], 1, [0.5, 1.0, 0.5], false, 1);
+            assert_eq!(p.s.slots[36], None, "{case}: placed");
+        };
+        place(&mut p);
+        p.s.game_mode = 1;
+        p.s.pick_block(AT, false);
+        let picked = p.s.slots[36].take().expect("picked");
+        p.s.game_mode = 0;
+        assert_eq!(component(&picked, "minecraft:pot_decorations"), faces.as_ref(), "{case}: picked");
+        assert!(p.s.player_destroy_block(AT));
+        assert_eq!(ground(&mut p), [picked], "{case}: by hand");
+        place(&mut p);
+        p.s.slots[36] = Some(stack("iron_pickaxe", 1, &[]));
+        assert!(p.s.player_destroy_block(AT));
+        assert_eq!(fallen(&mut p), broken, "{case}: with a pickaxe");
+    }
+}
+
+/// The loot of a block reads what its removal leaves in it: what fell on the ground is no longer there,
+/// for a table of a pack which copies the contents. A shulker box, which scatters nothing, keeps them.
+/// Before: every stack twice, on the ground and in the block given back.
+#[test]
+fn what_a_broken_block_scattered_is_not_in_its_loot() {
+    let (mut p, _dir) = new_world("cp11-copied");
+    let slots = |id: &str| format!("Items:[{{Slot:0b,id:\"minecraft:{id}\",count:1}}]");
+    let sealed = "LootTable:\"test:sealed\"".to_owned();
+    p.s.life.pack.insert_test_file(
+        "test:loot_table/sealed",
+        r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:dirt"}]}]}"#,
+    );
+    for (block, held, scatters) in [
+        ("chest", slots("dirt"), true),
+        ("chest", sealed, true),
+        ("barrel", slots("dirt"), true),
+        ("hopper", slots("dirt"), true),
+        ("furnace", slots("dirt"), true),
+        ("brewing_stand", slots("dirt"), true),
+        ("chiseled_bookshelf", slots("book"), true),
+        ("decorated_pot", "item:{id:\"minecraft:dirt\",count:1}".to_owned(), true),
+        ("shulker_box", slots("dirt"), false),
+    ] {
+        let table = format!(
+            r#"{{"pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{block}","modifier":
+                {{"type":"minecraft:copy_components","source":"block_entity",
+                  "include":["minecraft:container","minecraft:container_loot"]}}}}]}}]}}"#
+        );
+        p.s.life.pack.insert_test_file(&format!("loot_table/blocks/{block}"), &table);
+        p.s.slots[36] = Some(stack("netherite_pickaxe", 1, &[]));
+        run(&mut p, &format!("setblock 0 -60 2 {block}{{{held}}}"));
+        assert!(p.s.player_destroy_block(AT));
+        let on_ground = ground(&mut p);
+        let given = on_ground.iter().find(|s| s.id.ends_with(block)).unwrap_or_else(|| panic!("{block}: {on_ground:?}"));
+        assert_eq!(on_ground.len(), 1 + usize::from(scatters), "{block} {held}: {on_ground:?}");
+        assert_eq!(component(given, "minecraft:container").is_none(), scatters, "{block} {held}: {given:?}");
+        assert_eq!(component(given, "minecraft:container_loot"), None, "{block} {held}: {given:?}");
+    }
+}
+
+/// A crafter whose loot is still sealed scatters nothing once broken. Before: its loot.
+#[test]
+fn a_sealed_crafter_scatters_nothing() {
+    let (mut p, _dir) = new_world("cp11-crafter");
+    run(&mut p, "setblock 0 -60 2 crafter{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:5L}");
+    assert!(p.s.player_destroy_block(AT));
+    assert_eq!(fallen(&mut p), ["crafter*1"]);
+}
+
+/// The state an item gives its block (honey of a hive) is not kept again in the block's data. Before:
+/// written under `components`, for good.
+#[test]
+fn the_state_of_an_item_is_not_kept_in_the_data_of_its_block() {
+    let (mut p, _dir) = new_world("cp11-state");
+    let honey = Nbt::Compound(vec![("honey_level".into(), Nbt::String("5".into()))]);
+    p.s.slots[36] = Some(stack("beehive", 1, &[("block_state", honey)]));
+    p.s.on_use_item_on(0, [0, -61, 2], 1, [0.5, 1.0, 0.5], false, 1);
+    let hive = p.s.block_entity(AT).expect("hive");
+    assert_eq!(hive.get("components"), None);
+}
+
+/// A brewing stand just placed counts no total time nor fuel; one whose data say nothing of them has
+/// those of a brew. Before: always these.
+#[test]
+fn a_new_brewing_stand_has_no_total() {
+    let (mut p, _dir) = new_world("cp11-brewer");
+    for (data, totals) in [("", [0, 0]), ("{Fuel:0b}", [400, 20])] {
+        run(&mut p, "setblock 0 -60 2 stone");
+        run(&mut p, &format!("setblock 0 -60 2 brewing_stand{data}"));
+        let brewer = &p.s.life.brewers[&AT];
+        assert_eq!([brewer.total_brew, brewer.total_fuel], totals, "{data}");
+    }
+}
+
+/// In the world of every state nothing can be broken: a hive stays and gives nothing, like any other
+/// block. Before: it gave its loot and stayed.
+#[test]
+fn a_hive_which_cannot_go_gives_nothing() {
+    let (mut p, _dir) = new_world("cp11-hive");
+    run(&mut p, "setblock 0 -60 2 beehive");
+    for (fixed, given) in [(true, vec![]), (false, vec!["beehive*1"])] {
+        p.s.debug_world = fixed;
+        p.s.player_destroy_block(AT);
+        assert_eq!(fallen(&mut p), given, "fixed {fixed}");
+        p.s.debug_world = false;
+    }
 }
 
 /// The experience of a creaking heart is drawn before its resin. Before: after it, another amount.
@@ -224,7 +353,8 @@ fn a_summoned_frog_has_its_variant() {
 }
 
 /// An item and a projectile thrown into the water splash once: the sound, and the event a sculk sensor
-/// hears. One which appears in it does not. Before: silent.
+/// hears, with the volume of what splashes (ambient for an item, hostile for a shulker's bullet, neutral
+/// for the others). One which appears in it does not, nor an orb, which splashes in no case. Before: silent.
 #[test]
 fn what_is_thrown_into_the_water_splashes() {
     let (mut p, _dir) = new_world("cp11-splash");
@@ -239,18 +369,49 @@ fn what_is_thrown_into_the_water_splashes() {
             events.extend(p.take_events());
         }
         let heard = p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:splash").count();
-        let made = (sounds(p, &events, "minecraft:entity.generic.splash"), heard);
+        let id = p.s.sound_id("minecraft:entity.generic.splash").expect("known sound");
+        let made = events.iter().filter_map(|e| match e {
+            Event::Sound(s) if s.sound == SoundRef::Id(id) => Some(s.category),
+            _ => None,
+        });
+        let made = (made.collect::<Vec<_>>(), heard);
         ground(p);
         made
     };
-    assert_eq!(splashes(&mut p, "summon item 1.5 -59.5 5.5 {Item:{id:\"minecraft:stone\",count:1}}"), (1, 1), "item");
+    assert_eq!(splashes(&mut p, "summon item 1.5 -59.5 5.5 {Item:{id:\"minecraft:stone\",count:1}}"), (vec![8], 1), "item");
     assert_eq!(
         splashes(&mut p, "summon item 1.5 -61.5 5.5 {Item:{id:\"minecraft:stone\",count:1}}"),
-        (0, 0),
+        (vec![], 0),
         "item in it"
     );
-    assert_eq!(splashes(&mut p, "summon arrow 1.5 -59 5.5"), (1, 1), "arrow");
-    assert_eq!(splashes(&mut p, "summon snowball 1.5 -59 5.5 {Motion:[0.0,-0.2,0.0]}"), (1, 1), "snowball");
+    assert_eq!(splashes(&mut p, "summon arrow 1.5 -59 5.5"), (vec![6], 1), "arrow");
+    assert_eq!(splashes(&mut p, "summon snowball 1.5 -59 5.5 {Motion:[0.0,-0.2,0.0]}"), (vec![6], 1), "snowball");
+    assert_eq!(
+        splashes(&mut p, "summon shulker_bullet 1.5 -59 5.5 {Motion:[0.0,-0.2,0.0]}"),
+        (vec![5], 1),
+        "shulker's bullet"
+    );
+    assert_eq!(splashes(&mut p, "summon experience_orb 1.5 -59 5.5 {Value:1s}"), (vec![], 0), "orb");
+    assert!(p.s.life.orbs.iter().any(|o| o.pos[1] < -60.0), "the orb went into the water");
+}
+
+/// An item the water reaches where it floats splashes there, not where its movement then takes it.
+#[test]
+fn an_item_the_water_reaches_splashes_where_it_was() {
+    let (mut p, _dir) = new_world("cp11-flooded");
+    run(&mut p, "summon item 1.2 -59.5 5.5 {Item:{id:\"minecraft:stone\",count:1},NoGravity:1b,Motion:[0.2,0.0,0.0]}");
+    p.s.game_tick();
+    let before = p.s.life.drops[0].pos;
+    run(&mut p, "setblock 1 -60 5 water");
+    p.take_events();
+    p.s.game_tick();
+    assert_ne!(p.s.life.drops[0].pos, before, "it moves");
+    let id = p.s.sound_id("minecraft:entity.generic.splash").expect("known sound");
+    let at = p.take_events().into_iter().find_map(|e| match e {
+        Event::Sound(s) if s.sound == SoundRef::Id(id) => s.pos,
+        _ => None,
+    });
+    assert_eq!(at, Some(before));
 }
 
 /// Unbreaking is drawn before the pitch of the reeling-in. Before: after it, another draw spared the rod.

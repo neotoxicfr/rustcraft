@@ -702,6 +702,48 @@ def scattered() -> list[str]:
     return [*lines, "clear @a"]
 
 
+def placed_by_hand() -> list[str]:
+    """What a block takes from the item the player places, and what it gives once broken: the pots whole,
+    the others with a name, a lock, contents or what is theirs."""
+    name, lock = 'custom_name="A"', 'lock={items:"minecraft:stick"}'
+    sealed = 'container_loot={loot_table:"minecraft:chests/igloo_chest",seed:5L}'
+    held = "container=[{slot:1,item:{id:\"minecraft:dirt\",count:3}}]"
+    sides = ["back", "left", "right", "front"]
+    sherds = ["brick", "angler_pottery_sherd", "brick", "blade_pottery_sherd"]
+    faces = ",".join(f'{side}:"minecraft:{sherd}"' for side, sherd in zip(sides, sherds, strict=True))
+    cases = {
+        "decorated_pot": ["", "pot_decorations={}", "!pot_decorations", 'pot_decorations={front:"minecraft:angler_pottery_sherd"}', f"pot_decorations={{{faces}}}"]
+        + ["container=[{slot:0,item:{id:\"minecraft:dirt\",count:3}}]", name],
+        "white_banner": ["", name, 'banner_patterns=[{pattern:"minecraft:creeper",color:"red"}]'],
+        "beehive": ["", 'bees=[{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:2400}]', "block_state={honey_level:\"5\"}"],
+        "skeleton_skull": ["", name, 'note_block_sound="minecraft:entity.cow.ambient"'],
+        "oak_sign": ["", name, "waxed={}"],
+        "campfire": ["", held],
+        "oak_shelf": ["", held],
+        "chiseled_bookshelf": ["", 'container=[{slot:1,item:{id:"minecraft:book"}}]'],
+        "enchanting_table": ["", name],
+        "beacon": ["", name, lock],
+    }
+    for block in ("chest", "copper_chest", "barrel", "shulker_box", "hopper", "dispenser", "dropper", "crafter"):
+        cases[block] = ["", name, lock, held, sealed]
+    for block in ("furnace", "blast_furnace", "smoker", "brewing_stand"):
+        cases[block] = ["", name, lock, held]
+    # These write from the start fields which we only write once they serve: their data are not read.
+    bare = {"beehive", "campfire", "oak_shelf", "chiseled_bookshelf", "beacon", "chest", "copper_chest", "barrel"}
+    bare |= {"hopper", "dispenser", "dropper", "crafter"}
+    lines = []
+    for block, stacks in cases.items():
+        read = "" if block in bare else f"read {HERE}"
+        for i, components in enumerate(stacks):
+            case = components.lstrip("!").split("=")[0] or "plain"
+            for tool in ("hand", "pickaxe", "silk"):
+                steps = [f"setblock {HERE} air strict", f"item replace entity @a hotbar.0 with {block}[{components}]", "useon 0 -61 2", *filter(None, [read])]
+                steps += [f"item replace entity @a hotbar.0 with {TOOLS[tool][0]}", f"break {HERE}", "drawn"]
+                lines.append(f"rolls placed/{block} {i}/{case}/{tool} 10 | " + " ; ".join(steps))
+        lines.append("settle 1")
+    return [*lines, f"setblock {HERE} air strict", "clear @a"]
+
+
 def containers() -> list[str]:
     """The tables which fill a chest, in a chest the player opens; the others of the kind in what holds them."""
     lines = []
@@ -814,6 +856,7 @@ EVERY = {
     "containers": containers,
     "others": others,
     "scattered": scattered,
+    "placed": placed_by_hand,
     "used": used,
     "fishing": fishing,
 }
