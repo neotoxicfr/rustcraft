@@ -483,6 +483,20 @@ fn icon(k: &Kit, stack: &ItemStack) -> Vec<rc_assets::item::Layer> {
     layers
 }
 
+/// The default skin of a head is asked for once, even when its image has no place in the sheet of the icons: the file was
+/// read again at each frame. The one downloaded later still takes its place.
+#[test]
+fn the_default_skin_of_a_head_is_read_once() {
+    let Some(k) = kit() else { return };
+    let mut atlas = icon_atlas(&k, k.r.atlas.assets().expect("resources"));
+    assert!(atlas.wants_default_skin(7));
+    atlas.set_head_skin(&k.gpu.1, 7, &rc_assets::texture::Image::missing(128));
+    assert!(!atlas.wants_default_skin(7), "too large");
+    atlas.set_head_skin(&k.gpu.1, 8, &rc_assets::texture::Image::missing(64));
+    assert!(!atlas.wants_default_skin(8), "already dressed");
+    assert!(atlas.wants_default_skin(9), "another head");
+}
+
 /// A frame that asks for these icons, by the shaders of `packs` if there are some. Gives the pixels of each: `None` for
 /// those that had no room.
 fn icons_of_a_frame(

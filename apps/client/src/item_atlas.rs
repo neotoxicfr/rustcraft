@@ -253,6 +253,8 @@ pub struct ItemAtlas {
     head_base: usize,
     head_next: usize,
     head_slots: HashMap<u128, usize>,
+    /// Heads whose default skin was looked for, whatever came of it.
+    default_heads: hashbrown::HashSet<u128>,
     /// Animated sprites, by rising sprite index: rewritten into the sheet when they change.
     animated_sprites: Vec<AnimatedSprite>,
     /// Per sprite index: the sheet is behind the playback (`visible_sprites_only`: changed since
@@ -625,6 +627,7 @@ impl ItemAtlas {
             head_base,
             head_next: 0,
             head_slots: HashMap::new(),
+            default_heads: Default::default(),
             animated_sprites,
             stale_in_sheet: vec![false; anim_sprite.len()],
             sprites_to_upload: Vec::new(),
@@ -1025,10 +1028,10 @@ impl ItemAtlas {
         self.sprites_to_upload = sprites;
     }
 
-    /// This head already has a skin: the default one is no longer for it, and giving it again at each
-    /// frame would redraw every icon.
-    pub fn has_head_skin(&self, key: u128) -> bool {
-        self.head_slots.contains_key(&key)
+    /// This head has no skin yet, and its default one is asked for the first time: giving it again at each frame would
+    /// redraw every icon, and an image that found no place (larger than the slots) would be read again at each frame.
+    pub fn wants_default_skin(&mut self, key: u128) -> bool {
+        !self.head_slots.contains_key(&key) && self.default_heads.insert(key)
     }
 
     /// Skin (64 × 64) of a player head that arrived: written into a reserved slot of the
