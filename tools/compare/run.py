@@ -50,6 +50,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import diff_state  # noqa: E402
+import made  # noqa: E402
 import reference  # noqa: E402
 import report  # noqa: E402
 
@@ -91,7 +92,7 @@ class Play:
         return self.name.replace("/", ".") + (".fault" if self.fault else "") + ".txt"
 
     def script(self) -> str:
-        text = self.path.read_text(encoding="utf-8")
+        text = made.expanded(self.path.read_text(encoding="utf-8"))
         if self.fault:
             _, old, new = self.domain.fault
             if old not in text or old == new:
@@ -170,7 +171,7 @@ class Kept:
 
     def record(self, play: Play) -> Path:
         before = play.domain.before.read_text(encoding="utf-8") if play.domain.before else ""
-        script = play.path.read_text(encoding="utf-8")
+        script = made.expanded(play.path.read_text(encoding="utf-8"))
         return self.folder / "records" / f"{self.key(play.domain.world, before, script)}.txt"
 
     def world(self, words: str) -> Path:

@@ -1,0 +1,8 @@
+# The menus of the other blocks: stonecutter, smithing table, loom, cartography table, anvil, grindstone.
+before = "../../before/items.txt"
+
+# One stone less.
+[fault]
+scene = "stonecutter"
+replace = ' 3'
+by = ' 2'

@@ -24,6 +24,7 @@ class Result:
     differences: dict[str, Difference] = field(default_factory=dict)
     not_held: list[str] = field(default_factory=list)
     events: int = 0
+    subjects: int = 0
 
     @property
     def name(self) -> str:
@@ -79,7 +80,7 @@ def describe(name: str, d: Difference) -> str:
 
 def judge(domain: str, scene: str, comparison: Comparison, known: Known) -> Result:
     found = comparison.differences
-    details = {"differences": found, "not_held": comparison.not_held, "events": comparison.events}
+    details = {"differences": found, "not_held": comparison.not_held, "events": comparison.events, "subjects": comparison.subjects}
     if not comparison.events:
         return Result(domain, scene, NOT_COMPARABLE, "nothing happens in it", False, **details)
     reasons = known.reasons(f"{domain}/{scene}", found)
@@ -100,7 +101,8 @@ def table(rows: list[list[str]]) -> list[str]:
 def scene_rows(results: list[Result]) -> list[list[str]]:
     # What a side does not hold is not part of "identical": said on the line itself.
     held = [f", {len(r.not_held)} fields not compared" if r.not_held else "" for r in results]
-    return [[r.name, r.status, f"{r.events} events{less}", r.says] for r, less in zip(results, held)]
+    told = [f" on {r.subjects} subjects, {len(r.differences)} differ" if r.subjects else "" for r in results]
+    return [[r.name, r.status, f"{r.events} events{more}{less}", r.says] for r, more, less in zip(results, told, held)]
 
 
 def domain_rows(results: list[Result], faults: list[Fault]) -> list[list[str]]:

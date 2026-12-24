@@ -35,6 +35,11 @@ Our side is always played. `run.py` builds it with `cargo`, or with the command 
 paths); `--probe PROGRAM` plays the tests of rc-sim already built, and tells when the sources have changed since. Working copies which give `COMPARE_CACHE` the same
 folder share the records of the game, and those which give `RUSTCRAFT_JAVA_LOCK` the same file start it one at a time.
 
+The scenes of `scenes/items/` are not written by hand: a line such as `every shaped` or `every blocks hand` stands
+for one line for each recipe or each loot table of the installed game, which `made.py` reads in its jar when the scenes are
+played (`python -I tools/compare/made.py SCENE` shows them). Their line of `run.py` tells how many draws were compared, on
+how many subjects.
+
 `diff_state.py` compares two records, `diff_world.py` two worlds: every file, blocks and biomes cell by cell.
 
 ## The two sides

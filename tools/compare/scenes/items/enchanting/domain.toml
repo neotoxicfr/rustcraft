@@ -1,0 +1,8 @@
+# The enchanting table: every item it takes, 0 to 15 bookshelves, 30 seeds.
+before = "../../before/items.txt"
+
+# One lapis lazuli less.
+[fault]
+scene = "table"
+replace = 'lapis_lazuli 9'
+by = 'lapis_lazuli 8'

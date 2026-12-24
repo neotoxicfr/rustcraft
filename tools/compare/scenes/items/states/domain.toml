@@ -1,0 +1,9 @@
+# What each state of each block drops.
+before = "../../before/items.txt"
+level = "full"
+
+# Another tool, one which does not wear out before the first leaves.
+[fault]
+scene = "part0"
+replace = 'hotbar.0 with air'
+by = 'hotbar.0 with shears[unbreakable={}]'

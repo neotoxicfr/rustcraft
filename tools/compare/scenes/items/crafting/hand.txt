@@ -1,0 +1,3 @@
+# The recipes which fit in the grid of the player.
+every shaped small
+every shapeless small

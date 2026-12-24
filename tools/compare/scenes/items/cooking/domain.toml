@@ -1,0 +1,8 @@
+# Every recipe of the furnaces, of the campfires and of the brewing stand: when it ends, what it gives, the experience.
+before = "../../before/items.txt"
+
+# A piece of coal more.
+[fault]
+scene = "smelting"
+replace = '"minecraft:coal",count:1'
+by = '"minecraft:coal",count:2'

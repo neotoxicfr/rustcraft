@@ -36,6 +36,9 @@ use crate::nbtio;
 use crate::server::Server;
 use crate::tickrate::Schedule;
 
+#[path = "compare_data.rs"]
+mod data;
+
 // ---- randomness ----
 
 /// What `random` imposes on the draws of the levels and of the player.
@@ -203,6 +206,7 @@ struct Scene {
     region: Option<Region>,
     tick: u32,
     out: String,
+    kept: data::Kept,
 }
 
 /// Level and box recorded, with the blocks last written.
@@ -253,7 +257,7 @@ impl Scene {
         s.on_view_request(12);
         let now = Instant::now();
         let (clock, tick, region) = (Schedule::new(now), 0, None);
-        let mut scene = Scene { s, session, clock, last_turn: now, levels, region, tick, out: String::new() };
+        let mut scene = Scene { s, session, clock, last_turn: now, levels, region, tick, out: String::new(), kept: Default::default() };
         scene.share_generators();
         scene
     }
@@ -313,6 +317,9 @@ impl Scene {
                 }
             }
             _ => {
+                if self.play_data(line)? {
+                    return Ok(());
+                }
                 // `/tick freeze` is the game's, `tick 5` ours. A command which fails is part of the
                 // scene; one that cannot be read is a mistake.
                 let text = line.strip_prefix('/').unwrap_or(line);
