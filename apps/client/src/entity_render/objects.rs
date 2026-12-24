@@ -120,7 +120,7 @@ pub(super) struct Objects {
     block_meshes: HashMap<u32, usize>,
     named_meshes: HashMap<&'static str, usize>,
     /// Groups (tint, first vertex, count) of each mesh.
-    meshes: Vec<Vec<(i32, u32, u32)>>,
+    pub(super) meshes: Vec<Vec<(i32, u32, u32)>>,
     /// Translucent mesh (at least one quad of the translucent layer), parallel to `meshes`.
     mesh_translucent: Vec<bool>,
     /// Item ids by name (default stacks of projectiles).
@@ -165,7 +165,7 @@ pub(super) struct Objects {
     pub(super) guardian_eyes: hashbrown::HashMap<i32, [f32; 2]>,
     /// Shared pose and kept placements of the primed TNT.
     primed_tnt: primed_tnt::TntDrawState,
-    moving_faces: moving_block::MovingFaces,
+    pub(super) moving_faces: moving_block::MovingFaces,
 }
 
 /// Colours of a block drawn as an entity: position-less colours of its tint sources
@@ -263,6 +263,11 @@ fn bolt_quads(seed: u64) -> Vec<[[f32; 3]; 4]> {
 }
 
 impl Objects {
+    /// Names, in the packs, of the images `#block/<i>`.
+    pub(super) fn block_sprites(&self) -> &[String] {
+        self.blocks.as_ref().map_or(&[], |blocks| &blocks.texture_names)
+    }
+
     #[cfg(test)]
     pub(super) fn block_models(&self) -> Option<Arc<rc_assets::BlockModels>> {
         self.blocks.clone()
@@ -1231,7 +1236,9 @@ impl EntityRenderer {
         }
         self.item_dirty = true;
         let i = self.objects.meshes.len();
-        self.objects.meshes.push(vec![(-1, first, self.item_verts.len() as u32 - first)]);
+        // A pack may leave no face to a frame: the next mesh made starts at the same vertex, and is none of a frame.
+        let count = self.item_verts.len() as u32 - first;
+        self.objects.meshes.push(if count > 0 { vec![(-1, first, count)] } else { Vec::new() });
         // Named models (frame): opaque type of the game, with the solids.
         self.objects.mesh_translucent.push(false);
         self.objects.named_meshes.insert(name, i);

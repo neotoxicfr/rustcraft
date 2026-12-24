@@ -134,10 +134,15 @@ impl Renderer {
         self.tags.oit = oit_on;
         self.text_displays.oit = oit_on;
         self.gui.upload(&self.device, &self.queue, &mut self.up);
-        let entities_by_packs = self.pack_shaders.as_ref().is_some_and(|p| p.will_draw(Family::Entities, oit_on));
+        let by_packs = |family| self.pack_shaders.as_ref().is_some_and(|p| p.will_draw(family, oit_on));
+        let (entities_by_packs, items_by_packs) = (by_packs(Family::Entities), by_packs(Family::Items));
         if let Some(e) = &mut self.entities {
-            e.hand_over(entities_by_packs);
+            e.hand_over(entities_by_packs, items_by_packs);
             e.upload(&self.device, &self.queue, &mut self.up);
+        }
+        if let Some(icons) = &mut self.gui.items {
+            let with_entities = self.entities.is_some();
+            icons.hand_over([entities_by_packs && with_entities, items_by_packs && with_entities]);
         }
         let gui = &self.gui;
         self.tags.upload(&self.device, &self.queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
@@ -191,7 +196,7 @@ impl Renderer {
                 packs.record_beams(&seen, &e.blocks.fx);
             }
             packs.record_crosshair(perspective(self.view.hud_fov), &self.debug_lines);
-            if let Some(e) = self.entities.as_mut().filter(|_| entities_by_packs) {
+            if let Some(e) = self.entities.as_mut().filter(|_| entities_by_packs || items_by_packs) {
                 let world = View {
                     projection: proj,
                     rotation: sky_view,
@@ -199,17 +204,22 @@ impl Renderer {
                     fog: Some(&env.fog),
                     lights: directions(world_lights(self.shade == rc_mesh::wire::SHADE_NETHER)),
                     flat: false,
-                    rows: None,
+                    target: None,
+                    scissor: None,
                 };
                 let hand = View { projection: perspective(self.view.hud_fov), ..world };
                 let still = View { rotation: glam::Mat4::IDENTITY, eye: glam::Vec3::ZERO, fog: None, ..hand };
                 let totem = View { lights: directions(items_3d_lights()), ..still };
                 let of_screens = directions(crate::special::entity_in_ui_lights());
-                let rows = self.gui.rows_of_models(&self.device);
-                let screen = View { lights: of_screens, flat: true, rows, ..still };
+                let target = self.gui.size_of_models(&self.device);
+                let screen = View { lights: of_screens, flat: true, target, ..still };
                 let screens = screen_projection.map(|projection| View { projection, ..screen });
                 let views = [Some(world), self.view.hand.then_some(hand), self.view.hand.then_some(totem), screens];
-                e.record_for_packs((&self.device, &self.queue), packs, &self.lightmap, views);
+                let gpu = (&self.device, &self.queue);
+                e.record_for_packs(gpu, packs, &self.lightmap, views);
+                if let Some(icons) = &mut self.gui.items {
+                    e.record_icons(gpu, packs, icons);
+                }
             }
             if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
                 p.record(packs, size);
@@ -280,7 +290,8 @@ impl Renderer {
         }
         // Last pass of the frame: that of the interface after the blur if there is one.
         let last_pass = blur_radius.is_none();
-        self.gui.encode_items(&self.queue, &mut self.up, &mut enc, self.timer.as_ref());
+        let packs = self.pack_shaders.as_ref();
+        self.gui.encode_items(&self.queue, &mut self.up, &mut enc, self.timer.as_ref(), packs);
         self.gui.encode_asides(&mut enc, self.pack_draws_lists(), |pass| self.draw_models_of_screens(pass));
         // The pass that draws the hand and the interface.
         let post = !effects.is_empty() && self.can_capture;
