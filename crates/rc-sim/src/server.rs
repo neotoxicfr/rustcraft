@@ -1077,12 +1077,6 @@ impl Server {
         self.entity_born_tick = self.tick;
     }
 
-    /// Player attributes changed since the last send (W8a, `attrs.rs`): file bases,
-    /// `/attribute`, creative mode, worn equipment, effects; only the transmissible attributes.
-    pub(crate) fn send_attributes(&mut self) {
-        self.sync_attributes();
-    }
-
     /// The whole border of the active dimension, as it stands now (a change not saved yet
     /// included), like the game's at login and at a dimension change.
     pub(crate) fn send_border(&self) {
@@ -1720,10 +1714,10 @@ impl Server {
             self.teleport = self.teleport.map(|(n, p, _)| (n, p, self.tick));
             self.send_teleport();
         }
-        // The players' velocities their hurts asked for, with the entity tracking: before anything
-        // moves this tick, after the players' own tick of the last one.
-        self.send_requested_velocities();
+        // The entity tracking of the players, before anything moves this tick, after their own tick of
+        // the last one: steps, data and attributes, then the velocities their hurts asked for.
         self.lan_broadcast_players();
+        self.send_requested_velocities();
         // Entity walk (`walk.rs`): every entity of the world in the order it joined the
         // world's list, every kind together, the player's world part at its rank (mining, demo,
         // menu broadcast, advancements sent); then the player's health, pushes and pickups.

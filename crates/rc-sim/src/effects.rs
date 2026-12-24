@@ -354,7 +354,8 @@ pub struct Effects {
     pub dirty: bool,
     sent_absorption: f32,
     sent_flags: Option<i8>,
-    /// Forced resend of the flags at the next tick (even unchanged: gliding refusal).
+    /// Forced resend of the flags to the host's client at the next tick (even unchanged: gliding
+    /// refusal); a guest's gets them from the tracking pass (`PlayerEntityData::tell_flags_again`).
     pub resend_flags: bool,
     /// Effect particle list (data 10) and ambient flag (data 11) as the clients hold them; a new
     /// player entity starts from the game's defaults (no particle, not ambient).
@@ -428,6 +429,10 @@ impl Effects {
         self.dirty = true;
     }
 }
+
+/// Shared flags.
+const INVISIBLE: i8 = 0x20;
+const GLOWING: i8 = 0x40;
 
 /// Absorption reserve the absorption effect of amplifier `amp` fills when it starts: 4 per level.
 pub(crate) fn absorption_amount(amp: i32) -> f32 {
@@ -955,6 +960,26 @@ impl Server {
         })
     }
 
+    /// Before the tracking pass of an open world, like the game's: the effects or the mode of the
+    /// installed player changed since the last one, their particles go with it, and whether it glows or
+    /// cannot be seen.
+    pub(crate) fn tell_changed_effects(&mut self) {
+        if !self.life.fx.dirty {
+            return;
+        }
+        self.sync_effect_data();
+        let flags = self.effect_flags();
+        self.entity_data.borrow_mut().set_shared_flags(INVISIBLE | GLOWING, flags);
+    }
+
+    /// The shared flags the effects and the mode give. A spectator is invisible whatever its effects,
+    /// like the game: other spectators see it translucent.
+    fn effect_flags(&self) -> i8 {
+        let hidden = self.game_mode == 3 || self.life.fx.has("minecraft:invisibility");
+        let glows = self.life.fx.has("minecraft:glowing");
+        (if hidden { INVISIBLE } else { 0 }) | if glows { GLOWING } else { 0 }
+    }
+
     /// Shared flags of the player entity (fire, sneaking, sprint, invisible, glowing).
     pub(crate) fn send_shared_flags(&mut self, burning: bool) {
         let mut flags = i8::from(burning) | if self.sneaking { 2 } else { 0 };
@@ -962,14 +987,7 @@ impl Server {
         if self.life.vit.sprinting {
             flags |= 8;
         }
-        // A spectator is invisible whatever its effects, like the game: other spectators see it
-        // translucent.
-        if self.game_mode == 3 || self.life.fx.has("minecraft:invisibility") {
-            flags |= 0x20;
-        }
-        if self.life.fx.has("minecraft:glowing") {
-            flags |= 0x40;
-        }
+        flags |= self.effect_flags();
         // Gliding (flag 7): the client relies on it to stop gliding on landing, and
         // a refused start sends back the current state (`resend_flags`).
         if self.proj_player.fall_flying {
@@ -987,9 +1005,6 @@ impl Server {
             return;
         }
         self.life.fx.sent_flags = Some(flags);
-        if forced && self.lan.is_some() {
-            self.entity_data.borrow_mut().tell_again(0, Meta::Byte(flags));
-        }
         let _ = self.send(Event::Entity(EntityEvent::Data {
             id: self.player_id,
             values: vec![(0, Meta::Byte(flags))],

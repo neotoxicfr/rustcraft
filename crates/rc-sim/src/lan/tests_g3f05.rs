@@ -300,12 +300,16 @@ fn skin_arm_and_spectator() {
     // The host sees the guest.
     let host = drain(&t);
     assert!(host.iter().any(|e| matches!(e, Event::Entity(rc_client::EntityEvent::Add(a)) if a.id == g.id)), "guest on the host");
-    // Spectator: removed on the guest's side (non-spectator).
+    // Spectator: removed on the guest's side (non-spectator), once either moves.
     t.s.game_mode = 3;
-    t.s.lan_tick();
-    let ps = guest_packets(&g);
-    let rm = ids(&t).remove_entities;
-    assert!(ps.iter().any(|p| id_of(p) == rm && body(p)[1..].starts_with(&varint(hid))), "spectator hidden");
+    let removed = |t: &mut T| {
+        t.s.lan_tick();
+        let rm = ids(t).remove_entities;
+        guest_packets(&g).iter().any(|p| id_of(p) == rm && body(p)[1..].starts_with(&varint(hid)))
+    };
+    assert!(!removed(&mut t), "nobody has moved");
+    t.s.waypoints.note_movement_packet(hid);
+    assert!(removed(&mut t), "spectator hidden");
     // Back to survival: added again.
     t.s.game_mode = 0;
     t.s.lan_tick();
@@ -327,8 +331,9 @@ fn spectator_paired_later_sees_the_invisible_flag() {
     // The host turns spectator: its flags go out, and the guest (survival) stops seeing it.
     t.s.set_game_mode(3);
     t.s.vitals_tick();
-    t.s.lan_tick();
     let hid = t.s.player_id;
+    t.s.waypoints.note_movement_packet(hid);
+    t.s.lan_tick();
     let removed = ids(&t).remove_entities;
     assert!(guest_packets(&g).iter().any(|p| id_of(p) == removed && body(p)[1..].starts_with(&varint(hid))));
     // The guest turns spectator in turn: the host is paired again, flags first in its data.

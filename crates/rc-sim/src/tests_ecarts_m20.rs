@@ -521,6 +521,8 @@ fn a_modifier_given_by_equipment_effect_or_mode_is_removed() {
 
     let range = |op: &str| format!("attribute @s minecraft:block_interaction_range {op}");
     p.s.game_mode = 1;
+    assert_eq!(result(&mut p, &range("get 10")), 45, "from the player's own tick on");
+    p.s.sync_attributes();
     assert_eq!(result(&mut p, &range("get 10")), 50);
     result(&mut p, &range("modifier remove minecraft:creative_mode_block_range"));
     assert_eq!(result(&mut p, &range("get 10")), 45);

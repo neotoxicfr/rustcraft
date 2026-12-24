@@ -195,7 +195,9 @@ impl Server {
     pub(crate) fn player_gave_knockback(&mut self) {
         let v = self.mobs.player_vel;
         self.mobs.player_vel = [v[0] * 0.6, v[1], v[2] * 0.6];
-        self.life.vit.sprinting = false;
+        if std::mem::take(&mut self.life.vit.sprinting) {
+            self.send_attributes();
+        }
     }
 
     /// Share (`xa`, `za`) of the push between the installed player and a living entity it touches,

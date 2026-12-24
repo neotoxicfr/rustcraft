@@ -103,6 +103,7 @@ use std::sync::atomic::Ordering;
 use crossbeam_channel::{Receiver, Sender};
 use rc_client::{ChatTag, EntityEvent, Event};
 use rc_proto::varint::write_varint;
+use rc_proto_v777::entity::Meta;
 use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
 use smallvec::SmallVec;
 
@@ -1689,6 +1690,7 @@ impl Server {
     /// Before anything of the world moves, like the game's: the players as their packets have just
     /// left them and as their own ticks left them the tick before.
     pub(crate) fn lan_broadcast_players(&mut self) {
+        self.lan_tell_changed_effects();
         // The trackers, and the working buffer of the last pass, emptied, taken out while the players
         // are borrowed: a pass where nothing changes allocates nothing.
         let Some((mut pairs, mut trackers)) =
@@ -1704,7 +1706,7 @@ impl Server {
                 continue;
             }
             let Some(c) = &g.ctx else { continue };
-            list.push(Shown::guest(k, c));
+            list.push(Shown::guest(k, c, &self.waypoints));
         }
         let replaced: SmallVec<[i32; 1 + GUEST_SEATS]> =
             list.iter().filter(|t| t.entity_data.borrow_mut().take_replaced()).map(|t| t.id).collect();
@@ -1713,8 +1715,10 @@ impl Server {
                 trackers.remove(&t.id);
             }
             t.track_in_its_world(&mut trackers);
-            // Set by the player's packets.
-            t.entity_data.borrow_mut().set_shared_flags(entity_data::BY_PACKET, t.shared_flags);
+            // Set by the player's packets, and what a blow or a command between two ticks changed.
+            let mut data = t.entity_data.borrow_mut();
+            data.set_shared_flags(entity_data::BY_PACKET, t.shared_flags);
+            data.record(&t.changed_at_once, true);
         }
         let mut out: Vec<(Option<usize>, Event)> = Vec::new();
         let blocks = self.shown_blocks(PLAYER_TRACKING);
@@ -1728,7 +1732,7 @@ impl Server {
                 if renewed {
                     out.push((v.who, Event::Entity(EntityEvent::Remove(vec![t.id]))));
                 }
-                if v.sees(t, blocks) {
+                if v.sees(t, blocks) || was && !renewed && v.still_shown(t, blocks, &trackers[&t.id]) {
                     pairs.insert((v.id, t.id));
                     if !was || renewed {
                         out.push((v.who, Event::Bundle(self.pair_player(t, &trackers[&t.id]))));
@@ -1740,7 +1744,8 @@ impl Server {
         }
         // Changes since the last tick. An observer paired just above was given the state last told
         // to the others: it hears of them too.
-        for t in &list {
+        // One removed from the world after its death is tracked no more, not even for itself.
+        for t in list.iter().filter(|t| !t.removed) {
             let id = t.id;
             // Every value written since the last send, in one packet like the game's tracker, then
             // the attributes changed since.
@@ -1778,6 +1783,20 @@ impl Server {
         }
     }
 
+    /// The particles and flags of the effects changed since the last pass, for the one that begins.
+    fn lan_tell_changed_effects(&mut self) {
+        if self.lan.is_none() {
+            return;
+        }
+        self.tell_changed_effects();
+        for i in 0..self.lan.as_ref().map_or(0, |l| l.guests.len()) {
+            let changed = |g: &Guest| g.joined && g.ctx.as_ref().is_some_and(|c| c.fx.dirty);
+            if self.lan.as_ref().is_some_and(|l| changed(&l.guests[i])) {
+                self.as_guest(i, Server::tell_changed_effects);
+            }
+        }
+    }
+
     /// After the players' own ticks, what the game tells at once, outside its tracking: who left a
     /// world or came into another one, and the worn equipment that changed.
     fn lan_end_of_players_tick(&mut self) {
@@ -1794,7 +1813,7 @@ impl Server {
                 .iter()
                 .enumerate()
                 .filter(|(_, g)| g.joined)
-                .filter_map(|(k, g)| Some(Shown::guest(k, g.ctx.as_deref()?))),
+                .filter_map(|(k, g)| Some(Shown::guest(k, g.ctx.as_deref()?, &self.waypoints))),
         );
         let mut out: Vec<(Option<usize>, Event)> = Vec::new();
         for v in &list {
@@ -2268,11 +2287,15 @@ struct Shown<'a> {
     /// Removed from the world: dead for 20 ticks, until its respawn (the game removes a dead
     /// living entity then; a removed player also stops tracking the others).
     removed: bool,
+    /// Its client has sent a movement since the last tick, even one that changes nothing.
+    moved: bool,
     /// Looks through their own eyes (no spectator camera on another entity).
     own_camera: bool,
     view: i32,
     /// Its shared flags ([`entity_data::BY_PACKET`] alone).
     shared_flags: i8,
+    /// The values the game writes in its entity as soon as they change (`changed_at_once`).
+    changed_at_once: [(u8, Meta); 4],
     /// Synced values of its entity: what pairing tells, what this tick changed.
     entity_data: &'a RefCell<entity_data::PlayerEntityData>,
     /// Its synced attributes as its own client holds them: what pairing tells.
@@ -2282,6 +2305,21 @@ struct Shown<'a> {
     sent: &'a HashSet<(i32, i32)>,
     /// The world its client shows: players of different worlds never see each other.
     world: &'a str,
+}
+
+/// Synced values a player's packets, a blow or a command change between two ticks: the item it uses,
+/// its health, its absorption, its score. Its own tick writes them too, after the tracking.
+fn changed_at_once(
+    vit: &crate::vitals::Vitals,
+    fx: &crate::effects::Effects,
+    proj: &crate::projectiles::PlayerProj,
+) -> [(u8, Meta); 4] {
+    [
+        (8, Meta::Byte(crate::projectiles::weapons::living_flags_of(vit, proj))),
+        (9, Meta::Float(vit.health)),
+        (17, Meta::Float(fx.absorption)),
+        (18, Meta::Int(vit.score)),
+    ]
 }
 
 /// Worn equipment as the others see it, in the game's slot order: main hand, off hand, feet,
@@ -2302,8 +2340,9 @@ fn looks_through_own_eyes(camera: Option<crate::commands::ents::E>) -> bool {
 
 impl<'a> Shown<'a> {
     /// Guest `k` from its kept state.
-    fn guest(k: usize, c: &'a ctx::PlayerCtx) -> Shown<'a> {
+    fn guest(k: usize, c: &'a ctx::PlayerCtx, moves: &crate::waypoints::Waypoints) -> Shown<'a> {
         Shown {
+            moved: moves.sent_movement_packet(c.player_id),
             who: Some(k),
             id: c.player_id,
             uuid: c.uuid,
@@ -2321,6 +2360,7 @@ impl<'a> Shown<'a> {
             own_camera: looks_through_own_eyes(c.prog.cmds.camera),
             view: c.view,
             shared_flags: entity_data::by_packet(c.sneaking, c.vit.sprinting, c.proj_player.fall_flying),
+            changed_at_once: changed_at_once(&c.vit, &c.fx, &c.proj_player),
             entity_data: &c.entity_data,
             attributes: &c.attrs,
             equip: worn_equipment(&c.slots, c.held),
@@ -2346,13 +2386,27 @@ impl<'a> Shown<'a> {
 
     /// Does this player (observer) see `t`, players being shown `blocks` blocks away?
     fn sees(&self, t: &Shown<'_>, blocks: i32) -> bool {
-        if !self.shares_world_with(t) {
-            return false;
-        }
         let shown = if self.spectator { t.own_camera } else { !t.spectator };
+        shown && self.reaches(t, blocks)
+    }
+
+    /// Same world, within range, in a chunk this player has.
+    fn reaches(&self, t: &Shown<'_>, blocks: i32) -> bool {
         let from = crate::mobs::track::ShownFrom::new(t.place.pos, blocks);
-        shown
+        self.shares_world_with(t)
             && from.seen_by(&crate::mobs::track::ObserverView { pos: self.place.pos, view: self.view, sent: self.sent })
+    }
+
+    /// `t`, whom this player saw, has become a spectator (or this player is one no more): like the
+    /// game's, `t` leaves its client with the next move of either only, invisible until then.
+    fn still_shown(&self, t: &Shown<'_>, blocks: i32, tracker: &PlayerTracker) -> bool {
+        let section = |p: [f64; 3]| crate::mobs::mth::block_of(p).map(|c| c >> 4);
+        t.spectator
+            && !self.spectator
+            && !self.moved
+            && !t.moved
+            && section(tracker.last_told().0) == section(t.place.pos)
+            && self.reaches(t, blocks)
     }
 }
 
@@ -2360,6 +2414,7 @@ impl Server {
     /// The host (installed, outside any swap) as the tracking of the others sees it.
     fn shown_host(&self) -> Shown<'_> {
         Shown {
+            moved: self.waypoints.sent_movement_packet(self.player_id),
             who: None,
             id: self.player_id,
             uuid: self.uuid,
@@ -2383,6 +2438,7 @@ impl Server {
                 self.life.vit.sprinting,
                 self.proj_player.fall_flying,
             ),
+            changed_at_once: changed_at_once(&self.life.vit, &self.life.fx, &self.proj_player),
             entity_data: &self.entity_data,
             attributes: &self.life.attrs,
             equip: worn_equipment(&self.slots, self.held),

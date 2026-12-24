@@ -1158,9 +1158,8 @@ impl Server {
             let _ = self.send(Event::Health { health: v.health, food: v.food, saturation: v.saturation });
             self.life.vit.sent_health = Some(now);
         }
-        // The entity's health (data 9) the other players see: a dead player falls over. Its own
-        // client holds its health from the packet above (the game's copy of data 9 to it carries
-        // the same value a tick later: nothing to see).
+        // The entity's health (data 9), told at the tracking pass: the other players see a dead player
+        // fall over, a guest is told its own too. Not the host: its client has the packet above.
         self.note_own_entity_value(9, rc_proto_v777::entity::Meta::Float(self.life.vit.health));
         let v = &self.life.vit;
         if v.sent_xp != Some(v.xp_total) {
@@ -2219,12 +2218,19 @@ impl Server {
         self.game_mode = mode;
         // Effect particles hang on the mode (none for a spectator): sent again if they change.
         self.life.fx.dirty = true;
-        if mode != 1 && mode != 3 {
-            self.flying = false;
-        }
-        if mode == 3 {
-            self.flying = true;
-        }
+        self.flying = match mode {
+            3 => true,
+            // A spectator back in creative mode flies on, unless it is about to touch the ground.
+            1 => self.flying && !self.in_players_world(|s| s.free_and_near_the_ground()),
+            _ => false,
+        };
+        // Told before the mode, then again after it.
+        let _ = self.send(Event::Abilities(self.abilities()));
+        use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
+        let _ = self.send(Event::PlayerInfo(InfoUpdate {
+            actions: action::UPDATE_GAME_MODE,
+            entries: vec![InfoEntry { uuid: self.uuid, game_mode: Some(mode), ..Default::default() }],
+        }));
         let _ = self.send(Event::GameEvent { kind: 3, param: mode as f32 });
         if mode != 3 {
             // Out of spectator, the camera comes back to the player's own eyes.
@@ -2240,17 +2246,20 @@ impl Server {
             self.cushion_stand_up();
         }
         let _ = self.send(Event::Abilities(self.abilities()));
-        use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
-        let _ = self.send(Event::PlayerInfo(InfoUpdate {
-            actions: action::UPDATE_GAME_MODE,
-            entries: vec![InfoEntry { uuid: self.uuid, game_mode: Some(mode), ..Default::default() }],
-        }));
         // A spectator no longer counts among the active sleeping players of the world the player
         // stands in, even when the command runs in another one (`execute in`).
         self.in_players_world(Server::update_sleeping_list);
         // Nor does it always load chunks (`spectators_generate_chunks`).
         self.in_players_world(Server::generation_follows_players);
         self.send_attributes();
+    }
+
+    /// Nothing solid in the player's box, something less than a block under it.
+    fn free_and_near_the_ground(&self) -> bool {
+        let world = self.world_for_room(self.room_for_player());
+        let body = self.player_aabb();
+        rc_physics::is_free(&world, &body.deflate(1.0e-7))
+            && rc_physics::collide::resolve(&world, &body, [0.0, -1.0, 0.0], false, 0.0)[1] > -1.0
     }
 }
 

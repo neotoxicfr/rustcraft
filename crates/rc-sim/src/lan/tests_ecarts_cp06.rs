@@ -454,6 +454,250 @@ fn a_crouch_is_told_in_two_ticks_to_everyone() {
     assert_eq!(data_of_next_tick(&mut t, &g, id), (vec![], 0));
 }
 
+/// The packet by which a client starts or ends its sprint, handled for the installed player.
+fn sprint(s: &mut crate::server::Server, start: bool) {
+    let mut packet = Vec::new();
+    for v in [s.peer.ids().player_command, s.player_id, if start { 1 } else { 2 }, 0] {
+        rc_proto::varint::write_varint(&mut packet, v);
+    }
+    s.dispatch_packet(&packet);
+}
+
+/// What the host and the guest are told of entity `of` in the next tick: its shared flags, then its
+/// movement speed's modifiers.
+fn sprint_of_next_tick(t: &mut T, g: &G, of: i32) -> [(Option<i8>, Option<usize>); 2] {
+    server_tick(t);
+    let speed = t.s.data.registry_id("minecraft:attribute", "minecraft:movement_speed").expect("speed") as i32;
+    let flags_in = |values: &[(u8, Meta)]| match values.first() {
+        Some((0, Meta::Byte(b))) => Some(*b),
+        _ => None,
+    };
+    let (mut host, mut guest) = ((None, None), (None, None));
+    for e in drain(t) {
+        match e {
+            Event::Entity(EntityEvent::Data { id, values }) if id == of => host.0 = host.0.or_else(|| flags_in(&values)),
+            Event::Attributes { entity, attributes } if entity == of => {
+                host.1 = attributes.iter().find(|a| a.id == speed).map(|a| a.modifiers.len());
+            }
+            _ => {}
+        }
+    }
+    let packets = guest_packets(g);
+    for p in packets.iter().filter(|p| id_of(p) == ids(t).set_entity_data) {
+        let r = &mut Reader::new(body(p));
+        // Entity, then index 0 of type 0 (a byte), its value.
+        if rc_proto::varint::read_varint(r).ok() == Some(of)
+            && let [0, 0, flags, ..] = body(p)[body(p).len() - r.remaining()..]
+        {
+            guest.0 = Some(flags as i8);
+        }
+    }
+    let told = attributes(t, &packets, of);
+    guest.1 = told.iter().flatten().find(|a| a.0 == speed).map(|a| a.1);
+    [host, guest]
+}
+
+/// A sprint is its flag and its speed, both told in the tick its packet comes in, whichever tick of the
+/// tracking it is: to the guest who runs, to those who see it, the host's to the guest. Fails on the code
+/// before (the speed one or two ticks after the flag).
+#[test]
+fn a_sprint_is_told_with_its_speed() {
+    let (mut t, g) = beside_the_host("cp06-sprint");
+    let (guest, host) = (guest_id(&t), t.s.player_id);
+    // Then with the other parity.
+    for rest in [2, 3] {
+        t.s.as_guest(0, |s| sprint(s, true));
+        assert_eq!(sprint_of_next_tick(&mut t, &g, guest), [(Some(8), Some(1)); 2]);
+        assert_eq!(sprint_of_next_tick(&mut t, &g, guest), [(None, None); 2]);
+        t.s.as_guest(0, |s| sprint(s, false));
+        assert_eq!(sprint_of_next_tick(&mut t, &g, guest), [(Some(0), Some(0)); 2]);
+        sprint(&mut t.s, true);
+        assert_eq!(sprint_of_next_tick(&mut t, &g, host)[1], (Some(8), Some(1)));
+        sprint(&mut t.s, false);
+        assert_eq!(sprint_of_next_tick(&mut t, &g, host)[1], (Some(0), Some(0)));
+        for _ in 0..rest {
+            server_tick(&mut t);
+        }
+        let _ = (guest_packets(&g), drain(&t));
+    }
+    // An effect likewise, with what else the player does.
+    t.s.as_guest(0, |s| {
+        s.sneaking = true;
+        s.add_effect(crate::effects::Inst::new("minecraft:speed", 600, 0));
+    });
+    assert_eq!(sprint_of_next_tick(&mut t, &g, guest), [(Some(2), Some(1)); 2]);
+}
+
+/// The longer reaches of the creative mode wait for the player's own tick; that a spectator cannot be
+/// seen does not. Fails on the code before (the other way round).
+#[test]
+fn a_new_mode_hides_at_once_and_reaches_a_tick_later() {
+    let (mut t, g) = beside_the_host("cp06-mode");
+    let id = guest_id(&t);
+    let reaches = ["minecraft:block_interaction_range", "minecraft:entity_interaction_range"]
+        .map(|name| (t.s.data.registry_id("minecraft:attribute", name).expect("a reach") as i32, 1));
+    // The flags changed as well: the attributes would go in this tick.
+    t.s.as_guest(0, |s| (s.set_game_mode(1), s.sneaking = true));
+    server_tick(&mut t);
+    assert_eq!(attributes(&t, &guest_packets(&g), id), [] as [Vec<_>; 0]);
+    t.s.as_guest(0, |s| s.sneaking = false);
+    server_tick(&mut t);
+    assert_eq!(attributes(&t, &guest_packets(&g), id), [reaches.to_vec()]);
+    for _ in 0..3 {
+        server_tick(&mut t);
+    }
+    let _ = (guest_packets(&g), drain(&t));
+
+    t.s.as_guest(0, |s| s.set_game_mode(3));
+    let flags = sprint_of_next_tick(&mut t, &g, id)[1].0;
+    assert_eq!(flags, Some(0x20));
+    t.s.as_guest(0, |s| s.set_game_mode(0));
+    let flags = sprint_of_next_tick(&mut t, &g, id)[1].0;
+    assert_eq!(flags, Some(0));
+}
+
+/// A flight refused to a guest: the flags its client got wrong come back in the very tick, once. Fails on
+/// the code before (a tick later).
+#[test]
+fn a_refused_flight_is_told_at_once() {
+    let (mut t, g) = beside_the_host("cp06-refused-flight");
+    let id = guest_id(&t);
+    t.s.as_guest(0, |s| s.start_fall_flying());
+    assert_eq!(data_of_next_tick(&mut t, &g, id), (vec![(0, Meta::Byte(0))], 1));
+    assert_eq!(data_of_next_tick(&mut t, &g, id), (vec![], 0));
+}
+
+/// Hurt, a guest is told its health, then the velocity of the blow, in one tick. Fails on the code before
+/// (the velocity first). What changes between two ticks without a blow goes with the next tracking too.
+#[test]
+fn a_blow_is_told_health_first_then_velocity() {
+    let (mut t, g) = beside_the_host("cp06-blow");
+    let id = guest_id(&t);
+    t.s.as_guest(0, |s| assert!(s.hurt("minecraft:generic", 3.0)));
+    let _ = guest_packets(&g);
+    server_tick(&mut t);
+    let i = ids(&t);
+    let order: Vec<_> = guest_packets(&g)
+        .iter()
+        .map(|p| id_of(p))
+        .filter(|&p| p == i.set_entity_data || p == i.set_entity_motion)
+        .collect();
+    assert_eq!(order, [i.set_entity_data, i.set_entity_motion]);
+
+    for _ in 0..2 {
+        server_tick(&mut t);
+    }
+    let _ = (guest_packets(&g), drain(&t));
+    t.s.as_guest(0, |s| {
+        s.add_effect(crate::effects::Inst::new("minecraft:absorption", 600, 0));
+        s.heal(1.0);
+    });
+    let (values, _) = data_of_next_tick(&mut t, &g, id);
+    assert!(matches!(values[..], [(9, Meta::Float(18.0)), (10, _), (17, Meta::Float(4.0))]), "{values:?}");
+}
+
+/// The particles of an effect, and whether it hides, go with the next tracking, in one packet with what
+/// else the effect changes. Fails on the code before (after the player's own tick, so a tick later).
+#[test]
+fn the_look_of_an_effect_is_told_at_once() {
+    let (mut t, g) = beside_the_host("cp06-effect-look");
+    let id = guest_id(&t);
+    t.s.as_guest(0, |s| {
+        for name in ["minecraft:absorption", "minecraft:invisibility", "minecraft:glowing"] {
+            s.add_effect(crate::effects::Inst::new(name, 600, 0));
+        }
+    });
+    let (values, packets) = data_of_next_tick(&mut t, &g, id);
+    assert!(matches!(&values[..], [(0, Meta::Byte(0x60)), (10, Meta::Particles(p)), (17, Meta::Float(4.0))] if p.len() == 3), "{values:?}");
+    assert_eq!(packets, 1);
+    assert_eq!(data_of_next_tick(&mut t, &g, id), (vec![], 0));
+}
+
+/// A guest standing on the ground turns spectator: it no longer stands there, which the others are told
+/// although it has not moved; back in survival mode, its weight puts it there again, its client silent.
+/// Fails on the code before (nothing told).
+#[test]
+fn a_spectator_is_not_on_the_ground() {
+    let (mut t, _g) = beside_the_host("cp06-spectator-ground");
+    let id = guest_id(&t);
+    t.s.game_mode = 3; // another spectator goes on seeing it
+    for _ in 0..4 {
+        server_tick(&mut t);
+    }
+    let _ = drain(&t);
+    for (mode, on_ground) in [(3, false), (0, true)] {
+        t.s.as_guest(0, |s| s.set_game_mode(mode));
+        let mut told = vec![];
+        for _ in 0..4 {
+            server_tick(&mut t);
+            told.extend(drain(&t).into_iter().filter_map(|e| match e {
+                Event::Entity(rc_client::EntityEvent::Sync(p)) if p.id == id => Some(p.on_ground),
+                _ => None,
+            }));
+        }
+        assert_eq!(told, [on_ground], "mode {mode}");
+    }
+}
+
+/// Dead and taken out of the world, a guest is told nothing more of itself until it respawns. Fails on the
+/// code before (its flags went on reaching it).
+#[test]
+fn a_guest_removed_after_its_death_hears_nothing_of_itself() {
+    let (mut t, g) = beside_the_host("cp06-removed");
+    let id = guest_id(&t);
+    t.s.as_guest(0, |s| assert!(s.hurt("minecraft:generic", 100.0)));
+    server_tick(&mut t);
+    let _ = guest_packets(&g);
+    t.s.as_guest(0, |s| s.sneaking = true);
+    assert_eq!(data_of_next_tick(&mut t, &g, id).1, 1, "dying, it is still there");
+    for _ in 0..25 {
+        server_tick(&mut t);
+    }
+    let _ = (guest_packets(&g), drain(&t));
+    t.s.as_guest(0, |s| s.sneaking = false);
+    assert_eq!(data_of_next_tick(&mut t, &g, id), (vec![], 0));
+}
+
+/// Teleported by a command, a player stands on the ground at once and stays there: its first simulated tick,
+/// with no speed at all, says nothing of the ground. Fails without that rule (said in the air for a tick).
+#[test]
+fn a_teleported_player_stays_on_the_ground() {
+    let mut t = open("cp06-teleport-ground");
+    t.s.pos = [4.5, f64::from(FLOOR) + 1.0, 4.5];
+    t.s.after_command_teleport(crate::commands::ents::E::Player, [false; 3]);
+    t.s.player_velocity_tick();
+    assert!(t.s.life.attrs.motion.stands(false), "first tick");
+    t.s.player_velocity_tick();
+    assert!(t.s.life.attrs.motion.stands(false), "then its weight");
+}
+
+/// A new mode is told in the order of the game: abilities, list of the players, mode, abilities again. A
+/// spectator back in creative mode over the ground no longer flies, higher up it does. Fails on the code
+/// before (mode, abilities once, list; always in flight).
+#[test]
+fn a_new_mode_is_told_in_the_order_of_the_game() {
+    let mut t = open("cp06-mode-order");
+    let order = |t: &T| {
+        let name = |e: Event| match e {
+            Event::Abilities(a) => Some(if a.flying { "flies" } else { "walks" }),
+            Event::PlayerInfo(_) => Some("list"),
+            Event::GameEvent { kind: 3, .. } => Some("mode"),
+            _ => None,
+        };
+        drain(t).into_iter().filter_map(name).collect::<Vec<_>>()
+    };
+    t.s.set_game_mode(3);
+    assert_eq!(order(&t), ["flies", "list", "mode", "flies"]);
+    t.s.pos[1] = f64::from(FLOOR) + 1.5;
+    t.s.set_game_mode(1);
+    assert_eq!(order(&t), ["walks", "list", "mode", "walks"]);
+    t.s.set_game_mode(3);
+    t.s.pos[1] = f64::from(FLOOR) + 2.5;
+    let _ = drain(&t);
+    t.s.set_game_mode(1);
+    assert_eq!(order(&t), ["flies", "list", "mode", "flies"]);
+}
+
 /// What a player holds is told by its own tick, not by the tracking of the next one.
 #[test]
 fn a_held_item_is_told_in_the_tick_it_changes() {
@@ -542,45 +786,6 @@ fn the_locator_bar_follows_the_ticks_of_a_player() {
         })
         .collect();
     assert_eq!(heights, [up, up - 1, up]);
-}
-
-/// A guest standing on the ground turns spectator: it no longer stands there, which the others are told
-/// although it has not moved; back in survival mode, its weight puts it there again, its client silent.
-/// Fails on the code before (nothing told).
-#[test]
-fn a_spectator_is_not_on_the_ground() {
-    let (mut t, _g) = beside_the_host("cp06-spectator-ground");
-    let id = guest_id(&t);
-    t.s.game_mode = 3; // another spectator goes on seeing it
-    for _ in 0..4 {
-        server_tick(&mut t);
-    }
-    let _ = drain(&t);
-    for (mode, on_ground) in [(3, false), (0, true)] {
-        t.s.as_guest(0, |s| s.set_game_mode(mode));
-        let mut told = vec![];
-        for _ in 0..4 {
-            server_tick(&mut t);
-            told.extend(drain(&t).into_iter().filter_map(|e| match e {
-                Event::Entity(rc_client::EntityEvent::Sync(p)) if p.id == id => Some(p.on_ground),
-                _ => None,
-            }));
-        }
-        assert_eq!(told, [on_ground], "mode {mode}");
-    }
-}
-
-/// Teleported by a command, a player stands on the ground at once and stays there: its first simulated tick,
-/// with no speed at all, says nothing of the ground. Fails without that rule (said in the air for a tick).
-#[test]
-fn a_teleported_player_stays_on_the_ground() {
-    let mut t = open("cp06-teleport-ground");
-    t.s.pos = [4.5, f64::from(FLOOR) + 1.0, 4.5];
-    t.s.after_command_teleport(crate::commands::ents::E::Player, [false; 3]);
-    t.s.player_velocity_tick();
-    assert!(t.s.life.attrs.motion.stands(false), "first tick");
-    t.s.player_velocity_tick();
-    assert!(t.s.life.attrs.motion.stands(false), "then its weight");
 }
 
 /// A guest who goes to another world by a portal shows on the bar of the player there where it arrives,

@@ -52,8 +52,7 @@ fn put_in_index_order(list: &mut Vec<(u8, Meta)>, index: u8, value: Meta) {
 /// Synced values of one player's entity: what the clients hold, what the observers still miss.
 #[derive(Debug, Default)]
 pub(crate) struct PlayerEntityData {
-    /// Values that differ from the entity defaults, in index order: what a client that knows the
-    /// entity holds, and what an observer paired now is told.
+    /// Values that differ from the entity defaults, in index order, as the server has them now.
     held: Vec<(u8, Meta)>,
     /// Values written since the last tracking pass, in index order, the last write of an index
     /// only; kept while the world is open to other players.
@@ -61,10 +60,10 @@ pub(crate) struct PlayerEntityData {
     /// The entity was replaced since the last tracking pass (respawn): the observers drop it and
     /// are paired with the new one.
     replaced: bool,
-    /// Synced attributes sent to the player's own client since the last tracking pass, in id
-    /// order, the last send of an attribute only; kept while the world is open to other players.
+    /// Synced attributes that changed since the last tracking pass, in id order, the last change of
+    /// an attribute only; kept while the world is open to other players.
     unsent_attributes: Vec<Attribute>,
-    /// `held` at the last packet to the observers: what one paired now is told first.
+    /// `held` at the last packet to the observers: what one paired now is told.
     told: Vec<(u8, Meta)>,
 }
 
@@ -74,17 +73,22 @@ impl PlayerEntityData {
         self.told.clone_from(&self.held);
     }
 
-    /// `value` at `index` goes to everyone again, although the clients may already hold it.
-    pub(crate) fn tell_again(&mut self, index: u8, value: Meta) {
-        put_in_index_order(&mut self.unsent, index, value);
+    /// The shared flags go to everyone again, although the clients may already hold them.
+    pub(crate) fn tell_flags_again(&mut self) {
+        let now = self.shared_flags();
+        put_in_index_order(&mut self.unsent, 0, Meta::Byte(now));
+    }
+
+    fn shared_flags(&self) -> i8 {
+        match self.held.first() {
+            Some((0, Meta::Byte(now))) => *now,
+            _ => 0,
+        }
     }
 
     /// The bits of `mask` in the shared flags become those of `flags`, for the next packet.
     pub(crate) fn set_shared_flags(&mut self, mask: i8, flags: i8) {
-        let now = match self.held.first() {
-            Some((0, Meta::Byte(now))) => *now,
-            _ => 0,
-        };
+        let now = self.shared_flags();
         self.record(&[(0, Meta::Byte(now & !mask | flags & mask))], true);
     }
 

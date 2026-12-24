@@ -88,6 +88,12 @@ impl Proj {
     }
 }
 
+/// Living flags of a player: uses an item (1), off hand (2), spin attack (4).
+pub(crate) fn living_flags_of(vit: &crate::vitals::Vitals, proj: &super::PlayerProj) -> i8 {
+    let hand = vit.using.as_ref().map_or(0, |(hand, _)| if *hand == 1 { 3 } else { 1 });
+    hand | if proj.spin > 0 { 4 } else { 0 }
+}
+
 impl Server {
     /// Known movement of the player added to the shot (vertical zero on the ground).
     fn known_movement(&self) -> [f64; 3] {
@@ -699,14 +705,7 @@ impl Server {
     /// Living flags of the player (data 8): uses an item (1), off hand (2),
     /// spin attack (4).
     fn living_flags(&self) -> i8 {
-        let mut f = 0;
-        if let Some((hand, _)) = self.life.vit.using {
-            f |= 1 | if hand == 1 { 2 } else { 0 };
-        }
-        if self.proj_player.spin > 0 {
-            f |= 4;
-        }
-        f
+        living_flags_of(&self.life.vit, &self.proj_player)
     }
 
     /// Sends the living flags of the player.
@@ -901,7 +900,12 @@ impl Server {
         let can = !self.proj_player.fall_flying && !self.player_in_liquid() && self.player_can_glide().is_some();
         // Refusal: a flight in progress ends, and the official server switches the flag off then
         // on again so that the client predicting the glide receives the current value.
-        self.life.fx.resend_flags |= !can;
+        if !can {
+            self.life.fx.resend_flags = true;
+            if self.lan.is_some() {
+                self.entity_data.borrow_mut().tell_flags_again();
+            }
+        }
         self.proj_player.fall_flying = can;
         self.proj_player.glide_blocked = [false; 2];
         if can {
