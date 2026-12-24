@@ -423,6 +423,20 @@ def cartography() -> list[str]:
     }.items():
         lines += ["clear @a", f"useon {HERE}", *(f"put {i} {item}" for i, item in enumerate(items))]
         lines += [f"show cartography {case}", "click 2 0 0", f"show cartography {case}/taken", "close"]
+    # The whole pile in one quick move, then what each slot received, thrown: room for all, or for one map only.
+    crafting = [f"put {i} paper 2" for i in (1, 2, 3, 4, 6, 7, 8, 9)]
+    for case, result, last, puts in (
+        ("scale", 2, 38, [f"put 0 {drawn} 2", "put 1 paper 2"]),
+        ("lock", 2, 38, [f"put 0 {drawn} 2", "put 1 glass_pane 2"]),
+        ("copy", 2, 38, [f"put 0 {drawn} 2", "put 1 map 2"]),
+        ("crafted", 0, 45, [f"put 5 {drawn} 2", *crafting]),
+    ):
+        if case == "crafted":
+            lines.append(f"setblock {HERE} crafting_table")
+        for room, fill in (("room", []), ("full", [f"item replace entity @a container.{i} with stone 64" for i in range(36)])):
+            steps = ["clear @a", *fill, f"useon {HERE}", *puts, "show", f"click {result} 0 1", "show", f"click {result} 0 0", "show"]
+            steps += ["click -999 0 0", *(f"click {last - i} 1 4" for i in range(2)), "close"]
+            lines.append(f"rolls cartography pile-{case}/{room} 1 | " + " ; ".join(steps))
     return lines
 
 
