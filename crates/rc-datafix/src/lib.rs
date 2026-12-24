@@ -4,10 +4,10 @@
 //! older version is brought to the current one by applying, in order, every rule of a newer
 //! version ([`chain`], [`ranges`]). Each rule targets one kind of data (an item stack, a block
 //! entity, a chunk...) wherever it lies in the file: the map of nested data ([`map`]) says, per
-//! version, where every kind holds the others, and [`walk`] visits them. A file older than the
-//! oldest version the chain covers, or whose conversion fails, is left untouched and reported
-//! ([`Outcome::TooOld`], [`Outcome::Failed`]), so that its reader keeps it as it is on the disk
-//! rather than loading or overwriting a misread copy.
+//! version, where every kind holds the others, and [`walk`] visits them. A file whose conversion
+//! fails, or needs tables of the installed game that are not to be had, is left untouched and
+//! reported ([`Outcome::Failed`], [`Outcome::TooOld`]), so that its reader keeps it as it is on the
+//! disk rather than loading or overwriting a misread copy.
 
 mod chain;
 mod kind;
@@ -18,7 +18,6 @@ mod walk;
 
 use rc_proto::nbt::Nbt;
 
-pub use chain::OLDEST_CONVERTIBLE;
 pub use kind::Kind;
 
 /// Data version written by the game this crate converts to (26.3).
@@ -151,8 +150,8 @@ pub enum Outcome {
     Newer(i32),
     /// Converted from this version; its `DataVersion` is now the one converted to.
     Upgraded(i32),
-    /// Older than [`OLDEST_CONVERTIBLE`] (see [`upgrade_from_or_unchanged`]): untouched, to be kept
-    /// as it is on the disk.
+    /// From before 1.13, and the tables its conversion reads are not to be had from the installed
+    /// game: untouched, to be kept as it is on the disk.
     TooOld(i32),
     /// Its data stopped the conversion, like the game's: untouched, to be kept as it is on the
     /// disk. The game goes on without it (a new chunk over the old one, no player...).
@@ -207,43 +206,9 @@ pub fn upgrade_from(kind: FileKind, root: &mut Nbt, from: i32, context: &Context
     upgrade_to(kind, root, from, CURRENT_VERSION, context)
 }
 
-/// [`upgrade_from`], for the files the game leaves at the version they were last changed in (saved
-/// data, statistics...): a world it has already brought to a newer version keeps such files. One
-/// older than [`OLDEST_CONVERTIBLE`] that no rule changes up to there is converted as if it had been
-/// written then; what one of those rules gives is not trusted yet, so the others stay
-/// [`Outcome::TooOld`].
-pub fn upgrade_from_or_unchanged(kind: FileKind, root: &mut Nbt, from: i32, context: &Context<'_>) -> Outcome {
-    if from >= OLDEST_CONVERTIBLE || !unchanged_until_convertible(kind, root, from, context) {
-        return upgrade_from(kind, root, from, context);
-    }
-    match upgrade_from(kind, root, OLDEST_CONVERTIBLE, context) {
-        Outcome::Upgraded(_) => Outcome::Upgraded(from),
-        Outcome::Failed(failure) => Outcome::Failed(Failure { from, ..failure }),
-        other => other,
-    }
-}
-
-/// Do the rules from version `from` to [`OLDEST_CONVERTIBLE`] leave `root` as it is?
-fn unchanged_until_convertible(kind: FileKind, root: &Nbt, from: i32, context: &Context<'_>) -> bool {
-    let mut before = root.clone();
-    ranges::set(&mut before, "DataVersion", Nbt::Int(OLDEST_CONVERTIBLE));
-    let mut after = before.clone();
-    matches!(convert(kind, &mut after, from, OLDEST_CONVERTIBLE, context), Outcome::Upgraded(_)) && after == before
-}
-
 /// Brings `root` from version `from` to version `to` only, as the game's file moves do
-/// ([`Outcome::Current`] and [`Outcome::Newer`] are then relative to `to`). A level summary converts
-/// from any version: it is shown, never written.
+/// ([`Outcome::Current`] and [`Outcome::Newer`] are then relative to `to`).
 pub fn upgrade_to(kind: FileKind, root: &mut Nbt, from: i32, to: i32, context: &Context<'_>) -> Outcome {
-    if from < to && from < OLDEST_CONVERTIBLE && kind != FileKind::LevelSummary {
-        return Outcome::TooOld(from);
-    }
-    convert(kind, root, from, to, context)
-}
-
-/// [`upgrade_to`], from any version: below [`OLDEST_CONVERTIBLE`], the rules have still to be
-/// compared with the game's.
-fn convert(kind: FileKind, root: &mut Nbt, from: i32, to: i32, context: &Context<'_>) -> Outcome {
     if from == to {
         return Outcome::Current;
     }

@@ -133,11 +133,8 @@ fn guest_joins_and_leaves() {
     guest.link.send_accept_teleport(p.id, p.pos, p.yaw, p.pitch).unwrap();
     guest.link.send_player_loaded().unwrap();
     // The guest receives chunks and sees the host (list and entity).
-    // The server uses the world's saved singleplayer UUID when there is one (offline UUID otherwise).
-    let host_uuid = crate::level::Level::read(&dir)
-        .ok()
-        .and_then(|l| l.singleplayer_uuid)
-        .unwrap_or_else(|| rc_client::offline_uuid("AgentSolo"));
+    // The host's own identifier, whoever the world was last played by.
+    let host_uuid = rc_client::offline_uuid("AgentSolo");
     let (mut chunks, mut listed, mut entity) = (0, false, false);
     let mut clock = crate::tests::GameClock::new();
     while clock.ticks() < 15 * 20 && !(chunks > 8 && listed && entity) {

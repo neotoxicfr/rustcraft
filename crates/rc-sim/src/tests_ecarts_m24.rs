@@ -254,12 +254,12 @@ fn an_optimisation_brings_level_dat_up_to_date() {
 }
 
 /// What cannot be brought up to date is refused and left as it was: a world whose files are to be
-/// moved first, one the conversion does not cover, a damaged `level.dat` (its older copy is the
+/// moved first, one whose version cannot be converted, a damaged `level.dat` (its older copy is the
 /// recovery screen's business).
 #[test]
 fn a_world_that_cannot_be_optimised_is_left_alone() {
     let world = scratch("refresh-refused");
-    for version in [rc_datafix::LATEST_FILE_FIX - 1, rc_datafix::OLDEST_CONVERTIBLE - 1] {
+    for version in [rc_datafix::LATEST_FILE_FIX - 1, nbtio::UNCONVERTED] {
         let old = level(&[("DataVersion", Nbt::Int(version)), ("LevelName", text("Old"))]);
         std::fs::write(world.join("level.dat"), &old).expect("level.dat");
         assert!(storage::refresh_level(&world, None, Default::default()).is_err(), "{version}");
@@ -513,7 +513,7 @@ fn a_damaged_chunk_is_generated_again() {
         ];
         nbtio::zlib(&nbtio::encode_root(&compound(&fields)))
     };
-    let (newer_stream, old_stream) = (version(newer, DATA_VERSION + 1), version(old, 2586));
+    let (newer_stream, old_stream) = (version(newer, DATA_VERSION + 1), version(old, nbtio::UNCONVERTED));
     let chunks = [
         (slot(FAR), 2, &b"not a stream"[..], None),
         (slot(cut), 2, b"cut", Some(9000)),

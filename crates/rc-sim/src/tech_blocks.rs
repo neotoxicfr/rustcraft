@@ -902,12 +902,12 @@ impl Server {
     /// base pack last.
     fn template_load(&mut self, id: &str) -> Option<Tpl> {
         let wd = self.template_data()?;
-        // Brought to this version like the game's; one the conversion does not cover yet is read as it
+        // Brought to this version like the game's; one that cannot be converted is read as it
         // is, nothing being written over it.
         let parse = |mut root: Nbt| {
             let kind = rc_datafix::FileKind::Structure;
             let from = rc_datafix::data_version(&root, kind);
-            let outcome = crate::nbtio::upgrade_or_unchanged(kind, &mut root, from, &Default::default());
+            let outcome = crate::nbtio::upgrade_from(kind, &mut root, from, &Default::default());
             if let rc_datafix::Outcome::Failed(failure) = outcome {
                 eprintln!("singleplayer: template {id}: {failure}");
                 return None;
