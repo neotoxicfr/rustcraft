@@ -279,7 +279,7 @@ impl App {
                     crate::display_delay::report_shown(&shown);
                 }
                 match (r.expander(), expanded) {
-                    (None, _) => r.upload(&mesh, prep, in_place),
+                    (None, None) => r.upload(&mesh, prep, in_place),
                     (Some(now), Some(expanded)) if now.knows(&expanded) => r.upload_for_packs(&mesh, expanded),
                     // Meshed for a renderer or an atlas that is not the current one.
                     _ => self.world.touch(mesh.x, mesh.z),
