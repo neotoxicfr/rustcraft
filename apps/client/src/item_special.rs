@@ -30,19 +30,35 @@ pub struct SpecialAssets {
     chests: Vec<String>,
 }
 
-/// `textures` property of the player heads seen and default skin of their profile, by head identity
-/// (`head_data`): read by the entity renderer to request the skin.
-static HEADS: std::sync::Mutex<Option<HashMap<u128, (String, u8)>>> = std::sync::Mutex::new(None);
+/// What is known of a player head.
+struct Head {
+    /// `textures` property.
+    textures: String,
+    /// Default skin of its profile.
+    default: u8,
+    /// The icons asked for both.
+    asked: bool,
+}
+
+/// Player heads seen, by head identity (`head_data`): read by the entity renderer to request the skin.
+static HEADS: std::sync::Mutex<Option<HashMap<u128, Head>>> = std::sync::Mutex::new(None);
+
+/// The icons have no skin any more (new resources): each head asks for its own again the next time it is shown.
+pub fn forget_dressed_heads() {
+    if let Ok(mut heads) = HEADS.lock() {
+        heads.iter_mut().flat_map(HashMap::values_mut).for_each(|head| head.asked = false);
+    }
+}
 
 /// Remembered `textures` property of a head identity.
 pub fn head_textures(key: u128) -> Option<String> {
-    HEADS.lock().ok()?.as_ref()?.get(&key).map(|h| h.0.clone())
+    HEADS.lock().ok()?.as_ref()?.get(&key).map(|h| h.textures.clone())
 }
 
 /// Default skin of a head identity: that of its profile, shown until its skin arrives, or for good if
 /// it has none (the identity is then the id of the profile).
 pub fn head_default_skin(key: u128) -> u8 {
-    let known = HEADS.lock().ok().and_then(|g| Some(g.as_ref()?.get(&key)?.1));
+    let known = HEADS.lock().ok().and_then(|g| Some(g.as_ref()?.get(&key)?.default));
     known.unwrap_or_else(|| crate::entity_render::default_skin(key))
 }
 
@@ -139,10 +155,15 @@ pub fn head_data(profile: Option<&[u8]>) -> Vec<u32> {
             return (0..4).map(|i| (id >> (96 - 32 * i)) as u32).collect();
         }
     };
-    let fresh = HEADS.lock().is_ok_and(|mut g| g.get_or_insert_with(HashMap::new).insert(key, (spec.clone(), default)).is_none());
+    let fresh = HEADS.lock().is_ok_and(|mut g| {
+        let head = Head { textures: spec.clone(), default, asked: true };
+        g.get_or_insert_with(HashMap::new).insert(key, head).is_none_or(|before| !before.asked)
+    });
     // Skin request for the interface icon (world rendering goes through `head_textures`).
     if fresh && let Ok(mut w) = WANTED.lock() {
-        w.push((key, spec));
+        if !w.iter().any(|h| h.0 == key) {
+            w.push((key, spec));
+        }
         dress_in_default(key, default);
     }
     (0..4).map(|i| (key >> (96 - 32 * i)) as u32).collect()
@@ -179,7 +200,7 @@ pub fn default_skin_image(assets: &rc_assets::Assets, skin: u8) -> Option<Image>
     ))
 }
 
-/// Skin requests pending (once each).
+/// Skin requests pending (once each, until the icons are made again).
 pub fn take_wanted() -> Vec<(u128, String)> {
     WANTED.lock().map(|mut w| std::mem::take(&mut *w)).unwrap_or_default()
 }
@@ -600,12 +621,12 @@ pub fn data(kind: &str, name: &str, patterns: Option<&[u8]>, base_color: Option<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The tests that read the global queue of requested skins empty it: only one at a time,
     /// otherwise one takes the request expected by the other (parallel test threads).
-    fn wanted_lock() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn wanted_lock() -> std::sync::MutexGuard<'static, ()> {
         static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
         L.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }

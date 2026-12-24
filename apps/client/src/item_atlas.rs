@@ -396,6 +396,8 @@ impl ItemAtlas {
         mut models: ItemModels,
         mut special: crate::item_special::SpecialAssets,
     ) -> Self {
+        // Its sheet holds no skin of a head yet.
+        crate::item_special::forget_dressed_heads();
         // Textures of the special models following the sprites of the models.
         let special_base = models.sprites.len();
         let mut all = std::mem::take(&mut models.sprites);
@@ -1037,8 +1039,20 @@ impl ItemAtlas {
     /// Skin (64 × 64) of a player head that arrived: written into a reserved slot of the
     /// sheet, used from the next frame by the icons of this head.
     pub fn set_head_skin(&mut self, queue: &wgpu::Queue, key: u128, img: &Image) {
-        if img.width != 64 || img.height != 64 {
+        // The shaders of the packs read the skin in the sheet of the entities, where any skin has its place.
+        if !self.place_head_skin(queue, key, img) && !self.by_packs[0] {
             return;
+        }
+        // Cells already drawn with the default skin are redrawn.
+        self.slots.clear();
+        self.free.clear();
+        self.next = 0;
+    }
+
+    /// `false`: there is no slot for this skin.
+    fn place_head_skin(&mut self, queue: &wgpu::Queue, key: u128, img: &Image) -> bool {
+        if img.width != 64 || img.height != 64 {
+            return false;
         }
         let slot = match self.head_slots.get(&key) {
             Some(&s) => s,
@@ -1047,18 +1061,15 @@ impl ItemAtlas {
                 self.head_slots.insert(key, self.head_next - 1);
                 self.head_next - 1
             }
-            None => return,
+            None => return false,
         };
-        let Some(r) = self.rects.get(self.head_base + slot) else { return };
+        let Some(r) = self.rects.get(self.head_base + slot) else { return false };
         let rect = PixelRect::from_fractions(*r, self.sheet_side as f32);
         // By the queue, where the animated frames may take the uploader's ring: the head slots
         // and the animated sprites never overlap, so the order of the two kinds of write in a
         // submission changes nothing.
         SheetWriter::Queue(queue).write(&self.sheet, rect, &img.rgba);
-        // Cells already drawn with the default skin are redrawn.
-        self.slots.clear();
-        self.free.clear();
-        self.next = 0;
+        true
     }
 
     /// Geometry of a special model (`item_special.rs`), same lighting as the baked quads;

@@ -497,6 +497,49 @@ fn the_default_skin_of_a_head_is_read_once() {
     assert!(atlas.wants_default_skin(9), "another head");
 }
 
+/// New resources make the icons again, without the skins they had: a head already seen asks for its own once more, and has
+/// the default one of its profile meanwhile. It was drawn as Steve until the game was left.
+#[test]
+fn the_icon_of_a_head_is_dressed_again_after_a_reload() {
+    let Some(k) = kit() else { return };
+    let _alone = crate::item_special::tests::wanted_lock();
+    let textures = "cmVsb2FkZWQ=";
+    let head = stack(&k, "minecraft:player_head", &[("minecraft:profile", &profile_with(textures))]).expect("item");
+    let key = rc_text::head_hash(textures);
+    for resources in ["first", "second"] {
+        icon_atlas(&k, k.r.atlas.assets().expect("resources"));
+        // What the frame does with them: nothing is left of the previous one.
+        crate::item_special::take_wanted();
+        crate::item_special::take_default_heads();
+        icon(&k, &head);
+        assert!(crate::item_special::take_wanted().contains(&(key, textures.to_owned())), "{resources}: its skin");
+        assert!(crate::item_special::take_default_heads().contains(&(key, default_skin(7))), "{resources}: the default");
+    }
+}
+
+/// The packs that draw the special models read the skins in the sheet of the entities: one that has no place in that of
+/// the icons is shown all the same, as soon as it arrives.
+#[test]
+fn an_icon_by_the_packs_shows_a_large_skin() {
+    let Some(install) = installed() else { return };
+    let Some(loaded) = accepted(&witness_pack(&install, "icons-large-skin")) else { return };
+    let Some(mut k) = kit() else { return };
+    ready(&mut k, &loaded.1);
+    let textures = "bGFyZ2U=";
+    let head = stack(&k, "minecraft:player_head", &[("minecraft:profile", &profile_with(textures))]).expect("item");
+    let icons = [icon(&k, &head)];
+    let mut atlas = icon_atlas(&k, &loaded.1);
+    let mut packs = families_on_card(&k, &loaded, ICONS, &[Family::Entities]);
+    let before = all_icons(&mut k, &mut atlas, Some(&mut packs), &icons);
+    let (key, skin) = (rc_text::head_hash(textures), rc_assets::texture::Image::missing(128));
+    atlas.set_head_skin(&k.gpu.1, key, &skin);
+    k.r.set_skin(key, Some((skin, false, "test/large-icon".into())), None, None);
+    // The very next frame: an icon that one frame leaves out is drawn again anyway.
+    let after = icons_of_a_frame(&mut k, &mut atlas, Some(&mut packs), &icons);
+    let (drawn, changed) = differ(&before[0], after[0].as_ref().expect("cell"));
+    assert!(drawn > 300 && changed > drawn / 2, "{changed} of {drawn} pixels");
+}
+
 /// A frame that asks for these icons, by the shaders of `packs` if there are some. Gives the pixels of each: `None` for
 /// those that had no room.
 fn icons_of_a_frame(
