@@ -1622,7 +1622,8 @@ impl Server {
                 self.after_move(before, was); // S2: fall, exhaustion
                 self.progress_after_move(before, was); // S9: statistics, blocks crossed
                 self.rec_player_moved(before); // F14: step vibrations, shrieker
-                if pos.is_some() {
+                // Refused, or not listened to until a teleport is accepted: what was known stays.
+                if pos.is_some() && self.teleport.is_none() {
                     self.proj_known_move(before); // S8: known movement (shots)
                 }
             }

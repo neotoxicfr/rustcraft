@@ -771,6 +771,7 @@ impl Server {
         let from_start = self.world_for_room(player.standing_at(start));
         let m = collide::resolve(&self.met_by_player(&from_start, start), &old_box, d, self.on_ground, 0.6);
         let reached = [start[0] + m[0], start[1] + m[1], start[2] + m[2]];
+        self.player_told_movement_ends(reached, d, m);
         // Vertical difference always ignored (§ 4.2.8).
         let (ex, ez) = (target[0] - reached[0], target[2] - reached[2]);
         // Thrown by a wind charge or an enchanted weapon, the client is believed for a while.

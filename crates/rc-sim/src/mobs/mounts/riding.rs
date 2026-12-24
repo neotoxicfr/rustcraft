@@ -762,7 +762,10 @@ impl Server {
         {
             let eye = super::super::mth::block_of([self.pos[0], self.player_eye_y(), self.pos[2]]);
             if self.mob_fluid(eye) == super::super::env::Fluid::Water && self.bname(eye) != "minecraft:bubble_column" {
+                // This is the player's own tick: it stays where it sat until its client accepts.
+                let seat = self.pos;
                 self.player_stop_riding();
+                self.pos = seat;
             }
         }
     }

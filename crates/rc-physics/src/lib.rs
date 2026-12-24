@@ -2151,6 +2151,17 @@ impl Player {
         std::array::from_fn(|k| d[k] * held[k])
     }
 
+    /// End of the movement told by the player's client, wanted as `d` and made as `m` up to where the
+    /// body stands: the block there slows the velocity the server holds.
+    pub fn server_told_end(&mut self, d: [f64; 3], m: [f64; 3], w: &dyn World, t: &Tables) {
+        self.server_side = true;
+        if d[1] != 0.0 {
+            self.on_ground = d[1] < 0.0 && d[1] != m[1];
+        }
+        self.update_support(&self.ctx(w, t));
+        self.slow_by_block(w, t);
+    }
+
     /// The jump a server recognizes in its player's movement (it left the ground upwards): the
     /// velocity of a jump from where the body stands.
     pub fn server_jump(&mut self, w: &dyn World, t: &Tables) {
@@ -2678,7 +2689,12 @@ impl Player {
         if (d[1] != 0.0 && self.vertical_collision) || self.horizontal_collision {
             self.restitute(cx, cz, m, input, w, t);
         }
-        // Speed factor of the block (§ 4.4): none in flight nor while gliding.
+        self.slow_by_block(w, t);
+        self.update_auto_jump(before, input, w, t);
+    }
+
+    /// Speed factor of the block (§ 4.4): none in flight nor while gliding.
+    fn slow_by_block(&mut self, w: &dyn World, t: &Tables) {
         if !self.flying && !self.fall_flying {
             // Occupied block, otherwise (outside a water block and bubble column) the slowing one.
             let here = Self::state_at(w, self.block_pos());
@@ -2692,7 +2708,6 @@ impl Player {
             self.vel[0] *= f64::from(f);
             self.vel[2] *= f64::from(f);
         }
-        self.update_auto_jump(before, input, w, t);
     }
 
     /// Stop on the blocked axes, or bounce (§ 6.7). A zero vertical speed with a bounciness above 0

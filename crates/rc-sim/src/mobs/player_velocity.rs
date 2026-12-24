@@ -117,6 +117,17 @@ impl Server {
         made
     }
 
+    /// The movement told by the client, wanted as `d` and made as `m`, ends at `reached`: the block
+    /// there slows the velocity the server holds.
+    pub(crate) fn player_told_movement_ends(&mut self, reached: [f64; 3], d: [f64; 3], m: [f64; 3]) {
+        let mut b = self.take_player_body();
+        b.pos = reached;
+        let world = self.world_for_room(self.room_for_player().standing_at(reached));
+        b.server_told_end(d, m, &world, &self.phys);
+        self.mobs.player_vel = b.vel;
+        self.life.attrs.motion.body = Some(b);
+    }
+
     /// The installed player's velocity goes to its client at the next tracking.
     pub(crate) fn request_player_velocity(&mut self) {
         self.life.attrs.motion.to_send = true;

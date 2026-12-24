@@ -27,8 +27,9 @@ pub(crate) mod rel {
     pub const Y_ROT: i32 = 1 << 3;
     pub const X_ROT: i32 = 1 << 4;
     pub const ROTATION: i32 = Y_ROT | X_ROT;
+    pub const ROTATE_DELTA: i32 = 1 << 8;
     /// Velocity kept (three axes) and rotated with the yaw.
-    pub const DELTA: i32 = (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8);
+    pub const DELTA: i32 = (1 << 5) | (1 << 6) | (1 << 7) | ROTATE_DELTA;
 }
 
 /// Entity an entity packet is about; `None` for a removal list (entities of a world).
@@ -1594,6 +1595,11 @@ impl Server {
         let ayaw = if relative & rel::Y_ROT != 0 { self.yaw + yaw } else { yaw };
         let apitch = if relative & rel::X_ROT != 0 { self.pitch + pitch } else { pitch };
         self.begin_teleport(pos, relative);
+        // The momentum kept turns with the view, whose pitch no portal changes.
+        if relative & rel::ROTATE_DELTA != 0 {
+            let turn = f64::from(self.yaw - ayaw).to_radians() as f32;
+            self.mobs.player_vel = crate::mobs::leash::y_rot(self.mobs.player_vel, turn);
+        }
         self.yaw = ayaw;
         self.pitch = apitch;
         let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
