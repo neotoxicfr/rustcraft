@@ -121,8 +121,10 @@ def taken(lock) -> bool:
 def build(java: str, classpath: str) -> Path:
     """Folder of the compiled reference server, compiled once per version of its sources and the game."""
     built = TARGET / "java" / fingerprint(java, classpath)
-    if built.is_dir():
+    # The archive is written last. A build cache which only keeps cargo's files brings back the folders empty.
+    if (built / "agent.jar").is_file():
         return built
+    shutil.rmtree(built, ignore_errors=True)
     built.parent.mkdir(parents=True, exist_ok=True)
     fresh = Path(tempfile.mkdtemp(dir=built.parent))
     try:
@@ -138,7 +140,7 @@ def build(java: str, classpath: str) -> Path:
             fresh.rename(built)
         except OSError:
             # Another run has just built the same.
-            if not built.is_dir():
+            if not (built / "agent.jar").is_file():
                 raise
     finally:
         shutil.rmtree(fresh, ignore_errors=True)

@@ -194,6 +194,18 @@ class Game(InFolder):
             list(reference.play(self.dir / "world", scenes, self.dir / "out"))
         self.assertEqual([path.name for path in (self.dir / "out").iterdir()], ["whole.txt"])
 
+    def test_a_build_left_without_its_files_is_built_again(self):
+        done = mock.Mock(returncode=0)
+        with mock.patch.object(reference, "TARGET", self.dir), mock.patch.object(subprocess, "run", return_value=done) as started:
+            built = reference.build("java", "game.jar")
+            self.assertEqual(reference.build("java", "game.jar"), built)
+            self.assertEqual(started.call_count, 2)
+            (built / "agent.jar").unlink()
+            (built / "base/java").mkdir(parents=True)
+            self.assertEqual(reference.build("java", "game.jar"), built)
+        self.assertEqual(started.call_count, 4)
+        self.assertEqual([path.name for path in built.iterdir()], ["agent.jar"])
+
     def test_a_game_which_hangs_is_stopped(self):
         hung = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.addCleanup(hung.stdin.close)
