@@ -80,6 +80,27 @@ fn an_enlarged_map_is_finished_by_the_click_that_takes_it() {
     }
 }
 
+/// A treasure map with nothing to show takes no slot: the rest of the chest lies as if it had never
+/// been drawn. Before: it was thrown away once the slots were shared out, and the others lay elsewhere.
+#[test]
+fn a_map_which_leads_nowhere_takes_no_slot() {
+    let (mut p, _dir) = new_world("cp11-treasure");
+    run(&mut p, "setblock 0 -60 2 chest{LootTable:\"minecraft:chests/shipwreck_map\",LootTableSeed:1L}");
+    assert!(p.s.unpack_loot(AT, true));
+    let Some(Nbt::List(items)) = p.s.block_entity(AT).and_then(|b| b.get("Items")).cloned() else { panic!("items") };
+    let text =
+        |e: &Nbt, k: &str| e.get(k).and_then(Nbt::as_str).unwrap_or("").trim_start_matches("minecraft:").to_owned();
+    let number = |e: &Nbt, k: &str| e.get(k).and_then(Nbt::as_i64).unwrap_or(0);
+    let mut held: Vec<_> = items.iter().map(|e| (number(e, "Slot"), text(e, "id"), number(e, "count"))).collect();
+    held.sort();
+    let expected = [(1, "feather", 1), (4, "paper", 2), (9, "paper", 1), (10, "feather", 1)].into_iter().chain([
+        (12, "feather", 2),
+        (22, "paper", 1),
+        (23, "compass", 1),
+    ]);
+    assert_eq!(held, expected.map(|(slot, id, n)| (slot, id.to_owned(), n)).collect::<Vec<_>>());
+}
+
 /// What a barrel and a chest on rails hold is cut as in the game, which draws a spot for each empty slot
 /// too, and goes through the slots of a cart twice. Before: other piles.
 #[test]
