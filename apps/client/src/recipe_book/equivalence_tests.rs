@@ -907,12 +907,15 @@ fn bench_search_index_with_busy_pool() {
 /// [`frame_digest`], and the stacks drawn) and the packets it sends, frozen on the code before
 /// the optimisations: the digests of all the frames and of the packets equal theirs. After an
 /// intended change of the drawing, the printed values renew the frozen ones.
-/// Last renewal: the search hint became grey, italic and shadowed, and a click on a page arrow or a
-/// recipe no longer takes the focus of the search (its cursor keeps blinking). With these two put
-/// back as before, the scenario gives the former digest, 0x2e27_397e_3ed2_47ba.
+/// Renewed when the search hint became grey, italic and shadowed, and a click on a page arrow or a
+/// recipe no longer took the focus of the search (its cursor keeps blinking). With these two put
+/// back as before, the scenario gave the former digest, 0x2e27_397e_3ed2_47ba.
+/// Last renewal: the interface atlas keeps one image of the animated portal instead of all of them, so
+/// the other sprites are elsewhere in it, and their places are in the digest. With all of them back,
+/// the scenario gives the former digest, 0xe65f_d838_5469_cd2b.
 #[test]
 fn book_draws_its_frozen_frames() {
-    const FRAMES: u64 = 0xe65f_d838_5469_cd2b;
+    const FRAMES: u64 = 0x6815_90dd_516b_a34a;
     const PACKETS: u64 = 0x66c0_d6f0_dc58_15c2;
     let Some(server) = rc_testdata::need(server_book(), "whole recipe book from the integrated server") else { return };
     let Some(e) = tests_opt::env() else { return };
