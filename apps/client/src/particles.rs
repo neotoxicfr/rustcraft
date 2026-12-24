@@ -4069,7 +4069,7 @@ impl Particles {
                 [r[0] + puv[0] * r[2], r[1] + puv[1] * r[3], r[0] + puv[2] * r[2], r[1] + puv[3] * r[3]]
             };
             // Orientation (bits 29 to 31 of `tex`): 0 camera-facing, 1 and 2 planes of the shrieker's
-            // shriek, 3 camera-facing without tilting (fixed vertical axis), 4 and 5 planes of the
+            // shriek, 3 upright, with the heading of the camera, 4 and 5 planes of the
             // vibration signal (heading in the roll, pitch and sway on 14 bits each).
             let tex = if p.block_tex > 0 {
                 match layers.get((p.block_tex - 1) as usize) {
@@ -4107,13 +4107,10 @@ impl Particles {
                 K::Vibration => Some(Inst { tex: inst.tex + (1 << 29), ..inst }),
                 _ => None,
             };
-            if p.translucent || alpha < 1.0 {
-                trans.push(inst);
-                trans.extend(second);
-            } else {
-                opaque.push(inst);
-                opaque.extend(second);
-            }
+            // By kind or by image, never by opacity: the wake of a dolphin, less than opaque, does not blend.
+            let list = if p.translucent { &mut *trans } else { &mut *opaque };
+            list.push(inst);
+            list.extend(second);
         }
     }
 }
@@ -4537,6 +4534,8 @@ impl ParticleRenderer {
 
 #[cfg(test)]
 mod shard_and_dust_tests;
+#[cfg(test)]
+mod tests_ecarts_sh14;
 #[cfg(test)]
 mod tick_thread_tests;
 

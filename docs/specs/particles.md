@@ -312,8 +312,9 @@ resetting the box loses this offset on the first movement (case of the flame, §
   its two axes (side = 2 × size).
 - Rendered position: `lerp(partial_tick, old, position) − camera`.
 - Orientation: camera rotation quaternion (facing the camera, on 3 axes); if roll
-  ≠ 0, additional rotation around Z of `lerp(t, old_roll, roll)`. (A "face
-  camera around Y only" mode exists, not used by the types of § 3.)
+  ≠ 0, additional rotation around Z of `lerp(t, old_roll, roll)`. In the "around Y only"
+  mode (`trial_spawner_detection`), the heading of the camera alone: upright, and the same
+  for all, wherever they are (a particle at the edge of the view does not turn towards the eyes).
 - Vertices, in order: `(+1, −1) → (u1, v1)`, `(+1, +1) → (u1, v0)`, `(−1, +1) → (u0, v0)`,
   `(−1, −1) → (u0, v1)`; corner = rotation(corner) × size + position.
 - Vertex colour = ARGB of `(alpha, r, g, b)` floats (default opaque white).
@@ -331,7 +332,8 @@ resetting the box loses this offset on the first movement (case of the flame, §
   particles atlas. Block and item fragments choose according to their sprite
   (translucent if the sprite has semi-transparent pixels); the other types fix their layer
   (§ 3).
-- Opaque: drawn in the solid pass (with the opaque entities), no blending. Translucent:
+- Opaque: drawn in the solid pass (with the opaque entities), no blending, whatever the opacity
+  of the particle: the wake of a dolphin, 0.3 to 1, hides what is behind it. Translucent:
   "after the terrain" pass (see `entities.md`, pass order), classic alpha blending;
   with improved transparency (OIT) active, OIT variant. **No sorting** by distance: insertion
   order in the queues, grouped by layer.
@@ -444,7 +446,7 @@ counted down; tick: movement that passes through, `v ×= 0.99`, neither gravity 
 - `happy_villager`, `egg_crack`: white colour; sprite `glint` (happy).
 - `composter`: white, life `3 + rn(5)`.
 - `mycelium`: grey, sprite `generic_0`.
-- `dolphin`: colour (0.3, 0.5, 1), alpha `1 − 0.7r`, life / 2.
+- `dolphin`: colour (0.3, 0.5, 1), alpha `1 − 0.7r` (not seen: no blending in O), life / 2.
 
 #### note
 base(0) ×0.01 then `vy += 0.2`; F 0.66; ceiling acceleration; collisions; T × 1.5; life 6;
@@ -554,8 +556,8 @@ Static; life 4; grey `0.4 + 0.6r`; T `1 − p_x/2`; full light; anim `sweep_0..7
   the delay; α = `1 − age/life`, size `T·clamp(age/life·0.75, 0, 1)`; block light 15; **Tr**; drawn
   as two planes tilted at 60° (X rotation of −60°, then its mirror image), not facing the camera.
 - `trial_spawner_detection(_ominous)`: `smoke` template (direction `(0, 0.9, 0)`, G −0.1, F 0.96) with
-  scale 1.5, life `⌊8/rand(0.5..1)·1.5⌋`; block light 15; O; faces the camera around the
-  vertical axis only; grows.
+  scale 1.5, life `⌊8/rand(0.5..1)·1.5⌋`; block light 15; O; upright, with the heading of the
+  camera (§ 2.4); grows.
 - `trial_omen`, `raid_omen`: "spell" template without colour (white), **Tr**.
 - `ominous_spawning`: like `enchant` without the fall (`pos = start + p·(1 − age/life)`), T `0.1·(0.2..0.7)·(3..5)`,
   life `25 + rn(5)`, colour from `0x45aefe` to white, block light 15; O.
