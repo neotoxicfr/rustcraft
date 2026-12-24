@@ -1053,10 +1053,16 @@ impl Server {
         if lootable {
             self.unpack_loot(p, false);
         }
-        if let Some(f) = self.life.furnaces.remove(&p) {
-            // The stored contents are consumed too: the second call must not throw them again.
+        // A furnace its chunk has not woken yet (no live state) is read from its data.
+        let furnace = self.life.furnaces.remove(&p).or_else(|| {
+            let be = self.block_entity(p)?;
+            Some(Furnace::from_nbt(furnace_kind(be.get("id").and_then(Nbt::as_str)?)?, be))
+        });
+        if let Some(f) = furnace {
+            // The stored contents are consumed too: a second call must not throw them again.
             if let Some(be) = self.be_get_mut(p) {
                 crate::nbtio::remove(be, "Items");
+                crate::nbtio::remove(be, "RecipesUsed");
             }
             let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
             self.drop_slots(at, f.items.into());
@@ -1085,6 +1091,8 @@ impl Server {
         }
         let size = match id {
             "minecraft:chiseled_bookshelf" => 6,
+            // Not woken yet: `brewer_broken` had nothing to throw.
+            "minecraft:brewing_stand" => 5,
             "minecraft:campfire" => 4,
             "minecraft:shelf" => 3,
             _ => match crate::lootchest::loot_size(id) {
