@@ -414,6 +414,46 @@ fn a_head_reads_the_whole_of_a_large_default_skin() {
     assert!(rects.iter().all(|rect| *rect == skin), "{skin:?}: {rects:?}");
 }
 
+/// A pack that leaves no face to the frames, as those of the servers do: their mesh starts where the next one made does,
+/// and that one was taken for a frame, too far and without its holes.
+#[test]
+fn what_is_made_after_a_frame_without_faces_is_no_frame() {
+    let pack = rc_testdata::scratch(std::env::temp_dir().join("rc-sh16-bare-frames"));
+    let bare = r#"{"elements": []}"#;
+    write(
+        &pack,
+        &[
+            ("pack.mcmeta", r#"{"pack": {"description": "bare", "min_format": 97, "max_format": 97}}"#),
+            ("assets/minecraft/models/block/item_frame.json", bare),
+            ("assets/minecraft/models/block/glow_item_frame.json", bare),
+        ],
+    );
+    for entities in [true, false] {
+        let Some(mut k) = super::tests_g2f03::kit_with(std::slice::from_ref(&pack), Default::default()) else { return };
+        let (device, queue) = k.gpu.clone();
+        k.r.hand_over(entities, true);
+        let glass = state(&k, "red_stained_glass");
+        // Neither was drawn before: each is made right after a frame.
+        for (frame, what, next, expected) in [
+            ("item_frame", "apple", on_the_ground(&k, "minecraft:apple", &[]), Material::Item),
+            ("glow_item_frame", "glass on display", display(&k, 22, glass), Material::ItemTranslucent),
+        ] {
+            let frame = spawn(&k, frame, 27, |e| {
+                e.meta.insert(8, Meta::Direction(3));
+            });
+            for (entity, expected) in [(&frame, None), (&next, Some(expected))] {
+                let (drawn, ..) = k.draw(entity);
+                // The pack is read: there is nothing in the frame.
+                assert_eq!(drawn.iter().any(|d| d.1 > 0), expected.is_some(), "{what}, entities: {entities}");
+                k.r.upload(&device, &queue, &mut crate::render::upload::Uploader::new(&device, false));
+                let materials = k.r.for_packs.as_ref().expect("handed over").materials();
+                assert_eq!(materials, expected.into_iter().collect(), "{what}, entities: {entities}");
+                assert!(k.r.batches.is_empty(), "{what}, entities: {entities}: left to ours");
+            }
+        }
+    }
+}
+
 /// Not the one of the kit: it is that of the frame that the icons follow. Its colours are what the programs give.
 const ICONS: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 

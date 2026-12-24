@@ -243,7 +243,8 @@ impl Handover {
             if self.items {
                 let corners = (inst.light & LIGHT_CORNERS != 0).then_some(inst.rect);
                 let inst = Instance { rect: PLACED_BY_FACE, ..inst };
-                // What blends is already in the order of the game: after all the rest, as it comes.
+                // What blends comes after all the rest, in the order of our batches: that of the game in the world. In a
+                // hand, a screen or an icon the game sorts it too: seen only where two of them overlap.
                 let order = if material.stage() == Stage::Translucent { u8::MAX } else { 0 };
                 let taken = Taken { src, first, count, inst, material, image: None, order, placed: false, corners };
                 self.taken[part].push(taken);

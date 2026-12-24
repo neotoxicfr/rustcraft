@@ -1236,7 +1236,9 @@ impl EntityRenderer {
         }
         self.item_dirty = true;
         let i = self.objects.meshes.len();
-        self.objects.meshes.push(vec![(-1, first, self.item_verts.len() as u32 - first)]);
+        // A pack may leave no face to a frame: the next mesh made starts at the same vertex, and is none of a frame.
+        let count = self.item_verts.len() as u32 - first;
+        self.objects.meshes.push(if count > 0 { vec![(-1, first, count)] } else { Vec::new() });
         // Named models (frame): opaque type of the game, with the solids.
         self.objects.mesh_translucent.push(false);
         self.objects.named_meshes.insert(name, i);
