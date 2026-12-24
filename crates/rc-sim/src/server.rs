@@ -1065,9 +1065,13 @@ impl Server {
         self.send_model_data();
         // The attributes and the first advancements: with its first tick, like the game.
         self.progress_join(); // S9: advancements (first packet), statistics to resend
-        self.send_health(); // S2: health, hunger, experience
         if self.installed_seat().is_none() {
+            self.send_health(); // S2: health, hunger, experience
             self.load_root_vehicle(); // F04: remounts the saved vehicle (a guest: `lan_join`)
+        } else {
+            // Its own client is told with its first tick, after the advancements; the others see it
+            // at the height of its health from the start.
+            self.note_own_entity_value(9, rc_proto_v777::entity::Meta::Float(self.life.vit.health));
         }
         self.joined_tick = self.tick;
         self.entity_born_tick = self.tick;

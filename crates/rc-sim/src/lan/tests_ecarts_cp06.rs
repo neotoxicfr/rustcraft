@@ -468,6 +468,27 @@ fn a_held_item_is_told_in_the_tick_it_changes() {
     assert_eq!([told(), told()], [1, 0]);
 }
 
+/// The health and the experience of a guest come with its first tick, once its advancements are told.
+/// Fails on the code before (as it joined, before them).
+#[test]
+fn a_new_guest_is_told_its_health_after_its_advancements() {
+    let mut t = open("cp06-health");
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    let i = ids(&t);
+    let of_interest = |g: &G| {
+        let kept =
+            [(i.update_advancements, "advancements"), (i.set_health, "health"), (i.set_experience, "experience")];
+        let name = |p: &Vec<u8>| kept.iter().find(|(id, _)| *id == id_of(p)).map(|(_, name)| *name);
+        guest_packets(g).iter().filter_map(name).collect::<Vec<_>>()
+    };
+    assert!(of_interest(&g).is_empty());
+    server_tick(&mut t);
+    assert_eq!(of_interest(&g), ["advancements", "health", "experience"]);
+    server_tick(&mut t);
+    assert!(of_interest(&g).is_empty());
+}
+
 // ---- footsteps ----
 
 /// Position of the installed player carried by `way` in steps of a fifth of a block.

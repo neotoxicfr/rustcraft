@@ -1277,6 +1277,7 @@ impl Server {
     /// Player tick (hunger, regeneration, air, fire, void, death, item use).
     pub(crate) fn vitals_tick(&mut self) {
         if !self.player_ready() {
+            self.send_health();
             return;
         }
         // W8a: equipment modifiers (changes spotted at every player tick),
