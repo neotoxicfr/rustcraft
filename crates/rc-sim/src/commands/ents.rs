@@ -687,6 +687,8 @@ impl Server {
             return;
         }
         match e {
+            // Dead for long enough to have left the world: moved nowhere.
+            E::Player if self.life.vit.removed_after_death() => {}
             E::Player => {
                 if let Some([y, p]) = rot {
                     self.yaw = y;
