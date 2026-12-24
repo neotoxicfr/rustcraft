@@ -53,6 +53,7 @@ pub(crate) fn read_by(family: Family) -> &'static [&'static str] {
         ],
         Family::Interface => &["minecraft:banner_patterns", "minecraft:gui", "minecraft:map_decorations"],
         Family::Items => &[BLOCKS, ITEMS],
+        Family::Terrain => &[BLOCKS],
         Family::Particles => &[BLOCKS, ITEMS, PARTICLES],
         // The sprites in a text; those of the other atlases are images of their own.
         Family::InterfaceText | Family::WorldText => &["minecraft:gui"],
@@ -127,6 +128,11 @@ impl Atlases {
         let names: Vec<_> = self.made.keys().copied().collect();
         self.make(gpu, read(assets, &names, settings)?)?;
         Ok(true)
+    }
+
+    /// Exponent of the anisotropic filtering that the player chose; 0: none.
+    pub fn anisotropy(&self) -> u8 {
+        self.settings.anisotropy as u8
     }
 
     pub fn get(&self, name: &str) -> Option<(&Atlas, &wgpu::TextureView)> {

@@ -7,9 +7,11 @@ use std::sync::Arc;
 use hashbrown::HashMap;
 use wgpu::util::DeviceExt;
 
+use super::oit::StageImages;
 use super::pipelines::{Family, Given, PackPipeline};
 use super::uniforms::{Block, FrameValues};
 use super::vertices::{Order, Vertex};
+use crate::oit::Stage;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
 
@@ -18,6 +20,8 @@ use crate::render::upload::per_frame::FrameBuffer;
 pub(crate) enum Layer {
     /// Before the translucent terrain.
     Solid,
+    /// Right after [`Layer::Solid`], but in the stages of improved transparency: what blends there.
+    Blended,
     /// Over the opaque models, before what blends: the cracks of these models.
     OnModels,
     /// After the translucent terrain; just before it for the cracks of what blends.
@@ -44,6 +48,16 @@ pub(crate) enum Layer {
     Icons(Phase),
     /// Shapes that the outlines of the glowing entities go around, on an image of their own.
     Silhouettes,
+    /// Improved transparency, by its three pipelines: what would be in [`Layer::Blended`], [`Layer::Translucent`] or
+    /// [`Layer::BlendedTraces`] without the option. Recorded there, it comes here by itself.
+    Stage(Stage),
+}
+
+impl Layer {
+    /// Gathered by improved transparency.
+    fn is_gathered(self) -> bool {
+        matches!(self, Layer::Blended | Layer::Translucent | Layer::BlendedTraces)
+    }
 }
 
 /// Part of a place that has its own depth. Our own solid draws go between the two.
@@ -78,6 +92,8 @@ pub(crate) struct Sampling {
     pub smooth_when_small: bool,
     pub smooth_when_large: bool,
     pub mipmaps: bool,
+    /// Exponent of the anisotropic filtering, for an image that is smooth in every way; 0: none.
+    pub anisotropy: u8,
 }
 
 /// Image that the programs read under `name`.
@@ -110,6 +126,8 @@ pub(crate) struct Draws {
     /// Indices of [`Vertices::Sorted`].
     sorted: Stream,
     samplers: HashMap<Sampling, wgpu::Sampler>,
+    /// With improved transparency only.
+    stages: Option<StageImages>,
     lists: BTreeMap<(Family, Layer), Vec<Draw>>,
     /// Bindings that the draws of the frame ask for, and the rank of each.
     asked: Vec<(Bound, Arc<PackPipeline>)>,
@@ -141,11 +159,16 @@ enum Resource {
     Sampler(wgpu::Sampler),
 }
 
-struct Draw {
+/// A pipeline of the frame and what it reads.
+pub(crate) struct Held {
     pipeline: Arc<PackPipeline>,
     group: usize,
     /// Of its blocks, by binding.
     offsets: Vec<u32>,
+}
+
+struct Draw {
+    held: Held,
     /// Size of its image.
     target: (u32, u32),
     scissor: Option<[u32; 4]>,
@@ -183,6 +206,7 @@ impl Draws {
             indices: Default::default(),
             sorted: Stream::new("shaders of packs: sorted faces", wgpu::BufferUsages::INDEX),
             samplers: HashMap::new(),
+            stages: None,
             lists: BTreeMap::new(),
             asked: Vec::new(),
             ranks: HashMap::new(),
@@ -191,9 +215,10 @@ impl Draws {
         }
     }
 
-    /// Forgets the frame before.
-    pub fn begin(&mut self, values: &FrameValues) {
+    /// Forgets the frame before. `stages`: with improved transparency.
+    pub fn begin(&mut self, values: &FrameValues, stages: Option<StageImages>) {
         self.size = values.size;
+        self.stages = stages;
         self.lists.values_mut().for_each(Vec::clear);
         let streams = self.vertices.iter_mut().chain([&mut self.uniforms, &mut self.sorted]);
         streams.for_each(|stream| stream.bytes.clear());
@@ -233,7 +258,7 @@ impl Draws {
 
     /// Adds a draw at the end of a list, with the blocks in use. `scissor`: left, top, width and height in pixels of what
     /// it may touch. Every block and every image that the pipeline reads must be given, like in the game, which stops
-    /// otherwise; here the draw is left out.
+    /// otherwise; here the draw is left out. With improved transparency, what blends is recorded for its three stages.
     pub fn push(
         &mut self,
         (family, layer): (Family, Layer),
@@ -255,15 +280,8 @@ impl Draws {
         if pipeline.order.count(count) == 0 || matches!(scissor, Some([_, _, 0, _] | [_, _, _, 0])) {
             return;
         }
-        let Some((offsets, resources)) = self.read_by(pipeline, textures) else {
-            debug_assert!(false, "{family:?}: something is not given to a pipeline that reads {:?}", pipeline.given);
-            return;
-        };
-        let bound = Bound(pipeline.layout.clone(), resources);
-        let group = *self.ranks.entry(bound).or_insert_with_key(|bound| {
-            self.asked.push((bound.clone(), pipeline.clone()));
-            self.asked.len() - 1
-        });
+        let gathered = self.stages.is_some() && layer.is_gathered();
+        let instead = pipeline.stages.get().filter(|_| gathered);
         // Where the buffer of the game starts in the stream, and the first number if it does not follow from the place.
         let (stream, origin, number, data) = match vertices {
             Vertices::Own(data) => (0, 0, Some(0), data),
@@ -297,21 +315,56 @@ impl Draws {
         } else if let Some(rank) = Order::INDEXED.iter().position(|order| *order == pipeline.order) {
             self.indices[rank].0 = self.indices[rank].0.max(count);
         }
-        let draw =
-            Draw { pipeline: pipeline.clone(), group, offsets, target, scissor, vertices: place, first, count, sorted };
-        self.lists.entry((family, layer)).or_default().push(draw);
+        let in_stages = Stage::ALL.map(Layer::Stage).into_iter().zip(instead.into_iter().flatten());
+        for (layer, pipeline) in in_stages.chain(instead.is_none().then_some((layer, pipeline))) {
+            debug_assert_eq!(pipeline.vertices, *layout, "{family:?}: vertices of {layer:?}");
+            let Some(held) = self.hold(pipeline, textures) else { continue };
+            let draw = Draw { held, target, scissor, vertices: place, first, count, sorted };
+            self.lists.entry((family, layer)).or_default().push(draw);
+        }
+    }
+
+    /// What blends in the world is drawn in the stages of improved transparency.
+    pub fn in_stages(&self) -> bool {
+        self.stages.is_some()
+    }
+
+    /// `pipeline` with the blocks in use and these images, for draws whose vertices are not kept here: see
+    /// [`Draws::bind`]. Before [`Draws::upload`], and for this frame only.
+    pub fn hold(&mut self, pipeline: &Arc<PackPipeline>, textures: &[Texture<'_>]) -> Option<Held> {
+        let Some((offsets, resources)) = self.read_by(pipeline, textures) else {
+            debug_assert!(false, "something is not given to a pipeline that reads {:?}", pipeline.given);
+            return None;
+        };
+        let bound = Bound(pipeline.layout.clone(), resources);
+        let group = *self.ranks.entry(bound).or_insert_with_key(|bound| {
+            self.asked.push((bound.clone(), pipeline.clone()));
+            self.asked.len() - 1
+        });
+        Some(Held { pipeline: pipeline.clone(), group, offsets })
+    }
+
+    /// Sets the pipeline and the group 0 of `pass`.
+    pub fn bind(&self, held: &Held, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(&held.pipeline.pipeline);
+        pass.set_bind_group(0, &self.groups[held.group], &held.offsets);
     }
 
     /// Places of the blocks, then images and samplers, in the order of the bindings of `pipeline`.
     fn read_by(&mut self, pipeline: &PackPipeline, textures: &[Texture<'_>]) -> Option<(Vec<u32>, Vec<Resource>)> {
         let (mut offsets, mut resources) = (Vec::new(), Vec::new());
         for (_, given) in &pipeline.given {
-            let texture = |name: &str| textures.iter().find(|texture| texture.name == name);
+            // Those of the stages are read texel by texel.
+            let texture = |name: &str| {
+                let given = textures.iter().find(|texture| texture.name == name);
+                let given = given.map(|texture| (texture.view, texture.sampling));
+                given.or_else(|| Some((self.stages.as_ref()?.named(name)?, Sampling::default())))
+            };
             match given {
                 Given::Block { name, .. } => offsets.push(*self.current.get(name.as_str())?),
-                Given::Image(name) => resources.push(Resource::Image(texture(name)?.view.clone())),
+                Given::Image(name) => resources.push(Resource::Image(texture(name)?.0.clone())),
                 Given::Sampler(name) => {
-                    let sampling = texture(name)?.sampling;
+                    let sampling = texture(name)?.1;
                     let device = &self.device;
                     let sampler = self.samplers.entry(sampling).or_insert_with(|| sampler(device, sampling));
                     resources.push(Resource::Sampler(sampler.clone()));
@@ -345,13 +398,13 @@ impl Draws {
         self.ranks.clear();
         self.groups.clear();
         for (bound, pipeline) in std::mem::take(&mut self.asked) {
-            let group = before.remove(&bound).unwrap_or_else(|| self.bind(&bound, &pipeline));
+            let group = before.remove(&bound).unwrap_or_else(|| self.group(&bound, &pipeline));
             self.groups.push(group.clone());
             self.kept.insert(bound, group);
         }
     }
 
-    fn bind(&self, Bound(layout, resources): &Bound, pipeline: &PackPipeline) -> wgpu::BindGroup {
+    fn group(&self, Bound(layout, resources): &Bound, pipeline: &PackPipeline) -> wgpu::BindGroup {
         let mut resources = resources.iter();
         let entries = pipeline.given.iter().filter_map(|(binding, given)| {
             let resource = match given {
@@ -405,14 +458,13 @@ impl Draws {
                 pass.set_scissor_rect(x, y, w, h);
                 cut = scissor;
             }
-            pass.set_pipeline(&draw.pipeline.pipeline);
-            pass.set_bind_group(0, &self.groups[draw.group], &draw.offsets);
+            self.bind(&draw.held, pass);
             if let Some((stream, start)) = draw.vertices
                 && let Some(buffer) = self.vertices[stream].buffer.buffer()
             {
                 pass.set_vertex_buffer(0, buffer.slice(start..));
             }
-            let (order, count) = (draw.pipeline.order, draw.count);
+            let (order, count) = (draw.held.pipeline.order, draw.count);
             if let (Some(start), Some(buffer)) = (draw.sorted, self.sorted.buffer.buffer()) {
                 pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(start..start + order.count(count), draw.first as i32, 0..1);
@@ -453,6 +505,7 @@ fn sampler(device: &wgpu::Device, sampling: Sampling) -> wgpu::Sampler {
         // Without smaller images, the game stops a quarter of a level further, not at 0: it is what tells an image seen
         // smaller from one seen larger.
         lod_max_clamp: if sampling.mipmaps { 1000.0 } else { 0.25 },
+        anisotropy_clamp: 1 << sampling.anisotropy,
         ..Default::default()
     })
 }

@@ -101,7 +101,7 @@ pub(super) fn by_the_packs(
     let mut materials = BTreeSet::new();
     let image = pass_drawn_by(k, &[255; 64 * 64 * 4], format, |k, lightmap| {
         materials = k.r.for_packs.as_ref().expect("handed over").materials();
-        packs.begin(&FrameValues { size: (64, 64), glint_strength: k.r.glint.1, ..Default::default() }, false);
+        packs.begin(&FrameValues { size: (64, 64), glint_strength: k.r.glint.1, ..Default::default() }, None);
         let lights = crate::special::entity_in_ui_lights().map(|[x, y, z, _]| [x, y, z]);
         let screen = (part == Part::Screen).then_some(View { lights, flat: true, ..view() });
         let hand = (part == Part::Hand).then(view);
@@ -632,7 +632,7 @@ fn rows_are_those_of_the_image_drawn_in() {
     for rows in [None, Some(100)] {
         k.r.hand_over(true, false);
         let image = pass_drawn_by(&mut k, &[255; 64 * 64 * 4], format, |k, lightmap| {
-            packs.begin(&FrameValues { size: (64, 64), ..Default::default() }, false);
+            packs.begin(&FrameValues { size: (64, 64), ..Default::default() }, None);
             let views = [Some(View { target: rows.map(|rows| (64, rows)), ..view() }), None, None, None];
             k.r.record_for_packs((&device, &queue), &mut packs, lightmap, views, |_, _, _| {});
             packs.draws.upload(&queue, &mut crate::render::upload::Uploader::new(&device, false));

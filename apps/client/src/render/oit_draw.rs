@@ -5,6 +5,7 @@ use glam::Mat4;
 
 use super::Renderer;
 use super::pipelines::instance_layout;
+use crate::debug_render::GatheredByPacks;
 use crate::gpu_time::Role;
 use crate::pack_shaders::copies::FullScreen;
 use crate::pack_shaders::draws::Layer;
@@ -18,19 +19,24 @@ impl Renderer {
         let oit = self.oit.get_or_insert_with(|| {
             eprintln!("improved transparency: passes prepared");
             let mut options = crate::oit::Options::from_switches();
-            // The program of a pack that copies the bounds reads them the way the game lays them out.
-            options.compact_bounds &= packs.is_none();
+            // The programs of the packs that write or read the bounds lay them out the way of the game.
+            options.compact_bounds &= packs.is_none() && !self.packs_draw_stages;
             crate::oit::Oit::with_options(&self.device, self.config.format, options)
         });
         oit.ensure(&self.device, (self.config.width, self.config.height), &self.depth);
-        if let Some(packs) = packs {
+        oit.copies_of_packs = packs.map_or_else(Default::default, |packs| {
             let copy = |copy, image: &_| packs.bound(copy, &self.device, image);
-            oit.copies_of_packs = crate::oit::CopiesOfPacks {
+            let [first, last] = oit.coefficients();
+            // Only two of the four are used, like in the game.
+            let gathered = [first, last, first, last, oit.bounds(), oit.accumulation()];
+            crate::oit::CopiesOfPacks {
                 bounds: copy(FullScreen::Bounds, oit.bounds()),
                 cloud_depth: copy(FullScreen::CloudDepth, &self.depth),
                 water_depth: copy(FullScreen::WaterDepth, &self.depth),
-            };
-        }
+                cull: copy(FullScreen::Cull, oit.bounds()),
+                composite: packs.bound_to(FullScreen::Composite, &self.device, &gathered),
+            }
+        });
         oit.set_projection(&mut self.up, &self.queue, proj);
         if self.terrain_oit.is_none() {
             self.terrain_oit = Some(terrain_oit_sets(
@@ -80,11 +86,13 @@ impl Renderer {
     pub(super) fn draw_oit(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
         use crate::oit::Stage;
         let Some(oit) = &self.oit else { return };
-        let mask = self.entities.as_ref().is_some_and(|e| e.has_water_mask());
+        let of_packs = self.pack_shaders.as_ref().map_or(0, |p| p.draws.len(Family::Entities, Layer::Last));
+        let mask = of_packs > 0 || self.entities.as_ref().is_some_and(|e| e.has_water_mask());
         let ts = |name| self.stamp(name, Role::Inner);
         let water_mask = |enc: &mut wgpu::CommandEncoder| {
             let mut pass = oit.begin_water_mask(enc, ts("transparency: water mask"));
             pass.set_bind_group(0, &self.bind, &[]);
+            self.pack_draws(Family::Entities, Layer::Last, &mut pass);
             if let Some(e) = &self.entities {
                 e.draw_water_mask(&mut pass);
             }
@@ -100,19 +108,21 @@ impl Renderer {
             {
                 let mut pass = oit.begin(enc, stage, terrain_depth, true, terrain, ts(terrain));
                 pass.set_bind_group(0, &self.bind, &[]);
-                self.draw_translucent_terrain(&mut pass, f);
+                self.draw_translucent_terrain(&mut pass, stage, f);
             }
             {
                 let mut pass = oit.begin(enc, stage, &self.depth, false, features, ts(features));
                 pass.set_bind_group(0, &self.bind, &[]);
-                self.draw_translucent_features(&mut pass, f);
+                self.draw_translucent_features(&mut pass, stage, f);
             }
             if stage == Stage::Bounds {
                 oit.cull(enc, &self.depth, ts("transparency: bounds culling"));
             }
             if clouds {
                 let mut pass = oit.begin_clouds(enc, stage, ts(cloud_pass));
-                self.sky.draw_clouds_oit(&mut pass, f);
+                if !self.pack_draws(Family::Clouds, Layer::Stage(stage), &mut pass) {
+                    self.sky.draw_clouds_oit(&mut pass, f);
+                }
             }
             // Main depth changed by the culling: water mask redone on it.
             if stage == Stage::Bounds && mask {
@@ -123,21 +133,48 @@ impl Renderer {
     }
 
     /// Translucent elements (stage `f`): shadows, models, labels, texts, outlines, items,
-    /// cracks, particles, debug, then border and weather; group 0 (camera) bound.
-    fn draw_translucent_features(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
+    /// cracks, particles, debug, then border and weather; group 0 (camera) bound. Their order shows nothing.
+    fn draw_translucent_features(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: crate::oit::Stage,
+        f: crate::oit::Frame<'_>,
+    ) {
+        let by_packs = |family, pass: &mut _| self.pack_draws(family, Layer::Stage(stage), pass);
+        for family in [Family::Entities, Family::Items, Family::Lightning] {
+            by_packs(family, pass);
+        }
         if let Some(e) = &self.entities {
             e.draw_oit(pass, f);
             pass.set_bind_group(0, &self.bind, &[]);
         }
-        self.tags.draw_oit(pass, f);
-        self.text_displays.draw_oit(pass, f);
-        self.outline.draw_oit(pass, f);
-        self.block_fx.draw_oit(pass, f);
-        self.cracks.draw_oit(pass, f);
-        self.particles.draw_translucent_oit(pass, f);
-        self.debug_lines.draw_oit(pass, f);
+        let texts = by_packs(Family::WorldText, pass);
+        if !texts {
+            self.tags.draw_oit(pass, f);
+            self.text_displays.draw_oit(pass, f);
+        }
+        let lines = by_packs(Family::Lines, pass);
+        if !lines {
+            self.outline.draw_oit(pass, f);
+        }
+        if !by_packs(Family::Beams, pass) {
+            self.block_fx.draw_oit(pass, f);
+        }
+        if !by_packs(Family::Cracks, pass) {
+            self.cracks.draw_oit(pass, f);
+        }
+        if !by_packs(Family::Particles, pass) {
+            self.particles.draw_translucent_oit(pass, f);
+        }
+        let faces = by_packs(Family::Debug, pass);
+        self.debug_lines.draw_oit(pass, f, GatheredByPacks { faces, lines, texts });
         pass.set_bind_group(0, &self.bind, &[]);
-        self.weather.draw_oit(pass, f);
+        if !by_packs(Family::WorldBorder, pass) {
+            self.weather.draw_border_oit(pass, f);
+        }
+        if !by_packs(Family::Weather, pass) {
+            self.weather.draw_oit(pass, f);
+        }
     }
 }
 

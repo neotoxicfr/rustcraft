@@ -13,7 +13,7 @@ use super::{ORDER_BYTES, Renderer};
 
 /// Centre of a quad for the translucent order: middle of the diagonal vertex 0 – vertex 2,
 /// like the game (differs from the mean of the 4 vertices for a non-planar quad or a trapezoid).
-pub(super) fn quad_center<const N: usize>(p: &[[f32; N]; 4]) -> [f32; 3] {
+pub(crate) fn quad_center<const N: usize>(p: &[[f32; N]; 4]) -> [f32; 3] {
     std::array::from_fn(|a| (p[0][a] + p[2][a]) * 0.5)
 }
 
@@ -218,7 +218,7 @@ fn sweep_picks<'a>(
 /// (surface of a lake, single-plane pane), each contained in a unit cell, never two of the
 /// same orientation in the same cell. Back faces removed: from any viewpoint, the quads
 /// drawn of such a section do not overlap.
-pub(super) fn order_free(quads: &[rc_mesh::fluid::FluidQuad], starts: &[u32]) -> bool {
+pub(crate) fn order_free(quads: &[rc_mesh::fluid::FluidQuad], starts: &[u32]) -> bool {
     const EPS: f32 = 1e-4;
     let mut keys: Vec<(i32, i32, bool)> = Vec::new();
     for (i, &s) in starts.iter().enumerate() {
@@ -275,7 +275,7 @@ pub(super) fn eye_in_column(eye: [f64; 3], column: (i32, i32), min_y: i32) -> [f
 const EXAMINED_COUNTER: &str = "translucent_columns_examined_per_frame";
 
 /// `RUSTCRAFT_SORTALL=1`: all the translucent columns re-sorted (comparison).
-pub(super) fn sort_all() -> bool {
+pub(crate) fn sort_all() -> bool {
     rc_data::env_flag!("RUSTCRAFT_SORTALL")
 }
 
@@ -679,8 +679,10 @@ impl Renderer {
         self.sort_min_y = min_y;
         let camera = SweepCamera { eye, min_y, column: cam_col, improved_transparency: oit_on };
         let (up, queue, order_buffer) = (&mut self.up, &self.queue, &self.trans.order);
-        let write = |_: (i32, i32), at: u32, order: &[u32]| {
-            up.write(queue, order_buffer, u64::from(at) * ORDER_BYTES, bytemuck::cast_slice(order));
+        let in_pack = self.pack_shaders.as_ref().and_then(|packs| packs.terrain.as_ref());
+        let write = |_: (i32, i32), at: u32, order: &[u32]| match in_pack {
+            Some(terrain) => terrain.send_order((queue, up), at, order),
+            None => up.write(queue, order_buffer, u64::from(at) * ORDER_BYTES, bytemuck::cast_slice(order)),
         };
         self.translucent_sweep.run(&mut self.columns, self.columns_rev, camera, write);
         if crate::remesh::checking() {

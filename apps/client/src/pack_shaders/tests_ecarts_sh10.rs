@@ -105,7 +105,7 @@ impl Screen {
         let Screen { env: Env { device, queue, .. }, gui, packs, up, .. } = self;
         gui.upload(device, queue, up);
         let values = FrameValues { size: (W, H), ..Default::default() };
-        packs.begin(&values, false);
+        packs.begin(&values, None);
         gui.record_game_faces(packs, &values);
         packs.draws.upload(queue, up);
         draw_icons(device, queue, gui, up);
@@ -870,7 +870,7 @@ fn the_panorama_is_drawn_like_ours() {
             assert_eq!(names, ["gui_textured", "gui"]);
             let Screen { gui, packs, up, .. } = &mut screen;
             let values = FrameValues { size: (W, H), ..Default::default() };
-            packs.begin(&values, false);
+            packs.begin(&values, None);
             panorama.record(packs, (W, H));
             gui.record_game_faces(packs, &values);
             packs.draws.upload(queue, up);

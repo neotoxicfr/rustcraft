@@ -66,7 +66,8 @@ fn places(atlases: &Atlases, images: &ForPacks) -> Vec<Place> {
 }
 
 /// How the programs read the light levels.
-const LEVELS: Sampling = Sampling { smooth_when_small: true, smooth_when_large: true, repeat: false, mipmaps: false };
+pub(super) const LEVELS: Sampling =
+    Sampling { smooth_when_small: true, smooth_when_large: true, repeat: false, mipmaps: false, anisotropy: 0 };
 
 /// The two numbers of a packed light.
 fn light(packed: u32) -> [i16; 2] {
@@ -184,14 +185,21 @@ impl PackShaders {
             let ends = outline.segments().iter().map(|edge| [at(edge.a), at(edge.b)]);
             ends.flat_map(|[a, b]| line(a, b, [(b - a).normalize_or_zero(); 2], color, width)).collect()
         };
-        let layer = (Family::Lines, if outline.is_late() { Layer::Translucent } else { Layer::Solid });
+        let gathered = pencils.draws.in_stages();
+        let [under, layer] = if outline.is_late() && !gathered {
+            [Layer::Translucent; 2]
+        } else {
+            [Layer::Solid, Layer::Blended]
+        }
+        .map(|layer| (Family::Lines, layer));
         if outline.high_contrast {
-            pencils.draw(layer, "secondary_block_outline", &[], Vertices::World(&edges([0, 0, 0, 255], 7.0)));
+            pencils.draw(under, "secondary_block_outline", &[], Vertices::World(&edges([0, 0, 0, 255], 7.0)));
             let edges = edges([0x57, 0xff, 0xe1, 255], line_width(window));
             pencils.draw(layer, "lines_depth_bias", &[], Vertices::World(&edges));
         } else {
             let edges = edges([0, 0, 0, 102], line_width(window));
-            pencils.draw(layer, "lines_translucent", &[], Vertices::World(&edges));
+            let pipeline = if gathered { "lines_translucent_no_depth_write" } else { "lines_translucent" };
+            pencils.draw(layer, pipeline, &[], Vertices::World(&edges));
         }
 
         // The way of a trace is the whole of it, not a direction.
@@ -250,9 +258,15 @@ impl PackShaders {
             color,
             ..Default::default()
         };
-        let faces: Vec<Vertex> = traces.faces.iter().flat_map(|f| f.p.map(|p| vertex(p, f.color))).collect();
         pencils.place(view, 1.0);
-        pencils.draw((Family::Debug, Layer::Solid), "debug_filled_box", &[], Vertices::World(&faces));
+        // All together, but for improved transparency: it gathers those that blend.
+        let gathered = pencils.draws.in_stages();
+        for layer in [Layer::Solid, Layer::Blended] {
+            let here = |color: [u8; 4]| layer == if gathered && color[3] < 255 { Layer::Blended } else { Layer::Solid };
+            let faces = traces.faces.iter().filter(|face| here(face.color));
+            let faces: Vec<Vertex> = faces.flat_map(|f| f.p.map(|p| vertex(p, f.color))).collect();
+            pencils.draw((Family::Debug, layer), "debug_filled_box", &[], Vertices::World(&faces));
+        }
         let points: Vec<Vertex> =
             traces.points.iter().map(|p| Vertex { line_width: p.width, ..vertex(p.a, p.color) }).collect();
         pencils.place(view, 0.0);
@@ -282,7 +296,7 @@ impl PackShaders {
     }
 
     /// The image of the light levels, looked at once.
-    fn levels(&mut self, levels: &wgpu::Texture) -> wgpu::TextureView {
+    pub(super) fn levels(&mut self, levels: &wgpu::Texture) -> wgpu::TextureView {
         self.made.levels.get_or_insert_with(|| levels.create_view(&Default::default())).clone()
     }
 
@@ -356,7 +370,10 @@ impl PackShaders {
     pub fn record_beams(&mut self, view: &View<'_>, frame: &FxFrame) {
         let Some(mut pencils) = self.pencils(Family::Beams) else { return };
         pencils.place(view, 0.0);
-        for (vertices, pipeline) in [(&frame.beams, "beacon_beam_opaque"), (&frame.halos, "beacon_beam_translucent")] {
+        for (vertices, layer, pipeline) in [
+            (&frame.beams, Layer::Solid, "beacon_beam_opaque"),
+            (&frame.halos, Layer::Blended, "beacon_beam_translucent"),
+        ] {
             for (rank, file) in BEAMS.iter().enumerate() {
                 let Some(texture) = pencils.images.file(file, "Sampler0") else { return };
                 let vertex = |v: BeamVertex| Vertex {
@@ -368,7 +385,7 @@ impl PackShaders {
                 };
                 let faces = quads(vertices).filter(|face| face[0].tex as usize == rank);
                 let faces = far_to_near(faces.map(|face| face.map(vertex)).collect());
-                pencils.draw((Family::Beams, Layer::Solid), pipeline, &[texture], Vertices::World(&faces));
+                pencils.draw((Family::Beams, layer), pipeline, &[texture], Vertices::World(&faces));
             }
         }
     }
@@ -394,7 +411,9 @@ impl PackShaders {
             (Layer::OnModels, Cracking::Models),
             (Layer::Translucent, Cracking::Blended),
         ] {
-            for (stage, file) in CRACKS.iter().enumerate() {
+            let gathered = which == Cracking::Blended && pencils.draws.in_stages();
+            let files = &CRACKS[if gathered { 10..20 } else { 0..10 }];
+            for (stage, file) in files.iter().enumerate() {
                 let Some(texture) = pencils.images.file(file, "Sampler0") else { return };
                 let vertex = |v: crate::crack::Vertex, of_block: u32| Vertex {
                     position: (Vec3::from(v.pos) - view.eye).to_array(),
@@ -421,7 +440,7 @@ impl PackShaders {
             ..Default::default()
         };
         let bolts = entities.bolts().map(|(corners, color)| corners.map(|p| vertex(p, color)));
-        let layer = (Family::Lightning, Layer::Solid);
+        let layer = (Family::Lightning, Layer::Blended);
         pencils.draw(layer, "lightning", &[], Vertices::World(&far_to_near(bolts.collect())));
         let rays: Vec<Vertex> = entities.rays().map(|(p, color)| vertex(p, color)).collect();
         pencils.draw(layer, "dragon_rays", &[], Vertices::World(&rays));

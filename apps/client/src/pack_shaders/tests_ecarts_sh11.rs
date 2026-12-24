@@ -468,7 +468,7 @@ impl World {
         let Screen { env, gui, packs, up } = screen;
         let (device, queue) = (&env.device, &env.queue);
         if by_packs {
-            packs.begin(&FrameValues { size: (SIZE, SIZE), ..Default::default() }, false);
+            packs.begin(&FrameValues { size: (SIZE, SIZE), ..Default::default() }, None);
             let light = packs.light_view(&self.target.lightmap);
             let view = View {
                 projection: test_projection(),
@@ -509,7 +509,8 @@ impl World {
             if by_packs {
                 let replay =
                     |layer, pass: &mut wgpu::RenderPass<'_>| packs.draws.replay(Family::WorldText, layer, pass);
-                [Layer::Solid, Layer::Last, Layer::Front].into_iter().for_each(|layer| replay(layer, &mut pass));
+                let layers = [Layer::Solid, Layer::Blended, Layer::Last, Layer::Front];
+                layers.into_iter().for_each(|layer| replay(layer, &mut pass));
                 pass.set_viewport(0.0, 0.0, size, size, 1.0, 1.0);
                 replay(Layer::OnTop, &mut pass);
                 pass.set_viewport(0.0, 0.0, size, size, 0.0, 1.0);

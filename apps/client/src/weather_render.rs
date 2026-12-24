@@ -151,8 +151,8 @@ impl WeatherRenderer {
     }
 
     /// Border then weather, stage `f` of improved transparency; group 0 must be bound.
-    pub fn draw_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
-        let Some([weather, border]) = &self.oit else { return };
+    pub fn draw_border_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
+        let Some([_, border]) = &self.oit else { return };
         if let Some(bind) = &self.wall.bind
             && !self.wall.order.is_empty()
         {
@@ -163,6 +163,11 @@ impl WeatherRenderer {
                 pass.draw(q * 6..q * 6 + 6, 0..1);
             }
         }
+    }
+
+    /// Rain and snow in the stage `f`; group 0 bound.
+    pub fn draw_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
+        let Some([weather, _]) = &self.oit else { return };
         let (Some(binds), Some((buf, _))) = (&self.binds, &self.buf) else { return };
         let (rain, snow) = self.counts;
         if rain + snow == 0 {

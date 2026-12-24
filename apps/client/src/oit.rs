@@ -103,7 +103,7 @@ fn target(
 }
 
 /// Stage of a translucent family.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Stage {
     Bounds,
     Trans,
@@ -410,6 +410,9 @@ pub struct CopiesOfPacks {
     /// Main depth, for the clouds and for the water mask.
     pub cloud_depth: Option<CopyOfAPack>,
     pub water_depth: Option<CopyOfAPack>,
+    /// Culling of the bounds, and composition.
+    pub cull: Option<CopyOfAPack>,
+    pub composite: Option<CopyOfAPack>,
 }
 
 /// One of the copies, with the program of a pack or with `ours` (pipeline and bind group 3).
@@ -781,6 +784,19 @@ impl Oit {
         &self.t().bounds
     }
 
+    /// Culled bounds.
+    pub fn culled(&self) -> &wgpu::TextureView {
+        &self.t().culled
+    }
+
+    pub fn coefficients(&self) -> &[wgpu::TextureView; 2] {
+        &self.t().coeffs
+    }
+
+    pub fn accumulation(&self) -> &wgpu::TextureView {
+        &self.t().accum
+    }
+
     /// Bounds culling: copy, then opaque translucent fragments written into the main
     /// depth.
     pub fn cull(&self, enc: &mut wgpu::CommandEncoder, main_depth: &wgpu::TextureView, timestamp_writes: Stamp<'_>) {
@@ -798,9 +814,7 @@ impl Oit {
             ..Default::default()
         });
         draw_copy(&mut pass, self.copies_of_packs.bounds.as_ref(), (&self.copy_bounds, &t.cull));
-        pass.set_pipeline(&self.cull);
-        pass.set_bind_group(3, &t.cull, &[]);
-        pass.draw(0..3, 0..1);
+        draw_copy(&mut pass, self.copies_of_packs.cull.as_ref(), (&self.cull, &t.cull));
     }
 
     /// Composition onto the image and its depth.
@@ -824,9 +838,7 @@ impl Oit {
             timestamp_writes,
             ..Default::default()
         });
-        pass.set_pipeline(&self.composite);
-        pass.set_bind_group(3, &t.composite, &[]);
-        pass.draw(0..3, 0..1);
+        draw_copy(&mut pass, self.copies_of_packs.composite.as_ref(), (&self.composite, &t.composite));
     }
 }
 

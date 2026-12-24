@@ -49,12 +49,14 @@ pub use column_upload::{Prepared, in_place_gaps, prepare, prepare_from_base, pre
 pub use frame_visibility::FrameVisibility;
 pub use frustum::{BoxVerdict, ParticleFrustum};
 pub(crate) use pipelines::camera_layout;
+pub(crate) use translucent_sort::{order_free, quad_center, sort_all};
 
 use column_upload::ColumnGpu;
 use pipelines::{TerrainPipelines, baked_faces_buffer, block_texture_array, terrain_pipelines, uniform_layout};
 use regions::{RegionGpu, identity_buffer};
+use crate::pack_shaders::terrain::{Place, Terrain};
 use surface::{SurfaceSetup, configure_surface, depth_view};
-use translucent_sort::{SweepPaths, TranslucentSweep, sort_all};
+use translucent_sort::{SweepPaths, TranslucentSweep};
 use upload::Uploader;
 
 /// Camera slots in the frame's uniforms (`upload::Slots`).
@@ -628,6 +630,8 @@ pub struct Renderer {
     pub drawn: (usize, u64),
     /// Improved transparency requested (option); effective if the GPU blends RGBA32F.
     pub improved_transparency: bool,
+    /// The shaders of the packs take part in it.
+    packs_draw_stages: bool,
     oit_ok: bool,
     oit: Option<crate::oit::Oit>,
     /// Translucent terrain in improved transparency: block faces, sorted fluids.
@@ -1003,6 +1007,7 @@ impl Renderer {
             can_capture,
             drawn: (0, 0),
             improved_transparency: false,
+            packs_draw_stages: false,
             oit_ok,
             oit: None,
             terrain_oit: None,
@@ -1157,7 +1162,8 @@ impl Renderer {
 
     /// Number of columns in GPU memory and the corresponding faces.
     pub fn stats(&self) -> (usize, u64) {
-        (self.columns.len(), self.columns.values().map(|c| u64::from(c.face_alloc.1)).sum())
+        let faces = |c: &ColumnGpu| u64::from(c.face_alloc.1 + c.in_pack.map_or(0, Place::faces));
+        (self.columns.len(), self.columns.values().map(faces).sum())
     }
 
     /// Columns having translucent quads, and among them those never re-sorted.
@@ -1193,6 +1199,9 @@ impl Renderer {
                     + u64::from(c.order_alloc.1) * ORDER_BYTES
             })
             .sum();
+        let of_packs = self.pack_shaders.as_ref().and_then(|packs| packs.terrain.as_ref());
+        let [used_by_packs, held_by_packs] = of_packs.map_or([0; 2], Terrain::bytes);
+        let (alloc, used) = (alloc + held_by_packs, used + used_by_packs);
         let depth = u64::from(self.config.width) * u64::from(self.config.height) * 4;
         // Indexed faces (`FACEIDX`): shared indices, indexed commands, identity buffer.
         let faceidx = self.face_index.size() + self.indirect_idx.size() + self.face_ids.0.size();

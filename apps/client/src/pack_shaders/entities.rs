@@ -402,9 +402,10 @@ pub(crate) fn draw(
     vertices: &[Vertex],
 ) {
     let Look { material, image, mask, glint, texture } = look;
-    let Some(pipeline) = packs.family(material.family()).and_then(|family| family.get(material.pipeline())) else {
-        return;
-    };
+    // In improved transparency, on the depth of the water only.
+    let hides_water = material == Material::WaterMask && packs.draws.in_stages();
+    let name = if hides_water { "oit_water_mask" } else { material.pipeline() };
+    let Some(pipeline) = packs.family(material.family()).and_then(|family| family.get(name)) else { return };
     let pipeline = pipeline.clone();
     let distance = if view.flat { 1.0 } else { material.distance() };
     let model_view = view.rotation * Mat4::from_scale(Vec3::splat(distance));
@@ -529,7 +530,7 @@ pub(crate) fn sampling_of(meta: Option<&[u8]>) -> Sampling {
     let meta: Option<serde_json::Value> = meta.and_then(|bytes| serde_json::from_slice(bytes).ok());
     let says = |what| meta.as_ref().is_some_and(|m| m["texture"][what].as_bool() == Some(true));
     let smooth = says("blur");
-    Sampling { repeat: !says("clamp"), smooth_when_small: smooth, smooth_when_large: smooth, mipmaps: false }
+    Sampling { repeat: !says("clamp"), smooth_when_small: smooth, smooth_when_large: smooth, ..Default::default() }
 }
 
 #[cfg(test)]

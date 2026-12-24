@@ -11,7 +11,7 @@ use rc_pack_shaders::Sources;
 use rc_testdata::{VERSION, need};
 
 use super::draws::{Draws, Layer, Sampling, Texture, Vertices};
-use super::pipelines::{DRAWN, Family, FamilyPipelines, PackPipeline, PackShaders, family, is_stage, left_out, whole};
+use super::pipelines::{DRAWN, Family, FamilyPipelines, PackPipeline, PackShaders, family, left_out, whole};
 use super::tests::{installed, over, witness_pack, write};
 use super::tests_ecarts_sh13::{cards, cards_within};
 use super::uniforms::{Block, FrameValues, Transforms};
@@ -237,7 +237,7 @@ const COUNTS: [(Family, (usize, usize)); 21] = [
     (Family::WorldText, (6, 12)),
     (Family::Entities, (25, 21)),
     (Family::Items, (6, 12)),
-    (Family::Terrain, (8, 8)),
+    (Family::Terrain, (8, 6)),
     (Family::Light, (1, 0)),
 ];
 
@@ -257,7 +257,7 @@ fn every_pipeline_has_its_family() {
     assert_eq!(
         names(None),
         "animate_sprite_blit animate_sprite_interpolate blit_depth blit_depth_bounds blit_depth_during_depth_bounds \
-         entity_outline_blit integrate_depth tracy_blit"
+         entity_outline_blit integrate_depth oit_composite oit_depth_bounds_cull tracy_blit"
     );
     assert_eq!(
         names(Some(Family::Interface)),
@@ -425,7 +425,7 @@ fn every_pipeline_of_the_game_is_made() {
         };
         let missing: Vec<&str> = table.pipelines.iter().filter(missing).map(short).collect();
         if device.features().contains(wgpu::Features::POLYGON_MODE_LINE | wgpu::Features::FLOAT32_BLENDABLE) {
-            assert_eq!((made, missing), (187, vec![]), "{backend:?}");
+            assert_eq!((made, missing), (185, vec![]), "{backend:?}");
         }
     }
 }
@@ -487,7 +487,7 @@ impl<'a> Canvas<'a> {
     /// Records with `record`, one unit for a pixel and `y` going down; then shows the lists in this order.
     fn show(&mut self, lists: &[(Family, Layer)], record: impl FnOnce(&Pencils<'_>, &mut Draws)) -> Vec<[u8; 4]> {
         let PackShaders { families, draws, .. } = &mut self.packs;
-        draws.begin(&FrameValues { size: (SIDE, SIDE), ..Default::default() });
+        draws.begin(&FrameValues { size: (SIDE, SIDE), ..Default::default() }, None);
         draws.set(Block::Projection(one_unit_a_pixel(1.0)));
         draws.set(Block::Transforms(Transforms::default()));
         draws.set(Block::Fog(None));
@@ -864,90 +864,4 @@ void main() {{ o = all[{last}]; }}
     packs.leave_out(refused.clone());
     let told = packs.shaders_to_tell(true, false).expect("to tell");
     assert_eq!(told.left_out, refused);
-}
-
-/// Families that improved transparency draws in stages.
-fn staged_families(table: &ShaderTable) -> BTreeSet<Family> {
-    table.pipelines.iter().filter(|pipeline| is_stage(pipeline)).filter_map(family).collect()
-}
-
-/// The frame does not draw the stages of improved transparency with the packs: a family that has some is wholly ours
-/// while the option is on, and its programs are told as left out; the others are not touched by the option.
-#[test]
-fn a_family_with_stages_is_ours_under_improved_transparency() {
-    let (Some(install), Some(table)) = (installed(), table()) else { return };
-    let plain = "#version 330\n#extension GL_ARB_separate_shader_objects : require\n\
-                 layout(location = 0) out vec4 o;\nvoid main() { o = vec4(1); }\n";
-    let shaders = accepted_pack(&install, &pack("staged", &[("rendertype_leash.fsh", plain), ("particle.fsh", plain)]));
-    let staged = staged_families(&table);
-    assert!(staged.contains(&Family::Particles) && !staged.contains(&Family::Leash), "{staged:?}");
-    let drawn = [Family::Leash, Family::Particles];
-    for (backend, device, _) in cards() {
-        let made = |drawn: &[Family]| PackShaders::new(&device, &shaders, FORMAT, drawn).0.expect("families");
-        let mut packs = made(&drawn);
-        assert_eq!(packs.of_staged, BTreeSet::from(["minecraft:core/particle".to_owned()]), "{backend:?}");
-        // Turned on, then off again, from one frame to the next.
-        for improved in [false, true, false] {
-            packs.begin(&FrameValues::default(), improved);
-            let theirs = drawn.map(|family| packs.family(family).is_some());
-            assert_eq!(theirs, [true, !improved], "{backend:?}, {improved}");
-            assert!(packs.draw_the_world(), "{backend:?}, {improved}");
-        }
-        let mut packs = made(&[Family::Particles]);
-        packs.begin(&FrameValues::default(), true);
-        assert!(!packs.draw_the_world(), "{backend:?}: only ours are left");
-    }
-}
-
-/// With the option, the solid things are drawn by another function: what the packs still draw there goes through them.
-#[test]
-fn both_ways_of_drawing_the_solid_things_call_the_packs() {
-    let Some(table) = table() else { return };
-    let staged = staged_families(&table);
-    let source = include_str!("../render/terrain_draw.rs");
-    let called = |function: &str| -> BTreeSet<String> {
-        let body = source.split_once(&format!("fn {function}(")).expect("function").1;
-        let body = body.split_once("\n    }\n").expect("its end").0;
-        let after = body.split("pack_draws(Family::").skip(1);
-        after.map(|rest| rest.split(',').next().unwrap_or_default().to_owned()).collect()
-    };
-    let without_stages: BTreeSet<String> = all_families()
-        .into_iter()
-        .filter(|family| !staged.contains(family))
-        .map(|family| format!("{family:?}"))
-        .collect();
-    let classic: BTreeSet<String> = called("draw_opaque_features").intersection(&without_stages).cloned().collect();
-    assert_eq!(classic, BTreeSet::from(["Leash".to_owned(), "Portals".to_owned()]));
-    assert!(called("draw_solid_features").is_superset(&classic));
-}
-
-/// The player can turn the option on long after the notification.
-#[test]
-fn what_improved_transparency_leaves_out_is_told_when_it_is_turned_on() {
-    let programs = BTreeSet::from(["minecraft:core/particle".to_owned()]);
-    let mut packs = crate::reload::Packs::default();
-    packs.leave_out_by_transparency(Some(&programs));
-    assert!(packs.shaders_to_tell(true, false).is_none(), "no shaders");
-    packs.leave_out_by_transparency(None);
-
-    let replaced = Replaced {
-        sources: Sources::default(),
-        programs: BTreeSet::new(),
-        chains: BTreeSet::new(),
-        refused: None,
-        digest: [0; 20],
-        by_pack: Vec::new(),
-    };
-    packs.set_shaders(Some(Arc::new(PackShaderSources { replaced, unjudged: None, left_out: BTreeSet::new() })));
-    let mut told = |programs: Option<&BTreeSet<String>>| {
-        packs.leave_out_by_transparency(programs);
-        packs.shaders_to_tell(true, false).map(|shaders| shaders.left_out.clone())
-    };
-    assert_eq!(told(None), Some(BTreeSet::new()), "after the load");
-    assert_eq!(told(None), None);
-    assert_eq!(told(Some(&programs)), Some(programs.clone()), "turned on");
-    assert_eq!(told(Some(&programs)), None, "on the next frame");
-    assert_eq!(told(None), None, "turned off");
-    packs.set_shaders(packs.shaders.clone());
-    assert_eq!(packs.shaders_to_tell(true, false).map(|s| s.left_out.clone()), Some(BTreeSet::new()), "loaded again");
 }

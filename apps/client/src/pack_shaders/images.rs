@@ -18,8 +18,8 @@ pub(crate) const BEAMS: [&str; 2] = ["entity/beacon/beacon_beam", "entity/end_po
 pub(crate) const FORCE_FIELD: &str = "misc/forcefield";
 pub(crate) const RAIN: &str = "environment/rain";
 pub(crate) const SNOW: &str = "environment/snow";
-/// By stage.
-pub(crate) const CRACKS: [&str; 10] = [
+/// By stage; then the same on what blends, under improved transparency.
+pub(crate) const CRACKS: [&str; 20] = [
     "block/destroy_stage_0",
     "block/destroy_stage_1",
     "block/destroy_stage_2",
@@ -30,6 +30,16 @@ pub(crate) const CRACKS: [&str; 10] = [
     "block/destroy_stage_7",
     "block/destroy_stage_8",
     "block/destroy_stage_9",
+    "block/destroy_oit_stage_0",
+    "block/destroy_oit_stage_1",
+    "block/destroy_oit_stage_2",
+    "block/destroy_oit_stage_3",
+    "block/destroy_oit_stage_4",
+    "block/destroy_oit_stage_5",
+    "block/destroy_oit_stage_6",
+    "block/destroy_oit_stage_7",
+    "block/destroy_oit_stage_8",
+    "block/destroy_oit_stage_9",
 ];
 
 /// Files that a family reads.
@@ -118,7 +128,12 @@ fn file(
     let texels: Vec<u8> = images.into_iter().flat_map(|image| image.rgba).collect();
     let texture = device.create_texture_with_data(queue, &desc, Default::default(), &texels);
     let reduced = levels > 0;
-    let sampling =
-        Sampling { repeat: !clamp, smooth_when_small: blur || reduced, smooth_when_large: blur, mipmaps: reduced };
+    let sampling = Sampling {
+        repeat: !clamp,
+        smooth_when_small: blur || reduced,
+        smooth_when_large: blur,
+        mipmaps: reduced,
+        anisotropy: 0,
+    };
     (texture.create_view(&Default::default()), sampling)
 }

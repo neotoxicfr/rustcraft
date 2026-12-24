@@ -148,6 +148,12 @@ impl Scene {
     }
 
     fn by_packs(&self, packs: &PackShaders, pass: &mut wgpu::RenderPass<'_>) {
+        let replay = |family, layer, pass: &mut wgpu::RenderPass<'_>| {
+            packs.draws.replay(family, layer, pass);
+            if layer == Place::Solid {
+                packs.draws.replay(family, Place::Blended, pass);
+            }
+        };
         for (family, layer) in [
             (Family::Cracks, Place::Solid),
             (Family::Leash, Place::Solid),
@@ -155,10 +161,10 @@ impl Scene {
             (Family::Beams, Place::Solid),
             (Family::Lines, Place::Solid),
         ] {
-            packs.draws.replay(family, layer, pass);
+            replay(family, layer, pass);
         }
         self.debug.draw_in_the_world(pass, &|family, layer, pass| {
-            packs.draws.replay(family, layer, pass);
+            replay(family, layer, pass);
             true
         });
         for (family, layer) in [
@@ -272,7 +278,7 @@ fn a_pack_that_changes_nothing_draws_our_small_things() {
             scene.upload(&device, &queue, &mut up);
             // Age of the world of the portals of the scene.
             let values = FrameValues { size: (SIZE, SIZE), game_time: 996, ..Default::default() };
-            packs.begin(&values, false);
+            packs.begin(&values, None);
             scene.record(&mut packs, &target);
             packs.draws.upload(&queue, &mut up);
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -344,7 +350,7 @@ fn a_pack_that_changes_nothing_draws_our_clouds() {
                 let mut up = Uploader::new(&device, true);
                 let seen = test_projection() * rotation;
                 sky.prepare(&device, &queue, &mut up, seen, &bodies, false, [1234.5, height, -987.0]);
-                packs.begin(&FrameValues { size: (SIZE, SIZE), ..Default::default() }, false);
+                packs.begin(&FrameValues { size: (SIZE, SIZE), ..Default::default() }, None);
                 packs.draws.set(Block::Projection(test_projection()));
                 let fog = rc_env::Fog { cloud_end, ..NO_FOG };
                 packs.record_clouds((&device, &queue), &View { rotation, eye: Vec3::ZERO, fog: &fog }, &sky);
@@ -497,7 +503,7 @@ fn a_pack_draws_the_points() {
         let mut debug = DebugLines::new(&device, &target.cam_layout, FORMAT);
         debug.point(Layer::Depth, [0.01, 0.01, -3.0], 0xffff_8000, 8.0);
         let mut up = Uploader::new(&device, true);
-        packs.begin(&FrameValues { size: (SIZE, SIZE), ..Default::default() }, false);
+        packs.begin(&FrameValues { size: (SIZE, SIZE), ..Default::default() }, None);
         packs.draws.set(Block::Projection(test_projection()));
         packs.record_debug(&View { rotation: Mat4::IDENTITY, eye: Vec3::ZERO, fog: &NO_FOG }, &debug);
         packs.draws.upload(&queue, &mut up);
@@ -559,7 +565,7 @@ void main() { shown = vec4(light, 0.0, 1.0); }
         scene.cracks.set_blocks(&crate::crack::tests::test_models(), &VersionData::default(), cracked, [0; 2]);
         let mut up = Uploader::new(&device, true);
         scene.upload(&device, &queue, &mut up);
-        packs.begin(&FrameValues { size: (SIZE, SIZE), ..Default::default() }, false);
+        packs.begin(&FrameValues { size: (SIZE, SIZE), ..Default::default() }, None);
         scene.record(&mut packs, &target);
         packs.draws.upload(&queue, &mut up);
         let mut encoder = device.create_command_encoder(&Default::default());

@@ -308,6 +308,7 @@ impl App {
                 base_version,
                 kind,
                 sections,
+                expander: self.renderer.as_ref().and_then(crate::Renderer::expander),
             };
             let run = move || {
                 let (done, kept_job) = task.run(release_early);
@@ -643,6 +644,8 @@ struct MeshTask {
     kind: perf_log::MeshJobKind,
     /// Sections meshed (perf log).
     sections: usize,
+    /// For the shaders of packs, if they draw the terrain.
+    expander: Option<Arc<crate::pack_shaders::terrain::Expander>>,
 }
 
 impl MeshTask {
@@ -652,7 +655,8 @@ impl MeshTask {
     /// (flattening, GPU bytes) reads none of them. Otherwise the job is handed back, to be dropped
     /// after the send as before.
     fn run(self, release_job_early: bool) -> (remesh::Done, Option<MeshJob>) {
-        let MeshTask { job, tables, palette, min_y, live, urgent, base_version, kind, sections } = self;
+        let MeshTask { job, tables, palette, min_y, live, urgent, base_version, kind, sections, expander } = self;
+        let packs = expander.as_deref().map(|expander| (expander, job.shade));
         let t = Instant::now();
         let mesh = blocks::mesh(&job, &tables, &palette, min_y);
         perf_log::mesh_work(t.elapsed(), sections, kind);
@@ -663,7 +667,7 @@ impl MeshTask {
             version,
             remeshed: *remeshed,
         });
-        let done = remesh::finish(mesh, live, urgent, base);
+        let done = remesh::finish(mesh, live, urgent, base, packs);
         perf_log::prep_work(t.elapsed());
         (done, kept_job)
     }

@@ -87,8 +87,10 @@ impl Part {
 
     pub fn layer(self) -> Layer {
         match self {
-            Part::Opaque | Part::Names | Part::Others => Layer::Solid,
+            Part::Opaque => Layer::Solid,
+            Part::Names | Part::Others => Layer::Blended,
             Part::SeeThrough => Layer::Front,
+            // None of them blends.
             Part::Traces => Layer::Last,
             Part::OnTop => Layer::OnTop,
             Part::Hand => Layer::Hand(Phase::Translucent),
