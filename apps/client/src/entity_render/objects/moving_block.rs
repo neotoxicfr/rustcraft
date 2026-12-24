@@ -4,6 +4,9 @@
 //! directional shading of the dimension, and the light smoothed over each face when smooth
 //! lighting applies. One instance per face: its colour carries the shading and the tint, its
 //! rectangle the light of its four corners (`LIGHT_CORNERS`, `entity.wgsl`).
+//!
+//! The faces of a block (light, shading, tint) only change with the light around it, while it is
+//! drawn many frames in a row: `MOVING_BLOCK_FACES_KEPT` keeps them, and compares the light it read.
 
 use std::sync::Arc;
 
@@ -15,7 +18,7 @@ use rc_mesh::light::{QuadGeom, info, info_of, lone_quad_light};
 
 /// What moving blocks share with the terrain: shading per direction of the dimension, "smooth
 /// lighting" and "see-through leaves" options.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct TerrainLook {
     pub shade: [f32; 6],
     pub smooth: bool,
@@ -48,6 +51,47 @@ pub(in crate::entity_render) struct MovingFaces {
     pub solid: hashbrown::HashSet<u32>,
     /// Faces of the block being drawn.
     picked: Vec<u32>,
+    /// Faces of the blocks drawn lately, by state, reference cell and seed cell.
+    kept: HashMap<MovingKey, KeptFaces>,
+    /// Look the kept faces were made with.
+    kept_look: TerrainLook,
+    frame: u32,
+}
+
+type MovingKey = (u32, [i32; 3], [i32; 3]);
+
+/// Faces of a moving block without its pose, valid as long as what they were made from is the same.
+struct KeptFaces {
+    cells: [Option<(u8, u8)>; 27],
+    tint: BlockTint,
+    pass: usize,
+    /// First vertex, rectangle, colour, light.
+    faces: Vec<(u32, [f32; 4], u32, u32)>,
+    /// Frame of the last use.
+    seen: u32,
+}
+
+/// Bound of the kept blocks: once full, a new one is drawn without being kept.
+const MAX_KEPT_BLOCKS: usize = 4096;
+
+/// Frames after which the faces of a block no longer drawn are dropped.
+const FACES_KEPT_FRAMES: u32 = 64;
+
+impl MovingFaces {
+    /// New frame: the faces of the blocks that stopped are dropped.
+    pub fn begin_frame(&mut self) {
+        self.frame = self.frame.wrapping_add(1);
+        if self.frame.is_multiple_of(FACES_KEPT_FRAMES) {
+            let now = self.frame;
+            self.kept.retain(|_, k| now.wrapping_sub(k.seen) < FACES_KEPT_FRAMES);
+        }
+    }
+
+    /// Blocks whose faces are kept (proofs only).
+    #[cfg(test)]
+    pub fn kept_count(&self) -> usize {
+        self.kept.len()
+    }
 }
 
 /// Raw light around a cell, each cell read once.
@@ -72,8 +116,11 @@ impl EntityRenderer {
         &mut self,
         b: &MovingBlock,
         light: &dyn Fn(i32, i32, i32) -> (u8, u8),
-        biome_colours: impl FnOnce() -> [u32; 4],
+        biome_colours: impl Fn() -> [u32; 4],
     ) -> bool {
+        if self.opt.moving_block_faces_kept && self.push_kept_moving_block(b, light, &biome_colours) {
+            return true;
+        }
         let Some(models) = self.objects.blocks.clone() else { return false };
         let Some((seed_offset, own)) = self.source.state(b.state).map(|s| (s.seed_offset(), info_of(s))) else {
             return false;
@@ -97,6 +144,8 @@ impl EntityRenderer {
             let base = self.mats.len() as u32;
             self.mats.push(PartMat::new(&pose));
             let mut near = NearLight { centre: b.cell, read: light, cells: [None; 27] };
+            let mut made = Vec::with_capacity(faces.len());
+            let block_tint = tint;
             for &q in &faces {
                 let quad = &models.quads[q as usize];
                 let geom =
@@ -110,11 +159,58 @@ impl EntityRenderer {
                 let rect = corners.map(|(light, _)| f32::from(light));
                 let light = u32::from(corners[0].0) | LIGHT_FLAT | LIGHT_CORNERS;
                 self.instances[pass].push((src, first, 6, Instance { base, rect, color, light, overlay: NEUTRAL }));
+                made.push((first, rect, color, light));
+            }
+            // The order of blending faces follows the camera: evaluated every frame.
+            let moving = &mut self.objects.moving_faces;
+            if self.opt.moving_block_faces_kept && !translucent && moving.kept.len() < MAX_KEPT_BLOCKS {
+                let (cells, seen) = (near.cells, moving.frame);
+                let kept = KeptFaces { cells, tint: block_tint, pass, faces: made, seen };
+                moving.kept.insert((b.state, b.cell, b.seed_cell), kept);
             }
         }
         let drawn = !faces.is_empty();
         self.objects.moving_faces.picked = faces;
         drawn
+    }
+
+    /// [`Self::push_moving_block`] from the kept faces; `false`: none, or the light or the tint changed.
+    fn push_kept_moving_block(
+        &mut self,
+        b: &MovingBlock,
+        light: &dyn Fn(i32, i32, i32) -> (u8, u8),
+        biome_colours: &impl Fn() -> [u32; 4],
+    ) -> bool {
+        let key = (b.state, b.cell, b.seed_cell);
+        let moving = &mut self.objects.moving_faces;
+        if moving.kept_look != self.terrain_look {
+            moving.kept.clear();
+            moving.kept_look = self.terrain_look;
+        }
+        if !moving.kept.contains_key(&key) {
+            return false;
+        }
+        let tint = self.world_tint(&[b.state], biome_colours);
+        let moving = &mut self.objects.moving_faces;
+        let Some(kept) = moving.kept.get_mut(&key) else { return false };
+        let same_light = |(i, was): (usize, &Option<(u8, u8)>)| {
+            let i = i as i32;
+            was.is_none_or(|was| {
+                light(b.cell[0] + i % 3 - 1, b.cell[1] + i / 3 % 3 - 1, b.cell[2] + i / 9 - 1) == was
+            })
+        };
+        if kept.tint != tint || !kept.cells.iter().enumerate().all(same_light) {
+            moving.kept.remove(&key);
+            return false;
+        }
+        kept.seen = moving.frame;
+        let base = self.mats.len() as u32;
+        let offset = crate::crack::model_offset(&self.source, b.state, b.cell);
+        self.mats.push(PartMat::new(&(b.pose * Mat4::from_translation(offset))));
+        self.instances[kept.pass].extend(kept.faces.iter().map(|&(first, rect, color, light)| {
+            (1, first, 6, Instance { base, rect, color, light, overlay: NEUTRAL })
+        }));
+        true
     }
 
     fn is_leaves(&self, state: u32) -> bool {

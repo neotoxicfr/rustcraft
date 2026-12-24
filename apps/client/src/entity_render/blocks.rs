@@ -20,6 +20,8 @@ use crate::block_text::SignDraw;
 
 /// Neutral overlay (no damage, no white).
 const NEUTRAL: u32 = 10 << 16;
+/// "On shelf" display context.
+const ON_SHELF: usize = 8;
 /// Full light (block and sky 15).
 const FULL: u32 = 0xf0f0;
 
@@ -984,19 +986,19 @@ impl EntityRenderer {
     }
 
     /// Box (bottom, top in y) of the model of a stack held by `owner` in the given context, special
-    /// models included (`None`: no geometry).
+    /// models included (`None`: no geometry), and whether the model read its surroundings.
     fn item_bounds(
         &mut self,
         models: &rc_assets::item::ItemModels,
         stack: &ItemStack,
         ctx: usize,
         owner: (i32, [f64; 3], f32),
-    ) -> Option<(f32, f32)> {
+    ) -> (Option<(f32, f32)>, bool) {
         let source = self.source.clone();
         let info = usize::try_from(stack.item).ok().and_then(|i| source.items.get(i));
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold: crate::stack::Hold::NONE };
-        let model = view.model()?;
+        let Some(model) = view.model() else { return (None, false) };
         let name = usize::try_from(stack.item)
             .ok()
             .and_then(|i| items_in(&source, self.item_idx())?.get(i))
@@ -1007,12 +1009,32 @@ impl EntityRenderer {
         layers.clear();
         key.clear();
         let env = crate::stack::OwnerEnv::new(&self.world, name_of_ctx, owner.0, owner.1, owner.2);
-        models.layers(name, &model, &view, &env, env.seed(), &mut layers, &mut key);
+        let reads_surroundings = models.layers_watched(name, &model, &view, &env, env.seed(), &mut layers, &mut key);
         let placed: Vec<Mat4> = layers.iter().map(|l| super::layer_placement(models, l, ctx)).collect();
         let bounds = self.layers_box(models, &layers, &placed);
         self.blocks.bounds_layers = layers;
         self.blocks.bounds_key = key;
-        bounds.map(|(lo, hi)| (lo.y, hi.y))
+        (bounds.map(|(lo, hi)| (lo.y, hi.y)), reads_surroundings)
+    }
+
+    /// [`Self::item_bounds`] on a shelf, kept per stack content (`SHELF_BOUNDS_KEPT`).
+    fn shelf_bounds(
+        &mut self,
+        models: &rc_assets::item::ItemModels,
+        stack: &ItemStack,
+        owner: (i32, [f64; 3], f32),
+    ) -> Option<(f32, f32)> {
+        if !self.opt.shelf_bounds_kept {
+            return self.item_bounds(models, stack, ON_SHELF, owner).0;
+        }
+        if let Some(kept) = self.ground_layouts.shelf_bounds(models, stack) {
+            return kept;
+        }
+        let (bounds, reads_surroundings) = self.item_bounds(models, stack, ON_SHELF, owner);
+        if !reads_surroundings {
+            self.ground_layouts.keep_shelf_bounds(stack, bounds);
+        }
+        bounds
     }
 
     /// Campfire (§ 4.8): four slots rotated by a quarter turn, "fixed" context.
@@ -1055,7 +1077,7 @@ impl EntityRenderer {
         for (i, s) in slots.iter().enumerate().take(3) {
             let Some(s) = s else { continue };
             let owner = (seed.wrapping_add(i as i32), center, y_rot(e.props.facing) + 180.0);
-            let (lo, hi) = self.item_bounds(models, s, 8, owner).unwrap_or_default();
+            let (lo, hi) = self.shelf_bounds(models, s, owner).unwrap_or_default();
             let lift = if *bottom { -lo } else { -lo - (hi - lo) / 2.0 };
             let m = t
                 * Mat4::from_translation(Vec3::splat(0.5))
@@ -1063,7 +1085,7 @@ impl EntityRenderer {
                 * Mat4::from_translation(Vec3::new((i as f32 - 1.0) * 0.3125, b, -0.25))
                 * Mat4::from_scale(Vec3::splat(0.25))
                 * Mat4::from_translation(Vec3::new(0.0, lift, 0.0));
-            drawn |= self.push_stack_owned(models, s, Some(8), Some(owner), m, light);
+            drawn |= self.push_stack_owned(models, s, Some(ON_SHELF), Some(owner), m, light);
         }
         drawn
     }

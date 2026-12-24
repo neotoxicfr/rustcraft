@@ -2610,6 +2610,11 @@ pub(crate) struct EntOpt {
     /// `GROUND_ITEM_LAYOUT_CACHE`: layers, model box and copy offsets of a stack on the ground kept
     /// per stack content, as long as its model reads nothing from its surroundings.
     pub ground_item_layout_cache: bool,
+    /// `SHELF_BOUNDS_KEPT`: model box of a stack on a shelf kept like the layouts on the ground.
+    pub shelf_bounds_kept: bool,
+    /// `MOVING_BLOCK_FACES_KEPT`: light, shading and tint of the faces of a moving block kept while
+    /// the light around it stays the same.
+    pub moving_block_faces_kept: bool,
     /// `ITEM_GROUPS_IN_PLACE`: the tint groups of an item mesh read where they are kept instead
     /// of copied for each layer drawn.
     pub item_groups_in_place: bool,
@@ -2677,6 +2682,8 @@ impl EntOpt {
         primed_tnt_shared_pose: false,
         primed_tnt_by_kind_flag: false,
         ground_item_layout_cache: false,
+        shelf_bounds_kept: false,
+        moving_block_faces_kept: false,
         item_groups_in_place: false,
         instance_buckets: false,
         entity_sort_key: false,
@@ -2712,6 +2719,8 @@ impl EntOpt {
         primed_tnt_shared_pose: true,
         primed_tnt_by_kind_flag: true,
         ground_item_layout_cache: true,
+        shelf_bounds_kept: true,
+        moving_block_faces_kept: true,
         item_groups_in_place: true,
         instance_buckets: true,
         entity_sort_key: true,
@@ -2746,6 +2755,8 @@ impl EntOpt {
             primed_tnt_shared_pose: rc_data::opt_switch!("RUSTCRAFT_OPT_PRIMED_TNT_SHARED_POSE"),
             primed_tnt_by_kind_flag: rc_data::opt_switch!("RUSTCRAFT_OPT_PRIMED_TNT_BY_KIND_FLAG"),
             ground_item_layout_cache: rc_data::opt_switch!("RUSTCRAFT_OPT_GROUND_ITEM_LAYOUT_CACHE"),
+            shelf_bounds_kept: rc_data::opt_switch!("RUSTCRAFT_OPT_SHELF_BOUNDS_KEPT"),
+            moving_block_faces_kept: rc_data::opt_switch!("RUSTCRAFT_OPT_MOVING_BLOCK_FACES_KEPT"),
             item_groups_in_place: rc_data::opt_switch!("RUSTCRAFT_OPT_ITEM_GROUPS_IN_PLACE"),
             instance_buckets: rc_data::opt_switch!("RUSTCRAFT_OPT_INSTANCE_BUCKETS"),
             entity_sort_key: rc_data::opt_switch!("RUSTCRAFT_OPT_ENTITY_SORT_KEY", default_off),
@@ -4529,6 +4540,7 @@ impl EntityRenderer {
         let opt = self.opt;
         ANIMATION_PATHS.with(|p| p.set(AnimationPaths::of(&opt)));
         self.begin_ground_layouts_frame();
+        self.objects.moving_faces.begin_frame();
         let list = self.frame_list(entities, pt, cam);
         // Far-to-near walk of the list: through its sorted keys, or the list itself once sorted.
         let order = std::mem::take(&mut self.entity_order);

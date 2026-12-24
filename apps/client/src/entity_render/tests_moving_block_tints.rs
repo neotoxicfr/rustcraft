@@ -131,6 +131,8 @@ fn same_both_ways(
     blocks: u32,
     draw: &dyn Fn(&mut Kit) -> (Placed, u32),
 ) -> Placed {
+    // Kept faces read the biome once more when it differs from the one they were made with.
+    k.r.opt.moving_block_faces_kept = false;
     k.r.opt.block_tint_lazy = false;
     let (eager, eager_reads) = draw(k);
     k.r.opt.block_tint_lazy = true;
@@ -202,4 +204,58 @@ fn moving_blocks_same_with_lazy_biome_tint() {
     let retracting = same_both_ways(&mut k, "retracting base", false, 2, &|k| draw_pushed(k, base, false, true));
     assert!(retracting.1.len() >= 2, "head and base both drawn");
     k.r.opt.block_tint_lazy = lazy_was;
+}
+
+/// `MOVING_BLOCK_FACES_KEPT`: a moving block drawn from its kept faces is the one the full path draws,
+/// also after a change of the light of any cell around it, of the biome, of the look or of its place.
+#[test]
+fn kept_faces_follow_the_light_the_tint_and_the_look() {
+    let Some(mut k) = kit() else { return };
+    let states = [
+        state_with(&k, "stone", &[]),
+        state_with(&k, "grass_block", &[("snowy", "false")]),
+        state_with(&k, "oak_leaves", &[]),
+        state_with(&k, "piston_head", &[("facing", "east")]),
+        state_with(&k, "slime_block", &[]),
+        state_with(&k, "glowstone", &[]),
+    ];
+    // A change of the frame: light of one cell of the 27, colour of the biome, look, height.
+    let mut frames: Vec<(Option<usize>, u32, TerrainLook, f32)> = vec![(None, 1, TerrainLook::default(), 0.0); 2];
+    frames.extend((0..27).map(|i| (Some(i), 1, TerrainLook::default(), 0.25)));
+    frames.push((None, 2, TerrainLook::default(), 0.5));
+    frames.push((None, 2, TerrainLook { smooth: false, ..Default::default() }, 0.5));
+    frames.push((None, 2, TerrainLook { cutout_leaves: false, ..Default::default() }, 0.5));
+    frames.push((None, 2, TerrainLook { shade: [0.5; 6], ..Default::default() }, 0.5));
+    let mut kept_somewhere = 0;
+    for state in states {
+        for &(dark, biome, look, height) in &frames {
+            let light = |x: i32, y: i32, z: i32| {
+                let here = (x - 2 + (y - 63) * 3 + (z - 2) * 9) as usize;
+                if dark == Some(here) { (3, 1) } else { (7, 15) }
+            };
+            k.r.terrain_look = look;
+            let block = objects::MovingBlock {
+                state,
+                pose: Mat4::from_translation(Vec3::new(3.0, 64.0 + height, 3.0)),
+                cell: [3, 64, 3],
+                seed_cell: [3, 64, 3],
+            };
+            let mut draw = |kept: bool| {
+                k.r.opt.moving_block_faces_kept = kept;
+                clear(&mut k.r);
+                assert!(k.r.push_moving_block(&block, &light, || [biome * 0x11_1111; 4]), "nothing drawn");
+                placed(&k.r)
+            };
+            let full = draw(false);
+            assert_eq!(draw(true), full, "state {state}, dark cell {dark:?}: first frame");
+            assert_eq!(draw(true), full, "state {state}, dark cell {dark:?}: next frame");
+        }
+        kept_somewhere += k.r.objects.moving_faces.kept_count();
+    }
+    assert!(kept_somewhere > 0, "nothing was kept");
+    // Blocks that stopped are forgotten.
+    for _ in 0..130 {
+        k.r.objects.moving_faces.begin_frame();
+    }
+    assert_eq!(k.r.objects.moving_faces.kept_count(), 0);
 }

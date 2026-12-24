@@ -495,3 +495,28 @@ fn head_look_replaces_the_item_model() {
     assert_eq!(count(&mut k, Some("x:unknown")), with_item - 1);
     assert_eq!(count(&mut k, Some("minecraft:elytra")), with_item - 1);
 }
+
+/// `SHELF_BOUNDS_KEPT`: items on shelves stand at the same place whether their box is measured or
+/// kept; a compass, which reads its surroundings, is never kept.
+#[test]
+fn kept_shelf_boxes_place_the_items_the_same() {
+    let Some(mut k) = kit() else { return };
+    let frame = |k: &mut Kit, item: &str, kept: bool| {
+        k.r.opt.shelf_bounds_kept = kept;
+        let one = compound(vec![("id", text(item))]);
+        let shelf = placed(k, "oak_shelf", "north", &shelf_items(vec![(0, one.clone()), (2, one)]));
+        k.r.mats.clear();
+        let drawn = draw_blocks(k, &shelf).len();
+        (drawn, k.r.mats.iter().flat_map(|m| bytemuck::bytes_of(m).to_vec()).collect::<Vec<u8>>())
+    };
+    for (n, item) in ["diamond", "stone", "player_head", "oak_stairs"].into_iter().enumerate() {
+        let measured = frame(&mut k, item, false);
+        assert!(measured.0 > 0 && !measured.1.is_empty(), "{item} drawn");
+        assert_eq!(frame(&mut k, item, true), measured, "{item}: first frame");
+        assert_eq!(frame(&mut k, item, true), measured, "{item}: next frame");
+        assert_eq!(k.r.ground_layouts.on_shelf_count(), n + 1, "{item} kept");
+    }
+    let measured = frame(&mut k, "compass", false);
+    assert_eq!(frame(&mut k, "compass", true), measured);
+    assert_eq!(k.r.ground_layouts.on_shelf_count(), 4, "a compass must not be kept");
+}

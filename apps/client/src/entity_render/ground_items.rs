@@ -35,9 +35,47 @@ enum KeptLayout {
 #[derive(Default)]
 pub(super) struct GroundLayouts {
     by_stack: HashMap<ItemStack, (KeptLayout, u32)>,
+    /// Bottom and top of the model of a stack on a shelf, under the same rules.
+    on_shelf: HashMap<ItemStack, (Option<(f32, f32)>, u32)>,
     /// Generation of the item models the layouts come from (a resource reload drops them).
     generation: u64,
     frame: u32,
+}
+
+impl GroundLayouts {
+    /// Drops everything when the item models were reloaded.
+    fn follow(&mut self, models: &rc_assets::item::ItemModels) {
+        if self.generation != models.generation() {
+            self.by_stack.clear();
+            self.on_shelf.clear();
+            self.generation = models.generation();
+        }
+    }
+
+    /// Kept box of `stack` on a shelf (inner `None`: no geometry).
+    pub(super) fn shelf_bounds(
+        &mut self,
+        models: &rc_assets::item::ItemModels,
+        stack: &ItemStack,
+    ) -> Option<Option<(f32, f32)>> {
+        self.follow(models);
+        let (bounds, seen) = self.on_shelf.get_mut(stack)?;
+        *seen = self.frame;
+        Some(*bounds)
+    }
+
+    /// Keeps the box of a stack whose model reads nothing from its surroundings.
+    pub(super) fn keep_shelf_bounds(&mut self, stack: &ItemStack, bounds: Option<(f32, f32)>) {
+        if self.on_shelf.len() < MAX_KEPT_LAYOUTS && component_bytes(stack) <= MAX_KEPT_COMPONENT_BYTES {
+            self.on_shelf.insert(stack.clone(), (bounds, self.frame));
+        }
+    }
+
+    /// Stacks whose box on a shelf is kept (proofs only).
+    #[cfg(test)]
+    pub(super) fn on_shelf_count(&self) -> usize {
+        self.on_shelf.len()
+    }
 }
 
 /// Bound of the kept layouts: stacks that each carry their own components (named, enchanted)
@@ -66,9 +104,10 @@ impl EntityRenderer {
     pub(super) fn begin_ground_layouts_frame(&mut self) {
         let kept = &mut self.ground_layouts;
         kept.frame = kept.frame.wrapping_add(1);
-        if kept.frame.is_multiple_of(LAYOUT_KEPT_FRAMES) && !kept.by_stack.is_empty() {
+        if kept.frame.is_multiple_of(LAYOUT_KEPT_FRAMES) {
             let now = kept.frame;
             kept.by_stack.retain(|_, (_, seen)| now.wrapping_sub(*seen) < LAYOUT_KEPT_FRAMES);
+            kept.on_shelf.retain(|_, (_, seen)| now.wrapping_sub(*seen) < LAYOUT_KEPT_FRAMES);
         }
     }
 }
@@ -115,10 +154,7 @@ impl EntityRenderer {
         packed: u32,
     ) -> Option<bool> {
         let kept = &mut self.ground_layouts;
-        if kept.generation != models.generation() {
-            kept.by_stack.clear();
-            kept.generation = models.generation();
-        }
+        kept.follow(models);
         let (frame, full) = (kept.frame, kept.by_stack.len() >= MAX_KEPT_LAYOUTS);
         let layout = match kept.by_stack.get_mut(stack) {
             Some((entry, seen)) => {
