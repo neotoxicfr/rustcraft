@@ -44,6 +44,7 @@ pub(crate) enum Phase {
 }
 
 /// Vertices of a draw. A program may count on their numbers to tell the corners apart: they are those of the game.
+#[cfg_attr(not(test), expect(dead_code, reason = "for the families that are not drawn yet"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Vertices<'a> {
     /// In a buffer of their own: from 0.
@@ -85,7 +86,8 @@ pub(crate) struct Draws {
     device: wgpu::Device,
     /// Bytes given to each block that a pipeline reads: the most any of them declares, up to where another can start.
     rooms: BTreeMap<String, usize>,
-    /// Size of the image that the draws are for: the one of the frame, unless [`Draws::aim`] said otherwise.
+    /// Size of the image of the frame, then of the one that the draws are for.
+    size: (u32, u32),
     target: (u32, u32),
     uniforms: Stream,
     /// Place of the values in use of each block.
@@ -159,6 +161,7 @@ impl Draws {
         Draws {
             device: device.clone(),
             rooms,
+            size: (0, 0),
             target: (0, 0),
             uniforms: Stream::new("shaders of packs: uniforms", wgpu::BufferUsages::UNIFORM),
             current: BTreeMap::new(),
@@ -181,20 +184,21 @@ impl Draws {
 
     /// Forgets the frame before.
     pub fn begin(&mut self, values: &FrameValues) {
+        self.size = values.size;
         self.lists.values_mut().for_each(Vec::clear);
         let streams = self.vertices.iter_mut().chain([&mut self.uniforms, &mut self.sorted]);
         streams.for_each(|stream| stream.bytes.clear());
         self.batch = 0;
         self.current.clear();
         self.set(Block::Globals(values));
-        self.aim(values.size);
+        self.aim(None);
     }
 
-    /// The draws that follow are for an image of this size. Gives the size before. The programs still get the size of the
-    /// frame, like in the game.
-    pub fn aim(&mut self, size: (u32, u32)) -> (u32, u32) {
-        self.set(Block::TargetHeight(size.1));
-        std::mem::replace(&mut self.target, size)
+    /// The draws that follow are for an image of this size; `None`: for the one of the frame. The programs still get the
+    /// size of the frame, like in the game.
+    pub fn aim(&mut self, size: Option<(u32, u32)>) {
+        self.target = size.unwrap_or(self.size);
+        self.set(Block::TargetHeight(self.target.1));
     }
 
     /// The [`Vertices::World`] that follow are numbered from 0 again. The game empties their buffer several times in a
@@ -362,10 +366,26 @@ impl Draws {
         })
     }
 
+    /// Draws of a list so far.
+    pub fn len(&self, family: Family, layer: Layer) -> usize {
+        self.lists.get(&(family, layer)).map_or(0, Vec::len)
+    }
+
     /// Draws a list in `pass`, in the order it was recorded. Changes the pipeline, the group 0, the first vertex
     /// buffer and the index buffer: whoever draws next sets its own.
     pub fn replay(&self, family: Family, layer: Layer, pass: &mut wgpu::RenderPass<'_>) {
-        let draws = self.lists.get(&(family, layer)).map_or(&[][..], Vec::as_slice);
+        self.replay_some(family, layer, 0..self.len(family, layer), pass);
+    }
+
+    /// [`Draws::replay`] for the draws of these ranks.
+    pub fn replay_some(
+        &self,
+        family: Family,
+        layer: Layer,
+        ranks: std::ops::Range<usize>,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        let draws = self.lists.get(&(family, layer)).and_then(|list| list.get(ranks)).unwrap_or_default();
         // A list is for one image.
         let Some(whole) = draws.first().map(|draw| [0, 0, draw.target.0, draw.target.1]) else { return };
         let mut cut = whole;

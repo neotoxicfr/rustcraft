@@ -33,7 +33,7 @@ pub(crate) fn settings(options: &Options, limit: u32) -> AtlasSettings {
 }
 
 /// The atlases that the images of `family` come from.
-pub(super) fn read_by(family: Family) -> &'static [&'static str] {
+pub(crate) fn read_by(family: Family) -> &'static [&'static str] {
     match family {
         Family::Entities => &[
             "minecraft:banner_patterns",
@@ -46,6 +46,7 @@ pub(super) fn read_by(family: Family) -> &'static [&'static str] {
             "minecraft:shield_patterns",
             "minecraft:shulker_boxes",
         ],
+        Family::Interface => &["minecraft:banner_patterns", "minecraft:gui", "minecraft:map_decorations"],
         Family::Items => &["minecraft:blocks", "minecraft:items"],
         _ => &[],
     }
@@ -62,12 +63,11 @@ pub(crate) struct Atlases {
 }
 
 impl Atlases {
-    /// Those of `names`, with the sprite programs of `sources`. `Err`: one of them cannot be made.
+    /// Those of `read`, made with `settings`, by the sprite programs of `sources`. `Err`: this card cannot make them.
     pub fn new(
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         sources: &Sources,
-        names: &[&'static str],
-        assets: &Assets,
+        read: BTreeMap<&'static str, Atlas>,
         settings: AtlasSettings,
     ) -> Result<Atlases, String> {
         let compiler = Compiler::open().ok_or("the compiler of the game is missing")?;
@@ -83,21 +83,17 @@ impl Atlases {
             programs(compiler.game())
         })?;
         let mut atlases = Atlases { programs, globals, made: BTreeMap::new(), settings, stamp: 0 };
-        atlases.make((device, queue), names, assets)?;
+        atlases.make((device, queue), read)?;
         Ok(atlases)
     }
 
     fn make(
         &mut self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
-        names: &[&'static str],
-        assets: &Assets,
+        read: BTreeMap<&'static str, Atlas>,
     ) -> Result<(), String> {
-        let settings = self.settings;
-        let places: Vec<_> = names.par_iter().map(|name| (*name, Atlas::load(assets, name, settings))).collect();
         let mut made = BTreeMap::new();
-        for (name, places) in places {
-            let places = places?;
+        for (name, places) in read {
             let atlas = SpriteAtlas::new(device, queue, &self.programs, places)?;
             let view = atlas.texture.create_view(&Default::default());
             made.insert(name, (atlas, view));
@@ -108,19 +104,20 @@ impl Atlases {
         Ok(())
     }
 
-    /// Makes them again if the choices of the player now give others. `Err`: they are as they were.
+    /// Makes them again if the choices of the player now give others: `true`. `Err`: they are as they were.
     pub fn follow(
         &mut self,
         gpu: (&wgpu::Device, &wgpu::Queue),
         assets: &Assets,
         settings: AtlasSettings,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let before = std::mem::replace(&mut self.settings, settings);
         if before == settings {
-            return Ok(());
+            return Ok(false);
         }
         let names: Vec<_> = self.made.keys().copied().collect();
-        self.make(gpu, &names, assets)
+        self.make(gpu, read(assets, &names, settings)?)?;
+        Ok(true)
     }
 
     pub fn get(&self, name: &str) -> Option<(&Atlas, &wgpu::TextureView)> {
@@ -141,6 +138,15 @@ impl Atlases {
     pub(crate) fn names(&self) -> Vec<&'static str> {
         self.made.keys().copied().collect()
     }
+}
+
+/// The atlases `names`, ready to go to the card. `Err`: one of them cannot be made, the game fails to load.
+pub(crate) fn read(
+    assets: &Assets,
+    names: &[&'static str],
+    settings: AtlasSettings,
+) -> Result<BTreeMap<&'static str, Atlas>, String> {
+    names.par_iter().map(|name| Ok((*name, Atlas::load(assets, name, settings)?))).collect()
 }
 
 fn padded(values: &FrameValues) -> Vec<u8> {

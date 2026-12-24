@@ -248,7 +248,8 @@ depend on the video settings: a fault that only improved transparency would show
 Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
-effects, the full-screen copies and the entities (§ 6.3) are drawn with them yet.
+effects, the full-screen copies, the entities, the items, the interface but for its text and the panorama (§ 6.3) are drawn
+with them yet.
 
 **Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
 loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
@@ -259,8 +260,8 @@ loading screen. The most serious case, of the highest pack:
 
 1. compiler of the game not found: repeated at every load, since the player can repair it;
 2. some of the shaders are not drawn with: for now every program of `shaders/core/` but `blit_screen`, `blit_depth`,
-   `integrate_depth`, `entity`, `glint`, `rendertype_entity_shadow`, `rendertype_outline` and `rendertype_water_mask`, and
-   what is told apart below;
+   `integrate_depth`, `block`, `entity`, `glint`, `gui`, `item`, `panorama`, `rendertype_entity_shadow`, `rendertype_outline`
+   and `rendertype_water_mask`, and what is told apart below;
 3. the terrain is drawn the way of the pack: fewer frames, more memory;
 4. another costly family is (interface, text, entities, items...).
 
@@ -405,7 +406,8 @@ of the twelve atlases, under every setting, are those of our tests, along with 3
 Our shaders read data of their own, packed; those of a pack expect the vertices, the blocks and the images of the game. A
 pack that replaces a program sends its **family** to a second way of drawing (`pack_shaders/pipelines.rs`, `draws.rs`):
 all the pipelines of the family, touched by the pack or not, so that they keep one order. Without such a pack
-nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the entities, the items.
+nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the entities, the items, the interface without its
+text, and the panorama.
 
 - **Failure**: a pipeline that cannot be translated, that the card refuses, or that reads under a name another kind of image
   than the one the game gives (the game draws something undefined) takes its two programs from the game, and so do all the
@@ -468,6 +470,23 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the 
     in a white image and not in that of the world, like the models of the screens; no fog. `gl_FragCoord` counts from the
     bottom of the sheet, `ScreenSize` stays that of the frame. An icon that neither shines nor has an animated image
     stays as it was drawn the first time, even if the program follows `GameTime`.
+- **Interface** (`gui/game_faces.rs`): one face of four corners per shape, recorded instead of ours.
+  - Corners: from the bottom right one, then up, for a plain rectangle and the sky of the End; from the top left one, then down,
+    for a gradient or an image. Colours of 8 bits, rounded down when they are computed (vignette, overlays of the camera).
+  - Consecutive faces with the same pipeline, image and scissor make one draw. Our clipping becomes the scissor: position and
+    **size** each rounded down to whole pixels. A face wholly outside it is not drawn.
+  - The sprites are on the atlases `gui`, `map_decorations` and `banner_patterns`; every other image is one of its own, that
+    repeats past its edges unless its `.mcmeta` says `clamp`. A repeated background is thus a single face, whose coordinates go
+    past 1; only the background of a tab of the advancements has a face per tile.
+  - A sprite with borders or tiles: the four corners with the top and bottom edges, row by row, then the left edge, the middle and the
+    right edge, tiles column after column. A part of it is the whole sprite behind a scissor.
+  - Items are images that the game has drawn itself: their first row is at the bottom, so their coordinates are turned over.
+  - Panorama: a cube of six faces, its veil being the first shape of the interface.
+  - Drawn aside in an image of their place times the interface scale, one image for each, then shown as one face of
+    `gui_textured_premultiplied_alpha` with its first row at the bottom: the models in the screens, the banner of the loom
+    and the pie chart of the debug screen. The edges of the image cut them, without packs too. The slices of the pie chart
+    are fans (`debug_triangle_fan`) and quads (`debug_quads`) of the program `position_color`.
+  - Ours still: the text with what is in it (program `text`).
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
 
@@ -486,6 +505,16 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the 
   before drawing them, and an `entity_outline` of a pack that reads it then finds nothing but them; ours finds the world too.
 - An effect of a pack that asks to blend between the texels of a depth reads the nearest one on the rare cards that cannot
   blend floats of 32 bits.
+- The flag shown in the loom is a flat drawing of ours, in an image that the program of the pack shows (§ 6.3), but it does not go
+  through `entity`; the slices of the pie chart of the debug screen go through `position_color` only when the pack also
+  replaces a program of the interface.
+- Within one layer the game sorts the faces of the interface by scissor, pipeline and image; ours keep the order in which they
+  are asked for. They do not overlap: only a program that reads the number of the vertices can tell.
+- The face of a player shown in the interface is an image of 8 by 8 of ours, hat included. The game shows two parts of the whole skin
+  (64 by 64), the head then the hat: only a program that reads the size of the image or its coordinates can tell.
+- The game reads the image of the portal to the Nether (background of a loading screen, what the camera shows inside a portal) from
+  the atlas of the blocks. Ours is an image of its own, that repeats, written again on the clock of the blocks as the `.mcmeta`
+  of the texture says (steps, durations, fades): only a program that reads the size of the image or its coordinates can tell.
 - Bench: `crates/rc-client/examples/pack_mock.rs` (fake server that pushes packs in
   configuration), demonstrations `RUSTCRAFT_RELOADTEST`, `RUSTCRAFT_PACKPROMPT`,
   `RUSTCRAFT_PACKSCREEN`.

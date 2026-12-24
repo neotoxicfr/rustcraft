@@ -251,6 +251,8 @@ pub(crate) struct View<'a> {
     pub lights: [[f32; 3]; 2],
     /// The screens, where nothing gets smaller with the distance.
     pub flat: bool,
+    /// Size of the image that it is drawn in; `None`: that of the frame.
+    pub target: Option<(u32, u32)>,
     /// Left, top, width and height in pixels of what it may touch, when it is not the whole image.
     pub scissor: Option<[u32; 4]>,
 }

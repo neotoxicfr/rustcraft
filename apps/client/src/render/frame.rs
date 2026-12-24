@@ -23,8 +23,9 @@ use crate::entity_render::{items_3d_lights, world_lights};
 use crate::gpu_time::Role;
 use crate::options::Options;
 use crate::pack_shaders::copies::FullScreen;
-use crate::pack_shaders::draws::Layer;
+use crate::pack_shaders::draws::{Draws, Layer};
 use crate::pack_shaders::entities::View;
+use crate::pack_shaders::gui::PackImages;
 use crate::pack_shaders::pipelines::{self, Family, PackShaders};
 use crate::pack_shaders::post_chain::{DepthsRead, Drawn, GameImages, Moments};
 use crate::pack_shaders::uniforms::{FrameValues, time_for_effects};
@@ -126,6 +127,7 @@ impl Renderer {
         self.sky.prepare(&self.device, &self.queue, &mut self.up, sky_vp, &env.bodies, env.dome, eye);
         if let Some(p) = self.panorama.as_mut().filter(|_| self.show_panorama) {
             p.prepare(&self.queue, &mut self.up, (self.config.width, self.config.height));
+            self.gui.game_panorama_veil();
         }
         // Improved transparency: texts stored (solids or stages) as soon as the frame is uploaded.
         let oit_on = self.improves_transparency();
@@ -186,13 +188,15 @@ impl Renderer {
                     fog: Some(&env.fog),
                     lights: directions(world_lights(self.shade == rc_mesh::wire::SHADE_NETHER)),
                     flat: false,
+                    target: None,
                     scissor: None,
                 };
                 let hand = View { projection: perspective(self.view.hud_fov), ..world };
                 let still = View { rotation: glam::Mat4::IDENTITY, eye: glam::Vec3::ZERO, fog: None, ..hand };
                 let totem = View { lights: directions(items_3d_lights()), ..still };
                 let of_screens = directions(crate::special::entity_in_ui_lights());
-                let screen = View { lights: of_screens, flat: true, ..still };
+                let target = self.gui.size_of_models(&self.device);
+                let screen = View { lights: of_screens, flat: true, target, ..still };
                 let screens = screen_projection.map(|projection| View { projection, ..screen });
                 let views = [Some(world), self.view.hand.then_some(hand), self.view.hand.then_some(totem), screens];
                 let gpu = (&self.device, &self.queue);
@@ -201,6 +205,10 @@ impl Renderer {
                     e.record_icons(gpu, packs, icons);
                 }
             }
+            if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
+                p.record(packs, size);
+            }
+            self.gui.record_game_faces(packs, &values);
             packs.draws.upload(&self.queue, &mut self.up);
         }
         // Appearance fade: visibilities of the recent columns (0 → 1 over `fade_secs`), or
@@ -263,6 +271,7 @@ impl Renderer {
         let last_pass = blur_radius.is_none();
         let packs = self.pack_shaders.as_ref();
         self.gui.encode_items(&self.queue, &mut self.up, &mut enc, self.timer.as_ref(), packs);
+        self.gui.encode_asides(&mut enc, self.pack_draws_lists(), |pass| self.draw_models_of_screens(pass));
         // The pass that draws the hand and the interface.
         let post = !effects.is_empty() && self.can_capture;
         // A world icon is copied between the hand and the interface: their own passes then.
@@ -620,7 +629,7 @@ impl Renderer {
             }
             let mut pass =
                 self.begin_frame_pass(&mut enc, &view, "interface after the blur", cleared_depth, Role::Last);
-            self.gui.draw_blur_part(&mut pass, true, |_| {});
+            self.gui.draw_among_faces(&mut pass, true, self.pack_draws_lists(), |_| {}, |_| {});
         }
         self.drawn = drawn;
         // End of the measurement; the capture copy that follows is not part of it (intended).
@@ -655,24 +664,23 @@ impl Renderer {
         true
     }
 
-    /// Puts the shaders of the packs on the card, if they replace something that is drawn their way. Gives the programs
-    /// of the packs that it does not draw with.
+    /// Puts the shaders of the packs on the card, if they replace something that is drawn their way, with the images they
+    /// read. Gives the programs of the packs that it does not draw with.
     pub fn load_pack_shaders(
         &mut self,
         shaders: Option<&PackShaderSources>,
-        assets: &rc_assets::Assets,
-        options: &Options,
+        images: Option<PackImages>,
     ) -> BTreeSet<String> {
-        let Some(shaders) = shaders else {
-            self.pack_shaders = None;
-            return BTreeSet::new();
-        };
-        let (mut packs, mut left_out) = PackShaders::new(&self.device, shaders, self.config.format, pipelines::DRAWN);
-        if let Some(packs) = &mut packs {
-            let settings = self.atlas_settings(options);
-            left_out.extend(packs.load_atlases((&self.device, &self.queue), &shaders.replaced, assets, settings));
+        let made = shaders.map(|s| PackShaders::new(&self.device, s, self.config.format, pipelines::DRAWN));
+        let (mut packs, mut left_out) = made.unwrap_or_default();
+        let PackImages { atlases, settings, alone } = images.unwrap_or_default();
+        if let (Some(packs), Some(shaders)) = (&mut packs, shaders) {
+            left_out.extend(packs.load_atlases((&self.device, &self.queue), &shaders.replaced, atlases, settings));
         }
         self.pack_shaders = packs.filter(|packs| !packs.families.is_empty());
+        let given = [Family::Interface, Family::Portals].map(|family| self.drawn_by_packs(family));
+        let atlases = self.pack_shaders.as_ref().and_then(|packs| packs.atlases.as_ref());
+        self.gui.give_to_packs(&self.queue, &alone, atlases, given);
         left_out
     }
 
@@ -693,9 +701,11 @@ impl Renderer {
             return;
         }
         let settings = self.atlas_settings(options);
-        let atlases = self.pack_shaders.as_mut().and_then(|packs| packs.atlases.as_mut());
-        if let Some(Err(why)) = atlases.map(|a| a.follow((&self.device, &self.queue), assets, settings)) {
-            eprintln!("atlases for the shaders of packs: left as they are: {why}");
+        let Some(atlases) = self.pack_shaders.as_mut().and_then(|packs| packs.atlases.as_mut()) else { return };
+        match atlases.follow((&self.device, &self.queue), assets, settings) {
+            Ok(true) => self.gui.follow_atlases(atlases),
+            Ok(false) => {}
+            Err(why) => eprintln!("atlases for the shaders of packs: left as they are: {why}"),
         }
     }
 
@@ -719,15 +729,22 @@ impl Renderer {
         drawn
     }
 
+    fn pack_draws_lists(&self) -> Option<&Draws> {
+        self.pack_shaders.as_ref().map(|packs| &packs.draws)
+    }
+
     fn drawn_by_packs(&self, family: Family) -> bool {
         self.pack_shaders.as_ref().is_some_and(|packs| packs.family(family).is_some())
     }
 
     fn draw_panorama(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama)
-            && !self.pack_draws(Family::Panorama, Layer::Front, pass)
-        {
-            p.draw(pass);
+        let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) else { return };
+        if !self.pack_draws(Family::Panorama, Layer::Front, pass) {
+            p.draw_cube(pass);
+        }
+        // Otherwise it is the first thing of the interface.
+        if !self.gui.records_game_faces() {
+            p.draw_veil(pass);
         }
     }
 
@@ -867,22 +884,24 @@ impl Renderer {
     fn encode_interface(&self, pass: &mut wgpu::RenderPass<'_>) {
         // Like the hand, not over the panorama.
         let overlays = self.overlays.as_ref().filter(|_| !self.show_panorama);
-        let (entities, gui_bind) = (self.entities.as_ref(), &self.gui_bind);
-        self.gui.draw_blur_part_models(
+        self.gui.draw_among_faces(
             pass,
             false,
+            self.pack_draws_lists(),
             |p| {
                 if let Some(o) = overlays {
                     o.draw_gui(p);
                 }
             },
-            |p| {
-                if let Some(e) = entities {
-                    p.set_bind_group(0, gui_bind, &[]);
-                    self.draw_entities(e, 3, gui_bind, p);
-                }
-            },
+            |p| self.draw_models_of_screens(p),
         );
+    }
+
+    fn draw_models_of_screens(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(e) = &self.entities {
+            pass.set_bind_group(0, &self.gui_bind, &[]);
+            self.draw_entities(e, 3, &self.gui_bind, pass);
+        }
     }
 
     /// Sky of the frame at its place in the world pass ([`encode_sky`], [`encode_sky_behind_terrain`]);

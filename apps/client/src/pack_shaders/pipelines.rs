@@ -7,9 +7,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rayon::prelude::*;
-use rc_assets::Assets;
 use rc_data::shader_table::{BlendEquation, BlendFactor, BlendOp, Compare, Component, Format, Pipeline, ShaderTable};
-use rc_pack_shaders::{AtlasSettings, Content, Orientation, Replaced, Slot, SlotKind, Sources, Stage, Translated};
+use rc_pack_shaders::{Atlas, AtlasSettings, Content, Orientation, Replaced, Slot, SlotKind, Sources, Stage, Translated};
 
 use super::PackShaderSources;
 use super::atlas::{self, Atlases};
@@ -21,8 +20,10 @@ use super::vertices::{Layout, Order};
 /// Drawings that go together: all of them by the shaders of the game, or none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Family {
-    /// Screens and what stands over the world, their text included.
+    /// Screens and what stands over the world, but for their text.
     Interface,
+    /// Text of the screens.
+    InterfaceText,
     /// Fire, water and blocks over the eyes.
     ScreenEffects,
     Panorama,
@@ -56,12 +57,13 @@ pub(crate) enum Family {
 impl Family {
     /// Drawn among the terrain: what the fog hides of the terrain may be seen through it.
     fn is_in_the_world(self) -> bool {
-        !matches!(self, Family::Interface | Family::ScreenEffects | Family::Panorama | Family::Light)
+        use Family::{Interface, InterfaceText, Light, Panorama, ScreenEffects};
+        !matches!(self, Interface | InterfaceText | ScreenEffects | Panorama | Light)
     }
 }
 
 /// Families that the frame draws from [`PackShaders`]. Whoever adds one adds its programs to those of `warning.rs`.
-pub(crate) const DRAWN: &[Family] = &[Family::Entities, Family::Items];
+pub(crate) const DRAWN: &[Family] = &[Family::Entities, Family::Interface, Family::Items, Family::Panorama];
 
 /// Family of a pipeline of the game; `None`: whole-screen passes, which belong to no family.
 pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
@@ -79,7 +81,7 @@ pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
         ("position_color" | "debug_point", _) => Family::Debug,
         ("particle", _) if name.ends_with("weather") => Family::Weather,
         ("particle", _) => Family::Particles,
-        ("text", _) if on_screen() => Family::Interface,
+        ("text", _) if on_screen() => Family::InterfaceText,
         ("text", _) => Family::WorldText,
         ("gui", _) => Family::Interface,
         ("panorama", _) => Family::Panorama,
@@ -117,6 +119,8 @@ fn short(pipeline: &Pipeline) -> &str {
 fn drawn_images(pipeline: &Pipeline) -> Option<&'static [&'static str]> {
     const TRANSPARENCY: &[&str] = &["Coeff0", "Coeff1", "Coeff2", "Coeff3", "DepthBoundsSampler", "InSampler"];
     match pipeline.fragment.as_str() {
+        // Icons of the items and models of the screens.
+        _ if short(pipeline) == "gui_textured_premultiplied_alpha" => Some(&["Sampler0"]),
         "minecraft:core/lightmap" => None,
         // The light it gathered, under the name that the others give to a texture of the packs.
         "minecraft:core/oit_composite" => Some(&["Coeff0", "Coeff1", "Coeff2", "Coeff3", "Sampler0"]),
@@ -214,13 +218,13 @@ impl PackShaders {
         (packs, of_packs(&shaders.replaced, fallen))
     }
 
-    /// Makes the atlases that the families read. The families that need one that cannot be made are left to ours: gives
-    /// their programs, among those that `packs` replace.
+    /// Puts on the card the atlases that the families read, among those of `read`, made with `settings`. The families that
+    /// need one that cannot be made are left to ours: gives their programs, among those that `packs` replace.
     pub fn load_atlases(
         &mut self,
         gpu: (&wgpu::Device, &wgpu::Queue),
         packs: &Replaced,
-        assets: &Assets,
+        mut read: BTreeMap<&'static str, Atlas>,
         settings: AtlasSettings,
     ) -> BTreeSet<String> {
         let names: BTreeSet<&str> = self.families.keys().flat_map(|family| atlas::read_by(*family)).copied().collect();
@@ -228,8 +232,13 @@ impl PackShaders {
             return BTreeSet::new();
         }
         let t = Instant::now();
-        let names: Vec<_> = names.into_iter().collect();
-        match Atlases::new(gpu, &packs.sources, &names, assets, settings) {
+        read.retain(|name, _| names.contains(name));
+        let made = if read.len() < names.len() {
+            Err("not all of their atlases were read".into())
+        } else {
+            Atlases::new(gpu, &packs.sources, read, settings)
+        };
+        match made {
             Ok(atlases) => {
                 let ms = t.elapsed().as_secs_f64() * 1e3;
                 eprintln!("shaders of packs: {} atlases in {ms:.0} ms", names.len());
@@ -241,9 +250,7 @@ impl PackShaders {
                     self.families.keys().copied().filter(|family| !atlas::read_by(*family).is_empty()).collect();
                 eprintln!("shaders of packs: {without:?} drawn our way: {why}");
                 self.families.retain(|family, _| !without.contains(family));
-                let table = table().map(|table| table.pipelines).unwrap_or_default();
-                let theirs = table.iter().filter(|p| family(p).is_some_and(|family| without.contains(&family)));
-                of_packs(packs, theirs.flat_map(programs))
+                without.iter().flat_map(|family| replaced_in(packs, *family)).collect()
             }
         }
     }
@@ -277,7 +284,7 @@ impl PackShaders {
     }
 }
 
-fn table() -> Option<ShaderTable> {
+pub(super) fn table() -> Option<ShaderTable> {
     rc_data::shader_table("26.3").map(complete).map_err(|e| eprintln!("shaders of packs: {e}")).ok()
 }
 
@@ -341,6 +348,13 @@ pub(super) fn left_out(packs: &Replaced, drawn: &[Family]) -> BTreeSet<String> {
         whole.map_or_else(|_| pipelines.iter().flat_map(|p| programs(p)).collect(), |(_, fallen)| fallen)
     });
     of_packs(packs, fallen)
+}
+
+/// Programs of the packs for `family`; none: it stays ours.
+pub(super) fn replaced_in(packs: &Replaced, family: Family) -> BTreeSet<String> {
+    let Some(table) = table() else { return BTreeSet::new() };
+    let families = replaced(&table, packs, &[family]);
+    of_packs(packs, families.values().flatten().flat_map(|pipeline| programs(pipeline)))
 }
 
 /// Those of `programs` that the packs replace.

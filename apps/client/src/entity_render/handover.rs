@@ -547,12 +547,14 @@ impl EntityRenderer {
             if part != WORLD {
                 packs.draws.new_batch();
             }
+            packs.draws.aim(view.target);
             for part in [Some(part), (part == WORLD).then_some(SILHOUETTES)].into_iter().flatten() {
                 let lightmap = if part == SCREEN { &white } else { &lightmap.1 };
                 let place = Place { part, view, lightmap, glint: kept.glint };
                 self.record_part((device, queue), &mut kept, packs, place, &mut faces);
             }
         }
+        packs.draws.aim(None);
         kept.lightmap = Some(lightmap);
         self.for_packs = Some(kept);
     }
@@ -598,7 +600,8 @@ impl EntityRenderer {
         // From pixels, down, to the image; what is nearer is larger.
         let projection = Mat4::from_translation(Vec3::new(-1.0, 1.0, 0.5))
             * Mat4::from_scale(Vec3::new(2.0 / side, -2.0 / side, 1.0 / 2000.0));
-        let before = packs.draws.aim((atlas.size, atlas.size));
+        let target = Some((atlas.size, atlas.size));
+        packs.draws.aim(target);
         // The instances of the frame are already on the card: theirs are placed like those of an item in a hand.
         let of_the_frame = (std::mem::take(&mut self.instances), std::mem::take(&mut self.mats));
         let mut faces = Faces::default();
@@ -636,13 +639,14 @@ impl EntityRenderer {
                 fog: None,
                 lights: icon.lights,
                 flat: true,
+                target,
                 scissor: Some(icon.cell),
             };
             let place = Place { part: ICONS, view: &view, lightmap: &white, glint: atlas.glint_scroll() };
             self.record_part((device, queue), &mut kept, packs, place, &mut faces);
         }
         (self.instances, self.mats) = of_the_frame;
-        packs.draws.aim(before);
+        packs.draws.aim(None);
         self.for_packs = Some(kept);
     }
 

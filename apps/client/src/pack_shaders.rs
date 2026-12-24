@@ -7,11 +7,10 @@ pub(crate) mod copies;
 pub(crate) mod post_chain;
 
 pub(crate) mod atlas;
-#[cfg_attr(not(test), expect(dead_code, reason = "not every family of shaders of packs is drawn yet"))]
 pub(crate) mod draws;
 pub(crate) mod entities;
+pub(crate) mod gui;
 pub(crate) mod pipelines;
-#[cfg_attr(not(test), expect(dead_code, reason = "not every family of shaders of packs is drawn yet"))]
 pub(crate) mod uniforms;
 pub(crate) mod vertices;
 
@@ -50,11 +49,7 @@ impl std::fmt::Display for PackShaderSources {
         let Replaced { programs, chains, by_pack, .. } = &self.replaced;
         let packs: Vec<_> = by_pack.iter().map(|p| p.path.file_name().unwrap_or_default().to_string_lossy()).collect();
         write!(f, "shaders of packs: {} programs and {} screen effects", programs.len(), chains.len())?;
-        write!(
-            f,
-            " replaced by {}, only the effects, the full-screen copies, the entities and the items are drawn yet",
-            packs.join(", ")
-        )?;
+        write!(f, " replaced by {}", packs.join(", "))?;
         f.write_str(if self.unjudged.is_none() { "" } else { " (not judged)" })
     }
 }
@@ -141,6 +136,8 @@ mod tests_ecarts_sh07;
 mod tests_ecarts_sh08;
 #[cfg(test)]
 mod tests_ecarts_sh09;
+#[cfg(test)]
+mod tests_ecarts_sh10;
 #[cfg(test)]
 mod tests_ecarts_sh13;
 #[cfg(test)]

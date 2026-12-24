@@ -231,6 +231,39 @@ fn offer_tooltips_are_shown_with_an_item_in_hand() {
     }
 }
 
+/// The map of a cartography table held open over a reload of the resources: the new interface shows it like the old one. Its
+/// slot stayed empty until the map changed.
+#[test]
+fn the_map_of_the_cartography_table_is_there_after_a_reload() {
+    use rc_proto_v777::map::{MapItemData, MapPatch};
+    let Some(e) = tests_opt::env() else { return };
+    let _one_at_a_time = world_inputs_lock();
+    let world = TooltipWorld::new();
+    let (id, grass) = (77, 1 << 2 | 2);
+    let patch = Some(MapPatch { x0: 0, y0: 0, width: 128, height: 128, colors: vec![grass; 128 * 128] });
+    crate::maps::store().apply(MapItemData { id, scale: 0, locked: false, decorations: None, patch });
+    let mut inventory = PlayerInventory::default();
+    inventory.open(1, Kind::Special(Sp::Cartography), Some(rc_text::Component::text("Table")));
+    inventory.container.as_mut().expect("menu").slots[0] =
+        Some(world.stack("minecraft:filled_map", vec![("minecraft:map_id", vec![77])]));
+    let mut up = crate::render::upload::Uploader::new(&e.device, true);
+    let color = crate::maps::palette()[usize::from(grass)];
+    for interface in ["first", "after a reload"] {
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(tests_opt::W, tests_opt::H);
+        let mut screen = Screens::default();
+        screen.open = true;
+        let env = crate::stack::HudEnv::empty();
+        let it = HotbarItems { inv: &inventory, env: &env, ..world.items() };
+        screen.draw(&mut gui, &e.queue, &inventory, &it, None);
+        gui.overlays_here();
+        gui.models_here();
+        let image = tests_opt::render(&e, &mut gui, &mut up);
+        let shown = image.as_chunks::<4>().0.iter().filter(|texel| **texel == color).count();
+        assert!(shown > 1000, "{interface}: {shown} pixels of the map");
+    }
+}
+
 /// Mouse positions relative to the middle of the interface: none, over the options, over a slot.
 const MOUSE_SPOTS: [Option<(f32, f32)>; 3] = [None, Some((10.0, -50.0)), Some((-78.0, -62.0))];
 

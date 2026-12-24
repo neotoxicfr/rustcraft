@@ -114,6 +114,7 @@ impl Default for Transforms {
 }
 
 /// A block that the programs of the game read under a name, with its values.
+#[cfg_attr(not(test), expect(dead_code, reason = "for the families that are not drawn yet"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Block<'a> {
     Globals(&'a FrameValues),

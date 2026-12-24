@@ -372,10 +372,13 @@ impl GuiAtlas {
                 } else {
                     format!("bg/{}", path.strip_prefix(GUI)?.strip_suffix(".png")?)
                 };
+                // Whole textures: an animated one is written again at run time, in the place of its first frame.
+                let kept = if name.starts_with("tex/") { 1 } else { frames.len() };
                 let sc = scaling(meta.as_ref());
                 Some(
                     frames
                         .into_iter()
+                        .take(kept)
                         .enumerate()
                         .map(|(i, f)| (if i == 0 { name.clone() } else { format!("{name}#{i}") }, f, sc))
                         .collect::<Vec<_>>(),

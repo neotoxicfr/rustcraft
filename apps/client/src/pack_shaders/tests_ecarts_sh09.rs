@@ -217,8 +217,9 @@ fn indices_follow_the_order_of_the_game() {
 }
 
 /// Classic pipelines of each family, then those of the improved transparency.
-const COUNTS: [(Family, (usize, usize)); 20] = [
-    (Family::Interface, (12, 0)),
+const COUNTS: [(Family, (usize, usize)); 21] = [
+    (Family::Interface, (10, 0)),
+    (Family::InterfaceText, (2, 0)),
     (Family::ScreenEffects, (2, 0)),
     (Family::Panorama, (1, 0)),
     (Family::Sky, (5, 0)),
@@ -260,9 +261,10 @@ fn every_pipeline_has_its_family() {
     );
     assert_eq!(
         names(Some(Family::Interface)),
-        "crosshair gui gui_invert gui_nausea_overlay gui_opaque_textured_background gui_text gui_text_grayscale \
-         gui_text_highlight gui_textured gui_textured_premultiplied_alpha mojang_logo vignette"
+        "crosshair gui gui_invert gui_nausea_overlay gui_opaque_textured_background gui_text_highlight \
+         gui_textured gui_textured_premultiplied_alpha mojang_logo vignette"
     );
+    assert_eq!(names(Some(Family::InterfaceText)), "gui_text gui_text_grayscale");
     assert_eq!(names(Some(Family::Sky)), "celestial end_sky sky stars sunrise_sunset");
     assert_eq!(names(Some(Family::ScreenEffects)), "block_screen_effect fire_screen_effect");
     assert_eq!(
@@ -352,14 +354,14 @@ fn a_family_is_whole_or_not_there() {
 }
 
 /// Shaders of `pack`, that the game accepts.
-fn accepted_pack(install: &Install, pack: &Path) -> Arc<PackShaderSources> {
+pub(super) fn accepted_pack(install: &Install, pack: &Path) -> Arc<PackShaderSources> {
     let judge = |replaced: &_| verdict_of_the_game(install, replaced);
     let (shaders, ()) = judged_beside(&over(install, pack), judge, || Some(())).expect("accepted");
     shaders.expect("shaders of the pack")
 }
 
 /// A pack of these files of `shaders/core/`.
-fn pack(test: &str, files: &[(&str, &str)]) -> PathBuf {
+pub(super) fn pack(test: &str, files: &[(&str, &str)]) -> PathBuf {
     let pack = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-shaders-families-{test}")));
     for (name, text) in files {
         write(&pack, &[(format!("assets/minecraft/shaders/core/{name}").as_str(), *text)]);
