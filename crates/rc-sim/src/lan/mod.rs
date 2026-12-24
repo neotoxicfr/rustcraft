@@ -1562,12 +1562,6 @@ impl Server {
     }
 
     fn guest_tick(&mut self) {
-        if let Some((_, _, at)) = self.teleport
-            && self.tick > at + 20
-        {
-            self.teleport = self.teleport.map(|(n, p, _)| (n, p, self.tick));
-            self.send_teleport();
-        }
         // Standing alone first in a world away from the host's, its phases ran in that world's
         // entity walk, like the host's in its own.
         if !self.take_world_part_ticked() {

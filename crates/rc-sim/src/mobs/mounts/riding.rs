@@ -983,7 +983,11 @@ impl Server {
             if self.kicked_for_movement(Some([x, y, z]), rot) {
                 return true;
             }
-            if let Some((yaw, pitch)) = rot.filter(|_| self.player_ready()) {
+            if !self.player_ready() {
+                return true;
+            }
+            self.still_awaits_teleport();
+            if let Some((yaw, pitch)) = rot {
                 self.yaw = super::super::mth::wrap(yaw);
                 self.pitch = pitch.clamp(-90.0, 90.0);
             }
@@ -1051,7 +1055,7 @@ impl Server {
             self.kick_current("multiplayer.disconnect.invalid_vehicle_movement");
             return;
         }
-        if self.teleport.is_some() || !self.player_ready() {
+        if self.still_awaits_teleport() || !self.player_ready() {
             return;
         }
         let Some(vid) = self.mobs.mounts.riding.vehicle else {

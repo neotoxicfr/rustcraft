@@ -1110,6 +1110,17 @@ impl Server {
         self.inside_forget_player();
     }
 
+    /// A movement packet came: is a teleport still to be accepted, which makes it count for its look
+    /// only? The first of these packets more than 20 ticks after the teleport says it again, under
+    /// the next number.
+    pub(crate) fn still_awaits_teleport(&mut self) -> bool {
+        let Some((_, pos, at)) = self.teleport else { return false };
+        if self.tick > at + 20 {
+            self.teleport_to(pos);
+        }
+        true
+    }
+
     pub(crate) fn send_teleport(&self) {
         let Some((id, pos, _)) = self.teleport else { return };
         let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
@@ -1598,7 +1609,7 @@ impl Server {
                 }
                 // The game updates the player's waypoint connections on each accepted movement
                 // packet (loaded client, no teleport awaited), even one that changes nothing.
-                if self.teleport.is_none() {
+                if !self.still_awaits_teleport() {
                     self.waypoints.note_movement_packet(self.player_id);
                 }
                 let (before, was) = (self.pos, self.on_ground);
@@ -1730,13 +1741,6 @@ impl Server {
         }
         self.stage_log.lap(TickStage::Blocks);
         self.bs.handling_tick = false;
-        if let Some((_, _, at)) = self.teleport
-            && self.tick > at + 20
-            && self.player_ready()
-        {
-            self.teleport = self.teleport.map(|(n, p, _)| (n, p, self.tick));
-            self.send_teleport();
-        }
         // The players' velocities their hurts asked for, with the entity tracking: before anything
         // moves this tick, after the players' own tick of the last one.
         self.send_requested_velocities();
