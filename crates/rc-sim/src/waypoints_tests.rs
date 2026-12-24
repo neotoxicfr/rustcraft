@@ -22,6 +22,7 @@ fn player(id: i32, pos: [f64; 3]) -> Player {
         vehicles: Vec::new(),
         sent_movement: false,
         generation: 1,
+        swing: None,
     };
     move_player(&mut p, pos);
     p

@@ -4,6 +4,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_proto::Reader;
 use rc_proto_v777::entity::{Delta, Meta};
+use rc_proto_v777::waypoint::{WaypointOp, WaypointPos};
 
 use super::tests_g3f05::{
     FLOOR, G, T, body, drain, guest_packets, host_sound_ids, id_of, ids, join, open, publish, server_tick,
@@ -487,6 +488,60 @@ fn a_new_guest_is_told_its_health_after_its_advancements() {
     assert_eq!(of_interest(&g), ["advancements", "health", "experience"]);
     server_tick(&mut t);
     assert!(of_interest(&g).is_empty());
+}
+
+/// The locator bar of the others shows a newcomer at the end of its first tick, hides who crouches the
+/// tick after its pose, and follows a jumper down to where its body falls on the server and back up.
+/// Fails on the code before (a tick late, a tick early, no way down).
+#[test]
+fn the_locator_bar_follows_the_ticks_of_a_player() {
+    let mut t = open("cp06-locator");
+    publish(&mut t, false);
+    // The waypoints between the players' ticks and the next number, as in the turn of the server.
+    let turn = |t: &mut T| {
+        t.s.game_tick();
+        t.s.lan_guests_tick();
+        t.s.waypoints_tick();
+        t.s.tick += 1;
+    };
+    turn(&mut t);
+    let _g = join(&mut t, "Guest", 2);
+    let uuid = t.s.lan.as_ref().expect("open").guests[0].uuid;
+    let seen = |t: &T| super::tests_waypoints::about(&super::tests_waypoints::host_waypoints(t), uuid);
+    let ops = |list: Vec<(WaypointOp, WaypointPos)>| list.iter().map(|w| w.0).collect::<Vec<_>>();
+    assert_eq!(ops(seen(&t)), [], "nothing lived yet");
+    turn(&mut t);
+    assert_eq!(ops(seen(&t)), [WaypointOp::Track]);
+
+    t.s.as_guest(0, |s| (s.loaded, s.teleport) = (true, None));
+    turn(&mut t);
+    let _ = seen(&t);
+    t.s.as_guest(0, |s| s.sneaking = true);
+    turn(&mut t);
+    assert_eq!(t.s.as_guest(0, |s| s.player_pose()), crate::mobs::PlayerPose::Crouching);
+    assert_eq!(ops(seen(&t)), [], "its pose has just changed");
+    turn(&mut t);
+    assert_eq!(ops(seen(&t)), [WaypointOp::Untrack]);
+    t.s.as_guest(0, |s| s.sneaking = false);
+    for _ in 0..2 {
+        turn(&mut t);
+    }
+    let _ = seen(&t);
+
+    let up = FLOOR + 4;
+    t.s.as_guest(0, |s| {
+        (s.pos[1], s.on_ground) = (f64::from(up), false);
+        s.mobs.player_vel = [0.0, -0.5, 0.0];
+    });
+    turn(&mut t);
+    let heights: Vec<_> = seen(&t)
+        .iter()
+        .map(|w| match w.1 {
+            WaypointPos::Block(p) => p[1],
+            _ => panic!("{w:?}"),
+        })
+        .collect();
+    assert_eq!(heights, [up, up - 1, up]);
 }
 
 // ---- footsteps ----

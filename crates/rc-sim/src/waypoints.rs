@@ -8,8 +8,9 @@
 //! [`REALLY_FAR`] blocks. The rules, their quirks included, are the game's (notes of A2-W1).
 //!
 //! The moment is ours: the game reacts to each position change and each movement packet as it
-//! happens; we compare one snapshot of the players and transmitters with the previous one, at the
-//! end of the tick and before `/waypoint` answers, which sends the same packets. [`Waypoints`]
+//! happens (the place a player's body falls to during its own tick, before its client's word puts it
+//! back, included); we compare one snapshot of the players and transmitters with the previous one, at
+//! the end of the tick and before `/waypoint` answers, which sends the same packets. [`Waypoints`]
 //! holds no reference to the server: it reads a [`Snapshot`] and returns the packets, so the rules
 //! are tested and measured alone.
 
@@ -163,6 +164,8 @@ pub(crate) struct Player {
     pub sent_movement: bool,
     /// Rank of its entity: renewed when the player entity is replaced (respawn).
     pub generation: u64,
+    /// Where its body went during its own tick, before it was put back at `body.pos`.
+    pub swing: Option<[f64; 3]>,
 }
 
 impl Player {
@@ -232,6 +235,8 @@ struct Known {
     transmit_range: f64,
     receive_range: f64,
     generation: u64,
+    /// A player past its first tick.
+    ticked: bool,
     last_pos: Option<[f64; 3]>,
     /// Tracked as a transmitter, with its order of tracking (`/waypoint list`).
     tracked: Option<u64>,
@@ -241,7 +246,16 @@ struct Known {
 
 impl Known {
     fn new(is_player: bool, generation: u64) -> Known {
-        Known { is_player, transmit_range: 0.0, receive_range: 0.0, generation, last_pos: None, tracked: None, stranger: false }
+        Known {
+            is_player,
+            transmit_range: 0.0,
+            receive_range: 0.0,
+            generation,
+            ticked: true,
+            last_pos: None,
+            tracked: None,
+            stranger: false,
+        }
     }
 }
 
@@ -464,7 +478,8 @@ impl Waypoints {
     fn follow_ranges(&mut self, snap: &Snapshot, out: &mut Vec<Outgoing>) {
         for (i, p) in snap.players.iter().enumerate() {
             let id = p.body.id;
-            let k = *self.known.entry(id).or_insert_with(|| Known::new(true, p.generation));
+            let arriving = || Known { ticked: p.body.ticked, ..Known::new(true, p.generation) };
+            let k = *self.known.entry(id).or_insert_with(arriving);
             let joined_receivers = p.receive_range != k.receive_range && p.receive_range > 0.0;
             if p.receive_range != k.receive_range {
                 self.known_mut(id).receive_range = p.receive_range;
@@ -479,6 +494,13 @@ impl Waypoints {
                 self.follow_transmit_range(&p.body, snap, out);
             } else {
                 self.known_mut(id).transmit_range = p.body.transmit_range;
+            }
+            // Its first tick looks at its range: tracked again, now that it offers connections.
+            if p.body.ticked && !k.ticked {
+                self.known_mut(id).ticked = true;
+                if p.body.transmit_range > 0.0 {
+                    self.track(id, snap, out);
+                }
             }
         }
         for b in &snap.others {
@@ -505,12 +527,19 @@ impl Waypoints {
     fn follow_moves(&mut self, snap: &Snapshot, out: &mut Vec<Outgoing>) {
         let mut refreshed = std::mem::take(&mut self.refreshed);
         refreshed.clear();
-        for b in Self::bodies(snap) {
+        for (i, b) in Self::bodies(snap).enumerate() {
             let k = self.known[&b.id];
             // A stranger's own moves are told in its world only.
-            let moved =
-                !k.stranger && k.last_pos != Some(b.pos) && b.ticked && b.transmit_range > 0.0 && k.tracked.is_some();
-            refreshed.push(moved && self.update_transmitter(b, snap, out));
+            let told = !k.stranger && b.ticked && b.transmit_range > 0.0 && k.tracked.is_some();
+            let moved = told && k.last_pos != Some(b.pos);
+            let mut settled = moved && self.update_transmitter(b, snap, out);
+            if let Some(swing) = snap.players.get(i).and_then(|p| p.swing).filter(|_| told)
+                && crate::mobs::mth::block_of(swing) != crate::mobs::mth::block_of(b.pos)
+            {
+                self.update_transmitter(&Body { pos: swing, ..*b }, snap, out);
+                settled = self.update_transmitter(b, snap, out);
+            }
+            refreshed.push(settled);
         }
         // A transmitter refreshed above whose pairs all settled met every player with the same
         // snapshot: refreshing them again from the receiver's side finds nothing more to tell.
@@ -800,7 +829,7 @@ fn untrack_packet(transmitter: u128) -> Waypoint {
 impl Server {
     /// End of the tick: the waypoints of every world a player stands in brought up to date.
     pub(crate) fn waypoints_tick(&mut self) {
-        self.waypoints_sync();
+        self.waypoints_sync_at(true);
         let mut elsewhere: Vec<String> = Vec::new();
         for c in self.lan_others() {
             if c.client_world != self.dim.name && !elsewhere.contains(&c.client_world) {
@@ -808,16 +837,21 @@ impl Server {
             }
         }
         for world in elsewhere {
-            self.in_world(&world, Server::waypoints_sync);
+            self.in_world(&world, |sv| sv.waypoints_sync_at(true));
         }
     }
 
     /// The waypoint connections of the world the server works in brought up to date and their
-    /// packets sent: at the end of the tick, and before `/waypoint` answers.
+    /// packets sent, before `/waypoint` answers.
     pub(crate) fn waypoints_sync(&mut self) {
+        self.waypoints_sync_at(false);
+    }
+
+    /// [`Server::waypoints_sync`]; `ended`: the players' own ticks are over.
+    fn waypoints_sync_at(&mut self, ended: bool) {
         // The snapshot's memory is kept from tick to tick: no allocation in the usual pass.
         let mut snapshot = std::mem::take(&mut self.waypoints.spare_snapshot);
-        self.fill_waypoint_snapshot(&mut snapshot);
+        self.fill_waypoint_snapshot(&mut snapshot, ended);
         let mut out = Vec::new();
         self.waypoints.sync(&snapshot, &mut out);
         self.waypoints.spare_snapshot = snapshot;
@@ -847,11 +881,11 @@ impl Server {
 
     /// The players standing in the world (the host, then the guests in the game, each read with
     /// its state installed) and the mobs the rules look at.
-    pub(crate) fn fill_waypoint_snapshot(&mut self, snap: &mut Snapshot) {
+    pub(crate) fn fill_waypoint_snapshot(&mut self, snap: &mut Snapshot, ended: bool) {
         snap.locator_bar = self.rule("minecraft:locator_bar", true);
         snap.players.clear();
         if !self.muted && self.works_in_host_world() {
-            snap.players.extend(self.as_player(None, |sv| sv.current_player_waypoint()));
+            snap.players.extend(self.as_player(None, |sv| sv.current_player_waypoint(ended)));
         }
         let guests = self.lan.as_ref().map_or(0, |l| l.guests.len());
         let mut taken = std::mem::take(&mut self.waypoints.guest_views);
@@ -865,7 +899,7 @@ impl Server {
             let fresh = taken.iter().position(|(at, seat, _)| *at == tick && *seat == k && !swapped);
             match fresh {
                 Some(i) => snap.players.push(taken.swap_remove(i).2),
-                None => snap.players.extend(self.as_player(Some(k), |sv| sv.current_player_waypoint())),
+                None => snap.players.extend(self.as_player(Some(k), |sv| sv.current_player_waypoint(ended))),
             }
         }
         taken.clear();
@@ -941,7 +975,7 @@ impl Server {
             return;
         }
         self.waypoints.guest_views.retain(|(_, s, _)| *s != seat);
-        let Some(view) = self.current_player_waypoint() else { return };
+        let Some(view) = self.current_player_waypoint(true) else { return };
         let tick = self.tick;
         self.waypoints.guest_views.push((tick, seat, view));
     }
@@ -954,16 +988,18 @@ impl Server {
         in_game && self.seat_client_world(l, k).is_some_and(|world| self.stands_here(world))
     }
 
-    /// The installed player as the waypoint rules see it; `None` once its dead body has been
-    /// removed from the world: it neither shows nor sees anything until it respawns.
-    fn current_player_waypoint(&self) -> Option<Player> {
+    /// The installed player as the waypoint rules see it, its own tick over (`ended`) or to come;
+    /// `None` once its dead body has been removed from the world: it neither shows nor sees anything
+    /// until it respawns.
+    fn current_player_waypoint(&self, ended: bool) -> Option<Player> {
         if self.life.vit.removed_after_death() {
             return None;
         }
         let block = crate::mobs::mth::block_of(self.pos);
         let own_camera = self.prog.cmds.camera.is_none_or(|e| e == E::Player);
+        let body = self.player_waypoint_body();
         Some(Player {
-            body: self.player_waypoint_body(),
+            body: Body { ticked: body.ticked || ended, ..body },
             receive_range: self.player_attribute(RECEIVE_RANGE),
             view_center: (block[0] >> 4, block[2] >> 4),
             view: self.view,
@@ -971,6 +1007,7 @@ impl Server {
             // Looking through another entity: the game moves the player to it every tick.
             sent_movement: self.waypoints.sent_movement_packet(self.player_id) || !own_camera,
             generation: self.walk.player,
+            swing: self.life.attrs.motion.swing().filter(|_| ended),
         })
     }
 

@@ -70,13 +70,15 @@ fn host_and_guest_see_each_other() {
     let guest_pos = t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().pos;
     assert_eq!(about(&host_waypoints(&t), guest_uuid(&t)), vec![(WaypointOp::Track, block(guest_pos))], "host sees the guest");
 
+    // From the tick after the one its pose changes in.
+    let two_ticks = |t: &mut T| (0..2).for_each(|_| t.s.update_player_pose());
     t.s.sneaking = true;
-    t.s.update_player_pose();
+    two_ticks(&mut t);
     assert_eq!(t.s.player_attribute(crate::waypoints::TRANSMIT_RANGE), 0.0, "crouching hides");
     t.s.waypoints_sync();
     assert_eq!(about(&guest_waypoints(&t, &g.from), host), vec![(WaypointOp::Untrack, WaypointPos::Empty)]);
     t.s.sneaking = false;
-    t.s.update_player_pose();
+    two_ticks(&mut t);
     t.s.waypoints_sync();
     assert_eq!(about(&guest_waypoints(&t, &g.from), host), vec![(WaypointOp::Track, block(t.s.pos))], "standing up shows again");
 
@@ -322,7 +324,7 @@ fn short_hex_colour_doubles_each_digit() {
 fn only_the_crouching_pose_hides() {
     let mut t = open("waypoint-crouch-pose");
     let range = |t: &mut T| {
-        t.s.update_player_pose();
+        (0..2).for_each(|_| t.s.update_player_pose()); // read by the tick after
         t.s.player_attribute(crate::waypoints::TRANSMIT_RANGE)
     };
     t.s.sneaking = true;
@@ -355,7 +357,7 @@ fn guest_view_from_tick_gives_the_same_snapshot() {
     }
     let snapshot = |t: &mut T| {
         let mut snap = crate::waypoints::Snapshot::default();
-        t.s.fill_waypoint_snapshot(&mut snap);
+        t.s.fill_waypoint_snapshot(&mut snap, true);
         format!("{snap:?}")
     };
     for tick in 0..30 {

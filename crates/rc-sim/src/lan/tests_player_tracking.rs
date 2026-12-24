@@ -259,6 +259,7 @@ fn a_low_ceiling_forces_a_crouch_then_a_crawl() {
     t.s.update_player_pose();
     assert_eq!(t.s.player_pose(), PlayerPose::Crouching);
     assert_eq!(t.s.player_dims().1, 1.5);
+    t.s.update_player_pose(); // the next tick
     assert_eq!(range(&t), 0.0, "a forced crouch hides from the bar too");
     t.s.lan_tick();
     assert_eq!(last_value(&guest_told(&t, &g, host), 6), Some(Meta::Pose(5)));

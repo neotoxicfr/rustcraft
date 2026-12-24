@@ -20,6 +20,8 @@ pub(crate) struct PlayerMotion {
     body: Option<Box<Player>>,
     /// The velocity goes to the client at the next tracking.
     to_send: bool,
+    /// Where the body was at the end of the player's own tick, before it was put back.
+    swing: Option<[f64; 3]>,
 }
 
 impl PlayerMotion {
@@ -46,7 +48,12 @@ impl PlayerMotion {
 
     /// A new player entity: nothing asks for its velocity yet.
     pub(crate) fn forget_request(&mut self) {
-        self.to_send = false;
+        (self.to_send, self.swing) = (false, None);
+    }
+
+    /// Where the last tick took the body, before the position its client gives was put back.
+    pub(crate) fn swing(&self) -> Option<[f64; 3]> {
+        self.swing
     }
 }
 
@@ -90,11 +97,13 @@ impl Server {
     pub(crate) fn player_velocity_tick(&mut self) {
         if self.player_riding_any() {
             self.mobs.player_vel = [0.0; 3];
+            self.life.attrs.motion.swing = None;
             return;
         }
         let mut b = self.take_player_body();
         b.server_tick(self.sneaking, &self.world_for_room(self.room_for_player()), &self.phys);
         self.mobs.player_vel = b.vel;
+        self.life.attrs.motion.swing = Some(b.pos);
         self.life.attrs.motion.body = Some(b);
     }
 

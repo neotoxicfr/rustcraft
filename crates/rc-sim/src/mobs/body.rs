@@ -217,6 +217,8 @@ pub(crate) enum Headroom {
 pub(crate) struct PoseRoom {
     pub headroom: Headroom,
     pub last: PlayerPose,
+    /// The pose it had when that tick began.
+    pub before: PlayerPose,
 }
 
 impl PlayerPose {
@@ -2081,8 +2083,9 @@ impl Server {
     pub(crate) fn update_player_pose(&mut self) {
         let last = self.life.vit.pose_room.last;
         let headroom = self.player_headroom();
-        let pose = PlayerPose::resolve(self.pose_wish(), PoseRoom { headroom, last });
-        self.life.vit.pose_room = PoseRoom { headroom, last: pose };
+        let room = PoseRoom { headroom, last, before: last };
+        let pose = PlayerPose::resolve(self.pose_wish(), room);
+        self.life.vit.pose_room = PoseRoom { last: pose, ..room };
         self.note_own_entity_value(6, rc_proto_v777::entity::Meta::Pose(pose.network_id()));
     }
 

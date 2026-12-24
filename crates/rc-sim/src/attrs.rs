@@ -581,8 +581,11 @@ impl Server {
                 Some(("minecraft:creative_mode_entity_range", 2.0, 0))
             }
             // Crouching hides the player from the other players' locator bar: the game's transient
-            // modifier (total × 0), kept up to date on every player tick, read from the pose.
-            "minecraft:waypoint_transmit_range" if self.player_pose() == crate::mobs::PlayerPose::Crouching => {
+            // modifier (total × 0), kept up to date on every player tick, read from the pose the
+            // tick found: the one it ends with counts at the next.
+            "minecraft:waypoint_transmit_range"
+                if self.life.vit.pose_room.before == crate::mobs::PlayerPose::Crouching =>
+            {
                 Some(("minecraft:waypoint_transmit_range_crouch", -1.0, 2))
             }
             _ => None,
