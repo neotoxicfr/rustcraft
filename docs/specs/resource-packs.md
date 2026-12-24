@@ -248,8 +248,9 @@ depend on the video settings: a fault that only improved transparency would show
 Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
-effects, the full-screen copies, the sky, light and small things of the world, the particles, the rain and the snow, the
-entities, the items, the interface, the texts and the panorama (§ 6.3) are drawn with them yet.
+effects, the full-screen copies, the terrain, the sky, light and small things of the world, the particles, the rain and the
+snow, the entities, the items, the interface, the texts and the panorama (§ 6.3) are drawn with them, with or without
+improved transparency.
 
 **Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
 loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
@@ -266,8 +267,6 @@ loading screen. The most serious case, of the highest pack:
 
 Not drawn from their files: the effects and the full-screen copies with a program we cannot translate (they are compiled
 while the resources load, to know). An effect the game itself ignores, or gives up the packs for, is not counted.
-`screenquad`, the vertex program of all the copies, also draws the light map and the last steps of improved
-transparency: it counts as not drawn with until these steps are.
 
 Nothing for what costs nothing (screen effects, light, sky), nor for shaders the game does not draw with either: left
 from another version, or an effect that cannot be read. A pack is spoken of once per case: the fingerprint of its shaders
@@ -359,7 +358,9 @@ stays ours, with a line in the log.
 
 - `blit_screen`: outlines of the glowing entities laid over the frame; in improved transparency, bounds of the depths copied
   before their culling (four numbers a texel: our compact form of the bounds is left aside while a pack replaces one of
-  the copies of this option).
+  the copies of this option, or something drawn in its stages).
+- `oit_depth_bounds_cull` and `oit_composite`: the last steps of improved transparency (`oit.md` § 3). The first one also
+  reads the projection of the world.
 - `integrate_depth`: depth of the hand laid over the world's, only when an effect reads it.
 - `blit_depth`: in improved transparency, depth of the solids copied for the clouds and for the water hidden by the boats.
 
@@ -413,11 +414,15 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
   out so are listed for the warning (§ 6.1): those that cannot be translated while the resources load, those that only the
   card refuses when the pipelines are made, before the notification. The packs screen, which judges a pack without a
   card, does not know of the latter.
-- **Improved transparency**: the game draws the translucent part of most families in stages, with pipelines of their own.
-  Such a family is wholly ours while the option is on, its solid part too: nothing of it is recorded, and its programs are
-  added to those left out, which the player is told of even if the option is turned on in game (not in the packs screen).
-  The families without a stage are drawn the way of the pack in both cases: interface, screen effects, panorama, sky,
-  leashes, portals, light.
+- **Improved transparency** (`pack_shaders/oit.rs`): the game draws what blends in the world three times, bounds,
+  transmittance then accumulation, each time by a pipeline that stands in for the usual one: same vertices, same values,
+  same images, and what the stages before have written. Ours records a draw once: it goes to its three stages by itself
+  while the option is on.
+  - Not gathered, and drawn by its usual pipeline with the solids: the cracks of the opaque blocks and of the models, the texts without
+    a background nor transparency, the patterns of the banners, the separate glints, the cracks of a wolf's armour,
+    the opaque particles, the leashes, the portals, the cores of the beams, the wide black line under the outline in high
+    contrast (the coloured one is gathered). The hand, the screens and the icons never go through the stages.
+  - The inside of the boats hides the water by a depth of its own, drawn by `oit_water_mask`.
 - **Vertices** (`vertices.rs`): the elements of the pipeline, in its order. Colour: 4 unsigned bytes; normal: 3 signed bytes,
   limited to ±1, times 127, cut towards zero, the fourth byte is 0; light and overlay: 2 signed shorts each. A quad gives the
   triangles 0 1 2 and 2 3 0; a line is written twice at each end, 0 1 2 and 3 2 1; a fan starts each triangle with its
@@ -471,6 +476,18 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
     in a white image and not in that of the world, like the models of the screens; no fog. `gl_FragCoord` counts from the
     bottom of the sheet, `ScreenSize` stays that of the frame. An icon that neither shines nor has an animated image
     stays as it was drawn the first time, even if the program follows `GameTime`.
+- **Terrain** (`terrain.rs`): the programs read a vertex per corner, 28 bytes: place from the lowest corner of the section, colour
+  (shade, occlusion and tint together), place in the atlas of the blocks, light. The mesh of a column is written out so on the
+  thread that made it, and goes in buffers that the columns share: 112 bytes per face, 24 more of indices for
+  a translucent one. Ours are not made then.
+  - A draw per section and layer, all sent at once. The second vertex buffer gives the block where the section starts and the share of its
+    fade gone by. The game has other pipelines for the cards that cannot send them at once, and for the wireframe: they are
+    made and judged, never drawn with.
+  - Corners of a face: down from the south-west, up from the north-west, north from the top east, south and west from the top at
+    the lowest coordinate, east from the top south; then around. The water has a second face the other way round.
+  - Water and glass: indices by section, from the farthest face to the nearest, sorted again when the camera moves; the
+    sections from the farthest to the nearest. What hides goes from the nearest section to the farthest, buffer by buffer.
+  - When the images move in the atlas, or the pack is changed, every column is written out again.
 - **Interface** (`gui/game_faces.rs`): one face of four corners per shape, recorded instead of ours.
   - Corners: from the bottom right one, then up, for a plain rectangle and the sky of the End; from the top left one, then down,
     for a gradient or an image. Colours of 8 bits, rounded down when they are computed (vignette, overlays of the camera).
@@ -538,6 +555,10 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
 - The size of a point (`gl_PointSize`, points of the debug displays) is one pixel on DX12, which has none.
 - The chart of the light levels (F3+4) shows ours, even when a pack draws them.
 - With "show invisible blocks" of structure blocks, the cubes stay ours beyond 32768 of them, whatever the packs.
+- The terrain of a pack takes more memory than in the game: ours writes out whole columns, caves included, where the game only
+  meshes the sections that can be seen. A block that changes sends its whole column again.
+- Our own terrain draws the images of 16 by 16 of the blocks enlarged to 32, the size of the largest ones: the edges of their
+  texels, seen at a slant, are up to 16 levels of 255 away from the game's, and from those of a pack that changes nothing.
 - An effect of a pack that asks to blend between the texels of a depth reads the nearest one on the rare cards that cannot
   blend floats of 32 bits.
 - The flag shown in the loom is a flat drawing of ours, in an image that the program of the pack shows (§ 6.3), but it does not go

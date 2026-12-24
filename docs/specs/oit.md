@@ -72,6 +72,12 @@ models, swirls, weather, border, outlines, debug, flat clouds: both faces).
 5. Texts seen through, then "always in front" lines; hand, outline of glowing entities, then
    interface, as in classic.
 
+With the shaders of a pack (`resource-packs.md` § 6.3), what the pack draws goes through the same steps by its own pipelines, and
+the pruning and the composition are drawn with its programs too. The bounds then keep the four numbers of the game.
+
+The background of a name is a hundredth of a pixel behind its letters, as in the game: at the same depth, the two would be
+blended evenly and the letters come out too pale.
+
 ## 4. Known differences
 
 - Block meshes carried by entities (falling blocks, minecart contents): filed
