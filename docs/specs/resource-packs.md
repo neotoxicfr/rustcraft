@@ -249,7 +249,7 @@ Without the compiler (or the list of the pipelines, asked to the game once per v
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
 effects, the full-screen copies, the sky, light and small things of the world, the particles, the rain and the snow, the
-entities, the items, the interface but for its text and the panorama (§ 6.3) are drawn with them yet.
+entities, the items, the interface, the texts and the panorama (§ 6.3) are drawn with them yet.
 
 **Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
 loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
