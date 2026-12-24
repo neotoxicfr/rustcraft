@@ -1517,7 +1517,7 @@ Position and drawing:
 - Background: black with alpha = text background opacity of the options (if the option "background for chat
   only" is active, which is the default: 0.25). Text alpha = max((bgAlpha + 0.75) / 2, 0.5).
 - If the entity is NOT crouching: two passes —
-  1. "see-through" pass (no depth test): text with the alpha above + background;
+  1. "see-through" pass (no depth test, neither light nor fog): text with the alpha above + background;
   2. normal pass: opaque white text, no background, light raised to at least 2 in sky and block.
   If crouching: a single normal pass with background and semi-transparent text (not visible through walls).
 - Line below the name: drawn first at the same point, then the name is shifted upward by

@@ -405,8 +405,8 @@ of the twelve atlases, under every setting, are those of our tests, along with 3
 Our shaders read data of their own, packed; those of a pack expect the vertices, the blocks and the images of the game. A
 pack that replaces a program sends its **family** to a second way of drawing (`pack_shaders/pipelines.rs`, `draws.rs`):
 all the pipelines of the family, touched by the pack or not, so that they keep one order. Without such a pack
-nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the entities, the interface without its text, and
-the panorama.
+nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the entities, the interface, its text, the text of
+the world, and the panorama.
 
 - **Failure**: a pipeline that cannot be translated, that the card refuses, or that reads under a name another kind of image
   than the one the game gives (the game draws something undefined) takes its two programs from the game, and so do all the
@@ -470,7 +470,14 @@ the panorama.
     `gui_textured_premultiplied_alpha` with its first row at the bottom: the models in the screens, the banner of the loom
     and the pie chart of the debug screen. The edges of the image cut them, without packs too. The slices of the pie chart
     are fans (`debug_triangle_fan`) and quads (`debug_quads`) of the program `position_color`.
-  - Ours still: the text with what is in it (program `text`).
+- **Texts** (`text.rs`, `gui/game_text.rs`; program `text`): one face of four corners per glyph, line, background or object, with
+  the depths and the pages of `text.md` § 6. The text of the interface and that of the world are two families: a pack that only
+  replaces `gui` leaves both to us, one that replaces `text` leaves us the shapes.
+  - `Sampler0` is a page of 256 by 256, or the image of an object; `Sampler2`, in the world, the light levels. Colours of 8 bits: a
+    pack that recognizes one finds it exactly.
+  - On the screen a text is cut as a whole: the game records it, all its glyphs, or nothing of it when its scissor hides it.
+  - In the world, by batch: the texts without a background nor transparency; the names; the other translucent ones; those seen
+    through the walls; the traces of the debug screen, then those on top; the text of the map in the hand comes with the hand.
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
 
@@ -494,6 +501,8 @@ the panorama.
   replaces a program of the interface.
 - Within one layer the game sorts the faces of the interface by scissor, pipeline and image; ours keep the order in which they
   are asked for. They do not overlap: only a program that reads the number of the vertices can tell.
+- A sprite in a text is an image of its own, 64 by 64, when its atlas is not one of the interface: only a program that reads the size
+  of the image or its coordinates can tell.
 - The face of a player shown in the interface is an image of 8 by 8 of ours, hat included. The game shows two parts of the whole skin
   (64 by 64), the head then the hat: only a program that reads the size of the image or its coordinates can tell.
 - The game reads the image of the portal to the Nether (background of a loading screen, what the camera shows inside a portal) from

@@ -182,7 +182,7 @@ Angle `a` = `seg × 22.5` (on the ground / on the ceiling) or `rot_y(facing)` (o
   camera entity and the block centre), **or** if the local player is aiming through a spyglass in
   first person. Outline = 8 copies of the text offset by (±1, ±1, and cross) × the glyph's shadow
   offset (1 px for bitmap fonts), colour `d`, without effects (underline…), drawn in "normal" mode,
-  then the text on top.
+  then the text on top (bold text: `text.md` § 6).
 - Text drawing mode (and the text above the outline): "polygon offset" (world text pipeline,
   translucent blending, depth test with write, slope bias 1, constant 10) — `text.md` § 6. Both
   modes keep the pipeline default of back faces culled: a face's text is never seen from behind.
