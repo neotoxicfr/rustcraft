@@ -1073,6 +1073,10 @@ impl Server {
         if id == "minecraft:crafter" && self.view().get_bool(state, PropKey::Triggered) {
             fields.push(("triggered".to_owned(), Nbt::Int(1)));
         }
+        // A brewing stand has no total until it brews; one read without them takes 400 and 20.
+        if id == "minecraft:brewing_stand" {
+            fields.extend(["total_brew_time", "total_fuel"].map(|key| (key.to_owned(), Nbt::Int(0))));
+        }
         // A catalyst always saves its charge list, even before it heard anything.
         if id == "minecraft:sculk_catalyst" {
             fields.push(("cursors".to_owned(), Nbt::List(Vec::new())));

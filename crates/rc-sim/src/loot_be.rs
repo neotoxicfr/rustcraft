@@ -328,7 +328,7 @@ pub fn apply(be: &mut Nbt, comps: &Nbt, op: bool) {
     }
     let mut kept = Vec::new();
     for (k, v) in fields {
-        if k.starts_with('!') || k == "minecraft:block_entity_data" {
+        if k.starts_with('!') || matches!(k.as_str(), "minecraft:block_entity_data" | "minecraft:block_state") {
             continue;
         }
         let used = match k.as_str() {

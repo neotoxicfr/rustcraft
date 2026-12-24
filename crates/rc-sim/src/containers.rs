@@ -1041,12 +1041,15 @@ impl Server {
         if self.brewer_broken(p) {
             return; // S7
         }
-        // S7: loot container never opened (not a suspicious block: its loot is not contents).
+        // S7: loot container never opened (not a suspicious block: its loot is not contents). A crafter
+        // does not draw its own there: it stays sealed.
         let lootable = self
             .block_entity(p)
             .and_then(|b| b.get("id"))
             .and_then(Nbt::as_str)
-            .is_some_and(|id| crate::lootchest::loot_size(id).is_some() || id == "minecraft:decorated_pot");
+            .is_some_and(|id| {
+                id != "minecraft:crafter" && crate::lootchest::loot_size(id).is_some() || id == "minecraft:decorated_pot"
+            });
         if lootable {
             self.unpack_loot(p, false);
         }
