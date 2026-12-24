@@ -1,9 +1,10 @@
-//! A block falling on a guest of the local network hurts it like the host.
+//! A guest of the local network under a falling block and on its death screen: like the host.
 
 use rc_client::Event;
 use rc_text::{Arg, Content};
 
 use super::tests_g3f05::{FLOOR, drain, feet, guest_ready, host_ready, join, open, publish, server_tick};
+use crate::input::Input;
 
 /// An anvil falls on the guest: hurt, and its death told to everyone with the name of the block. In
 /// creative mode it takes nothing, nor does the host standing away. Before: only the installed
@@ -39,4 +40,21 @@ fn a_block_falls_on_a_guest() {
         });
         assert_eq!(named, killed, "told with the name of the block");
     }
+}
+
+/// A guest killed in the air stays there for the server and the other players, whatever its client
+/// goes on sending. Before: they saw its body fall.
+#[test]
+fn a_dead_guest_stays_where_it_died() {
+    let mut t = open("cp09-dead-guest");
+    publish(&mut t, false);
+    let _g = join(&mut t, "Guest", 2);
+    guest_ready(&mut t, feet([3, FLOOR + 9, 0]));
+    t.s.as_guest(0, |s| {
+        assert!(s.hurt("minecraft:generic_kill", 1000.0) && s.life.vit.dead, "setup: killed");
+        let dead = (s.pos, s.yaw, s.pitch, s.on_ground);
+        let below = Some([s.pos[0], s.pos[1] - 1.0, s.pos[2]]);
+        s.handle(Input::Move { pos: below, rot: Some((90.0, 45.0)), on_ground: !s.on_ground, horizontal_collision: false });
+        assert_eq!((s.pos, s.yaw, s.pitch, s.on_ground), dead);
+    });
 }

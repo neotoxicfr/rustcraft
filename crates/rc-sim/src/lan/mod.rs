@@ -81,7 +81,7 @@ mod tests_ecarts_m43; // the player hurt named to a criterion
 #[cfg(test)]
 mod tests_ecarts_m41; // the messages of the players as the guests read and hear them
 #[cfg(test)]
-mod tests_ecarts_cp09; // a block falls on a guest
+mod tests_ecarts_cp09; // a guest under a falling block, a dead one
 #[cfg(test)]
 mod tests_ecarts_m12; // thorns, fire and credits between players
 #[cfg(test)]

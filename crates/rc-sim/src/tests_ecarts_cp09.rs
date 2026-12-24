@@ -2,6 +2,7 @@
 //! its tick, its body on the server's side, what its death and its respawn leave.
 
 use rc_client::Event;
+use rc_proto::nbt::Nbt;
 use rc_text::{Arg, Component, Content};
 
 use crate::blocks::probe::Probe;
@@ -42,6 +43,40 @@ fn died_of(events: &[Event]) -> Option<String> {
 fn accept(p: &mut Probe) {
     let id = p.s.teleport.expect("a teleport to accept").0;
     p.s.handle(Input::AcceptTeleport { id });
+}
+
+/// While its client loads the world, the player's compass already loses its broken lodestone, its
+/// map is already sent and the pearls of its file already fly.
+#[test]
+fn what_a_loading_player_carries_ticks() {
+    let (mut p, _dir) = new_world("cp09-loading-items");
+    let _ = run(&mut p, "item replace entity @p hotbar.0 with compass[lodestone_tracker={target:{pos:[I;4,-60,4],dimension:\"overworld\"}}]");
+    let map = p.s.map_create(0.0, 0.0, 0, true, false);
+    let _ = run(&mut p, &format!("item replace entity @p hotbar.1 with filled_map[map_id={map}]"));
+    p.s.held = 1;
+    p.s.proj_player.pearls_read = true;
+    p.s.proj_player.pending_pearls = vec![Nbt::Compound(vec![(
+        "ender_pearl_dimension".into(),
+        Nbt::String("t:nowhere".into()),
+    )])];
+    (p.s.loaded, p.s.joined_tick) = (false, p.s.tick);
+    let target = |p: &Probe| {
+        let tracker = crate::items::component(p.s.slots[36].as_ref()?, "minecraft:lodestone_tracker")?;
+        tracker.get("target").cloned()
+    };
+    assert!(target(&p).is_some(), "setup: bound");
+    let _ = p.take_events();
+    p.s.lodestone_compass_tick();
+    p.s.maps_tick();
+    p.s.proj_restore_pearls();
+    let map_sent = p.take_events().iter().any(|e| matches!(e, Event::MapData(m) if m.id == map));
+    let done = [target(&p).is_none(), map_sent, p.s.proj_player.pending_pearls.is_empty()];
+    assert_eq!(done, [true; 3], "compass, map, pearls");
+}
+
+/// A movement packet of the player's client.
+fn moves(p: &mut Probe, pos: Option<[f64; 3]>, rot: Option<(f32, f32)>, on_ground: bool) {
+    p.s.handle(Input::Move { pos, rot, on_ground, horizontal_collision: false });
 }
 
 /// Hunger is worked out last: hurt at full health, the player counts towards its healing from that
@@ -245,6 +280,135 @@ fn a_broken_armour_stops_protecting_at_once() {
     p.s.hurt_item(6, 10_000);
     assert!(p.s.slots[6].is_none(), "setup: broken");
     assert_eq!(armor(&p), 0.0);
+}
+
+/// The wear of a hit comes before the protection against it: the piece this very hit breaks takes
+/// nothing off it.
+#[test]
+fn a_piece_the_hit_breaks_does_not_protect_from_it() {
+    let (mut p, _dir) = new_world("cp09-armour-hit");
+    let _ = run(&mut p, "item replace entity @p armor.chest with iron_chestplate[damage=239]");
+    p.s.equipment_tick();
+    assert_eq!(p.s.player_attribute("minecraft:armor"), 6.0, "setup: worn");
+    assert!(p.s.hurt("minecraft:cactus", 5.0));
+    assert!(p.s.slots[6].is_none(), "setup: broken");
+    assert_eq!(p.s.life.vit.health, 15.0);
+}
+
+/// The equipment is looked at after the effects of the tick: a maximum of health just put in hand
+/// lets the regeneration go further from the next tick only.
+#[test]
+fn the_equipment_counts_after_the_effects_of_its_tick() {
+    let (mut p, _dir) = new_world("cp09-equipment-order");
+    let _ = run(&mut p, "effect give @p regeneration 100 5");
+    let _ = run(
+        &mut p,
+        "item replace entity @p hotbar.0 with stick[attribute_modifiers=[{type:\"max_health\",id:\"a:b\",amount:2,operation:\"add_value\",slot:\"mainhand\"}]]",
+    );
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        p.s.vitals_tick();
+        seen.push(p.s.life.vit.health);
+    }
+    assert_eq!(seen, [20.0, 21.0]);
+}
+
+/// Killed in the air, the player stays where it died for the server, whatever its client goes on
+/// sending: its fall, its look, its keys, an item dropped or eaten. Everything counts again once it
+/// has respawned and its client has loaded.
+#[test]
+fn the_dead_stay_where_they_died_until_they_respawn() {
+    let (mut p, _dir) = new_world("cp09-dead-moves");
+    command(&mut p, "gamerule keep_inventory true");
+    let _ = run(&mut p, "tp @p 0.5 -40 0.5");
+    accept(&mut p);
+    p.s.slots[36] = stack("minecraft:bread");
+    let _ = run(&mut p, "kill @p");
+    let body = |p: &Probe| (p.s.pos, p.s.yaw, p.s.pitch, p.s.on_ground);
+    let ids = p.s.peer.ids();
+    let (player_action, player_command) = (ids.player_action, ids.player_command);
+    let drop_item = [player_action as u8, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let sprint = [player_command as u8, 0, 1, 0];
+    let dead = body(&p);
+    assert_eq!(dead.0, [0.5, -40.0, 0.5], "setup: in the air");
+    moves(&mut p, Some([0.5, -41.0, 0.5]), None, false);
+    moves(&mut p, None, Some((90.0, 45.0)), true);
+    moves(&mut p, Some([0.5, G, 0.5]), Some((45.0, 10.0)), true);
+    p.s.handle(Input::Keys(32));
+    assert!(p.s.life_packet(&drop_item) && p.s.life_packet(&sprint), "setup: packets read");
+    assert_eq!(body(&p), dead);
+    assert!(!p.s.sneaking && !p.s.life.vit.sprinting);
+    assert!(p.s.slots[36].is_some(), "nothing dropped");
+    p.s.perform_respawn();
+    accept(&mut p);
+    let new = body(&p);
+    moves(&mut p, None, Some((90.0, 45.0)), true);
+    assert_eq!(body(&p), new, "its client still loads");
+    p.s.handle(Input::Loaded);
+    let there = [new.0[0] + 0.25, new.0[1], new.0[2]];
+    moves(&mut p, Some(there), Some((90.0, 45.0)), true);
+    p.s.handle(Input::Keys(32));
+    assert_eq!(body(&p), (there, 90.0, 45.0, true));
+    assert!(p.s.sneaking);
+    assert!(p.s.life_packet(&drop_item) && p.s.life_packet(&sprint));
+    assert!(p.s.slots[36].is_none() && p.s.life.vit.sprinting);
+}
+
+/// The new player holds no key, as far as its client has said: sneaking at its death, it stands.
+#[test]
+fn the_respawned_player_holds_no_key() {
+    let (mut p, _dir) = new_world("cp09-respawn-keys");
+    p.s.handle(Input::Keys(32));
+    assert!(p.s.sneaking, "setup");
+    let _ = run(&mut p, "kill @p");
+    p.s.perform_respawn();
+    assert_eq!((p.s.sneaking, p.s.prog.keys), (false, 0));
+}
+
+/// No command moves a player dead for long enough to have left the world.
+#[test]
+fn spreadplayers_leaves_the_dead_too() {
+    let (mut p, _dir) = new_world("cp09-spread-dead");
+    let _ = run(&mut p, "kill @p");
+    for _ in 0..20 {
+        p.s.vitals_tick();
+    }
+    let at = p.s.pos;
+    command(&mut p, "spreadplayers 30 30 1 4 false @a");
+    assert_eq!((p.s.pos, p.s.teleport.is_some()), (at, false));
+}
+
+/// A look alone is a movement of nothing: it takes the player's body out of a cobweb.
+#[test]
+fn a_look_alone_frees_a_held_body() {
+    let (mut p, _dir) = new_world("cp09-look-web");
+    let _ = run(&mut p, "setblock 0 -60 0 cobweb");
+    p.s.vitals_tick();
+    p.s.mobs.player_vel = [0.0, -0.5, 0.0];
+    moves(&mut p, None, Some((90.0, 45.0)), true);
+    assert_eq!(p.s.mobs.player_vel, [0.0; 3]);
+}
+
+/// Sent back by a wall, the player is on the ground if the movement down to there met some, not
+/// because its client says so.
+#[test]
+fn a_refused_movement_finds_the_ground_by_itself() {
+    let (mut p, _dir) = new_world("cp09-refused");
+    let _ = run(&mut p, "fill 2 -60 -3 2 -50 3 stone");
+    let from = |p: &mut Probe, y: f64, on_ground: bool| {
+        (p.s.pos, p.s.on_ground, p.s.teleport) = ([0.5, y, 0.5], on_ground, None);
+        p.s.last_good = p.s.pos;
+    };
+    for (y, was, to_y, told, then) in [
+        (G + 0.2, false, G - 0.1, false, true), // reaches the ground on its way
+        (G + 5.0, false, G + 4.5, true, false), // in the air, whatever is said
+        (G, true, G, false, true),              // level: as before
+    ] {
+        from(&mut p, y, was);
+        moves(&mut p, Some([4.5, to_y, 0.5]), None, told);
+        assert!(p.s.teleport.is_some(), "setup: refused");
+        assert_eq!(p.s.on_ground, then, "from {y} to {to_y}");
+    }
 }
 
 /// Items leave the player's hand with the game's single-precision constants and sines.
@@ -614,7 +778,7 @@ fn a_look_sent_while_loading_is_ignored() {
     let (mut p, _dir) = new_world("cp09-loading-look");
     (p.s.loaded, p.s.joined_tick) = (false, p.s.tick);
     (p.s.yaw, p.s.pitch, p.s.on_ground) = (0.0, 0.0, false);
-    p.s.on_move(None, Some((90.0, 45.0)), true, false);
+    moves(&mut p, None, Some((90.0, 45.0)), true);
     assert_eq!((p.s.yaw, p.s.pitch, p.s.on_ground), (0.0, 0.0, false));
 }
 
