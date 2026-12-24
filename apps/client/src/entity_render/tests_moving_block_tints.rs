@@ -207,7 +207,8 @@ fn moving_blocks_same_with_lazy_biome_tint() {
 }
 
 /// `MOVING_BLOCK_FACES_KEPT`: a moving block drawn from its kept faces is the one the full path draws,
-/// also after a change of the light of any cell around it, of the biome, of the look or of its place.
+/// also after a change of the light of any cell around it, of the biome, of the look, of its place or
+/// of the camera, whether the write epoch of the world is known or not.
 #[test]
 fn kept_faces_follow_the_light_the_tint_and_the_look() {
     let Some(mut k) = kit() else { return };
@@ -228,7 +229,8 @@ fn kept_faces_follow_the_light_the_tint_and_the_look() {
     frames.push((None, 2, TerrainLook { shade: [0.5; 6], ..Default::default() }, 0.5));
     let mut kept_somewhere = 0;
     for state in states {
-        for &(dark, biome, look, height) in &frames {
+        for (n, &(dark, biome, look, height)) in frames.iter().enumerate() {
+            k.r.world_epoch = (n % 3 != 2).then_some(n as u64);
             let light = |x: i32, y: i32, z: i32| {
                 let here = (x - 2 + (y - 63) * 3 + (z - 2) * 9) as usize;
                 if dark == Some(here) { (3, 1) } else { (7, 15) }
@@ -240,15 +242,19 @@ fn kept_faces_follow_the_light_the_tint_and_the_look() {
                 cell: [3, 64, 3],
                 seed_cell: [3, 64, 3],
             };
-            let mut draw = |kept: bool| {
+            let mut draw = |kept: bool, turn: f32| {
+                // The faces that blend change order with the camera.
+                k.r.eye = Vec3::new(3.5 + 4.0 * turn.sin(), 64.0 + 3.0 * turn.cos(), 3.5 + 4.0 * turn.cos());
                 k.r.opt.moving_block_faces_kept = kept;
                 clear(&mut k.r);
                 assert!(k.r.push_moving_block(&block, &light, || [biome * 0x11_1111; 4]), "nothing drawn");
                 placed(&k.r)
             };
-            let full = draw(false);
-            assert_eq!(draw(true), full, "state {state}, dark cell {dark:?}: first frame");
-            assert_eq!(draw(true), full, "state {state}, dark cell {dark:?}: next frame");
+            for frame in 0..4 {
+                let turn = (n * 4 + frame) as f32;
+                let full = draw(false, turn);
+                assert_eq!(draw(true, turn), full, "state {state}, dark cell {dark:?}: frame {frame}");
+            }
         }
         kept_somewhere += k.r.objects.moving_faces.kept_count();
     }

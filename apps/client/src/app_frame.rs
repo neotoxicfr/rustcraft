@@ -856,6 +856,7 @@ impl App {
                 smooth: self.video.mesh.ao,
                 cutout_leaves: self.video.mesh.cutout_leaves,
             };
+            er.world_epoch = Some(view.grid.epoch());
             er.camera = self.exact.camera;
             refresh_player_sets(
                 [&mut er.spectators, &mut er.upside_down, &mut er.extra_ears],

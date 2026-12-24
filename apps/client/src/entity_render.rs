@@ -2839,6 +2839,8 @@ pub struct EntityRenderer {
     pub view_scale: f64,
     /// Shading and options moving blocks take from the terrain; set before `prepare`.
     pub(crate) terrain_look: TerrainLook,
+    /// Write epoch of the world drawn (`ChunkGrid::epoch`): equal, no light has changed. `None`: unknown.
+    pub(crate) world_epoch: Option<u64>,
     /// Dimensions per entity type (width, height, eyes, label).
     pub dims: Vec<[f32; 4]>,
     /// Work buffers reused from one entity to the next.
@@ -3668,6 +3670,7 @@ impl EntityRenderer {
             shadows: true,
             view_scale: 1.0,
             terrain_look: TerrainLook::default(),
+            world_epoch: None,
             dims: data.entity_dims.clone(),
             variant_defs: tex.variants,
             variants: HashMap::new(),

@@ -6,7 +6,8 @@
 //! rectangle the light of its four corners (`LIGHT_CORNERS`, `entity.wgsl`).
 //!
 //! The faces of a block (light, shading, tint) only change with the light around it, while it is
-//! drawn many frames in a row: `MOVING_BLOCK_FACES_KEPT` keeps them, and compares the light it read.
+//! drawn many frames in a row: `MOVING_BLOCK_FACES_KEPT` keeps them, and compares the light it read once
+//! the world has been written to. The order of blending faces follows the camera, every frame.
 
 use std::sync::Arc;
 
@@ -63,12 +64,26 @@ type MovingKey = (u32, [i32; 3], [i32; 3]);
 /// Faces of a moving block without its pose, valid as long as what they were made from is the same.
 struct KeptFaces {
     cells: [Option<(u8, u8)>; 27],
+    /// Write epoch of the world when the light was last compared.
+    epoch: Option<u64>,
     tint: BlockTint,
     pass: usize,
-    /// First vertex, rectangle, colour, light.
-    faces: Vec<(u32, [f32; 4], u32, u32)>,
+    src: u8,
+    faces: Vec<KeptFace>,
     /// Frame of the last use.
     seen: u32,
+}
+
+struct KeptFace {
+    first: u32,
+    rect: [f32; 4],
+    color: u32,
+    light: u32,
+    centre: Vec3,
+    /// Rank among the faces of the model, between two blending faces as far.
+    rank: u32,
+    /// Distance key of the frame, for a block that blends.
+    far: u64,
 }
 
 /// Bound of the kept blocks: once full, a new one is drawn without being kept.
@@ -109,6 +124,15 @@ impl NearLight<'_> {
     }
 }
 
+fn face_centre(quad: &rc_assets::bake::BakedQuad) -> Vec3 {
+    quad.pos.iter().map(|&p| Vec3::from(p)).sum::<Vec3>() / 4.0
+}
+
+/// Key sorting the centre of a face of the block under `pose` from the farthest to the nearest.
+fn far_key(pose: &Mat4, centre: Vec3, eye: Vec3) -> u64 {
+    far_to_near_key(f64::from(pose.transform_point3(centre).distance_squared(eye)))
+}
+
 impl EntityRenderer {
     /// Places a moving block; `light`: raw light (block, sky) of a cell; `biome_colours`: tints of
     /// the reference cell, read only if the state takes one.
@@ -133,6 +157,7 @@ impl EntityRenderer {
             let smooth = self.terrain_look.smooth && own & info::EMISSION == 0 && models.quads[first as usize].ao;
             // One face that blends sends the whole block to the translucent phase, like the game.
             let translucent = faces.iter().any(|&q| models.quads[q as usize].layer == Layer::Translucent);
+            let ranks = if translucent { faces.clone() } else { Vec::new() };
             let (pass, src) = if translucent {
                 self.sort_faces_far_to_near(&models, &pose, &mut faces);
                 (PASS_ITEM_TRANSLUCENT, 1 | SRC_BLOCK_CENTER)
@@ -159,13 +184,14 @@ impl EntityRenderer {
                 let rect = corners.map(|(light, _)| f32::from(light));
                 let light = u32::from(corners[0].0) | LIGHT_FLAT | LIGHT_CORNERS;
                 self.instances[pass].push((src, first, 6, Instance { base, rect, color, light, overlay: NEUTRAL }));
-                made.push((first, rect, color, light));
+                let rank = ranks.iter().position(|&r| r == q).unwrap_or_default() as u32;
+                made.push(KeptFace { first, rect, color, light, centre: face_centre(quad), rank, far: 0 });
             }
-            // The order of blending faces follows the camera: evaluated every frame.
             let moving = &mut self.objects.moving_faces;
-            if self.opt.moving_block_faces_kept && !translucent && moving.kept.len() < MAX_KEPT_BLOCKS {
+            if self.opt.moving_block_faces_kept && moving.kept.len() < MAX_KEPT_BLOCKS {
                 let (cells, seen) = (near.cells, moving.frame);
-                let kept = KeptFaces { cells, tint: block_tint, pass, faces: made, seen };
+                let epoch = self.world_epoch;
+                let kept = KeptFaces { cells, epoch, tint: block_tint, pass, src, faces: made, seen };
                 moving.kept.insert((b.state, b.cell, b.seed_cell), kept);
             }
         }
@@ -199,16 +225,26 @@ impl EntityRenderer {
                 light(b.cell[0] + i % 3 - 1, b.cell[1] + i / 3 % 3 - 1, b.cell[2] + i / 9 - 1) == was
             })
         };
-        if kept.tint != tint || !kept.cells.iter().enumerate().all(same_light) {
+        let untouched = self.world_epoch.is_some() && kept.epoch == self.world_epoch;
+        if kept.tint != tint || !(untouched || kept.cells.iter().enumerate().all(same_light)) {
             moving.kept.remove(&key);
             return false;
         }
         kept.seen = moving.frame;
+        kept.epoch = self.world_epoch;
         let base = self.mats.len() as u32;
         let offset = crate::crack::model_offset(&self.source, b.state, b.cell);
-        self.mats.push(PartMat::new(&(b.pose * Mat4::from_translation(offset))));
-        self.instances[kept.pass].extend(kept.faces.iter().map(|&(first, rect, color, light)| {
-            (1, first, 6, Instance { base, rect, color, light, overlay: NEUTRAL })
+        let pose = b.pose * Mat4::from_translation(offset);
+        self.mats.push(PartMat::new(&pose));
+        if kept.pass == PASS_ITEM_TRANSLUCENT {
+            for f in &mut kept.faces {
+                f.far = far_key(&pose, f.centre, self.eye);
+            }
+            kept.faces.sort_unstable_by_key(|f| (f.far, f.rank));
+        }
+        let src = kept.src;
+        self.instances[kept.pass].extend(kept.faces.iter().map(|&KeptFace { first, rect, color, light, .. }| {
+            (src, first, 6, Instance { base, rect, color, light, overlay: NEUTRAL })
         }));
         true
     }
@@ -219,10 +255,7 @@ impl EntityRenderer {
 
     /// Blending faces from the farthest to the nearest, by their centre.
     fn sort_faces_far_to_near(&self, models: &Arc<rc_assets::BlockModels>, pose: &Mat4, faces: &mut [u32]) {
-        faces.sort_by_cached_key(|&q| {
-            let centre = models.quads[q as usize].pos.iter().map(|&p| Vec3::from(p)).sum::<Vec3>() / 4.0;
-            far_to_near_key(f64::from(pose.transform_point3(centre).distance_squared(self.eye)))
-        });
+        faces.sort_by_cached_key(|&q| far_key(pose, face_centre(&models.quads[q as usize]), self.eye));
     }
 
     /// First of the six vertices of face `q` in the object mesh buffer, baked at its first use;
