@@ -571,7 +571,7 @@ impl Server {
     /// erased (the compass spins wildly). Without a tracked compass, the sweep does nothing else
     /// than read the slots.
     pub(crate) fn lodestone_compass_tick(&mut self) {
-        if self.life.vit.dead || !self.player_ready() {
+        if self.life.vit.dead || self.player_is_hidden() {
             return;
         }
         // Verdict of the last target seen: the POIs do not change during this sweep, compasses
