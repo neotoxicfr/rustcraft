@@ -70,7 +70,7 @@ impl Page {
 
 /// The glyph only says how much each pixel is covered: those of the TrueType fonts. The game reads the images of all the
 /// others with colours.
-fn is_grey(bitmap: &Bitmap) -> bool {
+pub(super) fn is_grey(bitmap: &Bitmap) -> bool {
     matches!(bitmap, Bitmap::Gray { .. })
 }
 
@@ -104,7 +104,13 @@ impl Pages {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        Some(Slot { page: rank as u32, x, y, w, h })
+        Some(Slot { page: rank as u32, x, y, w, h, grey })
+    }
+}
+
+impl Slot {
+    fn sheet(self) -> Sheet {
+        Sheet::Page { rank: self.page, grey: self.grey }
     }
 }
 
@@ -121,7 +127,7 @@ impl GameFaces {
 impl Gui {
     /// The text laid out now goes to the shaders of the packs.
     pub(super) fn text_to_packs(&self) -> bool {
-        self.faces.is_some() || self.packs.as_ref().is_some_and(|packs| packs.text)
+        self.faces.is_some() || !self.outside && self.packs.as_ref().is_some_and(|packs| packs.text)
     }
 
     /// Changes when the faces laid out before no longer hold: other fonts or other images.
@@ -178,11 +184,6 @@ impl Gui {
         faces.push(Face { sheet, corners, depth, uv, color });
     }
 
-    fn sheet_of(&self, s: Slot) -> Sheet {
-        let grey = self.packs.as_ref().is_some_and(|packs| packs.pages.list[s.page as usize].grey);
-        Sheet::Page { rank: s.page, grey }
-    }
-
     /// Everything but the lines is flat on the screen.
     fn depth_of(&self, depth: f32) -> f32 {
         if self.faces.is_some() { depth } else { 0.0 }
@@ -190,7 +191,7 @@ impl Gui {
 
     /// A glyph whose corners are known, in the order of the game.
     pub(super) fn glyph_face(&mut self, s: Slot, corners: [[f32; 2]; 4], depth: f32, color: [f32; 4]) {
-        self.text_face(self.sheet_of(s), corners, self.depth_of(depth), slot_uv(s), color);
+        self.text_face(s.sheet(), corners, self.depth_of(depth), slot_uv(s), color);
     }
 
     /// Fills what is behind a text.
@@ -201,7 +202,7 @@ impl Gui {
 
     /// A line or a background: the game starts from the corner at the bottom left.
     pub(super) fn line_face(&mut self, s: Slot, [x0, y0, x1, y1]: [f32; 4], depth: f32, color: [f32; 4]) {
-        self.text_face(self.sheet_of(s), [[x0, y1], [x1, y1], [x1, y0], [x0, y0]], depth, slot_uv(s), color);
+        self.text_face(s.sheet(), [[x0, y1], [x1, y1], [x1, y0], [x0, y0]], depth, slot_uv(s), color);
     }
 
     /// An object in a text. `hat`: of a head, whether it has one; its image then is the whole skin.

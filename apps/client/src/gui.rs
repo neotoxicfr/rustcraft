@@ -8,7 +8,7 @@ use rc_assets::gui::{GuiAtlas, Scaling, Sprite};
 use rc_text::StyledChar;
 use wgpu::util::DeviceExt;
 
-use self::game_text::{BOLD_STROKES, LINES, OVER_SHADOW, WHITE_GLYPH};
+use self::game_text::{BOLD_STROKES, LINES, OVER_SHADOW, WHITE_GLYPH, is_grey};
 use crate::pack_shaders::text::{Face, Texts};
 use crate::sprite_anim::SpriteAnim;
 
@@ -308,6 +308,12 @@ const END_PORTAL: &str = "tex/entity/end_portal/end_portal";
 const PAGE: u32 = 256;
 const MAX_PAGES: u32 = 32;
 
+/// With the rank of a page, for the texts of the world: the glyph is of a [`Slot::grey`] one; second stroke of a bold
+/// glyph, underline or strikethrough, which the game puts a hair in front of the glyphs ([`BOLD_STROKES`], [`LINES`]).
+pub(crate) const GREY_PAGE: u32 = 1 << 16;
+pub(crate) const SECOND_STROKE: u32 = 1 << 17;
+pub(crate) const LINE: u32 = 1 << 18;
+
 /// Place of a glyph in the atlas pages.
 #[derive(Clone, Copy)]
 struct Slot {
@@ -316,6 +322,8 @@ struct Slot {
     y: u32,
     w: u32,
     h: u32,
+    /// Its image only says how much each pixel is covered.
+    grey: bool,
 }
 
 /// Metrics of a glyph (without its image): what is needed to place it once its place is known.
@@ -785,6 +793,8 @@ pub struct Gui {
     packs: Option<Box<game_faces::GameFaces>>,
     /// The text laid out now is gathered here for the shaders of the packs, face by face, and not in the layers.
     faces: Option<Vec<Face>>,
+    /// The text laid out now is of the world, for our own programs: they read nothing but the pages of glyphs.
+    outside: bool,
     /// How far the text laid out now is from where it is said to be, in offsets of the shadow of each glyph.
     copy: [f32; 2],
     /// Texts of the world for the shaders of the packs; `None`: they are ours.
@@ -1028,6 +1038,7 @@ impl Gui {
             veil_layer: None,
             packs: None,
             faces: None,
+            outside: false,
             copy: [0.0; 2],
             texts: None,
             sheets_stamp: 0,
@@ -1793,9 +1804,16 @@ impl Gui {
             p.1 += p.2 + 1;
             p.2 = 0;
         }
-        let slot = Slot { page: page as u32, x: p.0, y: p.1, w, h };
+        let slot = Slot { page: page as u32, x: p.0, y: p.1, w, h, grey: is_grey(bitmap) };
         p.0 += w + 1;
         p.2 = p.2.max(h);
+        self.send_glyph(queue, slot, bitmap);
+        self.slots.insert(key, slot);
+        Some(slot)
+    }
+
+    fn send_glyph(&mut self, queue: &wgpu::Queue, slot: Slot, bitmap: &Bitmap) {
+        let (w, h) = (slot.w, slot.h);
         if self.opts.glyphs_at_upload {
             // Sent with the frame's uploads: nothing draws the glyph before them.
             self.unsent_glyphs.push((slot, bitmap.clone()));
@@ -1807,8 +1825,6 @@ impl Gui {
                 wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             );
         }
-        self.slots.insert(key, slot);
-        Some(slot)
     }
 
     /// Place of `slot` in the glyph pages, as the target of a texture write.
@@ -1869,7 +1885,11 @@ impl Gui {
         if self.text_to_packs() {
             return self.glyph_face(s, p, depth, color);
         }
-        self.quad(true, p, slot_uv(s), color, [1, s.page]);
+        let mut mode = s.page;
+        if self.outside {
+            mode |= if s.grey { GREY_PAGE } else { 0 } | if depth == BOLD_STROKES { SECOND_STROKE } else { 0 };
+        }
+        self.quad(true, p, slot_uv(s), color, [1, mode]);
     }
 
     /// Glyph drawn at random with the same rounded width (obfuscated text).
@@ -2033,7 +2053,8 @@ impl Gui {
         let flags = u8::from(shadow)
             | u8::from(self.filter_fishy.get()) << 1
             | u8::from(order.is_some()) << 2
-            | u8::from(self.lang.bidirectional) << 3;
+            | u8::from(self.lang.bidirectional) << 3
+            | u8::from(self.outside) << 4;
         let params = TextParams {
             xy: at.map(f32::to_bits),
             color,
@@ -2195,9 +2216,9 @@ impl Gui {
             let [gx, gy] = [cx + self.copy[0] * d, y + self.copy[1] * d];
             if let Some(s) = sprite {
                 if let Some(sh) = shadow_color {
-                    self.object_quad(&s, hat, object_rect(gx + d, gy + d), 0.0, argb(sh));
+                    self.object_quad(queue, (&s, hat), object_rect(gx + d, gy + d), 0.0, argb(sh));
                 }
-                self.object_quad(&s, hat, object_rect(gx, gy), front, text_color);
+                self.object_quad(queue, (&s, hat), object_rect(gx, gy), front, text_color);
             } else {
                 let slot = match place {
                     Place::NoImage => None,
@@ -2262,9 +2283,20 @@ impl Gui {
 
     /// Object of a text, under the glyphs; among them where the shapes go to the shaders of the packs, which do not
     /// draw the text. `hat`, `depth`: see [`Gui::object_face`].
-    fn object_quad(&mut self, s: &Sprite, hat: Option<bool>, r: [f32; 4], depth: f32, color: [f32; 4]) {
+    fn object_quad(
+        &mut self,
+        queue: &wgpu::Queue,
+        (s, hat): (&Sprite, Option<bool>),
+        r: [f32; 4],
+        depth: f32,
+        color: [f32; 4],
+    ) {
         if self.text_to_packs() {
             return self.object_face(s, hat, r, depth, color);
+        }
+        if self.outside {
+            let Some(slot) = self.object_slot(queue, s) else { return };
+            return self.quad(true, Self::rect_quad(r[0], r[1], r[2], r[3]), slot_uv(slot), color, [1, slot.page]);
         }
         let uv = self.sprite_uv(s, 0.0, 0.0, 1.0, 1.0);
         let among = self.records_game_faces();
@@ -2291,13 +2323,13 @@ impl Gui {
     /// Quads of what `lay_out` lays out, for others than the interface: triangles of 6 vertices whatever its format
     /// (read by `nametag::glyphs`); and what it says.
     fn quads_outside(&mut self, lay_out: impl FnOnce(&mut Gui) -> f32) -> (Vec<Vertex>, f32) {
-        let packs = self.packs.take();
+        self.outside = true;
         let pose = std::mem::replace(&mut self.pose, 1.0);
         let corners = std::mem::replace(&mut self.corners, TRI);
         self.layers.push((Blend::Normal, Vec::new(), Vec::new()));
         let end = lay_out(self);
         let (_, mut out, mut text) = self.layers.pop().expect("layer pushed above");
-        self.packs = packs;
+        self.outside = false;
         self.pose = pose;
         self.corners = corners;
         out.append(&mut text);
@@ -2371,7 +2403,8 @@ impl Gui {
             return self.line_face(s, r, depth, color);
         }
         let (u, v) = ((s.x as f32 + 1.5) / PAGE as f32, (s.y as f32 + 1.5) / PAGE as f32);
-        self.quad(true, Self::rect_quad(r[0], r[1], r[2], r[3]), [[u, v]; 4], color, [1, s.page]);
+        let line = if self.outside { LINE } else { 0 };
+        self.quad(true, Self::rect_quad(r[0], r[1], r[2], r[3]), [[u, v]; 4], color, [1, s.page | line]);
     }
 
     fn item_bind_group(

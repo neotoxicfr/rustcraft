@@ -23,13 +23,16 @@ use glam::{Mat4, Vec3};
 use rc_text::StyledChar;
 
 use crate::glyph_pool::{DrawSplitter, GlyphPool, PoolUpload, PooledRun, RefDraw, draw_refs};
-use crate::gui::Gui;
+use crate::gui::{GREY_PAGE, Gui};
 use crate::pack_shaders::text::{Face, Kept, Mode, Part, is_live};
 use crate::render::upload::Uploader;
 use crate::small_layers::SmallLayerOptions;
 
+/// Light marked "see-through" for the shader (neither lightmap nor fog).
+pub(crate) const SEE_THROUGH: u32 = 0x8000_0000;
+
 /// Glyph or flat fill in font pixels: top-left and top-right edges (x), top and bottom (y),
-/// bottom offset (italic), corner UVs, 8-bit RGBA colour, mode (0 flat, page + 1).
+/// bottom offset (italic), corner UVs, 8-bit RGBA colour, mode (0 flat, page + 1; more with [`marked_glyphs`]).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Glyph {
@@ -193,17 +196,17 @@ struct Out<'a> {
 
 impl Out<'_> {
     /// Instances of a tag: normal pass (light at least 2 if the entity is not
-    /// sneaking), "see-through" pass.
+    /// sneaking), "see-through" pass (never lit).
     fn emit(self, c: &Cached, anchor: Vec3, discrete: bool, light: (u8, u8)) {
         let pack = |b: u8, s: u8| (u32::from(b) * 16) | ((u32::from(s) * 16) << 8);
         let anchor = anchor.to_array();
         let base = pack(light.0, light.1);
         let normal_light = if discrete { base } else { pack(light.0.max(2), light.1.max(2)) };
         if self.persist {
-            self.tags.push(c.refs(anchor, normal_light, base));
+            self.tags.push(c.refs(anchor, normal_light, SEE_THROUGH));
         } else {
             self.normal.extend(c.normal.iter().map(|&glyph| TagInstance { anchor, light: normal_light, glyph }));
-            self.see.extend(c.see.iter().map(|&glyph| TagInstance { anchor, light: base, glyph }));
+            self.see.extend(c.see.iter().map(|&glyph| TagInstance { anchor, light: SEE_THROUGH, glyph }));
         }
     }
 }
@@ -440,10 +443,24 @@ pub(crate) fn glyphs(verts: &[crate::gui::Vertex]) -> Vec<Glyph> {
                 skew: c1.pos[0] - c0.pos[0],
                 uv: [c0.uv[0], c0.uv[1], c2.uv[0], c2.uv[1]],
                 color: c(k[0]) | c(k[1]) << 8 | c(k[2]) << 16 | c(k[3]) << 24,
-                mode: if c0.mode[0] == 1 { c0.mode[1] + 1 } else { 0 },
+                mode: if c0.mode[0] == 1 { (c0.mode[1] & 0xffff) + 1 } else { 0 },
             }
         })
         .collect()
+}
+
+/// The same, with what `marks` keeps of what the interface says of each glyph: [`GREY_PAGE`] for the "see-through" mode,
+/// where the game does not blend these glyphs (TrueType fonts: their edges are dark), [`SECOND_STROKE`] and [`LINE`] where
+/// the depth of a glyph shows.
+///
+/// [`SECOND_STROKE`]: crate::gui::SECOND_STROKE
+/// [`LINE`]: crate::gui::LINE
+pub(crate) fn marked_glyphs(verts: &[crate::gui::Vertex], marks: u32) -> Vec<Glyph> {
+    let mut all = glyphs(verts);
+    for (glyph, quad) in all.iter_mut().zip(verts.as_chunks::<6>().0) {
+        glyph.mode |= quad[0].mode[1] & marks;
+    }
+    all
 }
 
 impl NameTags {
@@ -671,10 +688,10 @@ impl NameTags {
             } else {
                 (
                     glyphs(&gui.text_quads(queue, &chars, 0xffff_ffff, 0)),
-                    glyphs(&gui.text_quads(queue, &chars, text, background)),
+                    marked_glyphs(&gui.text_quads(queue, &chars, text, background), GREY_PAGE),
                 )
             };
-            (normal, see, chars.iter().any(|c| c.style.obfuscated))
+            (normal, see, is_live(&chars))
         });
     }
 

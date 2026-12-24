@@ -26,8 +26,8 @@ use crate::glyph_pool::{
     BackFaceTest, BufferPlan, DrawSplitter, FrameBuffer, GlyphPool, PoolUpload, RefDraw, draw_refs, glyph_radius,
     skip_unchanged_writes_on, write_growing,
 };
-use crate::gui::Gui;
-use crate::nametag::{Glyph, glyphs};
+use crate::gui::{Gui, LINE, SECOND_STROKE};
+use crate::nametag::{Glyph, marked_glyphs};
 use crate::pack_shaders::text::{self, Face, Kept, Mode, Part};
 use crate::render::upload::Uploader;
 use crate::small_layers::SmallLayerOptions;
@@ -678,7 +678,9 @@ impl BlockText {
 
 /// Our glyphs of a face.
 fn build(gui: &mut Gui, queue: &wgpu::Queue, face: &SignFace, hanging: bool) -> Built {
-    build_with(gui, face, hanging, |gui, chars, at, color, copy| glyphs(&gui.text_quads_at(queue, chars, at, color, copy)))
+    build_with(gui, face, hanging, |gui, chars, at, color, copy| {
+        marked_glyphs(&gui.text_quads_at(queue, chars, at, color, copy), SECOND_STROKE | LINE)
+    })
 }
 
 /// Layout of a face (§ 3.2): first line of the split of each message, centered,

@@ -140,4 +140,6 @@ mod tests_ecarts_sh09;
 #[cfg(test)]
 mod tests_ecarts_sh10;
 #[cfg(test)]
+mod tests_ecarts_sh11;
+#[cfg(test)]
 mod tests_ecarts_sh13;

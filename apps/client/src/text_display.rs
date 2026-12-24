@@ -29,8 +29,8 @@ use crate::glyph_pool::{
     BackFaceTest, BufferPlan, DrawSplitter, FrameBuffer, GlyphPool, PoolUpload, PooledRun, RefDraw, draw_refs,
     skip_unchanged_writes_on, write_growing,
 };
-use crate::gui::Gui;
-use crate::nametag::{Glyph, glyphs};
+use crate::gui::{GREY_PAGE, Gui, Vertex};
+use crate::nametag::{Glyph, SEE_THROUGH, marked_glyphs};
 use crate::pack_shaders::text::{Face, Kept, Mode, Part, is_live};
 use crate::render::upload::Uploader;
 use crate::small_layers::SmallLayerOptions;
@@ -74,9 +74,6 @@ const SEE: usize = 1;
 const HAND: usize = 2;
 const SOLID: usize = 3;
 const REST: usize = 4;
-
-/// Light marked "see-through" for the shader (neither lightmap nor fog).
-const SEE_THROUGH: u32 = 0x8000_0000;
 
 /// Depths of the layers in font pixels (toward the front of the text): background, shadow, text
 /// above a shadow.
@@ -1034,12 +1031,14 @@ fn lines(gui: &Gui, (nbt, line_width, flags): &LayoutKey) -> (Vec<PlacedLine>, f
     (lines.into_iter().zip(places).collect(), width as f32, height)
 }
 
-/// Layout, its shadow separated from the text. True second if the text is obfuscated.
+/// Layout, its shadow separated from the text. True second if the text is not the same on every frame.
 fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, bool) {
     let (lines, width, height) = lines(gui, &key);
     let flags = key.2;
-    let obfuscated = lines.iter().any(|(line, _)| line.iter().any(|c| c.style.obfuscated));
+    let live = lines.iter().any(|(line, _)| is_live(line));
     let (mut shadow, mut text) = (Vec::new(), Vec::new());
+    let marks = if flags & 2 != 0 { GREY_PAGE } else { 0 };
+    let glyphs = |quads: &[Vertex]| marked_glyphs(quads, marks);
     for (line, [dx, dy]) in &lines {
         if line.is_empty() {
             continue;
@@ -1061,7 +1060,7 @@ fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, 
         };
         text.extend(main.into_iter().map(place));
     }
-    (DisplayLayout::new(key, shadow, text, width, height), obfuscated)
+    (DisplayLayout::new(key, shadow, text, width, height), live)
 }
 
 #[cfg(test)]
