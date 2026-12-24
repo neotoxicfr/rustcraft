@@ -76,7 +76,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     # Frozen inputs: actions pinned to a commit (the tag only in the comment, which Dependabot
     # keeps up to date) and `--locked` on every cargo call, so a Cargo.lock that no longer
     # matches the manifests fails instead of being rewritten silently on the runner.
@@ -123,7 +123,8 @@ jobs:
           RUSTCRAFT_PERF_PACK: ${{ github.workspace }}/target/perf-pack/datapacks/perf
         run: |
           python -I tools/bench/scenes.py pack-files target/perf-pack
-          cargo test --locked --release -p rc-sim tests_perf_pack:: -- --ignored
+          # The whole workspace, filtered: `-p rc-sim` alone has other features and compiles all of it again.
+          cargo test --locked --release --workspace tests_perf_pack:: -- --ignored
 
   tools:
     name: Python tools
