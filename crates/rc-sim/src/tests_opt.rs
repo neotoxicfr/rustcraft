@@ -154,8 +154,9 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// once 3398a163…7e60, 713 comes back, measured).
 /// Then ECART-M16: mobs appear with their head and their body to the south
 /// (92f68cb9…1abf, 714), and the zombie of a chicken sits behind its middle; both taken out
-/// a05fc693…f5fb, 714 comes back (measured).
-const EXPECTED_NEW: (&str, usize) = ("71c2aba7165336027f00f95beefdda9036f121e1c09113c0500ed2e40725eb96", 714);
+/// a05fc693…f5fb, 714 comes back (measured). Then ECART-AM-7: the player file holds the `UUID` of its
+/// player, the only cause of the change (without that key 71c2aba7…eb96, 714; measured).
+const EXPECTED_NEW: (&str, usize) = ("54582a9fd7a25cdca270a299ccd1bdadb6a1be148ef732454cf18d1122b81dc7", 714);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -365,8 +366,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// Then ECART-AM-6: the minecarts a new chunk brings live at once (see `EXPECTED_NEW`), the only cause
 /// of the change (without it 280ce6d7…30f7, 373 comes back, measured).
 /// Then ECART-M16, the mobs that appear to the south (see `EXPECTED_NEW`), the only cause of the change
-/// (without it 0ff2d11b…bd25, 376 comes back, measured).
-const EXPECTED_MECH: (&str, usize) = ("6fabc348ecd6e70478625da12970bb9fd6800982cf5a55212e868133cc1bdc84", 376);
+/// (without it 0ff2d11b…bd25, 376 comes back, measured). Then ECART-AM-7, the `UUID` of the player file
+/// (see `EXPECTED_NEW`): with it alone d840d273…2b82, 376, which comes back with the former facing.
+const EXPECTED_MECH: (&str, usize) = ("cab928e66899d25feba048279e11d7d4a3d829431b0f3dc9f8a181f41af47026", 376);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -585,7 +587,9 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// Then ECART-AM-6, the minecarts a new chunk brings live at once (see `EXPECTED_NEW`): entity chunks,
 /// and 11 chunks of the Nether whose creatures moved otherwise; without it 77e3c7df…438b, 1244 comes
 /// back (measured on the first variant).
-const EXPECTED_REGIONS: (&str, usize) = ("de7fc7ee3b80de5d0351f2739f77b4e52c26203f8b5ac8fa30cec45b7ad042e4", 1245);
+/// Then ECART-M16, the yaw of the animals of a new chunk no longer brought back between -180 and 180 (see
+/// `EXPECTED_NEW`): with the former facing de7fc7ee…42e4, 1245 comes back (measured on two variants).
+const EXPECTED_REGIONS: (&str, usize) = ("93c1f23fee1cd84d9ea480f3134961244e6c3e1470f308de01b2a4cde057b6ae", 1245);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and

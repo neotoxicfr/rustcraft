@@ -378,7 +378,9 @@ fn older_worlds_are_played_and_saved_with_what_they_held() {
         assert!(lose_unknown_items(&data, &mut saved.clone()).is_empty(), "{}: a stack the game loses", case.name);
         lost("player", &game, &saved, &mut found);
         // Seated in a boat, the player is not where it was left; the place it came back to is checked above.
-        found.retain(|what| !what.starts_with("player/Pos["));
+        // Nor is a mob seated on another: the first tick puts it on its seat (`tests_ecarts_m16`).
+        let seated = |what: &str| what.contains("/Passengers[") && what.contains("/Pos[");
+        found.retain(|what| !what.starts_with("player/Pos[") && !seated(what));
         assert!(found.is_empty(), "{}:\n{}", case.name, found.join("\n"));
         let _ = std::fs::remove_dir_all(world.ancestors().nth(2).unwrap());
     }

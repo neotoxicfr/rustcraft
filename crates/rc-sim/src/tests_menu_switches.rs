@@ -34,8 +34,10 @@ use crate::tests_g3f13::{finish, open};
 /// before; both traces compared). Then ECART-M07: the contents written by `/data` take the game's
 /// form at once: six lines of stored contents differ (default, useless removal, empty patch, air
 /// and empty count gone, the stones then joined in the barrel), none of the packets
-/// (0x3fe6_b2f6_c3ad_3dd7 before; 0x16d1_1557_6d7e_f97c without the two slots of ECART-M20).
-const SERVER_TRACE_FINGERPRINT: u64 = 0x1ebc_5268_7156_9f2c;
+/// (0x3fe6_b2f6_c3ad_3dd7 before; 0x16d1_1557_6d7e_f97c without the two slots of ECART-M20). Then
+/// ECART-M16: an item sliding on the ground gives its exact place when a short move would round it, one
+/// line out of 1,711 (0x1ebc_5268_7156_9f2c before; both traces compared).
+const SERVER_TRACE_FINGERPRINT: u64 = 0x2718_c170_8f63_d46f;
 
 const CHEST: [i32; 3] = [2, -60, 0];
 const FEEDER: [i32; 3] = [2, -59, 0];
