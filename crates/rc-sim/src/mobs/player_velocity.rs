@@ -46,9 +46,20 @@ impl PlayerMotion {
         }
     }
 
+    /// Does the player stand on the ground, as the others are told: the last of what its client said and
+    /// what the simulated tick found.
+    pub(crate) fn stands(&self, told: bool) -> bool {
+        self.body.as_ref().map_or(told, |b| b.on_ground)
+    }
+
     /// A new player entity: nothing asks for its velocity yet.
     pub(crate) fn forget_request(&mut self) {
         (self.to_send, self.swing) = (false, None);
+    }
+
+    /// Teleported: what the tick's fall reached is of the place left, nobody is told of it.
+    pub(crate) fn forget_swing(&mut self) {
+        self.swing = None;
     }
 
     /// Where the last tick took the body, before the position its client gives was put back.
@@ -97,6 +108,7 @@ impl Server {
     pub(crate) fn player_velocity_tick(&mut self) {
         if self.player_riding_any() {
             self.mobs.player_vel = [0.0; 3];
+            self.life.attrs.motion.told_on_ground(false);
             self.life.attrs.motion.swing = None;
             return;
         }

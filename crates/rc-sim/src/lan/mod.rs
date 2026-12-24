@@ -2311,7 +2311,7 @@ impl<'a> Shown<'a> {
                 pos: c.pos,
                 yaw: c.yaw,
                 pitch: c.pitch,
-                on_ground: c.on_ground,
+                on_ground: c.attrs.motion.stands(c.on_ground),
                 vel: c.player_vel,
                 gliding: c.proj_player.fall_flying,
                 passenger: c.ride.vehicle.is_some() || c.pcart.vehicle.is_some() || c.seat.is_some(),
@@ -2367,7 +2367,7 @@ impl Server {
                 pos: self.pos,
                 yaw: self.yaw,
                 pitch: self.pitch,
-                on_ground: self.on_ground,
+                on_ground: self.life.attrs.motion.stands(self.on_ground),
                 vel: self.mobs.player_vel,
                 gliding: self.proj_player.fall_flying,
                 passenger: self.mobs.mounts.riding.vehicle.is_some()

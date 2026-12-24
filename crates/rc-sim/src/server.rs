@@ -1106,6 +1106,7 @@ impl Server {
         self.teleport_id = if self.teleport_id == i32::MAX { 0 } else { self.teleport_id + 1 };
         self.pos = pos;
         self.teleport = Some((self.teleport_id, pos, self.tick));
+        self.life.attrs.motion.forget_swing();
         self.inside_forget_player();
     }
 

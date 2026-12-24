@@ -1398,6 +1398,9 @@ pub struct Player {
     boxes: Vec<Aabb>,
     /// Block landed on after a fall since the last tick's report ([`Signals::landed_on`]).
     landed_on: Option<([i32; 3], f64)>,
+    /// Simulated by a server that receives its positions ([`Player::server_tick`]): a movement without
+    /// any vertical part says nothing of the ground.
+    server_side: bool,
     /// Slides along a honey block's side since the last tick's report ([`Signals::honey_slides`]).
     honey_slides: u8,
 }
@@ -1458,6 +1461,7 @@ impl Player {
             seen: Vec::new(),
             boxes: Vec::new(),
             landed_on: None,
+            server_side: false,
             honey_slides: 0,
             attrs: DEFAULTS.iter().map(|&(n, v)| (n.to_owned(), Attr { base: v, modifiers: Vec::new() })).collect(),
         }
@@ -2118,7 +2122,9 @@ impl Player {
         self.update_support(&self.ctx(w, t));
         self.update_fluids(w, t);
         self.drop_tiny_velocity();
+        self.server_side = true;
         self.travel(0.0, 0.0, input, w, t);
+        self.server_side = false;
         self.block_effects(input, w, t);
         self.landed_on = None;
         self.honey_slides = 0;
@@ -2614,8 +2620,10 @@ impl Player {
         let cx = (d[0] - m[0]).abs() >= 1.0e-5;
         let cz = (d[2] - m[2]).abs() >= 1.0e-5;
         self.horizontal_collision = cx || cz;
-        self.vertical_collision = d[1] != m[1];
-        self.on_ground = self.vertical_collision && d[1] < 0.0;
+        if d[1] != 0.0 || !self.server_side {
+            self.vertical_collision = d[1] != m[1];
+            self.on_ground = self.vertical_collision && d[1] < 0.0;
+        }
         self.update_support(&self.ctx(w, t));
         self.minor_collision = self.horizontal_collision && {
             let r = self.yaw * DEG;

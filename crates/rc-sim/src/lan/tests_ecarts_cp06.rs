@@ -544,6 +544,92 @@ fn the_locator_bar_follows_the_ticks_of_a_player() {
     assert_eq!(heights, [up, up - 1, up]);
 }
 
+/// A guest standing on the ground turns spectator: it no longer stands there, which the others are told
+/// although it has not moved; back in survival mode, its weight puts it there again, its client silent.
+/// Fails on the code before (nothing told).
+#[test]
+fn a_spectator_is_not_on_the_ground() {
+    let (mut t, _g) = beside_the_host("cp06-spectator-ground");
+    let id = guest_id(&t);
+    t.s.game_mode = 3; // another spectator goes on seeing it
+    for _ in 0..4 {
+        server_tick(&mut t);
+    }
+    let _ = drain(&t);
+    for (mode, on_ground) in [(3, false), (0, true)] {
+        t.s.as_guest(0, |s| s.set_game_mode(mode));
+        let mut told = vec![];
+        for _ in 0..4 {
+            server_tick(&mut t);
+            told.extend(drain(&t).into_iter().filter_map(|e| match e {
+                Event::Entity(rc_client::EntityEvent::Sync(p)) if p.id == id => Some(p.on_ground),
+                _ => None,
+            }));
+        }
+        assert_eq!(told, [on_ground], "mode {mode}");
+    }
+}
+
+/// Teleported by a command, a player stands on the ground at once and stays there: its first simulated tick,
+/// with no speed at all, says nothing of the ground. Fails without that rule (said in the air for a tick).
+#[test]
+fn a_teleported_player_stays_on_the_ground() {
+    let mut t = open("cp06-teleport-ground");
+    t.s.pos = [4.5, f64::from(FLOOR) + 1.0, 4.5];
+    t.s.after_command_teleport(crate::commands::ents::E::Player, [false; 3]);
+    t.s.player_velocity_tick();
+    assert!(t.s.life.attrs.motion.stands(false), "first tick");
+    t.s.player_velocity_tick();
+    assert!(t.s.life.attrs.motion.stands(false), "then its weight");
+}
+
+/// A guest who goes to another world by a portal shows on the bar of the player there where it arrives,
+/// never at its place in the world it left; the same through a passage within a world. Fails on the code
+/// before (shown there, then at the old place, then there again).
+#[test]
+fn a_passage_is_followed_to_its_end_only() {
+    use super::tests_guest_worlds as worlds;
+    let (mut p, _dir) = crate::other_dimension_send_tests::new_world("cp06-passage");
+    let run = |p: &mut _, c: &str| drop(crate::other_dimension_send_tests::run(p, c));
+    let (_guest, _keep) = worlds::add_guest(&mut p, [5.0, -60.0, 0.5]);
+    run(&mut p, "fill 3 -61 0 6 -57 0 minecraft:obsidian");
+    run(&mut p, "fill 4 -60 0 5 -58 0 minecraft:air");
+    run(&mut p, "setblock 4 -60 0 minecraft:fire");
+    worlds::host_to_nether(&mut p);
+    let uuid = p.s.lan.as_ref().expect("open").guests[0].uuid;
+    let _ = p.take_events();
+    worlds::guest_ctx_mut(&mut p.s).game_mode = 1; // creative: no portal delay
+    let seen = |p: &mut crate::blocks::probe::Probe| {
+        let list: Vec<_> =
+            p.take_events().into_iter().filter_map(|e| if let Event::Waypoint(w) = e { Some(*w) } else { None }).collect();
+        super::tests_waypoints::about(&list, uuid)
+    };
+    let mut told = Vec::new();
+    for _ in 0..4 {
+        worlds::step(&mut p, 1);
+        p.s.tick -= 1;
+        p.s.waypoints_tick();
+        p.s.tick += 1;
+        told.extend(seen(&mut p));
+        if !told.is_empty() {
+            break;
+        }
+    }
+    let arrival = worlds::guest_ctx_mut(&mut p.s).pos;
+    let block = |at: [f64; 3]| WaypointPos::Block(crate::mobs::mth::block_of(at));
+    assert_eq!(told, [(WaypointOp::Track, block(arrival))]);
+
+    let end = [arrival[0] + 9.0, arrival[1], arrival[2]];
+    p.s.as_guest(0, |s| {
+        s.player_velocity_tick();
+        s.teleport_to(end);
+        s.note_guest_waypoint_view();
+    });
+    p.s.waypoints_tick();
+    assert_eq!(seen(&mut p).iter().map(|w| w.1).collect::<Vec<_>>(), [block(end)]);
+    p.s.lan_close();
+}
+
 /// A chunk of the view leaves for a guest once the eight around it are there, the others without
 /// waiting for it. Fails on the code before (sent beside a chunk still being generated).
 #[test]
