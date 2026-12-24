@@ -183,6 +183,25 @@ fn looting_adds_to_nothing_not_to_less() {
     assert_eq!(fallen(&mut p), ["magma_cream*1"]);
 }
 
+/// `spawn_mobs` off, no monster comes with another creature: a strider has no rider. Before: the
+/// rule was only read where creatures appear by themselves.
+#[test]
+fn no_rider_comes_when_mobs_do_not_spawn() {
+    let (mut p, _dir) = new_world("cp11-rider");
+    run(&mut p, "difficulty hard");
+    let riders = |p: &mut Probe| {
+        p.s.mobs.rng = JRand::new(5);
+        let before = p.s.next_entity;
+        for _ in 0..200 {
+            run(p, "summon strider 2.5 -60 2.5");
+        }
+        p.s.mobs.list.iter().filter(|m| m.id > before && m.kind == Kind::ZombifiedPiglin).count()
+    };
+    assert!(riders(&mut p) > 0, "no rider with the rule on: the test shows nothing");
+    run(&mut p, "gamerule spawn_mobs false");
+    assert_eq!(riders(&mut p), 0);
+}
+
 /// A frog summoned with a variant shows it, and what it kills gives its froglight, a frog without a
 /// variant included. Before: all were shown temperate, and one without a variant gave nothing.
 #[test]

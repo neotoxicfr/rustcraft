@@ -1022,7 +1022,7 @@ impl Server {
         let Some(target) = m.target.or(by) else { return };
         if self.level.difficulty_id() != 3
             || f64::from(m.rng.next_float()) >= chance
-            || !(self.rule("minecraft:spawn_mobs", true) && self.rule("minecraft:spawn_monsters", true))
+            || !self.spawning_monsters()
         {
             return;
         }

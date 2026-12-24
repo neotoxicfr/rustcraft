@@ -475,8 +475,7 @@ pub fn finalize(s: &mut Server, m: &mut Mob, group: &mut super::super::spawn::Gr
     if m.is_baby() {
         return;
     }
-    let monsters = s.level.difficulty_id() != 0 && s.rule("minecraft:spawn_monsters", true);
-    let jockey = s.mobs.rng.next_int_bound(30) == 0 && monsters;
+    let jockey = s.mobs.rng.next_int_bound(30) == 0 && s.spawning_monsters();
     if jockey {
         // Zombie group data: baby drawn (5%) before the rider's finalization.
         let baby = s.mobs.rng.next_float() < 0.05;

@@ -1281,6 +1281,11 @@ impl Server {
         super::surface::mooshroom::fill_held(self, slot, st, true);
     }
 
+    /// Both rules let monsters appear (`spawn_mobs` and `spawn_monsters`).
+    pub(crate) fn spawning_monsters(&self) -> bool {
+        self.rule("minecraft:spawn_mobs", true) && self.rule("minecraft:spawn_monsters", true)
+    }
+
     /// Source entity of the damage for the loot tables: known type and components.
     pub(crate) fn bz_loot_source(&self, by: Option<Ent>) -> Option<(String, Vec<(String, String)>)> {
         match by? {
