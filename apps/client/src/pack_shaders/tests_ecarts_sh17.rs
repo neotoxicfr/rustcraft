@@ -288,7 +288,7 @@ fn every_stage_stands_in_for_what_blends() {
     // Whole images, and what hides the water whatever blends.
     let alone = ["oit_composite", "oit_depth_bounds_cull", "oit_water_mask"];
     let of_the_game: BTreeSet<_> =
-        pipelines.keys().filter(|name| name.starts_with("oit_") && !alone.contains(name)).map(|name| *name).collect();
+        pipelines.keys().filter(|name| name.starts_with("oit_") && !alone.contains(name)).copied().collect();
     let known: BTreeSet<String> =
         kinds.iter().flat_map(|kind| Stage::ALL.map(|stage| format!("{}_{kind}", prefix(stage)))).collect();
     assert_eq!(known.iter().map(String::as_str).collect::<BTreeSet<_>>(), of_the_game);
