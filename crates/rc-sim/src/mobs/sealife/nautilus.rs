@@ -143,7 +143,7 @@ pub fn load(m: &mut Mob, e: &Nbt) {
     if m.kind == Kind::ZombieNautilus
         && let Some(v) = e.get("variant").and_then(Nbt::as_str)
     {
-        m.sea.variant_name = Some(v.to_owned());
+        m.sea.variant_name = Some(crate::resource_id::full_id(v).into_owned());
     }
     m.owner = nbtio::uuid(e.get("Owner"));
     m.tame = m.owner.is_some();

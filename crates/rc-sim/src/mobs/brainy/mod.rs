@@ -455,7 +455,7 @@ pub fn load(m: &mut Mob, e: &Nbt) {
         Kind::Frog => {
             m.age = 0;
             if let Some(v) = e.get("variant").and_then(Nbt::as_str) {
-                m.bm.frog_variant = Some(v.to_owned());
+                m.bm.frog_variant = Some(crate::resource_id::full_id(v).into_owned());
             }
         }
         Kind::Tadpole => {

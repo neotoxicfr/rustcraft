@@ -207,9 +207,7 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
     x.absorption = nbtio::float(e, "AbsorptionAmount").unwrap_or(0.0);
     if variant_regs(m.kind).is_some() {
         // Identifier without namespace: `minecraft:` (identifier codec).
-        let id = |k: &str| {
-            e.get(k).and_then(Nbt::as_str).map(|s| if s.contains(':') { s.to_owned() } else { format!("minecraft:{s}") })
-        };
+        let id = |k: &str| e.get(k).and_then(Nbt::as_str).map(|s| crate::resource_id::full_id(s).into_owned());
         x.variant_names = [id("variant"), id("sound_variant")];
     }
 }
