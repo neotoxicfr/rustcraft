@@ -332,8 +332,8 @@ all the effects (strikethrough/underline, each shadow then face). No rounding of
 coordinates (the GUI transform does the rest); only the bounding rectangle is rounded
 (`floor` left/top, `ceil` right/bottom) for clipping (scissor).
 
-8-direction outline (glowing text of signs): 8 copies offset by ±`d` in x and y, outline
-colour, without effects **[usage not verified]**.
+8-direction outline (glowing text of signs): 8 copies, column after column, each glyph offset by ±its own
+`d` in x and y (so half a pixel for unihex), outline colour, without effects.
 
 ### 5.1 Bidirectional text and Arabic letters
 
@@ -394,17 +394,31 @@ Plain text (creative and recipe book search, copy): the object's fallback text.
 
 - Atlas per font: 256×256 pages, added on demand, named after the font. RGBA8 format
   for all vanilla sources (bitmap loaded as RGBA, unihex white RGBA); a monochrome R8
-  page only exists for TTF ("grey" pipeline: texture read `.rrrr`). Free placement
+  page only exists for TTF ("grey" pipelines: texture read `.rrrr`), apart from the coloured pages of
+  the same font. Free placement
   (allocation tree, margin 1 texel); only the UV rule matters: `u0 = (x + 0.01)/256`,
   `u1 = (x − 0.01 + width_texels)/256`, same for v.
 - Sampling: nearest neighbour, no mipmap; in the GUI clamped at the edge.
-- GUI vertices: position, UV, colour (full light ignored); quads; z = 0 ("flat" mode).
+- GUI vertices: position, UV, colour (full light ignored); quads. The glyphs and the objects have z = 0 ("flat"
+  mode), but not the effects (0.01, or 0.04 over a shadow) nor the background (−0.01). That of the background puts it past the
+  far end of the depth, so it is never seen: only the names on the map of the cartography table ask for one.
 - Shader: `colour = texture × vertex_colour × modulator (1,1,1,1)`; **discard if alpha < 0.1**;
   no fog in the GUI.
 - GUI blend: `src·αs + dst·(1−αs)` for colour, `αs + αd·(1−αs)` for alpha; no depth test
   nor write. The glyphs of a GUI layer are drawn after the other elements
   of that layer, in order of addition (no sorting).
-- Text in the world (names, signs): same shader with fog and light; variants
-  "normal" (standard depth, shadow/text z offset by 0.03 and bold +0.001), "see-through"
-  (no depth, no light) and "polygon offset"; details **[not verified]**,
-  outside the HUD.
+- Text in the world (names, signs): same shader with fog and light; variants "normal" (standard depth), "see-through"
+  (no depth, no light, no fog) and "polygon offset" (what is written on something: slope 1, constant 10).
+  - z, in units of the text: shadow 0, text over a shadow 0.03 (0 without), second stroke of a bold glyph +0.001, effects
+    0.01 or 0.04, background −0.01.
+  - Quirk: the outline of a bold glowing sign has these second strokes too. Near the reader the polygon offset is less than
+    0.001 units, and they hide the first strokes of the text, which looks thinner.
+  - Quirk: "see-through" and "grey" together do not blend. What a TTF glyph covers in part keeps its whole colour.
+  - Sorted from the farthest to the nearest: "polygon offset", and "see-through" of the "grey" pages. By the centre of each quad:
+    beside the reader, a shadow may come after its text. That shows only on the soft edges of TTF glyphs; ours keep the
+    order of the text, except through the shaders of a pack.
+  - What "see-through" draws is over the world and does not test the depth: only its order counts. Names and text displays are
+    one list, sorted from the farthest origin to the nearest (at the same distance, in the order they came), then drawn
+    glyph after glyph, without gathering those of a page: the background, the glyphs and the images, the lines, then the next
+    text.
+- The objects of the texts of the world are copied into pages of glyphs, 64 by 64 at most.

@@ -762,6 +762,7 @@ impl Renderer {
         self.columns.clear();
         // Filled again in a world only: those of the one left would be drawn on every screen until the next.
         self.debug_lines.clear();
+        self.gui.begin_world_texts(false);
         self.empty_vis.clear();
         self.unmeshed.clear();
         Arc::make_mut(&mut self.compiled_sections).clear();

@@ -26,6 +26,8 @@ pub(crate) enum Layer {
     Last,
     /// Over the world, whatever hides it.
     Front,
+    /// Over [`Layer::Front`]: what the debug displays show on top.
+    OnTop,
     /// Among the traces of the debug displays, each at its place there: fishing lines and what is opaque, then what
     /// is not.
     Traces,

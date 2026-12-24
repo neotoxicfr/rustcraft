@@ -58,6 +58,7 @@ const DRAWN: &[&str] = &[
     "rendertype_water_mask",
     "sky",
     "stars",
+    "text",
     "world_border",
 ];
 /// Programs drawn the way of the packs in the world, but not always in the interface: the chart of the profiler (F3+1) is

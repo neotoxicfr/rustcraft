@@ -105,7 +105,8 @@ pub(super) fn by_the_packs(
         let lights = crate::special::entity_in_ui_lights().map(|[x, y, z, _]| [x, y, z]);
         let screen = (part == Part::Screen).then_some(View { lights, flat: true, ..view() });
         let hand = (part == Part::Hand).then(view);
-        k.r.record_for_packs((&device, &queue), packs, lightmap, [Some(view()), hand, None, screen]);
+        let views = [Some(view()), hand, None, screen];
+        k.r.record_for_packs((&device, &queue), packs, lightmap, views, |_, _, _| {});
         packs.draws.upload(&queue, &mut crate::render::upload::Uploader::new(&device, false));
         let (r, packs) = (&k.r, &*packs);
         move |camera: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
@@ -633,7 +634,7 @@ fn rows_are_those_of_the_image_drawn_in() {
         let image = pass_drawn_by(&mut k, &[255; 64 * 64 * 4], format, |k, lightmap| {
             packs.begin(&FrameValues { size: (64, 64), ..Default::default() }, false);
             let views = [Some(View { target: rows.map(|rows| (64, rows)), ..view() }), None, None, None];
-            k.r.record_for_packs((&device, &queue), &mut packs, lightmap, views);
+            k.r.record_for_packs((&device, &queue), &mut packs, lightmap, views, |_, _, _| {});
             packs.draws.upload(&queue, &mut crate::render::upload::Uploader::new(&device, false));
             let (r, packs) = (&k.r, &packs);
             move |camera: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| {

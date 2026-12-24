@@ -18,6 +18,7 @@ use rc_physics::Aabb;
 
 use crate::entities::{Entity, Kind, dragon_parts};
 use crate::nametag::Glyph;
+use crate::pack_shaders::text::{self, Kept, Mode, Part};
 use crate::pack_shaders::draws::Layer as Place;
 use crate::pack_shaders::pipelines::Family;
 use crate::render::FrameVisibility;
@@ -119,6 +120,8 @@ struct Caches {
     /// Glyphs laid out per text (white), and generation of the sheet.
     glyphs: HashMap<String, Vec<Glyph>>,
     glyph_gen: u32,
+    /// Texts laid out for the shaders of the packs, by colour too.
+    faces: Kept<(String, u32), (), Vec<text::Face>>,
 }
 
 pub struct DebugLines {
@@ -154,7 +157,7 @@ pub struct DebugLines {
     /// Invisible blocks of the structure blocks' save areas (one GPU instance per cell).
     pub(crate) show_air: crate::tech_blocks::ShowAirCells,
     /// Axes of the text panel (right, up).
-    right_up: [[f32; 4]; 2],
+    pub(crate) right_up: [[f32; 4]; 2],
     /// Instance ranges sent, per list; number of faces and glyphs sent.
     ranges: [std::ops::Range<u32>; LISTS],
     face_count: u32,
@@ -519,6 +522,7 @@ impl DebugLines {
         self.front_texts.clear();
         self.opaque_faces = false;
         self.opaque_texts = false;
+        self.cache.faces.begin();
         self.show_air.begin_frame();
     }
 
@@ -637,9 +641,20 @@ impl DebugLines {
 
     /// Text centred on `pos`, growing downwards from it, `scale` = style scale (0.32 by
     /// default: 0.02 block per font pixel).
-    fn text(&mut self, gui: &mut crate::gui::Gui, queue: &wgpu::Queue, pos: [f32; 3], s: &str, color: u32, scale: f32) {
+    pub(crate) fn text(
+        &mut self,
+        gui: &mut crate::gui::Gui,
+        queue: &wgpu::Queue,
+        pos: [f32; 3],
+        s: &str,
+        color: u32,
+        scale: f32,
+    ) {
         let c = rgba(color);
         self.opaque_texts |= c[3] == 255;
+        if gui.world_texts().is_some() {
+            return self.text_to_packs(gui, queue, Part::Traces, pos, s, color, scale);
+        }
         self.texts.extend(text_glyphs(&mut self.cache, gui, queue, pos, s, c, scale));
     }
 
@@ -653,11 +668,39 @@ impl DebugLines {
         color: u32,
         scale: f32,
     ) {
+        if gui.world_texts().is_some() {
+            return self.text_to_packs(gui, queue, Part::OnTop, pos, s, color, scale);
+        }
         if self.cache.glyph_gen != gui.glyph_gen {
             self.cache.glyphs.clear();
             self.cache.glyph_gen = gui.glyph_gen;
         }
         self.front_texts.extend(text_glyphs(&mut self.cache, gui, queue, pos, s, rgba(color), scale));
+    }
+
+    /// Either of them for the shaders of the packs.
+    #[allow(clippy::too_many_arguments)]
+    fn text_to_packs(
+        &mut self,
+        gui: &mut crate::gui::Gui,
+        queue: &wgpu::Queue,
+        part: Part,
+        pos: [f32; 3],
+        s: &str,
+        color: u32,
+        scale: f32,
+    ) {
+        let faces = self.cache.faces.laid(gui.sheets_stamp(), (s.to_owned(), color), |()| true, || {
+            let chars = rc_text::styled_chars(&rc_text::flatten(&rc_text::Component::text(s), &gui.lang));
+            ((), gui.centred_faces(queue, &chars, color, 0), text::is_live(&chars))
+        });
+        let k = scale / 16.0;
+        let [right, up] = self.right_up.map(|[x, y, z, _]| glam::Vec3::new(x, y, z));
+        let axes = [right, -up, right.cross(up)].map(|axis| (axis * k).extend(0.0));
+        let pose = glam::Mat4::from_cols(axes[0], axes[1], axes[2], glam::Vec3::from(pos).extend(1.0));
+        if let Some(texts) = gui.world_texts() {
+            texts.add(part, Mode::Normal, (&pose, text::FULL_LIGHT), faces);
+        }
     }
 
     /// Sends the frame's lists through the uploader (its transit ring under
@@ -857,6 +900,11 @@ impl DebugLines {
                 self.draw_faces(pass);
             }
         };
+        let texts = |pass: &mut _| {
+            if !by_packs(Family::WorldText, Place::Last, pass) {
+                self.draw_texts(pass);
+            }
+        };
         if self.opaque_faces {
             faces(pass);
         }
@@ -869,7 +917,7 @@ impl DebugLines {
             self.show_air.draw(pass, &self.bind);
         }
         if self.opaque_texts {
-            self.draw_texts(pass);
+            texts(pass);
         }
         if !by_packs(Family::Debug, Place::Traces, pass) {
             self.draw_segments(pass, POINTS, 0);
@@ -881,7 +929,7 @@ impl DebugLines {
             self.draw_segments(pass, TRANSLUCENT, 1);
         }
         if !self.opaque_texts {
-            self.draw_texts(pass);
+            texts(pass);
         }
     }
 
